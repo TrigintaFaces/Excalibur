@@ -27,7 +27,7 @@ namespace Excalibur.Dispatch.Middleware.Tests.Caching;
 /// Focused tests to increase code coverage for Excalibur.Dispatch.Caching from 88.4% to 95%+.
 /// Targets uncovered paths in CachingMiddleware (factory delegates, ExtractReturnValue,
 /// DeserializeCachedValue, ShouldCacheBasedOnPolicy branches), CacheInvalidationMiddleware
-/// fallback paths, and CachedValueJsonConverter edge cases.
+/// and fallback paths.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Caching)]
@@ -639,125 +639,6 @@ public sealed class CachingCoverageBoostShould : UnitTestBase
 		result.ShouldBeSameAs(handlerResult);
 	}
 
-	// =========================================================================
-	// CachedValueJsonConverter: edge cases
-	// =========================================================================
-
-	[Fact]
-	public void CachedValueJsonConverter_Read_WithUnknownProperty_SkipsIt()
-	{
-		// Arrange - JSON with an unknown property that should be skipped
-		var json = """{"ShouldCache":true,"HasExecuted":true,"UnknownProp":"ignored","Value":"hello","TypeName":null}""";
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act
-		var result = JsonSerializer.Deserialize<CachedValue>(json, options);
-
-		// Assert
-		result.ShouldNotBeNull();
-		result.ShouldCache.ShouldBeTrue();
-		result.HasExecuted.ShouldBeTrue();
-	}
-
-	[Fact]
-	public void CachedValueJsonConverter_Read_WithNullValue_DeserializesCorrectly()
-	{
-		// Arrange
-		var json = """{"ShouldCache":false,"HasExecuted":false,"TypeName":null,"Value":null}""";
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act
-		var result = JsonSerializer.Deserialize<CachedValue>(json, options);
-
-		// Assert
-		result.ShouldNotBeNull();
-		result.Value.ShouldBeNull();
-		result.ShouldCache.ShouldBeFalse();
-	}
-
-	[Fact]
-	public void CachedValueJsonConverter_Read_InvalidStartToken_ThrowsJsonException()
-	{
-		// Arrange - not a start object token
-		var json = "42";
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act & Assert
-		Should.Throw<JsonException>(() =>
-			JsonSerializer.Deserialize<CachedValue>(json, options));
-	}
-
-	[Fact]
-	public void CachedValueJsonConverter_Write_WithNullTypeName_SkipsTypeNameProperty()
-	{
-		// Arrange
-		var value = new CachedValue
-		{
-			ShouldCache = true,
-			HasExecuted = true,
-			Value = "test",
-			TypeName = null
-		};
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act
-		var json = JsonSerializer.Serialize(value, options);
-
-		// Assert - should not contain TypeName
-		json.ShouldNotContain("TypeName");
-		json.ShouldContain("\"ShouldCache\":true");
-		json.ShouldContain("\"Value\":\"test\"");
-	}
-
-	[Fact]
-	public void CachedValueJsonConverter_Write_WithNullValue_WritesNullToken()
-	{
-		// Arrange
-		var value = new CachedValue
-		{
-			ShouldCache = false,
-			HasExecuted = false,
-			Value = null,
-			TypeName = null
-		};
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act
-		var json = JsonSerializer.Serialize(value, options);
-
-		// Assert
-		json.ShouldContain("\"Value\":null");
-	}
-
-	[Fact]
-	public void CachedValueJsonConverter_RoundTrip_WithTypedValue_PreservesTypeInfo()
-	{
-		// Arrange
-		var original = new CachedValue
-		{
-			ShouldCache = true,
-			HasExecuted = true,
-			Value = 42,
-			TypeName = typeof(int).AssemblyQualifiedName
-		};
-		var options = new JsonSerializerOptions();
-		options.Converters.Add(new CachedValueJsonConverter());
-
-		// Act
-		var json = JsonSerializer.Serialize(original, options);
-		var deserialized = JsonSerializer.Deserialize<CachedValue>(json, options);
-
-		// Assert
-		deserialized.ShouldNotBeNull();
-		deserialized.ShouldCache.ShouldBeTrue();
-		deserialized.HasExecuted.ShouldBeTrue();
-		deserialized.Value.ShouldBe(42);
-	}
 
 	// =========================================================================
 	// CacheInvalidationMiddleware: memory mode fallback with key-based + tag tracker
@@ -935,36 +816,40 @@ public sealed class CachingCoverageBoostShould : UnitTestBase
 	}
 
 	// =========================================================================
-	// CachingMiddleware: ICacheable with global policy returning false => skip caching
+	// CachingMiddleware: ICacheable with global policy refusing the result => nothing stored
 	// =========================================================================
 
 	[Fact]
-	public async Task InvokeAsync_WithGlobalPolicyReturningFalse_SkipsCachingEntirely()
+	public async Task InvokeAsync_WhenGlobalPolicyRefusesTheResult_StoresNothingAndRunsTheHandlerAgain()
 	{
-		// Arrange - global policy returns false for ShouldCache(message, null) pre-check
-		// This causes HandleInterfaceCacheableReflectionAsync to skip caching at line 326
+		// Arrange - the global policy is the ONLY party refusing: the message itself would cache (its own
+		// ICacheable.ShouldCache is the default true), so a stored result here can only mean the policy's
+		// answer was ignored. A real cache, because only a second request shows whether anything was stored.
+		var askedWith = new List<object?>();
 		var globalPolicy = A.Fake<IResultCachePolicy>();
-		A.CallTo(() => globalPolicy.ShouldCache(A<IDispatchMessage>._, A<object?>._)).Returns(false);
+		A.CallTo(() => globalPolicy.ShouldCache(A<IDispatchMessage>._, A<object?>._))
+			.Invokes((IDispatchMessage _, object? result) => askedWith.Add(result))
+			.Returns(false);
 
-		var middleware = CreateMiddleware(globalPolicy: globalPolicy);
-		var message = new CacheableNeverCache();
-		var expected = A.Fake<IMessageResult>();
-
-		ValueTask<IMessageResult> Next(IDispatchMessage m, IMessageContext c, CancellationToken ct) =>
-			new(expected);
+		await using var provider = RefusedResultProbe.CreateRealCacheProvider();
+		var middleware = new CachingMiddleware(
+			_meterFactory,
+			provider.GetRequiredService<HybridCache>(),
+			_keyBuilder,
+			provider,
+			MsOptions.Options.Create(new CacheOptions { Enabled = true, CacheMode = CacheMode.Hybrid }),
+			_logger,
+			globalPolicy);
 
 		// Act
-		var result = await middleware.InvokeAsync(message, _context, Next, _ct);
+		var handlerRuns = await RefusedResultProbe.CountHandlerRunsOverTwoRequestsAsync(
+			middleware, new CacheableQueryWithResult(), "handler-value");
 
-		// Assert - global policy returned false, so caching was skipped entirely
-		result.ShouldBe(expected);
-		A.CallTo(() => _cache.GetOrCreateAsync(
-			A<string>._,
-			A<Func<CancellationToken, ValueTask<CachedValue>>>._,
-			A<Func<Func<CancellationToken, ValueTask<CachedValue>>, CancellationToken, ValueTask<CachedValue>>>._,
-			A<HybridCacheEntryOptions?>._,
-			A<IEnumerable<string>?>._,
-			A<CancellationToken>._)).MustNotHaveHappened();
+		// Assert - the refused result was not stored, so the second request reached the handler
+		handlerRuns.ShouldBe(2, "a result the policy refuses must not be served from cache on the next request");
+
+		// The policy is asked once per handler run, with the handler's result, never with null beforehand
+		askedWith.ShouldBe(["handler-value", "handler-value"]);
 	}
 
 	// =========================================================================
@@ -1048,12 +933,6 @@ public sealed class CachingCoverageBoostShould : UnitTestBase
 	private sealed class CacheableWithShouldCacheFalse : ICacheable<int>
 	{
 		public string GetCacheKey() => "should-cache-false-key";
-		public bool ShouldCache(object? result) => false;
-	}
-
-	private sealed class CacheableNeverCache : ICacheable<int>
-	{
-		public string GetCacheKey() => "never-cache-key";
 		public bool ShouldCache(object? result) => false;
 	}
 

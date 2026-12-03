@@ -58,7 +58,7 @@ public sealed partial class OpenSearchAuditExporter : IAuditLogExporter
         // (round-robin across the cluster) is applied by NodeFailoverHandler in the HttpClient pipeline.
         var nodeUrls = _options.NodeUrls is { Count: > 0 }
             ? _options.NodeUrls
-            : [_options.OpenSearchUrl];
+            : [_options.OpenSearchUrl!];
 
         _bulkApiUri = new Uri($"{nodeUrls[0].TrimEnd('/')}/_bulk?refresh={ToWireValue(_options.RefreshPolicy)}");
     }

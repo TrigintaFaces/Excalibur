@@ -6,51 +6,29 @@ using System.ComponentModel.DataAnnotations;
 namespace Excalibur.EventSourcing.Migration;
 
 /// <summary>
-/// Configuration options for event batch migration.
+/// The settings for one execution of a <see cref="MigrationPlan"/> by an <see cref="IEventBatchMigrator"/>.
 /// </summary>
-/// <remarks>
-/// <para>
-/// These options control how events are read from source streams and written to target streams
-/// during migration. Use <see cref="DryRun"/> to validate a migration plan without writing.
-/// </para>
-/// </remarks>
 public sealed class MigrationOptions
 {
 	/// <summary>
-	/// Gets or sets the number of events to process per batch.
+	/// Gets or sets the number of events appended per batch. Each batch is one atomic append, so this must
+	/// not exceed the event store provider's atomic append limit.
 	/// </summary>
 	/// <value>The batch size. Default is 500.</value>
 	[Range(1, 100000)]
 	public int BatchSize { get; set; } = 500;
 
 	/// <summary>
-	/// Gets or sets the source stream pattern to match (e.g., "Order-*").
-	/// </summary>
-	/// <value>The source stream pattern. Null matches all streams.</value>
-	public string? SourceStreamPattern { get; set; }
-
-	/// <summary>
-	/// Gets or sets the prefix for target stream names.
-	/// </summary>
-	/// <value>The target stream prefix. Null preserves original stream names.</value>
-	public string? TargetStreamPrefix { get; set; }
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to perform a dry run without writing events.
+	/// Gets or sets a value indicating whether to read, filter, transform and verify without writing.
 	/// </summary>
 	/// <value><see langword="true"/> to perform a dry run; otherwise, <see langword="false"/>. Default is <see langword="false"/>.</value>
 	public bool DryRun { get; set; }
 
 	/// <summary>
-	/// Gets or sets the maximum number of events to migrate. Zero means no limit.
+	/// Gets or sets the maximum number of events to append in one execution. Zero means no limit. An
+	/// execution this limit cut short reports <see cref="MigrationPlanOutcome.Truncated"/>.
 	/// </summary>
 	/// <value>The maximum event count. Default is 0 (no limit).</value>
 	[Range(0, int.MaxValue)]
 	public int MaxEvents { get; set; }
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to continue processing on individual event errors.
-	/// </summary>
-	/// <value><see langword="true"/> to continue on error; otherwise, <see langword="false"/>. Default is <see langword="false"/>.</value>
-	public bool ContinueOnError { get; set; }
 }

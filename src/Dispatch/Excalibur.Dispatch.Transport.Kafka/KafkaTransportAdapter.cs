@@ -4,6 +4,7 @@
 using Excalibur.Dispatch.Diagnostics;
 
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Dispatch.Transport.Kafka;
 
@@ -17,7 +18,7 @@ namespace Excalibur.Dispatch.Transport.Kafka;
 /// </para>
 /// <para>
 /// For publishing messages, the adapter uses KafkaMessageBus.
-/// For receiving messages, use the existing KafkaChannelConsumer infrastructure.
+/// Receiving is done by <c>KafkaTransportReceiver</c> and <c>KafkaTransportSubscriber</c>, not by this adapter.
 /// </para>
 /// <para>
 /// Implements <see cref="ITransportHealthChecker"/> for integration with
@@ -40,6 +41,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 	private readonly KafkaMessageBus _messageBus;
 	private readonly KafkaTransportAdapterOptions _options;
 	private readonly IServiceProvider _serviceProvider;
+	private readonly TransportMeter? _meter;
 	private volatile bool _disposed;
 
 	// Health check and metrics tracking
@@ -66,6 +68,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_messageBus = messageBus ?? throw new ArgumentNullException(nameof(messageBus));
 		_serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
+		_meter = serviceProvider.GetService<TransportMeter>();
 		_options = options ?? new KafkaTransportAdapterOptions();
 	}
 
@@ -91,7 +94,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 
 		if (!IsRunning)
 		{
-			TransportMeter.RecordError(Name, TransportType, "not_running");
+			_meter?.RecordError(Name, TransportType, "not_running");
 			_ = Interlocked.Increment(ref _failedMessages);
 			return MessageResult.Failed(new MessageProblemDetails
 			{
@@ -105,7 +108,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 
 		if (transportMessage is not IDispatchMessage message)
 		{
-			TransportMeter.RecordError(Name, TransportType, "invalid_message_type");
+			_meter?.RecordError(Name, TransportType, "invalid_message_type");
 			_ = Interlocked.Increment(ref _failedMessages);
 			return MessageResult.Failed(new MessageProblemDetails
 			{
@@ -129,8 +132,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 
 			var result = await dispatcher.DispatchAsync(message, context, cancellationToken).ConfigureAwait(false);
 
-			TransportMeter.RecordMessageReceived(Name, TransportType, messageType);
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed);
 			_ = Interlocked.Increment(ref _successfulMessages);
 
 			return result;
@@ -138,8 +140,8 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 		catch (Exception ex)
 		{
 			LogMessageProcessingFailed(messageId, ex);
-			TransportMeter.RecordError(Name, TransportType, "processing_failed");
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordError(Name, TransportType, "processing_failed");
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed, "processing_failed");
 			_ = Interlocked.Increment(ref _failedMessages);
 
 			return MessageResult.Failed(new MessageProblemDetails
@@ -168,7 +170,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 
 		if (!IsRunning)
 		{
-			TransportMeter.RecordError(Name, TransportType, "not_running");
+			_meter?.RecordError(Name, TransportType, "not_running");
 			throw new InvalidOperationException("The Kafka transport adapter is not running");
 		}
 
@@ -200,14 +202,13 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 						nameof(message));
 			}
 
-			TransportMeter.RecordMessageSent(Name, TransportType, messageType);
-			TransportMeter.RecordSendDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Send, stopwatch.Elapsed);
 		}
 		catch (Exception ex) when (ex is not ArgumentException and not InvalidOperationException)
 		{
 			LogSendFailed(messageId, ex);
-			TransportMeter.RecordError(Name, TransportType, "send_failed");
-			TransportMeter.RecordSendDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordError(Name, TransportType, "send_failed");
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Send, stopwatch.Elapsed, "send_failed");
 			throw new InvalidOperationException($"Failed to send message to Kafka: {ex.Message}", ex);
 		}
 	}
@@ -223,7 +224,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 		LogStarting();
 		IsRunning = true;
 
-		TransportMeter.RecordTransportStarted(Name, TransportType);
+		_meter?.RecordTransportStarted(Name, TransportType);
 		// Connection state is deliberately NOT published here, for the same reason health is not: starting
 		// the adapter contacts no broker, so it establishes no connection. The gauge reports a transport
 		// only once its state is known, so an unobserved transport is absent from it rather than being
@@ -244,8 +245,8 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 		LogStopping();
 		IsRunning = false;
 
-		TransportMeter.RecordTransportStopped(Name, TransportType);
-		TransportMeter.UpdateTransportState(Name, TransportType, isConnected: false, pendingMessages: 0);
+		_meter?.RecordTransportStopped(Name, TransportType);
+		_meter?.UpdateTransportState(Name, TransportType, isConnected: false, pendingMessages: 0);
 		_lastStatus = TransportHealthStatus.Unhealthy;
 
 		await Task.CompletedTask.ConfigureAwait(false);
@@ -388,7 +389,7 @@ internal sealed partial class KafkaTransportAdapter : ITransportAdapter, ITransp
 			// Expected if resources already disposed
 		}
 
-		TransportMeter.RemoveTransport(Name);
+		_meter?.RemoveTransport(Name);
 
 		// Note: We don't dispose _messageBus here as it's injected and managed by DI
 		GC.SuppressFinalize(this);

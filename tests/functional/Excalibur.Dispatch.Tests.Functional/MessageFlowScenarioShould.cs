@@ -93,12 +93,12 @@ public sealed class MessageFlowScenarioShould : FunctionalTestBase
 
         // Assert AC-T1.1 (staged) — the event is observable as a staged outbox entry, NOT yet projected.
         var staged = await WaitForConditionAsync(
-                () => harness.Outbox.StagedMessages.Any(m => m.MessageType == nameof(OrderPlacedEvent)),
+                () => harness.Outbox.StagedMessages.Any(m => IsMessageType<OrderPlacedEvent>(m.MessageType)),
                 TimeSpan.FromSeconds(5))
             .ConfigureAwait(false);
         staged.ShouldBeTrue("OrderPlaced event should be staged in the outbox after the command succeeds");
 
-        var stagedMessage = harness.Outbox.StagedMessages.Single(m => m.MessageType == nameof(OrderPlacedEvent));
+        var stagedMessage = harness.Outbox.StagedMessages.Single(m => IsMessageType<OrderPlacedEvent>(m.MessageType));
         stagedMessage.Status.ShouldBe(OutboxStatus.Staged);
         stagedMessage.CorrelationId.ShouldBe(correlationId, "correlation id must flow into the staged outbox entry");
         harness.Projections.GetById(orderId).ShouldBeNull("projection must NOT exist until the outbox is processed");
@@ -184,17 +184,34 @@ public sealed class MessageFlowScenarioShould : FunctionalTestBase
         result.Attempts.ShouldBe(maxAttempts, "the handler should be retried up to the configured limit");
 
         var deadLettered = await WaitForConditionAsync(
-                () => harness.Outbox.DeadLettered.Any(m => m.MessageType == nameof(PoisonEvent)),
+                () => harness.Outbox.DeadLettered.Any(m => IsMessageType<PoisonEvent>(m.MessageType)),
                 TimeSpan.FromSeconds(5))
             .ConfigureAwait(false);
         deadLettered.ShouldBeTrue("the poison message should be routed to the dead-letter sink after retries are exhausted");
 
-        var dlqMessage = harness.Outbox.DeadLettered.Single(m => m.MessageType == nameof(PoisonEvent));
+        var dlqMessage = harness.Outbox.DeadLettered.Single(m => IsMessageType<PoisonEvent>(m.MessageType));
         dlqMessage.RetryCount.ShouldBe(maxAttempts);
         dlqMessage.Status.ShouldBe(OutboxStatus.DeadLettered);
         dlqMessage.LastError.ShouldNotBeNullOrEmpty("the dead-lettered entry should record the failure reason");
         harness.Handlers.PoisonAttemptCount.ShouldBe(maxAttempts, "the failing handler should have been invoked once per attempt");
     }
+
+    /// <summary>
+    ///     Matches a staged or dead-lettered entry's recorded message type against <typeparamref name="T"/>.
+    /// </summary>
+    /// <remarks>
+    ///     The outbox records the type IDENTITY, not the short name: when a message carries no explicit
+    ///     message name, <c>OutboxMessageTypeResolver.Register</c> returns
+    ///     <c>$"{type.FullName}, {type.Assembly.GetName().Name}"</c>. Comparing to <c>nameof(T)</c> therefore
+    ///     never matched, which is why the staging arm here was RED against a path that works.
+    /// </remarks>
+    /// <typeparam name="T">The expected message type.</typeparam>
+    /// <param name="messageType">The recorded message type.</param>
+    /// <returns><see langword="true"/> when the recorded type is <typeparamref name="T"/>.</returns>
+    private static bool IsMessageType<T>(string? messageType) =>
+        messageType is not null
+        && (messageType.StartsWith(typeof(T).FullName!, StringComparison.Ordinal)
+            || string.Equals(messageType, typeof(T).Name, StringComparison.Ordinal));
 }
 
 /// <summary>
@@ -209,6 +226,7 @@ public sealed class MessageFlowScenarioShould : FunctionalTestBase
 /// </remarks>
 internal sealed class MessageFlowHarness : IAsyncDisposable
 {
+
     private readonly ServiceProvider _provider;
 
     private MessageFlowHarness(ServiceProvider provider, ObservableInMemoryOutboxStore outbox,
@@ -249,8 +267,10 @@ internal sealed class MessageFlowHarness : IAsyncDisposable
         // the OutboxStagingMiddleware resolve OUR store (TryAdd-based default wiring will defer to it).
         services.AddSingleton<IOutboxStore>(outbox);
 
-        // Core Dispatch services: IDispatcher, IMessageContextFactory, IMessageContextAccessor, LocalMessageBus.
+        // Core Dispatch services: IDispatcher, IMessageContextFactory, LocalMessageBus. The ambient accessor is
+        // opt-in; this scenario's handler reads it, so it registers it.
         services.AddDispatchPipeline();
+        services.AddMessageContextAccessor();
 
         // Real default Dispatch pipeline: registers the real IInMemoryDeduplicator (the inbox-dedup
         // engine), the real IOutboxWriter (DeferredOutboxWriter) and the real OutboxStagingMiddleware.
@@ -258,7 +278,6 @@ internal sealed class MessageFlowHarness : IAsyncDisposable
 
         // Enable outbox staging (default options are validated; turn the feature on explicitly).
         services.Configure<OutboxStagingOptions>(static o => o.Enabled = true);
-        services.Configure<InboxOptions>(static o => o.DuplicateBehavior = SkipBehavior.Silent);
 
         services.AddDispatchHandlers();
 
@@ -293,7 +312,7 @@ internal sealed class MessageFlowHarness : IAsyncDisposable
         context.Items["CorrelationId"] = correlationId;
         context.Items["MessageId"] = context.MessageId;
 
-        // The DeferredOutboxWriter resolves the active context from the accessor — make it current.
+        // The projection handler reads its message id through the accessor — make the context current.
         var previous = contextAccessor.MessageContext;
         contextAccessor.MessageContext = context;
         try
@@ -302,9 +321,11 @@ internal sealed class MessageFlowHarness : IAsyncDisposable
             return await middleware.InvokeAsync(
                     command,
                     context,
-                    async (_, _, ct) =>
+                    async (_, dispatchContext, ct) =>
                     {
-                        await handler.HandleAsync(command, ct).ConfigureAwait(false);
+                        // The handler is handed the context the staging middleware is running on: its outbox
+                        // write is buffered on that context.
+                        await handler.HandleAsync(command, dispatchContext, ct).ConfigureAwait(false);
                         return MessageResult.Success();
                     },
                     CancellationToken.None)
@@ -475,12 +496,12 @@ internal sealed class PlaceOrderCommandHandler(IOutboxWriter outboxWriter, TestH
 {
     private const string OrderDestination = "orders";
 
-    public async Task HandleAsync(PlaceOrderCommand action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
     {
         state.RecordCommand(action.OrderId);
 
         var evt = new OrderPlacedEvent { OrderId = action.OrderId, Amount = action.Amount };
-        await outboxWriter.WriteAsync(evt, destination: OrderDestination, cancellationToken).ConfigureAwait(false);
+        await outboxWriter.WriteAsync(evt, destination: OrderDestination, context, cancellationToken).ConfigureAwait(false);
     }
 }
 
@@ -498,7 +519,7 @@ internal sealed class OrderPlacedEventHandler(
 {
     private static readonly TimeSpan DedupWindow = TimeSpan.FromMinutes(60);
 
-    public async Task HandleAsync(OrderPlacedEvent @event, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(OrderPlacedEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         // Inbox dedup seam: the message id flows on the context; the deduplicator is the real
         // framework component the inbox middleware uses internally.
@@ -528,7 +549,7 @@ internal sealed class PoisonHandler(TestHandlerState state) : IEventHandler<Pois
 {
     public const string Destination = "poison";
 
-    public Task HandleAsync(PoisonEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(PoisonEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         state.RecordPoisonAttempt();
         throw new InvalidOperationException($"Poison handler always fails for order {@event.OrderId}.");

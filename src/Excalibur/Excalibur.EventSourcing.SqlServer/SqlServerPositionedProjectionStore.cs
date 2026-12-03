@@ -82,7 +82,7 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		// then ACCEPTS, losing every event in the gap.
 #pragma warning disable CA2100 // Table name is a validated configured identifier, bracketed below
 		var sql =
-			$"SELECT Data, LastAppliedPosition FROM {_tableName} WHERE Id = @Id AND TenantId = @TenantId;";
+			$"SELECT Data, LastAppliedPosition FROM {_tableName} WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId);";
 #pragma warning restore CA2100
 
 		await using var connection = _connectionFactory();
@@ -119,6 +119,7 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		long? expectedPosition,
 		long newPosition,
 		string tenantId,
+		long? fencingToken,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -152,7 +153,7 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 
 			MERGE {_tableName} WITH (UPDLOCK, HOLDLOCK) AS target
 			USING (SELECT @Id AS Id, @TenantId AS TenantId) AS source
-			ON target.Id = source.Id AND target.TenantId = source.TenantId
+			ON target.Id = source.Id AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)
 			WHEN MATCHED
 				AND @ExpectedPosition IS NOT NULL
 				AND target.LastAppliedPosition = @ExpectedPosition
@@ -166,8 +167,31 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 			SELECT
 				(SELECT TOP 1 Act FROM @Result) AS Act,
 				(SELECT LastAppliedPosition FROM {_tableName}
-				 WHERE Id = @Id AND TenantId = @TenantId) AS CurrentPosition;
+				 WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)) AS CurrentPosition;
 			""";
+
+		// A REBUILD'S WRITE is the same statement inside a transaction that first takes the fence row under the
+		// update/range lock a clear takes, so a clear cannot commit between the comparison and the write. The live
+		// path passes no token and runs the statement above unchanged.
+		if (fencingToken is not null)
+		{
+			sql = $"""
+				SET XACT_ABORT ON;
+				BEGIN TRANSACTION;
+				DECLARE @Recorded BIGINT;
+				SELECT @Recorded = TRY_CONVERT(BIGINT, JSON_VALUE(Data, '$.fence'))
+				FROM {_tableName} WITH (UPDLOCK, HOLDLOCK)
+				WHERE Id = @FenceId AND {TenantPredicate};
+				IF @Recorded IS NULL OR @Token < @Recorded
+				BEGIN
+					ROLLBACK TRANSACTION;
+					SELECT CAST('FENCED' AS NVARCHAR(10)) AS Act, CAST(NULL AS BIGINT) AS CurrentPosition;
+					RETURN;
+				END;
+				{sql}
+				COMMIT TRANSACTION;
+				""";
+		}
 #pragma warning restore CA2100
 
 		var parameters = new DynamicParameters();
@@ -182,12 +206,22 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		// type is stated here rather than left to be rediscovered per provider.
 		parameters.Add("@ExpectedPosition", expectedPosition, DbType.Int64);
 		parameters.Add("@NewPosition", newPosition, DbType.Int64);
+		if (fencingToken is not null)
+		{
+			parameters.Add("@FenceId", RebuildFenceId);
+			parameters.Add("@Token", fencingToken, DbType.Int64);
+		}
 
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
 		var outcome = await connection.QuerySingleAsync<MergeOutcomeRow>(
 			new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+		if (outcome.Act == "FENCED")
+		{
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+		}
 
 		if (outcome.Act is not null)
 		{
@@ -246,7 +280,7 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		var sql = $"""
 			MERGE {_tableName} WITH (UPDLOCK, HOLDLOCK) AS target
 			USING (SELECT @Id AS Id, @TenantId AS TenantId) AS source
-			ON target.Id = source.Id AND target.TenantId = source.TenantId
+			ON target.Id = source.Id AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)
 			WHEN MATCHED AND (target.LastAppliedPosition IS NULL OR target.LastAppliedPosition <> @Retired) THEN
 				UPDATE SET Data = @Data, UpdatedAt = @UpdatedAt, LastAppliedPosition = @Unnumbered
 			WHEN NOT MATCHED THEN
@@ -304,7 +338,7 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		var sql = $"""
 			UPDATE {_tableName} WITH (UPDLOCK, HOLDLOCK)
 			SET Data = @Data, UpdatedAt = @UpdatedAt, LastAppliedPosition = @NewPosition
-			WHERE Id = @Id AND TenantId = @TenantId
+			WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
 			  AND (LastAppliedPosition IS NULL OR LastAppliedPosition <> @Retired);
 			""";
 #pragma warning restore CA2100
@@ -327,6 +361,81 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 
 		return new ProjectionRebuildResult(
 			affected > 0 ? ProjectionRebuildOutcome.Applied : ProjectionRebuildOutcome.Vanished);
+	}
+
+	/// <summary>The reserved key of the per-partition rebuild fence, held as a retired row.</summary>
+	internal const string RebuildFenceId = "_excalibur_rebuild_fence";
+
+	private const string TenantPredicate = "TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)";
+
+	/// <summary>Removes every live row in one tenant partition, keeping retirement markers, behind the rebuild fence.</summary>
+	/// <remarks>
+	/// One transaction. The fence row is read under an update/range lock, a lower token is refused before
+	/// anything is deleted, and the accepted token is recorded before the commit, so a stale clear can never
+	/// delete rows written after a newer clear. The fence is a retired row, so reads, queries and counts skip it
+	/// and the delete keeps it.
+	/// </remarks>
+	internal async Task<bool> ClearAsync(string tenantId, long? fencingToken, CancellationToken cancellationToken)
+	{
+		const string Tenant = TenantPredicate;
+#pragma warning disable CA2100 // Table name is a validated configured identifier, bracketed below
+		var sql = $"""
+			SET XACT_ABORT ON;
+			BEGIN TRANSACTION;
+			DECLARE @Recorded BIGINT;
+			SELECT @Recorded = TRY_CONVERT(BIGINT, JSON_VALUE(Data, '$.fence'))
+			FROM {_tableName} WITH (UPDLOCK, HOLDLOCK)
+			WHERE Id = @FenceId AND {Tenant};
+			IF @Token IS NOT NULL AND @Recorded IS NOT NULL AND @Token < @Recorded
+			BEGIN
+				ROLLBACK TRANSACTION;
+				SELECT CAST(0 AS BIT);
+				RETURN;
+			END;
+			DELETE FROM {_tableName}
+			WHERE {Tenant} AND (LastAppliedPosition IS NULL OR LastAppliedPosition <> @Retired);
+			IF @Token IS NOT NULL
+			BEGIN
+				MERGE {_tableName} WITH (UPDLOCK, HOLDLOCK) AS target
+				USING (SELECT @FenceId AS Id, @TenantId AS TenantId) AS source
+				ON target.Id = source.Id AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)
+				WHEN MATCHED THEN
+					UPDATE SET Data = @FenceData, UpdatedAt = @Now, LastAppliedPosition = @Retired
+				WHEN NOT MATCHED THEN
+					INSERT (Id, Data, CreatedAt, UpdatedAt, TenantId, LastAppliedPosition)
+					VALUES (@FenceId, @FenceData, @Now, @Now, @TenantId, @Retired);
+			END;
+			COMMIT TRANSACTION;
+			SELECT CAST(1 AS BIT);
+			""";
+#pragma warning restore CA2100
+
+		await using var connection = _connectionFactory();
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.QuerySingleAsync<bool>(new CommandDefinition(
+			sql,
+			new
+			{
+				TenantId = tenantId,
+				Retired = ProjectionPosition.RetiredSentinel,
+				FenceId = RebuildFenceId,
+				Token = fencingToken,
+				FenceData = fencingToken is { } token ? "{\"fence\":" + token.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}" : null,
+				Now = DateTimeOffset.UtcNow,
+			},
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+	}
+
+	/// <summary>Reads the token this tenant partition's fence records.</summary>
+	internal async Task<long?> GetRebuildFenceAsync(string tenantId, CancellationToken cancellationToken)
+	{
+#pragma warning disable CA2100 // Table name is a validated configured identifier, bracketed below
+		var sql = $"SELECT TRY_CONVERT(BIGINT, JSON_VALUE(Data, '$.fence')) FROM {_tableName} WHERE Id = @FenceId AND {TenantPredicate}";
+#pragma warning restore CA2100
+		await using var connection = _connectionFactory();
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(sql,
+			new { FenceId = RebuildFenceId, TenantId = tenantId }, cancellationToken: cancellationToken)).ConfigureAwait(false);
 	}
 
 	private sealed record PositionedRow(string? Data, long? LastAppliedPosition);
@@ -371,12 +480,12 @@ internal sealed class SqlServerPositionedProjectionStore<TProjection>
 		var sql = $"""
 			UPDATE {_tableName} WITH (UPDLOCK, HOLDLOCK)
 			SET Data = @Data, UpdatedAt = @UpdatedAt
-			WHERE Id = @Id AND TenantId = @TenantId AND LastAppliedPosition = @AtPosition;
+			WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND LastAppliedPosition = @AtPosition;
 
 			SELECT
 				@@ROWCOUNT AS Affected,
 				(SELECT LastAppliedPosition FROM {_tableName}
-				 WHERE Id = @Id AND TenantId = @TenantId) AS CurrentPosition;
+				 WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)) AS CurrentPosition;
 			""";
 #pragma warning restore CA2100
 

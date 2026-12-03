@@ -11,6 +11,7 @@ namespace CdcJobQuartz.Domain;
 /// Customer aggregate demonstrating event sourcing with SQL Server.
 /// This aggregate receives commands translated from CDC events via the Anti-Corruption Layer.
 /// </summary>
+[MessageName("CustomerAggregate")]
 public sealed class CustomerAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

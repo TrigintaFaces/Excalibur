@@ -18,13 +18,15 @@ public interface ITransactionalProjectionCoordinator
     /// <param name="eventStore">The repository's decorated event store.</param>
     /// <param name="aggregateId">Aggregate identifier.</param>
     /// <param name="aggregateType">Aggregate type.</param>
-    /// <param name="events">Pending events.</param>
+    /// <param name="events">Pending events, which the registered projections fold.</param>
+    /// <param name="eventData">The same events serialized, in the same order, which the store persists.</param>
     /// <param name="expectedVersion">Expected stream version.</param>
     /// <param name="deserialize">Repository's canonical deserialization and upcasting pipeline.</param>
     /// <param name="stageOutbox">Optional transaction-enlisted outbox staging.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The append outcome.</returns>
     ValueTask<AppendResult> AppendAsync(IEventStore eventStore, string aggregateId, string aggregateType,
-        IReadOnlyList<IDomainEvent> events, long expectedVersion, Func<StoredEvent, IDomainEvent> deserialize,
+        IReadOnlyList<IDomainEvent> events, IReadOnlyList<EventData> eventData, long expectedVersion,
+        Func<StoredEvent, IDomainEvent> deserialize,
         Func<IDbTransaction, CancellationToken, ValueTask>? stageOutbox, CancellationToken cancellationToken);
 }

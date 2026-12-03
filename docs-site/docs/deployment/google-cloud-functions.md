@@ -52,7 +52,6 @@ The repository's local adapter and sample tests demonstrate their selected DI, c
 ### HTTP-Triggered Function
 
 ```csharp
-using Excalibur.Dispatch.Delivery;
 // Function.cs
 using Google.Cloud.Functions.Framework;
 using Microsoft.AspNetCore.Http;
@@ -106,7 +105,7 @@ public interface IOrderApplication
 
 public sealed class CreateOrderCommandHandler(IOrderApplication orders) : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken) =>
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken) =>
         orders.CreateAsync(message.OrderId, cancellationToken);
 }
 ```
@@ -133,7 +132,7 @@ public class Startup : FunctionsStartup
         });
 
         // Add handlers
-        services.AddScoped<Excalibur.Dispatch.Delivery.IActionHandler<CreateOrderCommand>, CreateOrderCommandHandler>();
+        services.AddScoped<Excalibur.Dispatch.IActionHandler<CreateOrderCommand>, CreateOrderCommandHandler>();
 
         var connectionString = Environment.GetEnvironmentVariable("SQL_CONNECTION_STRING")
             ?? throw new InvalidOperationException("SQL_CONNECTION_STRING is required.");
@@ -507,8 +506,9 @@ gcloud functions deploy your-function \
 
 Everything above is platform configuration. The framework also ships a cold-start optimizer for Google Cloud Functions,
 and **nothing invokes it for you** — registering it seats the service, it does not run the warmup. Left
-uncalled, dependency injection, JIT and SDK initialization are all paid on the first invocation of each new
-instance.
+uncalled, composing the dispatcher and its middleware pipelines is paid on the first invocation of each new
+instance. The warmup resolves the dispatcher, which builds every configured pipeline and constructs its
+middleware; it dispatches no message and creates no SDK clients.
 
 ```csharp
 using Excalibur.Dispatch.Hosting.Serverless;

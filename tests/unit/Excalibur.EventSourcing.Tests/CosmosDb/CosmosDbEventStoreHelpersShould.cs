@@ -45,24 +45,6 @@ public sealed class CosmosDbEventStoreHelpersShould : UnitTestBase
 		return sut;
 	}
 
-	/// <summary>
-	/// Builds a store whose payload writer is present but carries no resolver -- the default reflection
-	/// path -- so document creation can be exercised without a Cosmos client.
-	/// </summary>
-	/// <remarks>
-	/// Resolving the writer's type from the field rather than naming it keeps this test off the internal
-	/// type, and asserts that the store still routes document creation through a payload writer at all.
-	/// </remarks>
-	/// <returns>An uninitialized store with its payload writer populated.</returns>
-	private static CosmosDbEventStore StoreWithPayloadWriter()
-	{
-		var sut = (CosmosDbEventStore)RuntimeHelpers.GetUninitializedObject(typeof(CosmosDbEventStore));
-		var writerField = typeof(CosmosDbEventStore).GetField("_payloadWriter", BindingFlags.Instance | BindingFlags.NonPublic);
-		writerField.ShouldNotBeNull();
-		writerField!.SetValue(sut, Activator.CreateInstance(writerField.FieldType, new object?[] { null }));
-		return sut;
-	}
-
 	private sealed class FixedTenantContext(string tenantId) : ITenantContext
 	{
 		public string? TenantId => tenantId;
@@ -71,39 +53,12 @@ public sealed class CosmosDbEventStoreHelpersShould : UnitTestBase
 	}
 
 	[Fact]
-	public void ExtractCorrelationId_ResolveBothKeyCasings()
-	{
-		var method = typeof(CosmosDbEventStore).GetMethod("ExtractCorrelationId", BindingFlags.NonPublic | BindingFlags.Static);
-		method.ShouldNotBeNull();
-
-		var eventsUpper = new IDomainEvent[]
-		{
-			new TestDomainEvent("evt-1", new Dictionary<string, object> { ["CorrelationId"] = "corr-1" })
-		};
-		method!.Invoke(null, [eventsUpper]).ShouldBe("corr-1");
-
-		var eventsLower = new IDomainEvent[]
-		{
-			new TestDomainEvent("evt-2", new Dictionary<string, object> { ["correlationId"] = "corr-2" })
-		};
-		method.Invoke(null, [eventsLower]).ShouldBe("corr-2");
-
-		var noCorrelation = new IDomainEvent[] { new TestDomainEvent("evt-3", Metadata: null) };
-		method.Invoke(null, [noCorrelation]).ShouldBeNull();
-	}
-
-	[Fact]
 	public void ExtractEventId_ReturnFirstNonEmptyId()
 	{
 		var method = typeof(CosmosDbEventStore).GetMethod("ExtractEventId", BindingFlags.NonPublic | BindingFlags.Static);
 		method.ShouldNotBeNull();
 
-		var events = new IDomainEvent[]
-		{
-			new TestDomainEvent(""),
-			new TestDomainEvent("evt-9"),
-			new TestDomainEvent("evt-10")
-		};
+		var events = new[] { "", "evt-9", "evt-10" };
 
 		method!.Invoke(null, [events]).ShouldBe("evt-9");
 	}
@@ -111,9 +66,7 @@ public sealed class CosmosDbEventStoreHelpersShould : UnitTestBase
 	[Fact]
 	public void ConvertBetweenEventDocumentAndStoredEventShapes()
 	{
-		// CreateEventDocument is an INSTANCE method: the document's payload and metadata are written through
-		// the store's own payload writer, which carries the host's optional source-generated type-info
-		// resolver. That resolver is per-store configuration, so document creation cannot be static.
+		// The document carries the serialized payload and metadata exactly as the encoder produced them.
 		var createMethod = typeof(CosmosDbEventStore).GetMethod("CreateEventDocument", BindingFlags.NonPublic | BindingFlags.Instance);
 		var toCloudMethod = typeof(CosmosDbEventStore).GetMethod("ToCloudStoredEvent", BindingFlags.NonPublic | BindingFlags.Static);
 		var toStoredMethod = typeof(CosmosDbEventStore).GetMethod("ToStoredEvent", BindingFlags.NonPublic | BindingFlags.Static);
@@ -123,8 +76,8 @@ public sealed class CosmosDbEventStoreHelpersShould : UnitTestBase
 
 		var domainEvent = new TestDomainEvent("evt-1", new Dictionary<string, object> { ["key"] = "value" });
 		var document = createMethod!.Invoke(
-			StoreWithPayloadWriter(),
-			["t:tenant-from-store:Order:agg-1", "agg-1", "Order", new[] { (IDomainEvent)domainEvent }.AsNamedEvents()[0], 8L]);
+			RuntimeHelpers.GetUninitializedObject(typeof(CosmosDbEventStore)),
+			["t:tenant-from-store:Order:agg-1", "agg-1", "Order", new IDomainEvent[] { domainEvent }.ToEventData()[0], 8L, "evt-1", 7L, 1]);
 		document.ShouldNotBeNull();
 
 		var cloudEvent = toCloudMethod!.Invoke(null, [document!]);

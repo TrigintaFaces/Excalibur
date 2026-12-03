@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Serialization;
+using Excalibur.Saga.Abstractions;
 using Excalibur.Saga.DependencyInjection;
 using Excalibur.Saga.MongoDB;
 
@@ -46,10 +47,6 @@ public static class SagaBuilderMongoDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static ISagaBuilder UseMongoDB(
 		this ISagaBuilder builder,
 		Action<IMongoDBSagaBuilder> configure)
@@ -74,10 +71,6 @@ public static class SagaBuilderMongoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IServiceCollection services,
 		MongoDBSagaBuilder mongoBuilder,
@@ -128,6 +121,20 @@ public static class SagaBuilderMongoDbExtensions
 			services.AddKeyedSingleton<ISagaStore>("mongodb", (sp, _) => sp.GetRequiredService<MongoDbSagaStore>());
 			services.TryAddKeyedSingleton<ISagaStore>("default", (sp, _) =>
 				sp.GetRequiredKeyedService<ISagaStore>("mongodb"));
+
+			// The durable timeout store, registered before WithTimeouts() can add the in-memory default, so
+			// timeouts survive a restart alongside the saga state waiting for them. TryAdd keeps a host's own.
+			services.TryAddSingleton(sp =>
+			{
+				var opts = sp.GetRequiredService<IOptions<MongoDbSagaOptions>>().Value;
+				var settings = MongoClientSettings.FromConnectionString(opts.ConnectionString);
+				settings.ServerSelectionTimeout = TimeSpan.FromSeconds(opts.ServerSelectionTimeoutSeconds);
+				settings.ConnectTimeout = TimeSpan.FromSeconds(opts.ConnectTimeoutSeconds);
+				settings.MaxConnectionPoolSize = opts.MaxPoolSize;
+				settings.UseTls = opts.UseSsl;
+				return Excalibur.Saga.Storage.Durable.DurableSagaTimeoutStore.WithHostServices(new MongoDbSagaTimeoutStore(new MongoClient(settings), opts, sp.GetRequiredService<ITenantContext>()), sp);
+			});
+			services.TryAddSingleton<ISagaTimeoutStore>(sp => sp.GetRequiredService<MongoDbSagaTimeoutStore>());
 		}
 	}
 
@@ -167,5 +174,13 @@ public static class SagaBuilderMongoDbExtensions
 		services.AddKeyedSingleton<ISagaStore>("mongodb", (sp, _) => sp.GetRequiredService<MongoDbSagaStore>());
 		services.TryAddKeyedSingleton<ISagaStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ISagaStore>("mongodb"));
+
+		// The durable timeout store, registered before WithTimeouts() can add the in-memory default, so
+		// timeouts survive a restart alongside the saga state waiting for them. TryAdd keeps a host's own.
+		services.TryAddSingleton(sp => Excalibur.Saga.Storage.Durable.DurableSagaTimeoutStore.WithHostServices(new MongoDbSagaTimeoutStore(
+			sp.GetRequiredService<IMongoClient>(),
+			sp.GetRequiredService<IOptions<MongoDbSagaOptions>>().Value,
+			sp.GetRequiredService<ITenantContext>()), sp));
+		services.TryAddSingleton<ISagaTimeoutStore>(sp => sp.GetRequiredService<MongoDbSagaTimeoutStore>());
 	}
 }

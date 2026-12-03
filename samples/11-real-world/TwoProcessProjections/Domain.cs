@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
@@ -48,8 +48,21 @@ public sealed record OrderLineAdded : DomainEvent
 }
 
 /// <summary>The write model.</summary>
+[MessageName("Order")]
 public sealed class Order : AggregateRoot
 {
+	/// <summary>Initializes a new order that receives its identifier from its first event.</summary>
+	public Order()
+	{
+	}
+
+	/// <summary>Initializes an order the repository is about to load.</summary>
+	/// <param name="id">The order identifier; the repository loads the stream this names.</param>
+	public Order(string id)
+		: base(id)
+	{
+	}
+
 	/// <summary>Gets the customer the order belongs to.</summary>
 	public string CustomerId { get; private set; } = string.Empty;
 

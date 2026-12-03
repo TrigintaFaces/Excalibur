@@ -50,7 +50,6 @@ public sealed class AddMessageSigningKeyProviderShould
 		_ = services.AddDispatchSecurityMiddleware(static options =>
 		{
 			options.Encryption.EnableEncryption = true;
-			options.RateLimiting.EnableRateLimiting = true;
 			options.Authentication.EnableAuthentication = false;
 		});
 
@@ -224,7 +223,6 @@ public sealed class AddMessageSigningKeyProviderShould
 			{
 				options.Signing.EnableSigning = true;
 				options.Encryption.EnableEncryption = false;
-				options.RateLimiting.EnableRateLimiting = false;
 				options.Authentication.EnableAuthentication = false;
 			})
 		},

@@ -15,6 +15,10 @@ Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.DefaultTtlSeconds.get -> int
 Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.DefaultTtlSeconds.set -> void
 Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.PartitionKeyPath.get -> string!
 Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.PartitionKeyPath.set -> void
+Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.TimeoutContainerName.get -> string!
+Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.TimeoutContainerName.set -> void
+Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.TimeoutLeaseSeconds.get -> int
+Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.TimeoutLeaseSeconds.set -> void
 Excalibur.Saga.CosmosDb.CosmosDbSagaOptions.Validate() -> void
 Excalibur.Saga.CosmosDb.CosmosDbSagaStore
 Excalibur.Saga.CosmosDb.CosmosDbSagaStore.CosmosDbSagaStore(Microsoft.Azure.Cosmos.CosmosClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Saga.CosmosDb.CosmosDbSagaOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Saga.CosmosDb.CosmosDbSagaStore!>! logger, Excalibur.Dispatch.Serialization.DispatchJsonSerializer! serializer, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
@@ -33,5 +37,5 @@ Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder.ConnectionString(string! connection
 Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder.ContainerName(string! containerName) -> Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder!
 Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder.DatabaseName(string! databaseName) -> Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder!
 Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder.Endpoint(string! endpoint, string! authKey) -> Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder!
-Excalibur.Saga.CosmosDb.SagaBuilderCosmosDbExtensions
-static Excalibur.Saga.CosmosDb.SagaBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!
+Microsoft.Extensions.DependencyInjection.SagaBuilderCosmosDbExtensions
+static Microsoft.Extensions.DependencyInjection.SagaBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.CosmosDb.ICosmosDbSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!

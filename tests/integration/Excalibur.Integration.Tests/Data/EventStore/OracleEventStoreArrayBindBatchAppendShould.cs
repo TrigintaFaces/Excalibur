@@ -308,7 +308,6 @@ public sealed class OracleEventStoreArrayBindBatchAppendShould : IClassFixture<O
 			() => new OracleConnection(_fixture.ConnectionString),
 			NullLogger<OracleEventStore>.Instance,
 			tenantContext: SingleTenantTestContext.Instance,
-			payloadSerializer: null,
 			schema: _fixture.Schema,
 			table: _fixture.TableName);
 }

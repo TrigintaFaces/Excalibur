@@ -11,7 +11,11 @@ namespace Excalibur.EventSourcing.TieredStorage;
 internal static class ColdArchiveBatch
 {
 	internal static IReadOnlyList<StoredEvent> Snapshot(IReadOnlyList<StoredEvent> events) =>
-		events.Select(e => e with { EventData = e.EventData?.ToArray(), Metadata = e.Metadata?.ToArray() }).ToArray();
+		events.Select(static e =>
+		{
+			if (e is null) { throw new InvalidOperationException("The archive contains a null event."); }
+			return e with { EventData = e.EventData?.ToArray(), Metadata = e.Metadata?.ToArray() };
+		}).ToArray();
 
 	internal static List<StoredEvent> GetAdditions(
 		KeyedTenantPartition tenant,
@@ -25,7 +29,8 @@ internal static class ColdArchiveBatch
 			return [];
 		}
 
-		var aggregateType = expectedAggregateType ?? submitted[0].AggregateType;
+		var first = submitted[0] ?? throw new InvalidOperationException("The archive contains a null event.");
+		var aggregateType = expectedAggregateType ?? first.AggregateType;
 		var versions = Validate(existing, tenant, aggregateId, aggregateType);
 		_ = Validate(submitted, tenant, aggregateId, aggregateType);
 		var eventIds = existing.ToDictionary(e => e.EventId, StringComparer.Ordinal);
@@ -84,7 +89,8 @@ internal static class ColdArchiveBatch
 		{
 			// A legacy null tenant is owned by the exact tenant-qualified object key. A present
 			// conflicting term is never normalized away or replaced with ambient tenant context.
-			if (storedEvent.Version < 0 || storedEvent.GlobalPosition < 0 || storedEvent.EventData is null || ErasedEventMarker.IsErased(storedEvent.EventType)
+			if (storedEvent is null || string.IsNullOrWhiteSpace(storedEvent.EventId) || string.IsNullOrWhiteSpace(storedEvent.EventType)
+				|| storedEvent.Version < 0 || storedEvent.GlobalPosition < 0 || storedEvent.EventData is null || ErasedEventMarker.IsErased(storedEvent.EventType)
 				|| !string.Equals(storedEvent.AggregateId, aggregateId, StringComparison.Ordinal)
 				|| !string.Equals(storedEvent.AggregateType, aggregateType, StringComparison.Ordinal)
 				|| (storedEvent.TenantId is not null
@@ -103,9 +109,9 @@ internal static class ColdArchiveBatch
 		string.Equals(left.EventId, right.EventId, StringComparison.Ordinal)
 		&& string.Equals(left.EventType, right.EventType, StringComparison.Ordinal)
 		&& left.Timestamp == right.Timestamp
-		// Zero denotes unavailable position provenance, including archives written by older
-		// aggregate-load mappings. A duplicate receipt retains the stored record unchanged.
-		&& (left.GlobalPosition == 0 || right.GlobalPosition == 0 || left.GlobalPosition == right.GlobalPosition)
+		// No position (null, or 0 in archives written before positions were nullable) denotes unavailable
+		// position provenance. A duplicate receipt retains the stored record unchanged.
+		&& (left.GlobalPosition is null or 0 || right.GlobalPosition is null or 0 || left.GlobalPosition == right.GlobalPosition)
 		&& SameBytes(left.EventData, right.EventData)
 		&& SameBytes(left.Metadata, right.Metadata);
 

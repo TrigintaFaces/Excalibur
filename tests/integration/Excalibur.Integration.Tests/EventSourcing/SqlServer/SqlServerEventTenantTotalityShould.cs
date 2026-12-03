@@ -72,8 +72,8 @@ public sealed class SqlServerEventTenantTotalityShould(SqlServerEventStoreContai
 		await ExecuteAsync(
 			"""
 			INSERT INTO [dbo].[EventStoreEvents]
-				([Position], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp])
-			VALUES (7001, N'e-1', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET());
+				([Position], [BatchFirstPosition], [BatchEventCount], [AppendKind], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp])
+			VALUES (7001, 7001, 1, 0, N'e-1', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET());
 			""").ConfigureAwait(false);
 
 		var stored = await ScalarAsync<string>(
@@ -104,8 +104,8 @@ public sealed class SqlServerEventTenantTotalityShould(SqlServerEventStoreContai
 		await ExecuteAsync(
 			"""
 			INSERT INTO [dbo].[EventStoreEvents]
-				([Position], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId])
-			VALUES (7002, N'e-1', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET(), N'acme');
+				([Position], [BatchFirstPosition], [BatchEventCount], [AppendKind], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId])
+			VALUES (7002, 7002, 1, 0, N'e-1', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET(), N'acme');
 			""").ConfigureAwait(false);
 
 		var stored = await ScalarAsync<string>(
@@ -130,12 +130,14 @@ public sealed class SqlServerEventTenantTotalityShould(SqlServerEventStoreContai
 		var write = async () => await ExecuteAsync(
 			"""
 			INSERT INTO [dbo].[EventStoreEvents]
-				([Position], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId])
-			VALUES (7003, N'e-null', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET(), NULL);
+				([Position], [BatchFirstPosition], [BatchEventCount], [AppendKind], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId])
+			VALUES (7003, 7003, 1, 0, N'e-null', N'agg-1', N'Order', N'Created', 0x01, 1, SYSDATETIMEOFFSET(), NULL);
 			""").ConfigureAwait(false);
 
-		_ = await write.ShouldThrowAsync<SqlException>(
+		var error = await write.ShouldThrowAsync<SqlException>(
 			"an explicit NULL tenant must be refused by the database, not silently accepted");
+		error.Number.ShouldBe(515);
+		error.Message.ShouldContain("'TenantId'");
 	}
 
 	private void RequireDocker() =>

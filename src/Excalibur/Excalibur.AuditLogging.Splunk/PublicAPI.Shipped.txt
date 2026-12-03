@@ -24,9 +24,9 @@ Excalibur.AuditLogging.Splunk.SplunkBatchOptions.SplunkBatchOptions() -> void
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.EnableCompression.get -> bool
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.EnableCompression.set -> void
-Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecEndpoint.get -> System.Uri!
+Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecEndpoint.get -> System.Uri?
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecEndpoint.set -> void
-Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecToken.get -> string!
+Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecToken.get -> string?
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.HecToken.set -> void
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.SplunkConnectionOptions() -> void
 Excalibur.AuditLogging.Splunk.SplunkConnectionOptions.ValidateCertificate.get -> bool

@@ -50,11 +50,11 @@ public class StaticPipelineBenchmarks
 	private DeterministicQueryHandler _queryHandler = null!;
 
 	// Simulated middleware chains for decomposition comparison
-	private Func<Task<IMessageResult>> _noMiddlewareChain = null!;
-	private Func<Task<IMessageResult>> _beforeOnlyChain = null!;
-	private Func<Task<IMessageResult>> _afterOnlyChain = null!;
-	private Func<Task<IMessageResult>> _beforeAfterChain = null!;
-	private Func<Task<IMessageResult>> _tryCatchChain = null!;
+	private Func<ValueTask<IMessageResult>> _noMiddlewareChain = null!;
+	private Func<ValueTask<IMessageResult>> _beforeOnlyChain = null!;
+	private Func<ValueTask<IMessageResult>> _afterOnlyChain = null!;
+	private Func<ValueTask<IMessageResult>> _beforeAfterChain = null!;
+	private Func<ValueTask<IMessageResult>> _tryCatchChain = null!;
 
 	// FrozenDictionary for decomposition info lookup
 	private FrozenDictionary<Type, DecompositionInfo> _decompositionCache = null!;
@@ -121,7 +121,7 @@ public class StaticPipelineBenchmarks
 	[BenchmarkCategory("StaticPipeline")]
 	public Task DirectHandlerInvocation_Command()
 	{
-		return _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+		return _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None).AsTask();
 	}
 
 	/// <summary>
@@ -131,7 +131,7 @@ public class StaticPipelineBenchmarks
 	[BenchmarkCategory("StaticPipeline")]
 	public Task<DeterministicQueryResult> DirectHandlerInvocation_Query()
 	{
-		return _queryHandler.HandleAsync(_deterministicQuery, CancellationToken.None);
+		return _queryHandler.HandleAsync(_deterministicQuery, SharedHandlerContext.Instance, CancellationToken.None).AsTask();
 	}
 
 	#endregion
@@ -143,7 +143,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Decomposition")]
-	public Task<IMessageResult> NoMiddleware_Pipeline()
+	public ValueTask<IMessageResult> NoMiddleware_Pipeline()
 	{
 		return _noMiddlewareChain();
 	}
@@ -154,7 +154,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Decomposition")]
-	public Task<IMessageResult> BeforeOnly_Middleware()
+	public ValueTask<IMessageResult> BeforeOnly_Middleware()
 	{
 		return _beforeOnlyChain();
 	}
@@ -165,7 +165,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Decomposition")]
-	public Task<IMessageResult> AfterOnly_Middleware()
+	public ValueTask<IMessageResult> AfterOnly_Middleware()
 	{
 		return _afterOnlyChain();
 	}
@@ -176,7 +176,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Decomposition")]
-	public Task<IMessageResult> BeforeAfter_Middleware()
+	public ValueTask<IMessageResult> BeforeAfter_Middleware()
 	{
 		return _beforeAfterChain();
 	}
@@ -187,7 +187,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Decomposition")]
-	public Task<IMessageResult> TryCatch_Middleware()
+	public ValueTask<IMessageResult> TryCatch_Middleware()
 	{
 		return _tryCatchChain();
 	}
@@ -235,7 +235,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult> FullPipeline_DeterministicCommand()
+	public ValueTask<IMessageResult> FullPipeline_DeterministicCommand()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_deterministicCommand, context, CancellationToken.None);
@@ -247,7 +247,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult> FullPipeline_NonDeterministicCommand()
+	public ValueTask<IMessageResult> FullPipeline_NonDeterministicCommand()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_nonDeterministicCommand, context, CancellationToken.None);
@@ -258,7 +258,7 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult> FullPipeline_WithReusedContext()
+	public ValueTask<IMessageResult> FullPipeline_WithReusedContext()
 	{
 		_reusableContext.Items.Clear();
 		return _dispatcher.DispatchAsync(_deterministicCommand, _reusableContext, CancellationToken.None);
@@ -277,7 +277,7 @@ public class StaticPipelineBenchmarks
 	{
 		for (int i = 0; i < 100; i++)
 		{
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 		}
 	}
 
@@ -321,7 +321,7 @@ public class StaticPipelineBenchmarks
 	{
 		for (int i = 0; i < 10; i++)
 		{
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 		}
 	}
 
@@ -356,32 +356,32 @@ public class StaticPipelineBenchmarks
 
 	#region Middleware Chain Builders
 
-	private Func<Task<IMessageResult>> BuildNoMiddlewareChain()
+	private Func<ValueTask<IMessageResult>> BuildNoMiddlewareChain()
 	{
 		return async () =>
 		{
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 			return MessageResult.Success();
 		};
 	}
 
-	private Func<Task<IMessageResult>> BuildBeforeOnlyChain()
+	private Func<ValueTask<IMessageResult>> BuildBeforeOnlyChain()
 	{
 		return async () =>
 		{
 			// Before phase - validation/logging
 			_ = _deterministicCommand.Id;
 
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 			return MessageResult.Success();
 		};
 	}
 
-	private Func<Task<IMessageResult>> BuildAfterOnlyChain()
+	private Func<ValueTask<IMessageResult>> BuildAfterOnlyChain()
 	{
 		return async () =>
 		{
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 
 			// After phase - metrics/cleanup
 			_ = _deterministicCommand.Value;
@@ -389,14 +389,14 @@ public class StaticPipelineBenchmarks
 		};
 	}
 
-	private Func<Task<IMessageResult>> BuildBeforeAfterChain()
+	private Func<ValueTask<IMessageResult>> BuildBeforeAfterChain()
 	{
 		return async () =>
 		{
 			// Before phase
 			_ = _deterministicCommand.Id;
 
-			await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+			await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 
 			// After phase
 			_ = _deterministicCommand.Value;
@@ -404,7 +404,7 @@ public class StaticPipelineBenchmarks
 		};
 	}
 
-	private Func<Task<IMessageResult>> BuildTryCatchChain()
+	private Func<ValueTask<IMessageResult>> BuildTryCatchChain()
 	{
 		return async () =>
 		{
@@ -413,7 +413,7 @@ public class StaticPipelineBenchmarks
 
 			try
 			{
-				await _commandHandler.HandleAsync(_deterministicCommand, CancellationToken.None);
+				await _commandHandler.HandleAsync(_deterministicCommand, SharedHandlerContext.Instance, CancellationToken.None);
 				return MessageResult.Success();
 			}
 			catch
@@ -468,12 +468,12 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	public sealed class DeterministicCommandHandler : IActionHandler<DeterministicCommand>
 	{
-		public Task HandleAsync(DeterministicCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(DeterministicCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Minimal work to prevent optimization
 			_ = action.Id;
 			_ = action.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -482,9 +482,9 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	public sealed class DeterministicQueryHandler : IActionHandler<DeterministicQuery, DeterministicQueryResult>
 	{
-		public Task<DeterministicQueryResult> HandleAsync(DeterministicQuery action, CancellationToken cancellationToken)
+		public ValueTask<DeterministicQueryResult> HandleAsync(DeterministicQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult(new DeterministicQueryResult
+			return ValueTask.FromResult(new DeterministicQueryResult
 			{
 				Count = 1,
 				Items = [action.SearchTerm]
@@ -497,10 +497,10 @@ public class StaticPipelineBenchmarks
 	/// </summary>
 	public sealed class NonDeterministicCommandHandler : IActionHandler<NonDeterministicCommand>
 	{
-		public Task HandleAsync(NonDeterministicCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(NonDeterministicCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action.TenantId;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

@@ -10,7 +10,7 @@ namespace Excalibur.EventSourcing.Sharding;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Shard resolution is O(1) dictionary lookup -- well under the &lt; 1us target.
+/// Mapped tenants use an ordinal dictionary lookup without evaluating options.
 /// </para>
 /// <para>
 /// When <see cref="ShardMapOptions.DefaultShardId"/> is configured, unknown tenants
@@ -22,26 +22,35 @@ internal sealed class InMemoryTenantShardMap : ITenantShardMap
 {
 	private readonly Dictionary<string, ShardInfo> _tenantToShard;
 	private readonly Dictionary<string, ShardInfo> _shards;
-	private readonly ShardInfo? _defaultShard;
+	private readonly Lazy<ShardInfo?> _defaultShard;
 
 	internal InMemoryTenantShardMap(
 		Dictionary<string, ShardInfo> shards,
 		Dictionary<string, string> tenantMappings,
-		ShardMapOptions options)
+		Func<string?> defaultShardId)
 	{
 		ArgumentNullException.ThrowIfNull(shards);
 		ArgumentNullException.ThrowIfNull(tenantMappings);
-		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(defaultShardId);
 
-		_shards = shards;
+		_shards = new Dictionary<string, ShardInfo>(shards, StringComparer.Ordinal);
+		foreach (var (key, shard) in _shards)
+		{
+			ArgumentException.ThrowIfNullOrWhiteSpace(key);
+			if (shard is null || !string.Equals(key, shard.ShardId, StringComparison.Ordinal))
+			{
+				throw new ArgumentException("Each shard dictionary key must exactly match its ShardInfo.ShardId.", nameof(shards));
+			}
+		}
 
 		// Build tenant -> shard lookup
 		_tenantToShard = new Dictionary<string, ShardInfo>(
-			tenantMappings.Count, StringComparer.OrdinalIgnoreCase);
+			tenantMappings.Count, StringComparer.Ordinal);
 
 		foreach (var (tenantId, shardId) in tenantMappings)
 		{
-			if (!shards.TryGetValue(shardId, out var shardInfo))
+			ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+			if (!_shards.TryGetValue(shardId, out var shardInfo))
 			{
 				throw new InvalidOperationException(
 					$"Tenant '{tenantId}' is mapped to shard '{shardId}' which does not exist.");
@@ -50,17 +59,14 @@ internal sealed class InMemoryTenantShardMap : ITenantShardMap
 			_tenantToShard[tenantId] = shardInfo;
 		}
 
-		// Resolve default shard
-		if (options.DefaultShardId is not null)
+		// Do not resolve options while DI is constructing the map: the options validator depends on it.
+		_defaultShard = new Lazy<ShardInfo?>(() =>
 		{
-			if (!shards.TryGetValue(options.DefaultShardId, out var defaultShard))
-			{
-				throw new InvalidOperationException(
-					$"Default shard '{options.DefaultShardId}' does not exist in the shard map.");
-			}
-
-			_defaultShard = defaultShard;
-		}
+			if (defaultShardId() is not { } id) { return null; }
+			return _shards.TryGetValue(id, out var shard)
+				? shard
+				: throw new InvalidOperationException($"Default shard '{id}' does not exist in the shard map.");
+		});
 	}
 
 	/// <inheritdoc />
@@ -73,9 +79,10 @@ internal sealed class InMemoryTenantShardMap : ITenantShardMap
 			return shardInfo;
 		}
 
-		if (_defaultShard is not null)
+		// Registry inspection must not evaluate options: options validation itself inspects this map.
+		if (_defaultShard.Value is { } defaultShard)
 		{
-			return _defaultShard;
+			return defaultShard;
 		}
 
 		throw new TenantShardNotFoundException(tenantId);

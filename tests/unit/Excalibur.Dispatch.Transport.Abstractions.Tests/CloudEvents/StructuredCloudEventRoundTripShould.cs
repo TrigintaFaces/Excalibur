@@ -263,7 +263,7 @@ public sealed class StructuredCloudEventRoundTripShould
         {
             cancellationToken.ThrowIfCancellationRequested();
             Sent.Add(message);
-            return Task.FromResult(new SendResult { IsSuccess = true, MessageId = message.Id });
+            return Task.FromResult(SendResult.Success(message.Id));
         }
 
         public Task<BatchSendResult> SendBatchAsync(IReadOnlyList<TransportMessage> messages, CancellationToken cancellationToken)

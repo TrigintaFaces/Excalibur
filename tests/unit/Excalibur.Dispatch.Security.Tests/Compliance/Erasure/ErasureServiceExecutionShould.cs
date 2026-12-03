@@ -122,9 +122,11 @@ public sealed class ErasureServiceExecutionShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 		A.CallTo(() => _store.RecordCompletionAsync(requestId, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			// Applied is what the old bare Task meant: the completion was recorded.
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 
 		// Act
 		var result = await CreateKeyShredOnlySut().ExecuteAsync(requestId, CancellationToken.None)
@@ -355,6 +357,7 @@ public sealed class ErasureServiceExecutionShould
 	[InlineData(ErasureRequestStatus.Cancelled)]
 	[InlineData(ErasureRequestStatus.Failed)]
 	[InlineData(ErasureRequestStatus.PartiallyCompleted)]
+	[InlineData(ErasureRequestStatus.AwaitingRetentionConvergence)]
 	public async Task GenerateCertificateAsync_ThrowsForAllNonCompletedStatuses(ErasureRequestStatus nonCompletedStatus)
 	{
 		// Arrange
@@ -382,7 +385,7 @@ public sealed class ErasureServiceExecutionShould
 	{
 		// Arrange
 		var request = CreateValidRequest();
-		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 		A.CallTo(() => _dataInventoryService.DiscoverAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
 			.Returns(DataInventory.Empty("user-123"));
@@ -402,7 +405,7 @@ public sealed class ErasureServiceExecutionShould
 		// Arrange
 		var request = CreateValidRequest(gracePeriodOverride: TimeSpan.FromMinutes(1));
 
-		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 		A.CallTo(() => _dataInventoryService.DiscoverAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
 			.Returns(DataInventory.Empty("user-123"));
@@ -422,7 +425,7 @@ public sealed class ErasureServiceExecutionShould
 		// Arrange
 		var request = CreateValidRequest(gracePeriodOverride: TimeSpan.FromDays(365));
 
-		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 		A.CallTo(() => _dataInventoryService.DiscoverAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
 			.Returns(DataInventory.Empty("user-123"));
@@ -449,7 +452,7 @@ public sealed class ErasureServiceExecutionShould
 			CreatedAt = DateTimeOffset.UtcNow
 		};
 
-		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _legalHoldService.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.WithHolds([holdInfo]));
 
 		// Act
@@ -546,6 +549,34 @@ public sealed class ErasureServiceExecutionShould
 		// Act & Assert
 		await Should.ThrowAsync<ErasureOperationException>(
 			() => _sut.RequestErasureAsync(request, CancellationToken.None)).ConfigureAwait(false);
+	}
+
+	[Fact]
+	public async Task RequestErasureAsync_SchedulesTheGracePeriodFromTheInjectedClock()
+	{
+		// The scheduled execution instant is the injected clock plus the grace period, not the wall clock.
+		var now = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+		var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(now);
+		var sut = new ErasureService(
+			_store,
+			_keyAdmin,
+			Microsoft.Extensions.Options.Options.Create(_erasureOptions),
+			NullLogger<ErasureService>.Instance,
+			TestDataSubjectHasher.Instance,
+			new NoLegalHoldsService(),
+			null,
+			null,
+			TestRetentions.None, TestMintLedger.None,
+			timeProvider: clock);
+		DateTimeOffset? scheduled = null;
+		A.CallTo(() => _store.SaveRequestAsync(A<ErasureRequest>._, A<DateTimeOffset>._, A<CancellationToken>._))
+			.Invokes((ErasureRequest _, DateTimeOffset at, CancellationToken _) => scheduled = at)
+			.Returns(Task.CompletedTask);
+
+		var result = await sut.RequestErasureAsync(CreateValidRequest(TimeSpan.FromDays(3)), CancellationToken.None);
+
+		result.Status.ShouldBe(ErasureRequestStatus.Scheduled);
+		scheduled.ShouldBe(now + TimeSpan.FromDays(3));
 	}
 
 	[Fact]

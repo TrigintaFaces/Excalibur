@@ -16,7 +16,7 @@ namespace Excalibur.Dispatch.Observability.Http;
 /// Producer-side middleware that injects the ambient W3C trace context
 /// (<c>traceparent</c>/<c>tracestate</c>) onto the outgoing message context so the
 /// transport-serialized envelope carries it and the distributed trace continues
-/// producer → consumer. Symmetric with the inbound <see cref="W3CTraceContextMiddleware"/>.
+/// producer → consumer. The inbound side is continued by the tracing middleware.
 /// </summary>
 /// <remarks>
 /// <para>

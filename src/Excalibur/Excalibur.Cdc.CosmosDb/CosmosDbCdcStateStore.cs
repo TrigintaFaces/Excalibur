@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.ComponentModel.DataAnnotations;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -57,6 +58,18 @@ public sealed class CosmosDbCdcStateStoreOptions
 	public bool CreateContainerIfNotExists { get; set; } = true;
 
 	/// <summary>
+	/// Gets or sets how long a processor lease may go unrenewed before another instance may take it over.
+	/// </summary>
+	/// <remarks>
+	/// The owning processor renews the lease at the start of every batch and with every checkpoint, so this must
+	/// exceed the longest gap between two batches (the poll interval plus the time one batch takes to handle).
+	/// Expiry is judged by the instance waiting for the lease, from how long it has itself observed the lease
+	/// unchanged, so no two clocks are compared. The default matches the Cosmos DB change feed processor's lease
+	/// expiration.
+	/// </remarks>
+	public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(60);
+
+	/// <summary>
 	/// Validates the options for a store that builds its own client from <see cref="ConnectionString"/>.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">Thrown if the options are invalid.</exception>
@@ -86,14 +99,26 @@ public sealed class CosmosDbCdcStateStoreOptions
 		{
 			throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, PropertyRequiredFormat, nameof(ContainerId)));
 		}
+
+		if (LeaseDuration <= TimeSpan.Zero)
+		{
+			throw new InvalidOperationException($"{nameof(LeaseDuration)} must be greater than zero.");
+		}
 	}
 }
 
 /// <summary>
 /// CosmosDb-based implementation of CDC state store.
 /// </summary>
-public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
+public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore, ICosmosDbCdcProcessorLease
 {
+	private const string LeaseIdSuffix = ":lease";
+
+	// Identifies THIS store instance as a lease owner. Not a secret and not a security boundary: it only has to
+	// differ between instances, which is why a random GUID is enough.
+	private readonly string _ownerId = Guid.NewGuid().ToString("N");
+	private readonly ConcurrentDictionary<string, LeaseState> _leases = new(StringComparer.Ordinal);
+
 	private readonly CosmosClient _client;
 	private readonly CosmosDbCdcStateStoreOptions _options;
 	private readonly ILogger<CosmosDbCdcStateStore> _logger;
@@ -268,26 +293,154 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
 			UpdatedAt = DateTimeOffset.UtcNow,
 		};
 
+		// FENCED: the checkpoint is written in one transactional batch with a renewal of this instance's lease,
+		// conditioned on the lease ETag this instance last wrote. If another instance has taken the lease over,
+		// the condition fails and NEITHER write applies, so a superseded instance cannot move the checkpoint.
 		for (var attempt = 1; ; attempt++)
 		{
-			try
+			// Re-establishing the lease on every attempt is what separates "another instance owns it" (refused)
+			// from "a concurrent save by THIS instance renewed it first" (retried against the new ETag).
+			if (!await TryAcquireAsync(processorName, cancellationToken).ConfigureAwait(false))
 			{
-				_ = await _container!.UpsertItemAsync(
-					document,
-					new PartitionKey(processorName),
-					cancellationToken: cancellationToken).ConfigureAwait(false);
+				throw new CdcLeadershipSupersededException(
+					$"CDC processor '{processorName}' does not hold its lease: another instance owns it, so this checkpoint was not written.");
+			}
 
+			var state = _leases[processorName];
+
+			using var response = await _container!.CreateTransactionalBatch(new PartitionKey(processorName))
+				.ReplaceItem(LeaseId(processorName), NewLease(processorName), new TransactionalBatchItemRequestOptions { IfMatchEtag = state.HeldEtag })
+				.UpsertItem(document)
+				.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+
+			if (response.IsSuccessStatusCode)
+			{
+				state.HeldEtag = response[0].ETag;
 				break;
 			}
-			catch (CosmosException ex)
-				when (ex.StatusCode == HttpStatusCode.Conflict && attempt < SaveConflictRetryAttempts)
+
+			if (response[0].StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.NotFound)
 			{
-				LogPositionSaveRetriedAfterConflict(processorName, attempt);
+				state.HeldEtag = null;
+				if (attempt < SaveConflictRetryAttempts)
+				{
+					continue;
+				}
+
+				throw new CdcLeadershipSupersededException(
+					$"CDC processor '{processorName}' lost its lease to another instance; this checkpoint was not written.");
 			}
+
+			if (!(IsConcurrentWriteStatus((int)response.StatusCode) && attempt < SaveConflictRetryAttempts))
+			{
+				throw new CosmosException(
+					$"CDC checkpoint batch for processor '{processorName}' failed: {response.ErrorMessage}",
+					response.StatusCode,
+					0,
+					response.ActivityId,
+					response.RequestCharge);
+			}
+
+			LogPositionSaveRetriedAfterConflict(processorName, attempt);
 		}
 
 		LogPositionSaved(processorName, position.ToString());
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The lease is a document beside the checkpoint, in the same partition, so the two can be written in one
+	/// transactional batch. Renewal and takeover are <c>Replace</c> calls conditioned on the ETag read; creation
+	/// is a <c>Create</c>, which only one instance can win. An instance that does not own the lease takes it over
+	/// only after it has itself observed the same ETag, unchanged, for <see cref="CosmosDbCdcStateStoreOptions.LeaseDuration"/>:
+	/// no timestamp written by another machine is compared with this one's clock.
+	/// </remarks>
+	Task<bool> ICosmosDbCdcProcessorLease.TryAcquireAsync(string processorName, CancellationToken cancellationToken) =>
+		TryAcquireAsync(processorName, cancellationToken);
+
+	private async Task<bool> TryAcquireAsync(string processorName, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(processorName);
+		ObjectDisposedException.ThrowIf(_disposed, this);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var state = _leases.GetOrAdd(processorName, static _ => new LeaseState());
+		var partitionKey = new PartitionKey(processorName);
+		var leaseId = LeaseId(processorName);
+
+		// Bounded: each lost race means another write to the lease landed in between, so the next read sees it.
+		for (var attempt = 1; attempt <= SaveConflictRetryAttempts; attempt++)
+		{
+			ItemResponse<CdcLeaseDocument> current;
+			try
+			{
+				current = await _container!.ReadItemAsync<CdcLeaseDocument>(leaseId, partitionKey, cancellationToken: cancellationToken)
+					.ConfigureAwait(false);
+			}
+			catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+			{
+				try
+				{
+					var created = await _container!.CreateItemAsync(NewLease(processorName), partitionKey, cancellationToken: cancellationToken)
+						.ConfigureAwait(false);
+					state.HeldEtag = created.ETag;
+					return true;
+				}
+				catch (CosmosException conflict) when (conflict.StatusCode == HttpStatusCode.Conflict)
+				{
+					continue;
+				}
+			}
+
+			var owned = string.Equals(current.Resource?.Owner, _ownerId, StringComparison.Ordinal);
+			if (!owned)
+			{
+				state.HeldEtag = null;
+				var now = TimeProvider.System.GetTimestamp();
+				if (!string.Equals(state.ObservedEtag, current.ETag, StringComparison.Ordinal))
+				{
+					state.ObservedEtag = current.ETag;
+					state.ObservedAt = now;
+					return false;
+				}
+
+				if (TimeProvider.System.GetElapsedTime(state.ObservedAt, now) < _options.LeaseDuration)
+				{
+					return false;
+				}
+			}
+
+			try
+			{
+				var renewed = await _container!.ReplaceItemAsync(
+					NewLease(processorName),
+					leaseId,
+					partitionKey,
+					new ItemRequestOptions { IfMatchEtag = current.ETag },
+					cancellationToken).ConfigureAwait(false);
+				state.HeldEtag = renewed.ETag;
+				state.ObservedEtag = null;
+				return true;
+			}
+			catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.NotFound)
+			{
+				// Somebody wrote the lease after the read. Re-read and decide again: it may have been this
+				// instance's own concurrent renewal, or a takeover.
+				state.HeldEtag = null;
+			}
+		}
+
+		return false;
+	}
+
+	private static string LeaseId(string processorName) => processorName + LeaseIdSuffix;
+
+	private static bool IsConcurrentWriteStatus(int status) =>
+		status is ConcurrentWriteConflictStatus or (int)HttpStatusCode.Conflict;
+
+	private CdcLeaseDocument NewLease(string processorName) =>
+		new() { Id = LeaseId(processorName), ProcessorName = processorName, Owner = _ownerId };
 
 	/// <inheritdoc/>
 	public async Task DeletePositionAsync(
@@ -356,6 +509,12 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
 		{
 			await SavePositionAsync(consumerId, cosmosPosition, cancellationToken).ConfigureAwait(false);
 		}
+		catch (CdcLeadershipSupersededException)
+		{
+			// Another instance owns this processor's lease, so nothing was written and nothing was compared:
+			// Contended, not RefusedAsStale. The owner's next checkpoint is the one that counts.
+			return CdcPositionSaveOutcome.Contended;
+		}
 		catch (CosmosException ex) when (IsConcurrentWriteConflict(ex))
 		{
 			// Contention, not a decision about which position should win. Until this was translated, a consumer
@@ -371,9 +530,8 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
 			// surfaces it when that budget is spent, which is the case being translated. 409 is kept because
 			// the retry loop already treats it as the conflict condition.
 			//
-			// 412 is deliberately NOT here. The upsert passes no ItemRequestOptions and therefore no
-			// IfMatchEtag, so there is no precondition to fail: an arm for it could never fire, and keeping
-			// one would advertise an optimistic-concurrency check this store does not perform.
+			// 412 is deliberately NOT here. The only precondition is the lease ETag in the fenced batch, and a
+			// failure of it is translated into CdcLeadershipSupersededException before it can reach this filter.
 			//
 			// 429 is deliberately NOT here either. A spent throttle budget means under-provisioned
 			// throughput, not transient contention, and reporting it as Contended would tell the caller to
@@ -382,7 +540,7 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
 			return CdcPositionSaveOutcome.Contended;
 		}
 
-		// No watermark guard on this store: the write is unconditional, so a completed write advanced.
+		// The write is fenced by the processor lease, not compared by position: a completed write advanced.
 		return CdcPositionSaveOutcome.Advanced;
 	}
 
@@ -545,6 +703,34 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore
 	/// silently resumes from the beginning on every restart. The names chosen here are exactly what the
 	/// camelCase policy already produced, so documents written before this annotation still read back.
 	/// </remarks>
+	private sealed class LeaseState
+	{
+		public string? HeldEtag { get; set; }
+
+		public string? ObservedEtag { get; set; }
+
+		public long ObservedAt { get; set; }
+	}
+
+	/// <summary>
+	/// The processor lease document. Lives in the checkpoint's partition so both can be written in one batch;
+	/// dual-annotated for the same reason as <see cref="CdcStateDocument"/>.
+	/// </summary>
+	private sealed class CdcLeaseDocument
+	{
+		[JsonPropertyName("id")]
+		[Newtonsoft.Json.JsonProperty("id")]
+		public string Id { get; set; } = string.Empty;
+
+		[JsonPropertyName("processorName")]
+		[Newtonsoft.Json.JsonProperty("processorName")]
+		public string ProcessorName { get; set; } = string.Empty;
+
+		[JsonPropertyName("owner")]
+		[Newtonsoft.Json.JsonProperty("owner")]
+		public string Owner { get; set; } = string.Empty;
+	}
+
 	private sealed class CdcStateDocument
 	{
 		/// <summary>

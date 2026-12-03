@@ -48,6 +48,8 @@ public static class GrpcTransportServiceCollectionExtensions
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when <paramref name="services"/> or <paramref name="configuration"/> is null.
 	/// </exception>
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddGrpcTransport(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -98,10 +100,8 @@ public static class GrpcTransportServiceCollectionExtensions
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when <paramref name="services"/> or <paramref name="configuration"/> is null.
 	/// </exception>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "AOT-safe: IConfiguration.Bind() requires reflection -- see Action<T> overload as AOT alternative")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "AOT-safe: IConfiguration.Bind() requires dynamic code -- see Action<T> overload as AOT alternative")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddGrpcTransport(
 		this IServiceCollection services,
 		string name,
@@ -141,14 +141,14 @@ public static class GrpcTransportServiceCollectionExtensions
 			name,
 			(sp, _) => CreateChannel(NamedOptions(sp, name).Value));
 
-		services.AddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.AddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var channel = sp.GetRequiredKeyedService<GrpcChannel>(name);
 			var logger = sp.GetRequiredService<ILogger<GrpcTransportSender>>();
 			return new GrpcTransportSender(channel, NamedOptions(sp, name), logger).WithCloudEventEncoding();
 		});
 
-		services.AddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.AddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var channel = sp.GetRequiredKeyedService<GrpcChannel>(name);
 			var logger = sp.GetRequiredService<ILogger<GrpcTransportReceiver>>();
@@ -159,7 +159,7 @@ public static class GrpcTransportServiceCollectionExtensions
 		{
 			var channel = sp.GetRequiredKeyedService<GrpcChannel>(name);
 			var logger = sp.GetRequiredService<ILogger<GrpcTransportSubscriber>>();
-			return new GrpcTransportSubscriber(channel, NamedOptions(sp, name), logger);
+			return new GrpcTransportSubscriber(channel, NamedOptions(sp, name), logger).WithCloudEventDecoding(CloudEventBinding.StructuredOnly);
 		});
 
 		// Register in-memory DLQ manager for gRPC transport (gRPC has no native DLQ)
@@ -182,9 +182,13 @@ public static class GrpcTransportServiceCollectionExtensions
 		// name. The adapter MUST resolve the KEYED gRPC sender/channel (registered by 'name' above)
 		// explicitly — implicit construction would inject an unkeyed ITransportSender, which is not
 		// registered (throws) or cross-wires to another transport.
+		// The body serializer is the framework's message serializer, seated by AddDispatch with the same TryAdd,
+		// so the order of the two registrations does not matter.
+		services.TryAddSingleton<Excalibur.Dispatch.Serialization.DispatchJsonSerializer>();
 		services.AddKeyedSingleton<GrpcTransportAdapter>(name, (sp, key) => new GrpcTransportAdapter(
 			sp.GetRequiredKeyedService<GrpcChannel>(key),
 			sp.GetRequiredKeyedService<ITransportSender>(key),
+			sp.GetRequiredService<Excalibur.Dispatch.Serialization.DispatchJsonSerializer>(),
 			sp.GetRequiredService<ILogger<GrpcTransportAdapter>>()));
 		// Expose the keyed adapter as ITransportAdapter/ITransportHealthChecker under the same key.
 		services.AddKeyedSingleton<ITransportAdapter>(name, (sp, key) => sp.GetRequiredKeyedService<GrpcTransportAdapter>(key));

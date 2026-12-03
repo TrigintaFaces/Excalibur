@@ -75,6 +75,7 @@ public sealed class TestCsvStreamingHandler : IStreamingDocumentHandler<TestCsvD
 {
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		foreach (var row in document.Rows)
@@ -96,6 +97,7 @@ public sealed class ErrorThrowingStreamingHandler : IStreamingDocumentHandler<Te
 
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		var count = 0;
@@ -121,6 +123,7 @@ public sealed class CancellationAwareStreamingHandler : IStreamingDocumentHandle
 {
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		foreach (var row in document.Rows)
@@ -148,6 +151,7 @@ public sealed class CollectingStreamConsumerHandler : IStreamConsumerHandler<Tes
 
 	public async Task HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		await foreach (var doc in documents.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -170,6 +174,7 @@ public sealed class BatchingStreamConsumerHandler : IStreamConsumerHandler<TestB
 
 	public async Task HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var batch = new List<TestBatchDocument>();
@@ -204,6 +209,7 @@ public sealed class SlowStreamConsumerHandler : IStreamConsumerHandler<TestBatch
 
 	public async Task HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		await foreach (var doc in documents.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -224,6 +230,7 @@ public sealed class ErrorThrowingStreamConsumerHandler : IStreamConsumerHandler<
 
 	public async Task HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		await foreach (var doc in documents.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -251,6 +258,7 @@ public sealed class FilteringTransformHandler : IStreamTransformHandler<TestBatc
 
 	public async IAsyncEnumerable<TestBatchDocument> HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		await foreach (var doc in input.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -270,6 +278,7 @@ public sealed class MappingTransformHandler : IStreamTransformHandler<TestBatchD
 {
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		await foreach (var doc in input.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -288,6 +297,7 @@ public sealed class ErrorThrowingTransformHandler : IStreamTransformHandler<Test
 
 	public async IAsyncEnumerable<TestBatchDocument> HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		var count = 0;
@@ -315,6 +325,7 @@ public sealed class TrackingTransformHandler : IStreamTransformHandler<TestBatch
 
 	public async IAsyncEnumerable<TestBatchDocument> HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		await foreach (var doc in input.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -334,6 +345,7 @@ public sealed class SlowTransformHandler : IStreamTransformHandler<TestBatchDocu
 
 	public async IAsyncEnumerable<TestBatchDocument> HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		await foreach (var doc in input.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -377,6 +389,7 @@ public sealed class TestProgressHandler : IProgressDocumentHandler<TestProgressD
 	public async Task HandleAsync(
 		TestProgressDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		for (var i = 0; i < document.ItemCount; i++)
@@ -405,6 +418,7 @@ public sealed class ErrorThrowingProgressHandler : IProgressDocumentHandler<Test
 	public async Task HandleAsync(
 		TestProgressDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		for (var i = 0; i < document.ItemCount; i++)
@@ -433,6 +447,7 @@ public sealed class IndeterminateProgressHandler : IProgressDocumentHandler<Test
 	public async Task HandleAsync(
 		TestProgressDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		for (var i = 0; i < document.ItemCount; i++)
@@ -460,6 +475,7 @@ public sealed class MultiPhaseProgressHandler : IProgressDocumentHandler<TestPro
 	public async Task HandleAsync(
 		TestProgressDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var itemsPerPhase = document.ItemCount / Phases.Length;

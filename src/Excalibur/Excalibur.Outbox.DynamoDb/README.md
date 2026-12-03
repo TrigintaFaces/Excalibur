@@ -1,6 +1,6 @@
 # Excalibur.Outbox.DynamoDb
 
-AWS DynamoDB implementation of the cloud-native outbox pattern for reliable message delivery.
+AWS DynamoDB outbox store. It stores outbox messages and gives you a subscription over them; sending them is your code, and the subscription alone does not guarantee delivery (see Processing Messages below).
 
 ## Features
 
@@ -81,27 +81,72 @@ public class MyService
 
 ### Processing Messages with DynamoDB Streams
 
+**The subscription is a notification feed, not a delivery guarantee.** It reads; your loop sends and marks
+published. Nothing in the framework sends from it, retries a failed send, or sweeps for a message it did not
+deliver, so a loop built on the subscription alone is at-most-once:
+
+| Case | What happens |
+|---|---|
+| Stored while no subscription was running | Not delivered on the default options, which read each shard from its latest record. `ChangeFeedOptions.FromBeginning` replays every insert the stream still holds, including messages published since, so it redelivers them |
+| Feed retention | 24 hours ([DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html)) |
+| Resuming from a continuation token | Not supported; the first read fails |
+| Send failed and you recorded it with `IncrementRetryCountAsync` | Delivered again, immediately, with no backoff. Read `RetryCount` and stop at your own limit |
+| Send failed and nothing was recorded | Not delivered again by a running subscription |
+| Two subscriptions on one outbox | Both deliver every message. There is no lease |
+
 ```csharp
-// Subscribe to new outbox messages
-var subscription = await _outbox.SubscribeToNewMessagesAsync(
-    new ChangeFeedOptions { StartPosition = ChangeFeedStartPosition.Now },
-    ct);
+// The default start is the stream's latest record: a message stored before this line runs is NOT
+// delivered here. The scheduled sweep below is what finds it.
+var subscription = await _outbox.SubscribeToNewMessagesAsync(null, ct);
 
 await foreach (var change in subscription.ReadChangesAsync(ct))
 {
-    if (change.Document != null)
+    if (change.Document is null)
     {
-        // Publish to message broker
-        await _messageBroker.PublishAsync(change.Document);
+        continue;
+    }
 
-        // Mark as published
-        await _outbox.MarkAsPublishedAsync(
-            change.DocumentId,
-            change.PartitionKey,
-            ct);
+    try
+    {
+        await _messageBroker.PublishAsync(change.Document);
+        await _outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
+    }
+    catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
+    {
+        // Recording the failure rewrites the message, which puts it back on this feed.
+        await _outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
+    }
+    catch (Exception ex)
+    {
+        // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
+        _logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
     }
 }
 ```
+
+Run a sweep on a schedule as well, from one process. It is the only thing that finds a message the
+subscription did not deliver:
+
+```csharp
+var pending = await _outbox.GetPendingAsync(partitionKey, batchSize: 100, ct);
+
+foreach (var message in pending.Documents)
+{
+    await _messageBroker.PublishAsync(message);
+    await _outbox.MarkAsPublishedAsync(message.MessageId, partitionKey, ct);
+}
+```
+
+To see every stored-but-unpublished message across partitions:
+
+```bash
+# The pending index holds unpublished messages (default table and index names shown)
+aws dynamodb scan --table-name outbox --index-name ix_pk_createdAt \
+  --filter-expression "isPublished = :f" \
+  --expression-attribute-values '{":f":{"BOOL":false}}'
+```
+
+Receivers must be idempotent on `MessageId`: the subscription and the sweep can both deliver a message.
 
 ### Using with AWS Lambda
 

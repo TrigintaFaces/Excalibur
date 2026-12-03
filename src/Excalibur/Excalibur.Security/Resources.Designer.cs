@@ -331,15 +331,6 @@ namespace Excalibur.Security {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Rate limit algorithm {0} is not supported.
-        /// </summary>
-        internal static string RateLimitingMiddleware_UnsupportedAlgorithmFormat {
-            get {
-                return ResourceManager.GetString("RateLimitingMiddleware_UnsupportedAlgorithmFormat", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to Failed to rotate credential &apos;{0}&apos; - no writable stores available.
         /// </summary>
         internal static string SecureCredentialProvider_NoWritableStoresAvailableFormat {

@@ -29,6 +29,22 @@ Dispatch includes five built-in profiles optimized for common scenarios:
 | `batch` | Batch processing | 2 middleware |
 | `direct` | No middleware stages configured by the factory | 0 middleware |
 
+:::warning A profile name is a configuration choice, not a measurement
+These names describe **which middleware a profile seats**, not verified throughput and not a reliability
+ranking. `direct` is not established as faster than `strict` by its name; it is a profile that seats no
+middleware, and the difference you observe is whatever that middleware was doing.
+
+**A profile that omits a correctness check is not performing equivalent work to one that retains it.** So
+a comparison is only meaningful once both sides still satisfy your application's duplicate-handling,
+ordering and recovery requirements. Read the middleware list of the profile you select — the sections
+below enumerate each one — and confirm that what it drops is something you did not need, rather than
+something you have not noticed yet.
+
+The same caution applies to any other API whose name contains a performance word, including
+`DispatchTelemetryOptions.CreateThroughputProfile`: the name states an intent, and your own measurement
+on your own workload is the only thing that states a result.
+:::
+
 ## Using Pipeline Profiles
 
 ### Select a Profile
@@ -333,7 +349,7 @@ builder.Services.AddDispatch(dispatch =>
 
 ### Direct Profile
 
-Zero-middleware profile with correlation and context management handled by the dispatcher. The dated [benchmark observations](../performance/competitor-comparison.md) include a 96 B command fixture result, with 72 B historically attributed to ambient-context publication; that causal attribution is not established by the allocation total alone. Allocation depends on the workload, runtime and ambient async-local state; this is not a universal floor or a maximum-throughput guarantee.
+Zero-middleware profile with correlation and context management handled by the dispatcher. The [benchmark observations](../performance/index.md) record a **48 B** command fixture result on the default registration, measured 2 December 2026, and **24 B** with singleton promotion configured. An earlier epoch measured 96 B and attributed 72 B of it to ambient-context publication; the allocation total alone never established that attribution, and ambient publication is in any case opt-in (`AddMessageContextAccessor()`), so a host that has not registered it pays none of it. Allocation depends on the workload, runtime and registration; this is not a universal floor or a maximum-throughput guarantee.
 
 **Middleware:** None (handled at Dispatcher level)
 

@@ -284,8 +284,10 @@ scope ends. Routing predicates and profile matchers are evaluated per message, i
 messages of the same CLR type with different data or tenant context.
 
 Source-generated call-site forwarding preserves the dispatcher contract; it does not inline the
-configured middleware chain or guarantee allocation-free dispatch. See
-[Source Generators](../advanced/source-generators.md#staticpipelinegenerator) and the
+configured middleware chain or guarantee allocation-free dispatch. Every dispatch publishes the current
+message context for the duration of the handler so that a nested dispatch can find its parent, and that
+publication allocates. See
+[Source Generators](../advanced/source-generators.md#dispatchactionextensiongenerator) and the
 [background middleware ownership contract](../middleware/built-in.md#background-execution-middleware).
 
 ### Async-only Disposable Middleware

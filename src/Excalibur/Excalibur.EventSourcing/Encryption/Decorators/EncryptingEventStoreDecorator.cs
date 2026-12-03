@@ -33,6 +33,11 @@ namespace Excalibur.EventSourcing.Encryption.Decorators;
 /// <item><see cref="EncryptionMode.Disabled"/>: Pass through without transformation</item>
 /// </list>
 /// </para>
+/// <para>
+/// Both append entry points validate stream identifiers and required arguments before encryption or
+/// storage access. With valid arguments, pre-cancelled calls stop before personal fields are mutated,
+/// including when encryption is disabled or the store is configured read-only.
+/// </para>
 /// </remarks>
 public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator, IEventStoreErasure
 {
@@ -64,8 +69,9 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 	/// subject's own key, so destroying that key crypto-shreds only that subject's personal fields (GDPR erasure).
 	/// </param>
 	/// <param name="eventSerializer">
-	/// The event serializer used to materialize a stored event back into its domain event on load, so its personal
-	/// fields can be decrypted, and to resolve the event's runtime type from its stored name.
+	/// The event serializer used to resolve an event's runtime type from its stored name and to materialize its
+	/// payload, so personal fields can be encrypted before append and decrypted on load. It must be the host's
+	/// serializer, the one that encoded the payloads this decorator receives.
 	/// </param>
 	/// <param name="options">The encryption configuration options.</param>
 	/// <param name="tenantContext">
@@ -114,10 +120,12 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 	public override async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
+		ValidateAppendArguments(aggregateId, aggregateType, events);
+		cancellationToken.ThrowIfCancellationRequested();
 		var mode = _options.Value.Mode;
 
 		if (mode == EncryptionMode.DecryptOnlyReadOnly)
@@ -132,9 +140,8 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 				.ConfigureAwait(false);
 		}
 
-		// EncryptAndDecrypt / EncryptNewDecryptAll: encrypt event data before writing.
-		// AppendAsync receives IDomainEvent (pre-serialization), so we encrypt the serialized
-		// field bytes inline on each event using the registered encryption provider.
+		// EncryptAndDecrypt / EncryptNewDecryptAll: encrypt the personal fields of each serialized event
+		// before writing.
 		var encryptedEvents = await EncryptEventsAsync(events, aggregateType, cancellationToken).ConfigureAwait(false);
 		return await _inner.AppendAsync(aggregateId, aggregateType, encryptedEvents, expectedVersion, cancellationToken)
 			.ConfigureAwait(false);
@@ -161,56 +168,90 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 		CancellationToken cancellationToken)
 		=> RequireInnerErasure().IsErasedAsync(aggregateId, aggregateType, cancellationToken);
 
-	private async ValueTask<IEnumerable<IDomainEvent>> EncryptEventsAsync(
-		IEnumerable<IDomainEvent> events,
+	private static void ValidateAppendArguments(string aggregateId, string aggregateType, IEnumerable<EventData> events)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		ArgumentNullException.ThrowIfNull(events);
+	}
+
+	private async ValueTask<IReadOnlyList<EventData>> EncryptEventsAsync(
+		IEnumerable<EventData> events,
 		string aggregateType,
 		CancellationToken cancellationToken)
 	{
 		// Per-subject field encryption: encrypt each [PersonalData] field of a data-subject event under that
-		// subject's own key, in place, BEFORE the inner store serializes it — so the bytes reach the store with
-		// the subject's personal fields already ciphertext ("at rest"), and destroying the subject's key renders
-		// only that subject's fields unrecoverable (GDPR crypto-shred) while non-personal structure stays readable.
-		// An event with no [DataSubjectId] is left untouched (the cryptor no-ops), so non-personal events flow through.
-		var result = new List<IDomainEvent>();
+		// subject's own key BEFORE the inner store writes it, so the bytes reach the store with the subject's
+		// personal fields already ciphertext ("at rest"), and destroying the subject's key renders only that
+		// subject's fields unrecoverable (GDPR crypto-shred) while non-personal structure stays readable.
+		var result = new List<EventData>();
 		foreach (var evt in events)
 		{
-			// The aggregate type is what decides WHICH key protects these fields. An aggregate type under a
-			// declared erasure retention must survive an erasure of the subject and stay readable, so its
-			// fields are protected by a key of that type's own rather than by the subject key the erasure
-			// destroys. Every other type resolves to the subject key exactly as before.
-			await _subjectFieldCryptor.EncryptFieldsAsync(evt, aggregateType, cancellationToken)
-				.ConfigureAwait(false);
-			result.Add(evt);
+			ArgumentNullException.ThrowIfNull(evt);
+			result.Add(await EncryptSubjectFieldsAsync(evt, aggregateType, cancellationToken).ConfigureAwait(false));
 		}
 
 		return result;
 	}
 
-	[UnconditionalSuppressMessage(
-		"ReflectionAnalysis",
-		"IL2026:RequiresUnreferencedCode",
-		Justification =
-			"Encryption envelope deserialization uses JsonSerializer for a known type at runtime.")]
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification =
-			"Encryption envelope deserialization uses JsonSerializer for a known type at runtime.")]
+	private async ValueTask<EventData> EncryptSubjectFieldsAsync(
+		EventData evt,
+		string aggregateType,
+		CancellationToken cancellationToken)
+	{
+		// A resolution failure propagates rather than passing the event through: an event this decorator
+		// cannot inspect may carry personal data, and writing it unencrypted would silently defeat the
+		// decorator's purpose.
+		var eventType = _eventSerializer.ResolveType(evt.EventType);
+
+		// Byte-identical passthrough for a type declaring no [PersonalData] members: there is nothing to
+		// encrypt, and the decision is a cached property of the type. The question is whether the type
+		// carries the attribute AT ALL, not whether a member is encryptable: a type whose only personal
+		// member cannot be encrypted must still reach the cryptor, which is what refuses it.
+		if (!SubjectFieldCryptor.DeclaresPersonalData(eventType))
+		{
+			return evt;
+		}
+
+		var domainEvent = _eventSerializer.DeserializeEvent(evt.Data.ToArray(), eventType);
+
+		// The aggregate type is what decides WHICH key protects these fields. An aggregate type under a
+		// declared erasure retention must survive an erasure of the subject and stay readable, so its
+		// fields are protected by a key of that type's own rather than by the subject key the erasure
+		// destroys. Every other type resolves to the subject key. An event with no [DataSubjectId] is left
+		// untouched by the cryptor.
+		await _subjectFieldCryptor.EncryptFieldsAsync(domainEvent, aggregateType, cancellationToken)
+			.ConfigureAwait(false);
+
+		// A type the host declared as stored unencrypted, with no member that can be encrypted: nothing was
+		// changed, so the caller's bytes are written as they came rather than a re-serialization of them.
+		if (!SubjectFieldCryptor.HasPersonalDataFields(eventType))
+		{
+			return evt;
+		}
+
+		return new EventData(evt.EventId, evt.EventType, evt.OccurredAt, _eventSerializer.SerializeEvent(domainEvent), evt.Metadata);
+	}
+
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
 		// Skip magic bytes and deserialize the encrypted data envelope
 		// The format is: [EXCR magic (4 bytes)][JSON envelope]
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
-		return System.Text.Json.JsonSerializer.Deserialize<EncryptedData>(envelopeData)
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
+		return System.Text.Json.JsonSerializer.Deserialize(
+			   envelopeData,
+			   EventSourcingEncryptionJsonContext.Default.EncryptedData)
 			   ?? throw new EncryptionException(
 				   Resources.Encryption_FailedToDeserializeEncryptedDataEnvelope);
 	}
 
 	private async ValueTask<IReadOnlyList<StoredEvent>> DecryptEventsAsync(
 		IReadOnlyList<StoredEvent> events,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		EncryptionContext? boundContext = null,
+		EncryptionMode? boundMode = null)
 	{
-		var mode = _options.Value.Mode;
+		var mode = boundMode ?? _options.Value.Mode;
 
 		if (mode == EncryptionMode.Disabled)
 		{
@@ -221,18 +262,19 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 
 		foreach (var evt in events)
 		{
-			// A tombstoned event carries no payload: there is nothing to decrypt and nothing to rewrite, so
-			// it passes through untouched. Without this the load path dereferenced the absent payload.
-			if (evt.EventData is null)
+			cancellationToken.ThrowIfCancellationRequested();
+			// Erasure markers may retain replacement payload bytes. Neither those nor their metadata
+			// require keys or type resolution; preserve the marker exactly as the store returned it.
+			if (evt.EventData is null || ErasedEventMarker.IsErased(evt.EventType))
 			{
 				results.Add(evt);
 				continue;
 			}
 
 			// 1. Legacy whole-blob decrypt (mixed-mode migration: data written by the whole-blob provider path).
-			var decryptedEventData = await TryDecryptFieldAsync(evt.EventData, cancellationToken).ConfigureAwait(false);
+			var decryptedEventData = await TryDecryptFieldAsync(evt.EventData, cancellationToken, boundContext).ConfigureAwait(false);
 			var decryptedMetadata = evt.Metadata is not null
-				? await TryDecryptFieldAsync(evt.Metadata, cancellationToken).ConfigureAwait(false)
+				? await TryDecryptFieldAsync(evt.Metadata, cancellationToken, boundContext).ConfigureAwait(false)
 				: null;
 
 			var current = ReferenceEquals(decryptedEventData, evt.EventData) && ReferenceEquals(decryptedMetadata, evt.Metadata)
@@ -290,7 +332,8 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 		return stored with { EventData = reserialized };
 	}
 
-	private async ValueTask<byte[]> TryDecryptFieldAsync(byte[] data, CancellationToken cancellationToken)
+	private async ValueTask<byte[]> TryDecryptFieldAsync(byte[] data, CancellationToken cancellationToken,
+		EncryptionContext? boundContext = null)
 	{
 		if (!EncryptedData.IsFieldEncrypted(data))
 		{
@@ -302,7 +345,7 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 					   ?? throw new EncryptionException(
 						   Resources.Encryption_NoProviderCanDecrypt);
 
-		return await provider.DecryptAsync(encryptedData, CurrentEncryptionContext(), cancellationToken).ConfigureAwait(false);
+		return await provider.DecryptAsync(encryptedData, boundContext ?? CurrentEncryptionContext(), cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -319,6 +362,12 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
 
+		if (serviceType == typeof(IEventStoreStreamReader)
+			&& Inner.GetService(serviceType) is IEventStoreStreamReader reader)
+		{
+			return new EncryptingStreamReader(this, reader);
+		}
+
 		if (serviceType == typeof(ITransactionalEventStore)
 			&& Inner.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore transactional)
 		{
@@ -326,6 +375,78 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 		}
 
 		return null;
+	}
+
+	private void RequirePartition(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(tenant);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
+		if (!KeyedTenantPartition.FromContext(_tenantContext).Equals(tenant))
+		{
+			throw new InvalidOperationException("The requested stream is outside the reader's authorized tenant.");
+		}
+		cancellationToken.ThrowIfCancellationRequested();
+	}
+
+	private sealed class EncryptingStreamReader(EncryptingEventStoreDecorator outer, IEventStoreStreamReader inner)
+		: IEventStoreStreamReader
+	{
+		public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+			CancellationToken cancellationToken)
+		{
+			outer.RequirePartition(tenant, aggregateId, aggregateType, cancellationToken);
+			return inner.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken);
+		}
+
+		public async ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			ArgumentOutOfRangeException.ThrowIfLessThan(afterVersion, -1);
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+			outer.RequirePartition(tenant, aggregateId, aggregateType, cancellationToken);
+			var options = outer._options.Value;
+			var mode = options.Mode;
+			var context = new EncryptionContext
+			{
+				TenantId = tenant.TenantId,
+				Purpose = options.DefaultPurpose,
+				RequireFipsCompliance = options.RequireFipsCompliance,
+			};
+			cancellationToken.ThrowIfCancellationRequested();
+			var events = await inner.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount, cancellationToken)
+				.ConfigureAwait(false);
+			cancellationToken.ThrowIfCancellationRequested();
+
+			// Validate the entire page before any key access, including when transformation is disabled.
+			var count = events.Count;
+			if (count < 0 || count > maxCount)
+			{
+				throw new InvalidOperationException("The stream reader exceeded the requested page bound.");
+			}
+			// IReadOnlyList does not guarantee immutable membership. A decrypt callback must not swap
+			// a later row after validation and thereby send an unvalidated owner to a key provider.
+			var page = new StoredEvent[count];
+			for (var index = 0; index < page.Length; index++)
+			{
+				page[index] = events[index];
+			}
+			var cursor = afterVersion;
+			foreach (var row in page)
+			{
+				if (row is null || cursor == long.MaxValue || row.Version != cursor + 1
+					|| !string.Equals(row.TenantId, tenant.TenantId, StringComparison.Ordinal)
+					|| !string.Equals(row.AggregateId, aggregateId, StringComparison.Ordinal)
+					|| !string.Equals(row.AggregateType, aggregateType, StringComparison.Ordinal))
+				{
+					throw new InvalidOperationException("The stream reader returned a noncontiguous page or a different stream identity.");
+				}
+				cursor = row.Version;
+			}
+			return await outer.DecryptEventsAsync(page, cancellationToken, context, mode).ConfigureAwait(false);
+		}
 	}
 
 	private sealed class EncryptingTransactionalView(
@@ -336,11 +457,14 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 		public async ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)
 		{
+			ValidateAppendArguments(aggregateId, aggregateType, events);
+			ArgumentNullException.ThrowIfNull(stageOutbox);
+			cancellationToken.ThrowIfCancellationRequested();
 			var mode = outer._options.Value.Mode;
 
 			if (mode == EncryptionMode.DecryptOnlyReadOnly)
@@ -362,10 +486,8 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 	/// Builds the encryption context for the operation in flight, binding the tenant it is running as.
 	/// </summary>
 	/// <remarks>
-	/// Falls back to the configured default ONLY when no tenant context is registered at all, which is
-	/// the single-tenant composition -- there a constant is the correct answer and always was, so this
-	/// keeps existing single-tenant ciphertext decryptable. A multi-tenant host always resolves a tenant
-	/// and therefore always gets real separation, which is the case the defect was about.
+	/// Ordinary loads resolve the required tenant context here. Bounded reads instead pass an explicit
+	/// context captured from their authorized partition before storage is invoked.
 	/// </remarks>
 	private EncryptionContext CurrentEncryptionContext() => new()
 	{

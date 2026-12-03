@@ -4,7 +4,6 @@
 using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing.DependencyInjection;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -13,8 +12,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using MongoDB.Driver;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.MongoDB;
 
-namespace Excalibur.EventSourcing.MongoDB;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring MongoDB event sourcing on <see cref="IEventSourcingBuilder"/>.
@@ -49,10 +50,6 @@ public static class EventSourcingBuilderMongoDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IEventSourcingBuilder UseMongoDB(
 		this IEventSourcingBuilder builder,
 		Action<IMongoDBEventSourcingBuilder> configure)
@@ -78,10 +75,6 @@ public static class EventSourcingBuilderMongoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		MongoDBEventSourcingBuilder mongoBuilder,
@@ -108,7 +101,8 @@ public static class EventSourcingBuilderMongoDbExtensions
 		// Register ValidateOnStart + validator
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<MongoDbEventStoreOptions>, MongoDbEventStoreOptionsValidator>());
-		builder.Services.AddOptions<MongoDbEventStoreOptions>().ValidateOnStart();
+		builder.Services.AddOptions<MongoDbEventStoreOptions>()
+			.ValidateOnStart();
 
 		// Register store based on connection path
 		if (hasBuilderConnection)
@@ -157,9 +151,7 @@ public static class EventSourcingBuilderMongoDbExtensions
 			sp.GetRequiredService<IMongoClient>(),
 			sp.GetRequiredService<IOptions<MongoDbEventStoreOptions>>(),
 			sp.GetRequiredService<ILogger<MongoDbEventStore>>(),
-			sp.GetRequiredService<ITenantContext>(),
-			sp.GetService<ISerializer>(),
-			sp.GetService<IPayloadSerializer>()));
+			sp.GetRequiredService<ITenantContext>()));
 
 		services.TryAddKeyedSingleton<IEventStore>(
 			"mongodb", (sp, _) => sp.GetRequiredService<MongoDbEventStore>());
@@ -182,9 +174,7 @@ public static class EventSourcingBuilderMongoDbExtensions
 		_ = services.AddTenantAwareStore<IEventStore, MongoDbEventStore>(sp => new MongoDbEventStore(
 			sp.GetRequiredService<IOptions<MongoDbEventStoreOptions>>(),
 			sp.GetRequiredService<ILogger<MongoDbEventStore>>(),
-			sp.GetRequiredService<ITenantContext>(),
-			sp.GetService<ISerializer>(),
-			sp.GetService<IPayloadSerializer>()));
+			sp.GetRequiredService<ITenantContext>()));
 
 		services.TryAddKeyedSingleton<IEventStore>(
 			"mongodb", (sp, _) => sp.GetRequiredService<MongoDbEventStore>());

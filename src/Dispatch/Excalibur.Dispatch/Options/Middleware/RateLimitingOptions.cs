@@ -4,6 +4,7 @@
 
 using Excalibur.Dispatch.Middleware.Resilience;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Options.Middleware;
 
 /// <summary>
@@ -31,7 +32,7 @@ public sealed class RateLimitingOptions
 	/// </value>
 	public RateLimitOptions DefaultLimit { get; set; } = new()
 	{
-		Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+		Algorithm = RateLimitAlgorithm.TokenBucket,
 		TokenLimit = 100,
 		ReplenishmentPeriod = TimeSpan.FromSeconds(1),
 		TokensPerPeriod = 100,
@@ -45,7 +46,7 @@ public sealed class RateLimitingOptions
 	/// </value>
 	public RateLimitOptions GlobalLimit { get; set; } = new()
 	{
-		Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+		Algorithm = RateLimitAlgorithm.TokenBucket,
 		TokenLimit = 1000,
 		ReplenishmentPeriod = TimeSpan.FromSeconds(1),
 		TokensPerPeriod = 1000,
@@ -62,4 +63,21 @@ public sealed class RateLimitingOptions
 	/// </summary>
 	/// <value>The current <see cref="BypassRateLimitingForTypes"/> value.</value>
 	public string[]? BypassRateLimitingForTypes { get; set; }
+
+	/// <summary>
+	/// Gets or sets the partition a message is charged to, or <see langword="null"/> for the default partition.
+	/// </summary>
+	/// <value>
+	/// A selector such as <see cref="RateLimitPartitionKeys.User"/> or <see cref="RateLimitPartitionKeys.FirstOf"/>; when
+	/// it is not set or returns <see langword="null"/>, a message is charged by tenant (when
+	/// <see cref="EnablePerTenantLimiting"/> is on) and message type.
+	/// </value>
+	public Func<IDispatchMessage, IMessageContext, string?>? PartitionKeySelector { get; set; }
+
+	/// <summary>
+	/// Gets limits for partitions named by <see cref="PartitionKeySelector"/>, such as <c>tenant:acme</c>; any other
+	/// selected partition uses <see cref="DefaultLimit"/>.
+	/// </summary>
+	/// <value>The current <see cref="PartitionLimits"/> value.</value>
+	public Dictionary<string, RateLimitOptions> PartitionLimits { get; init; } = new(StringComparer.Ordinal);
 }

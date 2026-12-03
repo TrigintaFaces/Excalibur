@@ -26,3 +26,10 @@ public sealed class AzureServiceBusCollection : ICollectionFixture<AzureServiceB
 /// </summary>
 [CollectionDefinition(ContainerCollections.AwsSqs)]
 public sealed class AwsSqsCollection : ICollectionFixture<AwsSqsContainerFixture>;
+
+/// <summary>
+/// Collection definition for RabbitMQ integration tests.
+/// Serializes execution across test classes that share the broker container.
+/// </summary>
+[CollectionDefinition(ContainerCollections.RabbitMQ)]
+public sealed class RabbitMqCollection : ICollectionFixture<RabbitMqContainerFixture>;

@@ -9,20 +9,28 @@ namespace Excalibur.Workflows;
 /// </summary>
 /// <remarks>
 /// The engine records every non-deterministic decision to the workflow journal and reconstructs instance
-/// state by replaying it. The idempotency key for each step is derived deterministically as
-/// <c>instanceId + ":" + stepOrdinal</c>; deduplication is journal-native — a journaled
-/// <see cref="ActivityCompleted"/> short-circuits re-execution on replay.
+/// state by replaying it. An instance runs in episodes: each replays the journal, runs the body until it
+/// completes or must wait for a timer, a signal or a retry, journals what it waits for, and ends. A worker
+/// resumes the instance when the instance index says it is due (<see cref="IWorkflowResumer"/>).
 /// </remarks>
 public interface IWorkflowExecutor
 {
 	/// <summary>
-	/// Starts a new durable workflow instance.
+	/// Starts a new durable workflow instance and runs its first episode.
 	/// </summary>
+	/// <remarks>
+	/// The instance is created in the instance index and claimed by this call before anything is journaled,
+	/// so no worker runs it concurrently with its starter. The returned task completes when the first
+	/// episode ends: the workflow completed or failed, or it is waiting for a timer, a signal or a retry and
+	/// will be resumed when due. When the instance already exists this call does nothing; the existing
+	/// instance is resumed when it is due. An engine condition during the first episode (a journal conflict,
+	/// a store fault) is rethrown after the instance is released for retry; the instance is not failed.
+	/// </remarks>
 	/// <param name="workflowName">The registered workflow name to start.</param>
 	/// <param name="instanceId">The caller-assigned workflow instance identifier.</param>
-	/// <param name="input">The workflow input.</param>
+	/// <param name="input">The workflow input, of the input type the workflow was registered with.</param>
 	/// <param name="cancellationToken">A token to observe for cancellation.</param>
-	/// <returns>A task that completes when the instance has been durably started.</returns>
+	/// <returns>A task that completes when the first episode has ended.</returns>
 	ValueTask StartAsync(string workflowName, string instanceId, object input, CancellationToken cancellationToken);
 
 	/// <summary>
@@ -32,9 +40,13 @@ public interface IWorkflowExecutor
 	/// Delivery is exactly-once into the workflow journal: the signal is admitted to a dedup-keyed signal
 	/// inbox on <paramref name="signalId"/>, so re-delivering the same <paramref name="signalId"/> is a
 	/// no-op. The producer supplies a stable <paramref name="signalId"/> (a server-generated one would
-	/// defeat deduplication). The running instance drains the inbox into its journal at a deterministic
-	/// replay boundary; the signal never writes the instance journal directly.
+	/// defeat deduplication). After admitting the signal this call wakes the instance in the instance index,
+	/// so a worker on any node resumes it, and the instance drains the inbox into its journal at a
+	/// deterministic step. A producer that does not see this call complete must retry it with the same
+	/// signal id. A signal to an instance that has completed, failed, been terminated or continued as new is
+	/// refused.
 	/// </remarks>
+	/// <exception cref="WorkflowNotRunningException">The instance's journal is terminal.</exception>
 	/// <param name="instanceId">The target workflow instance identifier.</param>
 	/// <param name="signalName">The signal name a workflow body awaits via <c>WaitForSignalAsync</c>.</param>
 	/// <param name="signalId">A stable, producer-supplied identifier used to deduplicate redelivery.</param>
@@ -77,4 +89,18 @@ public interface IWorkflowExecutor
 	/// <param name="cancellationToken">A token to observe for cancellation.</param>
 	/// <returns>The projected <see cref="WorkflowState"/>, or <see langword="null"/> when the instance does not exist.</returns>
 	ValueTask<WorkflowState?> GetStateAsync(string instanceId, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Terminates a workflow instance: journals <see cref="WorkflowTerminated"/> against a history read as
+	/// non-terminal, retrying on a conflict, then wakes the instance so its index entry is released as
+	/// terminal. An instance whose journal cannot be replayed can still be terminated.
+	/// </summary>
+	/// <param name="instanceId">The target workflow instance identifier.</param>
+	/// <param name="reason">The reason recorded with the termination.</param>
+	/// <param name="cancellationToken">A token to observe for cancellation.</param>
+	/// <returns>
+	/// <see langword="true"/> when this call terminated the instance; <see langword="false"/> when no such
+	/// instance exists or its journal was already terminal.
+	/// </returns>
+	ValueTask<bool> TerminateAsync(string instanceId, string reason, CancellationToken cancellationToken);
 }

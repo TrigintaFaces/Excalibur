@@ -389,8 +389,8 @@ dotnet add package Excalibur.Hosting.Web`}
 function PerformanceShowcaseSection() {
   const docs = useDocsBase();
   const metrics: { value: string; label: string; detail: string }[] = [
-    { value: '96 B', label: 'Allocated per command', detail: 'Historical managed fixture, 17 October 2026; 96 B in each of three processes.' },
-    { value: '~60 ns', label: 'Command dispatch overhead', detail: 'Historical managed fixture, 17 October 2026; median of three processes with a no-op handler.' },
+    { value: '48 B', label: 'Allocated per command', detail: 'Managed fixture, 2 December 2026; default registration with a transient handler, byte-identical in each of three processes. 24 B with singleton promotion configured.' },
+    { value: '~76 ns', label: 'Command dispatch overhead', detail: 'Managed fixture, 2 December 2026; median of three processes, no-op handler, default registration. One machine, not a guarantee.' },
   ];
 
   return (

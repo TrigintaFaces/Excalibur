@@ -115,7 +115,7 @@ public sealed class ConsumersDiscoverCapabilitiesThroughGetServiceShould
 			options,
 			outboxStore,
 			new DispatchJsonSerializer(),
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			NullLogger<OutboxProcessor>.Instance,
 			envelopeDeserializer: null,
 			deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance,

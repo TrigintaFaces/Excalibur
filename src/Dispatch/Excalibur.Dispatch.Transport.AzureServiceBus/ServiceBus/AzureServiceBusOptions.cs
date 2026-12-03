@@ -33,6 +33,31 @@ public sealed class AzureServiceBusOptions
 	public string? ConnectionString { get; set; }
 
 	/// <summary>
+	/// Gets or sets the name of a connection string to take <see cref="ConnectionString"/> from, instead of
+	/// setting that property directly.
+	/// </summary>
+	/// <value>
+	/// The connection name to resolve from the <c>ConnectionStrings</c> configuration section, or
+	/// <see langword="null"/> to use <see cref="ConnectionString"/> as given.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// Set this when the namespace is provisioned by a host that injects its connection string under a
+	/// name — a .NET Aspire app host that adds an Azure Service Bus resource and references this project
+	/// writes <c>ConnectionStrings__{name}</c> into it. Without this, that injected value is never read and
+	/// the connection string has to be copied across by hand.
+	/// </para>
+	/// <para>
+	/// When set, the resolved value REPLACES <see cref="ConnectionString"/>; setting both is contradictory
+	/// and the name is the more specific instruction. Resolution happens once, at startup, and refuses a name
+	/// that resolves to nothing rather than silently leaving the transport unconfigured — which, since a null
+	/// connection string here means "authenticate with a managed identity", would otherwise turn a missing
+	/// connection name into a confusing identity failure at first use.
+	/// </para>
+	/// </remarks>
+	public string? ConnectionStringName { get; set; }
+
+	/// <summary>
 	/// Gets or sets a value indicating whether to authenticate with a managed identity against
 	/// <see cref="Namespace"/> rather than a connection string.
 	/// </summary>
@@ -44,6 +69,21 @@ public sealed class AzureServiceBusOptions
 	/// </summary>
 	/// <value>The transport type. Default is <see cref="ServiceBusTransportType.AmqpTcp"/>.</value>
 	public ServiceBusTransportType TransportType { get; set; } = ServiceBusTransportType.AmqpTcp;
+
+	/// <summary>
+	/// Gets or sets a value indicating whether a published message is also a binary-mode CloudEvent.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default. Set <see langword="false"/> to publish the plain message, which carries
+	/// no CloudEvents attributes.
+	/// </value>
+	/// <remarks>
+	/// By default every message is a CloudEvent under the AMQP 1.0 binding (cloudEvents_ application properties): <c>specversion</c> (<c>1.0</c>), <c>id</c> (the
+	/// message id), <c>type</c> (the declared <c>[MessageName]</c>, or the CLR type's full name when none is
+	/// declared), <c>source</c> (the destination) and <c>time</c>, with the serialized payload as the body and
+	/// its media type as the data content type. Any consumer of that binding can type and deduplicate it.
+	/// </remarks>
+	public bool PublishCloudEventAttributes { get; set; } = true;
 
 	/// <summary>
 	/// Gets or sets the sending configuration.

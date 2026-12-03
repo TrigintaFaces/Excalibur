@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Kafka Transport Sample
 // ======================
@@ -19,7 +19,6 @@ using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Messaging;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport.Kafka;
 using Excalibur.Dispatch.ErrorHandling;
@@ -75,7 +74,8 @@ builder.Services.AddDispatch(dispatch =>
 // ============================================================
 // The outbox pattern ensures messages are persisted before sending,
 // providing at-least-once delivery guarantees.
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInMemoryInboxStore();
 // The inbox/outbox processors require an EXPLICIT dead-letter decision. There is no default, so
 // that no deployment can ever silently discard a message it failed to deliver. This sample chooses
@@ -85,12 +85,7 @@ builder.Services.AddInMemoryInboxStore();
 // only durable IDeadLetterQueue the framework ships; on any other store, implement the interface.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
-
-// Set default remote bus for outbox processing
-builder.Services.Configure<RoutingOptions>(static opts =>
-	opts.DefaultRemoteBusName = "kafka");
 
 // ============================================================
 // Configure Kafka transport (Single Entry Point)
@@ -123,6 +118,11 @@ builder.Services.AddKafkaTransport("kafka", kafka =>
 
 // Add CloudEvents support for Kafka (separate from transport builder)
 builder.Services.AddCloudEventsForKafka();
+
+// Deliver received records to the handlers. The pump refuses to start without a dead-letter destination,
+// because a record that fails for good would otherwise be lost.
+builder.Services.AddKafkaDeadLetterQueue("kafka");
+builder.Services.AddTransportInboundPump("kafka", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================
 // Build and start the host

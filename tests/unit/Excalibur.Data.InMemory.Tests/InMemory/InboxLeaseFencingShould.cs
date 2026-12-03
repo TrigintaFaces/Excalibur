@@ -76,25 +76,23 @@ public sealed class InboxLeaseFencingShould
 		return (store, messageId, termA, termB);
 	}
 
-	// SAFETY (headline) -- the lapsed caller cannot finalize the record of the caller that replaced it.
+	// LIVENESS (headline) -- the lapsed caller's completion is recorded: its effects have happened.
 	[Fact]
-	public async Task RefuseToCompleteUnderALapsedTerm()
+	public async Task RecordTheProcessedMarkFromALapsedHolder()
 	{
 		var (store, messageId, termA, _) = await LapsedReclaimAsync();
 		await using (store)
 		{
 			var ct = CancellationToken.None;
 
-			(await store.CompleteAsync(messageId, Handler, termA, ct)).ShouldBeFalse(
-				"A's lease had already lapsed and been reclaimed, so its finalize must take no effect");
+			(await store.CompleteAsync(messageId, Handler, termA, ct)).ShouldBeTrue(
+				"a lapsed holder's completion must still record the processed mark");
 
-			// The write must not merely REPORT failure -- it must not have happened.
-			(await store.IsProcessedAsync(messageId, Handler, ct)).ShouldBeFalse(
-				"B is still processing; A must not have marked B's entry terminal");
+			(await store.IsProcessedAsync(messageId, Handler, ct)).ShouldBeTrue();
 
 			var entry = await store.GetEntryAsync(messageId, Handler, ct);
 			entry.ShouldNotBeNull();
-			entry.Status.ShouldBe(InboxStatus.Processing, "the entry still belongs to B");
+			entry.Status.ShouldBe(InboxStatus.Processed, "the processed mark is recorded by whoever finishes");
 		}
 	}
 
@@ -167,7 +165,7 @@ public sealed class InboxLeaseFencingShould
 		{
 			var ct = CancellationToken.None;
 
-			(await store.CompleteAsync(messageId, Handler, termA, ct)).ShouldBeFalse();
+			(await store.FailAsync(messageId, Handler, termA, "A failed after losing its lease", ct)).ShouldBeFalse();
 
 			(await store.CompleteAsync(messageId, Handler, termB, ct)).ShouldBeTrue(
 				"the live holder must still finalize after the lapsed caller was fenced out");

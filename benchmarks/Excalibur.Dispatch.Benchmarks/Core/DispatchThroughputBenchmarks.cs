@@ -67,7 +67,7 @@ public class DispatchThroughputBenchmarks
 	/// Full dispatch with middleware - baseline measurement.
 	/// </summary>
 	[Benchmark(Baseline = true)]
-	public async Task<IMessageResult> FullDispatch_WithMiddleware()
+	public async ValueTask<IMessageResult> FullDispatch_WithMiddleware()
 	{
 		var context = _contextFactory.CreateContext();
 		return await _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -77,7 +77,7 @@ public class DispatchThroughputBenchmarks
 	/// Dispatch without awaiting - returns Task directly.
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult> Dispatch_NoAwait()
+	public ValueTask<IMessageResult> Dispatch_NoAwait()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -122,7 +122,7 @@ public class DispatchThroughputBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -148,7 +148,7 @@ public class DispatchThroughputBenchmarks
 		for (var i = 0; i < 100; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -219,11 +219,11 @@ public class DispatchThroughputBenchmarks
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestCommand command, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Fast synchronous completion
 			_ = command.OrderId;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

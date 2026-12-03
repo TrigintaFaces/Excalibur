@@ -46,7 +46,7 @@ public sealed class EncryptionTelemetryConformanceTests : EncryptionTelemetryCon
 {
 	/// <inheritdoc />
 	protected override IEncryptionTelemetry CreateTelemetry() =>
-		new EncryptionTelemetry();
+		new EncryptionTelemetry(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 	#region Meter Property Tests
 

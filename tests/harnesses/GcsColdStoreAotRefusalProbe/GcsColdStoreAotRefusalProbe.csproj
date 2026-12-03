@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot>
+    <!-- Warnings stay warnings: the publish log is half of what this probe checks. Registering the provider must
+         report IL2026 and IL3050 at the call site, naming the package. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.Gcs/Excalibur.EventSourcing.Gcs.csproj" />
+  </ItemGroup>
+</Project>

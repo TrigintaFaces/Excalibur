@@ -67,6 +67,29 @@ public interface IWorkflowSignalInbox
 	/// <param name="cancellationToken">A token to observe for cancellation.</param>
 	/// <returns>The admitted signals in arrival order.</returns>
 	ValueTask<IReadOnlyList<WorkflowSignalEntry>> DrainAsync(string instanceId, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Deletes admitted signals for an instance, so the inbox holds only signals not yet consumed.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The executor calls this only after the journal records the signal as consumed
+	/// (<see cref="SignalReceived"/>), or after the instance's journal is terminal and nothing will drain
+	/// its inbox again. Deleting a signal before then can lose it: an episode that crashed before its
+	/// <see cref="SignalReceived"/> append would find nothing to consume on resume.
+	/// </para>
+	/// <para>
+	/// Once a signal is deleted, its <c>signalId</c> no longer deduplicates in the inbox; a redelivery is
+	/// admitted again. The journal then deduplicates it: a signal id already recorded by a
+	/// <see cref="SignalReceived"/> is never consumed a second time, and is deleted at the next drain.
+	/// </para>
+	/// </remarks>
+	/// <param name="instanceId">The target workflow instance identifier.</param>
+	/// <param name="signalIds">The signals to delete, or <see langword="null"/> to delete every signal the
+	/// instance holds.</param>
+	/// <param name="cancellationToken">A token to observe for cancellation.</param>
+	/// <returns>The number of signals deleted.</returns>
+	ValueTask<int> RemoveAsync(string instanceId, IReadOnlyCollection<string>? signalIds, CancellationToken cancellationToken);
 }
 
 /// <summary>

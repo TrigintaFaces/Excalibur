@@ -16,7 +16,7 @@ public sealed class EncryptionTelemetryShould : IDisposable
 
 	public EncryptionTelemetryShould()
 	{
-		_sut = new EncryptionTelemetry();
+		_sut = new EncryptionTelemetry(new global::Tests.Shared.Helpers.TestMeterFactory());
 		_listener = new MeterListener();
 
 		_listener.InstrumentPublished = (instrument, listener) =>

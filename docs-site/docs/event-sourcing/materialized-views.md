@@ -515,7 +515,7 @@ services.AddMaterializedViews(builder =>
 ### 4. Query Views in Handlers
 
 ```csharp
-public class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery, OrderSummaryDto>
+public sealed class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery, OrderSummaryDto>
 {
     private readonly IMaterializedViewStore _viewStore;
 
@@ -524,8 +524,9 @@ public class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery, Order
         _viewStore = viewStore;
     }
 
-    public async Task<OrderSummaryDto> HandleAsync(
+    public async ValueTask<OrderSummaryDto> HandleAsync(
         GetOrderSummaryQuery query,
+        IMessageContext context,
         CancellationToken ct)
     {
         var view = await _viewStore.GetAsync<OrderSummaryView>(

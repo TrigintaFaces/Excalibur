@@ -109,7 +109,10 @@ public sealed partial class OracleSagaTimeoutStoreConformanceShould
         var old = (await harness.States.LoadAsync<OracleRecoveryState>(Guid.Parse(id), budget.Token)).ShouldNotBeNull();
         old.Completed = true; old.CompletedAt = DateTimeOffset.UtcNow.AddDays(-1);
         await harness.States.SaveAsync(old, budget.Token);
-        (await harness.States.PurgeCompletedBeforeAsync(DateTimeOffset.UtcNow, budget.Token)).ShouldBe(1);
+        // The purge is store-wide, so its count includes any completed state another arm left in the same table;
+        // what this arm needs is that THIS state is gone.
+        (await harness.States.PurgeCompletedBeforeAsync(DateTimeOffset.UtcNow, budget.Token)).ShouldBeGreaterThanOrEqualTo(1);
+        (await harness.States.LoadAsync<OracleRecoveryState>(Guid.Parse(id), budget.Token)).ShouldBeNull();
         await harness.HandleAsync(new(id, "cancel-all-schedule"), Guid.NewGuid().ToString("N"), budget.Token);
         var recreated = (await harness.States.LoadAsync<OracleRecoveryState>(Guid.Parse(id), budget.Token)).ShouldNotBeNull();
         recreated.TimerRecoveryIncarnationId.ShouldNotBe(old.TimerRecoveryIncarnationId);

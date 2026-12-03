@@ -36,9 +36,9 @@ internal class EventBridgeMessageScheduler(
 
 	/// <inheritdoc />
 	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "JSON serialization of scheduled message payloads uses reflection by design")]
+		Justification = "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.")]
 	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "JSON serialization of scheduled message payloads uses reflection by design")]
+		Justification = "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.")]
 	public Task<string> ScheduleAsync(
 		IDispatchMessage message,
 		DateTimeOffset scheduleTime,
@@ -47,9 +47,9 @@ internal class EventBridgeMessageScheduler(
 
 	/// <inheritdoc />
 	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "JSON serialization of scheduled message payloads uses reflection by design")]
+		Justification = "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.")]
 	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "JSON serialization of scheduled message payloads uses reflection by design")]
+		Justification = "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.")]
 	public Task<string> ScheduleMessageAsync<T>(
 		T message,
 		DateTimeOffset scheduledTime,

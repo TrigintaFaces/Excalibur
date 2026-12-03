@@ -60,6 +60,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 	private readonly IKeyManagementProvider _secondaryProvider;
 	private readonly MultiRegionOptions _options;
 	private readonly ILogger<MultiRegionKeyProvider> _logger;
+	private readonly TimeProvider _timeProvider;
 	private readonly SemaphoreSlim _failoverLock = new(1, 1);
 	private readonly CancellationTokenSource _healthCheckCts = new();
 	private readonly Task _healthCheckTask;
@@ -82,6 +83,10 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 	/// <param name="secondaryProvider">The key management provider for the secondary region.</param>
 	/// <param name="options">Configuration options for multi-region behavior.</param>
 	/// <param name="logger">The logger for diagnostics.</param>
+	/// <param name="timeProvider">
+	/// The clock for the failover cooldown, replication lag and health-check interval; <see cref="TimeProvider.System"/>
+	/// when omitted.
+	/// </param>
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when any required parameter is null.
 	/// </exception>
@@ -89,8 +94,10 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		IKeyManagementProvider primaryProvider,
 		IKeyManagementProvider secondaryProvider,
 		MultiRegionOptions options,
-		ILogger<MultiRegionKeyProvider> logger)
+		ILogger<MultiRegionKeyProvider> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_primaryProvider = primaryProvider ?? throw new ArgumentNullException(nameof(primaryProvider));
 		_secondaryProvider = secondaryProvider ?? throw new ArgumentNullException(nameof(secondaryProvider));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
@@ -170,6 +177,17 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
 
+		// KEY WRAPPING IS ROUTED PER CALL, never handed out as one region's instance. A caller resolves this
+		// capability once (the encryption provider does so at construction), so returning the active region's
+		// own wrapper would pin every later wrap and unwrap to whichever region was active then -- and a
+		// failover during a primary outage would still send them to the unreachable primary.
+		if (serviceType == typeof(IKeyWrappingProvider))
+		{
+			return ActiveProvider.GetService(typeof(IKeyWrappingProvider)) is null
+				? null
+				: _activeRegionWrapping ??= new ActiveRegionKeyWrapping(this);
+		}
+
 		// This type's own implementations win: where it participates in a capability, its behaviour spans both
 		// regions and the wrapped provider's would describe one of them.
 		if (serviceType.IsInstanceOfType(this))
@@ -214,7 +232,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
 		var lag = LastSuccessfulSync.HasValue
-			? DateTimeOffset.UtcNow - LastSuccessfulSync.Value
+			? _timeProvider.GetUtcNow() - LastSuccessfulSync.Value
 			: TimeSpan.MaxValue;
 
 		// Update the gauge for metrics
@@ -245,7 +263,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		// Check cooldown
 		if (LastFailoverTime.HasValue)
 		{
-			var timeSinceLastFailover = DateTimeOffset.UtcNow - LastFailoverTime.Value;
+			var timeSinceLastFailover = _timeProvider.GetUtcNow() - LastFailoverTime.Value;
 			if (timeSinceLastFailover < _options.RtoTarget)
 			{
 				throw new InvalidOperationException(
@@ -268,7 +286,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		try
 		{
 			_isInFailoverMode = true;
-			LastFailoverTime = DateTimeOffset.UtcNow;
+			LastFailoverTime = _timeProvider.GetUtcNow();
 
 			FailoverCounter.Add(1, new KeyValuePair<string, object?>("reason", "manual"));
 
@@ -359,7 +377,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 			// Zeroing the pending count is the same claim in another field, so it is under the same condition.
 			if (transferred)
 			{
-				LastSuccessfulSync = DateTimeOffset.UtcNow;
+				LastSuccessfulSync = _timeProvider.GetUtcNow();
 				_pendingKeys = 0;
 
 				LogKeyReplicationCompleted(
@@ -534,6 +552,44 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		}
 
 		return await destructionStatus.IsKeyDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false);
+	}
+
+	private ActiveRegionKeyWrapping? _activeRegionWrapping;
+
+	private IKeyWrappingProvider ActiveRegionWrapping()
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+
+		return ActiveProvider.GetService(typeof(IKeyWrappingProvider)) as IKeyWrappingProvider
+			?? throw new EncryptionException(
+				$"The region currently in service ({ActiveRegionId}) provides no key wrapping, so a data key cannot "
+				+ "be wrapped or unwrapped there. Configure both regions with a key provider that supports wrapping.");
+	}
+
+	/// <summary>Resolves the active region's key wrapping on every call, so a failover takes effect at once.</summary>
+	private sealed class ActiveRegionKeyWrapping(MultiRegionKeyProvider owner) : IKeyWrappingProvider
+	{
+		public Task<WrappedDataKey> WrapDataKeyAsync(
+			string keyId,
+			int version,
+			byte[] dataKey,
+			CancellationToken cancellationToken) =>
+			owner.ActiveRegionWrapping().WrapDataKeyAsync(keyId, version, dataKey, cancellationToken);
+
+		public Task<byte[]> UnwrapDataKeyAsync(
+			string keyId,
+			int version,
+			WrappedDataKey wrappedKey,
+			CancellationToken cancellationToken) =>
+			owner.ActiveRegionWrapping().UnwrapDataKeyAsync(keyId, version, wrappedKey, cancellationToken);
+
+		// Forwarded, not left to the interface default: the default answers "not identified this way", which would
+		// make every decrypt through this decorator fall back to the number the region may derive ambiguously.
+		public Task<KeyMetadata?> GetWrappingKeyVersionAsync(
+			string keyId,
+			WrappedDataKey wrappedKey,
+			CancellationToken cancellationToken) =>
+			owner.ActiveRegionWrapping().GetWrappingKeyVersionAsync(keyId, wrappedKey, cancellationToken);
 	}
 
 	#region IKeyManagementProvider + IKeyManagementAdmin Implementation (delegated to active region)
@@ -712,7 +768,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		// Every region that held the key destroyed it outright.
 		var completedAt = outcomes
 			.Where(o => o.Outcome.State == KeyDestructionState.Completed)
-			.Max(o => o.Outcome.IrreversibleAt ?? DateTimeOffset.UtcNow);
+			.Max(o => o.Outcome.IrreversibleAt ?? _timeProvider.GetUtcNow());
 
 		return KeyDestructionOutcome.CompletedAt(completedAt);
 	}
@@ -771,7 +827,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		{
 			try
 			{
-				await Task.Delay(_options.Failover.HealthCheckInterval, cancellationToken).ConfigureAwait(false);
+				await Task.Delay(_options.Failover.HealthCheckInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
 
 				// Check both regions in parallel
 				var primaryTask = CheckRegionHealthAsync(_primaryProvider, _options.Primary, cancellationToken);
@@ -865,7 +921,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 			RegionId: config.RegionId,
 			IsHealthy: isHealthy,
 			Latency: sw.Elapsed,
-			LastChecked: DateTimeOffset.UtcNow,
+			LastChecked: _timeProvider.GetUtcNow(),
 			ConsecutiveFailures: isHealthy ? 0 : consecutiveFailures + 1,
 			ErrorMessage: errorMessage,
 			Diagnostics: new Dictionary<string, string>
@@ -880,7 +936,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 		// Check cooldown
 		if (LastFailoverTime.HasValue)
 		{
-			var timeSinceLastFailover = DateTimeOffset.UtcNow - LastFailoverTime.Value;
+			var timeSinceLastFailover = _timeProvider.GetUtcNow() - LastFailoverTime.Value;
 			if (timeSinceLastFailover < _options.RtoTarget)
 			{
 				LogAutoFailoverCooldown(
@@ -898,7 +954,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 			}
 
 			_isInFailoverMode = true;
-			LastFailoverTime = DateTimeOffset.UtcNow;
+			LastFailoverTime = _timeProvider.GetUtcNow();
 
 			FailoverCounter.Add(1, new KeyValuePair<string, object?>("reason", "automatic"));
 
@@ -920,7 +976,7 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 			return;
 		}
 
-		var lag = DateTimeOffset.UtcNow - LastSuccessfulSync.Value;
+		var lag = _timeProvider.GetUtcNow() - LastSuccessfulSync.Value;
 		if (lag > _options.RpoTarget)
 		{
 			LogRpoThresholdBreached(

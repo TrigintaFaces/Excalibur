@@ -333,6 +333,48 @@ public sealed class TimeoutDistributedCacheShould : UnitTestBase
 			"the deadline was spent on the fake clock, so this arm must not consume it in wall-clock time");
 	}
 
+	/// <summary>
+	/// A backend that cannot finish by elapsed time and DOES observe its token, so only the deadline can
+	/// end the call and the abandoned execution still faults and reports its real outcome.
+	/// </summary>
+	/// <remarks>
+	/// The gap this fills in the fixture family: <see cref="ControllableCache"/> is token-aware but ends on
+	/// a wall-clock delay, so it can win a race against the deadline under load;
+	/// <see cref="NeverCompletingCache"/> never ends but ignores the token, so nothing downstream of it
+	/// ever faults. An arm asserting both that the deadline won AND that the timeout was reported needs
+	/// both properties at once.
+	/// </remarks>
+	private sealed class DeadlineEndedCache : IDistributedCache
+	{
+		public byte[]? Get(string key) => null;
+
+		public async Task<byte[]?> GetAsync(string key, CancellationToken token = default)
+		{
+			// Infinite rather than a large finite delay: a number is a race with a longer fuse.
+			await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+			return null;
+		}
+
+		public void Refresh(string key)
+		{
+		}
+
+		public Task RefreshAsync(string key, CancellationToken token = default) => Task.CompletedTask;
+
+		public void Remove(string key)
+		{
+		}
+
+		public Task RemoveAsync(string key, CancellationToken token = default) => Task.CompletedTask;
+
+		public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
+		{
+		}
+
+		public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+			=> Task.CompletedTask;
+	}
+
 	/// <summary>A backend whose operation never completes, so only the deadline can end the call.</summary>
 	private sealed class NeverCompletingCache : IDistributedCache
 	{
@@ -616,8 +658,22 @@ public sealed class TimeoutDistributedCacheShould : UnitTestBase
 		// the caller can resume before ExecuteAsync's catch block finishes recording the failure. The
 		// abandoned execution still runs to completion and reports its real outcome -- it is eventually
 		// consistent, not lost -- which is exactly the tradeoff the fix documents on TimeoutDistributedCache.
+		// THE FIXTURE CANNOT FINISH BY ELAPSED TIME, AND THAT IS LOAD-BEARING FOR THE SAFETY ASSERTION
+		// BELOW. This used to be a ControllableCache with GetDelay = Deadline * 20, which makes the
+		// premise "the backend always misses the deadline" a WALL-CLOCK RACE rather than a fact: both the
+		// deadline timer and the backend's Task.Delay run on the system clock, so a host stall long enough
+		// to co-delay the 200ms-scaled deadline past the 4s-scaled backend delay lets the backend RETURN a
+		// value -- at which point Successes is incremented correctly and the arm fails for a reason that is
+		// not a defect. Measured: 272ms locally over five runs and 655ms with the CI timeout multiplier,
+		// against 8s on the CI host that failed it, which is Deadline * 20 rather than the deadline.
+		//
+		// A backend that only ever ends via its token removes the race outright: no amount of host stall
+		// can make it produce a value, so Successes == 0 is structural here rather than probable. It must
+		// still OBSERVE the token -- NeverCompletingCache does not, and with it the abandoned execution
+		// would never fault, never record, and the liveness half below would hang on a signal that cannot
+		// arrive.
 		var breaker = new RecordingCircuitBreaker();
-		var backend = new ControllableCache { GetDelay = Deadline * 20 };
+		var backend = new DeadlineEndedCache();
 		var cache = CreateWithBreaker(backend, breaker);
 
 		_ = await cache.GetAsync("k", CancellationToken.None);

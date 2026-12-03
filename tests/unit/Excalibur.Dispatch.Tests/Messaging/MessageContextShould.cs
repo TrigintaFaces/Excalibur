@@ -766,20 +766,6 @@ public sealed class MessageContextShould : IDisposable
 	}
 
 	[Fact]
-	public void SetAndGetResult()
-	{
-		// Arrange
-		var context = new MessageContext(new FakeDispatchMessage(), _serviceProvider);
-		var result = new { Success = true };
-
-		// Act
-		context.Result = result;
-
-		// Assert
-		context.Result.ShouldBe(result);
-	}
-
-	[Fact]
 	public void SetAndGetMetadata()
 	{
 		// Arrange

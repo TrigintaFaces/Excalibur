@@ -141,7 +141,7 @@ public sealed class InboxProcessorDrainFenceShould
 					A<IDispatchMessage>._,
 					A<IMessageContext>._,
 					A<CancellationToken>._))
-				.ReturnsLazily(_ => DispatchSlowlyAsync(counter));
+				.ReturnsLazily(_ => new ValueTask<IMessageResult>(DispatchSlowlyAsync(counter)));
 
 			_ = services.AddScoped(_ => dispatcher);
 			var provider = services.BuildServiceProvider();
@@ -173,7 +173,7 @@ public sealed class InboxProcessorDrainFenceShould
 			var first = new InboxProcessor(
 				CreateOptions(),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
@@ -185,7 +185,7 @@ public sealed class InboxProcessorDrainFenceShould
 			var second = new InboxProcessor(
 				CreateOptions(),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

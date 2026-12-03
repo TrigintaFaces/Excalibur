@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-namespace Excalibur.Dispatch.Delivery;
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler that transforms an input stream into an output stream.
@@ -45,6 +45,7 @@ namespace Excalibur.Dispatch.Delivery;
 ///
 ///     public async IAsyncEnumerable&lt;EnrichedCustomer&gt; HandleAsync(
 ///         IAsyncEnumerable&lt;CustomerRecord&gt; input,
+///         IMessageContext context,
 ///         [EnumeratorCancellation] CancellationToken cancellationToken)
 ///     {
 ///         await foreach (var record in input.WithCancellation(cancellationToken)
@@ -65,6 +66,7 @@ public interface IStreamTransformHandler<in TInput, out TOutput>
 	/// Transforms the input stream into an output stream asynchronously.
 	/// </summary>
 	/// <param name="input">The input stream of documents to transform.</param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken">The cancellation token to observe throughout the transformation.</param>
 	/// <returns>An asynchronous stream of transformed output items.</returns>
 	/// <remarks>
@@ -83,5 +85,5 @@ public interface IStreamTransformHandler<in TInput, out TOutput>
 	/// on the transformation logic (filtering, one-to-one, or one-to-many mapping).
 	/// </para>
 	/// </remarks>
-	IAsyncEnumerable<TOutput> HandleAsync(IAsyncEnumerable<TInput> input, CancellationToken cancellationToken);
+	IAsyncEnumerable<TOutput> HandleAsync(IAsyncEnumerable<TInput> input, IMessageContext context, CancellationToken cancellationToken);
 }

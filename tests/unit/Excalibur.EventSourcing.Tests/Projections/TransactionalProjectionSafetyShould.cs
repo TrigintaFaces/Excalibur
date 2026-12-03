@@ -34,7 +34,7 @@ public sealed class TransactionalProjectionSafetyShould
 
         var tenant = TestTenantContext.SingleTenantDefault;
         var eventStore = new SqliteEventStore(connectionString, NullLogger<SqliteEventStore>.Instance,
-            tenant, Options.Create(new TenantContextOptions()), eventTypeInfoResolver: GeneratedProjectionJson.Default);
+            tenant, Options.Create(new TenantContextOptions()));
         var destination = new SqliteProjectionStore<GeneratedReadModel>(connectionString, tenant, "Counts",
             destinationKind: ProjectionDestinationKind.Transactional);
         var registry = new InMemoryProjectionRegistry();
@@ -104,7 +104,7 @@ public sealed class TransactionalProjectionSafetyShould
         services.AddSingleton<ISubscriptionCheckpointStore>(_ => throw new InvalidOperationException("Checkpoints were resolved"));
         await using var provider = services.BuildServiceProvider();
         using var rebuild = new ProjectionRebuildService(provider, A.Fake<IEventSerializer>(),
-            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }), NullLogger<ProjectionRebuildService>.Instance);
+            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }), NullLogger<ProjectionRebuildService>.Instance);
         await Should.ThrowAsync<NotSupportedException>(() => rebuild.RebuildAsync<GeneratedReadModel>(CancellationToken.None));
     }
 }

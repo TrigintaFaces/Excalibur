@@ -99,7 +99,9 @@ public static class CryptoShreddingServiceCollectionExtensions
         // ITenantContext of their own breaks that contract, and the multi-tenancy documentation states it.
         services.TryAddSingleton<ISubjectKeyManager, SubjectKeyManager>();
         services.TryAddSingleton<IFieldEncryptor, FieldEncryptor>();
-        services.TryAddSingleton<SubjectFieldCryptor>();
+        services.TryAddSingleton(static sp => new SubjectFieldCryptor(
+            sp.GetRequiredService<IFieldEncryptor>(),
+            sp.GetServices<UnencryptedPersonalDataAcceptance>()));
 
         // FAIL AT START RATHER THAN ON THE FIRST REQUEST. FieldEncryptor requires IKeyDestructionLedger, and
         // every registration of one hangs off an erasure store -- so a composition with crypto-shredding and
@@ -167,6 +169,41 @@ public static class CryptoShreddingServiceCollectionExtensions
         services.TryAddSingleton<NoErasureKeyMintLedger>();
         services.TryAddSingleton<IKeyMintLedger>(
             static sp => sp.GetRequiredService<NoErasureKeyMintLedger>());
+
+        return services;
+    }
+
+    /// <summary>
+    /// Declares that <typeparamref name="TRecord"/>'s <see cref="PersonalDataAttribute"/> members that cannot
+    /// be encrypted are stored unencrypted on purpose.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A record written through an encrypting store is refused when one of its <c>[PersonalData]</c> members
+    /// would be stored in the clear: the type declares no <see cref="DataSubjectIdAttribute"/> member, so no
+    /// subject key exists, or the member is not a writable <see cref="string"/> or <see cref="byte"/> array, so
+    /// it cannot hold ciphertext. This call lifts that refusal for one type. Members of that type that CAN be
+    /// encrypted still are.
+    /// </para>
+    /// <para>
+    /// <b>What you are accepting.</b> The members this call covers are readable by anyone who can read the
+    /// store, and destroying a data subject's key does not remove them. Nothing else changes: the type is
+    /// still classified as personal data for masking, retention and erasure reporting.
+    /// </para>
+    /// <para>
+    /// It is a separate call per type and never a default, so the choice is visible in the registration code
+    /// and a new type is not covered by an old decision.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TRecord">The record type whose unencryptable personal data is stored in the clear.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The same service collection, for chaining.</returns>
+    public static IServiceCollection StorePersonalDataUnencrypted<TRecord>(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        // A plain Add: one descriptor per declared type, enumerated once when the cryptor is constructed.
+        _ = services.AddSingleton(new UnencryptedPersonalDataAcceptance(typeof(TRecord)));
 
         return services;
     }

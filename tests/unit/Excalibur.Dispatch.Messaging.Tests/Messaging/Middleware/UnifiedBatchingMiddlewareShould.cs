@@ -39,7 +39,7 @@ public sealed class UnifiedBatchingMiddlewareShould : IAsyncDisposable
 		};
 
 		var optionsWrapper = Microsoft.Extensions.Options.Options.Create(_options);
-		_middleware = new UnifiedBatchingMiddleware(optionsWrapper, _logger, _loggerFactory);
+		_middleware = new UnifiedBatchingMiddleware(optionsWrapper, _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	[Fact]
@@ -308,14 +308,14 @@ public sealed class UnifiedBatchingMiddlewareShould : IAsyncDisposable
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullOptions() =>
 		Should.Throw<ArgumentNullException>(() =>
-			new UnifiedBatchingMiddleware(null!, _logger, _loggerFactory));
+			new UnifiedBatchingMiddleware(null!, _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullLogger()
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(_options);
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new UnifiedBatchingMiddleware(options, null!, _loggerFactory));
+			new UnifiedBatchingMiddleware(options, null!, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	[Fact]

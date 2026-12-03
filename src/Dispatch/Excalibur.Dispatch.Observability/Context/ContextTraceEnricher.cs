@@ -42,13 +42,16 @@ public sealed partial class ContextTraceEnricher(
 	private static readonly ActivitySource s_activitySource = new("Excalibur.Dispatch.Observability.Context.Enricher", "1.0.0");
 	private readonly TextMapPropagator _propagator = Propagators.DefaultTextMapPropagator;
 
+	// Compiled once per enricher: the patterns are configuration, and a pattern evaluated per item per
+	// message would otherwise be parsed by the regex cache on every lookup.
+	private readonly Regex[] _sensitiveFieldPatterns = [.. (options?.Value?.Tracing.SensitiveFieldPatterns ?? []).Select(
+		static pattern => new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100)))];
+
 	/// <summary>
 	/// Enriches an activity with context information.
 	/// </summary>
 	/// <param name="activity"> The activity to enrich. </param>
 	/// <param name="context"> The message context containing data to add. </param>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	public void EnrichActivity(Activity? activity, IMessageContext context)
 	{
 		if (activity == null || context == null)
@@ -92,8 +95,6 @@ public sealed partial class ContextTraceEnricher(
 	/// <param name="context"> The message context. </param>
 	/// <param name="kind"> The activity kind. </param>
 	/// <returns> The created activity/span. </returns>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	public Activity? CreateContextOperationSpan(
 		string operationName,
 		IMessageContext context,
@@ -329,8 +330,6 @@ public sealed partial class ContextTraceEnricher(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private static void AddContextEvents(Activity activity, IMessageContext context)
 	{
 		// Add event for context creation if this is a new context
@@ -348,7 +347,7 @@ public sealed partial class ContextTraceEnricher(
 			_ = activity.AddEvent(new ActivityEvent(
 				"context.validation.failed",
 				DateTimeOffset.UtcNow,
-				new ActivityTagsCollection { { "errors", JsonSerializer.Serialize(validationResult.Errors) } }));
+				new ActivityTagsCollection { { "errors", string.Join("; ", validationResult.Errors.Select(ContextValueText.Format)) } }));
 		}
 
 		// Add event for authorization results
@@ -374,40 +373,11 @@ public sealed partial class ContextTraceEnricher(
 		return ActivityTraceId.CreateFromBytes(traceIdBytes);
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private static string SerializeAttributeValue(object? value)
 	{
-		if (value == null)
-		{
-			return "null";
-		}
-
-		if (value is string str)
-		{
-			return str;
-		}
-
-		if (value.GetType().IsPrimitive)
-		{
-			return value.ToString() ?? string.Empty;
-		}
-
-		try
-		{
-			// Limit serialized value size
-			var json = JsonSerializer.Serialize(value);
-			const int maxLength = 1000;
-			return json.Length > maxLength ? $"{json.AsSpan(0, maxLength)}..." : json;
-		}
-		catch (NotSupportedException)
-		{
-			return value.ToString() ?? "[serialization error]";
-		}
-		catch (ArgumentException)
-		{
-			return value.ToString() ?? "[serialization error]";
-		}
+		const int maxLength = 1000;
+		var text = ContextValueText.Format(value);
+		return text.Length > maxLength ? $"{text.AsSpan(0, maxLength)}..." : text;
 	}
 
 	private Dictionary<string, string> CollectBaggageItems(IMessageContext context)
@@ -551,8 +521,6 @@ public sealed partial class ContextTraceEnricher(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void AddCustomAttributes(Activity activity, IMessageContext context)
 	{
 		var maxItems = _options.Tracing.MaxCustomItemsInTraces;
@@ -566,8 +534,7 @@ public sealed partial class ContextTraceEnricher(
 			}
 
 			// Skip items that might be sensitive
-			if (_options.Tracing.SensitiveFieldPatterns?.Any(pattern =>
-					Regex.IsMatch(item.Key, pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100))) == true)
+			if (_sensitiveFieldPatterns.Any(pattern => pattern.IsMatch(item.Key)))
 			{
 				continue;
 			}

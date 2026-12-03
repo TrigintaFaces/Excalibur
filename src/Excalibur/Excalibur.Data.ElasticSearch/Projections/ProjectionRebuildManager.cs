@@ -11,6 +11,7 @@ using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Excalibur.Data.ElasticSearch.IndexManagement;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.EventSourcing.Projections;
 
 using Microsoft.Extensions.Logging;
@@ -260,26 +261,33 @@ internal sealed class ProjectionRebuildManager : IProjectionRebuildManager
 	{
 		await EnsureOperationsIndexExistsAsync(cancellationToken).ConfigureAwait(false);
 
-		var queries = new List<Query> { new DateRangeQuery("startedAt") { Gte = fromDate, Lte = toDate, }, };
+		var response = await FrameworkDocumentTransport
+			.SearchAsync(
+				_client,
+				_operationsIndexName,
+				writer =>
+				{
+					writer.WriteNumber("size", 100);
+					writer.WriteStartObject("query");
+					writer.WriteStartObject("bool");
+					writer.WriteStartArray("must");
+					ManagementDocumentTransport.WriteDateRangeQuery(writer, "startedAt", fromDate, toDate);
+					if (!string.IsNullOrWhiteSpace(projectionType))
+					{
+						ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", projectionType);
+					}
 
-		if (!string.IsNullOrWhiteSpace(projectionType))
-		{
-			queries.Add(new TermQuery { Field = "projectionType", Value = projectionType, });
-		}
-
-		var request = new SearchRequest(_operationsIndexName)
-		{
-			Size = 100,
-			Query = queries.Count == 1 ? queries[0] : new BoolQuery { Must = queries.ToArray() },
-			Sort = [new SortOptions { Field = new FieldSort("startedAt") { Order = SortOrder.Desc } }],
-		};
-
-		var response = await _client.SearchAsync<ProjectionRebuildOperationDocument>(
-				request,
+					writer.WriteEndArray();
+					writer.WriteEndObject();
+					writer.WriteEndObject();
+					ManagementDocumentTransport.WriteSort(writer, "startedAt", descending: true);
+				},
+				FrameworkDocumentJson.For<ProjectionRebuildOperationDocument>(),
+				scroll: null,
 				cancellationToken)
 			.ConfigureAwait(false);
 
-		if (!response.IsValidResponse || response.Documents is null)
+		if (!response.Success)
 		{
 			_logger.LogWarning(
 				"Failed to list projection rebuild operations: {Error}",
@@ -287,7 +295,7 @@ internal sealed class ProjectionRebuildManager : IProjectionRebuildManager
 			return [];
 		}
 
-		return response.Documents.Select(ToSummary);
+		return response.Hits.Select(static hit => ToSummary(hit.Source));
 	}
 
 	/// <inheritdoc />
@@ -657,12 +665,20 @@ internal sealed class ProjectionRebuildManager : IProjectionRebuildManager
 
 		if (operations.Count == 1)
 		{
-			_ = await _aliasManager.CreateAliasAsync(
+			// Nothing carries the alias yet, so there is nothing to move: it is created on the new index. An
+			// alias that was not created fails the rebuild, which would otherwise report a completed move
+			// that no reader of the alias can see.
+			var created = await _aliasManager.CreateAliasAsync(
 					aliasName,
 					[targetIndexName],
 					JsonDocument.Parse("""{"is_write_index":true}""").RootElement.Clone(),
 					cancellationToken)
 				.ConfigureAwait(false);
+			if (!created)
+			{
+				throw new InvalidOperationException($"Failed to create alias '{aliasName}' on index '{targetIndexName}'.");
+			}
+
 			return;
 		}
 
@@ -696,28 +712,37 @@ internal sealed class ProjectionRebuildManager : IProjectionRebuildManager
 		string operationId,
 		CancellationToken cancellationToken)
 	{
-		var response = await _client.GetAsync<ProjectionRebuildOperationDocument>(
+		// Read as JSON this package deserializes with generated metadata, not through the client's source
+		// serializer: on a trimmed host that serializer cannot build the document at all.
+		return await ManagementDocumentTransport
+			.GetAsync(
+				_client,
 				_operationsIndexName,
 				operationId,
+				FrameworkDocumentJson.For<ProjectionRebuildOperationDocument>(),
 				cancellationToken)
 			.ConfigureAwait(false);
-
-		return response is { IsValidResponse: true, Found: true }
-			? response.Source
-			: null;
 	}
 
 	private async Task StoreOperationAsync(
 		ProjectionRebuildOperationDocument document,
 		CancellationToken cancellationToken)
 	{
-		var response = await _client.IndexAsync(
+		// Written as JSON this package serializes with generated metadata. Handed to the client's source
+		// serializer instead, the operation is stored as an empty object on a trimmed host.
+		var response = await FrameworkDocumentTransport
+			.WriteAsync(
+				_client,
+				_operationsIndexName,
+				document.OperationId,
 				document,
-				idx => idx.Index(_operationsIndexName).Id(document.OperationId),
+				FrameworkDocumentJson.For<ProjectionRebuildOperationDocument>(),
+				query: null,
+				configuration: null,
 				cancellationToken)
 			.ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		if (!response.Success)
 		{
 			_logger.LogWarning(
 				"Failed to store projection rebuild status for {OperationId}: {Error}",
@@ -776,7 +801,7 @@ internal sealed class ProjectionRebuildManager : IProjectionRebuildManager
 		}
 	}
 
-	private sealed record ProjectionRebuildOperationDocument
+	internal sealed record ProjectionRebuildOperationDocument
 	{
 		public required string OperationId { get; init; }
 		public required string ProjectionType { get; init; }

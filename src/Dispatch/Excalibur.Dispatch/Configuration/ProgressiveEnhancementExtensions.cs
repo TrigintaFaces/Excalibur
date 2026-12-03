@@ -52,9 +52,8 @@ public static class ProgressiveEnhancementExtensions
 	///   <item>Correlation ID propagation across message flows</item>
 	/// </list>
 	/// <para>
-	/// AsyncLocal context flow via <see cref="IMessageContextAccessor"/> is NOT gated behind this call --
-	/// the base pipeline (<c>AddDispatch()</c>) already registers it unconditionally, so every consumer
-	/// has ambient context flow whether or not <see cref="UseContextEnrichment"/> is called.
+	/// This call does not register <see cref="IMessageContextAccessor"/>. Ambient context flow is opt-in and
+	/// has one switch: <c>services.AddMessageContextAccessor()</c>.
 	/// </para>
 	/// <para>
 	/// This is distinct from <c>UseContextObservability()</c> which focuses on telemetry
@@ -74,11 +73,6 @@ public static class ProgressiveEnhancementExtensions
 			options.UseLightMode = false;
 			options.Features.EnableCorrelation = true;
 		});
-
-		// Defensive no-op for consumers who composed the pipeline without AddDispatch()/AddDispatchPipeline():
-		// the base pipeline already TryAdds this accessor unconditionally (DispatchServiceCollectionExtensions.cs:57),
-		// so this call never takes effect on the normal registration path and does not gate ambient context flow.
-		builder.Services.TryAddSingleton<IMessageContextAccessor, MessageContextAccessor>();
 
 		return builder;
 	}
@@ -101,6 +95,7 @@ public static class ProgressiveEnhancementExtensions
 	///   <item><c>UseContextObservability()</c> - Requires Excalibur.Dispatch.Observability package</item>
 	///   <item><c>UseResilience()</c> - Requires Excalibur.Dispatch.Resilience.Polly package</item>
 	///   <item><c>WithInbox&lt;TStore&gt;()</c> / <c>WithOutbox&lt;TStore&gt;()</c> - Require store provider choice</item>
+	///   <item><c>services.AddMessageContextAccessor()</c> - The ambient message context is opt-in and is not registered by this call</item>
 	/// </list>
 	/// <para>
 	/// Full-featured example with all packages:

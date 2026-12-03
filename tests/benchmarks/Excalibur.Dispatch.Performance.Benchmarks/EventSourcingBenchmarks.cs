@@ -206,40 +206,27 @@ public class EventSourcingBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("Creation")]
-	public BenchmarkDomainEvent[] CreateEventsBenchmark()
+	public EventData[] CreateEventsBenchmark()
 	{
 		return CreateEvents(Guid.NewGuid().ToString(), EventCount);
 	}
 
-	private static BenchmarkDomainEvent[] CreateEvents(string aggregateId, int count)
+	// The store under measurement takes serialized events, so the fixture hands it serialized ones; this
+	// benchmark measures store bookkeeping, not serialization.
+	private static EventData[] CreateEvents(string aggregateId, int count)
 	{
-		var events = new BenchmarkDomainEvent[count];
+		var events = new EventData[count];
 		for (int i = 0; i < count; i++)
 		{
-			events[i] = new BenchmarkDomainEvent
-			{
-				EventId = Guid.NewGuid().ToString(),
-				AggregateId = aggregateId,
-				OccurredAt = DateTimeOffset.UtcNow,
-				Data = $"BenchmarkData-{i}"
-			};
+			events[i] = new EventData(
+				Guid.NewGuid().ToString(),
+				"Test.BenchmarkDomainEvent",
+				DateTimeOffset.UtcNow,
+				Encoding.UTF8.GetBytes($"BenchmarkData-{i}"),
+				null);
 		}
 
 		return events;
-	}
-
-	/// <summary>
-	/// Benchmark domain event implementation.
-	/// </summary>
-	[MessageName("Test.BenchmarkDomainEvent")]
-	public sealed class BenchmarkDomainEvent : IDomainEvent
-	{
-		public string EventId { get; set; } = string.Empty;
-		public string AggregateId { get; set; } = string.Empty;
-		public long Version { get; set; }
-		public DateTimeOffset OccurredAt { get; set; }
-		public IDictionary<string, object>? Metadata { get; set; }
-		public string Data { get; set; } = string.Empty;
 	}
 
 	/// <summary>
@@ -254,7 +241,7 @@ public class EventSourcingBenchmarks
 		public ValueTask<AppendResult> AppendAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			CancellationToken cancellationToken)
 		{
@@ -294,7 +281,7 @@ public class EventSourcingBenchmarks
 						EventId: evt.EventId,
 						AggregateId: aggregateId,
 						AggregateType: aggregateType,
-						EventType: MessageNameHelper.GetName(evt.GetType()),
+						EventType: evt.EventType,
 						EventData: Encoding.UTF8.GetBytes($"benchmark-{version}"),
 						Metadata: null,
 						Version: version,

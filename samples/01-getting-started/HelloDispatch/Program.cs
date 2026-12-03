@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // HelloDispatch: one package, one file. Dispatches a command (with a response) and an
 // event (fire-and-forget, any number of handlers) through validation middleware.
@@ -53,10 +53,10 @@ namespace HelloDispatch
 	/// <summary>Handles <see cref="PingCommand"/> and returns a pong response.</summary>
 	internal sealed class PingCommandHandler : IActionHandler<PingCommand, string>
 	{
-		public Task<string> HandleAsync(PingCommand action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(PingCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(action);
-			return Task.FromResult($"Pong: {action.Text}");
+			return ValueTask.FromResult($"Pong: {action.Text}");
 		}
 	}
 
@@ -66,11 +66,11 @@ namespace HelloDispatch
 	/// <summary>Handles <see cref="PingEvent"/>.</summary>
 	internal sealed class PingHandler : IEventHandler<PingEvent>
 	{
-		public Task HandleAsync(PingEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(PingEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(eventMessage);
 			Console.WriteLine($"[PingHandler] Event received: {eventMessage.Message}");
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

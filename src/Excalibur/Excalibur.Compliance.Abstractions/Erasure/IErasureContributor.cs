@@ -36,9 +36,18 @@ public interface IErasureContributor
 	/// Gets the set of store kinds this contributor erases.
 	/// </summary>
 	/// <remarks>
-	/// The erasure coverage gate uses this to mark a discovered <see cref="DataLocation"/> as
-	/// <c>Covered</c> when its <see cref="DataLocation.StoreKind"/> is in this set.
-	/// Must never contain <see cref="DataStoreKind.Unknown"/> — the unclassified kind is never coverable.
+	/// This is a ROUTING fact: it says which registered obligations should be put to this contributor,
+	/// and the erasure runtime uses it for exactly that — each contributor is invoked with only the
+	/// table-and-field pairs registered against a kind it declares. It does NOT establish coverage. A
+	/// location is covered only when a contributor names it in
+	/// <see cref="ErasureContributorResult.DischargedLocations"/>, because the claim a certificate rests
+	/// on is per table-and-field pair — this subject's data at this pair was resolved — which a
+	/// declaration of a whole store kind cannot assert and only the contributor that ran can.
+	/// <para>
+	/// Must never contain <see cref="DataStoreKind.Unknown"/>. The unclassified kind is deliberately
+	/// unroutable: an obligation registered without a store kind reaches no contributor, is discharged
+	/// by nobody, and so keeps the erasure from reporting completion. That is the fail-closed direction.
+	/// </para>
 	/// </remarks>
 	/// <value>The store kinds covered by this contributor; never <see langword="null"/>.</value>
 	IReadOnlySet<DataStoreKind> CoveredStoreKinds { get; }
@@ -49,6 +58,15 @@ public interface IErasureContributor
 	/// <param name="context">The erasure context with request details.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The result of this contributor's erasure operation.</returns>
+	/// <remarks>
+	/// <b>A contributor that is holding retentions MUST NOT throw.</b> Retentions reach the certificate
+	/// only off the RETURNED result, so an exception thrown after a retention has been identified is
+	/// recorded as a failure MINUS what the store lawfully kept — which is exactly the silence the
+	/// failure overload carrying retained data exists to prevent. The case is ordinary rather than
+	/// exotic: one store unreachable part-way through a loop that has already found a retained record.
+	/// So accumulate per-item faults and return them on a failed result alongside whatever was retained;
+	/// do not let one unreachable store discard a fact about every other.
+	/// </remarks>
 	Task<ErasureContributorResult> EraseAsync(
 		ErasureContributorContext context,
 		CancellationToken cancellationToken);
@@ -103,7 +121,7 @@ public sealed record ErasureContributorContext
 	/// </summary>
 	/// <remarks>
 	/// The erasure service filters these to the contributor's <see cref="IErasureContributor.CoveredStoreKinds"/>
-	/// before the call, so a contributor names what it erased without having to guess which consumer-chosen
+	/// before the call, so a contributor names what it resolved without having to guess which consumer-chosen
 	/// table belongs to it. A pair registered with no store kind never appears here and therefore stays
 	/// outstanding — silence fails closed.
 	/// </remarks>
@@ -126,17 +144,32 @@ public sealed record ErasureContributorResult
 	public int RecordsAffected { get; init; }
 
 	/// <summary>
-	/// Gets the table-and-field pairs this contributor erased for the subject.
+	/// Gets the table-and-field pairs this contributor took responsibility for and RESOLVED for the
+	/// subject — including resolving one as "there was nothing of this subject's here".
 	/// </summary>
 	/// <remarks>
 	/// <para>
 	/// This is what discharges a registered obligation, and it is asserted per pair rather than per store
-	/// kind. Declaring a store kind says what a contributor is ABLE to reach; this says what it actually
-	/// erased for this subject, which is the only claim a certificate can rest on.
+	/// kind. Declaring a store kind says what a contributor is ABLE to reach; this says which pairs it
+	/// actually went to and settled, which is the only claim a certificate can rest on.
+	/// </para>
+	/// <para>
+	/// RESOLVED, not ERASED, and the distinction is load-bearing in both directions. Naming a pair where
+	/// the subject had no row is correct and necessary: a registered location legitimately holds nothing
+	/// for most subjects, and if only deletions could discharge it then no erasure would ever complete.
+	/// What a contributor must NOT do is name a pair it never reached — because it refused the request,
+	/// because a retention barred it, or because it was never asked. The framework records this claim and
+	/// does not re-read the store to check it. A certificate therefore reports
+	/// <c>Verification.Verified</c> as false — but read that as a STANDING disclaimer, not as a signal
+	/// about this particular erasure: it is also false for an erasure discharged entirely by record
+	/// deletion, so it does not discriminate one case from another. The honesty of a discharge claim
+	/// rests on the contributor not making one it cannot support, which is why the forbidden direction
+	/// above is stated as a requirement on the implementation rather than as something a certificate
+	/// field will reveal.
 	/// </para>
 	/// <para>
 	/// The default is empty, and that is deliberate: a contributor that reports success without naming
-	/// what it erased discharges NOTHING, so any registered obligation remains outstanding and the
+	/// what it resolved discharges NOTHING, so any registered obligation remains outstanding and the
 	/// erasure cannot be reported complete. Failing closed on silence is the point — the alternative is
 	/// a contributor that runs, deletes no rows, and satisfies the gate for every table in its store.
 	/// </para>
@@ -157,7 +190,8 @@ public sealed record ErasureContributorResult
 	/// </para>
 	/// <para>
 	/// This is a sibling of <see cref="DischargedLocations"/> and never a substitute for it. That names
-	/// what was erased; this names what was kept and why.
+	/// what was RESOLVED — reached and settled, whether by deleting the subject's rows or by
+	/// establishing there were none; this names what was KEPT, and why.
 	/// </para>
 	/// <para>
 	/// <b>It is carried on a FAILED result too, and that is the point rather than an oversight.</b> What
@@ -179,9 +213,9 @@ public sealed record ErasureContributorResult
 	/// Creates a successful result that discharges NO registered obligation.
 	/// </summary>
 	/// <param name="recordsAffected">The number of records erased.</param>
-	/// <returns>A successful contributor result naming nothing it erased.</returns>
+	/// <returns>A successful contributor result naming nothing it resolved.</returns>
 	/// <remarks>
-	/// Prefer the overload that names the erased table-and-field pairs. This one reports success without
+	/// Prefer the overload that names the RESOLVED table-and-field pairs. This one reports success without
 	/// evidence, so every registered obligation stays outstanding and the erasure cannot be reported
 	/// complete — which is the safe direction, but it means a contributor using this overload can never
 	/// satisfy the coverage gate on its own.
@@ -193,10 +227,11 @@ public sealed record ErasureContributorResult
 	};
 
 	/// <summary>
-	/// Creates a successful result that names the table-and-field pairs the contributor erased.
+	/// Creates a successful result that names the table-and-field pairs the contributor resolved.
 	/// </summary>
 	/// <param name="recordsAffected">The number of records erased.</param>
-	/// <param name="dischargedLocations">The pairs erased for this subject.</param>
+	/// <param name="dischargedLocations">The pairs this contributor reached and SETTLED for this subject,
+	/// whether by deleting rows or by establishing there were none.</param>
 	/// <returns>A successful result carrying its discharged obligations.</returns>
 	public static ErasureContributorResult Succeeded(
 		int recordsAffected,
@@ -213,10 +248,11 @@ public sealed record ErasureContributorResult
 	}
 
 	/// <summary>
-	/// Creates a successful result that names both what the contributor erased and what it lawfully kept.
+	/// Creates a successful result that names both what the contributor resolved and what it lawfully kept.
 	/// </summary>
 	/// <param name="recordsAffected">The number of records erased.</param>
-	/// <param name="dischargedLocations">The pairs erased for this subject.</param>
+	/// <param name="dischargedLocations">The pairs this contributor reached and SETTLED for this subject,
+	/// whether by deleting rows or by establishing there were none.</param>
 	/// <param name="retainedData">The data deliberately kept, each entry carrying its legal basis.</param>
 	/// <returns>A successful result carrying its discharged obligations and its retentions.</returns>
 	public static ErasureContributorResult Succeeded(

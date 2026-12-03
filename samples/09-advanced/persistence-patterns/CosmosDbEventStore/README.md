@@ -51,6 +51,18 @@ Configured emulator credentials are preserved. Set the emulator's connection str
 the sample does not supply account credentials. `DatabaseName` and `ContainerName` are used by the
 database initialization and event-store configuration.
 
+Use a fresh container for the event-store admission protocol. The first creator
+publishes a non-expiring manifest; restarts validate it. Existing unmarked
+containers are refused even when empty, and incomplete provisioning is never
+recovered by silently deleting or adopting a container. Let the sample provision
+its fresh container; afterward it can be reused by the same protocol.
+
+The account must report exactly one writable region and retain that topology
+while writers are active. Quiesce and restart writers after topology changes.
+Each append atomically advances a retained stream head and creates up to **99
+events**. Payload expiration does not reset the head. Ordinary reads still use
+the account's consistency model; partitioning alone does not provide strong reads.
+
 ## Configuration
 
 ### appsettings.json
@@ -87,22 +99,29 @@ multi-tenant host resolves a real tenant and gets a different partition per tena
 
 | Benefit | Description |
 |---------|-------------|
-| **Strong Consistency** | All events for an aggregate are in one partition |
+| **Atomic Admission** | The stream head and events advance in one conditional transaction |
 | **Efficient Queries** | Loading an aggregate reads one partition |
 | **Transactional Writes** | Multiple events can be written atomically |
 | **Optimistic Concurrency** | Version conflicts detected per stream |
 | **Tenant Confinement** | The tenant is part of the key, so two tenants holding the same aggregate id get separate partitions and separate version sequences |
 
-### Alternative: Partition by Aggregate Type
+The event store requires exactly `/streamId`; both configuration and the physical
+container are validated. Use separate projection containers for reporting layouts.
 
-```csharp
-options.PartitionKeyPath = "/aggregateType";
+### Verify the real sample
+
+With Docker running, execute from the repository root:
+
+```powershell
+dotnet test tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj -p:BuildExamplesAndTests=true --filter FullyQualifiedName~CosmosDbConsumerSampleShould
 ```
 
-| Benefit | Trade-off |
-|---------|-----------|
-| Better for cross-aggregate queries | Weaker consistency per aggregate |
-| Useful for reporting projections | Transactions limited to same type |
+This runs the same `CosmosDbSample.RunAsync` flow as the console entry point against
+the pinned emulator. Only configuration and client creation are supplied by the
+harness. Each service provider owns a fresh client; the second provider reloads
+and verifies persisted account state. The harness reuses the fixture's certificate
+and endpoint handling without changing machine trust settings. The sample's
+`MaxBatchSize=100` is a change-feed page hint, separate from the 99-event append limit.
 
 ## Code Walkthrough
 
@@ -184,12 +203,15 @@ Events are stored as JSON documents:
 
 ## Change Feed Subscription
 
-For building projections from events:
+A raw stream of event documents for your own handlers. It does not drive the framework's projection
+processing, which needs a gapless global position this store does not assign.
 
 ```csharp
-var eventStore = provider.GetRequiredService<ICloudNativeEventStore>();
+var eventStore = provider.GetRequiredService<IEventStore>();
+var changeFeed = (ICloudNativeEventStoreChangeFeed?)eventStore.GetService(typeof(ICloudNativeEventStoreChangeFeed))
+    ?? throw new NotSupportedException("The configured store has no change feed.");
 
-await using var subscription = await eventStore.SubscribeToChangesAsync();
+await using var subscription = await changeFeed.SubscribeToChangesAsync(options: null, cancellationToken);
 
 await foreach (var evt in subscription.ReadChangesAsync(cancellationToken))
 {
@@ -243,16 +265,10 @@ You've exceeded the provisioned throughput. Options:
 
 ### "Certificate error"
 
-The emulator uses a self-signed certificate. For development:
-```csharp
-options.HttpClientFactory = () =>
-{
-    var handler = new HttpClientHandler();
-    handler.ServerCertificateCustomValidationCallback =
-        HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
-    return new HttpClient(handler);
-};
-```
+The emulator uses a self-signed certificate. The Docker integration command above
+supplies the fixture's emulator transport, including certificate handling and
+mapped-port rewriting. Use that command for isolated verification without changing
+machine trust settings. Production clients use normal certificate validation.
 
 ## Related Samples
 

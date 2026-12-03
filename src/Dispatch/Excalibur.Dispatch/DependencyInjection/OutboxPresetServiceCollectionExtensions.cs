@@ -235,7 +235,6 @@ public static class OutboxPresetServiceCollectionExtensions
 		target.ProducerBatchSize = source.ProducerBatchSize;
 		target.ConsumerBatchSize = source.ConsumerBatchSize;
 		target.MaxAttempts = source.MaxAttempts;
-		target.DefaultMessageTimeToLive = source.DefaultMessageTimeToLive;
 		target.BatchProcessing.ParallelProcessingDegree = source.BatchProcessing.ParallelProcessingDegree;
 		target.BatchProcessing.EnableDynamicBatchSizing = source.BatchProcessing.EnableDynamicBatchSizing;
 		target.BatchProcessing.MinBatchSize = source.BatchProcessing.MinBatchSize;

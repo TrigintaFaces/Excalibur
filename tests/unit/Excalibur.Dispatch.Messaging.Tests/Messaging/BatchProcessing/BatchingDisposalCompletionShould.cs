@@ -177,7 +177,8 @@ public sealed class BatchingDisposalCompletionShould
 				MaxBatchDelay = flushImmediately ? TimeSpan.FromMilliseconds(10) : NeverFlushes,
 			}),
 			NullLogger<UnifiedBatchingMiddleware>.Instance,
-			NullLoggerFactory.Instance);
+			NullLoggerFactory.Instance,
+			new global::Tests.Shared.Helpers.TestMeterFactory());
 
 	/// <summary>
 	/// A downstream that never returns, so the only thing that can complete the caller is the middleware.

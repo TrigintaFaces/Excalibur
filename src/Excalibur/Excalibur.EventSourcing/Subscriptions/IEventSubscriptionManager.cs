@@ -10,13 +10,15 @@ namespace Excalibur.EventSourcing.Subscriptions;
 /// <para>
 /// The subscription manager maintains a registry of named subscriptions. Each subscription
 /// is uniquely identified by its name and configured via <see cref="EventSubscriptionOptions"/>.
+/// Disposal closes admission and joins every owned subscription; concurrent disposers share its outcome.
+/// Dispose from the owning host, outside child polling and lifecycle callbacks.
 /// </para>
 /// <para>
 /// <b>Usage:</b>
 /// <code>
 /// var subscription = manager.CreateSubscription("order-projection",
 ///     new EventSubscriptionOptions { StartPosition = SubscriptionStartPosition.Beginning });
-/// await subscription.SubscribeAsync("Order-123", HandleEvents, ct);
+/// await subscription.SubscribeAsync("Order-123", "Order", HandleEvents, ct);
 /// </code>
 /// </para>
 /// </remarks>
@@ -28,6 +30,7 @@ public interface IEventSubscriptionManager : IAsyncDisposable
 	/// <param name="name">The unique subscription name.</param>
 	/// <param name="options">The subscription configuration options.</param>
 	/// <returns>The created event subscription.</returns>
+	/// <exception cref="ObjectDisposedException">Manager shutdown has started.</exception>
 	IEventSubscription CreateSubscription(string name, EventSubscriptionOptions options);
 
 	/// <summary>

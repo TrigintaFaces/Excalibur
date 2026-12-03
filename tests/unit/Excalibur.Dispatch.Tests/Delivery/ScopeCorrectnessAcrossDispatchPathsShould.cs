@@ -107,37 +107,37 @@ public sealed class ScopeCorrectnessAcrossDispatchPathsShould
 	private sealed class ScopeProbeActionHandler(IScopedProbe probe, ScopeRecorder recorder)
 		: IActionHandler<ScopeProbeAction>
 	{
-		public Task HandleAsync(ScopeProbeAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScopeProbeAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record("action", "only", probe);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class ScopeProbeEventHandlerA(IScopedProbe probe, ScopeRecorder recorder)
 		: IEventHandler<ScopeProbeEvent>
 	{
-		public Task HandleAsync(ScopeProbeEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScopeProbeEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record("event", "A", probe);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class ScopeProbeEventHandlerB(IScopedProbe probe, ScopeRecorder recorder)
 		: IEventHandler<ScopeProbeEvent>
 	{
-		public Task HandleAsync(ScopeProbeEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScopeProbeEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record("event", "B", probe);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class ScopeProbeDocumentHandler(IScopedProbe probe, ScopeRecorder recorder)
 		: IDocumentHandler<ScopeProbeDocument>
 	{
-		public Task HandleAsync(ScopeProbeDocument document, CancellationToken cancellationToken)
+		public Task HandleAsync(ScopeProbeDocument document, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record("document", "only", document is null ? throw new ArgumentNullException(nameof(document)) : probe);
 			return Task.CompletedTask;
@@ -149,10 +149,10 @@ public sealed class ScopeCorrectnessAcrossDispatchPathsShould
 	{
 		internal static int Invocations;
 
-		public Task HandleAsync(DependencyFreeAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(DependencyFreeAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref Invocations);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -396,11 +396,20 @@ public sealed class ScopeCorrectnessAcrossDispatchPathsShould
 			// re-tests the paths that were never broken.
 			_ = dispatch.UseMiddleware<NoOpMiddleware>();
 
-			// Explicit registration, at the lifetime under test, so each handler is registered exactly once
-			// — zero-config discovery would add a second descriptor for the same interface and the event
-			// fan-out would then invoke every handler twice.
-			_ = dispatch.AddHandlersFromAssembly(typeof(ScopeProbeActionHandler).Assembly, handlerLifetime);
 		});
+
+		// Explicit registration of THIS suite's handlers, at the lifetime under test, so each is registered
+		// exactly once — zero-config discovery would add a second descriptor for the same interface and the
+		// event fan-out would then invoke every handler twice.
+		//
+		// Not a scan of the assembly: that registers every handler in the test assembly at this lifetime,
+		// including other suites' fixtures that have the message context written into them, and a container
+		// holding one of those at any lifetime but Transient is refused when the handler index is built.
+		_ = services.AddActionHandler<ScopeProbeAction, ScopeProbeActionHandler>(handlerLifetime);
+		_ = services.AddEventHandler<ScopeProbeEvent, ScopeProbeEventHandlerA>(handlerLifetime);
+		_ = services.AddEventHandler<ScopeProbeEvent, ScopeProbeEventHandlerB>(handlerLifetime);
+		_ = services.AddDocumentHandler<ScopeProbeDocument, ScopeProbeDocumentHandler>(handlerLifetime);
+		_ = services.AddActionHandler<DependencyFreeAction, DependencyFreeActionHandler>(handlerLifetime);
 
 		_ = services.AddScoped<IScopedProbe, ScopedProbe>();
 		_ = services.AddSingleton<ScopeRecorder>();

@@ -35,29 +35,11 @@ public sealed class DispatcherShould
 	}
 
 	[Fact]
-	public async Task ThrowWhenNotConfiguredForDispatchAsync()
+	public void RefuseConstructionWithoutItsRequiredCollaborators()
 	{
-		// Arrange
-		var dispatcher = new Dispatcher();
-		var message = new FakeDispatchMessage();
-		var context = new MessageContext();
-
-		// Act & Assert
-		await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(message, context, CancellationToken.None));
-	}
-
-	[Fact]
-	public async Task ThrowWhenNotConfiguredForDispatchWithResponseAsync()
-	{
-		// Arrange
-		var dispatcher = new Dispatcher();
-		var message = new TestDispatchActionWithResponse();
-		var context = new MessageContext();
-
-		// Act & Assert
-		await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync<TestDispatchActionWithResponse, string>(message, context, CancellationToken.None));
+		// The unconfigured state the dispatch path used to check for cannot be constructed.
+		Should.Throw<ArgumentNullException>(() => new Dispatcher(null!, _finalHandler));
+		Should.Throw<ArgumentNullException>(() => new Dispatcher(_invoker, null!));
 	}
 
 	[Fact]
@@ -187,7 +169,7 @@ public sealed class DispatcherShould
 	public async Task ThrowWhenDispatchStreamingWithNoServiceProvider()
 	{
 		// Arrange
-		var dispatcher = new Dispatcher();
+		var dispatcher = new Dispatcher(_invoker, _finalHandler);
 		var doc = A.Fake<IDispatchDocument>();
 		var context = new MessageContext();
 
@@ -204,7 +186,7 @@ public sealed class DispatcherShould
 	public async Task ThrowWhenDispatchStreamWithNoServiceProvider()
 	{
 		// Arrange
-		var dispatcher = new Dispatcher();
+		var dispatcher = new Dispatcher(_invoker, _finalHandler);
 		var docs = ToAsyncEnumerable(Array.Empty<IDispatchDocument>());
 		var context = new MessageContext();
 
@@ -217,7 +199,7 @@ public sealed class DispatcherShould
 	public async Task ThrowWhenDispatchTransformStreamWithNoServiceProvider()
 	{
 		// Arrange
-		var dispatcher = new Dispatcher();
+		var dispatcher = new Dispatcher(_invoker, _finalHandler);
 		var input = ToAsyncEnumerable(Array.Empty<IDispatchDocument>());
 		var context = new MessageContext();
 
@@ -234,7 +216,7 @@ public sealed class DispatcherShould
 	public async Task ThrowWhenDispatchWithProgressWithNoServiceProvider()
 	{
 		// Arrange
-		var dispatcher = new Dispatcher();
+		var dispatcher = new Dispatcher(_invoker, _finalHandler);
 		var doc = A.Fake<IDispatchDocument>();
 		var context = new MessageContext();
 		var progress = A.Fake<IProgress<DocumentProgress>>();
@@ -248,7 +230,7 @@ public sealed class DispatcherShould
 	public void ExposeServiceProvider()
 	{
 		// Arrange
-		var dispatcher = new Dispatcher(serviceProvider: _serviceProvider);
+		var dispatcher = new Dispatcher(_invoker, _finalHandler, serviceProvider: _serviceProvider);
 
 		// Act & Assert
 		dispatcher.ServiceProvider.ShouldBe(_serviceProvider);
@@ -287,7 +269,7 @@ public sealed class DispatcherShould
 
 		// Act & Assert — exception must propagate, not be swallowed into MessageResult
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync<TestDispatchActionWithResponse, string>(message, context, CancellationToken.None));
+			() => dispatcher.DispatchAsync<TestDispatchActionWithResponse, string>(message, context, CancellationToken.None).AsTask());
 
 		ex.Message.ShouldBe(expectedMessage);
 	}
@@ -313,7 +295,7 @@ public sealed class DispatcherShould
 
 		// Act & Assert — exception must propagate, not be swallowed into MessageResult
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(message, context, CancellationToken.None));
+			() => dispatcher.DispatchAsync(message, context, CancellationToken.None).AsTask());
 
 		ex.Message.ShouldBe(expectedMessage);
 	}

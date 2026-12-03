@@ -154,7 +154,20 @@ internal sealed partial class AccessReviewExpiryService(
 		IServiceProvider serviceProvider,
 		CancellationToken cancellationToken)
 	{
-		var unreviewedCount = campaign.TotalItems - campaign.DecidedItems;
+		// With per-item decisions the undecided items are exactly what is revoked. Without them revocation can
+		// only select by the campaign's scope, which once any item is decided would also revoke grants
+		// reviewers approved, and the receipt would then say only unreviewed grants were revoked. So a partly
+		// reviewed campaign that carries no items revokes nothing and stays open, and says so on every sweep.
+		var hasItems = campaign.Items.Count > 0;
+		var unreviewedCount = hasItems
+			? campaign.Items.Count(static item => item.CurrentDecision is null)
+			: campaign.TotalItems - campaign.DecidedItems;
+
+		if (!hasItems && unreviewedCount > 0 && campaign.DecidedItems > 0)
+		{
+			LogPartlyReviewedCampaignLeftOpen(logger, campaign.CampaignId, campaign.DecidedItems, unreviewedCount);
+			return;
+		}
 
 		// Revocation is a precondition of expiring the campaign, not a side effect of it. With no
 		// registered IGrantStore nothing can revoke, so the campaign is left exactly as it is and the
@@ -172,8 +185,9 @@ internal sealed partial class AccessReviewExpiryService(
 			}
 
 			LogRevokeUnreviewedStart(logger, campaign.CampaignId, unreviewedCount);
-			var revoked = await RevokeGrantsByScopeAsync(campaign, grantStore, opts, cancellationToken)
-				.ConfigureAwait(false);
+			var revoked = hasItems
+				? await RevokeUndecidedItemsAsync(campaign, grantStore, opts, cancellationToken).ConfigureAwait(false)
+				: await RevokeGrantsByScopeAsync(campaign, grantStore, opts, cancellationToken).ConfigureAwait(false);
 
 			// A store that cannot be queried, or a grant whose deletion exhausted its retries, leaves
 			// access in place just as surely as a missing store does. Each of those already logs; what
@@ -273,6 +287,61 @@ internal sealed partial class AccessReviewExpiryService(
 			qualifier,
 			cancellationToken).ConfigureAwait(false);
 
+		return await DeleteGrantsAsync(campaign, grantStore, matchingGrants, opts, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Revokes the grant each undecided item names, and nothing else. An item whose scope does not name one
+	/// grant of the campaign's tenant in the grant store's format revokes nothing and leaves the campaign open.
+	/// </summary>
+	private async Task<bool> RevokeUndecidedItemsAsync(
+		AccessReviewCampaignSummary campaign,
+		IGrantStore grantStore,
+		AccessReviewOptions opts,
+		CancellationToken cancellationToken)
+	{
+		if (grantStore.GetService(typeof(IGrantQueryStore)) is not IGrantQueryStore queryStore)
+		{
+			LogGrantQueryStoreNotAvailable(logger, campaign.CampaignId);
+			return false;
+		}
+
+		var targets = new List<Grant>();
+		foreach (var item in campaign.Items)
+		{
+			if (item.CurrentDecision is not null)
+			{
+				continue;
+			}
+
+			if (!AccessReviewGrantScope.TryParse(item.GrantScope, out var tenantId, out var grantType, out var qualifier) ||
+				!string.Equals(tenantId, campaign.TenantId, StringComparison.Ordinal))
+			{
+				LogItemScopeUnresolvable(logger, campaign.CampaignId, item.GrantUserId, item.GrantScope);
+				return false;
+			}
+
+			var matching = await queryStore.GetMatchingGrantsAsync(
+				campaign.TenantId, item.GrantUserId, grantType, qualifier, cancellationToken).ConfigureAwait(false);
+
+			// Exactly the grant the item names, by the store's own key.
+			targets.AddRange(matching.Where(g =>
+				string.Equals(g.UserId, item.GrantUserId, StringComparison.Ordinal) &&
+				string.Equals(g.TenantId, campaign.TenantId, StringComparison.Ordinal) &&
+				string.Equals(g.GrantType, grantType, StringComparison.Ordinal) &&
+				string.Equals(g.Qualifier, qualifier, StringComparison.Ordinal)));
+		}
+
+		return await DeleteGrantsAsync(campaign, grantStore, targets, opts, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<bool> DeleteGrantsAsync(
+		AccessReviewCampaignSummary campaign,
+		IGrantStore grantStore,
+		IEnumerable<Grant> matchingGrants,
+		AccessReviewOptions opts,
+		CancellationToken cancellationToken)
+	{
 		var allRevoked = true;
 
 		foreach (var grant in matchingGrants)
@@ -392,6 +461,12 @@ internal sealed partial class AccessReviewExpiryService(
 
 	[LoggerMessage(EventId = 3529, Level = LogLevel.Warning, Message = "Retry {Attempt}/{MaxAttempts} for campaign '{CampaignId}' auto-revoke.")]
 	private static partial void LogRetryAttempt(ILogger logger, string campaignId, int attempt, int maxAttempts, Exception exception);
+
+	[LoggerMessage(EventId = 3535, Level = LogLevel.Warning, Message = "Campaign '{CampaignId}' has an undecided item for user '{UserId}' whose scope '{GrantScope}' does not name a grant of the campaign's tenant; nothing was revoked and the campaign stays open.")]
+	private static partial void LogItemScopeUnresolvable(ILogger logger, string campaignId, string userId, string grantScope);
+
+	[LoggerMessage(EventId = 3534, Level = LogLevel.Warning, Message = "Campaign '{CampaignId}' expired with {DecidedItems} decided and {UnreviewedItems} unreviewed items. RevokeUnreviewed cannot tell approved grants from unreviewed ones in its scope, so nothing was revoked and the campaign stays open.")]
+	private static partial void LogPartlyReviewedCampaignLeftOpen(ILogger logger, string campaignId, int decidedItems, int unreviewedItems);
 
 	[LoggerMessage(EventId = 3530, Level = LogLevel.Error, Message = "Auto-revoke FAILED for campaign '{CampaignId}' after {MaxAttempts} attempts.")]
 	private static partial void LogAutoRevokeFailed(ILogger logger, string campaignId, int maxAttempts, Exception exception);

@@ -14,6 +14,7 @@
 -- The object names below are the shipped defaults, and they must match the host configuration:
 --
 --     [dbo].[OutboxMessages]           SqlServerOutboxOptions.Tables.SchemaName / .OutboxTableName
+--     [dbo].[OutboxSubmissions]       SqlServerOutboxOptions.Tables.SchemaName / .SubmissionReceiptsTableName
 --     [dbo].[OutboxFence]              SqlServerOutboxOptions.Tables.SchemaName / .FenceTableName
 --     [dbo].[OutboxMessageTransports]  SqlServerOutboxOptions.Tables.SchemaName / .TransportsTableName
 --     [dbo].[DeadLetterQueue]          SqlServerDeadLetterQueueOptions.SchemaName / .TableName
@@ -34,8 +35,16 @@
 -- while the table holding the actual rows carries no policy at all. The verification block at the end of
 -- this script exists to turn that silence into an error.
 --
--- The script is idempotent: every statement is guarded, so it is safe to re-run and
--- safe to apply to a database whose outbox table was created by an earlier version.
+-- The script can be rerun without resetting receipt expiry history. An earlier
+-- prepared-receipt protocol without durable expiry history is rejected; use a fresh
+-- receipt estate for this greenfield protocol, not an inferred history migration.
+
+-- Computed-column indexes require these session settings, regardless of client defaults.
+-- In particular, ODBC sqlcmd starts with QUOTED_IDENTIFIER OFF unless explicitly configured.
+SET XACT_ABORT ON;
+SET NUMERIC_ROUNDABORT OFF;
+SET ANSI_PADDING, ANSI_WARNINGS, CONCAT_NULL_YIELDS_NULL, ARITHABORT, QUOTED_IDENTIFIER, ANSI_NULLS ON;
+GO
 
 -- ---------------------------------------------------------------------------
 -- Outbox messages
@@ -53,6 +62,7 @@ BEGIN
         SentAt            DATETIMEOFFSET   NULL,
         Status            INT              NOT NULL DEFAULT 0,
         RetryCount        INT              NOT NULL DEFAULT 0,
+        DeliveryCount     INT              NOT NULL DEFAULT 0,
         LastError         NVARCHAR(MAX)    NULL,
         LastAttemptAt     DATETIMEOFFSET   NULL,
         CorrelationId     NVARCHAR(255)    NULL,
@@ -111,6 +121,9 @@ IF COL_LENGTH(N'[dbo].[OutboxMessages]', N'Status') IS NULL
     ALTER TABLE [dbo].[OutboxMessages] ADD Status INT            NOT NULL CONSTRAINT DF_OutboxMessages_Status DEFAULT 0;
 IF COL_LENGTH(N'[dbo].[OutboxMessages]', N'RetryCount') IS NULL
     ALTER TABLE [dbo].[OutboxMessages] ADD RetryCount INT            NOT NULL CONSTRAINT DF_OutboxMessages_RetryCount DEFAULT 0;
+-- Claims taken, incremented by every claim; read against OutboxDeliveryOptions.MaxDeliveryCount.
+IF COL_LENGTH(N'[dbo].[OutboxMessages]', N'DeliveryCount') IS NULL
+    ALTER TABLE [dbo].[OutboxMessages] ADD DeliveryCount INT         NOT NULL CONSTRAINT DF_OutboxMessages_DeliveryCount DEFAULT 0;
 IF COL_LENGTH(N'[dbo].[OutboxMessages]', N'LastError') IS NULL
     ALTER TABLE [dbo].[OutboxMessages] ADD LastError NVARCHAR(MAX)  NULL;
 IF COL_LENGTH(N'[dbo].[OutboxMessages]', N'LastAttemptAt') IS NULL
@@ -248,7 +261,8 @@ BEGIN
         SourceQueue            NVARCHAR(255)   NULL,
         IsReplayed             BIT             NOT NULL DEFAULT 0,
         ReplayedAt             DATETIMEOFFSET  NULL,
-        CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId)
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED,
+        CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId, TenantIdLength)
     );
 END
 GO
@@ -286,20 +300,42 @@ GO
 -- Same treatment for the dead-letter table, where TenantId IS part of the primary key and the
 -- key must therefore be dropped and rebuilt around the alter. Run with the processor stopped.
 --
--- All three statements are ONE unit of work. This block is guarded on the COLLATION, so it also
--- reaches an install whose TenantId is still NULLABLE -- and there the ALTER COLUMN in the middle
--- fails on the first NULL row, after the primary key is already gone. Without the transaction that
--- leaves the dead-letter table with no key: an entry could then be stored twice under one id, and
--- a redrive would replay it once per copy. SQL Server rolls DDL back, so the transaction is what
--- makes the drop and the rebuild inseparable.
+-- Include already-BIN2 installations with the old key: SQL equality pads trailing spaces even
+-- under binary collation. The persisted byte length keeps those tenant identities independent.
+-- The key, computed column and tenant column change in one transaction. Any incompatible data
+-- or dependent custom index leaves the original schema intact and reports the deployment failure.
 IF EXISTS (SELECT * FROM sys.columns
            WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]')
              AND name = N'TenantId'
-             AND collation_name <> N'Latin1_General_BIN2')
+             AND (collation_name <> N'Latin1_General_BIN2' OR system_type_id <> 231 OR max_length <> 128 OR is_nullable = 1))
+   OR NOT EXISTS (SELECT * FROM sys.computed_columns
+                  WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]')
+                    AND name COLLATE Latin1_General_BIN2 = N'TenantIdLength'
+                    AND is_persisted = 1 AND system_type_id = 56
+                    AND definition COLLATE Latin1_General_BIN2 = N'(datalength([TenantId]))')
+   OR 3 <> (SELECT COUNT(*) FROM sys.indexes i
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE i.object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]') AND i.is_primary_key = 1
+              AND ic.key_ordinal > 0 AND c.name COLLATE Latin1_General_BIN2 IN (N'Id', N'TenantId', N'TenantIdLength'))
+   OR 3 <> (SELECT COUNT(*) FROM sys.indexes i
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            WHERE i.object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]') AND i.is_primary_key = 1 AND ic.key_ordinal > 0)
 BEGIN
     BEGIN TRANSACTION;
 
     BEGIN TRY
+        IF EXISTS (SELECT * FROM sys.columns
+                   WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]') AND name = N'TenantIdLength')
+           AND NOT EXISTS (SELECT * FROM sys.computed_columns
+                           WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]')
+                             AND name COLLATE Latin1_General_BIN2 = N'TenantIdLength'
+                             AND is_persisted = 1 AND system_type_id = 56
+                             AND definition COLLATE Latin1_General_BIN2 = N'(datalength([TenantId]))')
+        BEGIN
+            THROW 51000, '[dbo].[DeadLetterQueue].TenantIdLength must be the shipped persisted DATALENGTH(TenantId) expression.', 1;
+        END;
+
         IF EXISTS (SELECT * FROM sys.key_constraints
                    WHERE parent_object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]')
                      AND name = N'PK_DeadLetterQueue' AND type = N'PK')
@@ -307,11 +343,20 @@ BEGIN
             ALTER TABLE [dbo].[DeadLetterQueue] DROP CONSTRAINT PK_DeadLetterQueue;
         END
 
+        IF EXISTS (SELECT * FROM sys.columns
+                   WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]') AND name = N'TenantIdLength')
+        BEGIN
+            ALTER TABLE [dbo].[DeadLetterQueue] DROP COLUMN TenantIdLength;
+        END
+
         ALTER TABLE [dbo].[DeadLetterQueue]
             ALTER COLUMN TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL;
 
         ALTER TABLE [dbo].[DeadLetterQueue]
-            ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId);
+            ADD TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL;
+
+        ALTER TABLE [dbo].[DeadLetterQueue]
+            ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId, TenantIdLength);
 
         COMMIT TRANSACTION;
     END TRY
@@ -387,8 +432,69 @@ BEGIN
       FROM [dbo].[OutboxMessageTransports] t
       JOIN [dbo].[OutboxMessages] m ON m.Id = t.MessageId
      WHERE t.TenantId = '__untenanted__'
-       AND m.TenantId <> '__untenanted__';
+       AND DATALENGTH(t.TenantId) = DATALENGTH(N'__untenanted__')
+       AND CONVERT(VARBINARY(128), t.TenantId) = CONVERT(VARBINARY(128), N'__untenanted__')
+       AND NOT (m.TenantId = N'__untenanted__'
+                AND DATALENGTH(m.TenantId) = DATALENGTH(N'__untenanted__')
+                AND CONVERT(VARBINARY(128), m.TenantId) = CONVERT(VARBINARY(128), N'__untenanted__'));
 END
+GO
+
+-- Immutable evidence for ordinary prepared submissions. RecordKind=0 is the one
+-- durable expiry floor; RecordKind=1 rows are receipts. Keeping both in one table
+-- prevents configuration aliases from splitting their expiry history.
+IF OBJECT_ID(N'[dbo].[OutboxSubmissions]', N'U') IS NULL
+BEGIN
+    BEGIN TRY
+    BEGIN TRANSACTION;
+    CREATE TABLE [dbo].[OutboxSubmissions] (
+        RecordKind TINYINT NOT NULL,
+        ReceiptKey BINARY(32) NOT NULL,
+        OutboxTable NVARCHAR(261) NOT NULL,
+        MessageId NVARCHAR(255) NOT NULL,
+        TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+        CanonicalVersion INT NOT NULL,
+        SubmissionDigest BINARY(32) NOT NULL,
+        AdmissionExpiresAt DATETIMEOFFSET(7) NOT NULL,
+        PRIMARY KEY (RecordKind, ReceiptKey),
+        CHECK (RecordKind IN (0,1) AND (RecordKind=1 OR ReceiptKey=CONVERT(BINARY(32),0x00)))
+    );
+    CREATE INDEX IX_OutboxSubmissions_Expiry ON [dbo].[OutboxSubmissions](RecordKind, AdmissionExpiresAt);
+    INSERT INTO [dbo].[OutboxSubmissions]
+        (RecordKind,ReceiptKey,OutboxTable,MessageId,TenantId,CanonicalVersion,SubmissionDigest,AdmissionExpiresAt)
+        VALUES (0,CONVERT(BINARY(32),0x00),N'',N'',N'',0,CONVERT(BINARY(32),0x00),SYSUTCDATETIME());
+    COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END
+GO
+-- A table created before the tenant term pinned its collation compares TenantId under the SERVER
+-- default, and the common SQL Server default is case-insensitive -- so 'Acme' = 'acme' and one
+-- tenant's submissions match another's, silently. Every other tenant column in this script pins
+-- Latin1_General_BIN2; this one was missed, so an existing estate needs it applied.
+--
+-- Guarded on the column's actual collation rather than on a version marker, so it is idempotent and
+-- a table already pinned is left untouched.
+IF EXISTS (SELECT 1 FROM sys.columns
+           WHERE object_id = OBJECT_ID(N'[dbo].[OutboxSubmissions]')
+             AND name = N'TenantId'
+             AND collation_name <> N'Latin1_General_BIN2')
+BEGIN
+    -- The index does not cover TenantId, so no index drop is required to alter the column.
+    ALTER TABLE [dbo].[OutboxSubmissions]
+        ALTER COLUMN TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL;
+END
+GO
+-- An old receipt table or a missing floor has unknowable expiry history. Never
+-- bootstrap from an empty receipt set: cleanup may already have erased evidence.
+IF COL_LENGTH(N'[dbo].[OutboxSubmissions]', N'RecordKind') IS NULL
+    THROW 51001, 'Prepared outbox protocol requires a fresh receipt estate or restoration of its complete expiry history.', 1;
+GO
+IF NOT EXISTS (SELECT 1 FROM [dbo].[OutboxSubmissions] WHERE RecordKind=0 AND ReceiptKey=CONVERT(BINARY(32),0x00))
+    THROW 51002, 'Prepared outbox expiry control row is missing; restore durable history instead of reseeding.', 1;
 GO
 
 -- ---------------------------------------------------------------------------
@@ -408,6 +514,9 @@ IF OBJECT_ID(N'[dbo].[OutboxMessageTransports]', N'U') IS NULL
     SET @missing = @missing + N' [dbo].[OutboxMessageTransports]';
 IF OBJECT_ID(N'[dbo].[DeadLetterQueue]', N'U') IS NULL
     SET @missing = @missing + N' [dbo].[DeadLetterQueue]';
+
+IF OBJECT_ID(N'[dbo].[OutboxSubmissions]', N'U') IS NULL
+    SET @missing = @missing + N' [dbo].[OutboxSubmissions]';
 
 IF LEN(@missing) > 0
 BEGIN

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Ordering Validation Sample
 // ==========================
@@ -148,10 +148,10 @@ namespace OrderingValidationSample
 	public sealed class AccountBalanceChangedHandler(ILogger<AccountBalanceChangedHandler> logger)
 		: IActionHandler<AccountBalanceChanged>
 	{
-		public Task HandleAsync(AccountBalanceChanged action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(AccountBalanceChanged action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			logger.LogInformation("  -> Applied balance change of {Amount:C} to {AccountId}", action.Amount, action.AccountId);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

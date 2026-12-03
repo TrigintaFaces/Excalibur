@@ -43,6 +43,65 @@ flowchart TD
 | Large tenants requiring isolation | Shard per tenant |
 | Measured write demand exceeds the capacity of the selected deployment | Evaluate sharding |
 
+## Database-per-tenant and schema-per-tenant
+
+Both layouts are shard maps. Neither needs a separate strategy or a separate resolver: the shard map is the
+one place that says where a tenant's data lives, and every routed store reads it.
+
+| Layout | Shard map shape | What keeps tenants apart |
+|---|---|---|
+| **Database-per-tenant** | each tenant maps to its own shard, and each shard has its own `ConnectionString` (its own database) | ADO.NET and Npgsql pool connections per connection string, so two tenants never share a physical connection or a database |
+| **Schema-per-tenant** | each tenant maps to its own shard, the shards share one `ConnectionString`, and each declares its own `SchemaName` | the schema each statement names. Connections are pooled across tenants; the SQL Server and PostgreSQL event stores schema-qualify every statement and set no session state (such as `search_path`) that outlives a returned connection |
+| **Pooled shards** | several tenants map to one shard | the tenant term every statement binds inside the shard |
+
+```csharp
+// Database-per-tenant: one database per tenant.
+var shards = new Dictionary<string, ShardInfo>(StringComparer.Ordinal)
+{
+    ["shard-acme"] = new("shard-acme", acmeConnectionString, SchemaName: "dbo"),
+    ["shard-contoso"] = new("shard-contoso", contosoConnectionString, SchemaName: "dbo"),
+};
+
+// Schema-per-tenant: one database, one schema per tenant.
+var schemaShards = new Dictionary<string, ShardInfo>(StringComparer.Ordinal)
+{
+    ["shard-acme"] = new("shard-acme", sharedConnectionString, SchemaName: "acme"),
+    ["shard-contoso"] = new("shard-contoso", sharedConnectionString, SchemaName: "contoso"),
+};
+
+services.AddInMemoryTenantShardMap(shards, new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["acme"] = "shard-acme",
+    ["contoso"] = "shard-contoso",
+});
+```
+
+**For a per-tenant guarantee, two settings are yours.** Leave `ShardMapOptions.DefaultShardId` unset, so a
+tenant the map does not name is refused instead of landing in a shared default shard. And map each tenant to
+a shard of its own. The framework cannot enumerate your tenants, so it cannot check that the mapping is
+one-to-one. Provision the event-store schema in every shard database or schema before the tenant's first
+request; a missing table fails the operation loudly.
+
+### Which stores route by shard
+
+| Contract | Routes by shard | How |
+|---|---|---|
+| `IEventStore` | **Yes** | `UseSqlServerTenantEventStore()`, `UsePostgresTenantEventStore()`, and the MongoDB, Cosmos DB, DynamoDB and Firestore equivalents |
+| `ISagaStore` | **Yes, with a resolver you supply** | the routing saga store is registered when a saga provider is present; no provider ships an `ITenantStoreResolver<ISagaStore>`, so register your own |
+| `IProjectionStore<T>` | **No** | the Elasticsearch and OpenSearch extensions register a per-tenant resolver, but no routing projection store consumes it yet |
+| `IOutboxStore`, `IInboxStore`, `ISnapshotStore`, dead-letter, audit and compliance stores | **No** | each keeps every tenant in one database |
+
+With `AddMultiTenancy(o => o.Strategy = TenantIsolationStrategy.Sharding)`, **the host refuses to start while
+any tenant-owned store does not route by shard**, and the error names the store. A store that keeps every
+tenant in one database still confines its reads by a tenant column, but it does not keep the promise
+sharding makes, so starting would put one region's or one customer's rows in another's database with no
+error. That includes the outbox: transactional staging writes outbox rows inside the shard event store's
+transaction, so with a shared outbox store those rows land in the shard database, where the shared
+outbox processor never reads them.
+
+A store implements `Excalibur.Data.Sharding.ITenantShardRoutedStore` to declare that it routes every
+tenant-confined operation by the shard map. Implement it only on a store that does.
+
 ## Quick Start
 
 ### 1. Define Your Shard Map
@@ -56,35 +115,33 @@ coordinate would resolve to the same physical location and place their tenants' 
 value explicitly even when it is the default for your deployment.
 
 ```csharp
-services.AddSingleton<ITenantShardMap>(sp =>
+var shards = new Dictionary<string, ShardInfo>(StringComparer.Ordinal)
 {
-    var shards = new Dictionary<string, ShardInfo>
-    {
-        ["shard-us-east"] = new ShardInfo(
-            ShardId: "shard-us-east",
-            ConnectionString: "Server=us-east.db;Database=Events;...",
-            SchemaName: "dbo"),
-        ["shard-eu-west"] = new ShardInfo(
-            ShardId: "shard-eu-west",
-            ConnectionString: "Server=eu-west.db;Database=Events;...",
-            SchemaName: "dbo",
-            Region: "eu-west-1"),
-    };
-
-    var tenantMappings = new Dictionary<string, string>
-    {
-        ["acme"] = "shard-us-east",
-        ["globex"] = "shard-eu-west",
-    };
-
-    var options = new ShardMapOptions
-    {
-        DefaultShardId = "shard-us-east",  // Unknown tenants go here
-    };
-
-    return new InMemoryTenantShardMap(shards, tenantMappings, options);
-});
+    ["shard-us-east"] = new("shard-us-east", "Server=us-east.db;Database=Events;...", SchemaName: "dbo"),
+    ["shard-eu-west"] = new("shard-eu-west", "Server=eu-west.db;Database=Events;...", SchemaName: "dbo", Region: "eu-west-1"),
+};
+var tenantMappings = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["acme"] = "shard-us-east",
+    ["globex"] = "shard-eu-west",
+};
+services.AddInMemoryTenantShardMap(shards, tenantMappings);
 ```
+
+Tenant and physical shard identifiers use exact ordinal comparison. Case and trailing spaces are
+significant: `acme`, `Acme` and `acme ` are distinct tenants. Construct input dictionaries with
+`StringComparer.Ordinal`; entries already collapsed by a different comparer cannot be recovered.
+Each shard dictionary key must exactly match its `ShardInfo.ShardId`.
+
+The registration snapshots both dictionaries immediately, so later caller mutations do not change
+routing. It preserves an already registered `ITenantShardMap`. Repeated calls retain the first map;
+options callbacks follow standard configuration ordering. The built-in map is immutable and does not
+support live remapping. Supply a custom `ITenantShardMap` when a different mapping policy is needed.
+
+The optional callback on `AddInMemoryTenantShardMap` and `EnableTenantSharding` configure the same
+`ShardMapOptions`. Unknown tenants use the effective `DefaultShardId`, or throw when it is null.
+Startup validation rejects missing default shards. Physical `GetShardById` lookup never applies the
+tenant fallback. See the AggregateHandlers sample for a hosted managed/native registration example.
 
 ### 2. Enable Sharding and Register Provider
 
@@ -102,7 +159,26 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 }));
 ```
 
-That's it. `IEventStore` is now scoped per-request and routes to the correct shard based on the current tenant.
+The unkeyed scoped `IEventStore` alias and keyed `"default"` singleton alias both select the same
+singleton tenant router. Its resolver and ambient tenant accessor must be singleton compatible;
+the ambient accessor reads the current execution flow rather than capturing one tenant at construction.
+Repositories and subscription managers select this keyed outer router. Unsupported optional
+capabilities remain unsupported; they do not bypass it to a raw shard store.
+
+For bounded live subscriptions, the selected outer shard store must expose `IEventStoreStreamReader`.
+The router captures the tenant and that outer binding when resolving the reader. Every head or page
+read requires the same exact tenant identity and the same outer store instance. A changed binding
+fails the read; stop the run and resolve a new reader instead of continuing its cursor on another store.
+This is not a live migration fence: replacements restored between observations, and changes hidden
+inside the same store instance or external endpoint, are not detected. Providers must still authorize
+the explicit partition on each operation. The AggregateHandlers sample exercises routed typed live
+delivery across three distinct in-memory shards using the public scoped subscription manager.
+
+`UseSqlServerTenantEventStore` supplies bounded readers using fresh owned connections to each shard's
+declared primary. Set `SchemaName` explicitly (including `dbo`) and provision each database before use.
+Keep the connection string bound to the same authoritative primary for appends and reads. Read-only
+databases are rejected even for empty reads, but a writable copy cannot be distinguished from the
+primary by that check. The routing checks do not certify failover history or live migration safety.
 
 ## Core Abstractions
 
@@ -128,6 +204,8 @@ Resolves shard routing for a tenant. Must be fast (< 1us target) since it's on t
 public interface ITenantShardMap
 {
     ShardInfo GetShardInfo(string tenantId);
+    IReadOnlyCollection<string> GetRegisteredShardIds();
+    ShardInfo GetShardById(string shardId);
 }
 ```
 
@@ -189,8 +267,13 @@ What each provider supports today:
 |----------|---------|-----------------|
 | **PostgreSQL** | -- | Yes |
 | **SQL Server** | -- | Yes |
-| **Elasticsearch** | Yes (`UseElasticSearchTenantProjectionStore<T>()`) | -- |
-| **OpenSearch** | Yes (`UseOpenSearchTenantProjectionStore<T>()`) | -- |
+| **Elasticsearch** | Resolver only (`UseElasticSearchTenantProjectionStore<T>()`); see below | -- |
+| **OpenSearch** | Resolver only (`UseOpenSearchTenantProjectionStore<T>()`); see below | -- |
+
+**Projection routing is not wired.** The Elasticsearch and OpenSearch extensions register a per-tenant
+`ITenantStoreResolver<IProjectionStore<T>>`, but sharding does not yet replace `IProjectionStore<T>` with a
+routing store that consumes it, so registering the resolver alone routes nothing. Under
+`AddMultiTenancy` with the sharding strategy, a projection store that does not route is refused at startup.
 | **Cosmos DB** | -- | -- |
 | **MongoDB** | -- | -- |
 | **DynamoDB** | -- | -- |
@@ -308,7 +391,13 @@ shard.
 
 ### Outbox Integration
 
-When sharding is enabled, the event sourcing outbox uses the unified `IOutboxStore` and `ITransactionalOutboxWriter` interfaces. Configure per-aggregate staging strategy to control how integration events are staged:
+**No outbox store routes by shard yet.** Transactional staging writes each outbox row inside the shard event
+store's transaction, so it lands in the tenant's shard database, while the outbox processor drains only the
+database its own store was configured with. `AddMultiTenancy` with the sharding strategy therefore refuses to
+start when an outbox store is registered. A host that enables sharding without `AddMultiTenancy` is not
+checked, and must not combine transactional outbox staging with shards on separate databases.
+
+Without sharding, the event sourcing outbox uses the unified `IOutboxStore` and `ITransactionalOutboxWriter` interfaces. Configure per-aggregate staging strategy to control how integration events are staged:
 
 ```csharp
 services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
@@ -324,7 +413,10 @@ The `PartitionKey` on `OutboundMessage` is set to the tenant ID (when available)
 
 ### Saga Routing
 
-`TenantRoutingSagaStore` decorates `ISagaStore` to route saga persistence to the initiating tenant's shard. Sagas are stored in the same database as their tenant's events.
+When a saga provider is registered, sharding replaces `ISagaStore` with a routing store that sends saga
+persistence to the initiating tenant's shard through `ITenantStoreResolver<ISagaStore>`. No provider ships
+that resolver: register your own, which builds the saga store for a shard from its `ShardInfo`, or the
+saga store fails to resolve.
 
 ### Health Checks
 
@@ -406,7 +498,7 @@ Key design points:
 | **Default shard** | Set `DefaultShardId` during migration; remove it once all tenants are mapped |
 | **Connection pooling** | ADO.NET pools per connection string. Each shard ID = 1 pool |
 | **Schema isolation** | Use `ShardInfo.SchemaName` for schema-per-tenant within a shared database |
-| **Shard map source** | Load from config, database, or service discovery. Refresh on interval for dynamic sharding |
+| **Shard map source** | Load from config, database, or service discovery at startup. Moving a tenant to another shard is a data migration, not a configuration change: its existing rows stay where they were written, and routed stores cache one store per shard id for the life of the process. Restart after changing the map |
 | **Monitoring** | Register `TenantShardHealthCheck` and alert on unhealthy status |
 
 ## See Also

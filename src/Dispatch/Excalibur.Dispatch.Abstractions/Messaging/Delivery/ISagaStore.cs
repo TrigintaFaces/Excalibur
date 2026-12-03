@@ -120,6 +120,11 @@ public interface ISagaStore : IServiceProvider
 	/// can drive retention policies and emit metrics.
 	/// </para>
 	/// <para>
+	/// A purged saga leaves no tombstone: a start event delivered after the purge creates fresh state and runs the
+	/// completed process again. Choose a <paramref name="threshold"/> older than the longest interval within which a
+	/// saga's start event can still be redelivered.
+	/// </para>
+	/// <para>
 	/// Purge-by-age is an <b>optional capability</b>. The default implementation throws
 	/// <see cref="NotSupportedException"/> — a store that cannot purge by completion age fails loud rather than
 	/// silently pretending it purged (returning <c>0</c> would hide the missing capability from a retention

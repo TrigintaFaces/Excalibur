@@ -33,8 +33,11 @@ public static class SqlServerTenantShardingExtensions
 	/// ADO.NET manages per-connection-string pooling automatically.
 	/// </para>
 	/// <para>
-	/// Schema defaults to <c>dbo</c> unless <see cref="ShardInfo.SchemaName"/> is set
-	/// for the shard.
+	/// Each shard must explicitly declare <see cref="ShardInfo.SchemaName"/>, including <c>dbo</c>.
+	/// Its connection string must target the same authoritative primary for writes and reads.
+	/// The resolver creates fresh owned connections and exposes authoritative and bounded stream reads
+	/// on its shard stores. Resolve capabilities through the outer routed store so tenant mediation applies.
+	/// A writable endpoint check cannot distinguish the primary from an unrelated writable copy.
 	/// </para>
 	/// </remarks>
 	/// <example>
@@ -59,10 +62,7 @@ public static class SqlServerTenantShardingExtensions
 			new SqlServerTenantEventStoreResolver(
 				sp.GetRequiredService<ITenantShardMap>(),
 				sp.GetRequiredService<ILoggerFactory>(),
-				sp.GetService<ISerializer>(),
-				sp.GetService<IPayloadSerializer>(),
-				sp.GetRequiredService<ITenantContext>(),
-				sp.GetService<Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.SqlServer.DependencyInjection.SqlServerEventSourcingOptions>>()?.Value.EventTypeInfoResolver));
+				sp.GetRequiredService<ITenantContext>()));
 
 		return builder;
 	}

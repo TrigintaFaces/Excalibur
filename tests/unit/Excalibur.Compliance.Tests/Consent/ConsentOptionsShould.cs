@@ -13,12 +13,4 @@ public sealed class ConsentOptionsShould
 
         options.DefaultExpirationDays.ShouldBe(365);
     }
-
-    [Fact]
-    public void Have_require_explicit_consent_enabled_by_default()
-    {
-        var options = new ConsentOptions();
-
-        options.RequireExplicitConsent.ShouldBeTrue();
-    }
 }

@@ -203,7 +203,7 @@ One-line setup for common scenarios. Each bundles multiple feature packages.
 | `Excalibur.EventSourcing.Sqlite` | SQLite event store (lightweight/embedded) |
 | `Excalibur.EventSourcing.AwsS3` | AWS S3 event store (cloud object storage) |
 | `Excalibur.EventSourcing.AzureBlob` | Azure Blob Storage event store |
-| `Excalibur.EventSourcing.Gcs` | Google Cloud Storage event store |
+| `Excalibur.EventSourcing.Gcs` | Google Cloud Storage event store (not supported under Native AOT) |
 | `Excalibur.EventSourcing.Oracle` | Oracle event store |
 | `Excalibur.EventSourcing.Handlers` | Aggregate handler registration — `AddAggregateHandler()` |
 
@@ -343,6 +343,8 @@ One-line setup for common scenarios. Each bundles multiple feature packages.
 | `Excalibur.Workflows.Abstractions` | Workflow and activity interfaces |
 | `Excalibur.Workflows` | Durable workflow engine — `AddWorkflow()`, `AddActivity()` |
 | `Excalibur.Workflows.SqlServer` | SQL Server workflow signal inbox — `AddSqlServerWorkflowSignalInbox()` |
+| `Excalibur.Workflows.Postgres` | PostgreSQL workflow instance index — `AddPostgresWorkflowInstanceIndex()` |
+| `Excalibur.Workflows.MongoDB` | MongoDB workflow instance index — `AddMongoDbWorkflowInstanceIndex()` |
 
 ## Operations Dashboard
 

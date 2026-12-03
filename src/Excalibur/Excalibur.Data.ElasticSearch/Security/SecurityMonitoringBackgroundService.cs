@@ -10,8 +10,14 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Data.ElasticSearch.Security;
 
 /// <summary>
-/// Background service for security monitoring operations.
+/// Background service for security monitoring operations: every
+/// <see cref="SecurityMonitoringOptions.MonitoringInterval"/> it processes the claimable security alerts and
+/// deletes the stored failed sign-ins older than <see cref="SecurityMonitoringOptions.SignInRetentionPeriod"/>.
 /// </summary>
+/// <remarks>
+/// A step that throws is logged as an error and does not stop the service or the other step; the next pass runs
+/// after the interval.
+/// </remarks>
 internal sealed partial class SecurityMonitoringBackgroundService(
 	IElasticsearchSecurityMonitor securityMonitor,
 	IOptions<SecurityMonitoringOptions> options,
@@ -35,7 +41,32 @@ internal sealed partial class SecurityMonitoringBackgroundService(
 		{
 			try
 			{
-				_ = await securityMonitor.ProcessSecurityAlertsAsync(stoppingToken).ConfigureAwait(false);
+				try
+				{
+					_ = await securityMonitor.ProcessSecurityAlertsAsync(stoppingToken).ConfigureAwait(false);
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+				{
+					// A pass that fails is reported and the loop goes on: the alerts it did not process are
+					// still pending for the next pass, and one failed read must not end processing for the host.
+					LogAlertProcessingFailed(ex);
+				}
+
+				// The monitor this package registers stores failed sign-ins, which are personal data, and
+				// deletes them here once they are older than the retention period. A monitor the application
+				// registered instead owns its own storage and is asked nothing.
+				if (securityMonitor is ISecuritySignInRetention retention)
+				{
+					try
+					{
+						_ = await retention.DeleteExpiredSignInsAsync(stoppingToken).ConfigureAwait(false);
+					}
+					catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+					{
+						LogSignInRetentionFailed(ex);
+					}
+				}
+
 				await Task.Delay(settings.MonitoringInterval, stoppingToken).ConfigureAwait(false);
 			}
 			catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

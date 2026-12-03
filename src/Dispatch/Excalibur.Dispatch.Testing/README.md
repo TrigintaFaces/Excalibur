@@ -19,9 +19,12 @@ dotnet add package Excalibur.Dispatch.Testing
 ## Quick Start
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Testing;
+
 // Create harness and configure pipeline
 var harness = new DispatchTestHarness();
-harness.ConfigureDispatch(d => d.AddHandlersFromAssembly(typeof(MyHandler).Assembly));
+harness.ConfigureDispatch(d => d.AddDiscoveredHandlers());
 
 // Dispatch messages
 await harness.Dispatcher.DispatchAsync(new MyCommand(), CancellationToken.None);
@@ -33,6 +36,27 @@ harness.Dispatched.All[0].Message.ShouldBeOfType<MyCommand>();
 // Clean up
 await harness.DisposeAsync();
 ```
+
+`AddDiscoveredHandlers()` is generated at compile time by the source generator that ships in the
+`Excalibur.Dispatch` package. It registers the handlers declared in the assembly that calls it, and it is
+`internal` to that assembly. When your handlers live in the application assembly rather than the test
+assembly, expose one public registration method from the application and call it from the test:
+
+```csharp
+// In the application assembly
+public static class OrderingDispatchBuilderExtensions
+{
+    public static IDispatchBuilder AddOrderingHandlers(this IDispatchBuilder dispatch)
+        => dispatch.AddDiscoveredHandlers();
+}
+
+// In the test
+harness.ConfigureDispatch(d => d.AddOrderingHandlers());
+```
+
+The harness itself composes the reflection-based pipeline (its `Dispatcher` and `Services` members are
+annotated `RequiresUnreferencedCode`), so it is intended for JIT-compiled test processes, not for a
+trimmed or Native AOT build.
 
 ## DispatchTestHarness
 
@@ -50,8 +74,8 @@ harness.ConfigureServices(services =>
 // Configure Dispatch pipeline
 harness.ConfigureDispatch(d =>
 {
-    d.AddHandlersFromAssembly(typeof(MyHandler).Assembly);
-    d.AddMiddleware<ValidationMiddleware>();
+    d.AddDiscoveredHandlers();
+    d.UseMiddleware<MyAuditMiddleware>(); // any IDispatchMiddleware
 });
 
 // ServiceProvider built on first property access
@@ -64,14 +88,17 @@ var log = harness.Dispatched;
 Fluent API for creating test message contexts with custom properties, cancellation tokens, and metadata.
 
 ```csharp
+var command = new MyCommand { Id = 123 };
+
 var context = new MessageContextBuilder()
-    .WithMessage(new MyCommand { Id = 123 })
+    .WithMessage(command)
     .WithUserId("user-123")
     .WithTenantId("tenant-42")
     .WithCorrelationId("corr-abc")
     .Build();
 
-await dispatcher.DispatchAsync(context);
+// Passing a context explicitly dispatches with that context instead of creating a new one.
+await dispatcher.DispatchAsync(command, context, CancellationToken.None);
 ```
 
 ## IDispatchedMessageLog
@@ -85,6 +112,7 @@ var log = harness.Dispatched;
 // Query dispatched messages
 log.Count.ShouldBe(3);
 log.Select<OrderCreated>().Count.ShouldBe(1);
+log.Any<OrderCancelled>().ShouldBeFalse();
 log.All.Count(m => m.Message is OrderUpdated).ShouldBe(2);
 
 // Clear log between test phases
@@ -98,10 +126,12 @@ Spy middleware automatically registered by `DispatchTestHarness`. Captures all m
 ```csharp
 // Automatically registered - no manual setup needed
 var harness = new DispatchTestHarness();
-harness.ConfigureDispatch(d => d.AddHandlersFromAssembly(typeof(MyHandler).Assembly));
+harness.ConfigureDispatch(d => d.AddDiscoveredHandlers());
 
-// Middleware captures messages as they flow through pipeline
-await harness.Dispatcher.DispatchAsync(new MyCommand());
+// Middleware captures messages as they flow through pipeline. A message is recorded when its
+// pipeline completes, so a message a handler dispatches is recorded before the message that
+// caused it: assert by type with Select<T>() rather than by position in All.
+await harness.Dispatcher.DispatchAsync(new MyCommand(), CancellationToken.None);
 
 // Verify via Dispatched log
 harness.Dispatched.All.ShouldContain(m => m.Message is MyCommand);
@@ -116,9 +146,13 @@ dotnet add package Excalibur.Dispatch.Testing.Shouldly
 ```
 
 ```csharp
-// Fluent Shouldly extensions
+using Excalibur.Dispatch.Testing.Shouldly;
+
+// Dispatched-message log
 harness.Dispatched.ShouldHaveDispatched<OrderCreated>();
 harness.Dispatched.ShouldNotHaveDispatched<OrderCancelled>();
+
+// Transport doubles: sender is an InMemoryTransportSender, receiver an InMemoryTransportReceiver
 sender.ShouldHaveSent(3);
 receiver.ShouldHaveAcknowledged(2);
 ```
@@ -141,7 +175,7 @@ public class OrderHandlerTests : IAsyncDisposable
 
         _harness.ConfigureDispatch(d =>
         {
-            d.AddHandlersFromAssembly(typeof(OrderHandler).Assembly);
+            d.AddDiscoveredHandlers();
         });
     }
 
@@ -154,9 +188,10 @@ public class OrderHandlerTests : IAsyncDisposable
         // Act
         await _harness.Dispatcher.DispatchAsync(command, CancellationToken.None);
 
-        // Assert
-        _harness.Dispatched.Count.ShouldBe(1);
-        var evt = _harness.Dispatched.All[0].Message.ShouldBeOfType<OrderCreated>();
+        // Assert: the log holds the command and the event its handler dispatched
+        _harness.Dispatched.Any<CreateOrderCommand>().ShouldBeTrue();
+        var evt = _harness.Dispatched.Select<OrderCreated>().ShouldHaveSingleItem()
+            .Message.ShouldBeOfType<OrderCreated>();
         evt.ProductId.ShouldBe(123);
         evt.Quantity.ShouldBe(2);
     }

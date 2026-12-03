@@ -15,6 +15,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
 [Trait("Component", TestComponents.AuditLogging)]
 [Trait("Infrastructure", TestInfrastructure.SqlServer)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
+[Trait(TraitNames.Pattern, "STORE")]
 [Trait(TraitNames.Component, TestComponents.Compliance)]
 public sealed class SqlServerAuditAnnotationStoreIntegrationShould : IntegrationTestBase
 {
@@ -145,12 +146,56 @@ public sealed class SqlServerAuditAnnotationStoreIntegrationShould : Integration
 		annotations.Notes.Count.ShouldBe(1);
 
 		var note = annotations.Notes[0];
+		note.Id.ShouldBe(noteId.Value);
 		note.Content.ShouldBe("This is a compliance note.");
 		note.ActorId.ShouldBe(DefaultActor);
 		note.CreatedAt.ShouldBeGreaterThan(beforeWrite);
 	}
 
 	#endregion
+
+	[Fact]
+	public async Task RejectMissingAndForeignNoteTargetsWithTheSameOutcome()
+	{
+		await InitializeAnnotationTableAsync();
+		var eventId = await NewEventAsync("owner");
+		var store = CreateStoreForTenant("foreign", DefaultActor);
+		var missing = "missing-" + Guid.NewGuid().ToString("N");
+		var absentError = await Should.ThrowAsync<InvalidOperationException>(
+			() => store.AnnotateAsync(missing, "note", TestCancellationToken));
+		var foreignError = await Should.ThrowAsync<InvalidOperationException>(
+			() => store.AnnotateAsync(eventId, "note", TestCancellationToken));
+		foreignError.Message.ShouldBe(absentError.Message);
+		(await QuerySingleIntAsync("SELECT COUNT(*) FROM [audit].[AuditAnnotations] WHERE EventId IN (@Missing, @Foreign)",
+			new { Missing = missing, Foreign = eventId })).ShouldBe(0);
+	}
+
+	[Fact]
+	public async Task PropagateServerFailureWithoutReturningAnAnnotationId()
+	{
+		await InitializeAnnotationTableAsync();
+		var eventId = await NewEventAsync();
+		await ExecuteSqlAsync("""
+			CREATE OR ALTER TRIGGER [audit].[RejectAnnotationCreation]
+			ON [audit].[AuditAnnotations] AFTER INSERT AS
+			BEGIN
+				SET NOCOUNT ON;
+				THROW 51001, 'Injected annotation write failure', 1;
+			END
+			""", new { });
+		try
+		{
+			var error = await Should.ThrowAsync<SqlException>(
+				() => CreateStore().AnnotateAsync(eventId, "rejected-note", TestCancellationToken));
+			error.Number.ShouldBe(51001);
+			(await QuerySingleIntAsync("SELECT COUNT(*) FROM [audit].[AuditAnnotations] WHERE EventId = @EventId",
+				new { EventId = eventId })).ShouldBe(0);
+		}
+		finally
+		{
+			await ExecuteSqlAsync("DROP TRIGGER IF EXISTS [audit].[RejectAnnotationCreation]", new { });
+		}
+	}
 
 	#region Query Filters
 
@@ -441,18 +486,30 @@ public sealed class SqlServerAuditAnnotationStoreIntegrationShould : Integration
 	/// error. Asserted against real SQL Server because the defect lives in the server's MERGE matching, which
 	/// no mocked command can reproduce.
 	/// </remarks>
-	[Fact]
-	public async Task Not_let_a_shared_actor_overwrite_another_tenants_bookmark()
+	[Theory]
+	[InlineData("tenant-a", "tenant-b")]
+	[InlineData("tenant-a ", "tenant-a")]
+	public async Task Not_let_a_shared_actor_overwrite_another_tenants_bookmark(string ownerTenant, string otherTenant)
 	{
 		await InitializeAnnotationTableAsync();
 
 		const string sharedActor = "shared-operator@example.com";
-		var tenantAEvent = await NewEventAsync("tenant-a");
+		var tenantAEvent = await NewEventAsync(ownerTenant);
 
-		var storeA = CreateStoreForTenant("tenant-a", sharedActor);
-		var storeB = CreateStoreForTenant("tenant-b", sharedActor);
+		var storeB = CreateStoreForTenant(otherTenant, sharedActor);
 
-		await storeA.BookmarkAsync(tenantAEvent, "tenant A's own label", TestCancellationToken);
+		if (IsPadded(ownerTenant))
+		{
+			// A padded identifier is refused at every door that authors a tenant identity, so the victim's
+			// event and bookmark are planted with the raw client. The attacker is the UNPADDED neighbour:
+			// SQL Server pads on comparison, so only the length term keeps its MERGE off this row.
+			await PlantAnnotationAsync(tenantAEvent, AuditAnnotationType.Bookmark, "tenant A's own label", sharedActor);
+		}
+		else
+		{
+			await CreateStoreForTenant(ownerTenant, sharedActor)
+				.BookmarkAsync(tenantAEvent, "tenant A's own label", TestCancellationToken);
+		}
 
 		// Tenant B bookmarks an event id belonging to tenant A. B may legitimately KNOW the id — ids leak
 		// through logs, URLs and support tickets — so guessing it must simply achieve nothing.
@@ -463,21 +520,30 @@ public sealed class SqlServerAuditAnnotationStoreIntegrationShould : Integration
 		content.ShouldBe(
 			"tenant A's own label",
 			"tenant B's write must not reach tenant A's annotation — a MERGE that matches without a tenant term DESTROYS the victim's content, silently and with no error on either side.");
+
+		(await QuerySingleIntAsync(
+			"SELECT COUNT(*) FROM [audit].[AuditAnnotations] WHERE EventId = @EventId",
+			new { EventId = tenantAEvent }))
+			.ShouldBe(1, "the victim's bookmark is the only row against its event.");
 	}
 
 	/// <summary>
 	/// SAFETY, second direction: B's out-of-scope bookmark must not be INSERTED either. Refusing the overwrite
 	/// while inserting a second row would leave B holding an annotation against A's event.
 	/// </summary>
-	[Fact]
-	public async Task Not_insert_a_bookmark_against_another_tenants_event()
+	[Theory]
+	[InlineData("tenant-a", "tenant-b")]
+	[InlineData("tenant-a ", "tenant-a")]
+	public async Task Not_insert_a_bookmark_against_another_tenants_event(string ownerTenant, string otherTenant)
 	{
 		await InitializeAnnotationTableAsync();
 
 		const string sharedActor = "shared-operator-2@example.com";
-		var tenantAEvent = await NewEventAsync("tenant-a");
 
-		await CreateStoreForTenant("tenant-b", sharedActor)
+		// The event row is seeded with the raw client, so its owner may be padded; the caller may not.
+		var tenantAEvent = await NewEventAsync(ownerTenant);
+
+		await CreateStoreForTenant(otherTenant, sharedActor)
 			.BookmarkAsync(tenantAEvent, "B should get nothing", TestCancellationToken);
 
 		var rows = await QuerySingleIntAsync(
@@ -542,6 +608,80 @@ public sealed class SqlServerAuditAnnotationStoreIntegrationShould : Integration
 	}
 
 	#endregion
+
+	[Theory]
+	[InlineData("tenant", "tenant ")]
+	[InlineData("tenant ", "tenant")]
+	[InlineData(null, "__untenanted__ ")]
+	[InlineData("__untenanted__ ", null)]
+	public async Task PreserveExactTenantOwnershipAcrossAnnotationOperations(string? ownerTenant, string? otherTenant)
+	{
+		await InitializeAnnotationTableAsync();
+
+		// Exactly one side of each row is padded. A padded identifier is refused at every door that authors
+		// a tenant identity, so that side cannot be a caller: its event and its three annotations are
+		// planted with the raw client, and every operation is made as the unpadded neighbour.
+		var (plainTenant, paddedTenant) = IsPadded(ownerTenant) ? (otherTenant, ownerTenant!) : (ownerTenant, otherTenant!);
+		IsPadded(paddedTenant).ShouldBeTrue();
+		IsPadded(plainTenant).ShouldBeFalse();
+
+		var plainEvent = await NewEventAsync(plainTenant);
+		var paddedEvent = await NewEventAsync(paddedTenant);
+		var plain = CreateStoreForTenant(plainTenant, DefaultActor);
+
+		var ownerTag = "owner-tag-" + plainEvent;
+		await plain.TagAsync(plainEvent, new[] { ownerTag }, TestCancellationToken);
+		await plain.BookmarkAsync(plainEvent, "owner-bookmark", TestCancellationToken);
+		(await plain.AnnotateAsync(plainEvent, "owner-note", TestCancellationToken)).ShouldNotBeNull();
+
+		// Same actor and shared visibility: nothing but the tenant term stands between the caller and these.
+		var paddedTag = "padded-tag-" + paddedEvent;
+		await PlantAnnotationAsync(paddedEvent, AuditAnnotationType.Tag, paddedTag, DefaultActor);
+		await PlantAnnotationAsync(paddedEvent, AuditAnnotationType.Bookmark, "padded-bookmark", DefaultActor);
+		await PlantAnnotationAsync(paddedEvent, AuditAnnotationType.Note, "padded-note", DefaultActor);
+
+		var foreign = await plain.GetAnnotationsAsync(paddedEvent, TestCancellationToken);
+		foreign.Tags.ShouldBeEmpty();
+		foreign.Bookmarks.ShouldBeEmpty();
+		foreign.Notes.ShouldBeEmpty();
+		(await plain.QueryByAnnotationAsync(new AuditAnnotationQuery { Tags = new[] { paddedTag } }, TestCancellationToken)).ShouldBeEmpty();
+		await plain.TagAsync(paddedEvent, new[] { "foreign-tag" }, TestCancellationToken);
+		await plain.BookmarkAsync(paddedEvent, "foreign-bookmark", TestCancellationToken);
+		await plain.RemoveBookmarkAsync(paddedEvent, TestCancellationToken);
+		await Should.ThrowAsync<InvalidOperationException>(() => plain.AnnotateAsync(paddedEvent, "foreign-note", TestCancellationToken));
+
+		// By raw SQL: the padded tenant's three rows are exactly as planted, and nothing was added.
+		(await QuerySingleIntAsync("SELECT COUNT(*) FROM [audit].[AuditAnnotations] WHERE EventId = @EventId", new { EventId = paddedEvent })).ShouldBe(3);
+		(await QuerySingleIntAsync(
+			"SELECT COUNT(*) FROM [audit].[AuditAnnotations] WHERE EventId = @EventId AND Content IN (@Tag, 'padded-bookmark', 'padded-note')",
+			new { EventId = paddedEvent, Tag = paddedTag })).ShouldBe(3);
+		(await QuerySingleIntAsync(
+			"SELECT COUNT(*) FROM [audit].[AuditEvents] WHERE EventId = @EventId AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId)",
+			new { EventId = paddedEvent, TenantId = paddedTenant })).ShouldBe(1);
+
+		var own = await plain.GetAnnotationsAsync(plainEvent, TestCancellationToken);
+		own.Tags.ShouldHaveSingleItem().ShouldBe(ownerTag);
+		own.Bookmarks.ShouldHaveSingleItem().Content.ShouldBe("owner-bookmark");
+		own.Notes.ShouldHaveSingleItem().Content.ShouldBe("owner-note");
+	}
+
+	private static bool IsPadded(string? tenantId) => tenantId is not null && tenantId != tenantId.Trim();
+
+	private Task PlantAnnotationAsync(string eventId, AuditAnnotationType type, string content, string actorId) =>
+		ExecuteSqlAsync(
+			"""
+			INSERT INTO [audit].[AuditAnnotations] (Id, EventId, AnnotationType, Content, ActorId, CreatedAt, Visibility)
+			VALUES (@Id, @EventId, @Type, @Content, @ActorId, SYSDATETIMEOFFSET(), @Visibility)
+			""",
+			new
+			{
+				Id = Guid.NewGuid().ToString("N"),
+				EventId = eventId,
+				Type = (int)type,
+				Content = content,
+				ActorId = actorId,
+				Visibility = (int)AuditAnnotationVisibility.Shared,
+			});
 
 	private async Task<int> QuerySingleIntAsync(string sql, object parameters)
 	{
@@ -771,6 +911,8 @@ public sealed class SqlServerAuditAnnotationStoreIntegrationShould : Integration
 			        [Outcome] INT NOT NULL,
 			        [Timestamp] DATETIMEOFFSET(7) NOT NULL,
 			        [ActorId] NVARCHAR(256) NOT NULL,
+			        [ActorIdHash] VARBINARY(32) NULL,
+			        [ActorIdHashKeyId] NVARCHAR(256) NULL,
 			        [ActorType] NVARCHAR(50) NULL,
 			        [ResourceId] NVARCHAR(256) NULL,
 			        [ResourceType] NVARCHAR(100) NULL,

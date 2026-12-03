@@ -50,9 +50,13 @@ public sealed class EventStoreCanonicalSerializerGuardTests
                 "IAuditStore, not IEventStore. Serializes an EncryptedData envelope via the source-generated " +
                 "AuditEncryptionJsonContext — not IDomainEvent bodies — so the canonical event-body contract does not apply.",
             ["EncryptingEventStoreDecorator.cs"] =
-                "IEventStore decorator that operates on IDomainEvent instances PRE-serialization; its only " +
-                "JsonSerializer call deserializes the EncryptedData encryption envelope — not IDomainEvent bodies. " +
-                "Event-body canonical serialization is delegated to the wrapped inner store (which the guard enforces).",
+                "IEventStore decorator over already-encoded EventData; it re-encodes a personal-data event through " +
+                "the host's IEventSerializer, and its only JsonSerializer call deserializes the EncryptedData " +
+                "encryption envelope — not IDomainEvent bodies.",
+            ["RedisEventStore.cs"] =
+                "Receives event payload and metadata bytes already encoded by EventDataEncoder and stores them " +
+                "verbatim; its only JsonSerializer calls write and read its own stored-entry envelope through the " +
+                "source-generated RedisEventStoreJsonContext — not IDomainEvent bodies.",
             ["ElasticsearchSecurityEventStore.cs"] =
                 "ISecurityEventStore, not IEventStore. Serializes SecurityEvent/SecurityEventQuery via the " +
                 "source-generated SecurityEventSerializerContext — not IDomainEvent bodies.",

@@ -20,7 +20,7 @@ public sealed class OracleStaticOutboxRowReaderShould
 	{
 		var stamp = new DateTimeOffset(2026, 11, 12, 10, 20, 30, TimeSpan.FromMinutes(330));
 		using var table = CreateTable();
-		_ = table.Rows.Add("id", "type", "{\"nested\":{\"n\":3}}", new byte[] { 0, 255, 128, 1 }, "tenant", "destination", "correlation", "causation", 11, stamp.AddMinutes(1), "partition", "group", 9007199254740993L, "rabbit,kafka", 1m, stamp, 7, "last error", "processor:with:colons:claim", stamp.AddMinutes(2));
+		_ = table.Rows.Add("id", "type", "{\"nested\":{\"n\":3}}", new byte[] { 0, 255, 128, 1 }, "tenant", "destination", "correlation", "causation", 11, stamp.AddMinutes(1), "partition", "group", 9007199254740993L, "rabbit,kafka", 1m, stamp, 7, "last error", "processor:with:colons:claim", stamp.AddMinutes(2), 4m);
 		using var reader = table.CreateDataReader();
 		reader.Read().ShouldBeTrue();
 		var row = OracleOutboxRowReader.Read(reader);
@@ -44,6 +44,7 @@ public sealed class OracleStaticOutboxRowReaderShould
 		row.LastError.ShouldBe("last error");
 		row.DispatcherId.ShouldBe("processor:with:colons:claim");
 		row.DispatcherTimeout.ShouldBe(stamp.AddMinutes(2));
+		row.DeliveryCount.ShouldBe(4);
 	}
 
 	[Fact]
@@ -120,6 +121,7 @@ public sealed class OracleStaticOutboxRowReaderShould
 		_ = table.Columns.Add("LastError", typeof(string));
 		_ = table.Columns.Add("DispatcherId", typeof(string));
 		_ = table.Columns.Add("DispatcherTimeout", typeof(DateTimeOffset));
+		_ = table.Columns.Add("DeliveryCount", typeof(decimal));
 		return table;
 	}
 }

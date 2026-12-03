@@ -18,6 +18,42 @@ public sealed class ConcurrentAppendSqlServerMeasurementShould(SqlServerContaine
     : IClassFixture<SqlServerContainerFixture>
 {
     [Fact]
+    public async Task RejectStaleSchemaWithoutMigratingItsTables()
+    {
+        var databaseName = $"StaleBenchmark_{Guid.NewGuid():N}";
+        await using var admin = new SqlConnection(database.ConnectionString);
+        await admin.OpenAsync();
+#pragma warning disable CA2100 // Database name is a fixed prefix plus a locally generated GUID.
+        await using var create = new SqlCommand($"CREATE DATABASE [{databaseName}];", admin);
+        _ = await create.ExecuteNonQueryAsync();
+        try
+        {
+            var builder = new SqlConnectionStringBuilder(database.ConnectionString) { InitialCatalog = databaseName, Pooling = false };
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            await connection.OpenAsync();
+            await using var schema = new SqlCommand(
+                "CREATE SCHEMA [dispatch];", connection);
+            _ = await schema.ExecuteNonQueryAsync();
+            await using var table = new SqlCommand(
+                "CREATE TABLE [dispatch].[ConcurrentAppendEvents] ([LegacyMarker] int NOT NULL); " +
+                "INSERT INTO [dispatch].[ConcurrentAppendEvents] VALUES (42);", connection);
+            _ = await table.ExecuteNonQueryAsync();
+
+            var benchmark = new SqlServerConcurrentAppendBenchmarks(builder.ConnectionString);
+            var error = await Should.ThrowAsync<InvalidOperationException>(benchmark.GlobalSetup);
+            error.Message.ShouldContain("fresh benchmark database");
+            await using var witness = new SqlCommand("SELECT [LegacyMarker] FROM [dispatch].[ConcurrentAppendEvents];", connection);
+            (await witness.ExecuteScalarAsync()).ShouldBe(42);
+        }
+        finally
+        {
+            await using var drop = new SqlCommand($"DROP DATABASE [{databaseName}];", admin);
+            _ = await drop.ExecuteNonQueryAsync();
+        }
+#pragma warning restore CA2100
+    }
+
+    [Fact]
     public void ValidateTheRealSqlBenchmarkThroughItsMeasuredLifecycle()
     {
         var previous = Environment.GetEnvironmentVariable("BENCHMARK_SQL_CONNECTIONSTRING");
@@ -79,10 +115,11 @@ public sealed class ConcurrentAppendSqlServerMeasurementShould(SqlServerContaine
         const string Sql = """
             BEGIN TRANSACTION;
             UPDATE [dispatch].[ConcurrentAppendEventsPosition] SET [Value] = [Value] + 1 WHERE [Id] = 1;
+            DECLARE @position BIGINT = (SELECT [Value] FROM [dispatch].[ConcurrentAppendEventsPosition] WHERE [Id] = 1);
             INSERT INTO [dispatch].[ConcurrentAppendEvents]
-                ([Position], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId])
-            SELECT TOP (1) (SELECT [Value] FROM [dispatch].[ConcurrentAppendEventsPosition] WHERE [Id] = 1),
-                CONVERT(nvarchar(255), NEWID()), [AggregateId], [AggregateType], [EventType], [EventData], 1, [Timestamp], [TenantId]
+                ([Position], [EventId], [AggregateId], [AggregateType], [EventType], [EventData], [Version], [Timestamp], [TenantId], [BatchFirstPosition], [BatchEventCount], [AppendKind])
+            SELECT TOP (1) @position,
+                CONVERT(nvarchar(255), NEWID()), [AggregateId], [AggregateType], [EventType], [EventData], 1, [Timestamp], [TenantId], @position, 1, 0
             FROM [dispatch].[ConcurrentAppendEvents] ORDER BY [Position] DESC;
             COMMIT;
             """;

@@ -67,7 +67,13 @@ public sealed class EventStoreEncryptionWiringShould
 		// proceeds, so an optional resolution let an unfinished deployment skip the check silently.
 		// This stack operates no holds and now says so, which is the declared way to mean it.
 		_ = services.AddNoLegalHolds();
-		_ = services.AddGdprErasure(o => o.KeyShredOnlyErasure = true);
+		// Zero grace: this arm files and executes at once, and the executor refuses a request that is not due.
+		_ = services.AddGdprErasure(o =>
+		{
+			o.KeyShredOnlyErasure = true;
+			o.MinimumGracePeriod = TimeSpan.Zero;
+			o.DefaultGracePeriod = TimeSpan.Zero;
+		});
 
 		// Event store + at-rest field encryption WIRE under test.
 		// The encrypting decorator serializes/deserializes events via IEventSerializer; register it (with

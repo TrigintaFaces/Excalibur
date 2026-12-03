@@ -36,6 +36,7 @@ internal static class OracleOutboxRowReader
 		LastError = StaticDbValue.String(reader, 17),
 		DispatcherId = StaticDbValue.String(reader, 18),
 		DispatcherTimeout = DateTimeOffset(reader, 19),
+		DeliveryCount = StaticDbValue.Int32(reader, 20),
 	};
 
 	internal static DateTimeOffset? DateTimeOffset(DbDataReader reader, int ordinal) =>

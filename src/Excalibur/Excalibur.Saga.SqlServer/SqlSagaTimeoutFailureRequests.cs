@@ -238,7 +238,9 @@ internal static class SqlSagaTimeoutFailureRequests
             Parameters.Add("AsOf", asOf, DbType.DateTimeOffset);
             Parameters.Add("Lease", leaseSeconds, DbType.Int32);
             Parameters.Add("Claim", claim, DbType.String);
+            // READPAST needs READ COMMITTED, and a pooled connection keeps whatever isolation level its last user set, so the batch states it rather than inheriting it.
             var sql = $"""
+                SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
                 WITH Claimable AS (
                  SELECT TOP(@Count) * FROM {table} WITH(READPAST,UPDLOCK,ROWLOCK)
                  WHERE FailureHeld=0 AND DueAt<=@AsOf AND (ClaimedAt IS NULL OR ClaimedAt<DATEADD(SECOND,-@Lease,SYSDATETIMEOFFSET()))

@@ -8,13 +8,14 @@ namespace Excalibur.EventSourcing.Projections;
 /// processors, read by <see cref="Health.ProjectionHealthCheck"/>.
 /// </summary>
 /// <remarks>
-/// Registered as a singleton in DI. Uses Interlocked operations for
-/// thread-safe reads/writes from the health check without locking.
+/// Registered as a singleton in DI. Scalar observations use Interlocked operations;
+/// each global-stream tracker synchronizes its bounded set of gap observations.
 /// </remarks>
 internal sealed class ProjectionHealthState
 {
 	private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _appliedPositions = new(StringComparer.Ordinal);
 	private long _lastInlineErrorTicks;
+	private readonly System.Collections.Concurrent.ConcurrentBag<GlobalStreamGapTracker> _gapTrackers = [];
 	private volatile string? _lastErrorProjectionType;
 	private volatile string? _haltedSubscription;
 
@@ -123,4 +124,28 @@ internal sealed class ProjectionHealthState
 
 		_haltedSubscription = subscriptionName;
 	}
+
+    // Provider query registrations are singletons: one opaque tracker per configured source,
+    // never one per reader or caller-supplied scope string.
+    internal GlobalStreamGapTracker CreateGlobalStreamGapTracker()
+    {
+        var tracker = new GlobalStreamGapTracker();
+        _gapTrackers.Add(tracker);
+        return tracker;
+    }
+
+    internal DateTimeOffset? GlobalStreamGapSince => OldestGlobalStreamObservation(overflow: false);
+    internal DateTimeOffset? GlobalStreamGapOverflowSince => OldestGlobalStreamObservation(overflow: true);
+
+    private DateTimeOffset? OldestGlobalStreamObservation(bool overflow)
+    {
+        DateTimeOffset? oldest = null;
+        foreach (var tracker in _gapTrackers)
+        {
+            var snapshot = tracker.Snapshot;
+            var candidate = overflow ? snapshot.OverflowSince : snapshot.GapSince;
+            if (candidate is not null && (oldest is null || candidate < oldest)) { oldest = candidate; }
+        }
+        return oldest;
+    }
 }

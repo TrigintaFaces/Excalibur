@@ -12,7 +12,7 @@ with permission to create tables, then run from the repository root:
 
 ```powershell
 $env:TRANSACTIONAL_INLINE_SQL = 'Server=localhost;Database=TransactionalInlineSample;Integrated Security=True;TrustServerCertificate=True'
-dotnet run --project samples/02-event-sourcing/TransactionalInline
+dotnet run --project samples/02-event-sourcing/TransactionalInline -p:BuildExamplesAndTests=true
 ```
 
 Select a provider with `TRANSACTIONAL_INLINE_PROVIDER`: `sqlserver` (default), `postgres`, `sqlite`, or `oracle`.
@@ -22,7 +22,7 @@ Select a provider with `TRANSACTIONAL_INLINE_PROVIDER`: `sqlserver` (default), `
 ```powershell
 $env:TRANSACTIONAL_INLINE_PROVIDER = 'sqlite'
 $env:TRANSACTIONAL_INLINE_SQL = 'Data Source=transactional-inline.db'
-dotnet run --project samples/02-event-sourcing/TransactionalInline
+dotnet run --project samples/02-event-sourcing/TransactionalInline -p:BuildExamplesAndTests=true
 ```
 
 For PostgreSQL use the `public` schema. Oracle uses the connected user's current schema and requires
@@ -73,3 +73,7 @@ See the [consumer guide](../../../docs-site/docs/event-sourcing/consumer-reposit
 
 See [projection documentation](../../../docs-site/docs/event-sourcing/transactional-inline.md)
 for outbox staging, table generations, failure semantics, and provider requirements.
+
+For SQLite append retry and historical-schema limits, see the [provider guide](../../../src/Excalibur/Excalibur.EventSourcing.Sqlite/README.md#append-retries). A successful managed sample run does not certify Native AOT support.
+
+For PostgreSQL, use a fresh database provisioned by this sample and see the [provider retry and callback contract](../../../src/Excalibur/Excalibur.EventSourcing.Postgres/README.md#append-retries-and-transaction-callbacks). A callback may run in a transaction that later loses a race; its effects must remain enlisted in that transaction.

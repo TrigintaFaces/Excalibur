@@ -6,8 +6,8 @@
 -- the store class, which a consumer had to transcribe by hand from IntelliSense.
 --
 -- THERE IS NO AUTO-CREATE PATH FOR THIS TABLE. The store issues no DDL at runtime — it only reads,
--- upserts and deletes — and PostgresMigrator is not a provisioning path (it executes migrations
--- from a CONSUMER-SUPPLIED assembly and embeds no schema of its own). Without this script, the
+-- upserts and deletes. Apply this script with your deployment tooling, or let AddPostgresMigrator
+-- apply it (it is embedded in this package; see 002). Without this script, the
 -- first projection checkpoint fails with `42P01: relation "projection_cursor_maps" does not exist`.
 --
 -- WHEN YOU NEED IT: whenever a projection resumes from per-stream positions rather than replaying

@@ -63,38 +63,4 @@ public sealed class SqsChannelServiceCollectionExtensionsShould
 		result.ShouldBeSameAs(services);
 		services.Count.ShouldBeGreaterThan(0);
 	}
-
-	[Fact]
-	public void ThrowWhenInfrastructureConfigureIsNull()
-	{
-		var services = new ServiceCollection();
-
-		Should.Throw<ArgumentNullException>(() =>
-			services.AddSqsChannelInfrastructure<TestMessageProcessor>(null!));
-	}
-
-	[Fact]
-	public void RegisterFullInfrastructure()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		// Act
-		var result = services.AddSqsChannelInfrastructure<TestMessageProcessor>(opts =>
-		{
-			opts.QueueUrl = new Uri("https://sqs.us-east-1.amazonaws.com/123456789/my-queue");
-			opts.ChannelAdapter.ConcurrentPollers = 5;
-			opts.Batch.MaxConcurrentReceiveBatches = 10;
-		});
-
-		// Assert
-		result.ShouldBeSameAs(services);
-		services.Count.ShouldBeGreaterThan(5); // Should register multiple services
-	}
-
-	private sealed class TestMessageProcessor : IMessageProcessor<Message>
-	{
-		public Task<ProcessingResult> ProcessAsync(Message message, CancellationToken cancellationToken) =>
-			Task.FromResult(ProcessingResult.Ok());
-	}
 }

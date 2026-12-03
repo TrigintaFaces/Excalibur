@@ -38,7 +38,7 @@ services.AddPostgresDataExecutors(() => new NpgsqlConnection(connectionString));
 | `es.UsePostgres(Action<IPostgresEventSourcingBuilder>)` | `IEventStore` + `ISnapshotStore` | Builder with 5 connection overloads |
 | `saga.UsePostgres(Action<IPostgresSagaBuilder>)` | `ISagaStore` | Builder with 5 connection + SchemaName, TableName |
 | `inbox.UsePostgres(Action<IPostgresInboxBuilder>)` | `IInboxStore` | Builder with 5 connection + SchemaName, TableName, MaxRetryCount |
-| `outbox.UsePostgres(Action<IPostgresOutboxBuilder>)` | `IOutboxStore` | Builder with 5+ connection + SchemaName, TableName, DeadLetterTableName |
+| `outbox.UsePostgres(Action<PostgresOutboxBuilder>)` | `IOutboxStore` | Builder with 5+ connection + SchemaName, TableName, DeadLetterTableName |
 | `le.UsePostgres(Action<IPostgresLeaderElectionBuilder>)` | `ILeaderElection` | Builder with 5 connection + LockKey |
 | `cdc.UsePostgres(Action<IPostgresCdcBuilder>)` | CDC processor | Builder with 5 connection + PublicationName, ReplicationSlotName |
 | `compliance.UsePostgres(Action<IPostgresComplianceBuilder>)` | Erasure + DataInventory + LegalHold | Builder with 5 connection overloads |

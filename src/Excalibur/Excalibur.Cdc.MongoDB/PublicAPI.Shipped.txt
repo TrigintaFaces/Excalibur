@@ -1,13 +1,4 @@
 #nullable enable
-Excalibur.Cdc.MongoDB.CdcBuilderMongoDbExtensions
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.Client(MongoDB.Driver.IMongoClient! client) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.ClientFactory(System.Func<System.IServiceProvider!, MongoDB.Driver.IMongoClient!>! clientFactory) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.CollectionNames(params string![]! collectionNames) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.ConnectionString(string! connectionString) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.DatabaseName(string! databaseName) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder.ProcessorId(string! processorId) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
 Excalibur.Cdc.MongoDB.IMongoDbCdcProcessor
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.ClearStateAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -21,7 +12,17 @@ Excalibur.Cdc.MongoDB.MongoDbArrayTruncation.Field.init -> void
 Excalibur.Cdc.MongoDB.MongoDbArrayTruncation.MongoDbArrayTruncation() -> void
 Excalibur.Cdc.MongoDB.MongoDbArrayTruncation.NewSize.get -> int
 Excalibur.Cdc.MongoDB.MongoDbArrayTruncation.NewSize.init -> void
-Excalibur.Cdc.MongoDB.MongoDbCdcBuilderExtensions
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.BatchSize(int batchSize) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.Client(MongoDB.Driver.IMongoClient! client) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.ClientFactory(System.Func<System.IServiceProvider!, MongoDB.Driver.IMongoClient!>! clientFactory) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.CollectionNames(params string![]! collectionNames) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.ConnectionString(string! connectionString) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.DatabaseName(string! databaseName) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.ProcessorId(string! processorId) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.ReconnectInterval(System.TimeSpan interval) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
+Excalibur.Cdc.MongoDB.MongoDbCdcBuilder.WithStateStore(System.Action<Excalibur.Cdc.ICdcStateStoreBuilder!>! configure) -> Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!
 Excalibur.Cdc.MongoDB.MongoDbCdcOptions
 Excalibur.Cdc.MongoDB.MongoDbCdcOptions.BatchSize.get -> int
 Excalibur.Cdc.MongoDB.MongoDbCdcOptions.BatchSize.set -> void
@@ -54,7 +55,7 @@ Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.ConfirmPositionAsync(Excalibur.Cdc.Mon
 Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.Dispose() -> void
 Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.GetCurrentPositionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.MongoDB.MongoDbCdcPosition>!
-Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.MongoDbCdcProcessor(MongoDB.Driver.IMongoClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.MongoDB.MongoDbCdcOptions!>! options, Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore! stateStore, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.MongoDB.MongoDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.MongoDB.MongoDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null) -> void
+Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.MongoDbCdcProcessor(MongoDB.Driver.IMongoClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.MongoDB.MongoDbCdcOptions!>! options, Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore! stateStore, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.MongoDB.MongoDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.MongoDB.MongoDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcOptions!>? cdcOptions = null) -> void
 Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.ProcessBatchAsync(System.Func<Excalibur.Cdc.MongoDB.MongoDbDataChangeEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! eventHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.Cdc.MongoDB.MongoDbCdcProcessor.StartAsync(System.Func<Excalibur.Cdc.MongoDB.MongoDbDataChangeEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! eventHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.MongoDB.MongoDbCdcStateEntry
@@ -164,11 +165,12 @@ Excalibur.Cdc.MongoDB.MongoDbUpdateDescription.TruncatedArrays.get -> System.Col
 Excalibur.Cdc.MongoDB.MongoDbUpdateDescription.TruncatedArrays.init -> void
 Excalibur.Cdc.MongoDB.MongoDbUpdateDescription.UpdatedFields.get -> MongoDB.Bson.BsonDocument?
 Excalibur.Cdc.MongoDB.MongoDbUpdateDescription.UpdatedFields.init -> void
-const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.ChangeStreamFatalError = 286 -> int
-const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.ChangeStreamHistoryLost = 136 -> int
+Microsoft.Extensions.DependencyInjection.CdcBuilderMongoDbExtensions
+const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.CappedPositionLost = 136 -> int
+const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.ChangeStreamFatalError = 280 -> int
+const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.ChangeStreamHistoryLost = 286 -> int
 const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.InvalidNamespace = 73 -> int
 const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.NamespaceNotFound = 26 -> int
-const Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.StaleShardVersion = 133 -> int
 const Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.CollectionDropped = "MONGODB_COLLECTION_DROPPED" -> string!
 const Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.CollectionRenamed = "MONGODB_COLLECTION_RENAMED" -> string!
 const Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.InvalidResumeToken = "MONGODB_INVALID_RESUME_TOKEN" -> string!
@@ -179,10 +181,6 @@ const Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.Unknown = "MONGODB_U
 override Excalibur.Cdc.MongoDB.MongoDbCdcPosition.Equals(object? obj) -> bool
 override Excalibur.Cdc.MongoDB.MongoDbCdcPosition.GetHashCode() -> int
 override Excalibur.Cdc.MongoDB.MongoDbCdcPosition.ToString() -> string!
-static Excalibur.Cdc.MongoDB.CdcBuilderMongoDbExtensions.UseMongoDB(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.MongoDB.MongoDbCdcBuilderExtensions.BatchSize(this Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder! builder, int batchSize) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-static Excalibur.Cdc.MongoDB.MongoDbCdcBuilderExtensions.ReconnectInterval(this Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder! builder, System.TimeSpan interval) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
-static Excalibur.Cdc.MongoDB.MongoDbCdcBuilderExtensions.WithStateStore(this Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder! builder, System.Action<Excalibur.Cdc.ICdcStateStoreBuilder!>! configure) -> Excalibur.Cdc.MongoDB.IMongoDbCdcBuilder!
 static Excalibur.Cdc.MongoDB.MongoDbCdcPosition.FromChangePosition(Excalibur.Dispatch.ChangePosition? position) -> Excalibur.Cdc.MongoDB.MongoDbCdcPosition
 static Excalibur.Cdc.MongoDB.MongoDbCdcPosition.FromString(string? tokenString) -> Excalibur.Cdc.MongoDB.MongoDbCdcPosition
 static Excalibur.Cdc.MongoDB.MongoDbCdcPosition.TryParse(string? tokenString, out Excalibur.Cdc.MongoDB.MongoDbCdcPosition result) -> bool
@@ -203,4 +201,5 @@ static Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.IsStalePositionExcepti
 static Excalibur.Cdc.MongoDB.MongoDbStalePositionDetector.StalePositionErrorCodes.get -> System.Collections.Generic.IReadOnlySet<int>!
 static Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.FromErrorCode(int errorCode) -> string!
 static Excalibur.Cdc.MongoDB.MongoDbStalePositionReasonCodes.FromErrorMessage(string? errorMessage) -> string!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderMongoDbExtensions.UseMongoDB(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.MongoDB.MongoDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static readonly Excalibur.Cdc.MongoDB.MongoDbCdcPosition.Start -> Excalibur.Cdc.MongoDB.MongoDbCdcPosition

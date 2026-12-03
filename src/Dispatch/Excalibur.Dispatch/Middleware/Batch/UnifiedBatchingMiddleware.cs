@@ -4,6 +4,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 
 using Excalibur.Dispatch.BatchProcessing;
 using Excalibur.Dispatch.Delivery;
@@ -34,11 +35,13 @@ namespace Excalibur.Dispatch.Middleware.Batch;
 /// <param name="options"> The unified batching options. </param>
 /// <param name="logger"> The logger. </param>
 /// <param name="loggerFactory"> The logger factory. </param>
+/// <param name="meterFactory"> The container's meter factory, from which each batch processor takes its meter. </param>
 [AppliesTo(MessageKinds.All)]
 public sealed partial class UnifiedBatchingMiddleware(
 	IOptions<UnifiedBatchingOptions> options,
 	ILogger<UnifiedBatchingMiddleware> logger,
-	ILoggerFactory loggerFactory) : IDispatchMiddleware, IAsyncDisposable, IDisposable
+	ILoggerFactory loggerFactory,
+	IMeterFactory meterFactory) : IDispatchMiddleware, IAsyncDisposable, IDisposable
 {
 	private static readonly ActivitySource ActivitySource = new(DispatchTelemetryConstants.ActivitySources.UnifiedBatchingMiddleware, "1.0.0");
 
@@ -95,6 +98,11 @@ public sealed partial class UnifiedBatchingMiddleware(
 	// Disposable fields should be disposed - _loggerFactory is injected via DI and owned by the dependency injection container, not by this class
 #pragma warning disable CA2213
 	private readonly ILoggerFactory _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
+#pragma warning restore CA2213
+
+	// The meter factory is owned by the dependency injection container, not by this class.
+#pragma warning disable CA2213
+	private readonly IMeterFactory _meterFactory = meterFactory ?? throw new ArgumentNullException(nameof(meterFactory));
 #pragma warning restore CA2213
 
 	private readonly ConcurrentDictionary<string, BatchProcessor<BatchItem>> _processors =
@@ -330,6 +338,7 @@ public sealed partial class UnifiedBatchingMiddleware(
 		return new BatchProcessor<BatchItem>(
 			batch => ProcessBatchAsync(batchKey, batch),
 			_loggerFactory.CreateLogger<BatchProcessor<BatchItem>>(),
+			_meterFactory,
 			processorOptions);
 	}
 

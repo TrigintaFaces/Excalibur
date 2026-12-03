@@ -79,19 +79,31 @@ public sealed class TypedHandlerRegistrationShould
     [Fact]
     public async Task HonorAnExistingConcreteRegistrationForDispatch()
     {
-        var expected = new CommandHandler();
+        // THE HANDLER READS THE CONTEXT PER CALL RATHER THAN HOLDING IT, and that is the point of this arm
+        // rather than an incidental detail. It asserts that an existing concrete registration is the one the
+        // dispatcher uses -- a DI identity property. It used to assert that with a SHARED instance of a
+        // handler carrying a settable IMessageContext property, and to check the context by reading that
+        // property afterwards. That composition is refused now, correctly: one instance serving every
+        // dispatch, with the context written into it per message, means concurrent dispatches read each
+        // other's tenant and correlation id. The arm was pinning the leak as the requirement.
+        //
+        // Every property it checked is still checked here -- the registration is honoured, the dispatcher
+        // invokes that instance, and the right context reaches the handler -- using the arrangement a
+        // consumer is told to use for a shared handler: take IMessageContextAccessor and read Current.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(expected);
-        services.AddActionHandler<Command, CommandHandler>(ServiceLifetime.Transient);
+        services.AddSingleton(provider => new AccessorCommandHandler(provider.GetRequiredService<IMessageContextAccessor>()));
+        services.AddActionHandler<Command, AccessorCommandHandler>(ServiceLifetime.Transient);
         services.AddDispatch(static _ => { });
-        await using var provider = services.BuildServiceProvider();
+        services.AddMessageContextAccessor();
+        await using var built = services.BuildServiceProvider();
+        var expected = built.GetRequiredService<AccessorCommandHandler>();
+        built.GetRequiredService<AccessorCommandHandler>().ShouldBeSameAs(expected, "the existing concrete registration is shared, so it must resolve to one instance");
         var message = new Command();
-        var context = new MessageContext(message, provider);
-        (await provider.GetRequiredService<IDispatcher>().DispatchAsync(message, context, CancellationToken.None)).Succeeded.ShouldBeTrue();
-        expected.Context.ShouldBeSameAs(context);
+        var context = new MessageContext(message, built);
+        (await built.GetRequiredService<IDispatcher>().DispatchAsync(message, context, CancellationToken.None)).Succeeded.ShouldBeTrue();
+        expected.Observed.ShouldBeSameAs(context, "the dispatcher must invoke the registered instance, and that instance must see this dispatch's context");
         message.Calls.ShouldBe(1);
-        provider.GetRequiredService<CommandHandler>().ShouldBeSameAs(expected);
     }
 
     [Fact]
@@ -148,27 +160,51 @@ public sealed class TypedHandlerRegistrationShould
     public abstract class ContextHandler { public IMessageContext? Context { get; set; } }
     public sealed class CommandHandler : ContextHandler, IActionHandler<Command>
     {
-        public Task HandleAsync(Command message, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return Task.CompletedTask; }
+        public ValueTask HandleAsync(Command message, IMessageContext context, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return ValueTask.CompletedTask; }
     }
+    /// <summary>
+    /// Reads the message context per call instead of having it written into the instance, which is what
+    /// makes it safe to share one of these across dispatches.
+    /// </summary>
+    public sealed class AccessorCommandHandler(IMessageContextAccessor contexts) : IActionHandler<Command>
+    {
+        // A FIELD plus a get-only property, deliberately. Context injection targets any instance property
+        // of type IMessageContext that has a setter -- including a PRIVATE one, since the discovery reads
+        // SetMethod rather than its accessibility. So `{ get; private set; }` here would declare this
+        // handler as context-RECEIVING, and sharing one instance of it would then be refused, which is the
+        // whole arrangement this arm is avoiding. Exposing the captured value without a setter keeps the
+        // handler a pure accessor reader.
+        private IMessageContext? _observed;
+
+        public IMessageContext? Observed => _observed;
+
+        public ValueTask HandleAsync(Command message, IMessageContext context, CancellationToken cancellationToken)
+        {
+            _observed = contexts.MessageContext;
+            message.Calls++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     public sealed class OtherCommandHandler : IActionHandler<Command>
     {
-        public Task HandleAsync(Command message, CancellationToken cancellationToken) => Task.CompletedTask;
+        public ValueTask HandleAsync(Command message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
     public sealed class QueryHandler : ContextHandler, IActionHandler<RegistrationQuery, int>
     {
-        public Task<int> HandleAsync(RegistrationQuery message, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return Task.FromResult(42); }
+        public ValueTask<int> HandleAsync(RegistrationQuery message, IMessageContext context, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return ValueTask.FromResult(42); }
     }
     public sealed class NotificationHandler : ContextHandler, IEventHandler<Notification>
     {
-        public Task HandleAsync(Notification message, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return Task.CompletedTask; }
+        public ValueTask HandleAsync(Notification message, IMessageContext context, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return ValueTask.CompletedTask; }
     }
     public sealed class SecondNotificationHandler : ContextHandler, IEventHandler<Notification>
     {
-        public Task HandleAsync(Notification message, CancellationToken cancellationToken) { Context.ShouldBeSameAs(message.Observed); message.SecondCalls++; return Task.CompletedTask; }
+        public ValueTask HandleAsync(Notification message, IMessageContext context, CancellationToken cancellationToken) { Context.ShouldBeSameAs(message.Observed); message.SecondCalls++; return ValueTask.CompletedTask; }
     }
     public sealed class DocumentHandler : ContextHandler, IDocumentHandler<Document>
     {
-        public Task HandleAsync(Document message, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return Task.CompletedTask; }
+        public Task HandleAsync(Document message, IMessageContext context, CancellationToken cancellationToken) { message.Observed = Context; message.Calls++; return Task.CompletedTask; }
     }
 #pragma warning restore CA1034
 }

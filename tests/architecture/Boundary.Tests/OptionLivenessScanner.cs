@@ -280,11 +280,23 @@ internal static class OptionLivenessScanner
                 !owners.Contains(reader) && !owners.Any(owner => IsOwnPlumbing(reader, owner, plumbingFor))));
 	}
 
+	/// <summary>The namespace the configuration binding source generator emits its binder into.</summary>
+	internal const string GeneratedConfigurationBinderNamespace = "Microsoft.Extensions.Configuration.Binder.SourceGeneration.";
+
 	private static bool IsOwnPlumbing(
 		string callerType,
 		string declaringType,
 		Dictionary<string, HashSet<string>> plumbingFor)
 	{
+		// The configuration binding source generator emits, into this namespace, a type that reads and
+		// writes every bindable property of each options type it binds. That is how a value gets INTO
+		// the option, never how the framework acts on it, so it is plumbing for every options type. Only
+		// that generator writes into this namespace, so the exclusion cannot hide a framework reader.
+		if (callerType.StartsWith(GeneratedConfigurationBinderNamespace, StringComparison.Ordinal))
+		{
+			return true;
+		}
+
 		if (plumbingFor.TryGetValue(callerType, out var direct) && direct.Contains(declaringType))
 		{
 			return true;

@@ -14,6 +14,7 @@ using Excalibur.Dispatch.Extensions;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
+using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -36,33 +37,19 @@ public static class CachingServiceCollectionExtensions
 	internal static readonly ConcurrentBag<Action<CachePolicyRegistry, IServiceProvider>> CachePolicyPendingRegistrations = [];
 
 	/// <summary>
-	/// Names the trimming requirement that registering result caching places on the composing application.
-	/// </summary>
-	internal const string CachingTrimmingReason =
-		"Result caching reconstructs a cached value from the type name stored with the entry, which requires types "
-		+ "that trimming may remove. An entry whose type can no longer be resolved is discarded and the handler runs again.";
-
-	/// <summary>
-	/// Names the runtime-code-generation requirement that registering result caching places on the composing application.
-	/// </summary>
-	internal const string CachingDynamicCodeReason =
-		"Result caching deserializes a cached value by its runtime type, which requires runtime code generation. Under "
-		+ "ahead-of-time compilation a serialized entry cannot be reconstructed and the handler runs again.";
-
-	/// <summary>
-	/// Names the trimming requirement that binding cache options from configuration adds on top of <see cref="CachingTrimmingReason"/>.
+	/// Names the trimming requirement that binding cache options from configuration places on the composing application.
 	/// </summary>
 	private const string ConfigurationBindingTrimmingReason =
 		"Binds the cache options from configuration by reflecting over the options type, which requires properties that "
-		+ "trimming may remove. Use the overload that takes a configuration delegate for a trim-compatible composition. ";
+		+ "trimming may remove. Use the overload that takes a configuration delegate for a trim-compatible composition.";
 
 	/// <summary>
-	/// Names the runtime-code-generation requirement that binding cache options from configuration adds on top of
-	/// <see cref="CachingDynamicCodeReason"/>.
+	/// Names the runtime-code-generation requirement that binding cache options from configuration places on the
+	/// composing application.
 	/// </summary>
 	private const string ConfigurationBindingDynamicCodeReason =
 		"Binds the cache options from configuration by reflecting over the options type, which requires runtime code "
-		+ "generation. Use the overload that takes a configuration delegate for an ahead-of-time compatible composition. ";
+		+ "generation. Use the overload that takes a configuration delegate for an ahead-of-time compatible composition.";
 
 	/// <summary>
 	/// Registers a message-specific cache policy for AOT-safe resolution.
@@ -78,8 +65,6 @@ public static class CachingServiceCollectionExtensions
 	/// to resolve policies without <see cref="Type.MakeGenericType"/>.
 	/// </para>
 	/// </remarks>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddCachePolicy<TMessage, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPolicy>(
 		this IServiceCollection services)
 		where TMessage : class, IDispatchMessage
@@ -118,8 +103,6 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="services"> The <see cref="IServiceCollection" /> to configure. </param>
 	/// <param name="configure"> Optional callback to configure <see cref="CacheOptions" />. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchCaching(this IServiceCollection services, Action<CacheOptions>? configure = null)
 	{
 		_ = services.ConfigureOptions(configure, static defaults =>
@@ -143,8 +126,8 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="services"> The <see cref="IServiceCollection" /> to configure. </param>
 	/// <param name="configuration"> The configuration section to bind to <see cref="CacheOptions"/>. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason + CachingTrimmingReason)]
-	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason + CachingDynamicCodeReason)]
+	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason)]
+	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchCaching(this IServiceCollection services, IConfiguration configuration)
 	{
 		ArgumentNullException.ThrowIfNull(configuration);
@@ -166,8 +149,6 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="configureMemory"> Optional callback to configure memory cache options. </param>
 	/// <param name="configureCaching"> Optional callback to configure general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchMemoryCaching(
 		this IServiceCollection services,
 		Action<MsMemoryCacheOptions>? configureMemory = null,
@@ -195,8 +176,8 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="memoryCacheConfiguration"> Optional configuration section for memory cache options. </param>
 	/// <param name="cachingConfiguration"> Optional configuration section for general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason + CachingTrimmingReason)]
-	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason + CachingDynamicCodeReason)]
+	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason)]
+	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchMemoryCaching(
 		this IServiceCollection services,
 		IConfiguration? memoryCacheConfiguration,
@@ -218,7 +199,13 @@ public static class CachingServiceCollectionExtensions
 		// Add memory cache with optional configuration
 		if (memoryCacheConfiguration is not null)
 		{
-			_ = services.AddMemoryCache(o => memoryCacheConfiguration.Bind(o));
+			// Bind the members configuration can actually express, not the whole type. A wholesale
+			// Bind(o) drags in MemoryCacheOptions.Clock, an ISystemClock, which has no configuration shape
+			// and which the configuration binding source generator cannot generate -- so the generator
+			// fails the build rather than silently falling back to reflection. Microsoft does not bind this
+			// type wholesale either; a collaborator is supplied in code and only values come from config.
+			// Nothing is lost: an ISystemClock was never settable from appsettings.json.
+			_ = services.AddMemoryCache(o => BindMemoryCacheValues(memoryCacheConfiguration, o));
 		}
 		else
 		{
@@ -238,8 +225,6 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="configureRedis"> Callback to configure Redis cache options. </param>
 	/// <param name="configureCaching"> Optional callback to configure general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchRedisCaching(
 		this IServiceCollection services,
 		Action<RedisCacheOptions> configureRedis,
@@ -269,8 +254,8 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="redisConfiguration"> The configuration section for Redis cache options. </param>
 	/// <param name="cachingConfiguration"> Optional configuration section for general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason + CachingTrimmingReason)]
-	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason + CachingDynamicCodeReason)]
+	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason)]
+	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchRedisCaching(
 		this IServiceCollection services,
 		IConfiguration redisConfiguration,
@@ -292,7 +277,10 @@ public static class CachingServiceCollectionExtensions
 		}
 
 		// Add Redis distributed cache
-		_ = services.AddStackExchangeRedisCache(o => redisConfiguration.Bind(o));
+		// Same reason as the memory cache above: a wholesale Bind(o) reaches
+		// RedisCacheOptions.ConfigurationOptions and through it CommandMap, EndPoints, LoggerFactory,
+		// ReconnectRetryPolicy, SocketManager and Tunnel -- none of which has a configuration shape.
+		_ = services.AddStackExchangeRedisCache(o => BindRedisCacheValues(redisConfiguration, o));
 
 		// Register core caching services
 		RegisterCoreCachingServices(services);
@@ -308,8 +296,6 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="configureRedis"> Optional callback to configure Redis as the distributed cache backend. </param>
 	/// <param name="configureCaching"> Optional callback to configure general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchHybridCaching(
 		this IServiceCollection services,
 		Action<HybridCacheOptions>? configureHybrid = null,
@@ -345,8 +331,8 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="redisConfiguration"> Optional configuration section for Redis as the distributed cache backend. </param>
 	/// <param name="cachingConfiguration"> Optional configuration section for general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason + CachingTrimmingReason)]
-	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason + CachingDynamicCodeReason)]
+	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason)]
+	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchHybridCaching(
 		this IServiceCollection services,
 		IConfiguration? hybridConfiguration,
@@ -369,7 +355,10 @@ public static class CachingServiceCollectionExtensions
 		// Add Redis as the distributed cache backend if configured
 		if (redisConfiguration is not null)
 		{
-			_ = services.AddStackExchangeRedisCache(o => redisConfiguration.Bind(o));
+			// Same reason as the memory cache above: a wholesale Bind(o) reaches
+		// RedisCacheOptions.ConfigurationOptions and through it CommandMap, EndPoints, LoggerFactory,
+		// ReconnectRetryPolicy, SocketManager and Tunnel -- none of which has a configuration shape.
+		_ = services.AddStackExchangeRedisCache(o => BindRedisCacheValues(redisConfiguration, o));
 		}
 
 		// Add hybrid cache with optional configuration
@@ -395,8 +384,6 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="services"> The <see cref="IServiceCollection" /> to configure. </param>
 	/// <param name="configureCaching"> Optional callback to configure general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchDistributedCaching<
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>(
 		this IServiceCollection services,
@@ -425,8 +412,8 @@ public static class CachingServiceCollectionExtensions
 	/// <param name="services"> The <see cref="IServiceCollection" /> to configure. </param>
 	/// <param name="cachingConfiguration"> The configuration section for general cache options. </param>
 	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
-	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason + CachingTrimmingReason)]
-	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason + CachingDynamicCodeReason)]
+	[RequiresUnreferencedCode(ConfigurationBindingTrimmingReason)]
+	[RequiresDynamicCode(ConfigurationBindingDynamicCodeReason)]
 	public static IServiceCollection AddDispatchDistributedCaching<
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>(
 		this IServiceCollection services,
@@ -528,10 +515,10 @@ public static class CachingServiceCollectionExtensions
 				var inner = ResolveOriginalDistributedCache(original, sp);
 				var options = sp.GetRequiredService<IOptions<CacheOptions>>();
 
-				// Telemetry is resolved optionally: bounding backend latency is a correctness property, and
-				// decorating IDistributedCache must not make its resolution depend on a consumer having
-				// registered metrics or logging.
-				var meterFactory = sp.GetService<IMeterFactory>();
+				// The meter factory is registered below, so the timeout counter never depends on the consumer
+				// having registered metrics. Logging stays optional: decorating IDistributedCache must not make
+				// its resolution depend on a consumer having registered logging.
+				var meterFactory = sp.GetRequiredService<IMeterFactory>();
 				var logger = sp.GetService<ILogger<TimeoutDistributedCache>>()
 					?? Microsoft.Extensions.Logging.Abstractions.NullLogger<TimeoutDistributedCache>.Instance;
 
@@ -552,6 +539,7 @@ public static class CachingServiceCollectionExtensions
 			original.Lifetime);
 
 		services.Add(ServiceDescriptor.Singleton(new DistributedCacheLatencyBoundMarker()));
+		_ = services.AddMetrics();
 	}
 
 	/// <summary>
@@ -606,6 +594,11 @@ public static class CachingServiceCollectionExtensions
 		// In Memory-only mode it acts as L1-only; in Distributed mode the DisableLocalCache flag is set.
 		_ = services.AddHybridCache();
 
+		// HybridCache serializes every CachedValue, for its in-memory tier as well as a distributed one, through the serializer
+		// registered for the type. Without this it falls back to reflection-based System.Text.Json, which a trimmed or Native
+		// AOT host cannot run. A consumer's own registration for CachedValue still wins.
+		services.TryAddSingleton<IHybridCacheSerializer<CachedValue>, CachedValueHybridCacheSerializer>();
+
 		// Bound the distributed backend so a slow L2 degrades to a miss rather than stalling the request.
 		BoundDistributedCacheLatency(services);
 
@@ -613,7 +606,9 @@ public static class CachingServiceCollectionExtensions
 		// distributed cache, InMemoryCacheTagTracker otherwise. A tag's current state is a single
 		// version stamp under one key, so every IDistributedCache backend resolves and invalidates it
 		// with a single atomic Get/Set -- there is no multi-key read-modify-write left to lose a
-		// concurrent write, so no backend needs a specialized tracker of its own.
+		// concurrent write, so no backend needs a specialized tracker of its own. The in-memory tracker's meter
+		// comes from the container's factory, so the factory is registered here.
+		_ = services.AddMetrics();
 		services.TryAddSingleton<ICacheTagTracker>(sp =>
 		{
 			var opts = sp.GetRequiredService<IOptions<CacheOptions>>().Value;
@@ -630,7 +625,12 @@ public static class CachingServiceCollectionExtensions
 				}
 			}
 
-			return ActivatorUtilities.CreateInstance<InMemoryCacheTagTracker>(sp);
+			// Constructed explicitly: its meter comes from the container's factory, and no reflection-based
+			// constructor selection is involved.
+			return new InMemoryCacheTagTracker(
+				sp.GetRequiredService<IMeterFactory>(),
+				sp.GetRequiredService<IOptions<CacheOptions>>(),
+				sp.GetService<ILogger<InMemoryCacheTagTracker>>());
 		});
 
 		// Register middleware
@@ -684,16 +684,6 @@ public static class CachingServiceCollectionExtensions
 		public DispatchMiddlewareStage? Stage => DispatchMiddlewareStage.Cache;
 
 		/// <inheritdoc />
-		[UnconditionalSuppressMessage("AOT", "IL2046:RequiresUnreferencedCode mismatch",
-			Justification = "The wrapped middleware reflects; IDispatchMiddleware does not declare that, because a "
-			+ "consumer-authored middleware need not reflect. The requirement reaches the consumer at the caching "
-			+ "registration methods instead, which this type is internal to.")]
-		[UnconditionalSuppressMessage("AOT", "IL3051:RequiresDynamicCode mismatch",
-			Justification = "The wrapped middleware requires runtime code generation; IDispatchMiddleware does not "
-			+ "declare that, because a consumer-authored middleware need not. The requirement reaches the consumer at "
-			+ "the caching registration methods instead, which this type is internal to.")]
-		[RequiresUnreferencedCode(CachingTrimmingReason)]
-		[RequiresDynamicCode(CachingDynamicCodeReason)]
 		public ValueTask<IMessageResult> InvokeAsync(
 			IDispatchMessage message,
 			IMessageContext context,
@@ -756,6 +746,59 @@ public static class CachingServiceCollectionExtensions
 			}
 
 			registry.Freeze();
+		}
+	}
+
+	/// <summary>
+	///     Binds only the <see cref="MsMemoryCacheOptions" /> members a consumer can express in
+	///     configuration. Collaborators on that type are supplied in code, never from configuration.
+	/// </summary>
+	private static void BindMemoryCacheValues(IConfiguration configuration, MsMemoryCacheOptions options)
+	{
+		ArgumentNullException.ThrowIfNull(configuration);
+		ArgumentNullException.ThrowIfNull(options);
+
+		if (long.TryParse(configuration["SizeLimit"], CultureInfo.InvariantCulture, out var sizeLimit))
+		{
+			options.SizeLimit = sizeLimit;
+		}
+
+		if (double.TryParse(configuration["CompactionPercentage"], CultureInfo.InvariantCulture, out var compaction))
+		{
+			options.CompactionPercentage = compaction;
+		}
+
+		if (TimeSpan.TryParse(configuration["ExpirationScanFrequency"], CultureInfo.InvariantCulture, out var scan))
+		{
+			options.ExpirationScanFrequency = scan;
+		}
+
+		if (bool.TryParse(configuration["TrackStatistics"], out var trackStatistics))
+		{
+			options.TrackStatistics = trackStatistics;
+		}
+	}
+
+	/// <summary>
+	///     Binds only the <see cref="RedisCacheOptions" /> members a consumer can express in
+	///     configuration. The nested StackExchange.Redis ConfigurationOptions carries collaborators with
+	///     no configuration shape, so it is supplied in code via the configureRedis callback instead.
+	/// </summary>
+	private static void BindRedisCacheValues(IConfiguration configuration, RedisCacheOptions options)
+	{
+		ArgumentNullException.ThrowIfNull(configuration);
+		ArgumentNullException.ThrowIfNull(options);
+
+		var connection = configuration["Configuration"];
+		if (!string.IsNullOrWhiteSpace(connection))
+		{
+			options.Configuration = connection;
+		}
+
+		var instanceName = configuration["InstanceName"];
+		if (!string.IsNullOrWhiteSpace(instanceName))
+		{
+			options.InstanceName = instanceName;
 		}
 	}
 }

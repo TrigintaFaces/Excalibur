@@ -211,7 +211,7 @@ private sealed record OrderPlaced(string AggregateId, long Version) : IDomainEve
 		state.EventId.ShouldBe(eventId);
 		var query = provider.GetRequiredService<IGlobalStreamQuery>();
 		var global = await query.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None).ConfigureAwait(false);
-		global.ShouldContain(e => e.EventId == eventId && e.AggregateId == aggregateId);
+		global.ShouldContain(e => e.Event.EventId == eventId && e.Event.AggregateId == aggregateId);
 		var snapshots = provider.GetRequiredKeyedService<ISnapshotStore>("default");
 		var snapshot = new ConfiguredSnapshot(Guid.NewGuid().ToString("N"), aggregateId, AggregateType,
 			0, DateTimeOffset.UtcNow, new byte[] { 1, 2, 3 }, null, null);
@@ -253,7 +253,7 @@ private sealed record OrderPlaced(string AggregateId, long Version) : IDomainEve
 			all.Select(e => e.Version).ShouldBe(new long[] { 0, 1 });
 			all[0].EventData.ShouldBeNull();
 			all[0].ArchivedAt.ShouldNotBeNull();
-			all[0].GlobalPosition.ShouldBeGreaterThan(0);
+			all[0].GlobalPosition!.Value.ShouldBeGreaterThan(0);
 
 			var suffix = await store.LoadAsync(aggregateId, AggregateType, 0, CancellationToken.None);
 			suffix.Count.ShouldBe(1);

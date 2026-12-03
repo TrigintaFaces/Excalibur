@@ -25,7 +25,7 @@ public sealed class ThrowingHandlerOutcomeIsPathIndependentShould
 
 	private sealed class ThrowingHandler : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken) =>
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new InvalidOperationException("handler failed");
 	}
 

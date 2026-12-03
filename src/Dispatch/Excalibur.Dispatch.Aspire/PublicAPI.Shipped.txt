@@ -1,0 +1,13 @@
+#nullable enable
+Excalibur.Dispatch.Aspire.DispatchAspireSettings
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableHealthChecks.get -> bool
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableHealthChecks.set -> void
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableMetrics.get -> bool
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableMetrics.set -> void
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableTracing.get -> bool
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DisableTracing.set -> void
+Excalibur.Dispatch.Aspire.DispatchAspireSettings.DispatchAspireSettings() -> void
+Microsoft.Extensions.Hosting.DispatchAspireHostApplicationBuilderExtensions
+const Microsoft.Extensions.Hosting.DispatchAspireHostApplicationBuilderExtensions.DefaultConfigSectionName = "Aspire:Excalibur:Dispatch" -> string!
+const Microsoft.Extensions.Hosting.DispatchAspireHostApplicationBuilderExtensions.TelemetryNamePattern = "Excalibur.*" -> string!
+static Microsoft.Extensions.Hosting.DispatchAspireHostApplicationBuilderExtensions.AddDispatchServiceDefaults(this Microsoft.Extensions.Hosting.IHostApplicationBuilder! builder, System.Action<Excalibur.Dispatch.Aspire.DispatchAspireSettings!>? configureSettings = null) -> Microsoft.Extensions.Hosting.IHostApplicationBuilder!

@@ -3,7 +3,6 @@
 
 using System.Data;
 using System.Globalization;
-using System.Text.Json;
 
 using Dapper;
 
@@ -74,7 +73,6 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 	private readonly Func<OracleConnection> _connectionFactory;
 	private readonly OracleInboxOptions _options;
 	private readonly ILogger<OracleInboxStore> _logger;
-	private readonly JsonSerializerOptions _jsonOptions;
 	private readonly ITenantContext _tenantContext;
 	/// <summary>
 	/// Gets the tenant term this store runs under, resolved in one place so every statement it builds binds
@@ -166,8 +164,6 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		// TenantContextOptions.RequireTenant) — NOT "is an ITenantContext present". Drives the leak-check.
 		ArgumentNullException.ThrowIfNull(tenantContextOptions);
 		_requireTenant = tenantContextOptions.Value.RequireTenant;
-		// Canonical event-serialization contract shared with every store and the default serializer.
-		_jsonOptions = EventSerializationDefaults.Canonical;
 	}
 
 	private readonly bool _requireTenant;
@@ -753,14 +749,15 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = :TenantId" : string.Empty;
-		// The term is ADDITIONAL to the tenant/existence/status predicates, never a replacement: a caller
-		// whose lease lapsed presents the term it lost, which matches no row (the row's term has already
-		// moved on to whoever reclaimed it), so this UPDATE affects 0 rows and CompleteAsync reports false.
+		// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed
+		// mark is recorded by whoever finishes and never undone. Clearing the lease leaves a successor no term
+		// its own failure could match; an already-processed row keeps its first ProcessedAt.
 		var sql = $"""
 		           UPDATE {Table}
-		           SET Status = :ProcessedStatus, ProcessedAt = :ProcessedAt, LastAttemptAt = :LastAttemptAt, LastError = NULL
+		           SET ProcessedAt = CASE WHEN Status = :ProcessedStatusA THEN ProcessedAt ELSE :ProcessedAt END,
+		           	LastAttemptAt = CASE WHEN Status = :ProcessedStatusB THEN LastAttemptAt ELSE :LastAttemptAt END,
+		           	Status = :ProcessedStatus, LastError = NULL, LeaseExpiresAtUtc = NULL
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
-		           	AND Status <> :ProcessedStatusFilter AND LeaseExpiresAtUtc = :Lease
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -770,14 +767,14 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 			sql,
 			new
 			{
-				ProcessedStatus = (int)InboxStatus.Processed,
+				ProcessedStatusA = (int)InboxStatus.Processed,
 				ProcessedAt = now,
+				ProcessedStatusB = (int)InboxStatus.Processed,
 				LastAttemptAt = now,
+				ProcessedStatus = (int)InboxStatus.Processed,
 				MessageId = messageId,
 				HandlerType = handlerType,
-				ProcessedStatusFilter = (int)InboxStatus.Processed,
-				TenantId = TenantTerm,
-				Lease = FromLeaseToken(lease)
+				TenantId = TenantTerm
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
 			cancellationToken: cancellationToken);
@@ -790,7 +787,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		}
 		else
 		{
-			_logger.LogDebug("Lease-complete denied (stale term) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			_logger.LogDebug("Lease-complete found no entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
 		}
 
 		return affected > 0;
@@ -1466,12 +1463,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 	private static string? NormalizeError(string errorMessage) =>
 		string.IsNullOrEmpty(errorMessage) ? null : errorMessage;
 
-#pragma warning disable IL2026, IL3050 // JSON serialization for inbox metadata
-	private string SerializeMetadata(IDictionary<string, object> metadata)
-	{
-		return JsonSerializer.Serialize(metadata, _jsonOptions);
-	}
-#pragma warning restore IL2026, IL3050
+	private static string SerializeMetadata(IDictionary<string, object> metadata) => OracleInboxMetadataJson.Serialize(metadata);
 
 	private static InboxEntry MapRowToEntry(InboxEntryRow row)
 	{

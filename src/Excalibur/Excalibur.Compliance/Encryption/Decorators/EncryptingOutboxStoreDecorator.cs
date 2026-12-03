@@ -508,11 +508,8 @@ internal sealed partial class EncryptingOutboxStoreDecorator : IsolatingOutboxSt
 		IEnumerable<(OutboundMessage Message, OutboundMessageTransport Transport)> deliveries,
 		CancellationToken cancellationToken)
 	{
-		if (_options.Value.Mode == EncryptionMode.Disabled)
-		{
-			return deliveries;
-		}
-
+		// Every mode decrypts what it recognises as encrypted, Disabled included: Disabled stops encrypting
+		// writes, and a row staged encrypted before the switch must still be published as plaintext.
 		var results = new List<(OutboundMessage, OutboundMessageTransport)>();
 		foreach (var (message, transport) in deliveries)
 		{
@@ -526,11 +523,7 @@ internal sealed partial class EncryptingOutboxStoreDecorator : IsolatingOutboxSt
 		IEnumerable<OutboundMessage> messages,
 		CancellationToken cancellationToken)
 	{
-		if (_options.Value.Mode == EncryptionMode.Disabled)
-		{
-			return messages;
-		}
-
+		// Every mode decrypts what it recognises as encrypted; see DecryptDeliveriesAsync.
 		var results = new List<OutboundMessage>();
 		foreach (var message in messages)
 		{
@@ -574,7 +567,7 @@ internal sealed partial class EncryptingOutboxStoreDecorator : IsolatingOutboxSt
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
 		return JsonSerializer.Deserialize(
 			envelopeData,
 			EncryptionJsonContext.Default.EncryptedData)

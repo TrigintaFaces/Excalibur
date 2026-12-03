@@ -30,11 +30,6 @@ internal sealed class RetentionEnforcementOptionsValidator(
 			failures.Add($"{nameof(RetentionEnforcementOptions.ScanInterval)} must be greater than zero.");
 		}
 
-		if (options.BatchSize < 1)
-		{
-			failures.Add($"{nameof(RetentionEnforcementOptions.BatchSize)} must be greater than zero.");
-		}
-
 		if (options.Enabled)
 		{
 			var registered = contributors.ToList();

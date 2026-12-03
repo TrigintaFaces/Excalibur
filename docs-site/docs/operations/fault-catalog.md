@@ -80,7 +80,7 @@ Meter: `Excalibur.Inbox` (`excalibur.inbox.operations`, `excalibur.inbox.operati
 
 | Fault | Observable | Framework behaviour | Your action |
 |---|---|---|---|
-| A redelivered message is already processed | `132003` *duplicate detected*, at the level your `DuplicateBehavior` selects | The handler is **not** re-invoked. This is the inbox working. | Nothing. A rising rate means the transport is redelivering more, which is worth understanding. |
+| A redelivered message is already processed | `132003` *duplicate detected*, at Information | The handler is **not** re-invoked. This is the inbox working. | Nothing. A rising rate means the transport is redelivering more, which is worth understanding. |
 | The retry drain finds an entry another processor holds | `132223` | The drain skips it. The holder will finish it. | Nothing. |
 | The drain's ownership term lapsed after the handler ran | `132224` | The handler's effect **stands**; the entry was reclaimed and will be retried by whoever now holds it. The handler may therefore run again. | Handlers must be idempotent. If this is frequent, the lease is shorter than handler duration — raise it. |
 | A message failed and **no dead-letter queue is registered** | `132222` — the message text begins `INBOX MESSAGE LOST` | Discarded permanently. | Register an `IDeadLetterQueue`. `132220` warns at startup. |
@@ -104,7 +104,7 @@ tagged with `operation.result`, whose values include `success`, `concurrency_con
 | A catch-up subscription's poll fails | `114603` | The subscription continues; the position is not advanced past unprocessed events. | Investigate the store. Replay on recovery is expected. |
 | A subscription cannot deserialize a stored event | `114604` | That event is not delivered. | Almost always a missing or renamed event type after a deployment. Register the type or add an upcaster. |
 | An event was read for an erased subject | `114508` *erased event skipped* | The event is skipped rather than surfaced. | Nothing. This is crypto-shredding working. |
-| Cold-tier reads rising sharply | `excalibur.eventsourcing.archive.cold_reads`, with `…archive.errors` and `…archive.duration_seconds` | Reads fall through to cold storage transparently. | Expected after an archive run. Errors on this counter mean history is unreachable, which is a data-availability incident. |
+| Cold-tier reads rising sharply | `3020`, `3021` *(Debug)*; archive failures are `3028` and `3023` | Reads fall through to cold storage transparently. | Expected after an archive run. Archival emits no metrics, so alert on these log events. A sustained archive failure means history may become unreachable, which is a data-availability incident. |
 
 ## Projections and materialized views
 
@@ -149,10 +149,11 @@ Meters: `Excalibur.Dispatch.Sagas` (`dispatch.saga.started_total`, `dispatch.sag
 |---|---|---|---|
 | A step fails | `122203` *step failed, starting compensation* | Compensation runs for the steps already executed. | Make compensations idempotent; they can run more than once. |
 | Compensation completes | `122204`; `dispatch.saga.compensated_total` rises | The saga ends compensated. | A rising compensation rate is a business-level signal, not only an operational one. |
-| A saga execution fails outright | `122205`; `dispatch.saga.failed_total` rises | The saga ends failed. | Compensation may be incomplete. Reconcile by hand. |
+| A saga dispatch fails after its retry policy finishes | `dispatch.saga.failed_total` rises; inspect the propagated exception | This dispatch did not finish successfully. State may already have committed; no terminal failed state is implied. | Inspect persisted state and recovery obligations before retrying or compensating. Caller cancellation is excluded from this counter. |
 | A timeout could not be delivered | `121203` | Logged; the timeout batch continues. | A saga waiting on an undelivered timeout waits forever. Alert on this. |
 | A timeout's message type cannot be resolved or constructed | `121206`, `121208`, `121207` | That timeout is not delivered. | Almost always a type renamed or removed by a deployment while timeouts were already scheduled. |
-| A timeout was superseded before firing | `121209` | Not delivered — a newer schedule replaced it. | Nothing. |
+| A delivered timeout's row was already gone at retirement | `121209` (Debug) | Delivered. The saga consumed or cancelled the timeout, or another processor re-claimed it after this one's lease ran out. | Nothing. |
+| A timeout scope cannot be claimed | `121211`; `excalibur.saga.timeout_scope_faults` rises | That saga's timeouts are skipped for one lease; every other saga's are still delivered. | Repair the named scope's stored document (for example, one over the database's item size limit). |
 | The timeout service stops | `121205` | Scheduled timeouts stop firing until it restarts. | Alert on this. A stopped timeout service is silent: sagas simply never advance. |
 
 ## Leader election and fencing

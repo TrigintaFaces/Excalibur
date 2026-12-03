@@ -184,6 +184,19 @@ public sealed record ErasureExecutionResult
 	};
 
 	/// <summary>
+	/// Creates a result for an execution that lost custody of the request to another instance while it ran.
+	/// </summary>
+	/// <param name="keysDeleted">The keys this execution destroyed and recorded before it lost the request.</param>
+	/// <param name="reason">What was lost and what this execution had already done, for the caller and the operator.</param>
+	/// <returns>A result whose outcome is <see cref="ErasureExecutionOutcome.Superseded"/>.</returns>
+	public static ErasureExecutionResult Superseded(int keysDeleted, string reason) => new()
+	{
+		Outcome = ErasureExecutionOutcome.Superseded,
+		KeysDeleted = keysDeleted,
+		ErrorMessage = reason,
+	};
+
+	/// <summary>
 	/// Creates a result for an erasure that was ATTEMPTED and failed.
 	/// </summary>
 	/// <param name="errorMessage">What went wrong.</param>

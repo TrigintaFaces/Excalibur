@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Remote Bus Sample (RabbitMQ)
 // ============================
@@ -7,10 +7,10 @@
 // and the Excalibur outbox/inbox processors for reliable remote messaging.
 //
 // Prerequisites:
-// 1. Start RabbitMQ: docker run -p 5672:5672 -p 15672:15672 rabbitmq:3-management
+// 1. Start RabbitMQ: docker run -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=dispatch -e RABBITMQ_DEFAULT_PASS=dispatch rabbitmq:4-management
 // 2. Run the sample: dotnet run
 //
-// Management UI: http://localhost:15672 (guest/guest)
+// Management UI: http://localhost:15672 (dispatch/dispatch)
 
 #pragma warning disable CA1303 // Sample code uses literal strings
 #pragma warning disable CA1506 // Sample has high coupling by design
@@ -19,7 +19,6 @@ using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Messaging;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport.RabbitMQ;
 using Excalibur.Dispatch.ErrorHandling;
@@ -68,7 +67,8 @@ builder.Services.AddDispatch(dispatch =>
 // ============================================================
 // The outbox pattern ensures messages are persisted before sending,
 // providing at-least-once delivery guarantees.
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInMemoryInboxStore();
 // The inbox/outbox processors require an EXPLICIT dead-letter decision. There is no default, so
 // that no deployment can ever silently discard a message it failed to deliver. This sample chooses
@@ -78,19 +78,14 @@ builder.Services.AddInMemoryInboxStore();
 // only durable IDeadLetterQueue the framework ships; on any other store, implement the interface.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
-
-// Set default remote bus for outbox processing
-builder.Services.Configure<RoutingOptions>(static opts =>
-	opts.DefaultRemoteBusName = "rabbitmq");
 
 // ============================================================
 // Configure RabbitMQ transport (Single Entry Point)
 // ============================================================
 // Get connection string from configuration, with fallback for local Docker
 var connectionString = builder.Configuration["RabbitMq:ConnectionString"]
-					   ?? "amqp://guest:guest@localhost:5672/";
+					   ?? "amqp://dispatch:dispatch@localhost:5672/";
 
 builder.Services.AddRabbitMQTransport("rabbitmq", rmq =>
 {
@@ -118,7 +113,7 @@ using var host = builder.Build();
 
 var logger = host.Services.GetRequiredService<ILogger<Program>>();
 logger.LogInformation("Starting Remote Bus Sample (RabbitMQ)...");
-logger.LogInformation("Make sure RabbitMQ is running: docker run -p 5672:5672 -p 15672:15672 rabbitmq:3-management");
+logger.LogInformation("Make sure RabbitMQ is running: docker run -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=dispatch -e RABBITMQ_DEFAULT_PASS=dispatch rabbitmq:4-management");
 
 await host.StartAsync().ConfigureAwait(false);
 

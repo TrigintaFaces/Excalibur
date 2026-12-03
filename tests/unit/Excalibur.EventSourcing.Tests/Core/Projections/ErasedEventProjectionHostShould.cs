@@ -94,8 +94,8 @@ public sealed class ErasedEventAsyncProjectionHostShould
 			.ReturnsLazily(() =>
 			{
 				var n = Interlocked.Increment(ref callCount);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
-					n == 1 ? batch : (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
+					n == 1 ? batch : (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 	}
 
@@ -124,10 +124,10 @@ public sealed class ErasedEventAsyncProjectionHostShould
 			{
 				if (Interlocked.Increment(ref reads) == 1)
 				{
-					return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { missing, Tombstoned("later", 2) });
+					return new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { missing, Tombstoned("later", 2) }).AtTheirPositions());
 				}
 				nextPoll.TrySetResult();
-				return new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 		using var host = CreateHost();
 		await host.StartAsync(CancellationToken.None);
@@ -257,7 +257,9 @@ public sealed class ErasedEventAsyncProjectionHostShould
 [Trait("Component", "EventSourcing")]
 public sealed class ErasedEventGlobalStreamProjectionHostShould
 {
-	private const long TombstoneGlobalPosition = 10;
+	// 1, for the same reason as the sibling class above: this host also asserts contiguity where it
+	// writes the checkpoint, and these fixtures start from an empty checkpoint.
+	private const long TombstoneGlobalPosition = 1;
 	private const long TombstoneVersion = 5;
 	private const string StreamKey = "TestAggregate:agg-1";
 
@@ -291,8 +293,8 @@ public sealed class ErasedEventGlobalStreamProjectionHostShould
 			.ReturnsLazily(() =>
 			{
 				var n = Interlocked.Increment(ref callCount);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
-					n == 1 ? batch : (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
+					n == 1 ? batch : (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 	}
 

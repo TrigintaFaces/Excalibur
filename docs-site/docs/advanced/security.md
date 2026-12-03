@@ -34,34 +34,77 @@ Excalibur provides multiple security capabilities for building compliant, secure
 
 ### Field-Level Encryption
 
-Encrypt personal data with the `[PersonalData]` attribute. `[Sensitive]` is a classification and log-masking marker alongside it — it does not encrypt:
+`[PersonalData]` **classifies** a property. On its own it changes no behaviour: applying it does not
+encrypt, mask, audit or erase anything. It is the selector that the features below consult, and each of
+those features must itself be registered before it reads the annotation.
+
+**Encryption at rest is applied by the encrypting store decorators** — the event store, the projection
+store, the inbox store and the outbox store — and only when all four of these hold:
+
+1. the declaring type also carries `[DataSubjectId]` on the property identifying the subject, whose value
+   the per-subject key is derived from;
+2. crypto-shredding is registered, so that key exists;
+3. the record is written **through one of those four stores**, not by your own persistence code; and
+4. the annotated property is a readable *and writable* `string` or `byte[]`.
+
+A property of any other type, or with no setter, is not encrypted **and no diagnostic is raised** — for
+such a property the attribute is classification metadata only.
+
+:::danger `[PersonalData]` on your own persistence path encrypts nothing
+
+If you annotate a type and then save it through your own SQL, your own document store, or any store
+that is not one of the four above, **the data is written in plaintext and nothing warns you.** The
+attribute compiles and looks active. Protect that data with storage-level encryption, or route it
+through one of the framework's encrypting stores.
+
+This is the single most common way to believe you have field-level encryption and not have it.
+:::
+
+`[Sensitive]` is a classification and log-masking marker alongside it — it does not encrypt either:
 
 ```csharp
 public class Customer
 {
+    // REQUIRED for encryption. Without a [DataSubjectId] there is no per-subject key to derive, so
+    // NOTHING on this type is encrypted -- however many [PersonalData] properties it carries.
+    [DataSubjectId]
     public Guid Id { get; set; }
 
     public string Name { get; set; }
 
-    [PersonalData]  // GDPR personal data - encrypted at rest
+    // A writable string, so the encryption path can act on it: ciphertext at rest when this record is
+    // written through an encrypting store with crypto-shredding registered. Plaintext otherwise.
+    [PersonalData(Category = PersonalDataCategory.ContactInfo)]
     public string Email { get; set; }
 
-    [PersonalData]
+    [PersonalData(Category = PersonalDataCategory.Identity)]
     [Sensitive]  // Classification + masked in logs. Does NOT encrypt on its own.
     public string SocialSecurityNumber { get; set; }
+
+    // Classified, but NOT encrypted: an int is not an encryptable property type, and no diagnostic
+    // tells you so. The annotation still drives erasure reporting and retention.
+    [PersonalData(Category = PersonalDataCategory.Identity)]
+    public int NationalIdNumber { get; set; }
 }
 ```
 
 :::caution `[Sensitive]` and encryption: check the version you hold
 
-In every published version up to and including `10.0.0-alpha.11`, `[Sensitive]` classifies and masks
-only — it does **not** cause encryption at rest. Confirm this against the package you restored rather
-than against our source, which describes the main branch.
+**`10.0.0-alpha.21` carries it: `[Sensitive]` selects a property for encryption at rest**, under the
+configured default key purpose, as well as masking it in logs. Measured from that package's own shipped
+documentation rather than from our source.
 
-On the main branch `[Sensitive]` also selects a property for encryption at rest, under the configured
-default key purpose. **That change is not in any released version.** When a release carries it, this
-note will name that version; until it names one, do not assert encryption on the strength of
-`[Sensitive]` alone.
+**This note previously said the change was "not in any released version", and that was stale.** It
+promised to name the version once a release carried one; alpha.21 does. If you read the older note and
+added `[EncryptedField]` alongside `[Sensitive]` to be safe, that is harmless — selection is a union and
+the value is encrypted exactly once — but it was never necessary on a release that carries this.
+
+What we have **not** narrowed is which release first carried it. The source change landed 2026-09-18,
+which is after `alpha.11`; we did not test the releases between. So on a version between `alpha.11` and
+`alpha.21`, confirm against the package you restored.
+
+In every published version up to and including `10.0.0-alpha.11`, `[Sensitive]` classified and masked
+only and did **not** cause encryption at rest.
 :::
 
 ### Configuration
@@ -219,24 +262,15 @@ The middleware:
 
 ### Authorization Result
 
-Authorization results are stored in the message context and can be accessed via `IMessageContextAccessor`:
+Authorization results are stored in the message context. A handler reads them from its `context` parameter:
 
 ```csharp
-// Using IActionHandler with IMessageContextAccessor for context access
-public class MyCommandHandler : IActionHandler<MyCommand>
+public sealed class MyCommandHandler : IActionHandler<MyCommand>
 {
-    private readonly IMessageContextAccessor _contextAccessor;
-
-    public MyCommandHandler(IMessageContextAccessor contextAccessor)
-    {
-        _contextAccessor = contextAccessor;
-    }
-
-    public async Task HandleAsync(MyCommand command, CancellationToken ct)
+    public async ValueTask HandleAsync(MyCommand command, IMessageContext context, CancellationToken ct)
     {
         // Access authorization result from context (stored as extension method)
-        var context = _contextAccessor.MessageContext;
-        var authResult = context?.AuthorizationResult() as IAuthorizationResult;
+        var authResult = context.AuthorizationResult() as IAuthorizationResult;
 
         // Note: Authorization middleware typically blocks unauthorized requests
         // before the handler is called. This is for additional fine-grained checks.
@@ -313,21 +347,21 @@ public class DeleteUserCommand : IDispatchAction
 |----------|------|-------------|
 | `Permission` | string | The required permission name (e.g., "users.delete") |
 | `ResourceTypes` | string[] | Optional resource types for resource-level authorization |
-| `ResourceIdProperty` | string | Property name containing the resource ID |
-| `When` | string? | Reserved for future conditional expressions (not yet implemented) |
+| `When` | string? | Condition evaluated after the grant check passes; a false or malformed condition denies. `resource.Id` is the identifier from `IAuthorizationResource` |
 
 ### Resource-Level Authorization
 
-Specify resource types and the property containing the resource ID:
+Specify resource types on the attribute, and implement `IAuthorizationResource` on the message to name the resource. Every `[RequirePermission]` on the message is then checked against that resource. The middleware reads it through the interface, not by property name, so the check needs no reflection and works in trimmed and Native AOT applications.
 
 ```csharp
 [RequirePermission("orders.update",
-    ResourceTypes = new[] { "Order" },
-    ResourceIdProperty = nameof(OrderId))]
-public class UpdateOrderCommand : IDispatchAction
+    ResourceTypes = new[] { "Order" })]
+public class UpdateOrderCommand : IDispatchAction, IAuthorizationResource
 {
     public Guid OrderId { get; set; }
     public string Status { get; set; }
+
+    string? IAuthorizationResource.ResourceId => OrderId.ToString();
 }
 ```
 
@@ -337,13 +371,14 @@ Combine resource types for cross-resource permission checks:
 
 ```csharp
 [RequirePermission("transfers.create",
-    ResourceTypes = new[] { "Account" },
-    ResourceIdProperty = nameof(FromAccount))]
-public class TransferFundsCommand : IDispatchAction
+    ResourceTypes = new[] { "Account" })]
+public class TransferFundsCommand : IDispatchAction, IAuthorizationResource
 {
     public decimal Amount { get; set; }
     public Guid FromAccount { get; set; }
     public Guid ToAccount { get; set; }
+
+    string? IAuthorizationResource.ResourceId => FromAccount.ToString();
 }
 ```
 
@@ -542,13 +577,23 @@ Configure automatic key rotation for compliance:
 ```csharp
 builder.Services.AddKeyRotation(options =>
 {
-    options.Policy = KeyRotationPolicy.Default;  // 90-day rotation
-    options.AutoRotateEnabled = true;
-    options.WarningDaysBeforeRotation = 14;
+    // The policy carries the rotation settings: 90-day rotation, a warning 14 days ahead.
+    options.DefaultPolicy = KeyRotationPolicy.Default with
+    {
+        AutoRotateEnabled = true,
+        WarningDaysBeforeRotation = 14,
+    };
+
+    // A key whose rotation fails is retried this many times, then reported on every check.
+    options.Retry.MaxRetryAttempts = 3;
 });
 
-// KeyRotationService is a BackgroundService registered via AddKeyRotation
+// AddKeyRotation registers a background service that checks every options.CheckInterval.
 ```
+
+Automatic rotation is not coordinated across instances: two instances that both run it can each rotate
+the same due key. Run it on one instance, for example behind leader election or by setting
+`options.Enabled` on one instance only.
 
 ### Key Rotation Policies
 

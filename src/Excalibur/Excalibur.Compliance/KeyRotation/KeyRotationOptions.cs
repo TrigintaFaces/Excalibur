@@ -47,8 +47,13 @@ public sealed class KeyRotationOptions
 	public int MaxConcurrentRotations { get; set; } = 4;
 
 	/// <summary>
-	/// Gets or sets a value indicating whether to record metrics for rotation operations.
+	/// Gets or sets a value indicating whether automatic rotation records each outcome on the compliance meter.
 	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default: every automatic rotation that succeeds or fails is recorded through
+	/// <see cref="IComplianceMetrics"/>. Nothing is recorded when no
+	/// <see cref="IComplianceMetrics"/> is registered.
+	/// </value>
 	public bool EnableMetrics { get; set; } = true;
 
 	/// <summary>
@@ -57,7 +62,7 @@ public sealed class KeyRotationOptions
 	public KeyRotationRetryOptions Retry { get; set; } = new();
 
 	/// <summary>
-	/// Gets or sets the distributed lock options for rotation operations.
+	/// Gets or sets the time bounds for rotation operations.
 	/// </summary>
 	public KeyRotationLockOptions Lock { get; set; } = new();
 

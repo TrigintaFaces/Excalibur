@@ -32,7 +32,7 @@ Excalibur.Compliance.Configuration.EncryptionOptions.Mode.set -> void
 Excalibur.Compliance.Configuration.EncryptionOptions.RequireFipsCompliance.get -> bool
 Excalibur.Compliance.Configuration.EncryptionOptions.RequireFipsCompliance.set -> void
 Excalibur.Compliance.Consent.ConsentService
-Excalibur.Compliance.Consent.ConsentService.ConsentService(Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.ConsentOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Consent.ConsentService!>! logger) -> void
+Excalibur.Compliance.Consent.ConsentService.ConsentService(Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.ConsentOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Consent.ConsentService!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Consent.ConsentService.GetConsentAsync(string! subjectId, string! purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ConsentRecord?>!
 Excalibur.Compliance.Consent.ConsentService.RecordConsentAsync(Excalibur.Compliance.ConsentRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.Consent.ConsentService.WithdrawConsentAsync(string! subjectId, string! purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -40,6 +40,7 @@ Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor
 Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.DecryptFieldsAsync(object! record, string? expectedTenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.EncryptFieldsAsync(object! record, string? aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.SubjectFieldCryptor(Excalibur.Compliance.IFieldEncryptor! fieldEncryptor) -> void
+Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.ThrowIfPersonalDataWouldBeStoredUnencrypted(System.Type! recordType) -> void
 Excalibur.Compliance.Encryption.AesGcmEncryptionOptions
 Excalibur.Compliance.Encryption.AesGcmEncryptionOptions.AesGcmEncryptionOptions() -> void
 Excalibur.Compliance.Encryption.AesGcmEncryptionOptions.DefaultPurpose.get -> string?
@@ -47,7 +48,7 @@ Excalibur.Compliance.Encryption.AesGcmEncryptionOptions.DefaultPurpose.set -> vo
 Excalibur.Compliance.Encryption.AesGcmEncryptionOptions.RequireFipsComplianceByDefault.get -> bool
 Excalibur.Compliance.Encryption.AesGcmEncryptionOptions.RequireFipsComplianceByDefault.set -> void
 Excalibur.Compliance.Encryption.AesGcmEncryptionProvider
-Excalibur.Compliance.Encryption.AesGcmEncryptionProvider.AesGcmEncryptionProvider(Excalibur.Compliance.IKeyManagementProvider! keyManagement, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.AesGcmEncryptionProvider!>! logger, Excalibur.Compliance.Encryption.AesGcmEncryptionOptions? options = null, Excalibur.Compliance.IFipsDetector? fipsDetector = null) -> void
+Excalibur.Compliance.Encryption.AesGcmEncryptionProvider.AesGcmEncryptionProvider(Excalibur.Compliance.IKeyManagementProvider! keyManagement, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.AesGcmEncryptionProvider!>! logger, Excalibur.Compliance.Encryption.AesGcmEncryptionOptions? options = null, Excalibur.Compliance.IFipsDetector? fipsDetector = null, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Encryption.AesGcmEncryptionProvider.DecryptAsync(Excalibur.Compliance.EncryptedData! encryptedData, Excalibur.Compliance.EncryptionContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<byte[]!>!
 Excalibur.Compliance.Encryption.AesGcmEncryptionProvider.Dispose() -> void
 Excalibur.Compliance.Encryption.AesGcmEncryptionProvider.EncryptAsync(byte[]! plaintext, Excalibur.Compliance.EncryptionContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EncryptedData!>!
@@ -105,7 +106,8 @@ Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.Dispose() -> void
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.GetActiveKeyAsync(string? purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyMetadata?>!
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.GetKeyAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyMetadata?>!
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.GetKeyVersionAsync(string! keyId, int version, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyMetadata?>!
-Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.InMemoryKeyManagementProvider(Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider!>! logger, Excalibur.Compliance.Encryption.InMemoryKeyManagementOptions? options = null) -> void
+Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.InMemoryKeyManagementProvider(Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider!>! logger, Excalibur.Compliance.Encryption.InMemoryKeyManagementOptions? options = null, System.TimeProvider? timeProvider = null) -> void
+Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.IsGenerationDestroyedAsync(string! keyId, string! keyGeneration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.IsKeyDestroyedAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.ListKeysAsync(Excalibur.Compliance.KeyStatus? status, string? purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.KeyMetadata!>!>!
 Excalibur.Compliance.Encryption.InMemoryKeyManagementProvider.ReactivateKeyAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -116,7 +118,7 @@ Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.ExportMasterKeyAs
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.GenerateRecoverySplitAsync(string! keyId, int totalShares, int threshold, Excalibur.Compliance.BackupShareOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.BackupShare![]!>!
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.GetBackupStatusAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.MasterKeyBackupStatus?>!
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.ImportMasterKeyAsync(Excalibur.Compliance.MasterKeyBackup! backup, Excalibur.Compliance.MasterKeyImportOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.MasterKeyImportResult!>!
-Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.InMemoryMasterKeyBackupService(Excalibur.Compliance.IKeyManagementProvider! keyManagementProvider, Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService!>! logger) -> void
+Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.InMemoryMasterKeyBackupService(Excalibur.Compliance.IKeyManagementProvider! keyManagementProvider, Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.ReconstructFromSharesAsync(Excalibur.Compliance.BackupShare![]! shares, Excalibur.Compliance.MasterKeyImportOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.MasterKeyImportResult!>!
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.RegisterKeyMaterial(string! keyId, byte[]! keyMaterial) -> void
 Excalibur.Compliance.Encryption.InMemoryMasterKeyBackupService.VerifyBackupAsync(Excalibur.Compliance.MasterKeyBackup! backup, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.BackupVerificationResult!>!
@@ -152,7 +154,7 @@ Excalibur.Compliance.Encryption.MultiRegionKeyProvider.GetService(System.Type! s
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.IsInFailoverMode.get -> bool
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.IsKeyDestroyedAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.ListKeysAsync(Excalibur.Compliance.KeyStatus? status, string? purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.KeyMetadata!>!>!
-Excalibur.Compliance.Encryption.MultiRegionKeyProvider.MultiRegionKeyProvider(Excalibur.Compliance.IKeyManagementProvider! primaryProvider, Excalibur.Compliance.IKeyManagementProvider! secondaryProvider, Excalibur.Compliance.MultiRegionOptions! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.MultiRegionKeyProvider!>! logger) -> void
+Excalibur.Compliance.Encryption.MultiRegionKeyProvider.MultiRegionKeyProvider(Excalibur.Compliance.IKeyManagementProvider! primaryProvider, Excalibur.Compliance.IKeyManagementProvider! secondaryProvider, Excalibur.Compliance.MultiRegionOptions! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.MultiRegionKeyProvider!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.ReactivateKeyAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.ReplicateKeysAsync(string? keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.Encryption.MultiRegionKeyProvider.RotateKeyAsync(string! keyId, Excalibur.Compliance.EncryptionAlgorithm algorithm, string? purpose, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyRotationResult!>!
@@ -187,7 +189,7 @@ Excalibur.Compliance.Encryption.RotatingEncryptionProvider.Dispose() -> void
 Excalibur.Compliance.Encryption.RotatingEncryptionProvider.EncryptAsync(byte[]! plaintext, Excalibur.Compliance.EncryptionContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EncryptedData!>!
 Excalibur.Compliance.Encryption.RotatingEncryptionProvider.ReEncryptAsync(Excalibur.Compliance.EncryptedData! encryptedData, Excalibur.Compliance.EncryptionContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EncryptedData!>!
 Excalibur.Compliance.Encryption.RotatingEncryptionProvider.RotateKeyAsync(string! keyId, Excalibur.Compliance.EncryptionAlgorithm algorithm, string? purpose, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyRotationResult!>!
-Excalibur.Compliance.Encryption.RotatingEncryptionProvider.RotatingEncryptionProvider(Excalibur.Compliance.IEncryptionProvider! inner, Excalibur.Compliance.IKeyManagementProvider! keyManagement, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.RotatingEncryptionProvider!>! logger, Excalibur.Compliance.Encryption.RotatingEncryptionOptions? options = null) -> void
+Excalibur.Compliance.Encryption.RotatingEncryptionProvider.RotatingEncryptionProvider(Excalibur.Compliance.IEncryptionProvider! inner, Excalibur.Compliance.IKeyManagementProvider! keyManagement, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Encryption.RotatingEncryptionProvider!>! logger, Excalibur.Compliance.Encryption.RotatingEncryptionOptions? options = null, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Encryption.RotatingEncryptionProvider.ValidateFipsComplianceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.Erasure.CascadeErasureService
 Excalibur.Compliance.Erasure.CascadeErasureService.CascadeErasureService(Excalibur.Compliance.IErasureService! erasureService, Excalibur.Compliance.ICascadeRelationshipResolver! relationshipResolver, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Erasure.CascadeErasureService!>! logger) -> void
@@ -225,7 +227,7 @@ Excalibur.Compliance.Erasure.ErasureSchedulerOptions.UseExponentialBackoff.get -
 Excalibur.Compliance.Erasure.ErasureSchedulerOptions.UseExponentialBackoff.set -> void
 Excalibur.Compliance.Erasure.ErasureService
 Excalibur.Compliance.Erasure.ErasureService.CancelErasureAsync(System.Guid requestId, string! reason, string! cancelledBy, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
-Excalibur.Compliance.Erasure.ErasureService.ErasureService(Excalibur.Compliance.IErasureStore! store, Excalibur.Compliance.IKeyManagementAdmin! keyAdmin, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.ErasureOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Erasure.ErasureService!>! logger, Excalibur.Compliance.Erasure.IDataSubjectHasher! dataSubjectHasher, Excalibur.Compliance.ILegalHoldService! legalHoldService, Excalibur.Compliance.IDataInventoryService? dataInventoryService, Excalibur.Compliance.IKeyEscrowService? keyEscrowService, Excalibur.Compliance.IErasureRetentionRegistry! retentions, Excalibur.Compliance.IKeyMintLedger! mintLedger, System.Collections.Generic.IEnumerable<Excalibur.Compliance.IErasureContributor!>? contributors = null, Excalibur.Compliance.IErasureRetentionDeclarationLedger? retentionLedger = null) -> void
+Excalibur.Compliance.Erasure.ErasureService.ErasureService(Excalibur.Compliance.IErasureStore! store, Excalibur.Compliance.IKeyManagementAdmin! keyAdmin, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.ErasureOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Erasure.ErasureService!>! logger, Excalibur.Compliance.Erasure.IDataSubjectHasher! dataSubjectHasher, Excalibur.Compliance.ILegalHoldService! legalHoldService, Excalibur.Compliance.IDataInventoryService? dataInventoryService, Excalibur.Compliance.IKeyEscrowService? keyEscrowService, Excalibur.Compliance.IErasureRetentionRegistry! retentions, Excalibur.Compliance.IKeyMintLedger! mintLedger, System.Collections.Generic.IEnumerable<Excalibur.Compliance.IErasureContributor!>? contributors = null, Excalibur.Compliance.IErasureRetentionDeclarationLedger? retentionLedger = null, Excalibur.Compliance.IAuditStore? auditStore = null, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Erasure.ErasureService.ExecuteAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureExecutionResult!>!
 Excalibur.Compliance.Erasure.ErasureService.GenerateCertificateAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureCertificate!>!
 Excalibur.Compliance.Erasure.ErasureService.GetStatusAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureStatus?>!
@@ -244,11 +246,11 @@ Excalibur.Compliance.Erasure.LegalHoldExpirationOptions.LegalHoldExpirationOptio
 Excalibur.Compliance.Erasure.LegalHoldExpirationOptions.PollingInterval.get -> System.TimeSpan
 Excalibur.Compliance.Erasure.LegalHoldExpirationOptions.PollingInterval.set -> void
 Excalibur.Compliance.Erasure.LegalHoldService
-Excalibur.Compliance.Erasure.LegalHoldService.CheckHoldsAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
-Excalibur.Compliance.Erasure.LegalHoldService.CheckHoldsByHashAsync(string! dataSubjectIdHash, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
+Excalibur.Compliance.Erasure.LegalHoldService.CheckHoldsAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.DateTimeOffset lapseEvaluatedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
+Excalibur.Compliance.Erasure.LegalHoldService.CheckHoldsByHashAsync(string! dataSubjectIdHash, string? tenantId, System.DateTimeOffset lapseEvaluatedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
 Excalibur.Compliance.Erasure.LegalHoldService.CreateHoldAsync(Excalibur.Compliance.LegalHoldRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHold!>!
 Excalibur.Compliance.Erasure.LegalHoldService.GetHoldAsync(System.Guid holdId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHold?>!
-Excalibur.Compliance.Erasure.LegalHoldService.LegalHoldService(Excalibur.Compliance.ILegalHoldStore! store, Excalibur.Compliance.Erasure.IDataSubjectHasher! dataSubjectHasher, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Erasure.LegalHoldService!>! logger) -> void
+Excalibur.Compliance.Erasure.LegalHoldService.LegalHoldService(Excalibur.Compliance.ILegalHoldStore! store, Excalibur.Compliance.Erasure.IDataSubjectHasher! dataSubjectHasher, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Erasure.LegalHoldService!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Erasure.LegalHoldService.ListActiveHoldsAsync(string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.LegalHold!>!>!
 Excalibur.Compliance.Erasure.LegalHoldService.ReleaseHoldAsync(System.Guid holdId, string! reason, string! releasedBy, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.HealthChecks.EncryptionHealthCheckOptions
@@ -267,8 +269,8 @@ Excalibur.Compliance.KeyDurabilityOptions.AllowVolatileKeyProvider.get -> bool
 Excalibur.Compliance.KeyDurabilityOptions.AllowVolatileKeyProvider.set -> void
 Excalibur.Compliance.KeyDurabilityOptions.KeyDurabilityOptions() -> void
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions
-Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.EscrowProvider.get -> string!
-Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.EscrowProvider.set -> void
+Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.AllowVolatileEscrow.get -> bool
+Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.AllowVolatileEscrow.set -> void
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.KeyEscrowBackupOptions() -> void
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.SplitThreshold.get -> int
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.SplitThreshold.set -> void
@@ -276,19 +278,15 @@ Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.TotalShares.get -> int
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions.TotalShares.set -> void
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupService
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.BackupKeyAsync(string! keyId, System.ReadOnlyMemory<byte> keyMaterial, Excalibur.Compliance.EscrowOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EscrowReceipt!>!
-Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.GenerateRecoveryTokensAsync(string! keyId, int custodianCount, int threshold, System.TimeSpan? expiresIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.RecoveryToken![]!>!
+Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.GenerateRecoveryTokensAsync(string! keyId, int? custodianCount, int? threshold, System.TimeSpan? expiresIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.RecoveryToken![]!>!
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.GetEscrowStatusAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EscrowStatus?>!
-Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.KeyEscrowBackupService(Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.KeyManagement.KeyEscrowBackupService!>! logger) -> void
+Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.KeyEscrowBackupService(Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.KeyManagement.KeyEscrowBackupService!>! logger, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions!>? options = null) -> void
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.RecoverKeyAsync(string! keyId, Excalibur.Compliance.RecoveryToken! token, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.ReadOnlyMemory<byte>>!
 Excalibur.Compliance.KeyManagement.KeyEscrowBackupService.RevokeEscrowAsync(string! keyId, string? reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.KeyRotation.KeyRotationLockOptions
 Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.KeyRotationLockOptions() -> void
-Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.LockDuration.get -> System.TimeSpan
-Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.LockDuration.set -> void
 Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.RotationTimeout.get -> System.TimeSpan
 Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.RotationTimeout.set -> void
-Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.SkipLockedKeys.get -> bool
-Excalibur.Compliance.KeyRotation.KeyRotationLockOptions.SkipLockedKeys.set -> void
 Excalibur.Compliance.KeyRotation.KeyRotationOptions
 Excalibur.Compliance.KeyRotation.KeyRotationOptions.AddArchivalPolicy(string! purpose) -> Excalibur.Compliance.KeyRotation.KeyRotationOptions!
 Excalibur.Compliance.KeyRotation.KeyRotationOptions.AddHighSecurityPolicy(string! purpose) -> Excalibur.Compliance.KeyRotation.KeyRotationOptions!
@@ -324,14 +322,13 @@ Excalibur.Compliance.Masking.RegexDataMasker
 Excalibur.Compliance.Masking.RegexDataMasker.Mask(string! input, Excalibur.Compliance.MaskingRules! rules) -> string!
 Excalibur.Compliance.Masking.RegexDataMasker.MaskAll(string! input) -> string!
 Excalibur.Compliance.Masking.RegexDataMasker.MaskObject<T>(T! obj) -> T!
+Excalibur.Compliance.Masking.RegexDataMasker.MaskObject<T>(T! obj, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T!>! typeInfo) -> T!
 Excalibur.Compliance.Masking.RegexDataMasker.RegexDataMasker() -> void
 Excalibur.Compliance.Masking.RegexDataMasker.RegexDataMasker(Excalibur.Compliance.MaskingRules! defaultRules) -> void
 Excalibur.Compliance.Migration.MigrationException
 Excalibur.Compliance.Migration.MigrationException.MigrationException(string! message) -> void
 Excalibur.Compliance.Migration.MigrationException.MigrationException(string! message, System.Exception! innerException) -> void
 Excalibur.Compliance.Migration.MigrationOptions
-Excalibur.Compliance.Migration.MigrationOptions.BatchSize.get -> int
-Excalibur.Compliance.Migration.MigrationOptions.BatchSize.set -> void
 Excalibur.Compliance.Migration.MigrationOptions.EnableLazyReEncryption.get -> bool
 Excalibur.Compliance.Migration.MigrationOptions.EnableLazyReEncryption.set -> void
 Excalibur.Compliance.Migration.MigrationOptions.FailFast.get -> bool
@@ -354,8 +351,7 @@ Excalibur.Compliance.Migration.MigrationService.MigrateBatchAsync(System.Collect
 Excalibur.Compliance.Migration.MigrationService.MigrationService(Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Excalibur.Compliance.IComplianceMetrics? metrics, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Migration.MigrationService!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.Migration.MigrationOptions!>! options) -> void
 Excalibur.Compliance.Migration.MigrationService.RequiresMigration(System.ReadOnlySpan<byte> ciphertext) -> bool
 Excalibur.Compliance.Monitoring.ComplianceMetrics
-Excalibur.Compliance.Monitoring.ComplianceMetrics.ComplianceMetrics() -> void
-Excalibur.Compliance.Monitoring.ComplianceMetrics.ComplianceMetrics(System.Diagnostics.Metrics.IMeterFactory? meterFactory) -> void
+Excalibur.Compliance.Monitoring.ComplianceMetrics.ComplianceMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
 Excalibur.Compliance.Monitoring.ComplianceMetrics.Dispose() -> void
 Excalibur.Compliance.Monitoring.ComplianceMetrics.Meter.get -> System.Diagnostics.Metrics.Meter!
 Excalibur.Compliance.Monitoring.ComplianceMetrics.RecordAuditEventLogged(string! eventType, string! outcome, string? tenantId) -> void
@@ -389,8 +385,7 @@ Excalibur.Compliance.Monitoring.LoggingAlertHandler.HandleRotationSuccessAsync(E
 Excalibur.Compliance.Monitoring.LoggingAlertHandler.LoggingAlertHandler(Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Monitoring.LoggingAlertHandler!>! logger) -> void
 Excalibur.Compliance.Observability.EncryptionTelemetry
 Excalibur.Compliance.Observability.EncryptionTelemetry.Dispose() -> void
-Excalibur.Compliance.Observability.EncryptionTelemetry.EncryptionTelemetry() -> void
-Excalibur.Compliance.Observability.EncryptionTelemetry.EncryptionTelemetry(System.Diagnostics.Metrics.IMeterFactory? meterFactory) -> void
+Excalibur.Compliance.Observability.EncryptionTelemetry.EncryptionTelemetry(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
 Excalibur.Compliance.Observability.EncryptionTelemetry.GetService(System.Type! serviceType) -> object?
 Excalibur.Compliance.Observability.EncryptionTelemetry.Meter.get -> System.Diagnostics.Metrics.Meter!
 Excalibur.Compliance.Observability.EncryptionTelemetry.RecordBytesProcessed(long bytes, string! operation, string! provider) -> void
@@ -413,7 +408,7 @@ Excalibur.Compliance.Observability.NullEncryptionTelemetry.RecordOperationDurati
 Excalibur.Compliance.Observability.NullEncryptionTelemetry.UpdateActiveKeyCount(int count, string! provider) -> void
 Excalibur.Compliance.Observability.NullEncryptionTelemetry.UpdateProviderHealth(string! provider, string! status, int score) -> void
 Excalibur.Compliance.Portability.DataPortabilityService
-Excalibur.Compliance.Portability.DataPortabilityService.DataPortabilityService(Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.DataPortabilityOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Portability.DataPortabilityService!>! logger, Excalibur.Compliance.IDataInventoryService? dataInventoryService = null) -> void
+Excalibur.Compliance.Portability.DataPortabilityService.DataPortabilityService(Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Portability.DataPortabilityService!>! logger, Excalibur.Compliance.IDataInventoryService? dataInventoryService = null) -> void
 Excalibur.Compliance.Portability.DataPortabilityService.ExportAsync(string! subjectId, Excalibur.Compliance.ExportFormat format, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataExportResult!>!
 Excalibur.Compliance.Portability.DataPortabilityService.GetExportStatusAsync(string! exportId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataExportResult?>!
 Excalibur.Compliance.Rectification.IRectificationService
@@ -471,7 +466,7 @@ Excalibur.Compliance.Restriction.ProcessingRestrictionService
 Excalibur.Compliance.Restriction.ProcessingRestrictionService.Clear() -> void
 Excalibur.Compliance.Restriction.ProcessingRestrictionService.Count.get -> int
 Excalibur.Compliance.Restriction.ProcessingRestrictionService.IsRestrictedAsync(string! subjectId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
-Excalibur.Compliance.Restriction.ProcessingRestrictionService.ProcessingRestrictionService(Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.Restriction.ProcessingRestrictionOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Restriction.ProcessingRestrictionService!>! logger) -> void
+Excalibur.Compliance.Restriction.ProcessingRestrictionService.ProcessingRestrictionService(Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.Restriction.ProcessingRestrictionOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Restriction.ProcessingRestrictionService!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Restriction.ProcessingRestrictionService.RestrictAsync(string! subjectId, Excalibur.Compliance.Restriction.RestrictionReason reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.Restriction.ProcessingRestrictionService.UnrestrictAsync(string! subjectId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.Restriction.RestrictionReason
@@ -516,7 +511,7 @@ Excalibur.Compliance.Soc2.Validators.BaseControlValidator.BaseControlValidator()
 Excalibur.Compliance.Soc2.Validators.ConfidentialityControlValidator
 Excalibur.Compliance.Soc2.Validators.ConfidentialityControlValidator.ConfidentialityControlValidator(Excalibur.Compliance.IEncryptionProvider? encryptionProvider = null, Excalibur.Compliance.IErasureService? erasureService = null) -> void
 Excalibur.Compliance.Soc2.Validators.EncryptionControlValidator
-Excalibur.Compliance.Soc2.Validators.EncryptionControlValidator.EncryptionControlValidator(Excalibur.Compliance.IEncryptionProvider? encryptionProvider = null, Excalibur.Compliance.IKeyManagementProvider? keyManagementProvider = null) -> void
+Excalibur.Compliance.Soc2.Validators.EncryptionControlValidator.EncryptionControlValidator(Excalibur.Compliance.IEncryptionProvider? encryptionProvider = null, Excalibur.Compliance.IKeyManagementProvider? keyManagementProvider = null, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidator
 Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidator.ProcessingIntegrityControlValidator() -> void
 Excalibur.Compliance.SubjectAccess.SubjectAccessService
@@ -565,6 +560,7 @@ override Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidato
 override Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidator.SupportedControls.get -> System.Collections.Generic.IReadOnlyList<string!>!
 override Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidator.SupportedCriteria.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.TrustServicesCriterion>!
 override Excalibur.Compliance.Soc2.Validators.ProcessingIntegrityControlValidator.ValidateAsync(string! controlId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ControlValidationResult!>!
+static Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.DeclaresPersonalData(System.Type! recordType) -> bool
 static Excalibur.Compliance.CryptoShredding.SubjectFieldCryptor.HasPersonalDataFields(System.Type! recordType) -> bool
 static Excalibur.Compliance.Encryption.NullKeyCache.Instance.get -> Excalibur.Compliance.Encryption.NullKeyCache!
 static Excalibur.Compliance.Erasure.ErasureCertificateVerifier.Verify(Excalibur.Compliance.ErasureCertificate! certificate, byte[]! signingKey) -> Excalibur.Compliance.Erasure.ErasureCertificateVerificationResult
@@ -588,6 +584,7 @@ static Microsoft.Extensions.DependencyInjection.ComplianceServiceCollectionExten
 static Microsoft.Extensions.DependencyInjection.CryptoShreddingServiceCollectionExtensions.AcknowledgeNonDurableErasureLedger(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CryptoShreddingServiceCollectionExtensions.AddCryptoShredding(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CryptoShreddingServiceCollectionExtensions.AddCryptoShreddingWithoutErasure(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.CryptoShreddingServiceCollectionExtensions.StorePersonalDataUnencrypted<TRecord>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.EncryptionServiceCollectionExtensions.AddDevEncryption(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.EncryptionServiceCollectionExtensions.AddEncryption(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Compliance.Configuration.EncryptionConfigurationBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.EncryptionServiceCollectionExtensions.AddHkdfKeyDerivation(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -616,8 +613,7 @@ static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddCascadeErasure(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddConsentManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddConsentManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Compliance.ConsentOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddDataPortability(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddDataPortability(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Compliance.DataPortabilityOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddDataPortability(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddInboxRetention(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Compliance.Retention.InboxRetentionOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddKeyEscrow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.GdprServiceCollectionExtensions.AddKeyEscrow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

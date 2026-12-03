@@ -110,7 +110,7 @@ public static class PulsarTransportServiceCollectionExtensions
 				.Build();
 		});
 
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.TryAddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var options = sp.GetRequiredService<IOptionsMonitor<PulsarOptions>>().Get(name);
 			var client = sp.GetRequiredKeyedService<IPulsarClient>(name);
@@ -122,7 +122,7 @@ public static class PulsarTransportServiceCollectionExtensions
 			return new PulsarTransportSender(producer, options.Topic, logger).WithCloudEventEncoding();
 		});
 
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var options = sp.GetRequiredService<IOptionsMonitor<PulsarOptions>>().Get(name);
 			var client = sp.GetRequiredKeyedService<IPulsarClient>(name);
@@ -138,7 +138,15 @@ public static class PulsarTransportServiceCollectionExtensions
 			};
 			var consumer = client.CreateConsumer(consumerOptions);
 			var logger = sp.GetRequiredService<ILogger<PulsarTransportReceiver>>();
-			return new PulsarTransportReceiver(consumer, options.SubscriptionName, logger, options.Receive.MaxPayloadBytes, options.Receive.MaxBatchSize).WithCloudEventDecoding(CloudEventBinding.StructuredOnly);
+			var deadLetterProducer = string.IsNullOrWhiteSpace(options.Receive.DeadLetterTopic)
+				? null
+				: client.CreateProducer(new ProducerOptions<byte[]>(options.Receive.DeadLetterTopic, Schema.ByteArray)
+				{
+					MaxPendingMessages = DefaultMaxPendingMessages,
+				});
+			return new PulsarTransportReceiver(
+					consumer, options.SubscriptionName, logger, options.Receive.MaxPayloadBytes, options.Receive.MaxBatchSize, deadLetterProducer)
+				.WithCloudEventDecoding(CloudEventBinding.HouseConvention);
 		});
 
 		// The full IMessageBus publisher for the dispatch pipeline, keyed by transport name so it
@@ -154,7 +162,7 @@ public static class PulsarTransportServiceCollectionExtensions
 			});
 			var serializer = sp.GetRequiredService<IPayloadSerializer>();
 			var logger = sp.GetRequiredService<ILogger<PulsarMessageBus>>();
-			return new PulsarMessageBus(producer, serializer, options.Topic, logger);
+			return new PulsarMessageBus(producer, serializer, options.Topic, logger, options.PublishCloudEventAttributes);
 		});
 	}
 

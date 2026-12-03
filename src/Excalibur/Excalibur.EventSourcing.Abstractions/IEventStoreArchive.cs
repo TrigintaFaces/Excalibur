@@ -91,6 +91,16 @@ public interface IEventStoreArchive
 	/// identifier alone spans every tenant sharing that identifier and destroys events this call never
 	/// archived.
 	/// </para>
+	/// <para>
+	/// <b>This does NOT erase anything, and must never be relied on to discharge an erasure obligation.</b>
+	/// The word <i>tombstone</i> describes the same mechanical act in two places with opposite consequences
+	/// for the data, so the distinction is stated here rather than left to the reader: this call clears the
+	/// HOT copy of a payload that has already been written to cold storage, so the data continues to exist
+	/// and remains readable by hydrating the preserved row. Erasure tombstoning destroys the payload
+	/// outright and the data does not survive anywhere. Treating a completed call here as evidence that a
+	/// data subject's events are gone would record a compliance claim for data still held in the archive.
+	/// To erase, use the compliance erasure path, which also destroys the archived copy.
+	/// </para>
 	/// </remarks>
 	Task<int> TombstoneArchivedEventsUpToVersionAsync(
 		KeyedTenantPartition tenant,

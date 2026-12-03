@@ -40,6 +40,16 @@ public interface IAotProjectionStore<TProjection> where TProjection : class
     /// <returns>The authoritative conditional-write outcome.</returns>
     Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, CancellationToken cancellationToken);
 
+    /// <summary>Conditionally advances on behalf of an in-place rebuild, refused under a stale rebuild fencing token.</summary>
+    /// <param name="id">Projection identifier.</param>
+    /// <param name="projection">Folded state.</param>
+    /// <param name="expectedPosition">Position read before folding, or null for creation.</param>
+    /// <param name="newPosition">Position covered by the fold.</param>
+    /// <param name="fencingToken">The fencing token of the rebuild tenure performing the write.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The authoritative conditional-write outcome, or <see cref="ProjectionAdvanceOutcome.Fenced"/>.</returns>
+    Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken);
+
     /// <summary>Conditionally replaces a complete fold while preserving its position.</summary>
     /// <param name="id">Projection identifier.</param>
     /// <param name="projection">Replayed state.</param>

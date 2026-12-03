@@ -11,6 +11,7 @@
     <PackageTags>excalibur;security;password;hashing;argon2;cryptography;validation;auditing;credentials</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Dispatch.Security.Tests" />

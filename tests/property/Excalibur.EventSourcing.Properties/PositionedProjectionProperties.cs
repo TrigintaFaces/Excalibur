@@ -612,6 +612,9 @@ public sealed class PositionedProjectionProperties
 				? (Clone(r.State), ProjectionPosition.FromStored(r.Position))
 				: ((Counter?)null, _retired.Contains(id) ? ProjectionPosition.Retired : ProjectionPosition.Unplaceable));
 
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Counter projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+		    UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
+
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 			string id, Counter projection, long? expectedPosition, long newPosition,
 			CancellationToken cancellationToken)
@@ -686,6 +689,15 @@ public sealed class PositionedProjectionProperties
 			_rows[id] = (Clone(projection), newPosition);
 
 			return Task.FromResult(new ProjectionRebuildResult(ProjectionRebuildOutcome.Applied));
+		}
+
+		// Retired keys live in their own set, so removing every row keeps them.
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+		{
+			_rows.Clear();
+			return Task.FromResult(true);
 		}
 
 		public Task<Counter?> GetByIdAsync(string id, CancellationToken cancellationToken) =>

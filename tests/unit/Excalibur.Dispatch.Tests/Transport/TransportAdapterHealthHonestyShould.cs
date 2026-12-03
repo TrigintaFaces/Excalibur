@@ -114,6 +114,7 @@ public sealed class TransportAdapterHealthHonestyShould
 		// the ctor takes its documented System-clock fallback.
 		var serviceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => serviceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => serviceProvider.GetService(typeof(TransportMeter))).Returns(null);
 
 		// StartAsync additionally resolves IDispatcher via GetRequiredService, and the same bare-fake
 		// behaviour returns an untyped proxy that cannot cast. Stubbed for the same reason as above: the

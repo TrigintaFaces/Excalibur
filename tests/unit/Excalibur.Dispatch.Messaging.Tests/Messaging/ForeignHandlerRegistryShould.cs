@@ -158,7 +158,7 @@ public sealed class ForeignHandlerRegistryShould
 
 	private sealed class ForeignHandler : IEventHandler<ForeignEvent>
 	{
-		public Task HandleAsync(ForeignEvent eventMessage, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(ForeignEvent eventMessage, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 }

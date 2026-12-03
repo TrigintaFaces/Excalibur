@@ -123,6 +123,10 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 		ClaimForExecutionAsync_SecondClaimOfTheSameRequest_ShouldBeRefused();
 
 	[Fact]
+	public Task ClaimForExecutionAsync_InsideTheGracePeriod_ShouldBeRefusedAsNotDue_Test() =>
+		ClaimForExecutionAsync_InsideTheGracePeriod_ShouldBeRefusedAsNotDue();
+
+	[Fact]
 	public Task UpdateStatusAsync_TerminalTransitionAfterClaim_ShouldSucceed_Test() =>
 		UpdateStatusAsync_TerminalTransitionAfterClaim_ShouldSucceed();
 
@@ -133,6 +137,30 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task UpdateStatusAsync_ResetToScheduledOfAFailedRequest_ShouldSucceed_Test() =>
 		UpdateStatusAsync_ResetToScheduledOfAFailedRequest_ShouldSucceed();
+
+	[Fact]
+	public Task UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused_Test() =>
+		UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused();
+
+	[Fact]
+	public Task UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand_Test() =>
+		UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand();
+
+	[Fact]
+	public Task UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused_Test() =>
+		UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused();
+
+	[Fact]
+	public Task UpdateStatusAsync_ReOfferingARequestFinishedExceptConcurrentWrites_ShouldBeRefused_Test() =>
+		UpdateStatusAsync_ReOfferingARequestFinishedExceptConcurrentWrites_ShouldBeRefused();
+
+	[Fact]
+	public Task UpdateStatusAsync_EveryReachableTransition_ShouldAgreeWithTheAuthority_Test() =>
+		UpdateStatusAsync_EveryReachableTransition_ShouldAgreeWithTheAuthority();
+
+	[Fact]
+	public Task UpdateStatusAsync_ReOfferingAPartiallyCompletedRequest_ShouldSucceed_Test() =>
+		UpdateStatusAsync_ReOfferingAPartiallyCompletedRequest_ShouldSucceed();
 
 	[Fact]
 	public Task UpdateStatusAsync_ResetToAwaitingKeyDestructionOfACancelledRequest_ShouldBeRefused_Test() =>
@@ -189,6 +217,38 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task RecordKeyDestroyedAsync_ShouldClearOnlyTheRecordedIntent_Test() =>
 		RecordKeyDestroyedAsync_ShouldClearOnlyTheRecordedIntent();
+
+	[Fact]
+	public Task KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused_Test() =>
+		KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused();
+
+	[Fact]
+	public Task GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant_Test() =>
+		GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant();
+
+	[Fact]
+	public Task KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException_Test() =>
+		KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException();
+
+	[Fact]
+	public Task HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce_Test() =>
+		HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce();
+
+	[Fact]
+	public Task StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing_Test() =>
+		StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing();
+
+	[Fact]
+	public Task RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost_Test() =>
+		RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost();
+
+	[Fact]
+	public Task RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim_Test() =>
+		RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim();
+
+	[Fact]
+	public Task GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject_Test() =>
+		GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject();
 
 	#endregion Completion Tests
 
@@ -335,6 +395,37 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task MintLedger_ConfirmingAMint_ShouldBeIdempotentAndRefuseAnAbsentRow_Test() =>
 		MintLedger_ConfirmingAMint_ShouldBeIdempotentAndRefuseAnAbsentRow();
+
+	/// <inheritdoc />
+	protected override bool PresentsSubjectSeal => true;
+
+	[Fact]
+	public Task SubjectSeal_ShouldBeGrantedToOneErasureAndRaiseTheEpochOnlyWhenTaken_Test() =>
+		SubjectSeal_ShouldBeGrantedToOneErasureAndRaiseTheEpochOnlyWhenTaken();
+
+	[Fact]
+	public Task SubjectSeal_ALapsedSealShouldBeTakenOverAndRefuseItsFormerHolderEverything_Test() =>
+		SubjectSeal_ALapsedSealShouldBeTakenOverAndRefuseItsFormerHolderEverything();
+
+	[Fact]
+	public Task SubjectSeal_RecordingAnIntentForASealedSubject_ShouldBeRefusedAndCreateNothing_Test() =>
+		SubjectSeal_RecordingAnIntentForASealedSubject_ShouldBeRefusedAndCreateNothing();
+
+	[Fact]
+	public Task SubjectSeal_ValidatingAMint_ShouldRequireTheEpochReadWithTheIntentAndNoSeal_Test() =>
+		SubjectSeal_ValidatingAMint_ShouldRequireTheEpochReadWithTheIntentAndNoSeal();
+
+	[Fact]
+	public Task SubjectSeal_ListingUnderTheSeal_ShouldAbandonUnfinishedIntentsAndStillListThem_Test() =>
+		SubjectSeal_ListingUnderTheSeal_ShouldAbandonUnfinishedIntentsAndStillListThem();
+
+	[Fact]
+	public Task SubjectSeal_Completion_ShouldBeWithheldOverAnUnresolvedIntentAndReleaseTheSealWhenRecorded_Test() =>
+		SubjectSeal_Completion_ShouldBeWithheldOverAnUnresolvedIntentAndReleaseTheSealWhenRecorded();
+
+	[Fact]
+	public Task SubjectSeal_AStatusWriteThatEndsTheRun_ShouldClearTheRequestsOwnSeal_Test() =>
+		SubjectSeal_AStatusWriteThatEndsTheRun_ShouldClearTheRequestsOwnSeal();
 
 	#endregion Mint Ledger Tests
 }

@@ -248,6 +248,7 @@ public interface IStreamingDocumentHandler<in TDocument, out TOutput>
 {
     IAsyncEnumerable<TOutput> HandleAsync(
         TDocument document,
+        IMessageContext context,
         CancellationToken cancellationToken);
 }
 ```
@@ -259,6 +260,7 @@ public class CsvImportHandler : IStreamingDocumentHandler<CsvDocument, ImportRec
 {
     public async IAsyncEnumerable<ImportRecord> HandleAsync(
         CsvDocument document,
+        IMessageContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         long sequenceNumber = 0;
@@ -303,6 +305,7 @@ public class EnrichedCsvHandler : IStreamingDocumentHandler<CsvDocument, Chunk<I
 
     public IAsyncEnumerable<Chunk<ImportRecord>> HandleAsync(
         CsvDocument document,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         return _inner.HandleAsync(document, cancellationToken)
@@ -324,6 +327,14 @@ handler directly and **do not execute the dispatch middleware pipeline**. Cross-
 The pipeline is typed on `IDispatchMessage` / `IMessageResult`. Streamed documents (`IDispatchDocument`)
 and their pull-based `IAsyncEnumerable` results do not fit that request/response shape, so a
 streaming-aware pipeline is a larger redesign tracked separately.
+
+**Streaming is refused while authentication or authorization middleware is registered.** If a middleware whose stage is `Authentication` or `Authorization` applies to documents, every streaming call throws `InvalidOperationException` naming it, because the check you registered would not run. When each streaming handler performs its own authorization, opt in with:
+
+```csharp
+services.Configure<DispatchOptions>(o => o.Features.AllowStreamingWithoutPipelineSecurity = true);
+```
+
+Other bypassed middleware (logging, metrics, retry) is reported, not refused.
 
 The framework never bypasses this surface silently. Per the "a seam either works or fails loud — never
 silently degrades" principle, when a streaming dispatch runs while All/Document-scoped middleware is
@@ -383,6 +394,7 @@ When implementing streaming handlers in library code:
 ```csharp
 public async IAsyncEnumerable<TOutput> HandleAsync(
     TDocument document,
+    IMessageContext context,
     [EnumeratorCancellation] CancellationToken cancellationToken)
 {
     await using var reader = await OpenReaderAsync().ConfigureAwait(false);

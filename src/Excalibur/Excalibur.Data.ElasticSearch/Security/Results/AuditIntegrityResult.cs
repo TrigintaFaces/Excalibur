@@ -8,29 +8,48 @@ namespace Excalibur.Data.ElasticSearch.Security;
 /// Represents the result of an audit log integrity validation operation.
 /// </summary>
 /// <remarks>
-/// Initializes a new instance of the <see cref="AuditIntegrityResult" /> class.
+/// The verdict is not an input. <see cref="IsValid" /> is derived from what the validation counted and
+/// reported, so a result cannot claim validity beside a corrupted event or an error.
 /// </remarks>
-/// <param name="validationId"> The unique identifier for this validation operation. </param>
-/// <param name="isValid"> Whether the audit logs passed integrity validation. </param>
-/// <param name="totalEventsValidated"> The total number of events validated. </param>
-/// <param name="corruptedEvents"> The number of corrupted events found. </param>
-public sealed class AuditIntegrityResult(Guid validationId, bool isValid, long totalEventsValidated, long corruptedEvents)
+public sealed class AuditIntegrityResult
 {
+	/// <summary>
+	/// Initializes a new instance of the <see cref="AuditIntegrityResult" /> class.
+	/// </summary>
+	/// <param name="validationId"> The unique identifier for this validation operation. </param>
+	/// <param name="totalEventsValidated"> The total number of events validated. </param>
+	/// <param name="corruptedEvents"> The number of corrupted events found. </param>
+	/// <exception cref="ArgumentOutOfRangeException">
+	/// Thrown when a count is negative, or when more events are reported corrupted than were validated.
+	/// </exception>
+	public AuditIntegrityResult(Guid validationId, long totalEventsValidated, long corruptedEvents)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(totalEventsValidated);
+		ArgumentOutOfRangeException.ThrowIfNegative(corruptedEvents);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(corruptedEvents, totalEventsValidated);
+
+		ValidationId = validationId;
+		TotalEventsValidated = totalEventsValidated;
+		CorruptedEvents = corruptedEvents;
+	}
+
 	/// <summary>
 	/// Gets the unique identifier for this validation operation.
 	/// </summary>
 	/// <value>
 	/// The unique identifier for this validation operation.
 	/// </value>
-	public Guid ValidationId { get; } = validationId;
+	public Guid ValidationId { get; }
 
 	/// <summary>
 	/// Gets a value indicating whether the audit logs passed integrity validation.
 	/// </summary>
 	/// <value>
-	/// A value indicating whether the audit logs passed integrity validation.
+	/// <see langword="true" /> only when no corrupted event was counted, no corrupted event is listed in
+	/// <see cref="CorruptedEventIds" />, and <see cref="Errors" /> is empty. A validation that reported
+	/// an error has not established that the log is intact, so it does not read as valid.
 	/// </value>
-	public bool IsValid { get; } = isValid;
+	public bool IsValid => CorruptedEvents == 0 && CorruptedEventIds.Count == 0 && Errors.Count == 0;
 
 	/// <summary>
 	/// Gets the total number of events validated.
@@ -38,7 +57,7 @@ public sealed class AuditIntegrityResult(Guid validationId, bool isValid, long t
 	/// <value>
 	/// The total number of events validated.
 	/// </value>
-	public long TotalEventsValidated { get; } = totalEventsValidated;
+	public long TotalEventsValidated { get; }
 
 	/// <summary>
 	/// Gets the number of corrupted events found.
@@ -46,7 +65,7 @@ public sealed class AuditIntegrityResult(Guid validationId, bool isValid, long t
 	/// <value>
 	/// The number of corrupted events found.
 	/// </value>
-	public long CorruptedEvents { get; } = corruptedEvents;
+	public long CorruptedEvents { get; }
 
 	/// <summary>
 	/// Gets the timestamp when this validation was performed.

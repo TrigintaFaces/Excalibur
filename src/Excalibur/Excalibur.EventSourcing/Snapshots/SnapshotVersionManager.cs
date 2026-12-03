@@ -3,7 +3,6 @@
 
 using System.Collections.Concurrent;
 
-using Excalibur.EventSourcing.Upcasting;
 
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +15,7 @@ namespace Excalibur.EventSourcing.Snapshots;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is the snapshot counterpart to <see cref="Upcasting.EventVersionManager"/>,
+/// This is the snapshot counterpart to event upcasting through <see cref="Excalibur.Dispatch.IUpcastingPipeline"/>,
 /// following the same BFS-based path finding pattern for version migrations.
 /// </para>
 /// </remarks>

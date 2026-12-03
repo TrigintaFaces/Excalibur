@@ -20,7 +20,7 @@ public sealed class TelemetryInboxDecoratorProcessingTransparencyShould
 	public async Task ForwardMarkProcessing_ToACapableInner()
 	{
 		var inner = A.Fake<IInboxStore>(b => b.Implements<IProcessingTrackingInboxStore>());
-		var decorator = new TelemetryInboxStoreDecorator(inner);
+		var decorator = new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		await decorator.MarkProcessingAsync("msg-1", "TestHandler", CancellationToken.None);
 
@@ -33,7 +33,7 @@ public sealed class TelemetryInboxDecoratorProcessingTransparencyShould
 	public async Task ThrowNotSupported_WhenInnerCannotTrackProcessing()
 	{
 		var inner = A.Fake<IInboxStore>(); // implements IInboxStore only — NOT IProcessingTrackingInboxStore
-		var decorator = new TelemetryInboxStoreDecorator(inner);
+		var decorator = new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_ = await Should.ThrowAsync<NotSupportedException>(
 			() => decorator.MarkProcessingAsync("msg-1", "TestHandler", CancellationToken.None).AsTask());

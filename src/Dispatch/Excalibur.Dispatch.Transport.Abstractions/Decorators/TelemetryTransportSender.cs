@@ -11,14 +11,17 @@ namespace Excalibur.Dispatch.Transport.Decorators;
 
 /// <summary>
 /// Decorates an <see cref="ITransportSender"/> with OpenTelemetry metrics and distributed tracing.
-/// Records <c>dispatch.transport.messages.sent</c>, <c>dispatch.transport.messages.send_failed</c>,
-/// <c>dispatch.transport.batch.size</c>. Operation duration is recorded by the transport adapter itself, not here.
+/// Records the OpenTelemetry messaging metric <c>messaging.client.sent.messages</c> (a failed attempt carries
+/// <c>error.type</c>) and <c>dispatch.transport.batch.size</c>. Operation duration is recorded by the transport adapter
+/// itself, not here.
 /// </summary>
 internal sealed class TelemetryTransportSender : DelegatingTransportSender
 {
+	private const string Send = TransportTelemetryConstants.MessagingConventions.OperationSend;
+
 	private readonly Counter<long> _sentCounter;
-	private readonly Counter<long> _failedCounter;
 	private readonly Histogram<int> _batchSizeHistogram;
+	private readonly string _messagingSystem;
 	private readonly ActivitySource _activitySource;
 	private readonly string _transportName;
 	private readonly TagCardinalityGuard _destinationGuard;
@@ -40,18 +43,14 @@ internal sealed class TelemetryTransportSender : DelegatingTransportSender
 		ArgumentNullException.ThrowIfNull(meter);
 		_activitySource = activitySource ?? throw new ArgumentNullException(nameof(activitySource));
 		_transportName = transportName ?? throw new ArgumentNullException(nameof(transportName));
+		_messagingSystem = TransportTelemetryConstants.MessagingConventions.Systems.For(transportName);
 		_destinationGuard = new TagCardinalityGuard(maxCardinality: 100);
 		_errorTypeGuard = new TagCardinalityGuard(maxCardinality: 50);
 
 		_sentCounter = meter.CreateCounter<long>(
-			TransportTelemetryConstants.MetricNames.MessagesSent,
-			"{messages}",
-			"Total messages sent successfully");
-
-		_failedCounter = meter.CreateCounter<long>(
-			TransportTelemetryConstants.MetricNames.MessagesSendFailed,
-			"{messages}",
-			"Total message send failures");
+			TransportTelemetryConstants.MetricNames.ClientSentMessages,
+			"{message}",
+			"Number of messages the producer attempted to send to the broker");
 
 		_batchSizeHistogram = meter.CreateHistogram<int>(
 			TransportTelemetryConstants.MetricNames.BatchSize,
@@ -72,40 +71,38 @@ internal sealed class TelemetryTransportSender : DelegatingTransportSender
 		try
 		{
 			var result = await base.SendAsync(message, cancellationToken).ConfigureAwait(false);
-			if (result.IsSuccess)
+			var errorType = result.IsSuccess ? null : _errorTypeGuard.Guard(result.Error?.Code ?? "unknown");
+			Record(1, guardedDestination, errorType);
+			if (!result.IsSuccess)
 			{
-				var tags = new TagList
-				{
-					{ TransportTelemetryConstants.Tags.TransportName, _transportName },
-					{ TransportTelemetryConstants.Tags.Destination, guardedDestination },
-				};
-				_sentCounter.Add(1, tags);
-			}
-			else
-			{
-				var tags = new TagList
-				{
-					{ TransportTelemetryConstants.Tags.TransportName, _transportName },
-					{ TransportTelemetryConstants.Tags.Destination, guardedDestination },
-					{ TransportTelemetryConstants.Tags.ErrorType, _errorTypeGuard.Guard(result.Error?.Code ?? "unknown") },
-				};
-				_failedCounter.Add(1, tags);
 				activity?.SetStatus(ActivityStatusCode.Error, result.Error?.Message);
 			}
+
 			return result;
 		}
 		catch (Exception ex)
 		{
-			var failTags = new TagList
-			{
-				{ TransportTelemetryConstants.Tags.TransportName, _transportName },
-				{ TransportTelemetryConstants.Tags.Destination, guardedDestination },
-				{ TransportTelemetryConstants.Tags.ErrorType, _errorTypeGuard.Guard(ex.GetType().Name) },
-			};
-			_failedCounter.Add(1, failTags);
+			Record(1, guardedDestination, _errorTypeGuard.Guard(ex.GetType().Name));
 			activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
 			throw;
 		}
+	}
+
+	// Attempted sends, named and attributed per the OpenTelemetry messaging metrics conventions.
+	private void Record(long count, string? destination, string? errorType)
+	{
+		var tags = new TagList
+		{
+			{ TransportTelemetryConstants.MessagingConventions.System, _messagingSystem },
+			{ TransportTelemetryConstants.MessagingConventions.OperationName, Send },
+			{ TransportTelemetryConstants.MessagingConventions.DestinationName, destination },
+		};
+		if (errorType is not null)
+		{
+			tags.Add(TransportTelemetryConstants.Tags.ErrorType, errorType);
+		}
+
+		_sentCounter.Add(count, tags);
 	}
 
 	/// <inheritdoc />
@@ -128,28 +125,30 @@ internal sealed class TelemetryTransportSender : DelegatingTransportSender
 		try
 		{
 			var result = await base.SendBatchAsync(messages, cancellationToken).ConfigureAwait(false);
+			var tags = new TagList
+			{
+				{ TransportTelemetryConstants.MessagingConventions.System, _messagingSystem },
+				{ TransportTelemetryConstants.MessagingConventions.OperationName, Send },
+				{ TransportTelemetryConstants.MessagingConventions.DestinationName, guardedDestination },
+			};
 
 			if (result.SuccessCount > 0)
 			{
-				_sentCounter.Add(result.SuccessCount, batchTags);
+				_sentCounter.Add(result.SuccessCount, tags);
 			}
 
 			if (result.FailureCount > 0)
 			{
-				_failedCounter.Add(result.FailureCount, batchTags);
+				var failed = tags;
+				failed.Add(TransportTelemetryConstants.Tags.ErrorType, "batch_item_failed");
+				_sentCounter.Add(result.FailureCount, failed);
 			}
 
 			return result;
 		}
 		catch (Exception ex)
 		{
-			var failTags = new TagList
-			{
-				{ TransportTelemetryConstants.Tags.TransportName, _transportName },
-				{ TransportTelemetryConstants.Tags.Destination, guardedDestination },
-				{ TransportTelemetryConstants.Tags.ErrorType, _errorTypeGuard.Guard(ex.GetType().Name) },
-			};
-			_failedCounter.Add(messages.Count, failTags);
+			Record(messages.Count, guardedDestination, _errorTypeGuard.Guard(ex.GetType().Name));
 
 			activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
 			throw;

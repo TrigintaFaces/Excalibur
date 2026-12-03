@@ -227,7 +227,7 @@ public sealed class SagaTimeoutHostedHoldShould
                 Interlocked.Increment(ref polls) == 1 ? [claim] : []));
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .ReturnsLazily(() => Task.FromResult<IMessageResult>(MessageResult.Failed("timeout status429 is diagnostic only")));
+            .ReturnsLazily(() => new ValueTask<IMessageResult>(MessageResult.Failed("timeout status429 is diagnostic only")));
         using var provider = new ServiceCollection().AddSingleton(dispatcher).BuildServiceProvider();
         using var worker = new SagaTimeoutDeliveryService(rig.Store, provider, NullLogger<SagaTimeoutDeliveryService>.Instance,
             global::Microsoft.Extensions.Options.Options.Create(new SagaTimeoutOptions { PollInterval = TimeSpan.FromMilliseconds(20) }), registry);

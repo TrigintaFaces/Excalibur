@@ -284,6 +284,67 @@ public sealed class TenantRoutedShardingE2EShould
             .ShouldBe(0, "a refused, tenant-less write must not reach a shard");
     }
 
+    /// <summary>
+    ///     LIVENESS + SAFETY for the schema-per-tenant layout: two shards share ONE connection string, and so one
+    ///     connection pool, and differ only in <see cref="ShardInfo.SchemaName"/>. Each tenant's rows land in
+    ///     its own schema and only there.
+    /// </summary>
+    /// <remarks>
+    ///     A pooled connection carries no tenant: the two tenants' operations draw physical connections from
+    ///     the same pool, so the only thing that can keep them apart is the schema each statement names. A
+    ///     router that ignored the ambient tenant, or a store that fell back to a default schema, puts both
+    ///     streams in one schema, and the per-schema row counts go red.
+    /// </remarks>
+    [Fact]
+    public async Task RouteEachTenantToItsOwnSchemaOverASharedConnectionPool()
+    {
+        await ReadyAsync().ConfigureAwait(false);
+        var shared = _fixture.ShardAConnectionString;
+        await using var provider = BuildConsumerHost(new TwoShardMap(
+            (TenantA, TenantShardedEventStoreFixture.ShardAId, shared, TenantShardedEventStoreFixture.SchemaA),
+            (TenantB, TenantShardedEventStoreFixture.ShardBId, shared, TenantShardedEventStoreFixture.SchemaB)));
+
+        var aggregateId = "agg-" + Guid.NewGuid().ToString("N");
+
+        // Interleave the tenants so their operations reuse each other's pooled connections.
+        for (var version = 0; version < 3; version++)
+        {
+            foreach (var tenant in new[] { TenantA, TenantB })
+            {
+                using var scope = TenantContextHolder.BeginScope(tenant);
+                var store = provider.GetRequiredService<IEventStore>();
+                _ = await store.AppendAsync(
+                    aggregateId,
+                    AggregateType,
+                    [new OrderPlaced(aggregateId, version)],
+                    version - 1,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        // SAFETY, read from the engine: three rows in each tenant's schema, none in the default schema.
+        (await _fixture.RowCountInAsync(
+                TenantShardedEventStoreFixture.ShardADatabase, TenantShardedEventStoreFixture.SchemaA, aggregateId)
+            .ConfigureAwait(false))
+            .ShouldBe(3, "tenant A's schema must hold exactly tenant A's three events — six means both tenants share it");
+        (await _fixture.RowCountInAsync(
+                TenantShardedEventStoreFixture.ShardADatabase, TenantShardedEventStoreFixture.SchemaB, aggregateId)
+            .ConfigureAwait(false))
+            .ShouldBe(3, "tenant B's schema must hold exactly tenant B's three events");
+        (await _fixture.RowCountInAsync(TenantShardedEventStoreFixture.ShardADatabase, aggregateId)
+            .ConfigureAwait(false))
+            .ShouldBe(0, "no tenant row may fall back to the database's default schema");
+
+        // LIVENESS: each tenant reads its own stream back, through the shared pool.
+        foreach (var tenant in new[] { TenantA, TenantB })
+        {
+            using var scope = TenantContextHolder.BeginScope(tenant);
+            var store = provider.GetRequiredService<IEventStore>();
+            var loaded = await store.LoadAsync(aggregateId, AggregateType, CancellationToken.None).ConfigureAwait(false);
+            loaded.Count.ShouldBe(3, $"{tenant} must read back its own three events");
+        }
+    }
+
     private async Task ReadyAsync()
     {
         _fixture.DockerAvailable.ShouldBeTrue(
@@ -297,16 +358,18 @@ public sealed class TenantRoutedShardingE2EShould
     ///     The consumer's own composition: enable tenant sharding, use the SQL Server per-shard resolver,
     ///     supply a shard map and an ambient tenant context. Nothing here names the routing store.
     /// </summary>
-    private ServiceProvider BuildConsumerHost()
+    private ServiceProvider BuildConsumerHost() => BuildConsumerHost(new TwoShardMap(
+        (TenantA, TenantShardedEventStoreFixture.ShardAId, _fixture.ShardAConnectionString),
+        (TenantB, TenantShardedEventStoreFixture.ShardBId, _fixture.ShardBConnectionString)));
+
+    private static ServiceProvider BuildConsumerHost(ITenantShardMap shardMap)
     {
         var services = new ServiceCollection();
         _ = services.AddLogging(static b => b.SetMinimumLevel(LogLevel.Warning));
 
         // The shard map is the consumer's, as the framework documents: it is the deployment's statement of
         // which tenant lives where, and no framework default could know it.
-        _ = services.AddSingleton<ITenantShardMap>(new TwoShardMap(
-            (TenantA, TenantShardedEventStoreFixture.ShardAId, _fixture.ShardAConnectionString),
-            (TenantB, TenantShardedEventStoreFixture.ShardBId, _fixture.ShardBConnectionString)));
+        _ = services.AddSingleton(shardMap);
 
         _ = services.AddExcalibur(x => x.AddEventSourcing(static b =>
         {
@@ -331,10 +394,15 @@ public sealed class TenantRoutedShardingE2EShould
     {
         private readonly Dictionary<string, ShardInfo> _byTenant;
 
-        public TwoShardMap(params (string TenantId, string ShardId, string ConnectionString)[] shards) =>
+        public TwoShardMap(params (string TenantId, string ShardId, string ConnectionString)[] shards)
+            : this(shards.Select(static s => (s.TenantId, s.ShardId, s.ConnectionString, "dbo")).ToArray())
+        {
+        }
+
+        public TwoShardMap(params (string TenantId, string ShardId, string ConnectionString, string Schema)[] shards) =>
             _byTenant = shards.ToDictionary(
                 s => s.TenantId,
-                s => new ShardInfo(s.ShardId, s.ConnectionString, SchemaName: "dbo"),
+                s => new ShardInfo(s.ShardId, s.ConnectionString, SchemaName: s.Schema),
                 StringComparer.Ordinal);
 
         public ShardInfo GetShardInfo(string tenantId) =>

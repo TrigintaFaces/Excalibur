@@ -84,6 +84,7 @@ public sealed class AggregateRootApplySnapshotFailClosedShould
 	/// overrode <see cref="AggregateRoot{TKey}.CreateSnapshot"/> (producing a snapshot) but forgot
 	/// the matching <c>ApplySnapshot</c> override.
 	/// </summary>
+	[MessageName("NonSnapshotConsumingAggregate")]
 	private sealed class NonSnapshotConsumingAggregate : AggregateRoot
 	{
 		public NonSnapshotConsumingAggregate(string id) : base(id)

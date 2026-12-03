@@ -59,9 +59,35 @@ public sealed class ConsulLeaderElectionOptions : LeaderElectionOptions
 	/// Gets or sets the lock delay (time before lock can be reacquired after release).
 	/// </summary>
 	/// <value>
-	/// The lock delay (time before lock can be reacquired after release).
+	/// The lock delay (time before lock can be reacquired after release). Must be zero, which disables it, or at
+	/// least <c>RenewInterval</c> + <c>GracePeriod</c>, the time an invalidated holder may still believe it leads.
+	/// With zero, two candidates may both believe they lead for up to <c>RenewInterval</c> + <c>GracePeriod</c>
+	/// after a session invalidation; the fencing token still refuses the superseded one at a fenced resource.
 	/// </value>
 	public TimeSpan LockDelay { get; set; } = TimeSpan.FromSeconds(15);
+
+	/// <summary>
+	/// Gets or sets how often a follower polls Consul to learn who currently holds leadership.
+	/// </summary>
+	/// <value>
+	/// The follower poll interval. Defaults to two seconds.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// This governs how quickly a follower NOTICES a leadership change, and therefore how much KV traffic
+	/// every follower generates. It is deliberately separate from <c> RenewInterval </c>, which governs
+	/// how often the LEADER renews its own session: the two answer different questions, and a deployment
+	/// that wants a long renew interval does not necessarily want slow failover detection.
+	/// </para>
+	/// <para>
+	/// It is NOT derived from <c> RenewInterval </c>. Deriving it would change the poll rate for every
+	/// consumer who has ever set a renew interval, which is a behaviour change they did not ask for; the
+	/// default here reproduces the interval that was previously hard-coded, so an unset value behaves
+	/// exactly as before. Raise it to reduce Consul load on a large cluster, at the cost of a slower
+	/// follower reacting to a new leader.
+	/// </para>
+	/// </remarks>
+	public TimeSpan MonitorInterval { get; set; } = TimeSpan.FromSeconds(2);
 
 	/// <summary>
 	/// Gets or sets the health check ID to use for session.

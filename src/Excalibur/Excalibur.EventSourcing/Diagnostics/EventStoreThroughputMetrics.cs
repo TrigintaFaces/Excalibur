@@ -13,13 +13,14 @@ namespace Excalibur.EventSourcing.Diagnostics;
 
 /// <summary>
 /// Decorates an <see cref="IEventStore"/> with dedicated throughput metrics:
-/// <c>events_appended</c> (counter), <c>events_loaded</c> (counter),
+/// <c>events_appended</c> (observed newly committed events counter), <c>events_loaded</c> (counter),
 /// <c>append_duration</c> (histogram), and <c>load_duration</c> (histogram).
 /// </summary>
 /// <remarks>
 /// <para>
 /// This decorator complements <see cref="TelemetryEventStore"/> by providing fine-grained
-/// throughput counters that track the actual number of events (not just operations).
+/// throughput counters that track returned stored rows and observed newly committed events.
+/// Recognized retries and uncertain outcomes do not increment appended events; this is not a durable census.
 /// For example, a single <c>AppendAsync</c> call that appends 5 events will increment
 /// <c>events_appended</c> by 5.
 /// </para>
@@ -79,12 +80,12 @@ public sealed class EventStoreThroughputMetrics : DelegatingEventStore
 		string aggregateType,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
+		var guardedType = GuardAggregateType(aggregateType);
 		var sw = ValueStopwatch.StartNew();
 
 		var result = await base.LoadAsync(aggregateId, aggregateType, cancellationToken)
 			.ConfigureAwait(false);
-		RecordLoad(guardedType, result.Count, sw.Elapsed.TotalSeconds);
+		RecordLoad(guardedType, result, sw.Elapsed.TotalSeconds);
 		return result;
 	}
 
@@ -95,12 +96,12 @@ public sealed class EventStoreThroughputMetrics : DelegatingEventStore
 		long fromVersion,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
+		var guardedType = GuardAggregateType(aggregateType);
 		var sw = ValueStopwatch.StartNew();
 
 		var result = await base.LoadAsync(aggregateId, aggregateType, fromVersion, cancellationToken)
 			.ConfigureAwait(false);
-		RecordLoad(guardedType, result.Count, sw.Elapsed.TotalSeconds);
+		RecordLoad(guardedType, result, sw.Elapsed.TotalSeconds);
 		return result;
 	}
 
@@ -108,35 +109,58 @@ public sealed class EventStoreThroughputMetrics : DelegatingEventStore
 	public override async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
+		var guardedType = GuardAggregateType(aggregateType);
 
 		// Materialize to count events without consuming the enumerable
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		var eventList = events as IReadOnlyCollection<EventData> ?? events.ToList();
 		var sw = ValueStopwatch.StartNew();
 
 		var result = await base.AppendAsync(aggregateId, aggregateType, eventList, expectedVersion, cancellationToken)
 			.ConfigureAwait(false);
-		RecordAppend(guardedType, eventList.Count, sw.Elapsed.TotalSeconds);
+		RecordAppend(guardedType, result.Outcome == AppendOutcome.Committed ? eventList : null, sw.Elapsed.TotalSeconds);
 		return result;
 	}
 
-	private void RecordLoad(string guardedType, int eventCount, double durationSeconds)
+	/// <inheritdoc />
+	public override object? GetService(Type serviceType)
 	{
-		var tags = new TagList
+		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(IEventStoreStreamReader))
 		{
-			{ EventSourcingTags.Provider, _providerName },
-			{ EventSourcingTags.AggregateType, guardedType },
-		};
-
-		_eventsLoadedCounter.Add(eventCount, tags);
-		_loadDurationHistogram.Record(durationSeconds, tags);
+			return Inner.GetService(serviceType) is IEventStoreStreamReader reader
+				? new ThroughputStreamReader(this, reader) : null;
+		}
+		return base.GetService(serviceType);
 	}
 
-	private void RecordAppend(string guardedType, int eventCount, double durationSeconds)
+	private sealed class ThroughputStreamReader(EventStoreThroughputMetrics owner, IEventStoreStreamReader inner) : IEventStoreStreamReader
+	{
+		// Head observations load no event payloads. Operation telemetry owns their count/duration.
+		public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, CancellationToken cancellationToken) =>
+			inner.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken);
+
+		public async ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			var guardedType = owner.GuardAggregateType(aggregateType);
+			var sw = ValueStopwatch.StartNew();
+			var result = await inner.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount, cancellationToken).ConfigureAwait(false);
+			owner.RecordLoad(guardedType, result, sw.Elapsed.TotalSeconds);
+			return result;
+		}
+	}
+
+	private string GuardAggregateType(string aggregateType)
+	{
+		try { return _aggregateTypeGuard.Guard(aggregateType); } catch (Exception) { return string.Empty; }
+	}
+
+	private void RecordLoad(string guardedType, IReadOnlyList<StoredEvent> events, double durationSeconds)
 	{
 		var tags = new TagList
 		{
@@ -144,7 +168,19 @@ public sealed class EventStoreThroughputMetrics : DelegatingEventStore
 			{ EventSourcingTags.AggregateType, guardedType },
 		};
 
-		_eventsAppendedCounter.Add(eventCount, tags);
-		_appendDurationHistogram.Record(durationSeconds, tags);
+		try { _eventsLoadedCounter.Add(events.Count, tags); } catch (Exception) { }
+		try { _loadDurationHistogram.Record(durationSeconds, tags); } catch (Exception) { }
+	}
+
+	private void RecordAppend(string guardedType, IReadOnlyCollection<EventData>? events, double durationSeconds)
+	{
+		var tags = new TagList
+		{
+			{ EventSourcingTags.Provider, _providerName },
+			{ EventSourcingTags.AggregateType, guardedType },
+		};
+
+		try { _eventsAppendedCounter.Add(events?.Count ?? 0, tags); } catch (Exception) { }
+		try { _appendDurationHistogram.Record(durationSeconds, tags); } catch (Exception) { }
 	}
 }

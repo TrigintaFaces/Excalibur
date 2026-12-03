@@ -14,7 +14,12 @@ CREATE SCHEMA IF NOT EXISTS "audit";
 -- snake_case columns and aliases them back to PascalCase on read.
 CREATE TABLE IF NOT EXISTS "audit"."audit_events" (
     -- Identity and ordering. sequence_number is generated and returned by the INSERT; it is the
-    -- chain's ordering key, which is why verification and paging both sort on it.
+    -- chain's ordering key: verification sorts on it ALONE, because the chain is linked in insertion
+    -- order. Paging sorts on (timestamp, sequence_number) instead -- a caller asks the trail WHEN
+    -- something happened, and timestamp is caller-supplied, so the two orders are not the same order.
+    -- BIGSERIAL is non-transactional: a rolled-back write consumes a number permanently, and this is
+    -- one counter for the whole table, so every partition sees the others' numbers as gaps. A gap is
+    -- therefore never evidence of deletion; linkage is what detects that.
     sequence_number         BIGSERIAL   NOT NULL,
     event_id                TEXT        NOT NULL,
 
@@ -24,8 +29,14 @@ CREATE TABLE IF NOT EXISTS "audit"."audit_events" (
     outcome                 INTEGER     NOT NULL,
     timestamp               TIMESTAMPTZ NOT NULL,
 
-    -- Actor
+    -- Actor. actor_id holds the actor in the clear or, under field encryption, its ciphertext, which differs
+    -- on every write and is never indexed. actor_id_hash is what an actor lookup matches: an HMAC-SHA256 of
+    -- the actor id under a key derived for the row's tenant, written by the store on every insert, and
+    -- actor_id_hash_key_id names the audit signing key it was derived from, so a lookup after a key rotation
+    -- still finds the rows indexed before it. Both are NULL only on a row written before the index existed.
     actor_id                TEXT        NULL,
+    actor_id_hash           BYTEA       NULL,
+    actor_id_hash_key_id    TEXT        NULL,
     actor_type              TEXT        NULL,
 
     -- Resource
@@ -68,6 +79,14 @@ CREATE TABLE IF NOT EXISTS "audit"."audit_events" (
     CONSTRAINT uq_audit_events_event_id UNIQUE (event_id)
 );
 
+-- Additive upgrade for tables created before the actor index. Safe to re-run.
+ALTER TABLE "audit"."audit_events" ADD COLUMN IF NOT EXISTS actor_id_hash BYTEA NULL;
+ALTER TABLE "audit"."audit_events" ADD COLUMN IF NOT EXISTS actor_id_hash_key_id TEXT NULL;
+DROP INDEX IF EXISTS "audit"."ix_audit_events_actor_id_hash_timestamp";
+
+-- Replaced by the index over actor_id_hash: an index over randomized ciphertext answers no lookup.
+DROP INDEX IF EXISTS "audit"."ix_audit_events_actor_id_timestamp";
+
 -- Indexes for the query patterns the store actually issues.
 CREATE INDEX IF NOT EXISTS ix_audit_events_timestamp
     ON "audit"."audit_events" (timestamp DESC);
@@ -79,8 +98,10 @@ CREATE INDEX IF NOT EXISTS ix_audit_events_tenant_id_timestamp
 CREATE INDEX IF NOT EXISTS ix_audit_events_application_name_timestamp
     ON "audit"."audit_events" (application_name, timestamp DESC);
 
-CREATE INDEX IF NOT EXISTS ix_audit_events_actor_id_timestamp
-    ON "audit"."audit_events" (actor_id, timestamp DESC);
+-- The key id leads, so the same index serves the per-key seek, the list of keys a lookup must hash under,
+-- and the check for unindexed rows.
+CREATE INDEX IF NOT EXISTS ix_audit_events_actor_index
+    ON "audit"."audit_events" (actor_id_hash_key_id, actor_id_hash, timestamp DESC);
 
 CREATE INDEX IF NOT EXISTS ix_audit_events_resource_id_timestamp
     ON "audit"."audit_events" (resource_id, timestamp DESC);

@@ -152,6 +152,39 @@ services.AddCdcProcessor(cdc =>
 });
 ```
 
+#### What the Firestore change feed can and cannot observe
+
+Firestore exposes no server-side change log, so this provider derives changes from the documents
+themselves. That bounds what it can tell you, and the bounds differ between the two ways of driving it.
+
+`EnableBackgroundProcessing()` — used in the example above — attaches a **real-time listener to the whole
+collection**. Every document is watched regardless of collection size, which is why it is the recommended
+way to run this provider.
+
+Driving the processor **manually**, one batch per call, is different: each call reads a bounded prefix of
+the collection ordered by document id, sized from `MaxBatchSize`. **A change to a document whose id sorts
+beyond that prefix is not observed, and nothing reports that it was missed** — the call succeeds, the
+checkpoint advances over the documents it did read, and the processor looks healthy. With the default
+`MaxBatchSize` of 100 the prefix is 200 documents, so this affects any collection larger than that.
+If you drive batches manually, either keep the collection within the prefix or raise `MaxBatchSize` above
+the collection size.
+
+**The two modes also differ in WHAT they report, not only in how much they see.** The listener receives
+each change as Firestore emits it and distinguishes creations, modifications and deletions. Manual batch
+polling reads current documents, so it reports every change as a modification: a creation is
+indistinguishable from an update, and **a deletion is not observable at all** — the document simply stops
+appearing.
+
+**Across a restart, the listener replays nothing.** On reattach it receives current document state, not
+the changes that occurred while it was detached. A process that is down for a minute does not get that
+minute's history; it gets whatever the documents look like now, which for a document changed three times
+is one change carrying the final state.
+
+If your workload needs deletion records, replay across a restart, or a change feed that is complete
+independently of collection size, maintain an append-only journal collection written in the same
+transaction as your document writes, and track that collection instead. Treat the behaviour above as the
+contract this provider actually offers, and do not rely on manual batch polling as a durable change feed.
+
 ## Builder Methods
 
 ### Connection Methods

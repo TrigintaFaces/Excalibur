@@ -31,7 +31,7 @@ This checklist provides step-by-step guidance for GDPR compliance using the Exca
 | **Article 13-14** | Information to Data Subjects | ⚠️ PARTIAL | Provide privacy notices | N/A (business process) |
 | **Article 17** | Right to Erasure | ✅ SATISFIED | Inherit `IErasureService` | [Erasure workflow](../gdpr-erasure.md#erasure-workflow) |
 | **Article 17(3)** | Erasure Exceptions | ✅ SATISFIED | Inherit `ILegalHoldService` | [Legal holds](../gdpr-erasure.md#legal-holds) |
-| **Article 25** | Data Protection by Design | ⚠️ PARTIAL | Inherit `[PersonalData]` encryption — but register encryption, and annotate a `[DataSubjectId]` member on each record: a record that declares no data subject is left in plaintext, and only `string` and `byte[]` properties are covered. Data minimisation and purpose limitation remain yours | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
+| **Article 25** | Data Protection by Design | ⚠️ PARTIAL | Inherit `[PersonalData]` encryption — but register encryption, and annotate a `[DataSubjectId]` member on each record: this applies to events written through the event store, where an event whose `[PersonalData]` member cannot be encrypted (no data subject on the type, or a member that is not a writable `string` or `byte[]`) is refused by name; in projections, saga state and the other stores the attribute encrypts nothing. Data minimisation and purpose limitation remain yours | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
 | **Article 30** | Records of Processing Activities | ✅ SATISFIED | Inherit `IDataInventoryService` | [Data inventory](../gdpr-erasure.md#data-inventory) |
 | **Article 32** | Security of Processing | ⚠️ PARTIAL | Inherit encryption + the `IAuditLogger` API and its event taxonomy. **Nothing is audited automatically** — you choose the events and call `IAuditLogger` at each point. Availability, resilience and the regular testing Article 32(1)(d) requires are yours | [Encryption architecture](../../security/encryption-architecture.md), [audit logging](../../security/audit-logging.md) |
 | **Article 33-34** | Breach Notification | ⚠️ PARTIAL | Implement incident response | N/A (business process) |
@@ -82,7 +82,7 @@ Data subjects have the right to obtain erasure of personal data without undue de
 - `IErasureService` for erasure request processing
 - Cryptographic erasure (key deletion = data irrecoverable)
 - Grace period (default 72 hours) to prevent accidental deletion
-- Erasure certificates as a compliance **record**, not proof of disposal. The `2.0` signature covers the payload in full; the framework ships no verifier for it, and certificates written under format `1.0` signed only three identity fields — see [Known issues](../../known-issues.md)
+- Erasure certificates as a compliance **record**, not proof of disposal. The `2.0` signature covers the payload in full and the framework ships a verifier for it -- `ErasureCertificateVerifier.Verify(certificate, signingKey)` -- which recomputes the signature and returns `Verified`, `SignatureMismatch` or `NotVerifiable`. Certificates written under format `1.0` signed only three identity fields — see [Known issues](../../known-issues.md)
 
 #### 2.1 Configure Erasure Service
 
@@ -97,8 +97,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
-    options.NotifyOnCompletion = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
 });
 
 // Add in-memory stores for development
@@ -125,9 +126,10 @@ builder.Services.AddErasureScheduler();
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
     options.Retention.CertificateRetentionPeriod = TimeSpan.FromDays(365 * 7); // 7 years
-    options.Retention.SigningKeyId = "erasure-cert-signing-key";
 });
 
 // Use SQL Server for production persistence. Swap AddSqlServer* for AddPostgres* to run on
@@ -516,12 +518,17 @@ Maintain records of processing activities (RoPA) documenting personal data categ
 
 **Framework Implementation:**
 - `IDataInventoryService` for tracking personal data locations
-- `[PersonalData]` attribute for automatic discovery
-- Manual registration for external systems
+- `[PersonalData]` attribute to declare that a field holds personal data
+- `RegisterDataLocationAsync` to declare WHERE it is stored — required for every store, not just
+  external ones
 
 #### 4.1 Annotate Personal Data Fields
 
-**Automatic Discovery:**
+**Annotating a field declares that it holds personal data. It does NOT make the field discoverable for
+erasure** — the attribute carries no storage location, so nothing can be erased on the strength of the
+annotation alone. What annotations drive is the coverage gate: they establish that personal data exists,
+which is what lets an erasure refuse to report itself complete while a location holding it is
+unaccounted for. **Annotate the field and register its store. Both are required.**
 
 ```csharp
 using Excalibur.Compliance;
@@ -689,6 +696,11 @@ Implement appropriate technical and organizational measures to ensure data prote
 ```csharp
 using Excalibur.Compliance;
 
+// The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed over
+// it. A host that registers none does NOT START -- the key-durability gate runs under
+// ValidateOnStart and refuses. Register one of the three durable providers
+// (AddAwsKmsKeyManagement, AddAzureKeyVaultKeyManagement, AddVaultKeyManagement), or
+// UseInMemoryKeyManagement for development, which sets the explicit volatile opt-in.
 services.AddEncryption(encryption => encryption
     .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
@@ -1067,7 +1079,7 @@ If a kit inherits arms from an abstract base kit, repeat the same enumeration fo
 - Legal hold check (automatic blocking if holds exist)
 - Verification performed (KMS key deletion and, when enabled, a decryption-failure test). The audit-log
   method finds nothing unless you have recorded erasure events yourself
-- Certificate issued (a signed **record** of the erasure — not proof of disposal. The `2.0` signature covers the payload in full, but the framework ships no verifier for it; see [Known issues](../../known-issues.md))
+- Certificate issued (a signed **record** of the erasure — not proof of disposal. The `2.0` signature covers the payload in full, and `ErasureCertificateVerifier.Verify` checks it; see [Known issues](../../known-issues.md))
 
 **Periodic Reviews:**
 - Quarterly: RoPA update (new data locations, external systems)
@@ -1181,4 +1193,4 @@ Together, these four kits provide comprehensive verification of GDPR compliance 
 ---
 
 **Last Updated:** 2026-09-12
-**Document status:** every GDPR article in scope is walked through below. **This describes the document, not your compliance posture** — 5 of 9 articles are satisfied by framework controls you can inherit; 4 are business process and are yours to evidence.
+**Document status:** every GDPR article in scope is walked through below. **This describes the document, not your compliance posture** — 3 of the 9 article rows are satisfied by framework controls you can inherit (Articles 17, 17(3) and 30); the other 6 are PARTIAL — the framework supplies a piece and the rest is yours to evidence. Read each row's own caveats rather than the count: Articles 25 and 32 carry the heaviest ones on this page.

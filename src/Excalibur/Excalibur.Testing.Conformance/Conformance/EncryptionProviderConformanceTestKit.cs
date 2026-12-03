@@ -270,16 +270,21 @@ public abstract class EncryptionProviderConformanceTestKit : ConformanceTestKit
 		{
 			var keyId = GenerateKeyId();
 
-			// Create key v1, then rotate to v2 (v1 becomes DecryptOnly)
-			_ = await keyManagement.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
+			// Create the key, then rotate it (the first version becomes DecryptOnly)
+			var created = await keyManagement.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
 				.ConfigureAwait(false);
 			_ = await keyManagement.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
 				.ConfigureAwait(false);
+
+			// The number the provider reported for the first version. A version number is an identity, not a
+			// position: nothing promises the first version is numbered 1.
+			var decryptOnlyVersion = created.NewKey?.Version
+				?? throw new TestFixtureAssertionException($"Failed to create key: {created.ErrorMessage}");
 
 			var plaintext = GeneratePlaintext();
 
 			// Try to encrypt with specific DecryptOnly version
-			var context = new EncryptionContext { KeyId = keyId, KeyVersion = 1 };
+			var context = new EncryptionContext { KeyId = keyId, KeyVersion = decryptOnlyVersion };
 
 			// Act & Assert
 			var caughtException = false;
@@ -620,10 +625,14 @@ public abstract class EncryptionProviderConformanceTestKit : ConformanceTestKit
 		try
 		{
 			var keyId = GenerateKeyId();
-			_ = await keyManagement.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
+			var created = await keyManagement.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
 				.ConfigureAwait(false);
 
-			// Encrypt with v1
+			// The number the provider reported for the first version; nothing promises it is 1.
+			var firstVersion = created.NewKey?.Version
+				?? throw new TestFixtureAssertionException($"Failed to create key: {created.ErrorMessage}");
+
+			// Encrypt with the first version
 			var originalPlaintext = GeneratePlaintext();
 			var encrypted = await provider.EncryptAsync(
 				originalPlaintext,
@@ -635,7 +644,7 @@ public abstract class EncryptionProviderConformanceTestKit : ConformanceTestKit
 				.ConfigureAwait(false);
 
 			// Verify v1 is now DecryptOnly
-			var v1Metadata = await keyManagement.GetKeyVersionAsync(keyId, 1, CancellationToken.None).ConfigureAwait(false);
+			var v1Metadata = await keyManagement.GetKeyVersionAsync(keyId, firstVersion, CancellationToken.None).ConfigureAwait(false);
 			if (v1Metadata?.Status != KeyStatus.DecryptOnly)
 			{
 				throw new TestFixtureAssertionException(

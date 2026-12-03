@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GettingStarted.Messages;
@@ -14,7 +15,7 @@ namespace GettingStarted.Handlers;
 /// Command handlers process intent to change state and return a result.
 /// This handler creates a new order and returns the generated order ID.
 /// </remarks>
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
 	private readonly IOrderStore _orderStore;
 	private readonly ILogger<CreateOrderHandler> _logger;
@@ -25,7 +26,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 		_logger = logger;
 	}
 
-	public Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"Creating order for product {ProductId} with quantity {Quantity}",
@@ -36,6 +37,6 @@ public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 
 		_logger.LogInformation("Order {OrderId} created successfully", orderId);
 
-		return Task.FromResult(orderId);
+		return ValueTask.FromResult(orderId);
 	}
 }

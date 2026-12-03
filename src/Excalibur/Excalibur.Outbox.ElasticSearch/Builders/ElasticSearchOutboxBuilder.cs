@@ -24,6 +24,9 @@ internal sealed class ElasticSearchOutboxBuilder : IElasticSearchOutboxBuilder
 	internal IJsonTypeInfoResolver? SourceTypeInfoResolver { get; private set; }
 	internal string? BindConfigurationPath { get; private set; }
 
+	// Null until the caller names an index, so the registration can tell "not set here" from the default.
+	internal string? IndexNameValue { get; private set; }
+
 	public IElasticSearchOutboxBuilder NodeUri(Uri uri)
 	{
 		ArgumentNullException.ThrowIfNull(uri);
@@ -107,6 +110,7 @@ internal sealed class ElasticSearchOutboxBuilder : IElasticSearchOutboxBuilder
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		_options.IndexName = name;
+		IndexNameValue = name;
 		return this;
 	}
 }

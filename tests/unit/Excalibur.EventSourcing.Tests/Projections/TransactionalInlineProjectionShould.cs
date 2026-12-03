@@ -37,7 +37,7 @@ public sealed class TransactionalInlineProjectionShould
         var store = A.Fake<IEventStore>();
         var repository = new EventSourcedRepository<EventSourcedRepositoryShould.TestAggregate>(store,
             A.Fake<IEventSerializer>(), _ => new EventSourcedRepositoryShould.TestAggregate(),
-            Options.Create(new EventSourcedRepositoryOptions { OutboxStagingStrategy = OutboxStagingStrategy.Transactional }))
+            Options.Create(new EventSourcedRepositoryOptions { OutboxStagingStrategy = OutboxStagingStrategy.Transactional }), tenantContext: TestTenantContext.SingleTenantDefault)
         {
             TransactionalProjections = coordinator
         };
@@ -353,7 +353,7 @@ public sealed class TransactionalInlineProjectionShould
             Coordinator = new TransactionalProjectionCoordinator(registry, services.GetRequiredService<IServiceScopeFactory>());
             var capability = A.Fake<ITransactionalProjectionEventStore>();
             A.CallTo(() => Store.GetService(typeof(ITransactionalProjectionEventStore))).Returns(capability);
-            A.CallTo(() => capability.AppendWithProjectionsAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._,
+            A.CallTo(() => capability.AppendWithProjectionsAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._,
                 A<Func<ProjectionTransaction, CancellationToken, ValueTask>>._, A<CancellationToken>._))
                 .ReturnsLazily(call => Apply(call.GetArgument<Func<ProjectionTransaction, CancellationToken, ValueTask>>(4)!));
         }

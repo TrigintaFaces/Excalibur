@@ -51,7 +51,7 @@ public sealed class AddDispatchBridgeMinimalWiringConformanceTests
 	/// <remarks>
 	/// <c>AddDispatch</c> now guards builder-mode re-entry and uses <c>TryAdd*</c> semantics
 	/// for <c>PipelineProfileRegistry</c>, <c>TransportBindingRegistry</c>,
-	/// <c>IMiddlewareApplicabilityStrategy</c>, <c>PipelineProfileSynthesizer</c>, and the
+	/// <c>IMiddlewareApplicabilityStrategy</c>, and the
 	/// remaining Bucket-1 registrations (per COMPASS msg 1473 §D-table). Second-invocation
 	/// through the bridge (<c>AddExcalibur(x =&gt; x.AddDispatch())</c>) no longer drifts.
 	/// Pin flipped inverted→positive per S791/S792/S793 lifecycle (CRUCIBLE-owned).

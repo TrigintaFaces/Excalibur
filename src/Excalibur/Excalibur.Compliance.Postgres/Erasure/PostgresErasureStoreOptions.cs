@@ -85,6 +85,16 @@ public sealed class PostgresErasureStoreOptions
 	public string MintedKeysTableName { get; set; } = "erasure_minted_keys";
 
 	/// <summary>
+	/// Gets or sets the table holding each data subject's seal and epoch. Default: "erasure_subject_seals".
+	/// </summary>
+	/// <remarks>
+	/// One row per owner and data subject that an erasure has ever sealed. The epoch rises by one every
+	/// time a seal is taken; the seal columns are set while an erasure enumerates and destroys the subject's
+	/// keys and are null otherwise. A subject with no row is unsealed at epoch zero.
+	/// </remarks>
+	public string SubjectSealsTableName { get; set; } = "erasure_subject_seals";
+
+	/// <summary>
 	/// Gets or sets the table recording which data-subject token function produced this database's
 	/// pseudonymisation tokens.
 	/// </summary>
@@ -161,6 +171,11 @@ public sealed class PostgresErasureStoreOptions
 	/// Gets the full minted-keys table name including schema.
 	/// </summary>
 	public string FullMintedKeysTableName => $"\"{SchemaName}\".\"{MintedKeysTableName}\"";
+
+	/// <summary>
+	/// Gets the full subject-seals table name including schema.
+	/// </summary>
+	public string FullSubjectSealsTableName => $"\"{SchemaName}\".\"{SubjectSealsTableName}\"";
 
 	/// <summary>
 	/// Gets the full token-fingerprint table name including schema.

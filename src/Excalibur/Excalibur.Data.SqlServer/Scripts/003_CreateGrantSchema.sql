@@ -61,6 +61,8 @@ BEGIN
         -- explicit value rather than a missing one.
         TenantId    NVARCHAR(64)  COLLATE Latin1_General_BIN2 NOT NULL
             CONSTRAINT DF_Grant_TenantId DEFAULT (N'__untenanted__'),
+        -- SQL comparisons pad spaces even under BIN2; retain the exact tenant length in the key.
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
 
         GrantType   NVARCHAR(64)  COLLATE Latin1_General_BIN2 NOT NULL,
         Qualifier   NVARCHAR(192) COLLATE Latin1_General_BIN2 NOT NULL,
@@ -74,9 +76,9 @@ BEGIN
         -- The user comes first because the authorization check reads a user's grants by user alone.
         -- Tenant isolation is a property of each statement's predicate, not of key order.
         -- The widths fit SQL Server's 900-byte limit on a clustered key: (128 + 64 + 64 + 192) characters
-        -- at two bytes each is 896. A wider declaration still creates, and then rejects any row whose key
+        -- at two bytes each is 896; the integer tenant length makes 900 bytes. A wider declaration still creates, and then rejects any row whose key
         -- runs past 900 bytes -- so the store refuses an over-length value before the database does.
-        CONSTRAINT PK_Grant PRIMARY KEY CLUSTERED (UserId, TenantId, GrantType, Qualifier)
+        CONSTRAINT PK_Grant PRIMARY KEY CLUSTERED (UserId, TenantId, TenantIdLength, GrantType, Qualifier)
     );
 END;
 

@@ -15,6 +15,7 @@
 //
 // ============================================================================
 
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing.SqlServer;
 using Excalibur.Outbox.SqlServer;
 using Excalibur.SqlServer; // Provides ExcaliburSqlServerOptions
@@ -34,7 +35,7 @@ if (string.Equals(mode, "metapackage", StringComparison.OrdinalIgnoreCase))
 	// One call wires the full SqlServer stack:
 	// * Dispatch + EventSourcing + Outbox
 	// * Inbox, Saga, LeaderElection (toggleable)
-	// * Compliance + Audit (toggleable)
+	// * Audit (toggleable), and Compliance when you opt in
 	// * Data access executors
 	//
 	// Best choice when you want sensible defaults and the full production
@@ -47,8 +48,12 @@ if (string.Equals(mode, "metapackage", StringComparison.OrdinalIgnoreCase))
 		sql.UseSaga = true;
 		sql.UseLeaderElection = true;
 		sql.UseAuditLogging = true;
-		sql.UseCompliance = true;
+
+		// Compliance is the one component that is off unless you ask for it: it needs an encryption
+		// provider and a hashing pepper from your secret manager. See the README for what to add
+		// before setting sql.UseCompliance = true.
 	});
+
 }
 else
 {
@@ -106,3 +111,8 @@ app.MapGet("/", () => Results.Text(
 app.MapGet("/health", () => Results.Ok(new { status = "running", mode }));
 
 app.Run();
+
+// Event sourcing refuses to start when no event type is registered, because no aggregate could then be
+// loaded. A real application registers its own events; this one stands in for them.
+[MessageName("Sample.CustomerRegistered")]
+public sealed record CustomerRegistered(string Name) : DomainEvent;

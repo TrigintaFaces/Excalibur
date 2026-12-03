@@ -43,6 +43,7 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 [Trait("Category", "Integration")]
 [Trait("Component", "Core")]
 [Trait("Database", "Sqlite")]
+[Trait("Pattern", "Integration")]
 public sealed class SqliteEventStoreConstraintClassificationShould : IClassFixture<SqliteEventStoreFixture>
 {
 	private const string AggregateType = "ConstraintClassificationAggregate";
@@ -75,15 +76,29 @@ public sealed class SqliteEventStoreConstraintClassificationShould : IClassFixtu
 			CancellationToken.None).ConfigureAwait(false);
 		seed.Success.ShouldBeTrue("the seed append fixes the stream at a known version");
 
-		// An event whose identifier is absent breaches a NOT NULL column. Nothing else touches this
-		// stream, so it stays exactly where the seed left it: whatever the append is, it is not a race
-		// it lost -- there is no other writer.
-		var breach = await Should.ThrowAsync<SqliteException>(async () => await store.AppendAsync(
-			aggregateId,
-			AggregateType,
-			new IDomainEvent[] { new Placed(aggregateId) { EventId = null! } },
-			expectedVersion: 0,
-			CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+		// Valid input must reach the database classifier. A trigger supplies a deterministic
+		// NOT NULL breach without relying on an identifier that input validation rejects first.
+		await using var connection = new SqliteConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+		await ExecuteAsync(connection, "CREATE TABLE [AppendConstraintProbe] (Name TEXT NOT NULL)").ConfigureAwait(false);
+		SqliteException breach;
+		try
+		{
+			await ExecuteAsync(connection,
+				"CREATE TRIGGER [AppendConstraintProbeTrigger] BEFORE INSERT ON [Events] WHEN NEW.EventId = 'constraint-breach' BEGIN INSERT INTO [AppendConstraintProbe] (Name) VALUES (NULL); END")
+				.ConfigureAwait(false);
+			breach = await Should.ThrowAsync<SqliteException>(async () => await store.AppendAsync(
+				aggregateId,
+				AggregateType,
+				new IDomainEvent[] { new Placed(aggregateId) { EventId = "constraint-breach" } },
+				expectedVersion: 0,
+				CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+		}
+		finally
+		{
+			await ExecuteAsync(connection, "DROP TRIGGER IF EXISTS [AppendConstraintProbeTrigger]").ConfigureAwait(false);
+			await ExecuteAsync(connection, "DROP TABLE [AppendConstraintProbe]").ConfigureAwait(false);
+		}
 
 		breach.SqliteErrorCode.ShouldBe(
 			SqliteConstraint,

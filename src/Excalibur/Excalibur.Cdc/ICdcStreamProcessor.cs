@@ -65,10 +65,17 @@ public interface ICdcStreamProcessor<TEvent, TPosition> : ICdcProcessor<TEvent>
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Gets the current processing position.
+	/// Gets the position processing has reached.
 	/// </summary>
 	/// <param name="cancellationToken">A token to observe for cancellation requests.</param>
-	/// <returns>The current position, or a beginning position if none exists.</returns>
+	/// <returns>
+	/// After a batch, the position that batch reached, which is the value to pass to
+	/// <see cref="ConfirmPositionAsync"/>; otherwise the stored position, or a beginning position if none exists.
+	/// </returns>
+	/// <remarks>
+	/// This is NOT the stored position. A provider that reports the stored position here makes the documented
+	/// confirm save what is already saved, and the host reads the same window again on every call.
+	/// </remarks>
 	Task<TPosition> GetCurrentPositionAsync(CancellationToken cancellationToken);
 
 	/// <summary>
@@ -78,10 +85,60 @@ public interface ICdcStreamProcessor<TEvent, TPosition> : ICdcProcessor<TEvent>
 	/// <param name="cancellationToken">A token to observe for cancellation requests.</param>
 	/// <returns>A task representing the asynchronous operation.</returns>
 	/// <remarks>
-	/// This persists the position to the state store. On restart,
-	/// processing will resume from this confirmed position.
-	/// When using <see cref="StartAsync"/>, position confirmation is typically
-	/// automatic. Use this method for manual control in batch scenarios.
+	/// <para>
+	/// This persists the position to the state store, and it is the ONLY thing that does. On restart,
+	/// processing resumes from the last confirmed position.
+	/// </para>
+	/// <para>
+	/// <b>Under <see cref="StartAsync"/> the processor confirms for you. Under
+	/// <c>ProcessBatchAsync</c> it does NOT, and calling this is REQUIRED rather than optional.</b>
+	/// Processing a batch moves the in-memory position only, so a host that polls batches and never
+	/// confirms re-reads the same window on its next invocation, forever. This matters most in the
+	/// serverless scenario <c>ProcessBatchAsync</c> is recommended for, where every invocation is a fresh
+	/// process loading a stored checkpoint that nothing moved — so the symptom is not a slow drift but a
+	/// processor that never advances at all, while reporting a positive processed count every time.
+	/// </para>
+	/// <para>
+	/// <b>The sequence is three calls, and the order of the middle one is the point:</b>
+	/// </para>
+	/// <code>
+	/// var processed = await processor.ProcessBatchAsync(handler, cancellationToken);
+	/// if (processed &gt; 0)
+	/// {
+	///     await CommitMyOwnWorkAsync();   // YOUR side durable first
+	///     var position = await processor.GetCurrentPositionAsync(cancellationToken);
+	///     await processor.ConfirmPositionAsync(position, cancellationToken);
+	/// }
+	/// </code>
+	/// <para>
+	/// <b>Every batch starts from the STORED position.</b> If you do not confirm, because your own commit
+	/// failed, the next batch delivers the same changes again, in this process as well as after a restart.
+	/// A provider that instead continued from an in-memory position would let a later confirm cover a batch
+	/// you never committed. Confirm after a batch that reports zero changes too when the position moved past
+	/// changes your filter excluded; it is harmless and saves re-reading them.
+	/// </para>
+	/// <para>
+	/// <b>One thing a batch may save for you.</b> A position that hands nothing of yours to the handler and
+	/// without which the stream could not be reopened, such as a namespace invalidation met before any change
+	/// in that batch. A provider that does this says so in its own documentation.
+	/// </para>
+	/// <para>
+	/// <b>Why the caller owns this rather than the processor.</b> Confirming is how you say "my side is
+	/// durable". A processor that advanced the position itself would checkpoint before your downstream
+	/// commit, so a crash in between would lose those changes with nothing to replay them from. Owning the
+	/// confirm is the stronger contract, and it matches how the major cloud event processors checkpoint.
+	/// </para>
+	/// <para>
+	/// <b>The sequence cannot skip an unhandled change.</b> The position reported by
+	/// <see cref="GetCurrentPositionAsync"/> advances only after a handler has returned for that change,
+	/// so it never names a change no handler saw — including after a handler throws mid-batch, where it
+	/// stays at the last change that succeeded. Confirming it is therefore always safe.
+	/// </para>
+	/// <para>
+	/// <b>Under overlapping invocations it is safe but not ordered.</b> Two confirms may store positions
+	/// out of order, which can re-deliver an already-handled change. That is duplication, never loss, and
+	/// CDC handlers must be idempotent regardless.
+	/// </para>
 	/// </remarks>
 	Task ConfirmPositionAsync(TPosition position, CancellationToken cancellationToken);
 }

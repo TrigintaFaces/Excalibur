@@ -97,6 +97,9 @@ public sealed class DispatchActionExtensionGeneratorShould
 		text.ShouldContain("DispatchAsync");
 		text.ShouldContain("global::TestApp.CreateOrderCommand");
 		text.ShouldContain("global::System.Guid");
+		// The generated overload returns the dispatcher's awaitable unchanged, typed response included.
+		text.ShouldContain("public static ValueTask<MessageResult<global::System.Guid>> DispatchAsync(");
+		text.ShouldNotContain("Task<IMessageResult<");
 	}
 
 	// NOTE: DispatchChildAsync generation was retired (yensbc / ADR-343) — the context-free DispatchAsync

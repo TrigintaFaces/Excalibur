@@ -47,13 +47,13 @@ CREATE TABLE IF NOT EXISTS "compliance"."erasure_requests" (
     id_type                 INT            NOT NULL,
     -- TOTAL, not nullable: an untenanted request holds the reserved sentinel rather than the
     -- absence of a value, so there is exactly one way to say "no tenant".
-    tenant_id               VARCHAR(64)   NOT NULL DEFAULT '__untenanted__',
+    tenant_id               VARCHAR(64)   COLLATE "C" NOT NULL DEFAULT '__untenanted__',
     -- NO DEFAULT, deliberately. tenant_id above is the OWNER the data was encrypted under; this is the
     -- PARTITION a retention declaration names, and the two differ in a single-tenant deployment. There
     -- is no value safe to guess: guessing untenanted makes a multi-tenant row inherit another
     -- partition's legal obligations, and guessing the owner is what destroyed retained keys. An INSERT
     -- that omits it must fail, loudly.
-    tenant_partition        VARCHAR(64)   NOT NULL,
+    tenant_partition        VARCHAR(64)   COLLATE "C" NOT NULL,
     scope                   INT            NOT NULL,
     legal_basis_v2          INT            NOT NULL,
     external_reference      VARCHAR(256)   NULL,
@@ -129,13 +129,12 @@ CREATE INDEX IF NOT EXISTS ix_erasure_certificates_retain
 -- different function from the one the guarantee names, and its failure mode is the catastrophic one:
 -- recoverable personal data reported as lawfully erased, with nothing downstream able to tell.
 --
--- WHY THE PRIMARY KEY IS THE GENERATION ALONE. A generation identifier is minted once and never
--- reused, so one generation is one destruction and a second row for it is a contradiction the database
--- refuses. That DISSOLVES three hazards rather than defending against each: a retried erasure, two
--- erasures of one subject, and a handle reused by a different subject are all artifacts of keying on
--- the handle. request_id and key_handle ride along as AUDIT ATTRIBUTES and are never key components --
--- keying on the handle silently drops a second destruction at that handle, which is a destruction that
--- happened and is not on file.
+-- WHY THE PRIMARY KEY IS THE PAIR (key_handle, key_generation). One generation at one handle is one
+-- destruction, and a second row for the pair is a contradiction the database refuses. Keying on the
+-- handle alone silently drops a second destruction at that handle, which is a destruction that happened
+-- and is not on file; keying on the generation alone rests on generations never colliding across handles,
+-- which no provider is obliged to deliver. request_id rides along as an AUDIT ATTRIBUTE and is never a
+-- key component.
 --
 -- The same rows also serve the retry: they are what let a second pass attest the coverage its own
 -- earlier pass achieved, because asking the key store again reports an already-destroyed key exactly
@@ -253,7 +252,7 @@ CREATE TABLE IF NOT EXISTS "compliance"."data_inventory_registrations" (
     -- The tenant this registration BELONGS to. NOT NULL with an explicit sentinel default: a
     -- nullable tenant makes "global" and "forgot to set it" indistinguishable, and the store
     -- cannot tell which one it is holding.
-    tenant_id               VARCHAR(64)   NOT NULL DEFAULT '__untenanted__',
+    tenant_id               VARCHAR(64)   COLLATE "C" NOT NULL DEFAULT '__untenanted__',
     -- tenant_id is part of the KEY, not merely a column: without it two tenants registering the
     -- same table and field are ONE row, and the second write silently destroys the first --
     -- taking with it the erasure path's only record that the field exists.
@@ -280,7 +279,7 @@ CREATE TABLE IF NOT EXISTS "compliance"."discovered_data_locations" (
     updated_at            TIMESTAMPTZ   NOT NULL,
     -- The tenant this discovered location belongs to, on the same terms as the registrations
     -- table above.
-    tenant_id             VARCHAR(64)  NOT NULL DEFAULT '__untenanted__',
+    tenant_id             VARCHAR(64)  COLLATE "C" NOT NULL DEFAULT '__untenanted__',
     -- tenant_id is in the KEY: two tenants discovering the same record for the same data
     -- subject are two distinct findings, not one overwriting the other.
     PRIMARY KEY (data_subject_id_hash, table_name, field_name, record_id, tenant_id)
@@ -304,7 +303,7 @@ CREATE TABLE IF NOT EXISTS "compliance"."legal_holds" (
     -- tenant — and it now says so with the reserved sentinel rather than with a NULL. The read
     -- predicate matches that sentinel explicitly; a scoped tenant must still SEE a global hold,
     -- because losing one does not fail safe, it erases data a court order says to keep.
-    tenant_id             VARCHAR(64)   NOT NULL DEFAULT '__untenanted__',
+    tenant_id             VARCHAR(64)   COLLATE "C" NOT NULL DEFAULT '__untenanted__',
     basis_v2              INT            NOT NULL,
     case_reference        VARCHAR(256)   NOT NULL,
     description           VARCHAR(2000)  NOT NULL,

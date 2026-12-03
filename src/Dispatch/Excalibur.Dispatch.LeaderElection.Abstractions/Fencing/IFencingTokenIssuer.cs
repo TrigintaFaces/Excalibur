@@ -28,4 +28,25 @@ public interface IFencingTokenIssuer : IFencingTokenProvider
     /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
     /// <exception cref="FencingTokenExhaustedException">No strictly positive token remains; the domain never wraps.</exception>
     ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Raises the authoritative counter for this resource so that every later token is greater than
+    /// <paramref name="floor"/>. Never lowers the counter and never generates a token of its own.
+    /// </summary>
+    /// <param name="resourceId">The nonblank protected resource identifier.</param>
+    /// <param name="floor">A high-water mark a fenced resource has already recorded.</param>
+    /// <param name="cancellationToken">The cancellation token to observe.</param>
+    /// <returns>
+    /// <see langword="true"/> when the counter now stands at or above <paramref name="floor"/>;
+    /// <see langword="false"/> when this issuer's counter cannot be raised, in which case later tokens
+    /// continue from the counter.
+    /// </returns>
+    /// <remarks>
+    /// Used when a fenced resource refuses a tenure because its recorded high-water is ahead of this counter
+    /// (a restored or re-created counter store). Callers raise the counter while they still hold leadership,
+    /// so no competing acquisition mints during the raise.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The resource identifier is null, empty or whitespace.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken);
 }

@@ -20,7 +20,8 @@ public sealed class EncryptingAuditEventStoreShould
         new(
             _innerStore,
             _encryption,
-            Microsoft.Extensions.Options.Options.Create(options ?? new AuditEncryptionOptions()));
+            Microsoft.Extensions.Options.Options.Create(options ?? new AuditEncryptionOptions()),
+            TestTenantHosts.UntenantedAuditHost());
 
     private static AuditEvent CreateEvent(
         string actorId = "user-1",
@@ -201,7 +202,7 @@ public sealed class EncryptingAuditEventStoreShould
         var encryptedActorId = await EncryptString("queried-user");
 
         A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>(
+            .Returns(Task.FromResult(new AuditPage(
             [
                 new AuditEvent
                 {
@@ -212,9 +213,9 @@ public sealed class EncryptingAuditEventStoreShould
                     Timestamp = DateTimeOffset.UtcNow,
                     ActorId = encryptedActorId
                 }
-            ]));
+            ], null)));
 
-        var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].ActorId.ShouldBe("queried-user");
@@ -226,9 +227,9 @@ public sealed class EncryptingAuditEventStoreShould
         var sut = CreateSut();
 
         A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+            .Returns(Task.FromResult(AuditPage.Empty));
 
-        var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(0);
     }
@@ -332,7 +333,8 @@ public sealed class EncryptingAuditEventStoreShould
             new EncryptingAuditEventStore(
                 null!,
                 _encryption,
-                Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions())));
+                Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions()),
+                TestTenantHosts.UntenantedAuditHost()));
     }
 
     [Fact]
@@ -342,7 +344,8 @@ public sealed class EncryptingAuditEventStoreShould
             new EncryptingAuditEventStore(
                 _innerStore,
                 null!,
-                Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions())));
+                Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions()),
+                TestTenantHosts.UntenantedAuditHost()));
     }
 
     [Fact]
@@ -352,7 +355,8 @@ public sealed class EncryptingAuditEventStoreShould
             new EncryptingAuditEventStore(
                 _innerStore,
                 _encryption,
-                null!));
+                null!,
+                TestTenantHosts.UntenantedAuditHost()));
     }
 
     [Fact]

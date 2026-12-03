@@ -77,5 +77,14 @@ namespace Excalibur.Outbox {
                 return ResourceManager.GetString("OutboxProcessor_QueueCapacityCannotBeLessThanProducerBatchSize", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No IMeterFactory is registered..
+        /// </summary>
+        internal static string OutboxProcessor_MeterFactoryNotRegistered {
+            get {
+                return ResourceManager.GetString("OutboxProcessor_MeterFactoryNotRegistered", resourceCulture);
+            }
+        }
     }
 }

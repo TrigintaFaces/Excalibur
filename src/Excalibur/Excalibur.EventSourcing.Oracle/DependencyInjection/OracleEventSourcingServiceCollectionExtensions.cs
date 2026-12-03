@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.Queries;
+using Excalibur.EventSourcing.Projections;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.Oracle;
@@ -51,10 +52,8 @@ public static class OracleEventSourcingServiceCollectionExtensions
 				connectionFactory,
 				sp.GetRequiredService<ILogger<OracleEventStore>>(),
 				tenantContext: sp.GetRequiredService<ITenantContext>(),
-				payloadSerializer: sp.GetService<IPayloadSerializer>(),
 				schema: schema,
-				table: table,
-				eventTypeInfoResolver: sp.GetService<IOptions<OracleEventStoreOptions>>()?.Value.EventTypeInfoResolver));
+				table: table));
 		services.TryAddKeyedSingleton<IEventStore>("oracle", (sp, _) =>
 			sp.GetRequiredService<OracleEventStore>());
 		services.TryAddKeyedSingleton<IEventStore>("default", (sp, _) =>
@@ -70,7 +69,13 @@ public static class OracleEventSourcingServiceCollectionExtensions
 		// The append transaction owns position allocation, so a missing next position must stop a scan.
 		services.TryAddSingleton<IGlobalStreamQuery>(sp => new ContiguousGlobalStreamQuery(
 			new OracleGlobalStreamQuery(connectionFactory, schema, table),
-			sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>()));
+			sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>(), sp.GetService<ProjectionHealthState>()));
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it
+		// attests. The reader above is TryAdd -- correct, since a consumer may override it -- which
+		// means a SECOND provider's registration is a silent no-op and the host then reads the wrong
+		// store with every signal reporting healthy. This declaration is AddSingleton so duplicates
+		// accumulate and a startup validator can count them.
+		_ = services.DeclareGlobalStreamReader("UseOracle");
 
 		return services;
 	}
@@ -91,7 +96,8 @@ public static class OracleEventSourcingServiceCollectionExtensions
 		_ = services.Configure(configure);
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<OracleEventStoreOptions>, OracleEventStoreOptionsValidator>());
-		_ = services.AddOptions<OracleEventStoreOptions>().ValidateOnStart();
+		_ = services.AddOptions<OracleEventStoreOptions>()
+			.ValidateOnStart();
 
 		services.AddDefaultTenantContext();
 		// AddTenantAwareStore builds the store (injecting ITenantContext, since this store's constructor
@@ -109,10 +115,8 @@ public static class OracleEventSourcingServiceCollectionExtensions
 				() => new OracleConnection(connectionString),
 				sp.GetRequiredService<ILogger<OracleEventStore>>(),
 				tenantContext: sp.GetRequiredService<ITenantContext>(),
-				payloadSerializer: sp.GetService<IPayloadSerializer>(),
 				schema: options.Schema,
-				table: options.Table,
-				eventTypeInfoResolver: options.EventTypeInfoResolver);
+				table: options.Table);
 		});
 		services.TryAddKeyedSingleton<IEventStore>("oracle", (sp, _) =>
 			sp.GetRequiredService<OracleEventStore>());
@@ -129,12 +133,18 @@ public static class OracleEventSourcingServiceCollectionExtensions
 		services.TryAddSingleton<IGlobalStreamQuery>(sp =>
 		{
 			var o = sp.GetRequiredService<IOptions<OracleEventStoreOptions>>().Value;
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it
+		// attests. The reader above is TryAdd -- correct, since a consumer may override it -- which
+		// means a SECOND provider's registration is a silent no-op and the host then reads the wrong
+		// store with every signal reporting healthy. This declaration is AddSingleton so duplicates
+		// accumulate and a startup validator can count them.
+		_ = services.DeclareGlobalStreamReader("UseOracle");
 			var cs = o.ConnectionString
 				?? throw new InvalidOperationException("Oracle event store ConnectionString is not configured.");
 
 			return new ContiguousGlobalStreamQuery(
 				new OracleGlobalStreamQuery(() => new OracleConnection(cs), o.Schema, o.Table),
-				sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>());
+				sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>(), sp.GetService<ProjectionHealthState>());
 		});
 
 		return services;

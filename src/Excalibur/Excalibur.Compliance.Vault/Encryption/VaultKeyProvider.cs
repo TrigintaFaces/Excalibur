@@ -466,7 +466,7 @@ public sealed partial class VaultKeyProvider : IKeyManagementProvider, IDurableK
 		var existing = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
 		if (existing is not null)
 		{
-			return existing;
+			return await AwaitRecordedGenerationAsync(keyId, existing, cancellationToken).ConfigureAwait(false);
 		}
 
 		await _rateLimitSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -507,14 +507,14 @@ public sealed partial class VaultKeyProvider : IKeyManagementProvider, IDurableK
 				// must not surface as a key.
 				InvalidateCache(keyId);
 
-				var winner = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
-
-				return winner
+				var winner = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false)
 					?? throw new EncryptionException(
 						$"Vault could not provision a key at '{keyId}', and no key is present there.")
 					{
 						ErrorCode = EncryptionErrorCode.KeyNotFound
 					};
+
+				return await AwaitRecordedGenerationAsync(keyId, winner, cancellationToken).ConfigureAwait(false);
 			}
 		}
 		finally
@@ -1085,6 +1085,44 @@ public sealed partial class VaultKeyProvider : IKeyManagementProvider, IDurableK
 	private static string GetGenerationCacheKey(string keyId) => $"generation:{keyId}";
 
 	/// <summary>
+	/// Returns the metadata of a key another caller provisioned, re-reading it for a bounded time while it
+	/// carries no generation.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A key and its generation are two writes: the Transit key is created first and the generation is recorded
+	/// after it. A caller that finds the key in between reads it with no generation, and would hand its own
+	/// caller a different generation from the one the creator returns for the same key. So a key found with no
+	/// generation is re-read, for up to a second, until the creator's record appears.
+	/// </para>
+	/// <para>
+	/// A key that genuinely has no recorded generation -- one provisioned outside this provider -- is waited on
+	/// once and then remembered for the metadata cache duration, so the wait is not paid on every call. The
+	/// generation stays absent for such a key, as it was.
+	/// </para>
+	/// </remarks>
+	private async Task<KeyMetadata> AwaitRecordedGenerationAsync(string keyId, KeyMetadata found, CancellationToken cancellationToken)
+	{
+		const int Attempts = 10;
+		var settledKey = $"generation-absent:{keyId}";
+
+		for (var attempt = 0; found.Generation is null && attempt < Attempts && !_cache.TryGetValue(settledKey, out _); attempt++)
+		{
+			await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+
+			InvalidateCache(keyId);
+			found = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false) ?? found;
+		}
+
+		if (found.Generation is null)
+		{
+			_ = _cache.Set(settledKey, true, _options.MetadataCacheDuration);
+		}
+
+		return found;
+	}
+
+	/// <summary>
 	/// Records the identifier of the material provisioned at a handle, if one is not already recorded.
 	/// </summary>
 	/// <remarks>
@@ -1487,8 +1525,8 @@ public sealed partial class VaultKeyProvider : IKeyManagementProvider, IDurableK
 			LastRotatedAt = null,
 			// Could be stored in metadata if Vault supports custom metadata
 			Purpose = null,
-			// Vault can be deployed in FIPS mode
-			IsFipsCompliant = true
+			// Vault's API does not report a FIPS build, so this is the host's statement, never a measurement.
+			IsFipsCompliant = _options.FipsMode
 		};
 	}
 }

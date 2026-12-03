@@ -1,3 +1,4 @@
+using Excalibur.Data.SqlServer;
 using Excalibur.Data.SqlServer.ErrorHandling;
 
 using Excalibur.Dispatch;
@@ -17,6 +18,7 @@ public sealed class SqlServerDeadLetterStoreConstructorShould
             new SqlServerDeadLetterStore(
                 null!,
                 tenantContext: TestTenantContext.SingleTenant,
+                new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
                 NullLogger<SqlServerDeadLetterStore>.Instance));
     }
 
@@ -28,6 +30,7 @@ public sealed class SqlServerDeadLetterStoreConstructorShould
             new SqlServerDeadLetterStore(
                 Options.Create(new SqlServerDeadLetterOptions { ConnectionString = "Server=x" }),
                 tenantContext: TestTenantContext.SingleTenant,
+                new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
                 null!));
     }
 
@@ -39,6 +42,7 @@ public sealed class SqlServerDeadLetterStoreConstructorShould
             new SqlServerDeadLetterStore(
                 Options.Create(new SqlServerDeadLetterOptions { ConnectionString = "" }),
                 tenantContext: TestTenantContext.SingleTenant,
+                new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
                 NullLogger<SqlServerDeadLetterStore>.Instance));
     }
 
@@ -50,6 +54,7 @@ public sealed class SqlServerDeadLetterStoreConstructorShould
             new SqlServerDeadLetterStore(
                 Options.Create(new SqlServerDeadLetterOptions { ConnectionString = "   " }),
                 tenantContext: TestTenantContext.SingleTenant,
+                new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
                 NullLogger<SqlServerDeadLetterStore>.Instance));
     }
 
@@ -60,7 +65,8 @@ public sealed class SqlServerDeadLetterStoreConstructorShould
         var store = new SqlServerDeadLetterStore(
             Options.Create(new SqlServerDeadLetterOptions { ConnectionString = "Server=localhost;Database=Test" }),
             tenantContext: TestTenantContext.SingleTenant,
-            NullLogger<SqlServerDeadLetterStore>.Instance);
+                new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
+                NullLogger<SqlServerDeadLetterStore>.Instance);
 
         // Assert
         store.ShouldNotBeNull();

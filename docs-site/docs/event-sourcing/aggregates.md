@@ -21,6 +21,7 @@ Aggregates are the core building blocks of event-sourced systems. They enforce b
 ## Basic Structure
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // State properties
@@ -128,6 +129,7 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>
 Use factory methods instead of public constructors:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // Private constructor prevents direct instantiation
@@ -236,11 +238,11 @@ protected override bool ApplyEventInternal(IDomainEvent @event)
 ### Loading and Saving
 
 ```csharp
-public class ShipOrderHandler : IActionHandler<ShipOrderAction>
+public sealed class ShipOrderHandler : IActionHandler<ShipOrderAction>
 {
     private readonly IEventSourcedRepository<Order, Guid> _repository;
 
-    public async Task HandleAsync(ShipOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(ShipOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Load aggregate from event store
         var order = await _repository.GetByIdAsync(action.OrderId, ct);
@@ -262,7 +264,7 @@ public class ShipOrderHandler : IActionHandler<ShipOrderAction>
 The repository handles optimistic concurrency:
 
 ```csharp
-public async Task HandleAsync(UpdateOrderAction action, CancellationToken ct)
+public async ValueTask HandleAsync(UpdateOrderAction action, IMessageContext context, CancellationToken ct)
 {
     var order = await _repository.GetByIdAsync(action.OrderId, ct);
 
@@ -324,6 +326,7 @@ public record Money(decimal Amount, string Currency)
 For complex aggregates, use entities:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = [];

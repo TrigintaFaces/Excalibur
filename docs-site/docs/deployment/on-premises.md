@@ -129,10 +129,9 @@ ASP.NET Core generates web.config automatically during publish:
   "ConnectionStrings": {
     "Default": "Server=.\\SQLEXPRESS;Database=AppDb;Integrated Security=true;TrustServerCertificate=true;"
   },
-  "Dispatch": {
-    "Outbox": {
-      "ProcessorInterval": "00:00:30",
-      "BatchSize": 100
+  "Outbox": {
+    "SqlServer": {
+      "ConnectionString": "Server=.\\SQLEXPRESS;Database=AppDb;Integrated Security=true;TrustServerCertificate=true;"
     }
   },
   "Logging": {
@@ -253,15 +252,20 @@ Get-Service -Name "YourAppService"
 
 ### Service Configuration (appsettings.json)
 
+Only the outbox **store** is configured from `appsettings.json`, through the `Outbox:SqlServer` section
+that `sql.BindConfiguration("Outbox:SqlServer")` reads. Outbox **processing** — batch size, polling
+interval, retry count and delay — is set in code on the processing builder
+(`processing.BatchSize(100).PollingInterval(TimeSpan.FromSeconds(30))`), so those keys have no
+configuration equivalent and adding them to `appsettings.json` has no effect.
+
 ```json
 {
   "ConnectionStrings": {
     "Default": "Server=.\\SQLEXPRESS;Database=AppDb;Integrated Security=true;TrustServerCertificate=true;"
   },
-  "Dispatch": {
-    "Outbox": {
-      "ProcessorInterval": "00:00:30",
-      "BatchSize": 100
+  "Outbox": {
+    "SqlServer": {
+      "ConnectionString": "Server=.\\SQLEXPRESS;Database=AppDb;Integrated Security=true;TrustServerCertificate=true;"
     }
   },
   "Logging": {

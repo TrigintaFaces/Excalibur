@@ -4,8 +4,10 @@
 using System.Diagnostics.CodeAnalysis;
 
 using Microsoft.Extensions.DependencyInjection;
+using Excalibur.Cdc;
+using Excalibur.Cdc.DynamoDb;
 
-namespace Excalibur.Cdc.DynamoDb;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <inheritdoc cref="CdcBuilderDynamoDbExtensions"/>
 public static class CdcBuilderDynamoDbExtensions
@@ -54,7 +56,7 @@ public static class CdcBuilderDynamoDbExtensions
 		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static ICdcBuilder UseDynamoDb(
 		this ICdcBuilder builder,
-		Action<IDynamoDbCdcBuilder> configure)
+		Action<DynamoDbCdcBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);

@@ -17,10 +17,10 @@ namespace Excalibur.A3.Authorization;
 /// <item><description><b>Non-empty.</b> An empty catalogue would remove every tenant's groups. Removing a
 /// tenant's groups is done by name with <see cref="IActivityGroupStore.DeleteActivityGroupsForTenantAsync"/>;
 /// it is never the result of passing nothing.</description></item>
-/// <item><description><b>Every term is present and carries no leading or trailing whitespace.</b> SQL Server
+/// <item><description><b>Every term is present; names and activities carry no leading or trailing whitespace.</b> SQL Server
 /// ignores trailing spaces when it compares keys, so <c>"Support"</c> and <c>"Support "</c> are one group
 /// there and two groups everywhere else. Refusing the whitespace makes a catalogue mean the same thing on
-/// every provider.</description></item>
+/// every provider. Tenant IDs retain their exact ordinal value, including surrounding whitespace.</description></item>
 /// <item><description><b>Every term fits the shipped schema:</b> a tenant of at most
 /// <see cref="Excalibur.Dispatch.TenantId.MaxLength"/> characters, a name of at most
 /// <see cref="MaxNameLength"/> and an activity of at most <see cref="MaxActivityNameLength"/>.</description></item>
@@ -42,7 +42,7 @@ public sealed class ActivityGroupCatalogue
 	/// <param name="entries">Every (tenant, group, activity) entry of the catalogue.</param>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="entries"/> is null.</exception>
 	/// <exception cref="ArgumentException">
-	/// Thrown when <paramref name="entries"/> is empty, or when any entry has a missing, whitespace-padded or
+	/// Thrown when <paramref name="entries"/> is empty, or when any entry has a missing term, a whitespace-padded name or activity, or an
 	/// over-length term. The message names the entry and the term.
 	/// </exception>
 	public ActivityGroupCatalogue(IEnumerable<ActivityGroupEntry> entries)
@@ -54,7 +54,7 @@ public sealed class ActivityGroupCatalogue
 
 		foreach (var entry in entries)
 		{
-			Require(entry.TenantId, Excalibur.Dispatch.TenantId.MaxLength, nameof(ActivityGroupEntry.TenantId), entry, nameof(entries));
+			Require(entry.TenantId, Excalibur.Dispatch.TenantId.MaxLength, nameof(ActivityGroupEntry.TenantId), entry, nameof(entries), allowPadding: true);
 			Require(entry.Name, MaxNameLength, nameof(ActivityGroupEntry.Name), entry, nameof(entries));
 			Require(entry.ActivityName, MaxActivityNameLength, nameof(ActivityGroupEntry.ActivityName), entry, nameof(entries));
 
@@ -90,7 +90,7 @@ public sealed class ActivityGroupCatalogue
 	/// <value>Each distinct entry once, in the order it first appeared; never empty.</value>
 	public IReadOnlyList<ActivityGroupEntry> Entries { get; }
 
-	private static void Require(string? value, int maxLength, string term, ActivityGroupEntry entry, string paramName)
+	private static void Require(string? value, int maxLength, string term, ActivityGroupEntry entry, string paramName, bool allowPadding = false)
 	{
 		if (string.IsNullOrWhiteSpace(value))
 		{
@@ -98,7 +98,7 @@ public sealed class ActivityGroupCatalogue
 				$"Activity-group entry ({Describe(entry)}) has no {term}.", paramName);
 		}
 
-		if (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+		if (!allowPadding && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])))
 		{
 			throw new ArgumentException(
 				$"Activity-group entry ({Describe(entry)}) has a {term} with leading or trailing whitespace. "

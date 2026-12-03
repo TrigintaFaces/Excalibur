@@ -594,26 +594,26 @@ public sealed class RegistrationTestDomainEvent : IDomainEvent
 // Test handler implementations - public for assembly scanning
 public sealed class RegistrationTestActionHandler : IActionHandler<RegistrationTestAction>
 {
-	public Task HandleAsync(RegistrationTestAction action, CancellationToken cancellationToken) =>
-		Task.CompletedTask;
+	public ValueTask HandleAsync(RegistrationTestAction action, IMessageContext context, CancellationToken cancellationToken) =>
+		ValueTask.CompletedTask;
 }
 
 public sealed class RegistrationTestQueryHandler : IActionHandler<RegistrationTestQuery, RegistrationTestQueryResult>
 {
-	public Task<RegistrationTestQueryResult> HandleAsync(RegistrationTestQuery action, CancellationToken cancellationToken) =>
-		Task.FromResult(new RegistrationTestQueryResult());
+	public ValueTask<RegistrationTestQueryResult> HandleAsync(RegistrationTestQuery action, IMessageContext context, CancellationToken cancellationToken) =>
+		ValueTask.FromResult(new RegistrationTestQueryResult());
 }
 
 public sealed class RegistrationTestEventHandler : IEventHandler<RegistrationTestDomainEvent>
 {
-	public Task HandleAsync(RegistrationTestDomainEvent @event, CancellationToken cancellationToken) =>
-		Task.CompletedTask;
+	public ValueTask HandleAsync(RegistrationTestDomainEvent @event, IMessageContext context, CancellationToken cancellationToken) =>
+		ValueTask.CompletedTask;
 }
 
 // Abstract handler (should not be registered)
 public abstract class RegistrationAbstractTestHandler : IActionHandler<RegistrationTestAction>
 {
-	public abstract Task HandleAsync(RegistrationTestAction action, CancellationToken cancellationToken);
+	public abstract ValueTask HandleAsync(RegistrationTestAction action, IMessageContext context, CancellationToken cancellationToken);
 }
 
 // Interface handler (should not be registered)

@@ -56,7 +56,7 @@ public sealed class ProjectionHandlerMetadataShould
         A.CallTo(() => query.GetHeadPositionAsync(A<CancellationToken>._)).Returns(new ValueTask<long>(4));
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
             .ReturnsLazily((GlobalStreamPosition position, int _, CancellationToken _) =>
-                new ValueTask<IReadOnlyList<StoredEvent>>(stored.Where(e => e.GlobalPosition > position.Position).ToArray()));
+                new ValueTask<IReadOnlyList<PositionedEvent>>((stored.Where(e => e.GlobalPosition > position.Position).ToArray()).AtTheirPositions()));
         services.AddSingleton(query);
         var serializer = A.Fake<IEventSerializer>();
         A.CallTo(() => serializer.ResolveType("Handled")).Returns(typeof(MetadataEvent));

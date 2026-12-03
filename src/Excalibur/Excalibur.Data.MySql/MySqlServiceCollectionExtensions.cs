@@ -51,10 +51,6 @@ public static class MySqlServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configurationSection">The configuration section name.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
 	public static IServiceCollection AddExcaliburMySql(
 		this IServiceCollection services,
 		string configurationSection)
@@ -84,10 +80,6 @@ public static class MySqlServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind options from.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
 	public static IServiceCollection AddExcaliburMySql(
 		this IServiceCollection services,
 		IConfiguration configuration)

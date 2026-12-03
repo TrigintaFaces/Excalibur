@@ -61,11 +61,16 @@
     <InternalsVisibleTo Include="Excalibur.Saga.Postgres" />
     <InternalsVisibleTo Include="Excalibur.Saga.SqlServer" />
     <InternalsVisibleTo Include="Excalibur.Saga.Oracle" />
+    <InternalsVisibleTo Include="Excalibur.Saga.MongoDB" />
+    <InternalsVisibleTo Include="Excalibur.Saga.CosmosDb" />
+    <InternalsVisibleTo Include="Excalibur.Saga.DynamoDb" />
+    <InternalsVisibleTo Include="Excalibur.Saga.Firestore" />
   </ItemGroup>
 
   <!-- Enable testing of internal types -->
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Saga.Tests" />
+    <InternalsVisibleTo Include="Tests.Shared" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Patterns.Tests" />
     <InternalsVisibleTo Include="Excalibur.Testing.Conformance.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />

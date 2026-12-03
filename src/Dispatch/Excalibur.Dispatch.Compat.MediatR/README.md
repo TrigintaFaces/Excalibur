@@ -23,7 +23,7 @@ The interface shapes used by MediatR-based code, mapped to canonical Excalibur.D
 | Compatibility interface | Maps to canonical Dispatch |
 |-------------------------|----------------------------|
 | `IRequest<TResponse>` / `IRequest` | `IDispatchAction<TResponse>` |
-| `IRequestHandler<TReq,TRes>` / `IRequestHandler<TReq>` | `IActionHandler` / `IDispatchHandler` |
+| `IRequestHandler<TReq,TRes>` / `IRequestHandler<TReq>` | `IActionHandler` |
 | `INotification` / `INotificationHandler<T>` | event + `IEventHandler` |
 | `IPipelineBehavior<TReq,TRes>` | `IDispatchMiddleware` |
 | `IStreamRequest<T>` / `IStreamRequestHandler<,>` | `IStreamingDispatcher` |

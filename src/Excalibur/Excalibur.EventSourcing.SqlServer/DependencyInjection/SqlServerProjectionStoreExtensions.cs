@@ -53,6 +53,7 @@ public static class SqlServerProjectionStoreExtensions
 		// Dep-gated seam: threads the ambient ITenantContext into the store (fixing the DOA where a null
 		// context threw on every operation) AND emits the projection-family capability marker inseparably
 		// from the tenant wiring it attests.
+		_ = services.AddProjectionSchemaValidation<TProjection>();
 		services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, SqlServerProjectionStore<TProjection>, IProjectionStore<object>>(sp =>
 		{
 			var options = sp.GetRequiredService<IOptionsMonitor<SqlServerProjectionStoreOptions>>().Get(optionsName);
@@ -108,6 +109,7 @@ public static class SqlServerProjectionStoreExtensions
 		// Dep-gated seam: threads the ambient ITenantContext into the store (fixing the DOA) AND emits the
 		// projection-family capability marker inseparably.
 		_ = services.AddDefaultTenantContext();
+		_ = services.AddProjectionSchemaValidation<TProjection>();
 		services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, SqlServerProjectionStore<TProjection>, IProjectionStore<object>>(sp =>
 		{
 			var logger = sp.GetRequiredService<ILogger<SqlServerProjectionStore<TProjection>>>();
@@ -162,6 +164,7 @@ public static class SqlServerProjectionStoreExtensions
 		// Dep-gated seam: threads the ambient ITenantContext into the store (fixing the DOA) AND emits the
 		// projection-family capability marker inseparably.
 		_ = services.AddDefaultTenantContext();
+		_ = services.AddProjectionSchemaValidation<TProjection>();
 		services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, SqlServerProjectionStore<TProjection>, IProjectionStore<object>>(sp =>
 		{
 			var logger = sp.GetRequiredService<ILogger<SqlServerProjectionStore<TProjection>>>();

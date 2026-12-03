@@ -36,6 +36,7 @@ namespace Excalibur.Integration.Tests.Data.Outbox;
 [Collection(SqlServerOutboxStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Schema")]
 [Trait("Database", "SqlServer")]
 public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerOutboxStoreContainerFixture>
 {
@@ -54,6 +55,47 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 		_fixture = fixture;
 	}
 
+	[Fact]
+	public async Task PreserveTheExpiryFloorOnRerunAndRefuseToReseedMissingHistory()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync();
+		await ApplyShippedScriptAsync(connection);
+		await ScalarAsync(connection, "UPDATE dbo.OutboxSubmissions SET AdmissionExpiresAt='2099-01-01' WHERE RecordKind=0;");
+		await ApplyShippedScriptAsync(connection);
+		((DateTimeOffset)(await ScalarAsync(connection, "SELECT AdmissionExpiresAt FROM dbo.OutboxSubmissions WHERE RecordKind=0"))!)
+			.ShouldBe(new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero));
+		await ScalarAsync(connection, "DELETE FROM dbo.OutboxSubmissions WHERE RecordKind=0;");
+		var error = await Should.ThrowAsync<SqlException>(() => ApplyShippedScriptAsync(connection));
+		error.Number.ShouldBe(51002);
+		(await ScalarAsync(connection, "SELECT COUNT(*) FROM dbo.OutboxSubmissions WHERE RecordKind=0")).ShouldBe(0);
+	}
+
+	[Fact]
+	public async Task RollBackFreshReceiptProvisioningWhenTheSeedFails()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync();
+		var script = await File.ReadAllTextAsync(ShippedSchemaScript.Resolve(ScriptPath), TestContext.Current.CancellationToken);
+		var creation = BatchSeparator.Split(script).Single(batch => batch.Contains("CREATE TABLE [dbo].[OutboxSubmissions]", StringComparison.Ordinal));
+		var injected = creation.Replace("VALUES (0,CONVERT", "VALUES (2,CONVERT", StringComparison.Ordinal);
+		injected.ShouldNotBe(creation); // An invalid discriminator fails the shipped CHECK during seeding.
+		await ScalarAsync(connection, "SET XACT_ABORT OFF;");
+		(await Should.ThrowAsync<SqlException>(() => ExecuteAsync(connection, injected))).Number.ShouldBe(547);
+		(await ScalarAsync(connection, "SELECT OBJECT_ID(N'[dbo].[OutboxSubmissions]',N'U')")).ShouldBe(DBNull.Value);
+		(await ScalarAsync(connection, "SELECT @@TRANCOUNT")).ShouldBe(0);
+		await ApplyShippedScriptAsync(connection);
+		(await ScalarAsync(connection, "SELECT COUNT(*) FROM dbo.OutboxSubmissions WHERE RecordKind=0")).ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task RefuseAnOldReceiptSchemaWithoutInventingExpiryHistory()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync();
+		await ScalarAsync(connection, "CREATE TABLE dbo.OutboxSubmissions (ReceiptKey BINARY(32) NOT NULL PRIMARY KEY);");
+		await Should.ThrowAsync<SqlException>(() => ApplyShippedScriptAsync(connection));
+		(await ScalarAsync(connection, "SELECT COL_LENGTH('dbo.OutboxSubmissions','RecordKind')")).ShouldBe(DBNull.Value);
+		(await ScalarAsync(connection, "SELECT COUNT(*) FROM dbo.OutboxSubmissions")).ShouldBe(0);
+	}
+
 	/// <summary>
 	/// Provisions every object the outbox needs, from the shipped file, through a plain driver.
 	/// </summary>
@@ -69,7 +111,7 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 
 		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
 
-		foreach (var table in new[] { "OutboxMessages", "OutboxFence", "OutboxMessageTransports", "DeadLetterQueue" })
+		foreach (var table in new[] { "OutboxMessages", "OutboxFence", "OutboxMessageTransports", "DeadLetterQueue", "OutboxSubmissions" })
 		{
 			(await ScalarAsync(connection, $"SELECT OBJECT_ID(N'[dbo].[{table}]', N'U')").ConfigureAwait(false))
 				.ShouldNotBe(
@@ -136,19 +178,31 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 	/// Re-applies the shipped script, which a consumer does on every deploy, and finds the schema unchanged.
 	/// </summary>
 	/// <returns>A task representing the asynchronous operation.</returns>
-	[Fact]
-	public async Task Apply_Twice_WithoutChangingTheSchema()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Apply_Twice_WithoutChangingTheSchema(bool incompatibleSessionOptions)
 	{
 		_fixture.DockerAvailable.ShouldBeTrue(
 			"SQL Server container must be available - the idempotency lock is never skipped.");
 
 		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
 
+        if (incompatibleSessionOptions)
+        {
+            await ExecuteAsync(connection, "SET QUOTED_IDENTIFIER OFF; SET ANSI_WARNINGS OFF; SET ARITHABORT OFF; SET NUMERIC_ROUNDABORT ON;").ConfigureAwait(false);
+        }
 		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+        (await ScalarAsync(connection, "SELECT SESSIONPROPERTY('QUOTED_IDENTIFIER')").ConfigureAwait(false)).ShouldBe(1);
+        (await ScalarAsync(connection, "SELECT SESSIONPROPERTY('NUMERIC_ROUNDABORT')").ConfigureAwait(false)).ShouldBe(0);
 		var afterFirst = await FingerprintAsync(connection).ConfigureAwait(false);
 
 		// The script both creates and upgrades, so a consumer runs it against a database it has already
 		// provisioned. An unguarded upgrade block throws here rather than in theirs.
+        if (incompatibleSessionOptions)
+        {
+            await ExecuteAsync(connection, "SET QUOTED_IDENTIFIER OFF; SET ANSI_WARNINGS OFF; SET ARITHABORT OFF; SET NUMERIC_ROUNDABORT ON;").ConfigureAwait(false);
+        }
 		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
 		var afterSecond = await FingerprintAsync(connection).ConfigureAwait(false);
 
@@ -156,6 +210,207 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 			"An empty fingerprint would let two empty schemas compare equal, so the arm below would pass "
 			+ "over a script that created nothing.");
 		afterSecond.ShouldBe(afterFirst, "Re-applying the shipped script must leave the schema untouched.");
+	}
+
+	[Fact]
+	public async Task UpgradeAlreadyBinaryDeadLetterKeyAndRetainBothTenantIdentities()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ExecuteAsync(connection, """
+			ALTER TABLE dbo.DeadLetterQueue DROP CONSTRAINT PK_DeadLetterQueue;
+			ALTER TABLE dbo.DeadLetterQueue DROP COLUMN TenantIdLength;
+			ALTER TABLE dbo.DeadLetterQueue ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId);
+			INSERT INTO dbo.DeadLetterQueue (Id,TenantId,MessageType,Payload,Reason)
+			VALUES ('00000000-0000-0000-0000-000000000001', N'tenant', N'type', 0x01, 1);
+			""").ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ExecuteAsync(connection, """
+			INSERT INTO dbo.DeadLetterQueue (Id,TenantId,MessageType,Payload,Reason)
+			VALUES ('00000000-0000-0000-0000-000000000001', N'tenant ', N'type', 0x02, 1);
+			""").ConfigureAwait(false);
+		(await ScalarAsync(connection, "SELECT COUNT(*) FROM dbo.DeadLetterQueue").ConfigureAwait(false)).ShouldBe(2);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		(await ScalarAsync(connection, "SELECT COUNT(DISTINCT TenantIdLength) FROM dbo.DeadLetterQueue").ConfigureAwait(false)).ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task RollBackDeadLetterKeyUpgradeWhenTenantDataCannotFit()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ExecuteAsync(connection, """
+			ALTER TABLE dbo.DeadLetterQueue DROP CONSTRAINT PK_DeadLetterQueue;
+			ALTER TABLE dbo.DeadLetterQueue DROP COLUMN TenantIdLength;
+			ALTER TABLE dbo.DeadLetterQueue ALTER COLUMN TenantId NVARCHAR(255) COLLATE Latin1_General_BIN2 NOT NULL;
+			ALTER TABLE dbo.DeadLetterQueue ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId);
+			INSERT INTO dbo.DeadLetterQueue (Id,TenantId,MessageType,Payload,Reason)
+			VALUES (NEWID(), REPLICATE(N't', 65), N'type', 0x01, 1);
+			""").ConfigureAwait(false);
+		var before = await FingerprintAsync(connection).ConfigureAwait(false);
+		await Should.ThrowAsync<SqlException>(() => ApplyShippedScriptAsync(connection)).ConfigureAwait(false);
+		(await FingerprintAsync(connection).ConfigureAwait(false)).ShouldBe(before);
+		(await ScalarAsync(connection, "SELECT DATALENGTH(TenantId) FROM dbo.DeadLetterQueue").ConfigureAwait(false)).ShouldBe(130);
+		(await ScalarAsync(connection, "SELECT @@TRANCOUNT").ConfigureAwait(false)).ShouldBe(0);
+	}
+
+	[Fact]
+	public async Task RejectAnUntrustedExistingTenantLengthColumnWithoutChangingItsKey()
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ExecuteAsync(connection, """
+			ALTER TABLE dbo.DeadLetterQueue DROP CONSTRAINT PK_DeadLetterQueue;
+			ALTER TABLE dbo.DeadLetterQueue DROP COLUMN TenantIdLength;
+			ALTER TABLE dbo.DeadLetterQueue ADD TenantIdLength AS LEN(TenantId) PERSISTED NOT NULL;
+			ALTER TABLE dbo.DeadLetterQueue ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId, TenantIdLength);
+			""").ConfigureAwait(false);
+		var before = await FingerprintAsync(connection).ConfigureAwait(false);
+		(await Should.ThrowAsync<SqlException>(() => ApplyShippedScriptAsync(connection)).ConfigureAwait(false)).Number.ShouldBe(51000);
+		(await FingerprintAsync(connection).ConfigureAwait(false)).ShouldBe(before);
+		(await ScalarAsync(connection, "SELECT @@TRANCOUNT").ConfigureAwait(false)).ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData("NVARCHAR(128)")]
+	[InlineData("VARCHAR(64)")]
+	public async Task RepairTenantColumnShapeEvenWhenLengthKeyAlreadyExists(string tenantType)
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ExecuteAsync(connection, $"""
+			ALTER TABLE dbo.DeadLetterQueue DROP CONSTRAINT PK_DeadLetterQueue;
+			ALTER TABLE dbo.DeadLetterQueue DROP COLUMN TenantIdLength;
+			ALTER TABLE dbo.DeadLetterQueue ALTER COLUMN TenantId {tenantType} COLLATE Latin1_General_BIN2 NOT NULL;
+			ALTER TABLE dbo.DeadLetterQueue ADD TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL;
+			ALTER TABLE dbo.DeadLetterQueue ADD CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId, TenantIdLength);
+			""").ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		(await ScalarAsync(connection, "SELECT CONCAT(system_type_id, '|', max_length, '|', is_nullable) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.DeadLetterQueue') AND name=N'TenantId'")
+			.ConfigureAwait(false)).ShouldBe("231|128|0");
+	}
+
+	[Theory]
+	[InlineData("__untenanted__ ", "__untenanted__", "__untenanted__ ")]
+	[InlineData("other-tenant", "__untenanted__ ", "__untenanted__ ")]
+	public async Task RepairOnlyTheExactUntenantedTransportPartition(string parentTenant, string childTenant, string expectedTenant)
+	{
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await using (var seed = new SqlCommand("""
+			INSERT INTO dbo.OutboxMessages (Id, MessageType, Payload, Destination, TenantId)
+			VALUES (N'parent', N'type', 0x01, N'destination', @Parent);
+			INSERT INTO dbo.OutboxMessageTransports (Id, MessageId, TransportName, TenantId)
+			VALUES (N'child', N'parent', N'transport', @Child);
+			""", connection))
+		{
+			_ = seed.Parameters.AddWithValue("@Parent", parentTenant);
+			_ = seed.Parameters.AddWithValue("@Child", childTenant);
+			_ = await seed.ExecuteNonQueryAsync().ConfigureAwait(false);
+		}
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		(await ScalarAsync(connection, "SELECT TenantId FROM dbo.OutboxMessageTransports WHERE Id=N'child'")
+			.ConfigureAwait(false)).ShouldBe(expectedTenant);
+	}
+
+	/// <summary>
+	/// A table provisioned before the delivery count existed gains it from the shipped script, idempotently,
+	/// and the real claim statement then counts every claim without touching the failure-retry column.
+	/// </summary>
+	/// <returns>A task representing the asynchronous operation.</returns>
+	[Fact]
+	public async Task AddTheDeliveryCountToAnEarlierTable_AndCountEveryClaim()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("SQL Server container must be available - this arm is never skipped.");
+		var ct = TestContext.Current.CancellationToken;
+
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ExecuteAsync(connection, """
+			CREATE TABLE dbo.OutboxMessages (
+				Id NVARCHAR(255) NOT NULL PRIMARY KEY, MessageType NVARCHAR(500) NOT NULL,
+				Payload VARBINARY(MAX) NOT NULL, Destination NVARCHAR(255) NOT NULL);
+			INSERT INTO dbo.OutboxMessages (Id, MessageType, Payload, Destination) VALUES (N'old', N'type', 0x01, N'destination');
+			""").ConfigureAwait(false);
+
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+
+		(await ScalarAsync(connection, "SELECT DeliveryCount FROM dbo.OutboxMessages WHERE Id=N'old'").ConfigureAwait(false))
+			.ShouldBe(0, "the upgrade must land the column on existing rows, at zero");
+		await ExecuteAsync(connection, "DELETE FROM dbo.OutboxMessages;").ConfigureAwait(false);
+
+		var options = new Excalibur.Outbox.SqlServer.SqlServerOutboxOptions
+		{
+			ConnectionString = new SqlConnectionStringBuilder(_fixture.ConnectionString) { InitialCatalog = connection.Database }.ConnectionString,
+			Processing = { LeaseTimeoutSeconds = 1 },
+		};
+		var store = new Excalibur.Outbox.SqlServer.SqlServerOutboxStore(
+			Microsoft.Extensions.Options.Options.Create(options),
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<Excalibur.Outbox.SqlServer.SqlServerOutboxStore>.Instance);
+		var message = new Excalibur.Dispatch.OutboundMessage("type", [1], "destination", new Dictionary<string, object>(StringComparer.Ordinal));
+		await store.StageMessageAsync(message, ct).ConfigureAwait(false);
+
+		// Each claim is abandoned, as when the publish takes the process down: nothing is ever recorded.
+		(await store.GetUnsentMessagesAsync(10, ct).ConfigureAwait(false)).Single().DeliveryCount.ShouldBe(1);
+		await Task.Delay(TimeSpan.FromSeconds(1.5), ct).ConfigureAwait(false);
+		(await store.GetUnsentMessagesAsync(10, ct).ConfigureAwait(false)).Single().DeliveryCount.ShouldBe(2);
+
+		(await ScalarAsync(connection, $"SELECT RetryCount FROM dbo.OutboxMessages WHERE Id=N'{message.Id}'").ConfigureAwait(false))
+			.ShouldBe(0, "a claim is a delivery, not a recorded failure");
+	}
+
+	/// <summary>
+	/// Opt-in head-of-line ordering on the shipped schema: sequence 2 of a partition key is not claimed while
+	/// sequence 1 of the same key is undelivered; other keys are unaffected; off, both are claimed.
+	/// </summary>
+	/// <param name="enforce">Whether the option is on.</param>
+	/// <returns>A task representing the asynchronous operation.</returns>
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task HoldSequenceTwoBehindSequenceOne_OnlyWhenPartitionOrderIsEnforced(bool enforce)
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("SQL Server container must be available - this arm is never skipped.");
+		var ct = TestContext.Current.CancellationToken;
+		await using var connection = await ConnectToAnEmptyDatabaseAsync().ConfigureAwait(false);
+		await ApplyShippedScriptAsync(connection).ConfigureAwait(false);
+
+		var options = new Excalibur.Outbox.SqlServer.SqlServerOutboxOptions
+		{
+			ConnectionString = new SqlConnectionStringBuilder(_fixture.ConnectionString) { InitialCatalog = connection.Database }.ConnectionString,
+			Processing = { EnforcePartitionOrder = enforce },
+		};
+		var store = new Excalibur.Outbox.SqlServer.SqlServerOutboxStore(
+			Microsoft.Extensions.Options.Options.Create(options),
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<Excalibur.Outbox.SqlServer.SqlServerOutboxStore>.Instance);
+		foreach (var (id, key, sequence) in new[] { ("k1-s1", "key-1", 1L), ("k1-s2", "key-1", 2L), ("k2-s1", "key-2", 1L) })
+		{
+			await store.StageMessageAsync(
+				new Excalibur.Dispatch.OutboundMessage("type", [1], "destination", new Dictionary<string, object>(StringComparer.Ordinal))
+				{ Id = id, PartitionKey = key, SequenceNumber = sequence },
+				ct).ConfigureAwait(false);
+		}
+
+		var first = (await store.GetUnsentMessagesAsync(10, ct).ConfigureAwait(false)).Select(m => m.Id).ToList();
+		if (!enforce)
+		{
+			first.Count.ShouldBe(3, "with the option off every eligible row is claimed");
+			return;
+		}
+
+		first.ShouldBe(["k1-s1", "k2-s1"], ignoreOrder: true, "only the head of each key may be claimed");
+		(await store.GetUnsentMessagesAsync(10, ct).ConfigureAwait(false))
+			.ShouldNotContain(m => m.Id == "k1-s2", "sequence 2 must not overtake a leased sequence 1");
+
+		await store.MarkSentAsync("k1-s1", ct).ConfigureAwait(false);
+		(await store.GetUnsentMessagesAsync(10, ct).ConfigureAwait(false))
+			.ShouldContain(m => m.Id == "k1-s2", "once sequence 1 is delivered, sequence 2 is claimable");
+	}
+
+	private static async Task ExecuteAsync(SqlConnection connection, string sql)
+	{
+		await using var command = new SqlCommand(sql, connection);
+		_ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -191,7 +446,7 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 	{
 		var fingerprint = await ScalarAsync(
 			connection,
-			"SELECT STRING_AGG(line, CHAR(10)) WITHIN GROUP (ORDER BY line) FROM ("
+			"SELECT STRING_AGG(CONVERT(NVARCHAR(MAX), line), CHAR(10)) WITHIN GROUP (ORDER BY line) FROM ("
 			+ "  SELECT CONCAT(t.name COLLATE DATABASE_DEFAULT, '.', c.name COLLATE DATABASE_DEFAULT, '|', "
 			+ "         ty.name COLLATE DATABASE_DEFAULT, '|', c.max_length, '|', c.is_nullable, '|', "
 			+ "         ISNULL(c.collation_name COLLATE DATABASE_DEFAULT, 'n/a')) AS line"
@@ -204,6 +459,17 @@ public sealed class SqlServerOutboxSchemaScriptShould : IClassFixture<SqlServerO
 			+ "  FROM sys.indexes i"
 			+ "  JOIN sys.tables t ON t.object_id = i.object_id"
 			+ "  WHERE i.name IS NOT NULL"
+			+ "  UNION ALL"
+			+ "  SELECT CONCAT(t.name COLLATE DATABASE_DEFAULT, '|computed|', c.name COLLATE DATABASE_DEFAULT, '|',"
+			+ "         c.definition COLLATE DATABASE_DEFAULT, '|', c.is_persisted)"
+			+ "  FROM sys.computed_columns c JOIN sys.tables t ON t.object_id = c.object_id"
+			+ "  UNION ALL"
+			+ "  SELECT CONCAT(t.name COLLATE DATABASE_DEFAULT, '|key|', i.name COLLATE DATABASE_DEFAULT, '|',"
+			+ "         c.name COLLATE DATABASE_DEFAULT, '|', ic.key_ordinal)"
+			+ "  FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id"
+			+ "  JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id"
+			+ "  JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id"
+			+ "  WHERE i.is_primary_key = 1 AND ic.key_ordinal > 0"
 			+ ") AS shape").ConfigureAwait(false);
 
 		return fingerprint as string ?? string.Empty;

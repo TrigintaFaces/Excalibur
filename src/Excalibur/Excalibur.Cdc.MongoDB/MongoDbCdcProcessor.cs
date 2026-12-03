@@ -24,6 +24,7 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 	private readonly IMongoDbCdcStateStore _stateStore;
 	private readonly ILogger<MongoDbCdcProcessor> _logger;
 	private readonly IMongoClient _client;
+	private readonly CdcOptions? _recovery;
 
 	private MongoDbCdcPosition _currentPosition;
 	private MongoDbCdcPosition _confirmedPosition;
@@ -64,6 +65,13 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 	/// <param name="healthState">
 	/// Where consecutive reconnect failures are reported for the CDC health check, when one is registered.
 	/// </param>
+	/// <param name="cdcOptions">
+	/// The shared CDC options whose <see cref="CdcOptions.RecoveryStrategy"/> decides what happens when the
+	/// saved resume token is no longer in the oplog. Only <see cref="StalePositionRecoveryStrategy.FallbackToLatest"/>
+	/// can be honoured: a change stream cannot be opened before the oplog's oldest entry. Every other strategy
+	/// stops the processor (<see cref="StalePositionRecoveryStrategy.InvokeCallback"/> reports first). When
+	/// omitted, a lost resume point stops the processor.
+	/// </param>
 	public MongoDbCdcProcessor(
 		IMongoClient client,
 		IOptions<MongoDbCdcOptions> options,
@@ -72,8 +80,10 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 		IOptions<CdcFatalErrorOptions<MongoDbDataChangeEvent>>? fatalErrorOptions = null,
 		IMessageFailureClassifier? failureClassifier = null,
 		TimeProvider? timeProvider = null,
-		CdcHealthState? healthState = null)
+		CdcHealthState? healthState = null,
+		IOptions<CdcOptions>? cdcOptions = null)
 	{
+		_recovery = cdcOptions?.Value;
 		ArgumentNullException.ThrowIfNull(client);
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(stateStore);
@@ -198,9 +208,8 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 
 		var count = 0;
 		var invalidated = false;
-		var changeStreamOptions = BuildChangeStreamOptions();
 
-		using var cursor = await WatchAsync(changeStreamOptions, cancellationToken).ConfigureAwait(false);
+		using var cursor = await OpenCursorAsync(cancellationToken).ConfigureAwait(false);
 
 		// Use a timeout for batch processing
 		using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -230,11 +239,20 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 							change.ResumeToken,
 							MongoDbChangeStreamResumeMode.StartAfter);
 
-						await _stateStore
-							.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
-							.ConfigureAwait(false);
+						// THE ONE SAVE A BATCH MAKES. Nothing from this call was handed to the handler, so
+						// nothing of the caller's is skipped; the count is zero, so the caller has nothing
+						// to confirm; and without it every later call would stop at this invalidation.
+						// When a change WAS handed over first, the position stays in memory like any other
+						// and the caller's confirm carries it across.
+						if (count == 0)
+						{
+							await _stateStore
+								.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
+								.ConfigureAwait(false);
 
-						_confirmedPosition = _currentPosition;
+							_confirmedPosition = _currentPosition;
+						}
+
 						invalidated = true;
 						break;
 					}
@@ -260,17 +278,12 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 			// Batch timeout - normal behavior
 		}
 
-		// Save position if we processed anything. An invalidation has already written its own checkpoint
-		// above, and that one must not be overwritten with a resumeAfter-mode position.
-		if (count > 0 && !invalidated)
+		// The batch saves nothing. The position it reached is in memory, GetCurrentPositionAsync reports it, and
+		// the CALLER confirms it after making its own work durable. Every call starts from the stored position
+		// (above), so a caller that did not confirm gets the same changes again.
+		if (count > 0)
 		{
 			using var batchActivity = CdcActivitySource.StartProcessBatchActivity("MongoDB", count);
-
-			await _stateStore
-				.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
-				.ConfigureAwait(false);
-
-			_confirmedPosition = _currentPosition;
 		}
 
 		return count;
@@ -448,6 +461,48 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 		return result;
 	}
 
+	/// <summary>
+	/// Opens the change stream at the confirmed position, applying <see cref="CdcOptions.RecoveryStrategy"/>
+	/// when the server reports that the resume point is no longer in the oplog.
+	/// </summary>
+	/// <remarks>
+	/// Only the error CODE decides staleness (<see cref="MongoDbStalePositionDetector.GetStalePositionErrorCode"/>),
+	/// never a message match: reopening elsewhere after a fault that was not a lost position would skip changes.
+	/// </remarks>
+	private async Task<IAsyncCursor<ChangeStreamDocument<BsonDocument>>> OpenCursorAsync(CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await WatchAsync(BuildChangeStreamOptions(), cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (_confirmedPosition.IsValid
+			&& MongoDbStalePositionDetector.GetStalePositionErrorCode(ex) is not null
+			&& _recovery is { RecoveryStrategy: StalePositionRecoveryStrategy.FallbackToLatest or StalePositionRecoveryStrategy.InvokeCallback })
+		{
+			if (_recovery.RecoveryStrategy == StalePositionRecoveryStrategy.InvokeCallback)
+			{
+				// Report, then stop: InvokeCallback resumes from the earliest available position, and a change
+				// stream has no way to open before the oplog's oldest entry.
+				if (_recovery.OnPositionReset is { } onReset)
+				{
+					var args = MongoDbStalePositionDetector.CreateEventArgs(
+						ex,
+						_options.ProcessorId,
+						_confirmedPosition,
+						databaseName: _options.DatabaseName);
+					await onReset(args, cancellationToken).ConfigureAwait(false);
+				}
+
+				throw;
+			}
+
+			LogStalePositionRecovered(MongoDbStalePositionDetector.GetStalePositionErrorCode(ex)!.Value);
+			_confirmedPosition = MongoDbCdcPosition.Start;
+			_currentPosition = MongoDbCdcPosition.Start;
+			return await WatchAsync(BuildChangeStreamOptions(), cancellationToken).ConfigureAwait(false);
+		}
+	}
+
 	private ChangeStreamOptions BuildChangeStreamOptions()
 	{
 		var options = new ChangeStreamOptions { BatchSize = _options.BatchSize, MaxAwaitTime = _options.ChangeStream.MaxAwaitTime, };
@@ -563,9 +618,7 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 	{
 		using var pollActivity = CdcActivitySource.StartPollActivity("MongoDB");
 
-		var options = BuildChangeStreamOptions();
-
-		using var cursor = await WatchAsync(options, cancellationToken).ConfigureAwait(false);
+		using var cursor = await OpenCursorAsync(cancellationToken).ConfigureAwait(false);
 
 		LogConnected();
 
@@ -653,6 +706,10 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 			c.Equals(changeEvent.CollectionName, StringComparison.OrdinalIgnoreCase) ||
 			c.Equals(changeEvent.FullNamespace, StringComparison.OrdinalIgnoreCase));
 	}
+
+	[LoggerMessage(DataMongoDbEventId.CdcStalePositionRecovered, LogLevel.Warning,
+		"The saved resume token is no longer in the oplog (code {Code}); FallbackToLatest reopened the change stream at the current time. Changes in between were not delivered.")]
+	private partial void LogStalePositionRecovered(int code);
 
 	[LoggerMessage(DataMongoDbEventId.CdcStarting, LogLevel.Information, "Starting MongoDB CDC processor '{ProcessorId}'")]
 	private partial void LogStarting(string processorId);

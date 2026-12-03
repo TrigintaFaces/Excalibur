@@ -603,7 +603,7 @@ public sealed class ErasureVerificationServiceAuditShould
 	private void SetupAuditStore(IReadOnlyList<AuditEvent> events)
 	{
 		_ = A.CallTo(() => _fakeAuditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(events);
+			.Returns(new AuditPage(events, null));
 	}
 
 	#endregion

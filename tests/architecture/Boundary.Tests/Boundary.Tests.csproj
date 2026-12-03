@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Boundary.Tests</RootNamespace>
+    <!-- GeneratedConfigurationBindingParityTests binds a probe type with generated code, as shipped packages do,
+         so its detector arm exercises the real generator and not a hand-written stand-in. -->
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />

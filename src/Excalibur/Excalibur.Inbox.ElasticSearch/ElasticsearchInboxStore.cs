@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Globalization;
+using System.Text.Json;
+
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Excalibur.Data.ElasticSearch.Diagnostics;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.Dispatch;
 using Excalibur.Inbox.Observability;
 
@@ -24,8 +28,17 @@ namespace Excalibur.Inbox.ElasticSearch;
 /// share a document and be mistaken for duplicates of each other.
 /// Payloads are stored as Base64-encoded strings.
 /// </para>
+/// <para>
+/// The store serializes its own entry with generated metadata and sends and reads it through the client's
+/// transport, so what is stored does not depend on how the client was built and is the same on a trimmed or
+/// ahead-of-time compiled host. Metadata values may be strings, booleans, numbers, dates, GUIDs, JSON elements
+/// and dictionaries or lists of those; on a host without reflection-based serialization any other value type is
+/// refused with a <see cref="NotSupportedException"/> naming it, and nothing is stored.
+/// </para>
 /// </remarks>
-public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, IInboxStoreAdmin
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
+	Justification = "Coordinator store that orchestrates inbox persistence, atomic claim, lease scripts and queries through the Elasticsearch client; high coupling is inherent and cannot be reduced without fragmenting cohesive behavior.")]
+public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin
 {
 	/// <summary>Bounded retries for the optimistic-concurrency conditional delete in <see cref="ReleaseAsync"/>.</summary>
 
@@ -48,6 +61,14 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 	private int ReleaseMaxRetries => _options.MaxConcurrencyRetries;
 
 	private readonly ILogger<ElasticsearchInboxStore> _logger;
+
+	// Set once the index has been created or its mapping checked. Read before every operation, so that nothing
+	// is read from or written to an index the store has not accepted; after the first success that is one
+	// field read.
+	private volatile bool _indexReady;
+
+	// The check in flight, when there is one. Callers that arrive during it wait for it instead of racing it.
+	private Task? _indexCheck;
 	private readonly ITenantContext _tenantContext;
 	/// <summary>
 	/// Gets the tenant term this store runs under, resolved in one place so every statement it builds binds
@@ -103,26 +124,19 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		var doc = ToDocument(entry);
 		var docId = GetDocumentId(messageId, handlerType);
 
-		var response = await _client.IndexAsync(
-			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(docId)
-				.OpType(OpType.Create)
-				.Refresh(GetRefresh()),
-			cancellationToken).ConfigureAwait(false);
+		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		if (!response.Success)
 		{
 			// Version conflict means document already exists
-			if (response.ElasticsearchServerError?.Status == 409)
+			if (response.StatusCode == 409)
 			{
 				throw new InvalidOperationException(
 					$"Inbox entry already exists for message '{messageId}' and handler '{handlerType}'.");
 			}
 
 			throw new InvalidOperationException(
-				$"Failed to create inbox entry: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+				$"Failed to create inbox entry: {response.DebugInformation}");
 		}
 
 		LogCreatedEntry(messageId, handlerType);
@@ -138,24 +152,46 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		using var activity = InboxActivitySource.StartMarkProcessedActivity(messageId, handlerType);
 
 		var docId = GetDocumentId(messageId, handlerType);
-		var existing = await GetDocumentAsync(docId, cancellationToken).ConfigureAwait(false)
-			?? throw new InvalidOperationException(
-				$"Inbox entry not found for message '{messageId}' and handler '{handlerType}'.");
 
-		if (existing.Status == (int)InboxStatus.Processed)
+		// The processed check and the write are one conditional write: the write names the version the check
+		// read, so of two marks that both read an unprocessed entry exactly one lands and the other re-reads,
+		// finds it processed, and reports that.
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
 		{
-			throw new InvalidOperationException(
-				$"Inbox entry already processed for message '{messageId}' and handler '{handlerType}'.");
+			var get = await InboxDocumentTransport.GetAsync(_client, _options.IndexName, docId, cancellationToken).ConfigureAwait(false);
+			var existing = get.Source
+				?? throw new InvalidOperationException(
+					$"Inbox entry not found for message '{messageId}' and handler '{handlerType}'.");
+
+			if (existing.Status == (int)InboxStatus.Processed)
+			{
+				throw new InvalidOperationException(
+					$"Inbox entry already processed for message '{messageId}' and handler '{handlerType}'.");
+			}
+
+			existing.Status = (int)InboxStatus.Processed;
+			existing.ProcessedAt = DateTimeOffset.UtcNow;
+
+			if (await TryWriteIfUnchangedAsync(docId, existing, get, cancellationToken).ConfigureAwait(false))
+			{
+				LogProcessedEntry(messageId, handlerType);
+				return;
+			}
 		}
 
-		existing.Status = (int)InboxStatus.Processed;
-		existing.ProcessedAt = DateTimeOffset.UtcNow;
-
-		await UpdateDocumentAsync(docId, existing, cancellationToken).ConfigureAwait(false);
-		LogProcessedEntry(messageId, handlerType);
+		throw ContendedWrite("mark as processed", messageId, handlerType);
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// Processed is terminal under this mark whatever the interleaving. The mark reads the entry, and its write is
+	/// accepted only if the entry is still at the version that was read. A processed mark that lands between the
+	/// two changes the version, so this write is refused, the entry is read again, found processed, and left alone.
+	/// A read-then-unconditional-write would have put the entry back to processing from what it read earlier, and
+	/// the message would have been admitted and handled again.
+	/// </remarks>
 	public async ValueTask MarkProcessingAsync(string messageId, string handlerType, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -166,22 +202,33 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		// Durably persist the in-flight Processing status (and the LastAttemptAt stamp the stuck-processing
 		// timeout reads) BEFORE handler execution, so a concurrent delivery observes Processing via
 		// GetEntryAsync and is skipped by the at-most-once guard.
-		var existing = await GetDocumentAsync(docId, cancellationToken).ConfigureAwait(false)
-			?? throw new InvalidOperationException(
-				$"Inbox entry not found for message '{messageId}' and handler '{handlerType}'.");
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
-		// Processed is absorbing: refuse rather than demote a finalized entry back to Processing, which
-		// would re-admit the message and run the handler again.
-		if (existing.Status == (int)InboxStatus.Processed)
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
 		{
-			return;
+			var get = await InboxDocumentTransport.GetAsync(_client, _options.IndexName, docId, cancellationToken).ConfigureAwait(false);
+			var existing = get.Source
+				?? throw new InvalidOperationException(
+					$"Inbox entry not found for message '{messageId}' and handler '{handlerType}'.");
+
+			// Processed is absorbing: refuse rather than demote a finalized entry back to Processing, which
+			// would re-admit the message and run the handler again.
+			if (existing.Status == (int)InboxStatus.Processed)
+			{
+				return;
+			}
+
+			existing.Status = (int)InboxStatus.Processing;
+			existing.LastAttemptAt = DateTimeOffset.UtcNow;
+
+			if (await TryWriteIfUnchangedAsync(docId, existing, get, cancellationToken).ConfigureAwait(false))
+			{
+				LogProcessingEntry(messageId, handlerType);
+				return;
+			}
 		}
 
-		existing.Status = (int)InboxStatus.Processing;
-		existing.LastAttemptAt = DateTimeOffset.UtcNow;
-
-		await UpdateDocumentAsync(docId, existing, cancellationToken).ConfigureAwait(false);
-		LogProcessingEntry(messageId, handlerType);
+		throw ContendedWrite("mark as processing", messageId, handlerType);
 	}
 
 	/// <inheritdoc/>
@@ -202,30 +249,23 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 
 		var docId = GetDocumentId(messageId, handlerType);
 
-		var response = await _client.IndexAsync(
-			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(docId)
-				.OpType(OpType.Create)
-				.Refresh(GetRefresh()),
-			cancellationToken).ConfigureAwait(false);
+		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
-		if (response.IsValidResponse)
+		if (response.Success)
 		{
 			LogTryMarkProcessedSuccess(messageId, handlerType);
 			return true;
 		}
 
 		// 409 = already exists = duplicate
-		if (response.ElasticsearchServerError?.Status == 409)
+		if (response.StatusCode == 409)
 		{
 			LogTryMarkProcessedDuplicate(messageId, handlerType);
 			return false;
 		}
 
 		throw new InvalidOperationException(
-			$"Failed to mark inbox entry: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+			$"Failed to mark inbox entry: {response.DebugInformation}");
 	}
 
 	/// <inheritdoc/>
@@ -248,30 +288,23 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 
 		var docId = GetDocumentId(messageId, handlerType);
 
-		var response = await _client.IndexAsync(
-			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(docId)
-				.OpType(OpType.Create)
-				.Refresh(GetRefresh()),
-			cancellationToken).ConfigureAwait(false);
+		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
-		if (response.IsValidResponse)
+		if (response.Success)
 		{
 			LogTryClaimSuccess(messageId, handlerType);
 			return true;
 		}
 
 		// 409 = already exists = already claimed/processed = duplicate.
-		if (response.ElasticsearchServerError?.Status == 409)
+		if (response.StatusCode == 409)
 		{
 			LogTryClaimDuplicate(messageId, handlerType);
 			return false;
 		}
 
 		throw new InvalidOperationException(
-			$"Failed to claim inbox entry: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+			$"Failed to claim inbox entry: {response.DebugInformation}");
 	}
 
 	/// <inheritdoc/>
@@ -282,6 +315,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 
 		var docId = GetDocumentId(messageId, handlerType);
 
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+
 		// Atomic delete-unless-Processed. Capture the document's optimistic-concurrency tokens
 		// (_seq_no/_primary_term) on read and issue a CONDITIONAL delete (IfSeqNo/IfPrimaryTerm). A
 		// concurrent MarkProcessed bumps the version, so our delete fails with a version conflict instead of
@@ -289,14 +324,22 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		// the read-then-delete race the plain delete left open.
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
 		{
-			var get = await _client.GetAsync<ElasticsearchInboxDocument>(
-				_options.IndexName, docId, cancellationToken).ConfigureAwait(false);
+			var get = await InboxDocumentTransport.GetAsync(
+				_client, _options.IndexName, docId, cancellationToken).ConfigureAwait(false);
 
-			if (!get.IsValidResponse || !get.Found || get.Source is null
-				|| get.Source.Status == (int)InboxStatus.Processed)
+			if (get.Source is null || get.Source.Status == (int)InboxStatus.Processed)
 			{
 				// Absent or finalized — never delete.
 				return;
+			}
+
+			// The delete below is conditional on these. Without them it would name no version, and would remove
+			// an entry that was finished after this read.
+			if (get.SeqNo is null || get.PrimaryTerm is null)
+			{
+				throw new InvalidOperationException(
+					$"Cannot safely release the inbox claim for message '{messageId}' and handler '{handlerType}': the read "
+					+ "returned no concurrency tokens. The claim is still held.");
 			}
 
 			// Test-only seam (null in production): lets a test interleave a concurrent finalize in the
@@ -314,18 +357,262 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 				},
 				cancellationToken).ConfigureAwait(false);
 
-			if (deleteResponse.IsValidResponse)
+			// A 404 means the entry went between the read and the delete: there is no claim left to release.
+			if (deleteResponse.IsValidResponse || deleteResponse.ApiCallDetails?.HttpStatusCode == 404)
 			{
 				return;
 			}
 
 			// A 409 means another writer changed the doc between our read and conditional delete — re-read
-			// and re-evaluate (it may now be Processed → no-op). Any other failure is not retriable here.
-			if (deleteResponse.ElasticsearchServerError?.Status != 409)
+			// and re-evaluate (it may now be Processed → no-op). Any other failure means the claim is still
+			// held, and returning normally would tell the caller a message is retryable when every
+			// redelivery of it will be refused.
+			if (deleteResponse.ApiCallDetails?.HttpStatusCode != 409)
 			{
-				return;
+				throw new InvalidOperationException(
+					$"Failed to release the inbox claim for message '{messageId}' and handler '{handlerType}'; the claim "
+					+ $"is still held. {deleteResponse.DebugInformation}");
 			}
 		}
+
+		// Every attempt lost to another writer. If that writer finished or removed the entry there is nothing left
+		// to release, and saying so is not an error; otherwise the claim is still held.
+		var last = await InboxDocumentTransport.GetAsync(_client, _options.IndexName, docId, cancellationToken).ConfigureAwait(false);
+		if (last.Source is null || last.Source.Status == (int)InboxStatus.Processed)
+		{
+			return;
+		}
+
+		throw new InvalidOperationException(
+			$"Failed to release the inbox claim for message '{messageId}' and handler '{handlerType}' after "
+			+ $"{ReleaseMaxRetries} attempt(s), each refused because the entry changed first; the claim is still held.");
+	}
+
+	// Admits a Received or Failed document, or a Processing one whose recorded lease end is earlier than
+	// the node's clock, and stamps the new lease from that same clock read. A Processing document with no
+	// recorded lease (a caller-governed claim) is refused. A missing document arrives as the upsert, which
+	// is Received, so creation and takeover are one script.
+	private const string LeaseAcquireScript = """
+		long now = System.currentTimeMillis();
+		def st = ctx._source.status;
+		def exp = ctx._source.leaseExpiresAt;
+		if (!(st == params.received || st == params.failed || (st == params.processing && exp != null && exp < now))) {
+			ctx.op = 'noop'; return;
+		}
+		ctx._source.status = params.processing;
+		ctx._source.leaseExpiresAt = now + params.leaseMs;
+		ctx._source.leaseToken = params.token;
+		ctx._source.tenantId = params.tenant;
+		""";
+
+	// A failure applies only while the document is Processing under the caller's exact term. A completion is
+	// not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed mark
+	// is recorded by whoever finishes and never undone; removing the token leaves a successor's failure
+	// nothing to match.
+	private const string LeaseFinalizeScript = """
+		if (ctx._source.status == params.processed
+			|| (!params.complete && (ctx._source.status != params.processing || ctx._source.leaseToken != params.token))) {
+			ctx.op = 'noop'; return;
+		}
+		if (params.complete) {
+			ctx._source.status = params.processed;
+			ctx._source.processedAt = params.at;
+			ctx._source.remove('lastError');
+		} else {
+			ctx._source.status = params.failed;
+			ctx._source.lastError = params.error;
+			ctx._source.lastAttemptAt = params.at;
+			def prior = ctx._source.retryCount;
+			ctx._source.retryCount = (prior == null ? 0 : prior) + 1;
+		}
+		ctx._source.remove('leaseToken');
+		ctx._source.remove('leaseExpiresAt');
+		""";
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// <para>
+	/// One scripted upsert evaluated on the primary shard: the expiry comparison and the new lease end both
+	/// read the node's <c>System.currentTimeMillis()</c>, so no processor's clock takes part in the takeover.
+	/// Two concurrent acquisitions are serialized by the document version; the loser's update conflicts, is
+	/// re-run, and finds a live lease.
+	/// </para>
+	/// <para>
+	/// A <see cref="InboxStatus.Processing"/> document with no recorded lease (a claim taken through
+	/// <see cref="TryClaimAsync(string, string, CancellationToken)"/>) is never admitted.
+	/// </para>
+	/// </remarks>
+	public async ValueTask<LeaseToken?> TryAcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+
+		var token = Guid.NewGuid().ToString("N");
+		var docId = GetDocumentId(messageId, handlerType);
+		var tenant = CurrentTenantPartition.TenantId;
+		var leaseMs = (long)leaseDuration.TotalMilliseconds;
+		var upsert = new ElasticsearchInboxDocument
+		{
+			MessageId = messageId,
+			HandlerType = handlerType,
+			MessageType = "Unknown",
+			Status = (int)InboxStatus.Received,
+			ReceivedAt = DateTimeOffset.UtcNow,
+		};
+
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
+		{
+			var response = await InboxDocumentTransport.UpdateByScriptAsync(
+				_client,
+				_options.IndexName,
+				docId,
+				LeaseAcquireScript,
+				parameters =>
+				{
+					parameters.WriteNumber("received", (int)InboxStatus.Received);
+					parameters.WriteNumber("processing", (int)InboxStatus.Processing);
+					parameters.WriteNumber("failed", (int)InboxStatus.Failed);
+					parameters.WriteNumber("leaseMs", leaseMs);
+					parameters.WriteString("token", token);
+					parameters.WriteString("tenant", tenant);
+				},
+				upsert,
+				RefreshQuery,
+				cancellationToken).ConfigureAwait(false);
+
+			if (response.Success)
+			{
+				if (response.Result is "created" or "updated")
+				{
+					LogTryClaimSuccess(messageId, handlerType);
+					return new LeaseToken(token);
+				}
+
+				LogTryClaimDuplicate(messageId, handlerType);
+				return null;
+			}
+
+			// 409: a concurrent writer changed the document under this update. Re-run the script against
+			// the new version, which decides afresh.
+			if (response.StatusCode != 409)
+			{
+				throw new InvalidOperationException(
+					$"Failed to acquire inbox lease: {response.DebugInformation}");
+			}
+		}
+
+		// Every attempt lost to another writer, so the script never decided. That is not "a live lease is held
+		// elsewhere", which is what null means to the caller, and reporting it as that would have the message
+		// skipped as in flight when nobody may be holding it.
+		throw ContendedWrite("acquire a lease on", messageId, handlerType);
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> CompleteAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		var done = await FinalizeUnderLeaseAsync(messageId, handlerType, lease, complete: true, error: null, cancellationToken)
+			.ConfigureAwait(false);
+
+		if (done)
+		{
+			LogProcessedEntry(messageId, handlerType);
+		}
+
+		return done;
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> FailAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+		ArgumentNullException.ThrowIfNull(errorMessage);
+
+		var done = await FinalizeUnderLeaseAsync(messageId, handlerType, lease, complete: false, errorMessage, cancellationToken)
+			.ConfigureAwait(false);
+
+		if (done)
+		{
+			LogFailedEntry(messageId, handlerType, errorMessage);
+		}
+
+		return done;
+	}
+
+	private async Task<bool> FinalizeUnderLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		bool complete,
+		string? error,
+		CancellationToken cancellationToken)
+	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var docId = GetDocumentId(messageId, handlerType);
+		var at = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
+		{
+			var response = await InboxDocumentTransport.UpdateByScriptAsync(
+				_client,
+				_options.IndexName,
+				docId,
+				LeaseFinalizeScript,
+				parameters =>
+				{
+					parameters.WriteNumber("processing", (int)InboxStatus.Processing);
+					parameters.WriteNumber("processed", (int)InboxStatus.Processed);
+					parameters.WriteNumber("failed", (int)InboxStatus.Failed);
+					parameters.WriteString("token", lease.Value);
+					parameters.WriteBoolean("complete", complete);
+					parameters.WriteString("error", error ?? string.Empty);
+					parameters.WriteString("at", at);
+				},
+				upsert: null,
+				RefreshQuery,
+				cancellationToken).ConfigureAwait(false);
+
+			if (response.Success)
+			{
+				// A completion that found the document already processed reports the mark that stands.
+				return response.Result == "updated"
+					|| (complete && await IsProcessedAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false));
+			}
+
+			if (response.StatusCode == 404)
+			{
+				return false;
+			}
+
+			if (response.StatusCode != 409)
+			{
+				throw new InvalidOperationException(
+					$"Failed to finalize inbox lease for message '{messageId}' and handler '{handlerType}': "
+					+ response.DebugInformation);
+			}
+		}
+
+		// Every attempt lost to another writer, so nothing was decided and nothing was written. False means the
+		// lease had lapsed or the entry is gone; neither has been established here.
+		throw ContendedWrite(complete ? "complete the lease on" : "record a failure under the lease on", messageId, handlerType);
 	}
 
 	/// <inheritdoc/>
@@ -428,13 +715,14 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		CancellationToken cancellationToken)
 	{
 		using var activity = InboxActivitySource.StartMarkFailedActivity(messageId, handlerType);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
 		{
-			var get = await _client.GetAsync<ElasticsearchInboxDocument>(
-				_options.IndexName, docId, cancellationToken).ConfigureAwait(false);
+			var get = await InboxDocumentTransport.GetAsync(
+				_client, _options.IndexName, docId, cancellationToken).ConfigureAwait(false);
 
-			if (!get.IsValidResponse || !get.Found || get.Source is null)
+			if (get.Source is null)
 			{
 				return InboxMarkFailedOutcome.EntryNotFound;
 			}
@@ -450,20 +738,22 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 
 			existing.Status = (int)InboxStatus.Failed;
 			existing.LastError = errorMessage;
+			existing.LeaseToken = null;
+			existing.LeaseExpiresAt = null;
 			existing.RetryCount = exactRetryCount ?? (existing.RetryCount + 1);
 			existing.LastAttemptAt = DateTimeOffset.UtcNow;
 
-			var response = await _client.IndexAsync(
+			var response = await FrameworkDocumentTransport.WriteAsync(
+				_client,
+				_options.IndexName,
+				docId,
 				existing,
-				idx => idx
-					.Index(_options.IndexName)
-					.Id(docId)
-					.IfSeqNo(get.SeqNo)
-					.IfPrimaryTerm(get.PrimaryTerm)
-					.Refresh(GetRefresh()),
+				ElasticsearchInboxJson.Document,
+				string.Create(CultureInfo.InvariantCulture, $"if_seq_no={get.SeqNo}&if_primary_term={get.PrimaryTerm}&{RefreshQuery}"),
+				configuration: null,
 				cancellationToken).ConfigureAwait(false);
 
-			if (response.IsValidResponse)
+			if (response.Success)
 			{
 				LogFailedEntry(messageId, handlerType, errorMessage);
 
@@ -473,11 +763,11 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			// A 409 means another writer changed the document between the read and the conditional index, so
 			// the status this iteration decided on is stale. Nothing was written; re-read and decide again.
 			// Any other failure is not retriable here and is not silently reported as an outcome.
-			if (response.ElasticsearchServerError?.Status != 409)
+			if (response.StatusCode != 409)
 			{
 				throw new InvalidOperationException(
 					$"Failed to mark inbox entry as failed for message '{messageId}' and handler '{handlerType}': "
-					+ (response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"));
+					+ response.DebugInformation);
 			}
 		}
 
@@ -496,52 +786,124 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		int batchSize,
 		CancellationToken cancellationToken)
 	{
-		var mustClauses = new List<Query>
-		{
-			new TermQuery { Field = "status", Value = (int)InboxStatus.Failed },
-			new NumberRangeQuery("retryCount") { Lt = maxRetries },
-		};
+		// A Processing document whose lease has run out belongs to a processor that died holding it, and this
+		// read is the only one that ever offers it again; its expired lease is its own age criterion. The
+		// lease acquisition the drain issues next decides the takeover on the node's clock, so this read only
+		// nominates candidates.
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-		if (olderThan.HasValue)
-		{
-			mustClauses.Add(
-				new DateRangeQuery("lastAttemptAt") { Lt = (DateMath)olderThan.Value.DateTime });
-		}
+		var response = await FrameworkDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			body =>
+			{
+				body.WriteNumber("size", batchSize);
+				body.WriteStartObject("query");
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteLessThan(body, "retryCount", maxRetries);
+				body.WriteEndArray();
+				body.WriteStartArray("should");
 
-		var response = await _client.SearchAsync<ElasticsearchInboxDocument>(s => s
-			.Index(_options.IndexName)
-			.Size(batchSize)
-			.Query(q => q.Bool(b => b.Must(mustClauses.ToArray()))),
+				// Failed, and last attempted before the cutoff when one is given.
+				body.WriteStartObject();
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteStatusTerm(body, InboxStatus.Failed);
+				if (olderThan.HasValue)
+				{
+					body.WriteStartObject();
+					body.WriteStartObject("range");
+					body.WriteStartObject("lastAttemptAt");
+					body.WriteString("lt", olderThan.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+					body.WriteEndObject();
+					body.WriteEndObject();
+					body.WriteEndObject();
+				}
+
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
+
+				// Processing under a lease that has run out.
+				body.WriteStartObject();
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteStatusTerm(body, InboxStatus.Processing);
+				WriteLessThan(body, "leaseExpiresAt", now);
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
+
+				body.WriteEndArray();
+				body.WriteNumber("minimum_should_match", 1);
+				body.WriteEndObject();
+				body.WriteEndObject();
+			},
+			ElasticsearchInboxJson.Document,
+			scroll: null,
 			cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		// A search Elasticsearch did not answer is not an empty inbox.
+		if (!response.Success)
 		{
-			return [];
+			throw new InvalidOperationException($"Failed to search inbox index '{_options.IndexName}': {response.DebugInformation}");
 		}
 
-		return response.Documents.Select(FromDocument);
+		return response.Hits.Select(static hit => FromDocument(hit.Source));
+	}
+
+	private static void WriteStatusTerm(Utf8JsonWriter writer, InboxStatus status)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("term");
+		writer.WriteNumber("status", (int)status);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	private static void WriteLessThan(Utf8JsonWriter writer, string field, long value)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("range");
+		writer.WriteStartObject(field);
+		writer.WriteNumber("lt", value);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+		writer.WriteEndObject();
 	}
 
 	/// <inheritdoc/>
 	public async ValueTask<IEnumerable<InboxEntry>> GetAllTenantsEntriesAsync(CancellationToken cancellationToken)
 	{
-		var response = await _client.SearchAsync<ElasticsearchInboxDocument>(s => s
-			.Index(_options.IndexName)
-			.Size(10000)
-			.Query(q => q.MatchAll(new MatchAllQuery())),
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var response = await FrameworkDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			static body =>
+			{
+				body.WriteNumber("size", 10000);
+				FrameworkDocumentTransport.WriteMatchAll(body);
+			},
+			ElasticsearchInboxJson.Document,
+			scroll: null,
 			cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		// A search Elasticsearch did not answer is not an empty inbox.
+		if (!response.Success)
 		{
-			return [];
+			throw new InvalidOperationException($"Failed to search inbox index '{_options.IndexName}': {response.DebugInformation}");
 		}
 
-		return response.Documents.Select(FromDocument);
+		return response.Hits.Select(static hit => FromDocument(hit.Source));
 	}
 
 	/// <inheritdoc/>
 	public async ValueTask<InboxStatistics> GetAllTenantsStatisticsAsync(CancellationToken cancellationToken)
 	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+
 		// Compute statistics with server-side counts rather than materializing up to 10k documents
 		// into memory and aggregating client-side.
 		var total = await CountAsync(new MatchAllQuery(), cancellationToken).ConfigureAwait(false);
@@ -570,13 +932,17 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 	{
 		var request = new CountRequest(_options.IndexName) { Query = query };
 		var response = await _client.CountAsync(request, cancellationToken).ConfigureAwait(false);
-		return response.IsValidResponse ? (int)response.Count : 0;
+		// Zero is an answer; a count Elasticsearch refused is not zero.
+		return response.IsValidResponse
+			? (int)response.Count
+			: throw new InvalidOperationException($"Failed to count inbox entries in '{_options.IndexName}': {response.DebugInformation}");
 	}
 
 	/// <inheritdoc/>
 	public async ValueTask<int> CleanupAllTenantsProcessedEntriesAsync(DateTimeOffset olderThan, CancellationToken cancellationToken)
 	{
 		using var activity = InboxActivitySource.StartCleanupActivity();
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		// Strictly older-than cutoff: only entries PROCESSED before `olderThan` are deleted. An entry
 		// processed exactly at `olderThan` is retained. Previously this issued a MatchAll query
@@ -609,6 +975,12 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 									.Field(doc => doc.ProcessedAt)
 									.Lt(cutoff)))))),
 			cancellationToken).ConfigureAwait(false);
+
+		if (!response.IsValidResponse)
+		{
+			throw new InvalidOperationException(
+				$"Failed to clean up processed inbox entries in '{_options.IndexName}': {response.DebugInformation}");
+		}
 
 		var deleted = (int)(response.Deleted ?? 0);
 		LogCleanedUpEntries(deleted);
@@ -657,16 +1029,70 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 	/// </summary>
 	private const int MaxDocumentIdUtf8Bytes = 512;
 
-	private Refresh GetRefresh() =>
+	// The refresh policy, as the query-string term the document writes carry.
+	private string RefreshQuery =>
 		_options.RefreshPolicy switch
 		{
 			// Total over the enumeration by construction. The string form this replaced compared ordinally
 			// against two literals and quietly used the fall-through for everything else, so a typo
 			// configured a policy the consumer never chose.
-			ElasticsearchRefreshPolicy.Immediate => Refresh.True,
-			ElasticsearchRefreshPolicy.None => Refresh.False,
-			_ => Refresh.WaitFor,
+			ElasticsearchRefreshPolicy.Immediate => "refresh=true",
+			ElasticsearchRefreshPolicy.None => "refresh=false",
+			_ => "refresh=wait_for",
 		};
+
+	// Stores the entry only if no document has its identifier yet; an existing one is reported as a 409.
+	private async Task<DocumentWriteResult> CreateDocumentAsync(string docId, ElasticsearchInboxDocument doc, CancellationToken cancellationToken)
+	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		return await FrameworkDocumentTransport.CreateAsync(
+			_client,
+			_options.IndexName,
+			docId,
+			doc,
+			ElasticsearchInboxJson.Document,
+			RefreshQuery,
+			configuration: null,
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Creates the index with the store's mapping, or checks the mapping of one that exists, before the first
+	/// operation of any kind against it.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">
+	/// The index exists with a mapping the store did not give it, or Elasticsearch could not be asked. Nothing is
+	/// created in or searched from an index the store has not accepted, and the check is made again on the next call.
+	/// </exception>
+	private async ValueTask EnsureIndexAsync(CancellationToken cancellationToken)
+	{
+		while (!_indexReady)
+		{
+			var mine = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			if (Interlocked.CompareExchange(ref _indexCheck, mine.Task, null) is { } inFlight)
+			{
+				// Another caller is creating or checking the index. A request sent to an index that is still being
+				// created is refused, so wait for that caller and then look again; if it failed, this one tries.
+				await inFlight.WaitAsync(cancellationToken).ConfigureAwait(false);
+				continue;
+			}
+
+			try
+			{
+				if (await InboxIndex.EnsureAsync(_client, _options.IndexName, cancellationToken).ConfigureAwait(false) is { } unusable)
+				{
+					throw new InvalidOperationException(unusable);
+				}
+
+				_indexReady = true;
+			}
+			finally
+			{
+				Volatile.Write(ref _indexCheck, null);
+				mine.SetResult();
+			}
+		}
+	}
 
 	private static ElasticsearchInboxDocument ToDocument(InboxEntry entry) =>
 		new()
@@ -708,30 +1134,52 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 
 	private async Task<ElasticsearchInboxDocument?> GetDocumentAsync(string docId, CancellationToken cancellationToken)
 	{
-		var response = await _client.GetAsync<ElasticsearchInboxDocument>(
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var response = await InboxDocumentTransport.GetAsync(
+			_client,
 			_options.IndexName,
 			docId,
 			cancellationToken).ConfigureAwait(false);
 
-		return response.IsValidResponse && response.Found ? response.Source : null;
+		return response.Source;
 	}
 
-	private async Task UpdateDocumentAsync(string docId, ElasticsearchInboxDocument doc, CancellationToken cancellationToken)
+	/// <summary>
+	/// Writes <paramref name="doc"/> only if the stored entry is still at the version <paramref name="read"/> was
+	/// read at. This is the store's only way to rewrite an entry it read, so a status decided on a read cannot be
+	/// written over an entry that has since changed.
+	/// </summary>
+	/// <returns>
+	/// <see langword="true"/> when the write landed; <see langword="false"/> when the entry changed first and
+	/// nothing was written.
+	/// </returns>
+	private async Task<bool> TryWriteIfUnchangedAsync(
+		string docId, ElasticsearchInboxDocument doc, InboxDocumentRead read, CancellationToken cancellationToken)
 	{
-		var response = await _client.IndexAsync(
+		var response = await FrameworkDocumentTransport.WriteAsync(
+			_client,
+			_options.IndexName,
+			docId,
 			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(docId)
-				.Refresh(GetRefresh()),
+			ElasticsearchInboxJson.Document,
+			string.Create(CultureInfo.InvariantCulture, $"if_seq_no={read.SeqNo}&if_primary_term={read.PrimaryTerm}&{RefreshQuery}"),
+			configuration: null,
 			cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		if (response.Success)
 		{
-			throw new InvalidOperationException(
-				$"Failed to update inbox document: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+			return true;
 		}
+
+		return response.StatusCode == 409
+			? false
+			: throw new InvalidOperationException($"Failed to update inbox document: {response.DebugInformation}");
 	}
+
+	private InvalidOperationException ContendedWrite(string operation, string messageId, string handlerType) =>
+		new(
+			$"Failed to {operation} the inbox entry for message '{messageId}' and handler '{handlerType}' after "
+			+ $"{ReleaseMaxRetries} attempt(s), each refused because the entry changed first. Nothing was written.");
 
 	[LoggerMessage(DataElasticsearchEventId.DocumentIndexed, LogLevel.Debug,
 		"Created inbox entry for message '{MessageId}' and handler '{HandlerType}'")]

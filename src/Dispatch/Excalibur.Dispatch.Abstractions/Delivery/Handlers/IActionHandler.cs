@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-namespace Excalibur.Dispatch.Delivery;
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler for an action with no return value. <b>This is the recommended handler interface for commands.</b>
@@ -26,10 +26,6 @@ namespace Excalibur.Dispatch.Delivery;
 /// Handlers are resolved from dependency injection and should be registered with appropriate
 /// lifetime (typically scoped or transient).
 /// </para>
-/// <para>
-/// For advanced scenarios requiring direct control over <see cref="IMessageResult"/>
-/// (e.g., cache hits, custom result metadata), use <see cref="IDispatchHandler{TMessage}"/> instead.
-/// </para>
 /// </remarks>
 public interface IActionHandler<in TAction>
 	where TAction : IDispatchAction
@@ -38,13 +34,14 @@ public interface IActionHandler<in TAction>
 	/// Handles the specified action asynchronously.
 	/// </summary>
 	/// <param name="action"> The action to handle. </param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous operation. </returns>
+	/// <returns> A value task representing the asynchronous operation; a synchronously completing handler allocates nothing for it. </returns>
 	/// <remarks>
 	/// Implementations should respect the cancellation token and handle exceptions appropriately. The framework ensures this method is
 	/// called within the message processing pipeline with proper context.
 	/// </remarks>
-	Task HandleAsync(TAction action, CancellationToken cancellationToken);
+	ValueTask HandleAsync(TAction action, IMessageContext context, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -67,11 +64,6 @@ public interface IActionHandler<in TAction>
 /// <item><description>Validation operations that return detailed results</description></item>
 /// <item><description>Calculation or transformation operations</description></item>
 /// </list>
-/// <para>
-/// For advanced scenarios requiring direct control over <see cref="IMessageResult{TResult}"/>
-/// (e.g., a result served from cache, custom result metadata), use
-/// <see cref="IDispatchHandler{TMessage}"/> instead.
-/// </para>
 /// </remarks>
 public interface IActionHandler<in TAction, TResult>
 	where TAction : IDispatchAction<TResult>
@@ -80,11 +72,12 @@ public interface IActionHandler<in TAction, TResult>
 	/// Handles the specified action and returns a result asynchronously.
 	/// </summary>
 	/// <param name="action"> The action to handle. </param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task containing the result of the action. </returns>
+	/// <returns> A value task containing the result of the action; a synchronously completing handler allocates nothing for it. </returns>
 	/// <remarks>
 	/// Implementations should respect the cancellation token and handle exceptions appropriately. The returned result will be wrapped in an
 	/// IMessageResult by the framework for transport across boundaries.
 	/// </remarks>
-	Task<TResult> HandleAsync(TAction action, CancellationToken cancellationToken);
+	ValueTask<TResult> HandleAsync(TAction action, IMessageContext context, CancellationToken cancellationToken);
 }

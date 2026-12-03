@@ -62,6 +62,8 @@ public sealed partial class MqttOutboundCloudEventsShould
 		wire.UserProperties.Where(property => property.Name == "X-Custom").ShouldHaveSingleItem().Value.ShouldBe("upper");
 		wire.UserProperties.ShouldNotContain(property => property.Value == "forged-id" || property.Value == "forged-type");
 		wire.UserProperties.ShouldNotContain(property => property.Name == "cloudevent");
+		wire.UserProperties.Where(property => property.Name == "message-id").ShouldHaveSingleItem().Value
+			.ShouldBe(message.Id, "the message id travels on the CloudEvents path too, apart from the event's own id");
 	}
 
 	[Fact]
@@ -80,8 +82,9 @@ public sealed partial class MqttOutboundCloudEventsShould
 		Encoding.UTF8.GetString(wire.Payload.ToArray()).ShouldBe("ordinary-body");
 		wire.ContentType.ShouldBe("text/plain");
 		wire.Retain.ShouldBeFalse("CloudEvents retain configuration must not change ordinary messages");
-		wire.UserProperties.ShouldHaveSingleItem().Name.ShouldBe("x-client");
-		wire.UserProperties[0].Value.ShouldBe("ordinary");
+		// Exactly the caller's property and the message id; nothing from the CloudEvents registration.
+		wire.UserProperties.Select(property => (property.Name, property.Value)).ShouldBe(
+			[("x-client", "ordinary"), ("message-id", message.Id)]);
 		Encoding.UTF8.GetString(wire.CorrelationData.ShouldNotBeNull()).ShouldBe("ordinary-request");
 	}
 

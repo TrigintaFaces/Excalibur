@@ -36,22 +36,6 @@ public sealed class DispatchOptions
 	/// <value>The current <see cref="MessageBufferSize"/> value.</value>
 	[Range(1, int.MaxValue)]
 	public int MessageBufferSize { get; set; } = 1024;
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to synthesize pipeline profiles from the enabled
-	/// feature set when no profile has been registered.
-	/// <para>
-	/// <b>This setting currently has no observable effect, in either position.</b> Profile synthesis is
-	/// guarded on no profile being registered, and the profile registry registers six default profiles
-	/// in its constructor, so that condition never holds and synthesis does not run whether this is
-	/// <see langword="true"/> or <see langword="false"/>. Setting it changes nothing about the
-	/// pipelines your host builds. It is documented here rather than silently, because the property is
-	/// part of the shipped surface and reads as a feature switch.
-	/// </para>
-	/// </summary>
-	/// <value>The current <see cref="EnablePipelineSynthesis"/> value.</value>
-	public bool EnablePipelineSynthesis { get; set; } = true;
-
 	/// <summary>
 	/// Gets or sets feature flag configuration for optional Dispatch capabilities.
 	/// </summary>
@@ -129,6 +113,34 @@ public sealed class DispatchFeatureOptions
 	/// </summary>
 	/// <value><see langword="false"/> by default.</value>
 	public bool EnableTransactions { get; set; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether streaming dispatch may run while authentication or
+	/// authorization middleware is registered.
+	/// </summary>
+	/// <remarks>
+	/// Streaming and progress dispatch invoke the handler directly and do not run the middleware pipeline.
+	/// When an authentication- or authorization-stage middleware applies to documents, those calls are
+	/// refused with <see cref="InvalidOperationException"/>, because the check the consumer registered
+	/// would not run. Set this to <see langword="true"/> only when every streaming handler performs its
+	/// own authorization.
+	/// </remarks>
+	/// <value><see langword="false"/> by default.</value>
+	public bool AllowStreamingWithoutPipelineSecurity { get; set; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether the in-process handlers of one event run concurrently.
+	/// </summary>
+	/// <remarks>
+	/// The handlers of one event share the dispatch's service scope. By default they run one after another,
+	/// so two handlers that resolve the same scoped service (a connection, a unit of work) never use it at the
+	/// same time. Every handler runs even when an earlier one fails; one failure is rethrown as itself and
+	/// several as an <see cref="AggregateException"/>. Set this to <see langword="true"/> to start every
+	/// handler before awaiting any, with the same fault handling; the scoped services they share must then be
+	/// safe for concurrent use.
+	/// </remarks>
+	/// <value><see langword="false"/> by default.</value>
+	public bool RunEventHandlersConcurrently { get; set; }
 }
 
 /// <summary>

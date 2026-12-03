@@ -18,17 +18,6 @@ internal sealed class TimeAwareSchedulerOptionsValidator : IValidateOptions<Time
 
 		var failures = new List<string>();
 
-		// Root-level range checks
-		if (options.HeavyOperationMultiplier is < 1.0 or > 5.0)
-		{
-			failures.Add($"{nameof(TimeAwareSchedulerOptions.HeavyOperationMultiplier)} must be between 1.0 and 5.0 (was {options.HeavyOperationMultiplier}).");
-		}
-
-		if (options.ComplexOperationMultiplier is < 1.0 or > 3.0)
-		{
-			failures.Add($"{nameof(TimeAwareSchedulerOptions.ComplexOperationMultiplier)} must be between 1.0 and 3.0 (was {options.ComplexOperationMultiplier}).");
-		}
-
 		// SchedulerTimeoutOptions range checks
 		var minScheduleRetrieval = TimeSpan.FromSeconds(5);
 		var maxScheduleRetrieval = TimeSpan.FromMinutes(5);

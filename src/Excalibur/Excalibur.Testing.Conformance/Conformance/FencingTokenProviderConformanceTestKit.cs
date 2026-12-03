@@ -168,12 +168,18 @@ public abstract class FencingTokenProviderConformanceTestKit : ConformanceTestKi
 	{
 		if (!StoreCanHoldAnUnadvancedMark)
 		{
-			// Not a silent return: the declaration is asserted, so a provider that claims this state and
-			// then leaves the branch unreachable reddens here rather than reporting a pass.
-			Require(!StoreCanHoldAnUnadvancedMark,
-				"a suite declaring that its store holds an unadvanced mark must reach the arm below");
+			SkipArm(
+				nameof(UnadvancedMark_IsReportedAsNoTokenAndRefusesEveryToken),
+				capability: null,
+				reason: "The suite does not declare that its store can hold a mark-bearing artifact that was "
+					+ "never advanced, so the state is not constructed. Recorded rather than returned silently: "
+					+ "an arm that returns early is indistinguishable in every test runner from one that ran and "
+					+ "passed, and this is the arm that catches an unadvanced mark being read as a real mark of "
+					+ "zero. If the store CAN reach that state, declare it and override the construction.");
 			return;
 		}
+
+		RecordArmExecuted(nameof(UnadvancedMark_IsReportedAsNoTokenAndRefusesEveryToken));
 
 		var resourceId = NewResourceId();
 		await CreateUnadvancedMarkAsync(resourceId).ConfigureAwait(false);
@@ -309,13 +315,18 @@ public abstract class FencingTokenProviderConformanceTestKit : ConformanceTestKi
 	{
 		if (!ProviderMintsItsOwnTokens)
 		{
-			// Not a silent skip: a read-native provider reads one stable value N times, so this arm would
-			// pass without testing anything. Asserting the gate keeps the arm failing if a suite claims to
-			// read natively and then leaves this unreachable branch as its only concurrency evidence.
-			Require(!ProviderMintsItsOwnTokens,
-				"a read-native suite owes a concurrency arm against its substrate's transition mechanism");
+			SkipArm(
+				nameof(ConcurrentEstablishes_YieldDistinctTokens),
+				capability: null,
+				reason: "The suite declares a provider that reads its substrate's own counter. Racing it would "
+					+ "read one stable value several times and pass without testing anything, so the arm does "
+					+ "not run. Recorded rather than returned silently: such a suite owes a concurrency arm of "
+					+ "its own against the substrate's transition mechanism, and a silent return would stand in "
+					+ "for it.");
 			return;
 		}
+
+		RecordArmExecuted(nameof(ConcurrentEstablishes_YieldDistinctTokens));
 
 		const int Racers = 8;
 		var resourceId = NewResourceId();

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // -----------------------------------------------------------------------
 // Excalibur.Data.Firestore -- Getting Started Sample
@@ -45,6 +45,10 @@ builder.Services.AddExcaliburFirestore(firestore =>
     // Default collection used when the partition key does not override it.
     firestore.CollectionName("items");
 });
+
+// The health check below is read through HealthCheckService, which exists only once health checks are
+// registered. AddFirestoreHealthCheck adds the provider's own check.
+builder.Services.AddHealthChecks().AddFirestoreHealthCheck();
 
 // ---------------------------------------------------------------------------
 // Option B (commented): Register from IConfiguration via builder

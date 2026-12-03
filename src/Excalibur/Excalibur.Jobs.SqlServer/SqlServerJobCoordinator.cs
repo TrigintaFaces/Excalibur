@@ -305,13 +305,25 @@ public sealed partial class SqlServerJobCoordinator : IJobLockProvider, IJobRegi
 			resultData = SerializePayload(result);
 		}
 
+		// Expired completions are swept here, on the write that grows the table, the same way stale instances
+		// are swept when instances are read. The shipped schema indexes CompletedAt for this range delete.
+		var cleanupSql = $"""
+			DELETE FROM [{_schema}].[Completions]
+			WHERE [CompletedAt] < @RetentionCutoff
+			""";
+
 		var sql = $"""
 			INSERT INTO [{_schema}].[Completions] ([JobKey], [InstanceId], [Success], [ResultData], [CompletedAt])
 			VALUES (@JobKey, @InstanceId, @Success, @ResultData, @CompletedAt)
 			""";
 
+		var now = _timeProvider.GetUtcNow();
+
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+		_ = await connection.ExecuteAsync(cleanupSql, new { RetentionCutoff = now - _options.CompletionRetention })
+			.ConfigureAwait(false);
 
 		_ = await connection.ExecuteAsync(sql, new
 		{
@@ -319,7 +331,7 @@ public sealed partial class SqlServerJobCoordinator : IJobLockProvider, IJobRegi
 			InstanceId = instanceId,
 			Success = success,
 			ResultData = resultData,
-			CompletedAt = _timeProvider.GetUtcNow()
+			CompletedAt = now
 		}).ConfigureAwait(false);
 
 		LogJobCompletionReported(jobKey, instanceId, success ? "Success" : "Failed");

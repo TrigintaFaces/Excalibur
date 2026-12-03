@@ -49,7 +49,6 @@ For pipeline validation, run `samples/10-aot/Excalibur.Dispatch.Aot.Sample` as a
 
 ```csharp
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 
 public sealed record CreateOrderCommand(Guid OrderId) : IDispatchAction;
 public sealed record GetOrderQuery(Guid OrderId) : IDispatchAction<OrderDto>;
@@ -65,7 +64,7 @@ public interface IOrderApplication
 [AutoRegister]
 public sealed class CreateOrderHandler(IOrderApplication application) : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken) =>
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken) =>
         application.CreateAsync(message.OrderId, cancellationToken);
 }
 ```
@@ -75,12 +74,23 @@ public sealed class CreateOrderHandler(IOrderApplication application) : IActionH
 ```csharp
 var services = new ServiceCollection();
 
-// AOT-safe: source-generated handler registration (zero reflection)
-services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
+// One call states the source-generation relationship: generated handler registration (zero
+// reflection), the event serializer generated over your JsonSerializerContext, every domain event
+// type the context declares, and the same context as the type-info resolver the event encoder uses
+// to serialize events above every event store.
+services.AddDispatch(dispatch => dispatch.UseSourceGeneration(AppJsonSerializerContext.Default));
 
 // Register source-generated DI services
 services.AddGeneratedServices();
 ```
+
+`UseSourceGeneration(context)` is generated into your project beside `AddDiscoveredHandlers()`, so it
+exists once the project declares at least one handler. It is equivalent to calling
+`AddDiscoveredHandlers()` and `services.AddAotEventSerializer(context)`; event types the context
+declares need no separate `AddEventTypes<T>()` call. Event stores do not serialize: events reach them
+already encoded by the host's serializer and this context. Under Native AOT an event-sourced host with
+no source-generated event serializer is refused at startup, naming `AddAotEventSerializer`, rather than
+failing at the first append.
 
 ### 4. Handler Activation and Context Binding
 
@@ -165,13 +175,16 @@ does not establish compatibility; a clean publish is an acceptance objective, no
 
 When you build with `Excalibur.Dispatch` referenced, its bundled generators produce the following compile-time code:
 
-### Handler Factory (`PrecompiledHandlerRegistry.g.cs`)
+### Handler dispatch table (`PrecompiledDirectActionDispatch.g.cs`)
 
-The `HandlerRegistrySourceGenerator` discovers supported handler implementations and generates resolution code:
-
-The generator emits its own `PrecompiledHandlerRegistry` implementation from application handlers. Do not paste a handwritten registry into the application: it would compete with generated declarations. See `src/Dispatch/Excalibur.Dispatch.SourceGenerators/` for the implementation; the application-facing registration calls above remain the consumer entry point.
-
-`ResolveHandlerType` uses a compiler-generated switch expression — no `Type.GetType()`, no reflection, no runtime assembly scanning.
+The `HandlerRegistrySourceGenerator` discovers supported handler implementations and emits a module
+initializer that registers one closed, typed invoker per (message, handler) pair. The dispatcher builds each
+discovered handler's plan from that invoker under JIT and Native AOT alike, including a handler resolved from a
+DI scope because it depends on a scoped service, so a discovered handler never
+falls back to the untyped `IHandlerInvoker` path and its response is not boxed through `object`. Handlers the
+generator did not see still dispatch, through the untyped path under Native AOT. The generator also emits
+`AddDiscoveredHandlers()` (`GeneratedHandlerRegistrationExtensions.g.cs`) for registration without assembly
+scanning. Do not paste handwritten copies of generated declarations into the application.
 
 ### Message Type Metadata (`DiscoveredMessageTypeMetadata.g.cs`)
 
@@ -222,15 +235,52 @@ application path against real infrastructure. Existing Dapper request execution 
 ### SQL Server: the driver is not trim-clean, and that is not something this framework can fix
 
 A strict `PublishAot` of an application on the SQL Server path **will not be warning-free**, and the
-warnings do not come from this framework. Measured against `Microsoft.Data.SqlClient` 7.1.1 on a
-publish of a SQL Server plus Elasticsearch configuration: **54 trim and AOT analysis errors, every one
-of them raised inside the driver or the configuration stack it pulls in** — 48 in
-`Microsoft.Data.SqlClient`, 5 in `System.Configuration`, 1 in `Microsoft.Data.SqlTypes`, and **none in
-framework assemblies**. The framework's SQL Server packages set `IsAotCompatible`, which is a claim
-about their own IL and is accurate; it is not a claim that your publish inherits a clean graph, because
-no package can make that claim on another package's behalf.
+warnings do not come from this framework. The framework's SQL Server packages set `IsAotCompatible`,
+which is a claim about their own IL and is accurate; it is not a claim that your publish inherits a
+clean graph, because no package can make that claim on another package's behalf.
 
-The three areas the analyzer names, so you can judge whether they matter to you:
+**What is durable, and is the part worth acting on: every one of these diagnostics is raised inside
+the driver or the configuration stack it pulls in, and none is raised in a framework assembly.**
+
+The count is version-dependent and depends on how you count, so measure it rather than quoting a
+number from this page. Measured 2026-11-19 on a strict `win-x64` publish of a SQL Server plus
+Elasticsearch configuration, counting lines that carry an `IL` diagnostic code:
+
+| `Microsoft.Data.SqlClient` | diagnostics | strict publish |
+| --- | --- | --- |
+| 7.1.1 | 57 (50 distinct) | fails |
+| 7.1.2 | 57 (50 distinct) | fails |
+| 8.0.0-preview1 | 27 | fails |
+
+*(Counting is genuinely ambiguous here — the same publish yields 57 lines, 50 distinct messages, and
+48 with a parseable member name, because one member can raise the same code several times. Quote the
+rule with the number or the number means nothing. An earlier revision of this page stated "54 … 48 in
+`Microsoft.Data.SqlClient`, 5 in `System.Configuration`, 1 in `Microsoft.Data.SqlTypes`"; that total
+was produced under a third rule and its components were mislabeled.)*
+
+**Which driver features these affect — this is how to tell whether any of it reaches you.** At 7.1.1
+they group as: telemetry via `DiagnosticSource` and `EventSource` (17), CLR user-defined types and the
+SMI serialization path (10), retry logic loaded by type name from configuration (5), the
+`System.Configuration` type loading those readers use (5), authentication providers loaded from
+configuration (4), and Always Encrypted enclave attestation (2). The telemetry and attestation groups
+are gone in `8.0.0-preview1`; what remains there is the UDT path and the configuration-driven loaders.
+
+**These warnings are accurate rather than noise, which is the reason they are left visible.** Loading
+a type by name from configuration cannot work once the application is published with Native AOT, so if
+your application configures retry logic or an authentication provider that way, or stores CLR
+user-defined types, that feature will not work in a native build — the warning is telling you so.
+
+Getting to zero is tracked upstream at
+[dotnet/SqlClient#1947](https://github.com/dotnet/SqlClient/issues/1947).
+
+To measure your own graph, publish with the analysis fully on and read the codes:
+
+```bash
+dotnet publish -c Release -r win-x64 -p:PublishAot=true -p:SuppressTrimAnalysisWarnings=false -p:TrimmerSingleWarn=false
+```
+
+The areas the analyzer names at the pinned 7.1.1 driver, so you can judge whether they matter to
+you. On `8.0.0-preview1` the diagnostics row below no longer appears:
 
 | area | analyzer | what can degrade |
 |---|---|---|
@@ -263,6 +313,17 @@ round trip against SQL Server. That verification covers header decoding; publish
 database and payload serialization paths separately. Generated dictionary metadata does not supply metadata
 for arbitrary runtime objects written into headers or message payloads.
 
+Snapshot metadata, inbox entry metadata and outbox headers are `object`-valued dictionaries. On a host
+without reflection-based serialization the SQL Server, PostgreSQL, Oracle, Redis and MongoDB snapshot stores,
+the SQL Server and Oracle inbox stores, and `OutboxMessage.FromOutboundMessage` (used by the Oracle and
+PostgreSQL outbox stores) write them through package-generated metadata for `string`, `bool`, `byte`, `short`,
+`int`, `long`, `float`, `double`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `JsonElement` and `null`.
+A value of any other type throws `NotSupportedException` naming the type. Two stores accept your own
+metadata for further types: the SQL Server snapshot store uses the `EventTypeInfoResolver` configured on the
+SQL Server event sourcing registration, and the SQL Server outbox store takes an
+`OutboxMetadataSerialization`. The generated branch of each writer is exercised by unit tests that call it
+directly; it has not been verified in a published native executable.
+
 ### Consumer JSON Context
 
 For your own DTOs, create a `JsonSerializerContext`:
@@ -283,8 +344,14 @@ public partial class AppJsonSerializerContext : JsonSerializerContext { }
 
 :::warning Persisted events have their own wire policy
 The generated context above can supply application metadata. Persisted event serialization is a separate
-contract: use `AddAotEventSerializer` with its canonical naming/null/enum requirements. That registration
-validates its required policy; selecting application JSON does not change the persisted event codec.
+contract: use `UseSourceGeneration(context)` or `AddAotEventSerializer(context)` with its canonical
+naming/null/enum requirements. That registration validates its required policy; selecting application JSON
+does not change the persisted event codec. Every `IDomainEvent` type declared with `[JsonSerializable]` on
+the context is registered for name resolution; register any other persisted event names with
+`services.AddEventTypes<MyEvent>()` or `es.RegisterEventTypes<MyEvent>()`. Event-sourcing startup rejects an empty registry when the built-in serializer requires
+registered names. Explicit reflection-scanning configurations retain their separate resolution behavior.
+Manually composed serializers are checked against their own registry; custom resolution contracts
+remain responsible for validating their configuration.
 Do not change persisted readers and writers by copying an unrelated application options object.
 :::
 
@@ -409,7 +476,7 @@ and its artifacts rather than assuming every change or package has been verified
 <linker>
   <assembly fullname="Excalibur.Dispatch.Abstractions">
     <type fullname="Excalibur.Dispatch.IDispatchMessage" preserve="all" />
-    <type fullname="Excalibur.Dispatch.Delivery.IActionHandler`1" preserve="all" />
+    <type fullname="Excalibur.Dispatch.IActionHandler`1" preserve="all" />
     <!-- ... -->
   </assembly>
 
@@ -417,13 +484,10 @@ and its artifacts rather than assuming every change or package has been verified
     <type fullname="Excalibur.Dispatch.Delivery.Handlers.ResultFactoryRegistry" preserve="all" />
     <!-- ... -->
   </assembly>
-  <assembly fullname="YourApplication">
-    <type fullname="Excalibur.Dispatch.Generated.PrecompiledHandlerRegistry" preserve="all" />
-  </assembly>
 </linker>
 ```
 
-The generated registry is in the application assembly; replace `YourApplication` with its actual assembly name. You typically do not need to modify this file. If you have custom types that must survive trimming, add them to your own `TrimmerRoots.xml` or use `[DynamicDependency]` attributes.
+You typically do not need to modify this file. If you have custom types that must survive trimming, add them to your own `TrimmerRoots.xml` or use `[DynamicDependency]` attributes.
 
 ---
 
@@ -452,7 +516,7 @@ dotnet publish -c Release
 The sample showcases:
 - `[AutoRegister]` on handlers for compile-time DI registration
 - Source-generated `AppJsonSerializerContext` for AOT JSON serialization
-- `PrecompiledHandlerRegistry` with `ResolveHandlerType` and `CreateHandler`
+- Generated typed handler invokers and `AddDiscoveredHandlers()`
 - `ResultFactoryRegistry` for AOT result creation
 - `DiscoveredMessageTypeMetadata` for compile-time type registry
 - Configured dispatch scenarios through `IDispatcher.DispatchAsync()`; publish and run the current sample and inspect its diagnostics
@@ -523,8 +587,7 @@ services.AddKafkaTransport("kafka", builder => { ... });
 On November 1, 2026, the local win-x64 campaign published and executed a focused
 upcasting/snapshot probe on .NET 10.0.14 with SDK 10.0.403. All 18 checks passed
 with dynamic code disabled, including typed multihop serialization order and bytes.
-Evidence: `artifacts/benchmarks/current-refresh-20261101/upcasting-native-publish-r4`
-and `upcasting-native-execution-r2`. This is scenario-specific compatibility evidence,
+This is scenario-specific compatibility evidence,
 not a package-wide guarantee, cloud verification or NativeAOT benchmark result.
 Consumer serializers and transport dependencies require their own native verification.
 

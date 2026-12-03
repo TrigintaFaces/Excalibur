@@ -4,6 +4,11 @@ This scaffold exposes `POST /orders` through the framework's JSON body endpoint 
 returns a typed order ID and buffers an `OrderPlacedEvent` with `IOutboxWriter`; framework middleware
 stages the event and the opt-in hosted processor delivers eligible rows.
 
+`IOutboxWriter.WriteAsync` completes when the event is buffered. It does not commit a database
+transaction or make the event durable; staging follows successful downstream completion. Buffering is
+AOT-compatible, while staging and delivery require generated serialization metadata for every payload
+in a native application. This template's default assembly-scanning setup is a managed application.
+
 The event declares its durable identity with the framework's `MessageName` attribute. Keep that value
 stable when moving or renaming the type; use `MessageNameAlias` when changing a declared identity so
 registered workers can read rows under the previous name.
@@ -19,15 +24,30 @@ variant registers the framework's SQL recovery queue using `ConnectionStrings:Ou
 apply the packaged outbox/dead-letter schema before starting it. Queue registration supports
 inspection and retention; automatic replay additionally needs a replay handler.
 
-The PostgreSQL and in-memory variants need an explicit recovery queue before their hosted
-processor can start. Their outbox store alone does not provide one. Do not treat broker DLQ
-managers as this queue interface or silently choose discard. The in-memory command below
-therefore requires queue configuration first; it is not a complete recovery composition.
+SQL Server is the template's only database: the outbox processor needs a durable
+`IDeadLetterQueue`, and SQL Server is the only provider that ships one. Broker DLQ managers implement a
+different interface and are not substitutes, and the framework never chooses discard for you.
 
-For a host needing no database or broker, generate with both in-memory choices:
+For durable SQL staging and local delivery without a broker:
 
 ```bash
-dotnet new excalibur-outbox --name OrdersDemo --Transport inmemory --Database inmemory --IncludeTests true
+dotnet new excalibur-outbox --name OrdersDemo --Transport inmemory --Database sqlserver --IncludeTests true
+dotnet restore OrdersDemo
+dotnet nuget locals global-packages --list
+```
+
+Create an `ExcaliburOutbox` database on your SQL Server instance. In the global packages directory
+reported above, locate `excalibur.outbox.sqlserver/<resolved-version>/scripts/001_CreateOutboxSchema.sql`.
+Use the version resolved for the generated project. Apply that script to `ExcaliburOutbox` using
+SSMS or `sqlcmd`, which process its `GO` batch separators. The script creates the default outbox,
+transport-delivery, fence and dead-letter tables; it does not create the database.
+
+Set `ConnectionStrings:OutboxStore` in the generated application's configuration to a connection
+string for that database. The environment-variable equivalent is `ConnectionStrings__OutboxStore`.
+Use credentials appropriate for your SQL Server instance; the scaffold's trusted-connection default
+requires integrated authentication to be available. Then start the application:
+
+```bash
 dotnet run --project OrdersDemo -- --urls http://localhost:5080
 ```
 
@@ -37,9 +57,12 @@ Submit a JSON command:
 curl http://localhost:5080/orders -H "Content-Type: application/json" -d '{"productId":"PRODUCT-1","quantity":2,"unitPrice":12.50}'
 ```
 
-A successful request returns the buffered event's GUID. The in-memory transport includes
+A successful request returns the new order GUID, also carried in the event's `OrderId`. The in-memory transport includes
 `OrderPlacedHandler`, which logs the eventual event receipt. It is excluded from broker variants so
-they can route events to their configured transport. In-memory data disappears on process restart.
+they can route events to their configured transport. Check the handler's log for eventual receipt
+and the SQL outbox row for its delivered state. SQL stores the staged message durably; the local
+transport adds no broker durability. This demonstration does not enlist business-data changes in
+the outbox transaction.
 
 The scaffold explicitly selects the framework's System.Text.Json payload serializer. Producer handlers
 use the public outbox writer rather than a custom publishing loop. The tests cover exact buffered

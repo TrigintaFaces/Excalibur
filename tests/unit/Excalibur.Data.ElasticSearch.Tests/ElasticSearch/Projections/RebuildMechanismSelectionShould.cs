@@ -227,7 +227,7 @@ internal sealed class RecordingRefoldService : IProjectionRebuildService
 	public int RebuildCalls { get; private set; }
 
 	public Task RebuildAsync<TProjection>(CancellationToken cancellationToken)
-		where TProjection : class, new()
+		where TProjection : class
 	{
 		RebuildCalls++;
 

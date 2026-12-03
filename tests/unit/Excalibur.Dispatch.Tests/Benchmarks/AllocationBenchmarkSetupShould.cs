@@ -59,7 +59,7 @@ public sealed class AllocationBenchmarkSetupShould
                 observed.Sum(stage => stage.LastContinuationCalls).ShouldBe(expected);
             }
 
-            var single = await (Task<IMessageResult>)fixture.GetType().GetMethod("SingleDispatch")!.Invoke(fixture, null)!;
+            var single = await (ValueTask<IMessageResult>)fixture.GetType().GetMethod("SingleDispatch")!.Invoke(fixture, null)!;
             single.Succeeded.ShouldBeTrue();
             AssertCalls(1);
             if (fixture is ValueTaskMigrationBenchmarks valueTask)

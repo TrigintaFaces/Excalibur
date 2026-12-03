@@ -63,8 +63,8 @@ public sealed class ALedgerRowNamesItsHandleShould
         var untouched = "handle-untouched";
 
         var requestId = await GivenARequestAsync(store);
-        await store.StageKeyDestructionAsync(requestId, destroyed, Generation, CancellationToken.None);
-        await store.RecordKeyDestroyedAsync(requestId, destroyed, Generation, CancellationToken.None);
+        await store.StageKeyDestructionAsync(requestId, destroyed, Generation, await store.HeldClaimAsync(requestId), CancellationToken.None);
+        await store.RecordKeyDestroyedAsync(requestId, destroyed, Generation, await store.HeldClaimAsync(requestId), CancellationToken.None);
 
         // LIVENESS first. Without it the assertion below is satisfied by a ledger that answers false for
         // everything, and a genuinely erased subject's reads would fail forever rather than report the erasure.
@@ -90,8 +90,8 @@ public sealed class ALedgerRowNamesItsHandleShould
         var ledger = (IKeyDestructionLedger)store;
 
         var requestId = await GivenARequestAsync(store);
-        await store.StageKeyDestructionAsync(requestId, "tenant-a-handle", Generation, CancellationToken.None);
-        await store.RecordKeyDestroyedAsync(requestId, "tenant-a-handle", Generation, CancellationToken.None);
+        await store.StageKeyDestructionAsync(requestId, "tenant-a-handle", Generation, await store.HeldClaimAsync(requestId), CancellationToken.None);
+        await store.RecordKeyDestroyedAsync(requestId, "tenant-a-handle", Generation, await store.HeldClaimAsync(requestId), CancellationToken.None);
 
         // The envelope a DIFFERENT handle's write produced, naming the generation the deriving provider gave
         // both of them. This is the read FieldEncryptor performs, with the handle taken from the envelope.
@@ -133,8 +133,8 @@ public sealed class ALedgerRowNamesItsHandleShould
         var second = "2222222222222222bbbbbbbbbbbbbbbb";
 
         var requestId = await GivenARequestAsync(store);
-        await store.RecordKeyDestroyedAsync(requestId, "one-handle", first, CancellationToken.None);
-        await store.RecordKeyDestroyedAsync(requestId, "one-handle", second, CancellationToken.None);
+        await store.RecordKeyDestroyedAsync(requestId, "one-handle", first, await store.HeldClaimAsync(requestId), CancellationToken.None);
+        await store.RecordKeyDestroyedAsync(requestId, "one-handle", second, await store.HeldClaimAsync(requestId), CancellationToken.None);
 
         (await ledger.IsGenerationDestroyedAsync("one-handle", first, CancellationToken.None)).ShouldBeTrue();
         (await ledger.IsGenerationDestroyedAsync("one-handle", second, CancellationToken.None)).ShouldBeTrue(

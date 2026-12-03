@@ -86,7 +86,7 @@ jobs:
           fetch-depth: 1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -295,10 +295,21 @@ jobs:
       - name: Coverage diff uses the base SDK and candidate helpers
         run: python3 eng/ci/coverage-diff-layout.test.py
 
-      - name: Public API promotion CLI safety and parity
-        timeout-minutes: 2
-        run: python3 eng/ci/promote-public-api.test.py -v
-
+      # DELIBERATELY NOT RUN HERE: the public-API promotion CLI's self-test. It used to live at
+      # eng/ci/promote-public-api.test.py and run in this job, and it could never have passed in
+      # the mirror -- the only place these workflows execute. Its subject is
+      # .claude/tools/promote-public-api.py, and .claude/ is NOT copied to the mirror
+      # by standing policy. Measured 2026-12-02 by pointing the test at an absent
+      # subject, which is exactly what the copy produces: FAILED (failures=16), no skip, so this
+      # step would have failed the alpha cut's first run.
+      #
+      # The split was the defect: the half that ENFORCES promotion (eng/ci/public-api-baseline-audit.ps1)
+      # is published build surface and belongs here, while the half that PERFORMS it is internal
+      # release workflow and was deliberately placed in .claude/ by an earlier, recorded placement
+      # decision. The test now sits beside its subject and is run by the promote-api skill at the one
+      # moment it protects anything, which is immediately before a promotion.
+      #
+      # Do not re-add it to this job. A gate that cannot pass where it executes is worse than none.
       - name: Workflow inventory is current (generated, not hand-maintained)
         run: python3 eng/ci/generate-workflow-inventory.py --check
 
@@ -471,7 +482,7 @@ jobs:
           fetch-depth: 1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       # --force-evaluate is what makes this restore a MEASUREMENT rather than a formality. A plain
@@ -511,7 +522,7 @@ jobs:
           fetch-depth: 1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Restore (representative shipping project — makes MSBuild property evaluation deterministic)

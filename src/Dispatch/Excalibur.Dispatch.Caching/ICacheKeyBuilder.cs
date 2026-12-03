@@ -24,8 +24,6 @@ public interface ICacheKeyBuilder
 	/// caller MUST bypass the cache and invoke the underlying operation. Implementations MUST be infallible for a
 	/// "cannot derive a key" condition — return <see langword="null" /> rather than throwing.
 	/// </returns>
-	[RequiresDynamicCode("JSON serialization requires dynamic code generation for type inspection and property access")]
-	[RequiresUnreferencedCode("JSON serialization may reference types not preserved during trimming")]
 	string? CreateKey(IDispatchAction action, IMessageContext context);
 
 	/// <summary>

@@ -124,14 +124,14 @@ builder.Services.AddDispatch(dispatch =>
 The sample uses the outbox pattern for reliable messaging:
 
 ```csharp
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInbox<InMemoryInboxStore>();
 // The inbox/outbox processors require an explicit dead-letter decision -- there is no default, so no
 // deployment can silently discard a message it failed to deliver. This sample has no durable store to
 // dead-letter into, so it chooses discard; a real deployment registers a durable queue instead, for
 // example WithSqlServerDeadLetterQueue(...) on the outbox builder.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
 ```
 

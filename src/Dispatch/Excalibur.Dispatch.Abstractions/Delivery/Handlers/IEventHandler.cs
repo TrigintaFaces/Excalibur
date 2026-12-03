@@ -4,7 +4,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 
-namespace Excalibur.Dispatch.Delivery;
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler for processing events in the messaging pipeline.
@@ -31,8 +31,9 @@ public interface IEventHandler<in TEvent>
 	/// Handles the specified event asynchronously.
 	/// </summary>
 	/// <param name="eventMessage"> The event to handle. </param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous operation. </returns>
+	/// <returns> A value task representing the asynchronous operation; a synchronously completing handler allocates nothing for it. </returns>
 	/// <remarks>
 	/// Implementations should be idempotent to handle potential redelivery. Event handlers execute independently; one handler's failure
 	/// doesn't affect others. Consider the eventual consistency implications when designing event handlers.
@@ -43,5 +44,5 @@ public interface IEventHandler<in TEvent>
 	/// all of them.
 	/// </para>
 	/// </remarks>
-	Task HandleAsync(TEvent eventMessage, CancellationToken cancellationToken);
+	ValueTask HandleAsync(TEvent eventMessage, IMessageContext context, CancellationToken cancellationToken);
 }

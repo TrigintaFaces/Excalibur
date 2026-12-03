@@ -75,6 +75,15 @@ public static class ErasureRetentionServiceCollectionExtensions
 		services.TryAddEnumerable(ServiceDescriptor
 			.Singleton<IValidateOptions<AggregateRetentionOptions>, ErasureRetentionDeclarationValidator>());
 
+		// Declaring a retention and publishing it to the deployment-wide record are separate
+		// registrations, and a host can do the first without the second. The record then stays empty, the
+		// containment check every destruction is gated on holds trivially against nothing, and a key
+		// covering legally retained data is destroyed on every erasure while the certificate attests the
+		// request was discharged. This refuses that host at startup instead. It does NOT make the
+		// cross-instance guarantee hold -- see the validator's own remarks for what remains open.
+		services.TryAddEnumerable(ServiceDescriptor
+			.Singleton<IValidateOptions<AggregateRetentionOptions>, ErasureRetentionAdvanceWiringValidator>());
+
 		// Singleton and not scoped: the declarations are a startup-time snapshot, and both consumers -- the
 		// event-store contributor (a singleton) and the encryption path (scoped) -- must read the same set
 		// within one erasure.

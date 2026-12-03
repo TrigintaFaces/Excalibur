@@ -27,17 +27,25 @@ public class ActivityAudit<TRequest, TResponse> : IActivityAudited
 	/// Replaces the dependency on <c>ExcaliburJsonSerializerOptions.IgnoreStream</c>
 	/// from <c>Excalibur.Data</c>.
 	/// </summary>
-#pragma warning disable IL2026 // RequiresUnreferencedCode: JsonStringEnumConverter used for audit serialization only
-#pragma warning disable IL3050 // RequiresDynamicCode: JsonStringEnumConverter used for audit serialization only
-	private static readonly JsonSerializerOptions s_auditSerializerOptions = new()
+	/// <remarks>
+	/// Built on first use by the one member that serializes with it, which declares the reflection
+	/// requirement. A static initializer would run the reflective converter's constructor for every closed
+	/// type whether or not anything is serialized, with nowhere to declare that.
+	/// </remarks>
+	private static JsonSerializerOptions? s_auditSerializerOptions;
+
+	private static JsonSerializerOptions AuditSerializerOptions
 	{
-		WriteIndented = true,
-		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-		Converters = { new JsonStringEnumConverter() },
-	};
-#pragma warning restore IL3050
-#pragma warning restore IL2026
+		[RequiresUnreferencedCode("Audit serialization writes the request by reflection, including enum values by name.")]
+		[RequiresDynamicCode("Audit serialization writes the request by reflection, including enum values by name.")]
+		get => s_auditSerializerOptions ??= new()
+		{
+			WriteIndented = true,
+			DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+			PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+			Converters = { new JsonStringEnumConverter() },
+		};
+	}
 
 	private readonly Dictionary<string, object> _headers = [];
 
@@ -163,7 +171,7 @@ public class ActivityAudit<TRequest, TResponse> : IActivityAudited
 			Justification = "The requirement is declared on this getter and reaches the consumer at AuditExcaliburBuilderExtensions.AddAudit, which registers the middleware that reads it. IAuditResult itself stays bare because ActivityAudited implements Request as a plain stored string with no reflection, so annotating the interface would mislabel it.")]
 		[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 		[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-		get => JsonSerializer.Serialize(Request, s_auditSerializerOptions);
+		get => JsonSerializer.Serialize(Request, AuditSerializerOptions);
 		init => _ = value;
 	}
 

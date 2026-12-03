@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
@@ -75,8 +75,8 @@ internal sealed partial class RabbitMqMessageBus(
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -90,19 +90,14 @@ internal sealed partial class RabbitMqMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogSentAction, destination, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(action, action.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 
-		var props = new RabbitMqBasicProperties();
-		var traceParent = context.GetTraceParent();
-		if (!string.IsNullOrEmpty(traceParent))
-		{
-			props.Headers ??= new Dictionary<string, object?>(StringComparer.Ordinal);
-			props.Headers["traceparent"] = Encoding.UTF8.GetBytes(traceParent);
-		}
+		var props = CreateBasicProperties(action, context, destination);
 
 		ApplyPersistence(props);
 		await PublishBasicAsync(props, payload, destination, cancellationToken).ConfigureAwait(false);
@@ -111,13 +106,15 @@ internal sealed partial class RabbitMqMessageBus(
 		{
 			LogSentAction(action.GetType().Name);
 		}
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -131,19 +128,14 @@ internal sealed partial class RabbitMqMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, destination, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(evt, evt.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 
-		var props = new RabbitMqBasicProperties();
-		var traceParent = context.GetTraceParent();
-		if (!string.IsNullOrEmpty(traceParent))
-		{
-			props.Headers ??= new Dictionary<string, object?>(StringComparer.Ordinal);
-			props.Headers["traceparent"] = Encoding.UTF8.GetBytes(traceParent);
-		}
+		var props = CreateBasicProperties(evt, context, destination);
 
 		ApplyPersistence(props);
 		await PublishBasicAsync(props, payload, destination, cancellationToken).ConfigureAwait(false);
@@ -152,13 +144,15 @@ internal sealed partial class RabbitMqMessageBus(
 		{
 			LogPublishedEvent(evt.GetType().Name);
 		}
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -172,19 +166,14 @@ internal sealed partial class RabbitMqMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, destination, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(doc, doc.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 
-		var props = new RabbitMqBasicProperties();
-		var traceParent = context.GetTraceParent();
-		if (!string.IsNullOrEmpty(traceParent))
-		{
-			props.Headers ??= new Dictionary<string, object?>(StringComparer.Ordinal);
-			props.Headers["traceparent"] = Encoding.UTF8.GetBytes(traceParent);
-		}
+		var props = CreateBasicProperties(doc, context, destination);
 
 		ApplyPersistence(props);
 		await PublishBasicAsync(props, payload, destination, cancellationToken).ConfigureAwait(false);
@@ -193,6 +182,47 @@ internal sealed partial class RabbitMqMessageBus(
 		{
 			LogSentDocument(doc.GetType().Name);
 		}
+
+		return MessageResult.Success();
+	}
+
+	// The default (non-CloudEvents) path carries what the receiving side reads: the message type and id the
+	// inbound pump resolves the handler and the inbox key from, and every propagated item as a header, as the
+	// CloudEvents path carries each one as an extension attribute. A signature travels as propagated items, so
+	// a path that dropped them sent every signed message unsigned.
+	private RabbitMqBasicProperties CreateBasicProperties(IDispatchMessage message, IMessageContext context, (string Exchange, string RoutingKey) destination)
+	{
+		var headers = new Dictionary<string, object?>(StringComparer.Ordinal);
+		foreach (var item in context.GetPropagatedItems())
+		{
+			headers[item.Key] = Encoding.UTF8.GetBytes(item.Value);
+		}
+
+		var traceParent = context.GetTraceParent();
+		if (!string.IsNullOrEmpty(traceParent))
+		{
+			headers["traceparent"] = Encoding.UTF8.GetBytes(traceParent);
+		}
+
+		var messageType = OutboundTransportHeaders.MessageTypeOf(message, context);
+		var messageId = OutboundTransportHeaders.MessageIdOf(context);
+		if (options.Value.PublishCloudEventAttributes)
+		{
+			// By default the message is also a binary-mode CloudEvent (ce- headers) whose id is the message id.
+			var source = destination.Exchange.Length > 0 ? destination.Exchange : destination.RoutingKey;
+			OutboundCloudEventAttributes.Write(
+				CloudEventBinding.HouseConvention, context, messageId, messageType, source, hasNativeContentType: true,
+				headers, static (h, name, value) => h[name] = Encoding.UTF8.GetBytes(value));
+		}
+
+		return new RabbitMqBasicProperties
+		{
+			Type = messageType,
+			MessageId = messageId,
+			CorrelationId = context.CorrelationId,
+			ContentType = OutboundCloudEventAttributes.DataContentTypeOf(context),
+			Headers = headers.Count == 0 ? null : headers,
+		};
 	}
 
 	private static MessageEnvelope CreateEnvelope(IDispatchMessage message, IMessageContext context)
@@ -245,11 +275,8 @@ internal sealed partial class RabbitMqMessageBus(
 		var envelope = CreateEnvelope(message, context);
 		try
 		{
-			var transportMessage = await cloudEventBridge!
-				.ToTransportAsync<(IBasicProperties properties, ReadOnlyMemory<byte> body)>(
-					envelope,
-					cloudEventEncoder!.Options.DefaultMode,
-					cancellationToken)
+			var transportMessage = await CloudEventPayloadProtection.ToTransportAsync<(IBasicProperties properties, ReadOnlyMemory<byte> body)>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			await PublishTransportMessage(transportMessage, destination, cancellationToken).ConfigureAwait(false);

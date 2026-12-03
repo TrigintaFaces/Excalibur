@@ -13,7 +13,7 @@ namespace Excalibur.EventSourcing.MongoDB;
 /// <remarks>
 /// <para>
 /// Uses a UNIQUE compound index on (StreamId, AggregateType, Version) for optimistic concurrency.
-/// MongoDB error code 11000 (duplicate key) indicates a version conflict.
+/// A duplicate-key error requires reconciliation; its code alone does not establish a version conflict.
 /// </para>
 /// </remarks>
 internal sealed class MongoDbEventDocument
@@ -80,10 +80,18 @@ internal sealed class MongoDbEventDocument
 	public DateTimeOffset OccurredAt { get; set; }
 
 	/// <summary>
-	/// Gets or sets the global sequence number for ordering.
+	/// Gets or sets the sequence number reserved for this event; it anchors the batch identity and is not reported as a global position.
 	/// </summary>
 	[BsonElement("globalSequence")]
 	public long GlobalSequence { get; set; }
+
+    /// <summary>Gets or sets the original append's first global position; absent metadata cannot certify a retry.</summary>
+    [BsonElement("batchFirstGlobalSequence")]
+    public long? BatchFirstGlobalSequence { get; set; }
+
+    /// <summary>Gets or sets the complete original append's event count.</summary>
+    [BsonElement("batchEventCount")]
+    public int? BatchEventCount { get; set; }
 
 	/// <summary>
 	/// Converts the document to a <see cref="StoredEvent"/>.

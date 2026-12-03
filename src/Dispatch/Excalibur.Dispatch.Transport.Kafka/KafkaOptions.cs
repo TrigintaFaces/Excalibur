@@ -38,6 +38,34 @@ public sealed class KafkaOptions
 	public string BootstrapServers { get; set; } = "localhost:9092";
 
 	/// <summary>
+	/// Gets or sets the name of a connection string to take <see cref="BootstrapServers"/> from, instead of
+	/// setting that property directly.
+	/// </summary>
+	/// <value>
+	/// The connection name to resolve from the <c>ConnectionStrings</c> configuration section, or
+	/// <see langword="null"/> to use <see cref="BootstrapServers"/> as given.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// Set this when the broker is provisioned by a host that injects its address as a named connection
+	/// string — a .NET Aspire app host that adds a Kafka resource and references this project writes
+	/// <c>ConnectionStrings__{name}</c> into it. Without this, that injected value is never read and the
+	/// address has to be copied across by hand.
+	/// </para>
+	/// <para>
+	/// When set, the resolved value REPLACES <see cref="BootstrapServers"/>. It has to: that property
+	/// defaults to <c>localhost:9092</c>, so there is no way to tell a consumer who set it deliberately from
+	/// one who left the default, and a rule that preferred the property would silently ignore the name on
+	/// every default host. Setting both is contradictory; the name is the more specific instruction and wins.
+	/// </para>
+	/// <para>
+	/// Resolution happens once, at startup, and refuses a name that resolves to nothing rather than falling
+	/// back to the default address.
+	/// </para>
+	/// </remarks>
+	public string? ConnectionStringName { get; set; }
+
+	/// <summary>
 	/// Gets or sets the consumer group ID.
 	/// </summary>
 	/// <value>
@@ -91,6 +119,24 @@ public sealed class KafkaOptions
 	/// </para>
 	/// </remarks>
 	public bool RequireTls { get; set; } = true;
+
+	/// <summary>
+	/// Gets or sets a value indicating whether a publish without a CloudEvents registration carries the
+	/// CloudEvents Kafka-binding attributes.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default. Set <see langword="false"/> to publish the plain record: key,
+	/// serialized payload and an optional <c>traceparent</c> header.
+	/// </value>
+	/// <remarks>
+	/// By default every record is a binary-mode CloudEvent: <c>ce_specversion</c> (<c>1.0</c>), <c>ce_id</c>
+	/// (the message id, generated when the context has none), <c>ce_type</c> (the declared
+	/// <c>[MessageName]</c>, or the CLR type's full name when none is declared),
+	/// <c>ce_source</c> (the topic) and <c>ce_time</c> headers, with the serialized payload as the value. Any
+	/// consumer of the CloudEvents Kafka binding can type and deduplicate it. Registering CloudEvents for
+	/// Kafka replaces this with the full envelope mapping, structured or binary.
+	/// </remarks>
+	public bool PublishCloudEventAttributes { get; set; } = true;
 
 	/// <summary>
 	/// Gets or sets the consumer tuning options for batching, offset management, and session timeouts.

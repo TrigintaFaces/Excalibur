@@ -11,9 +11,7 @@ namespace Excalibur.Workflows;
 /// Non-deterministic operations MUST flow through this context. The replay executor records each call to
 /// the workflow journal and, on replay, returns the previously recorded result deterministically rather
 /// than re-performing the operation. A workflow body that performs non-deterministic work directly instead
-/// of through this context is non-deterministic and will diverge on replay. The current surface journals
-/// activity invocation; deterministic time, identifier generation, durable timers, and external signals are
-/// obtained inside a journaled activity until dedicated context primitives are delivered.
+/// of through this context is non-deterministic and will diverge on replay.
 /// <para>
 /// A workflow body invokes this context <b>sequentially</b> on a single logical thread: await each context
 /// call before starting the next. Concurrent or re-entrant calls (for example awaiting several
@@ -39,12 +37,12 @@ public interface IWorkflowContext
 	/// firing exactly once.
 	/// </summary>
 	/// <remarks>
-	/// The timer's creation and firing are journaled, so the due time is anchored to the durably recorded
-	/// creation instant rather than wall-clock at each resume: a process that crashes while waiting resumes
-	/// the same timer and completes at the original due time. The wait is driven by the workflow's controllable
-	/// time source, and the firing transition is an atomic journal claim, so concurrent resumes complete the
-	/// timer exactly once. Use this instead of <c>Task.Delay</c> or a wall-clock deadline inside a workflow
-	/// body, both of which are non-deterministic and do not survive a restart.
+	/// The timer's creation is journaled, so its due time is anchored to the recorded creation instant. When
+	/// the timer is not yet due by the store's clock, the episode records the due time in the instance index
+	/// and ends; the returned task never completes in that episode, and a <c>finally</c> block in the body
+	/// does not run. A worker resumes the instance when it is due, the replay reaches this call again, and the
+	/// firing is journaled as a conditional append, so the timer fires exactly once. Use this instead of
+	/// <c>Task.Delay</c> or a wall-clock deadline inside a workflow body.
 	/// </remarks>
 	/// <param name="delay">The duration to wait before the timer fires. A non-positive delay fires immediately.</param>
 	/// <param name="cancellationToken">A token to observe for cancellation.</param>
@@ -89,11 +87,64 @@ public interface IWorkflowContext
 	/// consumed in inbox-arrival order. Consumption is journaled at this call's deterministic step position,
 	/// so on replay the recorded signal payload is returned without re-consuming from the inbox. Delivery is
 	/// exactly-once into the journal (dedup on the producer-supplied signal id); a workflow that awaits the
-	/// same signal name more than once consumes successive matching signals in arrival order.
+	/// same signal name more than once consumes successive matching signals in arrival order. When no
+	/// matching signal has been admitted, the wait is journaled and the episode ends; the returned task never
+	/// completes in that episode, and delivery of the signal resumes the instance.
 	/// </remarks>
 	/// <typeparam name="TResult">The signal payload type.</typeparam>
 	/// <param name="signalName">The signal name to await.</param>
 	/// <param name="cancellationToken">A token to observe for cancellation.</param>
 	/// <returns>The signal payload, replayed deterministically from the journal on resume.</returns>
 	ValueTask<TResult> WaitForSignalAsync<TResult>(string signalName, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Ends this instance and starts a successor with a fresh journal and the given input, so a long-running
+	/// workflow does not grow its journal without bound.
+	/// </summary>
+	/// <remarks>
+	/// The successor's identifier is derived from this instance's, so a replay always names the same
+	/// successor. The returned task never completes; the episode journals the continuation, starts the
+	/// successor and ends. This instance's status becomes <see cref="WorkflowStatus.ContinuedAsNew"/>, and
+	/// <see cref="WorkflowContinuedAsNew.NewInstanceId"/> names the successor.
+	/// </remarks>
+	/// <param name="input">The successor's input, of the workflow's registered input type.</param>
+	/// <param name="useLatestDefinition">
+	/// <see langword="true"/> to start the successor on the latest registered definition version;
+	/// <see langword="false"/> to keep this instance's version. The choice is journaled.
+	/// </param>
+	/// <param name="cancellationToken">A token to observe for cancellation.</param>
+	/// <returns>A task that does not complete.</returns>
+	ValueTask ContinueAsNewAsync(object input, bool useLatestDefinition, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Starts a child workflow instance at this step and returns its result when it ends.
+	/// </summary>
+	/// <remarks>
+	/// The call is journaled (<see cref="ChildWorkflowScheduled"/>) before the child exists, the child's
+	/// identifier is derived from this instance's and the step ordinal, and the episode ends; the child's end
+	/// wakes this instance, which journals the outcome (<see cref="ChildWorkflowCompleted"/>). A child that
+	/// failed or was terminated surfaces here as <c>WorkflowActivityException</c>. If this instance ends
+	/// first, <paramref name="parentClosePolicy"/> decides whether the child is terminated.
+	/// </remarks>
+	/// <typeparam name="TResult">The child's registered result type.</typeparam>
+	/// <param name="workflowName">The registered workflow name the child runs.</param>
+	/// <param name="input">The child's input, of its registered input type.</param>
+	/// <param name="parentClosePolicy">What happens to the child if this instance ends first.</param>
+	/// <param name="cancellationToken">A token to observe for cancellation.</param>
+	/// <returns>The child's result, replayed from the journal on resume.</returns>
+	ValueTask<TResult> CallChildWorkflowAsync<TResult>(
+		string workflowName,
+		object input,
+		ParentClosePolicy parentClosePolicy,
+		CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Registers the handler that answers <see cref="IWorkflowInstanceControl.QueryAsync{TResult}"/> for
+	/// <paramref name="queryName"/>. Registration is not journaled; the handler reads the body's state as the
+	/// replay has reconstructed it.
+	/// </summary>
+	/// <typeparam name="TResult">The answer type.</typeparam>
+	/// <param name="queryName">The query name.</param>
+	/// <param name="handler">Computes the answer. It must not change state.</param>
+	void SetQueryHandler<TResult>(string queryName, Func<TResult> handler);
 }

@@ -136,8 +136,9 @@ registration callback; later mutations of a retained builder do not alter the pu
 ## Transport Security
 
 The transport refuses to build a connection that would carry your credentials and message payloads in
-the clear. The refusal happens when the connection factory is built -- so a plaintext registration fails
-at startup, where it is wired, rather than at the first message.
+the clear. The refusal happens when the connection factory is constructed. For a lazily resolved named
+publisher, this can occur on the first remote dispatch. A hosted receiver or explicit resolution may
+construct the factory during startup; resolving `IDispatcher` alone does not trigger it.
 
 A connection carries TLS when either spelling says so:
 
@@ -224,6 +225,13 @@ services.AddRabbitMQTransport(rmq =>
        });
 });
 ```
+
+Each exchange and queue is declared once, and the builder's settings are the ones declared. An exchange or
+queue configured here is not declared again from the CloudEvents defaults (`ce.ExchangeType`, the default
+7-day `MessageTtl`), which apply only to the default exchange and queue of a transport that configures none.
+The broker refuses a second declaration of a name with different settings, so a host that declared both used
+to fail at its first publish. The queue the transport consumes still gets the dead-letter arguments from
+`ConfigureDeadLetter` and the quorum queue type, unless the builder sets those arguments itself.
 
 ### Broker Options
 
@@ -334,6 +342,51 @@ services.AddRabbitMQTransport(rmq =>
 |--------|------|---------|-------------|
 | `AutomaticRecoveryEnabled` | `bool` | `true` | Reconnects automatically after a connection drop. |
 | `NetworkRecoveryInterval` | `TimeSpan` | 10 seconds | Delay between reconnection attempts. |
+
+#### Start-up Connection and Retry
+
+The transport opens its broker connection while the host starts, so a host does not finish starting without a broker. Automatic recovery only covers a connection that was established once; the first connection has its own bounded retry, which lets an application and a broker that are started together (a compose file, an orchestrator) come up without a restart:
+
+```csharp
+services.AddPluggableSerialization(); // Transports don't seat a default serializer
+services.AddRabbitMQTransport(rmq =>
+{
+    rmq.HostName("rabbitmq")
+       .ConnectRetry(maxRetryCount: 5, initialDelay: TimeSpan.FromSeconds(1));
+});
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `MaxRetryCount` | `int` | `5` | Retries after the first attempt. `0` makes a single attempt and fails immediately. |
+| `Delay` | `TimeSpan` | 1 second | Wait before the first retry. Each later wait doubles, up to 30 seconds. |
+
+These live on `RabbitMQConnectRetryOptions`, a named options type keyed by the transport name, so they can also be set outside the builder:
+
+```csharp
+services.Configure<RabbitMQConnectRetryOptions>("rabbitmq", retry => retry.MaxRetryCount = 0);
+```
+
+`"rabbitmq"` is the name of a transport registered without an explicit name.
+
+With the defaults the transport waits 1, 2, 4, 8 and 16 seconds between six attempts, then fails start-up with the broker's error. Each retry is logged as a warning.
+
+Only an unreachable broker is retried: a refused or failed socket, or the client reporting that no endpoint could be reached. A rejected login, a failed TLS handshake, the refused `guest` account and invalid configuration fail on the first attempt. A host that is asked to stop during a wait stops waiting.
+
+The waits use the `TimeProvider` registered in the container, or the system clock when none is registered. When you supply your own `IConnection` or `IChannel`, the transport opens nothing and this setting does not apply.
+
+### CloudEvents by default
+
+With no CloudEvents registration, every message the message bus publishes is a binary-mode CloudEvent under the house convention: `ce-` headers, with the data content type in the AMQP `content_type` property.
+The serialized payload is the body; the message id is the event id, the message name is the type and the
+destination is the source. Any CloudEvents-aware consumer can type and deduplicate it. To publish the plain
+message instead, opt out:
+
+```csharp
+services.Configure<RabbitMqOptions>("rabbitmq", options => options.PublishCloudEventAttributes = false);
+```
+
+See [CloudEvents on transports](./index.md#transport-interfaces) for every transport.
 
 ### CloudEvents Options
 Use `RabbitMqCloudEventOptions` for CloudEvents-specific features:

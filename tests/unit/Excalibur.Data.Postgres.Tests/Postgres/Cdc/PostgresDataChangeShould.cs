@@ -99,4 +99,53 @@ public sealed class PostgresDataChangeShould
 		change.NewValue.ShouldBe(2);
 		change.IsPrimaryKey.ShouldBeTrue();
 	}
+
+	/// <summary>
+	/// SAFETY: a value PostgreSQL did not transmit is not a change, and must not be applied.
+	/// </summary>
+	/// <remarks>
+	/// A large out-of-line value is only sent on the replication stream when it CHANGES, so a column
+	/// arriving with no value did not change. This previously carried the literal string "&lt;TOASTED&gt;"
+	/// as the new value and reported HasChanged as true -- so an applier wrote ten characters of our own
+	/// placeholder over a value the source still held, and nothing downstream could detect it.
+	/// </remarks>
+	[Fact]
+	public void NotReportAChangeWhenPostgresDidNotTransmitTheValue()
+	{
+		var change = new PostgresDataChange
+		{
+			ColumnName = "document_body",
+			OldValue = "the large value the source still holds",
+			NewValue = null,
+			IsValueUntransmitted = true,
+		};
+
+		change.HasChanged.ShouldBeFalse(
+			"PostgreSQL omits a large out-of-line value precisely when it did NOT change, so reporting a "
+			+ "change here tells an applier to overwrite a value the source still holds.");
+	}
+
+	/// <summary>
+	/// LIVENESS: a real transition TO SQL NULL is still a change.
+	/// </summary>
+	/// <remarks>
+	/// Without this arm the safety arm above is satisfied by suppressing every null-valued change, which
+	/// would make a column genuinely set to NULL unreplicable. The flag is the only discriminator between
+	/// the two, because both arrive with a null value.
+	/// </remarks>
+	[Fact]
+	public void StillReportAChangeWhenAValueWasGenuinelySetToNull()
+	{
+		var change = new PostgresDataChange
+		{
+			ColumnName = "document_body",
+			OldValue = "something",
+			NewValue = null,
+			IsValueUntransmitted = false,
+		};
+
+		change.HasChanged.ShouldBeTrue(
+			"a column the stream DID send, carrying null, was genuinely set to NULL -- suppressing that "
+			+ "would make a real transition to null unreplicable.");
+	}
 }

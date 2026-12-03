@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Compliance.Diagnostics;
 using Excalibur.Compliance.Erasure;
 using Excalibur.Dispatch;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -57,13 +59,32 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 
 		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
 
-		refusal.ShouldNotBeNull(
+		// THE OUTCOME, not merely "not null". The verdict is a record and is never null, so a
+		// null-shaped assertion here would pass whatever the gate decided -- it is the vacuity this
+		// type change had to be careful not to introduce.
+		refusal.Outcome.ShouldBe(
+			RetentionViewOutcome.WithholdStale,
 			"the record holds a live declaration this instance does not hold, so this instance cannot "
 			+ "establish that the data it is about to destroy is not legally required to be kept. Holding "
 			+ "a declaration the record lacks does not make that safe -- it only means this instance is "
 			+ "also ahead in one pair, which a strict-subset predicate wrongly treats as reassurance.");
 
-		refusal.ShouldContain(
+		// AND IT IS A DIFFERENT OUTCOME FROM AN UNREADABLE RECORD, which the previous string return could
+		// not express. Collapsing the two would let a spare set be computed from a read that FAILED.
+		refusal.Outcome.ShouldNotBe(
+			RetentionViewOutcome.WithholdUnreadable,
+			"a record that WAS read and holds extra declarations is a known state with a known residue, "
+			+ "not a fault. Reporting it as unreadable would discard the residue and misdirect the "
+			+ "operator to a connectivity problem that does not exist.");
+
+		refusal.StaleTypes.ShouldContain(
+			AuditTrail,
+			customMessage: "the residue must be carried as a VALUE so the erasure record can name it. "
+				+ "Leaving it only inside the operator message means the certificate can report it at "
+				+ "all only by parsing prose.");
+
+		refusal.Reason.ShouldNotBeNull();
+		refusal.Reason.ShouldContain(
 			AuditTrail,
 			customMessage: "the refusal must name the declaration that is missing, or an operator cannot "
 				+ "tell which deploy to finish rolling out");
@@ -85,7 +106,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 
 		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
 
-		refusal.ShouldBeNull(
+		refusal.MayProceed.ShouldBeTrue(
 			"an instance that holds every declaration the deployment has recorded may erase, even when it "
 			+ "declares more. A newly deployed instance is in exactly this state before its own advance, "
 			+ "and refusing here would withhold every erasure in the deployment for a window.");
@@ -107,7 +128,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 
 		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
 
-		refusal.ShouldBeNull(
+		refusal.MayProceed.ShouldBeTrue(
 			"a withdrawn declaration is not a live one, so it cannot make this instance stale. Treating a "
 			+ "tombstone as live would mean one administrative withdrawal halts every erasure for the "
 			+ "tenant until a deploy drops the declaration from code.");
@@ -125,10 +146,18 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 
 		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
 
-		refusal.ShouldNotBeNull(
+		refusal.Outcome.ShouldBe(
+			RetentionViewOutcome.WithholdUnreadable,
 			"an erasure that cannot read the deployment's declarations must not proceed. The alternative "
 			+ "is to assume this instance is current, which is the assumption the record exists to stop "
 			+ "anyone making.");
+
+		// AND IT NAMES NOTHING, which is the reason this is a separate outcome rather than a flag on the
+		// stale one. A failed read yields no knowledge of what the record holds, so there is no honest
+		// residue to report -- and a set computed from it would be fabricated.
+		refusal.StaleTypes.ShouldBeEmpty(
+			"a read that failed cannot tell us which declarations exist, so naming any would be an "
+			+ "invention presented to an auditor as a measurement.");
 	}
 
 	// A deployment with no record at all is ONE PROCESS, so no other process can hold a view it is behind
@@ -142,7 +171,59 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 
 		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
 
-		refusal.ShouldBeNull();
+		refusal.MayProceed.ShouldBeTrue();
+	}
+
+	// THE PRECONDITION OF THE ARM ABOVE IS A FACT ABOUT THE DEPLOYMENT, and nothing can check it: "no record"
+	// is correct only while one process performs erasures. So when the erasure store can be shared by more
+	// than one process and this instance declares a retention, each erasure that proceeds without a record
+	// says so. Three arms, because the warning is only worth having if it is silent where it does not apply.
+	//
+	// Mutants: drop the log -> the first arm goes RED; ignore whether the store can be shared -> the second;
+	// ignore whether anything is declared -> the third.
+	[Fact]
+	public async Task Warn_when_it_proceeds_with_no_record_over_a_store_other_processes_can_share()
+	{
+		var logger = new RecordingLogger();
+		var gate = new ErasureRetentionStalenessGate(
+			RegistryDeclaring(SalesRecord), ledger: null, logger, storeCanBeSharedAcrossProcesses: true);
+
+		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+
+		logger.Entries.ShouldHaveSingleItem().ShouldBe((LogLevel.Warning, ComplianceEventId.ErasureRetentionRecordAbsent));
+	}
+
+	[Fact]
+	public async Task Stay_silent_with_no_record_over_a_store_that_lives_in_this_process()
+	{
+		var logger = new RecordingLogger();
+		var gate = new ErasureRetentionStalenessGate(
+			RegistryDeclaring(SalesRecord), ledger: null, logger, storeCanBeSharedAcrossProcesses: false);
+
+		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+
+		logger.Entries.ShouldBeEmpty();
+	}
+
+	[Fact]
+	public async Task Stay_silent_with_no_record_when_this_instance_declares_no_retention()
+	{
+		var logger = new RecordingLogger();
+		var gate = new ErasureRetentionStalenessGate(
+			RegistryDeclaring(), ledger: null, logger, storeCanBeSharedAcrossProcesses: true);
+
+		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+
+		logger.Entries.ShouldBeEmpty();
+	}
+
+	private sealed class RecordingLogger : ILogger
+	{
+		internal List<(LogLevel Level, int EventId)> Entries { get; } = [];
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(LogLevel logLevel) => true;
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+			Entries.Add((logLevel, eventId.Id));
 	}
 
 	// A PARTIAL ADVANCE MUST NOT CLOSE THE LATCH, and the latch must retry on the next attempt. An

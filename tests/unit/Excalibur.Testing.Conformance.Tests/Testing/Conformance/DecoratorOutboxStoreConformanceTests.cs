@@ -304,4 +304,52 @@ public sealed class DecoratorOutboxStoreConformanceTests : OutboxStoreConformanc
 
 	[Fact]
 	public Task UntenantedPartition_MustRoundTripItsOwnMessage_Test() => UntenantedPartition_MustRoundTripItsOwnMessage();
+
+	/// <summary>
+	/// SAFETY: the atomic-completion capability survives decoration, discoverable AND usable.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The kit's other arms run through this decorator and are blind to this.</b> Measured: removing
+	/// <c>IClaimScopedOutboxStore</c> from the decorator's forwardable set leaves all 1,709 arms in this
+	/// project GREEN. The protection existed only in the compliance suite's own capability-transparency
+	/// arms -- a different project, which a provider author deriving this kit never runs.
+	/// </para>
+	/// <para>
+	/// <b>Why it matters that it is DISCOVERABLE.</b> A decorator's <c>GetService</c> is the only way a
+	/// caller learns a store can complete atomically. Deny it and the caller silently falls back to the
+	/// unguarded completion path -- so a store proven immune at the class level completes through the
+	/// path that is not fenced, with nothing going red anywhere a provider author looks.
+	/// </para>
+	/// <para>
+	/// <b>Why this lives here and not on the kit base.</b> The property belongs to ONE type, the
+	/// decorator, not to each provider's store: every provider's answer is identical because the
+	/// forwarding decision is the decorator's alone. An arm on the kit would oblige all nineteen deriving
+	/// suites to wire a wrapper -- several of them container-backed -- to assert one thing nineteen times.
+	/// This is the deriver where a decorated store is actually exercised, so this is where it belongs.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task ForwardTheAtomicCompletionCapabilityThroughTheDecorator()
+	{
+		var store = await CreateStoreAsync();
+
+		// LIVENESS first, and it is load-bearing: a Wrap that returned the INNER store unchanged would
+		// satisfy the capability assertion below for entirely the wrong reason, because the inner store
+		// answers it natively. Confirm we are actually holding a decorator.
+		_ = store.ShouldBeOfType<EncryptingOutboxStoreDecorator>(
+			"this arm is about what the DECORATOR forwards, so it must be holding one.");
+
+		var claimScoped = (store as IServiceProvider)?.GetService(typeof(IClaimScopedOutboxStore));
+
+		claimScoped.ShouldNotBeNull(
+			"the decorator must forward the atomic-completion capability. Denying it does not make the "
+			+ "caller fail -- it makes the caller fall back to the UNGUARDED completion path, so a store "
+			+ "proven immune at the class level completes through the path that is not fenced.");
+
+		_ = claimScoped.ShouldBeAssignableTo<IClaimScopedOutboxStore>(
+			"and what it forwards must be usable as the capability, not merely non-null -- a GetService "
+			+ "that answered with the wrong object would pass a null check and fail at the call site.");
+	}
+
 }

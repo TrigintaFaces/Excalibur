@@ -75,7 +75,7 @@ public sealed class TransportFailureInjectionShould
 					throw new IOException("Connection dropped mid-batch");
 				}
 
-				return Task.FromResult(new SendResult { IsSuccess = true, MessageId = $"ack-{callCount}" });
+				return Task.FromResult(SendResult.Success($"ack-{callCount}"));
 			});
 
 		var messages = Enumerable.Range(1, 5).Select(i => CreateMessage($"msg-{i}")).ToList();
@@ -113,11 +113,10 @@ public sealed class TransportFailureInjectionShould
 			.ReturnsLazily(call =>
 			{
 				var msgs = call.GetArgument<IReadOnlyList<TransportMessage>>(0)!;
-				var results = msgs.Select((m, i) => new SendResult
-				{
-					IsSuccess = i < 3, // First 3 succeed, rest fail
-					MessageId = i < 3 ? $"ack-{i}" : null,
-				}).ToList();
+				// First 3 succeed, rest fail
+				var results = msgs.Select((m, i) => i < 3
+					? SendResult.Success($"ack-{i}")
+					: SendResult.Failure(new SendError { Code = "Rejected", Message = "The broker rejected the entry." })).ToList();
 
 				return Task.FromResult(new BatchSendResult
 				{
@@ -189,7 +188,7 @@ public sealed class TransportFailureInjectionShould
 				var ct = call.GetArgument<CancellationToken>(1);
 				cts.Cancel(); // Simulate connection drop
 				ct.ThrowIfCancellationRequested();
-				return Task.FromResult(new SendResult { IsSuccess = true });
+				return Task.FromResult(SendResult.Success("ack"));
 			});
 
 		// Act & Assert
@@ -228,7 +227,7 @@ public sealed class TransportFailureInjectionShould
 			.ReturnsLazily(call =>
 			{
 				call.GetArgument<CancellationToken>(1).ThrowIfCancellationRequested();
-				return Task.FromResult(new SendResult { IsSuccess = true });
+				return Task.FromResult(SendResult.Success("ack"));
 			});
 
 		// Act & Assert

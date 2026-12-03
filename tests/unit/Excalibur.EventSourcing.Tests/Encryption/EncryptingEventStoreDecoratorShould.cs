@@ -187,7 +187,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		// Arrange
 		var decorator = CreateDecorator(EncryptionMode.DecryptOnlyReadOnly);
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 
 		// Act & Assert
 		await Should.ThrowAsync<InvalidOperationException>(async () =>
@@ -199,7 +199,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		// Arrange
 		var decorator = CreateDecorator(EncryptionMode.Disabled);
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", events, 0, _ct))
 			.Returns(expectedResult);
@@ -216,7 +216,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		// Arrange
 		var decorator = CreateDecorator(EncryptionMode.DecryptOnlyWritePlaintext);
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", events, 0, _ct))
 			.Returns(expectedResult);
@@ -233,7 +233,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		// Arrange
 		var decorator = CreateDecorator(EncryptionMode.EncryptAndDecrypt);
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", events, 0, _ct))
 			.Returns(expectedResult);
@@ -250,7 +250,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		// Arrange
 		var decorator = CreateDecorator(EncryptionMode.EncryptNewDecryptAll);
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(2, 0, 0);
 		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", events, 0, _ct))
 			.Returns(expectedResult);

@@ -221,15 +221,29 @@ public sealed class ErasureRequestStatusShould
 	[InlineData(ErasureRequestStatus.PartiallyCompleted, 7)]
 	[InlineData(ErasureRequestStatus.AwaitingKeyDestruction, 8)]
 	[InlineData(ErasureRequestStatus.CompletedExceptConcurrentWrites, 9)]
+	[InlineData(ErasureRequestStatus.AwaitingRetentionConvergence, 10)]
 	public void Have_expected_integer_values(ErasureRequestStatus status, int expectedValue)
 	{
 		((int)status).ShouldBe(expectedValue);
 	}
 
+	/// <summary>
+	/// The member count, which exists so that ADDING a member is a deliberate act with a visible diff.
+	/// </summary>
+	/// <remarks>
+	/// <b>Never renumber to make this pass.</b> Every value is persisted as a bare INT in both shipped
+	/// providers' schemas, with no mapping table and no CHECK constraint bounding it -- measured. So a
+	/// renumber silently reinterprets rows already written in consumer databases: a row stored as 4 would
+	/// read back as whatever 4 became, and nothing would report a problem. Append, and extend the Theory
+	/// above in the same change so the new member's VALUE is pinned and not merely counted.
+	/// </remarks>
 	[Fact]
-	public void Have_exactly_ten_values()
+	public void Have_exactly_eleven_values()
 	{
-		Enum.GetValues<ErasureRequestStatus>().Length.ShouldBe(10);
+		Enum.GetValues<ErasureRequestStatus>().Length.ShouldBe(
+			11,
+			"a member was added or removed. Extend the value-pinning Theory above rather than only this "
+			+ "count: a count agrees with any renumbering, and the numbers are persisted.");
 	}
 }
 

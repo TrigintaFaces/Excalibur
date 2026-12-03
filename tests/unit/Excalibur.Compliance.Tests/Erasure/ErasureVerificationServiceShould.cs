@@ -129,7 +129,7 @@ public sealed class ErasureVerificationServiceShould
 
 		var now = DateTimeOffset.UtcNow;
 		A.CallTo(() => _auditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns([
+			.Returns(new AuditPage([
 				new AuditEvent
 				{
 					EventId = "audit-completed",
@@ -152,7 +152,7 @@ public sealed class ErasureVerificationServiceShould
 					ResourceId = requestId.ToString(),
 					ResourceType = "ErasureRequest",
 				}
-			]);
+			], null));
 
 		A.CallTo(() => _inventoryService.DiscoverAsync(
 				A<string>._,
@@ -220,7 +220,7 @@ public sealed class ErasureVerificationServiceShould
 
 		var now = DateTimeOffset.UtcNow;
 		A.CallTo(() => _auditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns([
+			.Returns(new AuditPage([
 				new AuditEvent
 				{
 					EventId = "audit-completed",
@@ -243,7 +243,7 @@ public sealed class ErasureVerificationServiceShould
 					ResourceId = requestId.ToString(),
 					ResourceType = "ErasureRequest"
 				}
-			]);
+			], null));
 
 		var options = new ErasureOptions
 		{

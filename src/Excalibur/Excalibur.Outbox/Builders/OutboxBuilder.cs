@@ -50,8 +50,7 @@ internal sealed class OutboxBuilder : IOutboxBuilder
 	public IOutboxBuilder EnableBackgroundProcessing()
 	{
 		_config.EnableBackgroundProcessing = true;
-		_ = Services.AddHostedService<OutboxBackgroundService>(OutboxBackgroundService.Create);
-		Services.TryAddSingleton<OutboxDrainMarker>();
+		Services.AddOutboxWorker();
 		return this;
 	}
 }

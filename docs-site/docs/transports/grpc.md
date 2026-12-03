@@ -56,6 +56,22 @@ They bind through reflection. In a trimmed or Native AOT application use the `Ac
 overloads instead.
 :::
 
+### Message bodies
+
+A message sent through the gRPC transport adapter is written as JSON by the framework's message serializer,
+`DispatchJsonSerializer`, with camelCase property names and the `application/json` content type. That is
+the serializer a Native AOT application gives its generated JSON metadata, so the send path needs no
+reflection: register it with your `JsonSerializerContext` before `AddDispatch()`.
+
+```csharp
+services.AddSingleton(_ => new DispatchJsonSerializer(jsonContext: AppJsonContext.Default));
+services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
+services.AddGrpcTransport(options => options.ServerAddress = "https://orders.example.com");
+```
+
+In a Native AOT application, a message type missing from that context fails the send with an exception
+instead of being written by reflection.
+
 ### Resolving the sender and receiver
 
 Everything is registered **keyed** by transport name:
@@ -139,11 +155,12 @@ definition:
 
 ## CloudEvents
 
-**Inbound decoding is automatic.** Every receiver on this transport is wrapped by the framework's decoding
-decorator, so a message carrying CloudEvents markers arrives with the decoded event attached — body and
-properties untouched, and a message that is not a CloudEvent passes through unchanged. Every message in a
-batch is delivered, including a malformed one: it arrives carrying a decode error rather than being dropped.
-There is nothing to register and no option to set.
+**Inbound decoding is automatic.** The receiver and the subscriber on this transport are both wrapped by the
+framework's decoding decorator, so a message carrying CloudEvents markers arrives with the decoded event
+attached — body and properties untouched, and a message that is not a CloudEvent passes through unchanged.
+Read it with `message.TryGetCloudEvent(out var cloudEvent)`. Every message is delivered, including a
+malformed one: `message.TryGetCloudEventDecodeError(out var error)` reports why it could not be decoded
+rather than the message being dropped. There is nothing to register and no option to set.
 
 **Outbound is opt-in, per message.** Attach the event to the message you were going to send anyway:
 

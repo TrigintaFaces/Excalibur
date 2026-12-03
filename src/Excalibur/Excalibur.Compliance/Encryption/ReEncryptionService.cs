@@ -71,15 +71,21 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 					continue;
 				}
 
-				var (reEncrypted, source, target) = await ReEncryptFieldAsync(
+				var (reEncrypted, source, target, rewritten) = await ReEncryptFieldAsync(
 					value,
 					context,
 					cancellationToken).ConfigureAwait(false);
 
-				EncryptedFieldBinding.WriteEnvelope(prop, entity, reEncrypted);
-				fieldsReEncrypted++;
 				sourceProviderId ??= source;
 				targetProviderId ??= target;
+
+				// Counted only when the stored bytes change. A field reported re-encrypted that still holds the
+				// old ciphertext is what lets a consumer retire a key version that data still needs.
+				if (rewritten)
+				{
+					EncryptedFieldBinding.WriteEnvelope(prop, entity, reEncrypted);
+					fieldsReEncrypted++;
+				}
 			}
 
 			if (fieldsReEncrypted == 0)
@@ -263,7 +269,7 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
 		return JsonSerializer.Deserialize(
 				   envelopeData,
 				   EncryptionJsonContext.Default.EncryptedData)
@@ -318,7 +324,7 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 		return results;
 	}
 
-	private async Task<(byte[] reEncrypted, string sourceId, string targetId)> ReEncryptFieldAsync(
+	private async Task<(byte[] reEncrypted, string sourceId, string targetId, bool rewritten)> ReEncryptFieldAsync(
 		byte[] data,
 		ReEncryptionContext context,
 		CancellationToken cancellationToken)
@@ -397,14 +403,9 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 								 Resources.Encryption_NoPrimaryProviderRegistered);
 		}
 
-		// Skip if source and target provider IDs are the same and the key hasn't changed
-		if (context.SourceProviderId == context.TargetProviderId &&
-			encryptedData.KeyId == (context.EncryptionContext?.KeyId ?? encryptedData.KeyId))
-		{
-			// Already using the target provider and key - no re-encryption needed
-			return (data, sourceProviderId, targetProviderId);
-		}
-
+		// NO SHORT-CIRCUIT ON THE KEY ID. A rotation keeps the key id and advances the version, so "same
+		// provider, same key id" is exactly the state of every field a rotation sweep exists to rewrite. Whether
+		// a field is already current is decided below from what the target actually produces.
 		// No envelope-derived fallback here, deliberately: this is the site the guard at the top of the
 		// method exists to protect, and the context it bound is the only identity in play.
 
@@ -419,10 +420,20 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 		// Encrypt with target provider
 		var reEncryptedData = await targetProvider.EncryptAsync(plaintext, encryptionContext, cancellationToken).ConfigureAwait(false);
 
+		// Already current: the target encrypts under the very key version that produced this field. The stored
+		// bytes are left exactly as they were and the field is not reported as re-encrypted.
+		if (ReferenceEquals(sourceProvider, targetProvider)
+			&& reEncryptedData.KeyId == encryptedData.KeyId
+			&& reEncryptedData.KeyVersion == encryptedData.KeyVersion
+			&& reEncryptedData.KeyGeneration == encryptedData.KeyGeneration)
+		{
+			return (data, sourceProviderId, targetProviderId, false);
+		}
+
 		// Serialize the new encrypted data
 		var result = SerializeEncryptedData(reEncryptedData);
 
-		return (result, sourceProviderId, targetProviderId);
+		return (result, sourceProviderId, targetProviderId, true);
 	}
 
 	// Source-generated logging methods

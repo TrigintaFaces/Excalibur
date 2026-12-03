@@ -131,7 +131,7 @@ public sealed class SagaTimeoutFailureOwnershipShould
                     Interlocked.Increment(ref _calls);
                     context.MessageId.ShouldBe(TimeoutId);
                     message.ShouldBeOfType<WorkerTimeout>().Value.ShouldBe("original-payload");
-                    return dispatch(message, context, token);
+                    return new ValueTask<IMessageResult>(dispatch(message, context, token));
                 });
             var registry = new SagaTypeRegistry();
             registry.RegisterType(typeof(WorkerTimeout));

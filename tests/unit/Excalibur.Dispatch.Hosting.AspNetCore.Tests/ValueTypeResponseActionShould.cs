@@ -173,31 +173,31 @@ public sealed class ValueTypeResponseActionShould : UnitTestBase
 
 	private sealed class NewIdActionHandler : IActionHandler<NewIdAction, Guid>
 	{
-		public Task<Guid> HandleAsync(NewIdAction action, CancellationToken cancellationToken)
+		public ValueTask<Guid> HandleAsync(NewIdAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
-			return Task.FromResult(KnownId);
+			return ValueTask.FromResult(KnownId);
 		}
 	}
 
 	private sealed class CounterActionHandler : IActionHandler<CounterAction, int>
 	{
-		public Task<int> HandleAsync(CounterAction action, CancellationToken cancellationToken)
+		public ValueTask<int> HandleAsync(CounterAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
-			return Task.FromResult(KnownCount);
+			return ValueTask.FromResult(KnownCount);
 		}
 	}
 
 	private sealed class DtoActionHandler : IActionHandler<DtoAction, PayloadDto>
 	{
-		public Task<PayloadDto> HandleAsync(DtoAction action, CancellationToken cancellationToken)
+		public ValueTask<PayloadDto> HandleAsync(DtoAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
-			return Task.FromResult(new PayloadDto(KnownPayload));
+			return ValueTask.FromResult(new PayloadDto(KnownPayload));
 		}
 	}
 

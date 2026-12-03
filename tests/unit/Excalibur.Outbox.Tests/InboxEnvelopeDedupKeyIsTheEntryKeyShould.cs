@@ -379,7 +379,7 @@ public sealed class InboxEnvelopeDedupKeyIsTheEntryKeyShould
 			var processor = new InboxProcessor(
 				CreateDrainOptions(),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				envelopeDeserializer: deserializer,
@@ -398,18 +398,17 @@ public sealed class InboxEnvelopeDedupKeyIsTheEntryKeyShould
 				Options.Create(new InboxConfigurationOptions { Enabled = true }),
 				store,
 				deduplicator: null,
-				new DispatchJsonSerializer(),
 				NullLogger<InboxMiddleware>.Instance);
 
 			_ = A.CallTo(() => dispatcher.DispatchAsync(
 					A<IDispatchMessage>._,
 					A<IMessageContext>._,
 					A<CancellationToken>._))
-				.ReturnsLazily(call => harness.RunThroughStageAsync(
+				.ReturnsLazily(call => new ValueTask<IMessageResult>(harness.RunThroughStageAsync(
 					stage,
 					call.GetArgument<IDispatchMessage>(0)!,
 					call.GetArgument<IMessageContext>(1)!,
-					call.GetArgument<CancellationToken>(2)));
+					call.GetArgument<CancellationToken>(2))));
 
 			return harness;
 		}

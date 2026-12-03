@@ -326,7 +326,41 @@ If you supply your own `CosmosClient` (via `Client(...)` or `ClientFactory(...)`
 
 ### Partition Strategy
 
-Cosmos DB event stores partition by aggregate ID. Each aggregate's events are stored in a single logical partition for transactional consistency.
+The event store requires `/streamId`, composed from tenant, aggregate type and
+aggregate ID. Configuration and the physical container partition path are both
+validated. Each append conditionally advances a stream head and creates its events
+in one transaction. An append supports up to **99 events**; the head uses the
+remaining operation in Cosmos DB's 100-operation transaction limit.
+
+### Provisioning and concurrency
+
+Provision a fresh container through the provider with `CreateContainerIfNotExists=true`.
+Only the caller that receives the container-created acknowledgement publishes its
+protocol manifest. Other callers wait briefly for and validate that manifest.
+Existing unmarked containers are refused, even when empty. If provisioning loses
+its acknowledgement or stops before publishing the manifest, explicit deployment
+recovery is required; the provider never adopts or recreates the container automatically.
+After provisioning, applications can use `CreateContainerIfNotExists=false`.
+
+Initialization requires exactly one reported writable region. Keep the account's
+write topology stable while writers run; quiesce and restart writers after a
+topology change. All writers must use the protocol. Administrative mutation or
+deletion of heads and manifests is outside its concurrency guarantee.
+
+Stream heads and the manifest never expire through TTL. Expired event payloads
+therefore cannot reset a stream's version. Load and change-feed APIs exclude this
+metadata. A retry is recognized only from a complete ordered batch witness;
+missing evidence returns an uncertain outcome rather than claiming rejection.
+Ordinary reads retain the account's consistency model. Atomic append admission
+does not establish strong cross-client reads.
+
+`MaxBatchSize` configures change-feed page sizing, separately from the append limit.
+The Cosmos SDK path is not currently certified for NativeAOT; a generated event
+serializer alone does not remove all SDK reflection requirements.
+
+The repository's `samples/09-advanced/persistence-patterns/CosmosDbEventStore`
+sample exercises the public repository API and validates persisted account state
+through a new provider. Its README includes a real-emulator verification command.
 
 ---
 
@@ -449,7 +483,8 @@ one may be combined with any connection method.
 
 A store built without a Streams client is fully functional for appends, loads, and version queries. It
 reports the change feed as **unavailable** rather than failing to construct: asking it for
-`ICloudNativeEventStoreChangeFeed` returns `null` instead of an instance that throws on first use. Calling a
+`ICloudNativeEventStoreChangeFeed` through `IEventStore.GetService` returns `null` instead of an instance
+that throws on first use. Calling a
 change-feed operation on it directly throws `InvalidOperationException` naming the missing client.
 :::
 
@@ -617,6 +652,17 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 ```
 
 Registers both `IEventStore` and `ISnapshotStore` backed by SQLite.
+
+If an ordinary append loses its commit acknowledgment, `AppendOutcome.Unknown`
+means the batch may already be durable. Reconcile using the original tenant,
+stream, expected version, and ordered event IDs; do not generate new IDs for the
+retry. A matching committed batch returns `AlreadyCommitted` without appending it
+again. Cancellation does not establish rollback either. Once commit is
+acknowledged, a later logging or cleanup failure cannot downgrade the successful
+append result.
+Appends require a store-owned transaction and reject an ambient `TransactionScope`,
+including for empty batches. Use the transactional projection API when projection
+writes must participate in the event-store transaction.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -918,6 +964,17 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 }));
 ```
 
+:::warning Not supported in a Native AOT application
+The Google Cloud Storage client library builds every request by reflecting over the request object. A
+Native AOT executable therefore sends requests with their parameters missing, and the library reports the
+first one as absent. `UseGcsColdEventStore` declares this with `[RequiresUnreferencedCode]` and
+`[RequiresDynamicCode]`, so the build reports the call, and on a host without dynamic code it throws
+`PlatformNotSupportedException` during registration instead of leaving a store that fails on its first
+storage call. The client library is not annotated for trimming either, and a trimmed publish reports its
+reflection; that configuration has not been run. Use the Azure Blob or AWS S3 cold store in an application
+you publish as Native AOT.
+:::
+
 ### Cold Store Comparison
 
 | Provider | Package | Authentication |
@@ -925,6 +982,8 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 | **Azure Blob** | `Excalibur.EventSourcing.AzureBlob` | Connection string or DefaultAzureCredential |
 | **AWS S3** | `Excalibur.EventSourcing.AwsS3` | AWS SDK default credential chain |
 | **GCS** | `Excalibur.EventSourcing.Gcs` | Google Application Default Credentials |
+
+Azure Blob and AWS S3 publish as Native AOT with no trim or AOT diagnostics. GCS is not supported there and refuses to register.
 
 The default `ColdArchiveLayout.Legacy` layouts use Base64Url-encoded tenant and aggregate-ID segments:
 
@@ -969,17 +1028,18 @@ Typed reads and writes validate retained migration history, including identical 
 
 **Client requirements:** S3 typed access and migration require endpoint discovery from the captured client and a fixed single-bucket namespace; access-point ARNs and multi-region aliases are rejected. Endpoint or addressing changes can invalidate persisted migration identity. GCS typed access requires a client that preserves compressed bytes. Framework-created GCS clients are configured accordingly and disposed with the provider. Supplied clients are not reconfigured or disposed by the store; factory-created DI clients retain DI ownership. An incompatible supplied client fails on typed access or migration. GCS absence checks also require bucket-metadata permission; authorization failures are not treated as empty storage.
 
-### Archive Metrics
+### Archive Observability
 
-The `ArchiveMetrics` type declares the following instruments in meter `Excalibur.EventSourcing.Archive`. Instrument declarations alone do not establish that a particular operation emits measurements; verify emission before using these names for operational alerts.
+Archival and cold read-through emit **structured logs, not metrics**. There is no archive meter; build dashboards and alerts on these log events.
 
-| Metric | Type | Description |
+| Event ID | Level | Meaning |
 |--------|------|-------------|
-| `excalibur.eventsourcing.archive.events_archived` | Counter | Events moved to cold storage |
-| `excalibur.eventsourcing.archive.events_deleted` | Counter | Hot payloads cleared after archival; the historical metric name is retained |
-| `excalibur.eventsourcing.archive.cold_reads` | Counter | Read-through operations from cold |
-| `excalibur.eventsourcing.archive.errors` | Counter | Archive operation failures |
-| `excalibur.eventsourcing.archive.duration_seconds` | Histogram | Batch archive duration |
+| `3020`, `3021` | Debug | A load fell through to cold storage |
+| `3029` | Information | Archive cycle complete, with the aggregate and event counts moved |
+| `3030` | Debug | One aggregate archived, with the version range removed from the hot tier |
+| `3031` | Warning | Events were durably written to cold storage but the hot delete removed no rows, so they remain in both tiers |
+| `3028` | Warning | One aggregate failed to archive |
+| `3023` | Error | The archive cycle failed; it retries on the next interval |
 
 ## See Also
 

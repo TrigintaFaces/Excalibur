@@ -79,8 +79,8 @@ public sealed class CreateOrderCommand : AuthorizeCommandBase<Guid>, IAmAuditabl
     public List<OrderLineData> Lines { get; set; }
 }
 
-[RequirePermission(OrderGrants.CancelOrder, ResourceIdProperty = nameof(OrderId))]
-public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditable
+[RequirePermission(OrderGrants.CancelOrder)]
+public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditable, IAuthorizationResource
 {
     public CancelOrderCommand(
         Guid orderId,
@@ -94,6 +94,8 @@ public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditabl
 
     public Guid OrderId { get; set; }
     public string Reason { get; set; }
+
+    string? IAuthorizationResource.ResourceId => OrderId.ToString();
 }
 ```
 
@@ -146,12 +148,16 @@ Two things work together:
 
 The A3 authorization middleware reads the `[RequirePermission]` attribute, extracts the caller's identity from `IAccessToken`, and checks if a matching grant exists in the `IGrantStore`. If no grant matches, the command is rejected with a `ForbiddenException` — the handler never executes.
 
-You can also specify which property holds the resource ID for per-resource grants:
+The command names the order it acts on by implementing `IAuthorizationResource`, so the grant is checked per order:
 
 ```csharp
 // "Orders.Cancel" grant required, scoped to the specific OrderId
-[RequirePermission(OrderGrants.CancelOrder, ResourceIdProperty = nameof(OrderId))]
-public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditable { ... }
+[RequirePermission(OrderGrants.CancelOrder)]
+public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditable, IAuthorizationResource
+{
+    // ...
+    string? IAuthorizationResource.ResourceId => OrderId.ToString();
+}
 ```
 
 Multiple `[RequirePermission]` attributes use AND logic — all must pass.
@@ -177,18 +183,18 @@ public static class OrderGrants
 Handlers now receive structured commands. The authorization check happens in middleware *before* the handler — if the caller lacks the required grant, the handler never runs.
 
 ```csharp title="Handlers/CreateOrderHandler.cs" ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class CreateOrderHandler(
+public sealed class CreateOrderHandler(
     IEventSourcedRepository<OrderAggregate, Guid> repository)
     : IActionHandler<CreateOrderCommand, Guid>
 {
-    public async Task<Guid> HandleAsync(CreateOrderCommand command, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateOrderCommand command, IMessageContext context, CancellationToken ct)
     {
         var order = new OrderAggregate(Guid.NewGuid());
         order.Create(command.CustomerId, command.Lines);
@@ -202,18 +208,18 @@ public class CreateOrderHandler(
 ```
 
 ```csharp title="Handlers/CancelOrderHandler.cs" ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class CancelOrderHandler(
+public sealed class CancelOrderHandler(
     IEventSourcedRepository<OrderAggregate, Guid> repository)
     : IActionHandler<CancelOrderCommand, bool>
 {
-    public async Task<bool> HandleAsync(CancelOrderCommand command, CancellationToken ct)
+    public async ValueTask<bool> HandleAsync(CancelOrderCommand command, IMessageContext context, CancellationToken ct)
     {
         var order = await repository.GetByIdAsync(command.OrderId, ct)
             ?? throw new InvalidOperationException($"Order {command.OrderId} not found.");
@@ -368,10 +374,10 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("OrderDb")
     ?? "Server=(localdb)\\MSSQLLocalDB;Database=OrderSystem;Trusted_Connection=true;";
 
-// 1. Dispatch (handlers auto-discovered + authorization middleware)
+// 1. Dispatch (handlers auto-discovered + A3 authorization middleware)
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.UseAuthorization();
+    dispatch.AddExcaliburAuthorization();
 });
 
 // 2. Event Sourcing (aggregates + event store)

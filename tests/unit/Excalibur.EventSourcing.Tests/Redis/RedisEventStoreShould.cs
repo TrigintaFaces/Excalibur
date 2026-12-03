@@ -54,7 +54,10 @@ public sealed class RedisEventStoreShould : UnitTestBase
 	[Fact]
 	public async Task AppendAsync_ReturnSuccess_WhenNoEvents()
 	{
-		var sut = (RedisEventStore)RuntimeHelpers.GetUninitializedObject(typeof(RedisEventStore));
+        // A valid store with an unusable connection proves an empty append never accesses Redis.
+        var sut = new RedisEventStore(CreateUninitializedConnection(),
+            Options.Create(new RedisEventStoreOptions()), NullLogger<RedisEventStore>.Instance,
+            new SingleTenantDefaultContext());
 
 		var result = await sut.AppendAsync("agg-1", "Order", [], expectedVersion: 7, CancellationToken.None);
 
@@ -90,7 +93,7 @@ public sealed class RedisEventStoreShould : UnitTestBase
 		var method = typeof(RedisEventStore).GetMethod("ParseStreamEntries", BindingFlags.NonPublic | BindingFlags.Static);
 		method.ShouldNotBeNull();
 
-		var parsed = (List<StoredEvent>)method!.Invoke(null, [entries, canonicalOptions])!;
+		var parsed = (List<StoredEvent>)method!.Invoke(null, [entries])!;
 		parsed.Count.ShouldBe(1);
 		parsed[0].EventId.ShouldBe("evt-1");
 		parsed[0].AggregateId.ShouldBe("agg-1");
@@ -111,7 +114,7 @@ public sealed class RedisEventStoreShould : UnitTestBase
 		var method = typeof(RedisEventStore).GetMethod("ParseStreamEntries", BindingFlags.NonPublic | BindingFlags.Static);
 		method.ShouldNotBeNull();
 
-		var parsed = (List<StoredEvent>)method!.Invoke(null, [entries, canonicalOptions])!;
+		var parsed = (List<StoredEvent>)method!.Invoke(null, [entries])!;
 		parsed.ShouldBeEmpty();
 	}
 

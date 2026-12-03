@@ -16,6 +16,38 @@ public sealed class ColdArchiveBatchShould
 		new($"event-{version}", "aggregate", "Order", "Created", [1, 2], [3], version, DateTimeOffset.UnixEpoch);
 
 	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData(" \t")]
+	public void RejectMissingIdentityInReadsAndBothRetryInputs(string? missing)
+	{
+		foreach (var invalid in new[] { Event(0) with { EventId = missing! }, Event(0) with { EventType = missing! } })
+		{
+			Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.ValidateStream([invalid], Tenant, "aggregate", "Order"));
+			Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.GetAdditions(Tenant, "aggregate", [invalid], [Event(1)]));
+			Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.GetAdditions(Tenant, "aggregate", [Event(1)], [invalid]));
+		}
+	}
+
+	[Fact]
+	public void PreserveNonblankPaddedAndCaseDistinctIdentity()
+	{
+		StoredEvent[] events = [Event(0) with { EventId = "Event ", EventType = "Created " },
+			Event(1) with { EventId = "event ", EventType = "created " }];
+		ColdArchiveBatch.ValidateStream(events, Tenant, "aggregate", "Order");
+		ColdArchiveBatch.GetAdditions(Tenant, "aggregate", [], events).ShouldBe(events);
+	}
+
+	[Fact]
+	public void RejectNullRowsAsMalformedArchiveData()
+	{
+		Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.ValidateStream([null!], Tenant, "aggregate", "Order"));
+		Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.Snapshot([null!]));
+		Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.GetAdditions(Tenant, "aggregate", [null!], [Event(0)]));
+		Should.Throw<InvalidOperationException>(() => ColdArchiveBatch.GetAdditions(Tenant, "aggregate", [], [null!]));
+	}
+
+	[Theory]
 	[InlineData(0, 1)]
 	[InlineData(5, -1)]
 	public void RequireTheInitialVersionBeforeAcknowledgingAPrefix(long first, long expected)

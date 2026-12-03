@@ -27,17 +27,17 @@ public sealed class ErasureDestructionRecoveryShould
         var harness = new ErasureLifecycleHarness(keys, keys, decorateStore: store =>
         {
             var wrapped = A.Fake<IErasureStore>(options => options.Wrapping(store));
-            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                .ReturnsLazily((Guid request, string key, string generation, CancellationToken ct) =>
+            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                .ReturnsLazily((Guid request, string key, string generation, string claim, CancellationToken ct) =>
                 {
                     if (firstRecord)
                     {
                         firstRecord = false;
-                        return Task.FromException(new IOException("First real destruction completed; ledger insertion interrupted."));
+                        return Task.FromException<ErasureJournalWriteOutcome>(new IOException("First real destruction completed; ledger insertion interrupted."));
                     }
-                    return store.RecordKeyDestroyedAsync(request, key, generation, ct);
+                    return store.RecordKeyDestroyedAsync(request, key, generation, claim, ct);
                 });
-            return wrapped;
+            return wrapped.HidingTheSubjectSeal();
         });
         var services = new ServiceCollection();
         _ = services.AddDefaultTenantContext();
@@ -45,8 +45,7 @@ public sealed class ErasureDestructionRecoveryShould
         var manager = new SubjectKeyManager(
             keys,
             TestDataSubjectHasher.Instance,
-            (IKeyMintLedger)harness.Store,
-            NullLogger<SubjectKeyManager>.Instance);
+            (IKeyMintLedger)harness.Store);
         using var aes = new AesGcmEncryptionProvider(keys, NullLogger<AesGcmEncryptionProvider>.Instance);
         var registry = A.Fake<IEncryptionProviderRegistry>();
         A.CallTo(() => registry.GetPrimary()).Returns(aes);
@@ -122,14 +121,14 @@ public sealed class ErasureDestructionRecoveryShould
         var harness = new ErasureLifecycleHarness(admin, keys, decorateStore: store =>
         {
             var wrapped = A.Fake<IErasureStore>(options => options.Wrapping(store));
-            A.CallTo(() => wrapped.StageKeyDestructionAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                .ReturnsLazily(async (Guid request, string key, string generation, CancellationToken ct) =>
+            A.CallTo(() => wrapped.StageKeyDestructionAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                .ReturnsLazily(async (Guid request, string key, string generation, string claim, CancellationToken ct) =>
                 {
-                    await store.StageKeyDestructionAsync(request, key, older, ct);
-                    await store.StageKeyDestructionAsync(request, key, generation, ct);
+                    _ = await store.StageKeyDestructionAsync(request, key, older, claim, ct);
+                    return await store.StageKeyDestructionAsync(request, key, generation, claim, ct);
                 });
-            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                .ReturnsLazily(async (Guid request, string key, string generation, CancellationToken ct) =>
+            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                .ReturnsLazily(async (Guid request, string key, string generation, string claim, CancellationToken ct) =>
                 {
                     calls++;
                     if (calls == 1)
@@ -141,10 +140,11 @@ public sealed class ErasureDestructionRecoveryShould
                         pending = generation;
                         throw new IOException("Interruption after recording only one generation.");
                     }
-                    await store.RecordKeyDestroyedAsync(request, key, generation, ct);
+                    var recorded = await store.RecordKeyDestroyedAsync(request, key, generation, claim, ct);
                     committed ??= generation;
+                    return recorded;
                 });
-            return wrapped;
+            return wrapped.HidingTheSubjectSeal();
         });
         var (requestId, _, first) = await harness.SubmitAndExecuteAsync(subject);
         first.Success.ShouldBeFalse();
@@ -209,17 +209,17 @@ public sealed class ErasureDestructionRecoveryShould
         var harness = new ErasureLifecycleHarness(admin, keys, decorateStore: store =>
         {
             var wrapped = A.Fake<IErasureStore>(options => options.Wrapping(store));
-            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                .ReturnsLazily((Guid request, string key, string keyGeneration, CancellationToken ct) =>
+            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                .ReturnsLazily((Guid request, string key, string keyGeneration, string claim, CancellationToken ct) =>
                 {
                     if (firstRecord)
                     {
                         firstRecord = false;
-                        return Task.FromException(new IOException("Injected interruption after physical key destruction."));
+                        return Task.FromException<ErasureJournalWriteOutcome>(new IOException("Injected interruption after physical key destruction."));
                     }
-                    return store.RecordKeyDestroyedAsync(request, key, keyGeneration, ct);
+                    return store.RecordKeyDestroyedAsync(request, key, keyGeneration, claim, ct);
                 });
-            return wrapped;
+            return wrapped.HidingTheSubjectSeal();
         });
         var (requestId, _, first) = await harness.SubmitAndExecuteAsync(subject);
         first.Success.ShouldBeFalse();
@@ -286,8 +286,8 @@ public sealed class ErasureDestructionRecoveryShould
         var harness = new ErasureLifecycleHarness(admin, keys, decorateStore: store =>
         {
             var wrapped = A.Fake<IErasureStore>(options => options.Wrapping(store));
-            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                .ReturnsLazily(async (Guid request, string key, string generation, CancellationToken ct) =>
+            A.CallTo(() => wrapped.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                .ReturnsLazily(async (Guid request, string key, string generation, string claim, CancellationToken ct) =>
                 {
                     if (firstRecord)
                     {
@@ -301,10 +301,11 @@ public sealed class ErasureDestructionRecoveryShould
                         partialInjected = true;
                         throw new IOException("Second distinct generation interrupted after one durable pair.");
                     }
-                    await store.RecordKeyDestroyedAsync(request, key, generation, ct);
+                    var recorded = await store.RecordKeyDestroyedAsync(request, key, generation, claim, ct);
                     committed.Add(generation);
+                    return recorded;
                 });
-            return wrapped;
+            return wrapped.HidingTheSubjectSeal();
         });
         var services = new ServiceCollection();
         _ = services.AddDefaultTenantContext();
@@ -312,8 +313,7 @@ public sealed class ErasureDestructionRecoveryShould
         var manager = new SubjectKeyManager(
             keys,
             TestDataSubjectHasher.Instance,
-            (IKeyMintLedger)harness.Store,
-            NullLogger<SubjectKeyManager>.Instance);
+            (IKeyMintLedger)harness.Store);
         using var aes = new AesGcmEncryptionProvider(keys, NullLogger<AesGcmEncryptionProvider>.Instance);
         var registry = A.Fake<IEncryptionProviderRegistry>();
         A.CallTo(() => registry.GetPrimary()).Returns(aes);

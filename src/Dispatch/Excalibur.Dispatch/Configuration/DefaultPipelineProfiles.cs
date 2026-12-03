@@ -132,14 +132,14 @@ public static class DefaultPipelineProfiles
 	/// </remarks>
 	internal static readonly DefaultMiddlewareEntry[] DefaultProfileMiddleware =
 	[
-		new(typeof(TenantIdentityMiddleware), 1, static s => s.TryAddScoped<TenantIdentityMiddleware>()),
+		new(typeof(TenantIdentityMiddleware), 1, static s =>
+		{
+			s.TryAddScoped<TenantIdentityMiddleware>();
+			TenantIdentityOptionsValidator.Register(s);
+		}),
 		new(typeof(TimeoutMiddleware), 2, static s => s.TryAddScoped<TimeoutMiddleware>()),
 		new(typeof(MetricsLoggingMiddleware), 3, static s => s.TryAddScoped<MetricsLoggingMiddleware>()),
-		new(typeof(OutboxStagingMiddleware), 4, static s => s.TryAddScoped(static sp => new OutboxStagingMiddleware(
-			sp.GetRequiredService<IOptions<OutboxStagingOptions>>(),
-			sp.GetService<IOutboxStore>(),
-			sp.GetRequiredService<DispatchJsonSerializer>(),
-			sp.GetRequiredService<ILogger<OutboxStagingMiddleware>>()))),
+		new(typeof(OutboxStagingMiddleware), 4, static s => s.TryAddScoped(OutboxStagingMiddleware.Create)),
 	];
 
 	// Measured against a bare service collection, not reasoned about. These three fail the criterion

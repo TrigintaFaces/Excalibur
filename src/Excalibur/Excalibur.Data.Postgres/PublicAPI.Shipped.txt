@@ -87,7 +87,7 @@ Excalibur.Data.Postgres.Persistence.PostgresPersistenceBuilderExtensions
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.Dispose() -> void
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.GetCurrentMetrics() -> System.Collections.Generic.IDictionary<string!, object!>!
-Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.PostgresPersistenceMetrics(System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
+Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.PostgresPersistenceMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.RecordCacheHit(string! cacheType) -> void
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.RecordCacheMiss(string! cacheType) -> void
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics.RecordCommand(double durationMs, int affectedRows, params System.Collections.Generic.KeyValuePair<string!, object?>[]! tags) -> void
@@ -153,7 +153,7 @@ Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.GetService(Syste
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.Name.get -> string!
-Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.PostgresPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.Postgres.Persistence.PostgresPersistenceOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider!>! logger, Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics? metrics = null, Excalibur.Data.Resilience.IDataRequestRetryPolicy? retryPolicy = null) -> void
+Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.PostgresPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.Postgres.Persistence.PostgresPersistenceOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider!>! logger, Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics! metrics, Excalibur.Data.Resilience.IDataRequestRetryPolicy? retryPolicy = null) -> void
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.ProviderType.get -> string!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.RetryPolicy.get -> Excalibur.Data.Resilience.IDataRequestRetryPolicy!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.SupportsBulkOperations.get -> bool

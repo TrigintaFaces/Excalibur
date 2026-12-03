@@ -165,6 +165,48 @@ public static class MessageContextFeatureExtensions
 	public static IInboxLeaseFeature GetOrCreateInboxLeaseFeature(this IMessageContext context) =>
 		context.GetOrCreateFeature<IInboxLeaseFeature, InboxLeaseFeature>();
 
+	/// <summary>
+	/// Gets where the dispatch came from, as recorded by the receive path that built the context.
+	/// </summary>
+	/// <param name="context">The message context.</param>
+	/// <returns>The recorded direction, or <see cref="MessageDirection.Unspecified"/> when none was recorded.</returns>
+	public static MessageDirection GetMessageDirection(this IMessageContext context) =>
+		context.GetFeature<IMessageDirectionFeature>()?.Direction ?? MessageDirection.Unspecified;
+
+	/// <summary>
+	/// Records where the dispatch came from. Receive paths call this with <see cref="MessageDirection.Inbound"/>.
+	/// </summary>
+	/// <param name="context">The message context.</param>
+	/// <param name="direction">The direction to record.</param>
+	public static void SetMessageDirection(this IMessageContext context, MessageDirection direction) =>
+		context.GetOrCreateFeature<IMessageDirectionFeature, MessageDirectionFeature>().Direction = direction;
+
+	/// <summary>
+	/// Marks the dispatch as served from a cache: the terminal handler returns <paramref name="response" /> with the
+	/// <see cref="MessageDisposition.ServedFromCache" /> disposition and does not run the handler. A middleware that
+	/// serves a cached response and still calls the rest of the pipeline sets this before calling on.
+	/// </summary>
+	/// <param name="context">The message context.</param>
+	/// <param name="response">The cached response, or <see langword="null" /> for an action with none.</param>
+	public static void SetCacheHit(this IMessageContext context, object? response) =>
+		context.SetFeature(new CacheHitFeature(response));
+
+	/// <summary>
+	/// Gets the cached response staged by <see cref="SetCacheHit" />.
+	/// </summary>
+	/// <param name="context">The message context.</param>
+	/// <param name="response">The cached response, when the dispatch is marked as a cache hit.</param>
+	/// <returns><see langword="true" /> when the dispatch is marked as a cache hit.</returns>
+	public static bool TryGetCacheHit(this IMessageContext context, out object? response)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+		var feature = context is MessageContext messageContext
+			? messageContext.TryGetFeatureFast(typeof(CacheHitFeature), out var fast) ? fast as CacheHitFeature : null
+			: context.GetFeature<CacheHitFeature>();
+		response = feature?.Response;
+		return feature is not null;
+	}
+
 	// ===== Convenience property accessors (backward-compat friendly) =====
 
 	/// <summary>
@@ -245,7 +287,11 @@ public static class MessageContextFeatureExtensions
 	/// Gets the routing decision from the routing feature.
 	/// </summary>
 	public static RoutingDecision? GetRoutingDecision(this IMessageContext context) =>
-		context.GetRoutingFeature()?.RoutingDecision;
+		// The dispatcher stores its decision on MessageContext's own field and not in the feature, so the
+		// field is read first; reading only the feature returned null for every routed dispatch.
+		context is MessageContext { CachedRoutingDecision: { } cached }
+			? cached
+			: context.GetRoutingFeature()?.RoutingDecision;
 
 	// ===== Timeout convenience accessors =====
 
@@ -353,6 +399,11 @@ public static class MessageContextFeatureExtensions
 		// context is invisible to the other.
 		MessageContextPropagationExtensions.CopyPropagatedItems(context, child);
 
+		// A follow-up dispatch is caused by the same party as the invocation it comes from. The caller is
+		// carried as a new instance bound to the child, so the child's own reads find it and a later copy
+		// of the child's feature entries elsewhere does not.
+		context.CarryCallerTo(child);
+
 		// Propagate identity feature
 		var parentIdentity = context.GetIdentityFeature();
 		if (parentIdentity is not null)
@@ -393,7 +444,6 @@ public static class MessageContextFeatureExtensions
 		public string? CorrelationId { get; set; }
 		public string? CausationId { get; set; }
 		public IDispatchMessage? Message { get; set; }
-		public object? Result { get; set; }
 		public IServiceProvider RequestServices { get; set; } = requestServices;
 		public IDictionary<string, object> Items => _items ??= new Dictionary<string, object>(StringComparer.Ordinal);
 		public IDictionary<Type, object> Features => _features ??= [];

@@ -25,7 +25,7 @@ public sealed class ElasticsearchExporterOptions
 	/// Example: "https://my-cluster.es.example.com:9200"
 	/// </remarks>
 	[Required]
-	public required string ElasticsearchUrl { get; set; }
+	public string? ElasticsearchUrl { get; set; }
 
 	/// <summary>
 	/// Gets or sets the cluster node URLs for multi-node Elasticsearch deployments.

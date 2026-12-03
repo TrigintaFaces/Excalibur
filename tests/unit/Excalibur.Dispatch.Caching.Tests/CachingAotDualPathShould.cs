@@ -308,7 +308,7 @@ public sealed class CachingAotDualPathShould : IDisposable
 		var result = new CachedObjectMessageResult("aot-cached-value");
 
 		// Act — CachedObjectMessageResult does NOT implement IMessageResult<object>.
-		// The AOT path stores the value in context.Result via ReturnValue property directly.
+		// The AOT path carries the value on the result itself.
 		// Verify the result type exposes the value correctly for the AOT path.
 		IMessageResult boxed = result;
 		var hasReturnValue = boxed is IMessageResult<object>;

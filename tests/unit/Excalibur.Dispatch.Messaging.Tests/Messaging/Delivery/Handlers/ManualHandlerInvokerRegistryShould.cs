@@ -88,8 +88,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public void RegisterInvoker_WithVoidHandler_RegistersSuccessfully()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 
 		// Act & Assert - should not throw
 		Should.NotThrow(() =>
@@ -97,17 +97,24 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public void RegisterInvoker_AfterFreeze_ThrowsInvalidOperationException()
+	public void RegisterInvoker_AfterFreeze_IsAcceptedAndKeepsEarlierRegistrations()
 	{
-		// Arrange
+		// A handler assembly loaded after the first host froze the cache (a plugin, a second host in
+		// one process) registers from its module initializer; that must not throw, and must not lose
+		// what was registered before the freeze.
+		Func<TestHandlerWithResult, TestResultMessage, IMessageContext, CancellationToken, Task<string>> earlier =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
+		HandlerInvokerRegistry.RegisterInvoker(earlier);
 		HandlerInvokerRegistry.FreezeCache();
 
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> late =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
+		Should.NotThrow(() => HandlerInvokerRegistry.RegisterInvoker(late));
 
-		// Act & Assert
-		_ = Should.Throw<InvalidOperationException>(() =>
-			HandlerInvokerRegistry.RegisterInvoker(invoker));
+		HandlerInvokerRegistry.IsCacheFrozen.ShouldBeTrue();
+		HandlerInvokerRegistry.TryGetRegisteredInvoker(typeof(TestHandler), typeof(TestMessage), out _).ShouldBeTrue();
+		HandlerInvokerRegistry.TryGetRegisteredInvoker(typeof(TestHandlerWithResult), typeof(TestResultMessage), out _).ShouldBeTrue();
+		HandlerInvokerRegistry.GetInvoker(typeof(TestHandler)).ShouldNotBeNull();
 	}
 
 	#endregion
@@ -118,8 +125,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public void RegisterInvoker_WithResultHandler_RegistersSuccessfully()
 	{
 		// Arrange
-		Func<TestHandlerWithResult, TestResultMessage, CancellationToken, Task<string>> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandlerWithResult, TestResultMessage, IMessageContext, CancellationToken, Task<string>> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 
 		// Act & Assert - should not throw
 		Should.NotThrow(() =>
@@ -127,17 +134,15 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public void RegisterInvoker_WithResult_AfterFreeze_ThrowsInvalidOperationException()
+	public void RegisterInvoker_WithResult_AfterFreeze_IsAccepted()
 	{
-		// Arrange
 		HandlerInvokerRegistry.FreezeCache();
 
-		Func<TestHandlerWithResult, TestResultMessage, CancellationToken, Task<string>> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandlerWithResult, TestResultMessage, IMessageContext, CancellationToken, Task<string>> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
+		Should.NotThrow(() => HandlerInvokerRegistry.RegisterInvoker(invoker));
 
-		// Act & Assert
-		_ = Should.Throw<InvalidOperationException>(() =>
-			HandlerInvokerRegistry.RegisterInvoker(invoker));
+		HandlerInvokerRegistry.TryGetRegisteredInvoker(typeof(TestHandlerWithResult), typeof(TestResultMessage), out _).ShouldBeTrue();
 	}
 
 	#endregion
@@ -148,8 +153,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public async Task GetInvoker_ForRegisteredHandler_ReturnsInvoker()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 
 		var handler = new TestHandler();
@@ -160,7 +165,7 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 
 		// Assert
 		_ = retrievedInvoker.ShouldNotBeNull();
-		_ = await retrievedInvoker(handler, message, CancellationToken.None);
+		_ = await retrievedInvoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		handler.WasInvoked.ShouldBeTrue();
 	}
 
@@ -168,8 +173,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public async Task GetInvoker_ForRegisteredHandlerWithResult_ReturnsInvokerWithResult()
 	{
 		// Arrange
-		Func<TestHandlerWithResult, TestResultMessage, CancellationToken, Task<string>> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandlerWithResult, TestResultMessage, IMessageContext, CancellationToken, Task<string>> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 
 		var handler = new TestHandlerWithResult();
@@ -177,7 +182,7 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 
 		// Act
 		var retrievedInvoker = HandlerInvokerRegistry.GetInvoker(typeof(TestHandlerWithResult));
-		var result = await retrievedInvoker(handler, message, CancellationToken.None);
+		var result = await retrievedInvoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBe("Result: test");
@@ -199,8 +204,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public async Task GetInvoker_AfterFreeze_ReturnsFromFrozenCache()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 		HandlerInvokerRegistry.FreezeCache();
 
@@ -212,7 +217,7 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 
 		// Assert
 		_ = retrievedInvoker.ShouldNotBeNull();
-		_ = await retrievedInvoker(handler, message, CancellationToken.None);
+		_ = await retrievedInvoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		handler.WasInvoked.ShouldBeTrue();
 	}
 
@@ -246,8 +251,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public void FreezeCache_PreservesRegisteredInvokers()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 
 		// Act
@@ -286,8 +291,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 		HandlerInvokerRegistry.ClearCache();
 
 		// Assert - Should allow registration after clearing
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		Should.NotThrow(() =>
 			HandlerInvokerRegistry.RegisterInvoker(invoker));
 	}
@@ -300,8 +305,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public void TryGetRegisteredInvoker_ForRegisteredHandler_ReturnsTrueAndInvoker()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 
 		// Act
@@ -329,8 +334,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public async Task TryGetRegisteredInvoker_ReturnsInvoker_ThatExecutesCorrectly()
 	{
 		// Arrange
-		Func<TestHandlerWithResult, TestResultMessage, CancellationToken, Task<string>> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandlerWithResult, TestResultMessage, IMessageContext, CancellationToken, Task<string>> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 
 		var handler = new TestHandlerWithResult();
@@ -339,7 +344,7 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 		// Act
 		HandlerInvokerRegistry.TryGetRegisteredInvoker(
 			typeof(TestHandlerWithResult), out var retrievedInvoker);
-		var result = await retrievedInvoker!(handler, message, CancellationToken.None);
+		var result = await retrievedInvoker!(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBe("Result: hello");
@@ -350,8 +355,8 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	public void TryGetRegisteredInvoker_AfterFreeze_ReturnsFromFrozenCache()
 	{
 		// Arrange
-		Func<TestHandler, TestMessage, CancellationToken, Task> invoker =
-			(handler, message, ct) => handler.HandleAsync(message, ct);
+		Func<TestHandler, TestMessage, IMessageContext, CancellationToken, Task> invoker =
+			(handler, message, context, ct) => handler.HandleAsync(message, ct);
 		HandlerInvokerRegistry.RegisterInvoker(invoker);
 		HandlerInvokerRegistry.FreezeCache();
 

@@ -80,28 +80,14 @@ Excalibur.Dispatch.Transport.Kafka.IKafkaAdminClient.DeleteTopicAsync(string! to
 Excalibur.Dispatch.Transport.Kafka.IKafkaAdminClient.DescribeTopicAsync(string! topicName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Transport.Kafka.TopicDescription!>!
 Excalibur.Dispatch.Transport.Kafka.IKafkaAdminClient.ListTopicsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
 Excalibur.Dispatch.Transport.Kafka.IKafkaCloudEventAdapter
-Excalibur.Dispatch.Transport.Kafka.IKafkaCloudEventAdapter.DetectModeAsync(Confluent.Kafka.ConsumeResult<string!, string!>! consumeResult, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.CloudEvents.CloudEventMode?>
-Excalibur.Dispatch.Transport.Kafka.IKafkaCloudEventAdapter.FromKafkaAsync(Confluent.Kafka.ConsumeResult<string!, string!>! consumeResult, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<CloudNative.CloudEvents.CloudEvent!>!
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder.AutoOffsetReset(Excalibur.Dispatch.Transport.Kafka.KafkaOffsetReset offsetReset) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder.EnableAutoCommit(bool enable = true) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder.GroupId(string! groupId) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder.SessionTimeout(System.TimeSpan timeout) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder.WithConfig(string! key, string! value) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder.Acks(Excalibur.Dispatch.Transport.Kafka.KafkaAckLevel acks) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder.ClientId(string! clientId) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder.CompressionType(Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType compressionType) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder.EnableIdempotence(bool enable = true) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder.WithConfig(string! key, string! value) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
 Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder
 Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.BootstrapServers(string! servers) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
 Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.ConfigureCloudEvents(System.Action<Excalibur.Dispatch.Transport.Kafka.KafkaCloudEventOptions!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.ConfigureConsumer(System.Action<Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.ConfigureProducer(System.Action<Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
+Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.ConfigureConsumer(System.Action<Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
+Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.ConfigureProducer(System.Action<Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
 Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.MapTopic<TMessage>(string! topic) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.UseConfluentSchemaRegistry(System.Action<Excalibur.Dispatch.Transport.Kafka.IConfluentSchemaRegistryBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.UseSchemaRegistry(System.Action<Excalibur.Dispatch.Transport.Kafka.ConfluentSchemaRegistryOptions!>? configure = null) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
+Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.RequireTls(bool require = true) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
+Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.UseSecurityProtocol(Confluent.Kafka.SecurityProtocol protocol) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
 Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.WithTopicPrefix(string! prefix) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistryCacheBuilder
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistryCacheBuilder.CacheCapacity(int capacity) -> Excalibur.Dispatch.Transport.Kafka.IConfluentSchemaRegistryBuilder!
@@ -125,6 +111,7 @@ Excalibur.Dispatch.Transport.Kafka.ISchemaRegistryConnectionBuilder.SchemaRegist
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistryConnectionBuilder.SchemaRegistryUrls(params string![]! urls) -> Excalibur.Dispatch.Transport.Kafka.IConfluentSchemaRegistryBuilder!
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder.CaCertificateLocation(string! path) -> Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder!
+Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder.ClientKeystore(string! path, string! password) -> Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder!
 Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder.EnableCertificateVerification(bool enable = true) -> Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder!
 Excalibur.Dispatch.Transport.Kafka.ISchemaTypeResolver
 Excalibur.Dispatch.Transport.Kafka.ISchemaTypeResolver.IsTypeRegistered(string! messageTypeName) -> bool
@@ -203,7 +190,15 @@ Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType.Lz4 = 3 -> Excalibur.Dis
 Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType.None = 0 -> Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType
 Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType.Snappy = 2 -> Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType
 Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType.Zstd = 4 -> Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType
-Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilderExtensions
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.AutoCommitInterval(System.TimeSpan interval) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.AutoOffsetReset(Excalibur.Dispatch.Transport.Kafka.KafkaOffsetReset offsetReset) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.EnableAutoCommit(bool enable = true) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.GroupId(string! groupId) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.MaxBatchSize(int maxMessages) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.MaxPollInterval(System.TimeSpan interval) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.SessionTimeout(System.TimeSpan timeout) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder.WithConfig(string! key, string! value) -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilder!
 Excalibur.Dispatch.Transport.Kafka.KafkaConsumerOptions
 Excalibur.Dispatch.Transport.Kafka.KafkaConsumerOptions.AdditionalConfig.get -> System.Collections.Generic.Dictionary<string!, string!>!
 Excalibur.Dispatch.Transport.Kafka.KafkaConsumerOptions.AutoCommitInterval.get -> System.TimeSpan
@@ -277,6 +272,8 @@ Excalibur.Dispatch.Transport.Kafka.KafkaOptions
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.AdditionalConfig.get -> System.Collections.Generic.Dictionary<string!, string!>!
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.BootstrapServers.get -> string!
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.BootstrapServers.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.ConnectionStringName.get -> string?
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.ConnectionStringName.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.Consumer.get -> Excalibur.Dispatch.Transport.Kafka.KafkaConsumerTuningOptions!
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.Consumer.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.ConsumerGroup.get -> string!
@@ -284,6 +281,12 @@ Excalibur.Dispatch.Transport.Kafka.KafkaOptions.ConsumerGroup.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.GroupProtocol.get -> Confluent.Kafka.GroupProtocol?
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.GroupProtocol.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.KafkaOptions() -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.PublishCloudEventAttributes.get -> bool
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.PublishCloudEventAttributes.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.RequireTls.get -> bool
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.RequireTls.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.SecurityProtocol.get -> Confluent.Kafka.SecurityProtocol?
+Excalibur.Dispatch.Transport.Kafka.KafkaOptions.SecurityProtocol.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.Topic.get -> string!
 Excalibur.Dispatch.Transport.Kafka.KafkaOptions.Topic.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaOtelMetricConstants
@@ -298,7 +301,15 @@ Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy.Source = 3 -> Excal
 Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy.TenantId = 1 -> Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy
 Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy.Type = 4 -> Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy
 Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy.UserId = 2 -> Excalibur.Dispatch.Transport.Kafka.KafkaPartitioningStrategy
-Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilderExtensions
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.Acks(Excalibur.Dispatch.Transport.Kafka.KafkaAckLevel acks) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.BatchSize(int batchSize) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.ClientId(string! clientId) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.CompressionType(Excalibur.Dispatch.Transport.Kafka.KafkaCompressionType compressionType) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.EnableIdempotence(bool enable = true) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.EnableTransactions(string! transactionalId) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.LingerMs(System.TimeSpan linger) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
+Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder.WithConfig(string! key, string! value) -> Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilder!
 Excalibur.Dispatch.Transport.Kafka.KafkaProducerOptions
 Excalibur.Dispatch.Transport.Kafka.KafkaProducerOptions.Acks.get -> Excalibur.Dispatch.Transport.Kafka.KafkaAckLevel
 Excalibur.Dispatch.Transport.Kafka.KafkaProducerOptions.Acks.set -> void
@@ -332,6 +343,7 @@ Excalibur.Dispatch.Transport.Kafka.KafkaRetryOptions.UseExponentialBackoff.get -
 Excalibur.Dispatch.Transport.Kafka.KafkaRetryOptions.UseExponentialBackoff.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaRetryOptions.UseJitter.get -> bool
 Excalibur.Dispatch.Transport.Kafka.KafkaRetryOptions.UseJitter.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaSchemaRegistryBuilderExtensions
 Excalibur.Dispatch.Transport.Kafka.KafkaTransportOptions
 Excalibur.Dispatch.Transport.Kafka.KafkaTransportOptions.BootstrapServers.get -> string!
 Excalibur.Dispatch.Transport.Kafka.KafkaTransportOptions.BootstrapServers.set -> void
@@ -363,8 +375,8 @@ Excalibur.Dispatch.Transport.Kafka.SchemaRegistryException.Subject.init -> void
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.AutoRegisterSchemas.get -> bool
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.AutoRegisterSchemas.set -> void
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.CustomSubjectNameStrategyType.get -> System.Type?
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.CustomSubjectNameStrategyType.set -> void
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.CustomSubjectNameStrategyFactory.get -> System.Func<Excalibur.Dispatch.Transport.Kafka.ISubjectNameStrategy!>?
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.CustomSubjectNameStrategyFactory.set -> void
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.DefaultCompatibility.get -> Excalibur.Dispatch.Transport.Kafka.CompatibilityMode
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.DefaultCompatibility.set -> void
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySchemaOptions.SchemaRegistrySchemaOptions() -> void
@@ -378,6 +390,10 @@ Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.EnableSslCertificate
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SchemaRegistrySslOptions() -> void
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslCaLocation.get -> string?
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslCaLocation.set -> void
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystoreLocation.get -> string?
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystoreLocation.set -> void
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystorePassword.get -> string?
+Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystorePassword.set -> void
 Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySubject
 Excalibur.Dispatch.Transport.Kafka.SchemaTypeResolution
 Excalibur.Dispatch.Transport.Kafka.SchemaTypeResolution.FailureReason.get -> string?
@@ -451,12 +467,8 @@ static Excalibur.Dispatch.Transport.Kafka.JsonSchemaGenerator.Generate(System.Ty
 static Excalibur.Dispatch.Transport.Kafka.JsonSchemaGenerator.Generate(System.Type! type, System.Text.Json.JsonSerializerOptions! serializerOptions, System.Text.Json.Schema.JsonSchemaExporterOptions! exporterOptions) -> string!
 static Excalibur.Dispatch.Transport.Kafka.JsonSchemaGenerator.Generate<T>() -> string!
 static Excalibur.Dispatch.Transport.Kafka.JsonSchemaGenerator.Generate<T>(Excalibur.Dispatch.Transport.Kafka.JsonSchemaOptions! options) -> string!
-static Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilderExtensions.AutoCommitInterval(this Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder! builder, System.TimeSpan interval) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-static Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilderExtensions.MaxBatchSize(this Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder! builder, int maxMessages) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-static Excalibur.Dispatch.Transport.Kafka.KafkaConsumerBuilderExtensions.MaxPollInterval(this Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder! builder, System.TimeSpan interval) -> Excalibur.Dispatch.Transport.Kafka.IKafkaConsumerBuilder!
-static Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilderExtensions.BatchSize(this Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder! builder, int batchSize) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-static Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilderExtensions.EnableTransactions(this Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder! builder, string! transactionalId) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
-static Excalibur.Dispatch.Transport.Kafka.KafkaProducerBuilderExtensions.LingerMs(this Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder! builder, System.TimeSpan linger) -> Excalibur.Dispatch.Transport.Kafka.IKafkaProducerBuilder!
+static Excalibur.Dispatch.Transport.Kafka.KafkaSchemaRegistryBuilderExtensions.UseConfluentSchemaRegistry(this Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder! builder, System.Action<Excalibur.Dispatch.Transport.Kafka.IConfluentSchemaRegistryBuilder!>! configure) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
+static Excalibur.Dispatch.Transport.Kafka.KafkaSchemaRegistryBuilderExtensions.UseSchemaRegistry(this Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder! builder, System.Action<Excalibur.Dispatch.Transport.Kafka.ConfluentSchemaRegistryOptions!>? configure = null) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
 static Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySubject.ExtractTopicName(string! subject) -> string!
 static Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySubject.ForKey(string! topicName) -> string!
 static Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySubject.ForValue(string! topicName) -> string!
@@ -491,14 +503,3 @@ static Microsoft.Extensions.DependencyInjection.KafkaTransportServiceCollectionE
 static Microsoft.Extensions.DependencyInjection.SchemaRegistryServiceCollectionExtensions.AddConfluentSchemaRegistry(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Transport.Kafka.ConfluentSchemaRegistryOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SchemaRegistryServiceCollectionExtensions.AddConfluentSchemaRegistry(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Transport.Kafka.ConfluentSchemaRegistryOptions!>! configure, System.Action<Excalibur.Dispatch.Transport.Kafka.CachingSchemaRegistryOptions!>! configureCaching) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SchemaRegistryServiceCollectionExtensions.AddConfluentSchemaRegistryWithoutCaching(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Transport.Kafka.ConfluentSchemaRegistryOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.RequireTls(bool require = true) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder.UseSecurityProtocol(Confluent.Kafka.SecurityProtocol protocol) -> Excalibur.Dispatch.Transport.Kafka.IKafkaTransportBuilder!
-Excalibur.Dispatch.Transport.Kafka.KafkaOptions.RequireTls.get -> bool
-Excalibur.Dispatch.Transport.Kafka.KafkaOptions.RequireTls.set -> void
-Excalibur.Dispatch.Transport.Kafka.KafkaOptions.SecurityProtocol.get -> Confluent.Kafka.SecurityProtocol?
-Excalibur.Dispatch.Transport.Kafka.KafkaOptions.SecurityProtocol.set -> void
-Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder.ClientKeystore(string! path, string! password) -> Excalibur.Dispatch.Transport.Kafka.ISchemaRegistrySslBuilder!
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystoreLocation.get -> string?
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystoreLocation.set -> void
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystorePassword.get -> string?
-Excalibur.Dispatch.Transport.Kafka.SchemaRegistrySslOptions.SslKeystorePassword.set -> void

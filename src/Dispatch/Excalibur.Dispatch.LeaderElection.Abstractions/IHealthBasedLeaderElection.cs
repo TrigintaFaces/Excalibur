@@ -12,6 +12,12 @@ public interface IHealthBasedLeaderElection : ILeaderElection
 	/// <summary>
 	/// Updates the health status of this candidate.
 	/// </summary>
+	/// <remarks>
+	/// Reporting <see langword="false"/> can surrender leadership: a provider configured to step down when unhealthy
+	/// releases it and suspends this candidate. The suspension ends at the next report of <see langword="true"/>,
+	/// when the candidate competes again; starting the election again does not end it. Stopping the election ends
+	/// the candidacy, and a later healthy report does not restart it.
+	/// </remarks>
 	/// <param name="isHealthy"> Whether the candidate is healthy. </param>
 	/// <param name="metadata"> Optional health metadata. </param>
 	/// <param name="cancellationToken"> Cancellation token. </param>

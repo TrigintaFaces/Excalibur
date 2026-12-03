@@ -91,6 +91,22 @@ builder.Services.AddOpenTelemetry()
 
 See [Telemetry Configuration](telemetry-configuration.md) for the full setup guide and [Metrics Reference](metrics-reference.md) for the complete catalog of 100+ metrics.
 
+### Sampling
+
+Dispatch does not ship a sampler. Configure sampling on the OpenTelemetry SDK, which decides from the trace
+id so every service in a trace makes the same decision:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .AddDispatchInstrumentation()
+    .WithTracing(t => t
+        .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(0.1))) // keep 10% of new traces
+        .AddOtlpExporter());
+```
+
+`ParentBasedSampler` honours the sampling decision carried in an inbound `traceparent`, so a consumed message
+is recorded exactly when its producer's trace was.
+
 ## Related Documentation
 
 - [Deployment](../deployment/index.md) - Deployment guides with monitoring setup

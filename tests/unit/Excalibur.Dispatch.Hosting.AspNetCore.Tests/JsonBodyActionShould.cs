@@ -143,21 +143,21 @@ public sealed class JsonBodyActionShould : UnitTestBase
 	}
 	public sealed class Handler(Effects effects) : IActionHandler<Action, int>
 	{
-		public Task<int> HandleAsync(Action action, CancellationToken cancellationToken)
+		public ValueTask<int> HandleAsync(Action action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			effects.Calls++;
 			effects.Product = action.Product;
-			return Task.FromResult(action.Quantity);
+			return ValueTask.FromResult(action.Quantity);
 		}
 	}
 	public sealed class NullableHandler(Effects effects) : IActionHandler<NullableQuery, Payload?>
 	{
-		public Task<Payload?> HandleAsync(NullableQuery action, CancellationToken cancellationToken)
+		public ValueTask<Payload?> HandleAsync(NullableQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			effects.Calls++;
-			return Task.FromResult(action.Found ? new Payload("found") : null);
+			return ValueTask.FromResult(action.Found ? new Payload("found") : null);
 		}
 	}
 }

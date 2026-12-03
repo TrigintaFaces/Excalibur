@@ -32,10 +32,6 @@ internal partial class AwsLambdaHostProvider(
 		!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LAMBDA_TASK_ROOT"));
 
 	/// <inheritdoc />
-	[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT",
-		"IL2026:RequiresUnreferencedCode",
-		Justification = "DefaultLambdaJsonSerializer is registered as a fallback. " +
-			"Consumers targeting AOT should register SourceGeneratorLambdaJsonSerializer instead.")]
 	public void ConfigureServices(IServiceCollection services, ServerlessHostOptions options)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -45,9 +41,6 @@ internal partial class AwsLambdaHostProvider(
 
 		// Register AWS Lambda specific services
 		_ = services.AddSingleton(sp => CreateDefaultContext());
-
-		// Add Lambda serializer if not already configured
-		services.TryAddSingleton<DefaultLambdaJsonSerializer>();
 
 		// Configure cold start optimization if enabled
 		if (options.EnableColdStartOptimization)
@@ -125,10 +118,6 @@ internal partial class AwsLambdaHostProvider(
 		ArgumentNullException.ThrowIfNull(handler);
 
 		LogExecutingAwsLambdaHandlerWithInputType(typeof(TInput).Name);
-
-		// Extract context headers (CorrelationId, TenantId) from Properties if populated
-		ServerlessContextHeaders.ExtractAndSet(context, key =>
-			context.Properties.TryGetValue(key, out var value) ? value?.ToString() : null);
 
 		try
 		{

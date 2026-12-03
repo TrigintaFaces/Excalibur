@@ -199,13 +199,6 @@ public sealed class EventIdConstantsShould
 	}
 
 	[Fact]
-	public void StreamingHandlerTelemetryConstants_Meter_IsNotNull()
-	{
-		StreamingHandlerTelemetryConstants.Meter.ShouldNotBeNull();
-		StreamingHandlerTelemetryConstants.Meter.Name.ShouldBe("Excalibur.Dispatch.Streaming");
-	}
-
-	[Fact]
 	public void StreamingHandlerTelemetryConstants_MetricNames_FollowOTelConventions()
 	{
 		StreamingHandlerTelemetryConstants.MetricNames.DocumentsProcessed

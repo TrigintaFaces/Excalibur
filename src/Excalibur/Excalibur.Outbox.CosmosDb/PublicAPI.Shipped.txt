@@ -66,5 +66,5 @@ Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder.ConnectionString(string! connec
 Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder.ContainerName(string! containerName) -> Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder!
 Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder.DatabaseName(string! databaseName) -> Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder!
 Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder.Endpoint(string! endpoint, string! authKey) -> Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder!
-Excalibur.Outbox.CosmosDb.OutboxBuilderCosmosDbExtensions
-static Excalibur.Outbox.CosmosDb.OutboxBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
+Microsoft.Extensions.DependencyInjection.OutboxBuilderCosmosDbExtensions
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.CosmosDb.ICosmosDbOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!

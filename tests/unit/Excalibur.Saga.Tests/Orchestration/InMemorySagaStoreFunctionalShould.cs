@@ -15,7 +15,6 @@ internal sealed class TestSagaState : AbstractSagaState
 	public string SagaName { get; set; } = string.Empty;
 	public string Status { get; set; } = string.Empty;
 	public int CurrentStepIndex { get; set; }
-	public DateTime StartedAt { get; set; }
 	public string? ErrorMessage { get; set; }
 	public IDictionary<string, object> Metadata { get; } = new Dictionary<string, object>(StringComparer.Ordinal);
 }
@@ -53,6 +52,7 @@ public sealed class InMemorySagaStoreFunctionalShould
 		loaded.SagaName.ShouldBe("OrderSaga");
 		loaded.Status.ShouldBe("Running");
 		loaded.CurrentStepIndex.ShouldBe(2);
+		loaded.StartedAt.ShouldBe(state.StartedAt);
 	}
 
 	[Fact]

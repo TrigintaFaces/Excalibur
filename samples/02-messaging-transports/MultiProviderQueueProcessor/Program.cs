@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 // Multi-Provider Queue Processor Sample
 // Demonstrates consuming from transport providers with MSSQL event store and ElasticSearch projections
 //
@@ -13,7 +16,9 @@
 using Excalibur.Dispatch.Configuration;
 using Excalibur.EventSourcing.SqlServer;
 
+using MultiProviderQueueProcessor.Domain;
 using MultiProviderQueueProcessor.Infrastructure;
+using MultiProviderQueueProcessor.Projections;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -31,6 +36,9 @@ builder.Services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 		   .EventStoreTable("EventStoreEvents")
 		   .SnapshotStoreTable("EventStoreSnapshots");
 	});
+
+	// IEventSourcedRepository<Order> exists only once the aggregate is registered here.
+	es.AddRepository<Order>(_ => new Order());
 }));
 
 // Register aggregate repositories
@@ -41,7 +49,7 @@ builder.Services.AddScoped<OrderRepository>();
 // =============================================================================
 // Note: ElasticSearch services require configuration section "ElasticSearch" with:
 // - Url, Urls[], or CloudId for connection
-// - Optional: Username/Password, ApiKey, or Base64ApiKey for auth
+// - Optional: Username/Password, ApiKey, or Base64ApiKey for auth (required with CloudId)
 // See Excalibur.Data.ElasticSearch for full configuration options.
 builder.Services.AddElasticsearchServices(
 	builder.Configuration,
@@ -49,6 +57,9 @@ builder.Services.AddElasticsearchServices(
 
 // Add projection services if needed
 builder.Services.AddElasticSearchProjectionManagement(builder.Configuration);
+
+// The event handlers write the order read model through this updater.
+builder.Services.AddSingleton<IOrderProjectionUpdater, ElasticOrderProjectionUpdater>();
 
 // =============================================================================
 // 3. Configure Dispatch Pipeline with Transport Providers
@@ -168,7 +179,7 @@ if (!string.IsNullOrEmpty(pubsubConfig["ProjectId"]))
 // =============================================================================
 var host = builder.Build();
 
-// Initialize database schema on startup (development only)
+// Report required SQL provisioning and initialize Elasticsearch indices (development only)
 if (builder.Environment.IsDevelopment())
 {
 	await host.Services.InitializeDatabaseAsync();

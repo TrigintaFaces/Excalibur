@@ -21,6 +21,9 @@ internal sealed class ElasticSearchInboxBuilder : IElasticSearchInboxBuilder
 	internal Func<IServiceProvider, ElasticsearchClient>? ClientFactoryFunc { get; private set; }
 	internal string? BindConfigurationPath { get; private set; }
 
+	// Null until the caller names an index, so the registration can tell "not set here" from the default.
+	internal string? IndexNameValue { get; private set; }
+
 	public IElasticSearchInboxBuilder NodeUri(Uri uri)
 	{
 		ArgumentNullException.ThrowIfNull(uri);
@@ -97,6 +100,7 @@ internal sealed class ElasticSearchInboxBuilder : IElasticSearchInboxBuilder
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		_options.IndexName = name;
+		IndexNameValue = name;
 		return this;
 	}
 }

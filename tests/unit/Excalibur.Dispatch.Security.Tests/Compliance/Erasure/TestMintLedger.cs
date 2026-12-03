@@ -57,7 +57,7 @@ internal sealed class TestMintLedger : IKeyMintLedger
 	public bool IsDurable => true;
 
 	/// <inheritdoc />
-	public Task RecordMintIntentAsync(
+	public Task<long> RecordMintIntentAsync(
 		string keyHandle,
 		TenantId tenantId,
 		string dataSubjectIdHash,
@@ -71,11 +71,11 @@ internal sealed class TestMintLedger : IKeyMintLedger
 		// Minted left false: the key does not exist yet and this row must not claim it does.
 		_ = _rows.TryAdd(keyHandle, new Row(tenantId.Value, dataSubjectIdHash, Minted: false));
 
-		return Task.CompletedTask;
+		return Task.FromResult(0L);
 	}
 
 	/// <inheritdoc />
-	public Task MarkMintedAsync(string keyHandle, CancellationToken cancellationToken)
+	public Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(keyHandle);
 		cancellationToken.ThrowIfCancellationRequested();
@@ -91,7 +91,7 @@ internal sealed class TestMintLedger : IKeyMintLedger
 
 		_ = _rows.TryUpdate(keyHandle, existing with { Minted = true }, existing);
 
-		return Task.CompletedTask;
+		return Task.FromResult(true);
 	}
 
 	/// <inheritdoc />

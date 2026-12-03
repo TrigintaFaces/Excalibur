@@ -20,7 +20,7 @@ public sealed class GoogleCloudAuditOptions
 	/// Gets or sets the Google Cloud project ID.
 	/// </summary>
 	[Required]
-	public required string ProjectId { get; set; }
+	public string? ProjectId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the log name for audit entries.

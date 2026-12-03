@@ -85,9 +85,15 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 	private readonly SagaOptions _options = options.Value;
 	private readonly SemaphoreSlim _concurrencyGate = new(options.Value.MaxConcurrency, options.Value.MaxConcurrency);
 
-	[UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Bucket D: a static field initializer cannot carry RequiresUnreferencedCode, and this GetMethod call reflects only over this type's own member, which the JIT path at MakeGenericMethod requires. The AOT path does not reach it - it uses ISagaDispatchRegistry instead.")]
-	private static readonly MethodInfo HandleEventInternalMethodInfo =
-		typeof(SagaCoordinator).GetMethod(
+	// Resolved on first use by the path that needs it, and never from the type initializer: an
+	// initializer runs on every host, including one published ahead of time that dispatches through the
+	// generated registry and has no use for reflection, and there the lookup is reported against this type.
+	private static MethodInfo? _handleEventInternalMethodInfo;
+
+	[UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reflects only over this type's own member, for the path that closes it with MakeGenericMethod when dynamic code is supported. A host without dynamic code dispatches through ISagaDispatchRegistry and does not call this.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Called only where RuntimeFeature.IsDynamicCodeSupported is true. A host without dynamic code dispatches through ISagaDispatchRegistry and does not call this.")]
+	private static MethodInfo HandleEventInternalMethod() =>
+		_handleEventInternalMethodInfo ??= typeof(SagaCoordinator).GetMethod(
 			nameof(HandleEventInternalAsync),
 			BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!;
 
@@ -162,6 +168,11 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 			_atomicAttemptScope.Value = atomicPolicy is null ? null : new AtomicAttemptScope { ManualTimeout = manualTimeout };
 			await RunWithTimeoutAndRetryAsync(DispatchCoreAsync, evt.GetType().Name, cancellationToken).ConfigureAwait(false);
 		}
+        catch (Exception error) when (!Excalibur.Saga.Telemetry.SagaHandlerTelemetry.IsCallerCancellation(error, cancellationToken))
+        {
+            Excalibur.Saga.Telemetry.SagaHandlerTelemetry.RecordDispatchFailure(sagaType.Name);
+            throw;
+        }
 		finally
 		{
 			_atomicAttemptScope.Value = previousAtomicAttempt;
@@ -195,7 +206,7 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 			}
 			else
 			{
-				method = HandleEventInternalMethodInfo.MakeGenericMethod(sagaType, sagaStateType);
+				method = HandleEventInternalMethod().MakeGenericMethod(sagaType, sagaStateType);
 
 				// Cache the method if under the limit; TryAdd is a no-op if another thread added it first
 				if (GenericMethodCache.Count < MaxCacheEntries)
@@ -348,6 +359,7 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 		}
 
 		TSagaState? sagaState;
+        var started = false;
 
 		var isStartEvent = sagaInfo.IsStartEvent(evt.GetType());
 
@@ -373,25 +385,19 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 			// fresh state when no saga exists yet. Without this, a replayed start event news up a
 			// version-0 state that then collides on save with the already-persisted saga
 			// (ConcurrencyException: expected version 0, actual version 1).
-			sagaState = await _sagaStore.LoadAsync<TSagaState>(sagaId, cancellationToken).ConfigureAwait(false)
-				?? new TSagaState { SagaId = sagaId };
+            sagaState = await _sagaStore.LoadAsync<TSagaState>(sagaId, cancellationToken).ConfigureAwait(false);
+            started = sagaState is null;
+            sagaState ??= _ordinaryTimerRecovery.CreateState<TSagaState>(sagaId);
 		}
 		else
 		{
 			sagaState = await _sagaStore.LoadAsync<TSagaState>(sagaId, cancellationToken).ConfigureAwait(false);
 			if (sagaState is null)
 			{
-				// Invoke the registered ISagaNotFoundHandler<TSaga> extension point.
-				// The default LoggingNotFoundHandler<TSaga> is registered out of the box, so this is normally
-				// satisfiable and logs the not-found event. A consumer can register a custom handler to
-				// dead-letter / park / compensate the orphaned continuation instead of silently dropping it.
-				// Fail-open: if no handler is resolvable, fall back to the bare warning log (behavior preserved).
-				var notFoundHandler = serviceProvider.GetService<ISagaNotFoundHandler<TSaga>>();
-				if (notFoundHandler is not null)
-				{
-					await notFoundHandler.HandleAsync(evt, evt.SagaId, cancellationToken).ConfigureAwait(false);
-				}
-				else
+				// The continuation was not processed: the registered ISagaNotFoundHandler<TSaga> runs, and the
+				// saga middleware reports the dispatch as unsuccessful so that one which arrived before its start
+				// event is offered again instead of acknowledged. With no handler, fall back to the warning log.
+				if (!await SagaNotFound.HandleAsync<TSaga>(serviceProvider, messageContext, evt, cancellationToken).ConfigureAwait(false))
 				{
 					LogSagaNotFound(evt.SagaId, evt.GetType().Name);
 				}
@@ -402,7 +408,7 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 
         // Activate without invoking the handler so recovery uses the SAME constructor-selected store.
         var saga = ActivatorUtilities.CreateInstance<TSaga>(serviceProvider, sagaState);
-        saga.TimeoutStore ??= serviceProvider.GetService<ISagaTimeoutStore>();
+        saga.AttachTimerServices(serviceProvider);
         var timerRecovery = await _ordinaryTimerRecovery.PairAsync(sagaState, saga.TimeoutStore, cancellationToken).ConfigureAwait(false);
         var recoveredTimerJournal = sagaState.PendingTimerRecovery is not null;
         if (!await _ordinaryTimerRecovery.RecoverAsync(sagaState, timerRecovery, cancellationToken).ConfigureAwait(false))
@@ -434,6 +440,36 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 		// Hand the saga the context it is handling under, so the commands and events it emits can be
 		// correlated as children of this one. Previously read from a flow-local static inside the saga.
 		saga.HandlingContext = messageContext;
+
+		// The save the step runner asks for before each declared step, and a compensation pass before its
+		// first undo. It is the same sequence as the save after the handler: state, then buffered timers,
+		// then buffered messages. The event is not marked processed by it, so a delivery that ends here is
+		// offered again and continues from what this stored.
+		saga.StateCheckpoint = async ct =>
+		{
+			var appliedBatch = sagaState.LastTimerRecoveryBatchId;
+
+			if (!await _ordinaryTimerRecovery.SaveAndApplyAsync(sagaState, saga, timerRecovery, false,
+				ct, started, false).ConfigureAwait(false))
+			{
+				throw new InvalidOperationException(
+					$"Saga '{sagaState.SagaId}' could not store its progress: its timer journal was "
+					+ "superseded. Nothing further has run.");
+			}
+
+			started = false;
+
+			// This save applied a timer journal, which moves the receiver's fence. A later save in this
+			// handler that carries new timer intents must present the fence as it is now, exactly as the
+			// load path pairs again after recovering a journal.
+			if (sagaState.LastTimerRecoveryBatchId != appliedBatch)
+			{
+				timerRecovery = await _ordinaryTimerRecovery.PairAsync(sagaState, saga.TimeoutStore, ct).ConfigureAwait(false);
+			}
+
+			await saga.FlushPendingTimerIntentsAsync(ct).ConfigureAwait(false);
+			await saga.FlushPendingDispatchesAsync(ct).ConfigureAwait(false);
+		};
 
 		// DEDUP: ask whether this event was ALREADY processed, but do not record it yet.
 		//
@@ -472,32 +508,67 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 		// If the saga implements ISagaTimeout<T> for this event type, use the timeout handler.
 		// Otherwise, fall through to the general HandleAsync path.
 		SagaEventOutcome outcome;
-		if (TryInvokeTimeoutHandler(saga, evt, cancellationToken, out var timeoutTask))
+		try
 		{
-			await timeoutTask.ConfigureAwait(false);
-
-			// A timeout handler that ran to completion acted, by construction: there is no guard on
-			// that path for it to decline under.
-			outcome = SagaEventOutcome.Handled;
-		}
-		else
-		{
-			if (!saga.HandlesEvent(evt))
+			if (TryInvokeTimeoutHandler(saga, evt, cancellationToken, out var timeoutTask, out var timeoutMeasurement))
 			{
-				LogSagaNotHandled(evt.SagaId, evt.GetType().Name);
+				using (timeoutMeasurement)
+				{
+					await timeoutTask.ConfigureAwait(false);
+				}
 
-				return;
+				// A timeout handler that ran to completion acted, by construction: there is no guard on
+				// that path for it to decline under.
+				outcome = SagaEventOutcome.Handled;
+			}
+			else
+			{
+				if (!saga.HandlesEvent(evt))
+				{
+					LogSagaNotHandled(evt.SagaId, evt.GetType().Name);
+
+					return;
+				}
+
+				using (Excalibur.Saga.Telemetry.SagaHandlerTelemetry.MeasureHandler(typeof(TSaga).Name))
+				{
+					outcome = await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false);
+				}
+			}
+		}
+		catch (Exception) when (saga.CompensationUnsettled)
+		{
+			// A COMPENSATION PASS RAN AND ENDED IN FAILURE. The undos that succeeded have left the state
+			// and the ones that did not are still on it, and that is only true of the stored saga if this
+			// state is saved. Letting the failure escape first would discard it: the redelivery would
+			// reload every obligation and re-run the undos that already succeeded.
+			//
+			// So the state is saved and what the pass buffered is flushed, in the same order as for a
+			// handled event below, and THEN the failure propagates. The event is deliberately not marked
+			// processed: it failed, and the redelivery is what retries the undos still owed.
+			//
+			// NOT UNDER THE HANDLER'S TOKEN. A pass that ends because that token was cancelled arrives
+			// here with it already cancelled, and a save issued under it is refused before it starts: the
+			// undos that succeeded would stay recorded as owed, and the refusal would replace the failure
+			// being reported.
+			if (await _ordinaryTimerRecovery.SaveAndApplyAsync(sagaState, saga, timerRecovery, false,
+				CancellationToken.None, started, sagaState.Completed).ConfigureAwait(false))
+			{
+				await saga.FlushPendingTimerIntentsAsync(CancellationToken.None).ConfigureAwait(false);
+				await saga.FlushPendingDispatchesAsync(CancellationToken.None).ConfigureAwait(false);
 			}
 
-			outcome = await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false);
+			throw;
 		}
 
 		if (outcome != SagaEventOutcome.Handled)
 		{
 			// The saga declined under its own guard. Nothing was done, so nothing is recorded and
-			// nothing is saved: the event stays deliverable and will be offered again. Deferred, not
-			// discarded.
+			// nothing is saved: the event stays deliverable. Deferred, not discarded -- and it is only
+			// deferred if the delivery is NOT acknowledged, so the decline is left on the context for
+			// the saga middleware, which reports the dispatch as unsuccessful.
 			LogEventDeclinedBySaga(evt.SagaId, evt.GetType().Name);
+			saga.MarkEventDeclined();
 
 			return;
 		}
@@ -508,10 +579,19 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
         var dedupEntryEvicted = eventId is not null
             && SagaDeduplicationDiagnostics.MarkProcessed(sagaState, eventId);
 
+		// A delivered owned timer that a handler acted on is CONSUMED, in the same commit as that state: the
+		// receiver then reports any redelivery of it obsolete (so it cannot run again once the dedup entry
+		// above is evicted), and it can drop the timer's authority instead of keeping it forever.
+		if (SagaOrdinaryTimerRecovery.DeliveredTimeoutId(messageContext, timerRecovery) is { } consumedTimeout)
+		{
+			saga.ConsumeDeliveredTimeout(consumedTimeout);
+		}
+
 		// Store-owns-increment (optimistic concurrency,): SagaState.Version is the loaded token; the
 		// store compares it and persists the bump (writing the new version back), throwing ConcurrencyException if
 		// another handler advanced the saga since we loaded it. No caller version arithmetic.
-        if (!await _ordinaryTimerRecovery.SaveAndApplyAsync(sagaState, saga, timerRecovery, dedupEntryEvicted, cancellationToken).ConfigureAwait(false))
+        if (!await _ordinaryTimerRecovery.SaveAndApplyAsync(sagaState, saga, timerRecovery, dedupEntryEvicted,
+            cancellationToken, started, sagaState.Completed).ConfigureAwait(false))
         {
             return;
         }
@@ -573,6 +653,7 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 	/// <param name="evt">The event that may be a timeout message.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <param name="task">The task from the timeout handler invocation, or null if not handled.</param>
+    /// <param name="measurement">The measurement to dispose after the returned task completes.</param>
 	/// <returns>True if a timeout handler was found and invoked; false otherwise.</returns>
 	[RequiresUnreferencedCode("Uses reflection to resolve ISagaTimeout<T> interface and invoke HandleTimeoutAsync")]
 	[RequiresDynamicCode("Uses MakeGenericType with runtime event types")]
@@ -580,7 +661,8 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 		object saga,
 		ISagaEvent evt,
 		CancellationToken cancellationToken,
-		[System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Task? task)
+		[System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Task? task,
+        out Excalibur.Saga.Telemetry.SagaHandlerTelemetry.HandlerMeasurement measurement)
 	{
 		var sagaType = saga.GetType();
 		var evtType = evt.GetType();
@@ -605,11 +687,21 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 
 		if (method is null)
 		{
+			measurement = default;
 			task = null;
 			return false;
 		}
 
-		task = (Task)method.Invoke(saga, [evt, cancellationToken])!;
+        measurement = Excalibur.Saga.Telemetry.SagaHandlerTelemetry.MeasureHandler(sagaType.Name);
+        try
+        {
+            task = (Task)method.Invoke(saga, [evt, cancellationToken])!;
+        }
+        catch
+        {
+            measurement.Dispose();
+            throw;
+        }
 		return true;
 	}
 

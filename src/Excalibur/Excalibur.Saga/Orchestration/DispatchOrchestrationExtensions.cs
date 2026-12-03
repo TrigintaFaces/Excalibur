@@ -33,7 +33,15 @@ public static class DispatchOrchestrationExtensions
 		// provider or opt in explicitly via AddInMemorySagaStore() / ISagaBuilder.WithInMemoryStore().
 		// SagaPrerequisiteValidator fails loud at host startup if neither registered a "default" store.
 		// (Consistent with the AddExcaliburSaga() site — same fail-fast mechanism, no fork.)
-		services.TryAddSingleton<ISagaCoordinator, SagaCoordinator>();
+		//
+		// Registered through a factory so that the missing store reaches that validator. Registered by
+		// type, a container that validates its registrations refuses the host first, as an unresolvable
+		// service, without saying which call supplies a store.
+		services.TryAddSingleton<ISagaCoordinator>(static provider => new SagaCoordinator(
+			provider,
+			provider.GetRequiredService<ISagaStore>(),
+			provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Excalibur.Saga.SagaOptions>>(),
+			provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SagaCoordinator>>()));
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchMiddleware, SagaHandlingMiddleware>());
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, Excalibur.Saga.DependencyInjection.SagaPrerequisiteValidator>());

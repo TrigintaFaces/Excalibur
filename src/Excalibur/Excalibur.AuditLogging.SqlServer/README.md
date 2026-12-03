@@ -30,6 +30,21 @@ services.AddSqlServerAuditStore(new SqlServerAuditOptions
 
 ## Documentation
 
+Tenant-scoped reads, annotation operations and `PurgeTenantAsync` preserve exact tenant identity,
+including trailing spaces. Legacy SQL `NULL` tenant values and the exact reserved untenanted sentinel
+belong to one partition; a named tenant ending in a space remains distinct. Range-verification anchors
+and successors use the same tenant identity as the recorded chains.
+
+`PurgeExpiredAsync` remains an explicitly estate-wide retention operation. Purging events also removes
+their annotations in the same transaction. Audit event IDs remain globally unique; no tenant-length
+column needs to be added to the audit schema for this repair.
+
+`AnnotateAsync` returns an ID only after SQL confirms that the note was created. An event that is
+missing or outside the caller's tenant scope produces the same `InvalidOperationException`;
+neither case returns a placeholder ID. The RBAC wrapper propagates this failure without a successful
+annotation meta-audit entry. SQL failures and cancellation remain failures. Creation confirmation
+uses a result set and works with `NOCOUNT ON`.
+
 See the [main documentation](https://github.com/TrigintaFaces/Excalibur) for detailed guides and API reference.
 
 ## License

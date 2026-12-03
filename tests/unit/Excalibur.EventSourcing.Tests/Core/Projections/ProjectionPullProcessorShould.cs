@@ -31,13 +31,13 @@ public sealed class ProjectionPullProcessorShould
 
 	private sealed class EmptyStream : IGlobalStreamQuery
 	{
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 			ValueTask.FromResult(0L);
@@ -47,16 +47,16 @@ public sealed class ProjectionPullProcessorShould
 	// therefore holding the cursor -- rather than guessing with a delay.
 	private sealed class SignallingEmptyStream(TaskCompletionSource entered) : IGlobalStreamQuery
 	{
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
 		{
 			_ = entered.TrySetResult();
-			return ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 		}
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 			ValueTask.FromResult(0L);
@@ -135,16 +135,16 @@ public sealed class ProjectionPullProcessorShould
 
 	private sealed class OneEventStream(long head) : IGlobalStreamQuery
 	{
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(
 				position.Position >= 1
 					? []
-					: [new StoredEvent("e1", "order-1", "Order", "OrderCreated", [], null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 }]);
+					: [new StoredEvent("e1", "order-1", "Order", "OrderCreated", [], null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 }.AtItsPosition()]);
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 			ValueTask.FromResult(head);

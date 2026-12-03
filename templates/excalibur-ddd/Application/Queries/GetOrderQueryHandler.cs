@@ -22,7 +22,7 @@ public sealed class GetOrderQueryHandler : IActionHandler<GetOrderQuery>
     }
 
     /// <inheritdoc />
-    public async Task HandleAsync(GetOrderQuery action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Loading order {OrderId} from event store", action.OrderId);
 

@@ -123,7 +123,7 @@ public sealed class TransportHotPathOptimizationsShould
 		{
 			var msg = new FakeDispatchMessage();
 			var ctx = new MessageContext(msg, _serviceProvider);
-			return dispatcher.DispatchAsync(msg, ctx, CancellationToken.None);
+			return dispatcher.DispatchAsync(msg, ctx, CancellationToken.None).AsTask();
 		});
 
 		// Assert - no exceptions under concurrent outbound dispatch
@@ -487,7 +487,7 @@ public sealed class TransportHotPathOptimizationsShould
 		{
 			var msg = new FakeDispatchMessage();
 			var ctx = new MessageContext(msg, _serviceProvider);
-			return dispatcher.DispatchAsync(msg, ctx, CancellationToken.None);
+			return dispatcher.DispatchAsync(msg, ctx, CancellationToken.None).AsTask();
 		});
 
 		// Assert - no exceptions under concurrent cache access

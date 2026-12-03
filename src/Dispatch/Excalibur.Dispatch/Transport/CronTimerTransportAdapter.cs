@@ -48,6 +48,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 	private readonly ILogger<CronTimerTransportAdapter> _logger;
 	private readonly ICronScheduler _cronScheduler;
 	private readonly IServiceProvider _serviceProvider;
+	private readonly TransportMeter? _meter;
 	private readonly CronTimerTransportAdapterOptions _options;
 	private readonly TimeProvider _timeProvider;
 	private readonly SemaphoreSlim _executionLock = new(1, 1);
@@ -87,6 +88,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_cronScheduler = cronScheduler ?? throw new ArgumentNullException(nameof(cronScheduler));
 		_serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
+		_meter = serviceProvider.GetService<TransportMeter>();
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 
 		// Resolve the clock from DI when available so the timer loop is deterministically
@@ -115,6 +117,37 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 	public Task<IMessageResult> ReceiveAsync(
 		object transportMessage,
 		IDispatcher dispatcher,
+		CancellationToken cancellationToken) =>
+		ReceiveAsync(transportMessage, dispatcher, suppliedMessageId: null, cancellationToken);
+
+	/// <summary>
+	/// Receives a trigger under an identity YOU supply, so two instances can agree on one occurrence.
+	/// </summary>
+	/// <param name="transportMessage">The trigger message to receive.</param>
+	/// <param name="dispatcher">The dispatcher to hand the trigger to.</param>
+	/// <param name="suppliedMessageId">
+	/// The identity of this delivery. When <see langword="null"/>, a fresh one is generated.
+	/// </param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>The result of message processing.</returns>
+	/// <remarks>
+	/// <para>
+	/// The adapter's own timer loop passes an identity derived from the timer name and the occurrence
+	/// instant, which is what lets a deduplicating consumer recognise one scheduled firing. Leader
+	/// election is optional in this framework, so the ordinary production shape is several instances each
+	/// running this adapter; a minted identity gave the same occurrence a different identity per instance,
+	/// and a job that sends a mail or charges a card then ran once per instance with nothing able to
+	/// collapse the duplicates.
+	/// </para>
+	/// <para>
+	/// A direct caller supplying nothing still gets a fresh identity, which is correct for an ad-hoc
+	/// delivery representing no particular occurrence.
+	/// </para>
+	/// </remarks>
+	public Task<IMessageResult> ReceiveAsync(
+		object transportMessage,
+		IDispatcher dispatcher,
+		string? suppliedMessageId,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(transportMessage);
@@ -146,7 +179,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 			}));
 		}
 
-		return ProcessTriggerMessageAsync(message, dispatcher, cancellationToken);
+		return ProcessTriggerMessageAsync(message, dispatcher, suppliedMessageId, cancellationToken);
 	}
 
 	/// <inheritdoc />
@@ -183,8 +216,8 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		_timerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
 		// Record transport start metrics
-		TransportMeter.RecordTransportStarted(Name, TransportType);
-		TransportMeter.UpdateTransportState(Name, TransportType, isConnected: true);
+		_meter?.RecordTransportStarted(Name, TransportType);
+		_meter?.UpdateTransportState(Name, TransportType, isConnected: true);
 
 		// Fire immediately on startup if configured. This completes BEFORE the timer loop is launched,
 		// so the startup trigger and the loop's first scheduled fire are ordered rather than racing:
@@ -211,8 +244,8 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		IsRunning = false;
 
 		// Record transport stop metrics
-		TransportMeter.RecordTransportStopped(Name, TransportType);
-		TransportMeter.UpdateTransportState(Name, TransportType, isConnected: false);
+		_meter?.RecordTransportStopped(Name, TransportType);
+		_meter?.UpdateTransportState(Name, TransportType, isConnected: false);
 
 		await (_timerCts?.CancelAsync() ?? Task.CompletedTask).ConfigureAwait(false);
 
@@ -389,7 +422,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		}
 
 		// Clean up metrics tracking
-		TransportMeter.RemoveTransport(Name);
+		_meter?.RemoveTransport(Name);
 
 		_executionLock.Dispose();
 		GC.SuppressFinalize(this);
@@ -407,7 +440,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		catch (Exception ex)
 		{
 			LogTimerExecutionFailed(Name, ex);
-			TransportMeter.RecordError(Name, TransportType, "timer_loop_error");
+			_meter?.RecordError(Name, TransportType, "timer_loop_error");
 		}
 	}
 
@@ -455,7 +488,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 			catch (Exception ex)
 			{
 				LogTimerExecutionFailed(Name, ex);
-				TransportMeter.RecordError(Name, TransportType, "timer_loop_error");
+				_meter?.RecordError(Name, TransportType, "timer_loop_error");
 
 				// Brief delay before retrying to prevent tight loop on persistent errors
 				try
@@ -519,7 +552,19 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 									 TimeZone = _options.TimeZone.Id,
 								 };
 
-			_ = await ReceiveAsync(triggerMessage, _dispatcher, cancellationToken).ConfigureAwait(false);
+			// DERIVED FROM THE OCCURRENCE, NOT MINTED, and this is the multi-instance case. Leader election
+			// is optional here, so the ordinary production shape is several instances each running this
+			// adapter. Minting an identity per firing gave the SAME scheduled occurrence a different identity
+			// on every instance, so nothing downstream could collapse them: a job that sends a mail or
+			// charges a card ran once per instance, and an idempotency filter keyed on the message identity
+			// was structurally unable to help. The timer name and the occurrence instant are what make two
+			// instances agree they are looking at one firing.
+			//
+			// Round-tripped through "O" so the identity does not vary with the host's culture.
+			var occurrenceId = OccurrenceIdentity(Name, triggerTime);
+
+			_ = await ReceiveAsync(triggerMessage, _dispatcher, occurrenceId, cancellationToken)
+				.ConfigureAwait(false);
 		}
 		finally
 		{
@@ -586,12 +631,37 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		}
 	}
 
+	/// <summary>
+	/// Derives the identity of one scheduled occurrence, so separate instances agree on it.
+	/// </summary>
+	/// <param name="timerName">The timer's name.</param>
+	/// <param name="occurrence">The instant the schedule fired for.</param>
+	/// <returns>An identity that is equal for the same timer and occurrence, on any host.</returns>
+	/// <remarks>
+	/// <para>
+	/// Internal so it can be asserted directly: the whole value of this identity is that two processes
+	/// computing it independently get the same answer, and that is a property of the FORMULA rather than of
+	/// any one delivery.
+	/// </para>
+	/// <para>
+	/// Normalised to UTC and formatted round-trip, because a host in another time zone or culture must
+	/// produce the identical string -- an identity that varies with the host defeats the only reason it
+	/// exists.
+	/// </para>
+	/// </remarks>
+	internal static string OccurrenceIdentity(string timerName, DateTimeOffset occurrence) =>
+		FormattableString.Invariant($"{timerName}:{occurrence.ToUniversalTime():O}");
+
 	private async Task<IMessageResult> ProcessTriggerMessageAsync(
 		CronTimerTriggerMessage message,
 		IDispatcher dispatcher,
+		string? suppliedMessageId,
 		CancellationToken cancellationToken)
 	{
-		var messageId = Guid.NewGuid().ToString();
+		// A SUPPLIED IDENTITY WINS. The adapter's own firing loop derives one from the occurrence so that
+		// two instances firing the same schedule agree; a direct caller that supplies nothing still gets a
+		// fresh one, which is right for an ad-hoc delivery that represents no particular occurrence.
+		var messageId = suppliedMessageId ?? Guid.NewGuid().ToString();
 		var stopwatch = ValueStopwatch.StartNew();
 
 		try
@@ -605,8 +675,7 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 
 			var result = await dispatcher.DispatchAsync(message, context, cancellationToken).ConfigureAwait(false);
 
-			TransportMeter.RecordMessageReceived(Name, TransportType, nameof(CronTimerTriggerMessage));
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed);
 			_ = Interlocked.Increment(ref _successfulTriggers);
 
 			return result;
@@ -614,8 +683,8 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 		catch (Exception ex)
 		{
 			LogTimerExecutionFailed(Name, ex);
-			TransportMeter.RecordError(Name, TransportType, "processing_failed");
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordError(Name, TransportType, "processing_failed");
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed, "processing_failed");
 			_ = Interlocked.Increment(ref _failedTriggers);
 
 			return MR.Failed(new MessageProblemDetails

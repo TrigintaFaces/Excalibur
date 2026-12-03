@@ -72,7 +72,7 @@ public sealed class TracingMiddlewareDepthShould
 		await middleware.InvokeAsync(message, context, next, CancellationToken.None);
 
 		// Find the activity matching OUR unique message ID to avoid cross-test interference
-		return captured.FirstOrDefault(a => a.GetTagItem("message.id")?.ToString() == messageId);
+		return captured.FirstOrDefault(a => a.GetTagItem("messaging.message.id")?.ToString() == messageId);
 	}
 
 	[Fact]
@@ -171,7 +171,7 @@ public sealed class TracingMiddlewareDepthShould
 				throw new InvalidOperationException("Test error"), CancellationToken.None));
 
 		// Find activity matching OUR unique message ID to avoid cross-test interference
-		var activity = captured.FirstOrDefault(a => a.GetTagItem("message.id")?.ToString() == uniqueId);
+		var activity = captured.FirstOrDefault(a => a.GetTagItem("messaging.message.id")?.ToString() == uniqueId);
 		activity.ShouldNotBeNull();
 		activity.GetTagItem("dispatch.status").ShouldBe("exception");
 		activity.Dispose();
@@ -195,7 +195,7 @@ public sealed class TracingMiddlewareDepthShould
 		// Assert
 		activity.ShouldNotBeNull();
 		activity.GetTagItem("message.type").ShouldNotBeNull();
-		activity.GetTagItem("dispatch.operation").ShouldBe("handle");
+		activity.GetTagItem("messaging.operation.type").ShouldBe("process");
 		activity.Dispose();
 	}
 

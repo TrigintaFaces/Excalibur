@@ -29,12 +29,6 @@ public sealed class MigrationOptions
 	public int MaxConcurrentMigrations { get; set; } = 4;
 
 	/// <summary>
-	/// Gets or sets the batch size for batch migration operations.
-	/// Default is 100.
-	/// </summary>
-	public int BatchSize { get; set; } = 100;
-
-	/// <summary>
 	/// Gets or sets a value indicating whether to track migration progress.
 	/// Default is true.
 	/// </summary>

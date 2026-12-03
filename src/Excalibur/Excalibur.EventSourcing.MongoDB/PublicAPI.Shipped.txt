@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.EventSourcing.MongoDB.EventSourcingBuilderMongoDbExtensions
 Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder
 Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder.BindConfiguration(string! sectionPath) -> Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!
 Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder.Client(MongoDB.Driver.IMongoClient! client) -> Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!
@@ -9,12 +8,16 @@ Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder.ConnectionString(st
 Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder.CounterCollectionName(string! counterCollectionName) -> Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!
 Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder.DatabaseName(string! databaseName) -> Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore
-Excalibur.EventSourcing.MongoDB.MongoDbEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.MongoDB.MongoDbEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore.EraseEventsAsync(string! aggregateId, string! aggregateType, System.Guid erasureRequestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Excalibur.EventSourcing.MongoDB.MongoDbEventStore.GetHeadAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore.IsErasedAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.MongoDB.MongoDbEventStore.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
+Excalibur.EventSourcing.MongoDB.MongoDbEventStore.LoadPageAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, long afterVersion, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
+Excalibur.EventSourcing.MongoDB.MongoDbEventStore.MongoDbEventStore(Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.MongoDB.MongoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
+Excalibur.EventSourcing.MongoDB.MongoDbEventStore.MongoDbEventStore(MongoDB.Driver.IMongoClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.MongoDB.MongoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.CollectionName.get -> string!
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.CollectionName.set -> void
@@ -34,11 +37,7 @@ Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.ServerSelectionTimeoutS
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.UseSsl.get -> bool
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.UseSsl.set -> void
 Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.Validate() -> void
+Microsoft.Extensions.DependencyInjection.EventSourcingBuilderMongoDbExtensions
 Microsoft.Extensions.DependencyInjection.MongoDbTenantShardingExtensions
-static Excalibur.EventSourcing.MongoDB.EventSourcingBuilderMongoDbExtensions.UseMongoDB(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
+static Microsoft.Extensions.DependencyInjection.EventSourcingBuilderMongoDbExtensions.UseMongoDB(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.MongoDB.IMongoDBEventSourcingBuilder!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.MongoDbTenantShardingExtensions.UseMongoDbTenantEventStore(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
-Excalibur.EventSourcing.MongoDB.MongoDbEventStore.MongoDbEventStore(Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.MongoDB.MongoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
-Excalibur.EventSourcing.MongoDB.MongoDbEventStore.MongoDbEventStore(Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.MongoDB.MongoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Excalibur.Dispatch.Serialization.ISerializer? internalSerializer, Excalibur.Dispatch.Serialization.IPayloadSerializer? payloadSerializer) -> void
-Excalibur.EventSourcing.MongoDB.MongoDbEventStore.MongoDbEventStore(MongoDB.Driver.IMongoClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.MongoDB.MongoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Excalibur.Dispatch.Serialization.ISerializer? internalSerializer = null, Excalibur.Dispatch.Serialization.IPayloadSerializer? payloadSerializer = null) -> void
-Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.EventTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
-Excalibur.EventSourcing.MongoDB.MongoDbEventStoreOptions.EventTypeInfoResolver.set -> void

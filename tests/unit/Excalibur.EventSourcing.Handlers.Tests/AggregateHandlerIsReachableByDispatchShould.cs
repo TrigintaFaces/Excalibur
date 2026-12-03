@@ -111,10 +111,11 @@ public sealed class AggregateHandlerIsReachableByDispatchShould
 				options: null,
 				allowAssemblyScan: false),
 			id => new Gadget(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 	#region Real test aggregate + message
 
+	[MessageName("Gadget")]
 	internal sealed class Gadget : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Gadget()

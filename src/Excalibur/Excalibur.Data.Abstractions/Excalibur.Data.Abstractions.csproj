@@ -58,6 +58,13 @@
     <InternalsVisibleTo Include="Excalibur.Outbox.Postgres" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Oracle" />
     <InternalsVisibleTo Include="Excalibur.Data.Abstractions.Tests" />
+    <!-- The cloud-native event stores share their internal load and append result shapes. -->
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.CosmosDb" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.DynamoDb" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.Firestore" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.Tests" />
+    <InternalsVisibleTo Include="Excalibur.Data.CosmosDb.Tests" />
+    <InternalsVisibleTo Include="Excalibur.Integration.Tests" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Observability.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>

@@ -239,8 +239,10 @@ public sealed partial class ValidationMiddleware : IDispatchMiddleware
 	[UnconditionalSuppressMessage(
 		"AOT",
 		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification =
-			"Data Annotations validation is optional and only used when UseDataAnnotations is true. Message types used with validation are registered at startup and preserved through DI. In AOT builds, validation should be implemented via custom IMessageValidationService.")]
+		Justification = "Validator walks the public properties of the message's runtime type. Under trimming, every message type "
+			+ "the application dispatches through a source-generated handler registration has its public properties "
+			+ "rooted by that registration (DynamicDependency on its module initializer), so no validated property is "
+			+ "removed; the scanning registration that could name other types is itself RequiresUnreferencedCode.")]
 	private static List<MessageValidationError> ValidateWithDataAnnotations(IDispatchMessage message)
 	{
 		var errors = new List<MessageValidationError>();

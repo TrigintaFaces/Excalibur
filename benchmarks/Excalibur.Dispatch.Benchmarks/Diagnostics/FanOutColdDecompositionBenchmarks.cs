@@ -62,7 +62,7 @@ public class FanOutColdDecompositionBenchmarks
 
 		var context = fixture.CreateContext();
 		var handler = fixture.HandlerActivator.ActivateHandler(entry.HandlerType, context, fixture.Services);
-		_ = await fixture.HandlerInvoker.InvokeAsync(handler, _event, CancellationToken.None).ConfigureAwait(false);
+		_ = await fixture.HandlerInvoker.InvokeAsync(handler, _event, SharedHandlerContext.Instance, CancellationToken.None).ConfigureAwait(false);
 
 		return true;
 	}

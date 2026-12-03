@@ -36,15 +36,24 @@ public sealed partial class SagaCoordinator
         where TSaga : SagaBase<TState>
         where TState : SagaState
     {
-        if (TryInvokeTimeoutHandler(saga, evt, cancellationToken, out var timeoutTask))
+        if (TryInvokeTimeoutHandler(saga, evt, cancellationToken, out var timeoutTask, out var measurement))
         {
-            await timeoutTask.ConfigureAwait(false);
+            using (measurement)
+            {
+                await timeoutTask.ConfigureAwait(false);
+            }
             return SagaEventOutcome.Handled;
         }
 
-        return saga.HandlesEvent(evt)
-            ? await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false)
-            : SagaEventOutcome.Declined;
+        if (!saga.HandlesEvent(evt))
+        {
+            return SagaEventOutcome.Declined;
+        }
+
+        using (Excalibur.Saga.Telemetry.SagaHandlerTelemetry.MeasureHandler(typeof(TSaga).Name))
+        {
+            return await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false);
+        }
     }
 
 

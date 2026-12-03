@@ -4,16 +4,16 @@
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
-using Elastic.Clients.Elasticsearch.QueryDsl;
 
 namespace Excalibur.Data.ElasticSearch.Internal;
 
 /// <summary>
 /// Default <see cref="ISchemaHistoryStore"/> implementation that forwards
-/// to <c>_inner.IndexAsync</c>, <c>_inner.SearchAsync</c>, and
-/// <c>_inner.Indices.ExistsAsync</c> / <c>CreateAsync</c> on a real
-/// <see cref="ElasticsearchClient"/>. Owns the document type +
-/// history-mapping shape so the seam consumer sees only domain types.
+/// to <c>_inner.Indices.ExistsAsync</c> / <c>CreateAsync</c> on a real
+/// <see cref="ElasticsearchClient"/> and stores and reads the history
+/// document through <see cref="ManagementDocumentTransport"/>, as JSON this
+/// package serializes itself. Owns the document type + history-mapping
+/// shape so the seam consumer sees only domain types.
 /// </summary>
 internal sealed class SchemaHistoryStoreAdapter : ISchemaHistoryStore
 {
@@ -49,13 +49,9 @@ internal sealed class SchemaHistoryStoreAdapter : ISchemaHistoryStore
 			MigrationNotes = record.MigrationNotes,
 		};
 
-		var response = await _inner.IndexAsync(
-				document,
-				idx => idx.Index(indexName).Id(documentId),
-				cancellationToken)
+		return await ManagementDocumentTransport
+			.IndexAsync(_inner, indexName, documentId, document, ProjectionManagementJsonContext.Default.SchemaVersionDocument, cancellationToken)
 			.ConfigureAwait(false);
-
-		return response.IsValidResponse;
 	}
 
 	/// <inheritdoc/>
@@ -67,23 +63,28 @@ internal sealed class SchemaHistoryStoreAdapter : ISchemaHistoryStore
 		ArgumentException.ThrowIfNullOrWhiteSpace(indexName);
 		ArgumentException.ThrowIfNullOrWhiteSpace(projectionType);
 
-#pragma warning disable CS8604 // Elastic API nullability annotations are overly strict
-		var response = await _inner.SearchAsync<SchemaVersionDocument>(
-				s => s.Index(indexName)
-					.Size(1000)
-					.Query(q => q.Term(t => t.Field("projectionType").Value(projectionType)))
-					.Sort(s => s.Field(f => f.Field("registeredAt").Order(SortOrder.Asc))),
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				indexName,
+				writer =>
+				{
+					writer.WriteNumber("size", 1000);
+					writer.WritePropertyName("query");
+					ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", projectionType);
+					ManagementDocumentTransport.WriteSort(writer, "registeredAt", descending: false);
+				},
+				ProjectionManagementJsonContext.Default.SchemaVersionDocument,
 				cancellationToken)
 			.ConfigureAwait(false);
-#pragma warning restore CS8604
 
-		if (!response.IsValidResponse || response.Documents is null)
+		if (documents is null)
 		{
 			return [];
 		}
 
-		var results = new List<SchemaHistoryRecord>(response.Documents.Count);
-		foreach (var doc in response.Documents)
+		var results = new List<SchemaHistoryRecord>(documents.Count);
+		foreach (var doc in documents)
 		{
 			results.Add(new SchemaHistoryRecord
 			{
@@ -142,7 +143,7 @@ internal sealed class SchemaHistoryStoreAdapter : ISchemaHistoryStore
 		};
 	}
 
-	private sealed class SchemaVersionDocument
+	internal sealed class SchemaVersionDocument
 	{
 		public string ProjectionType { get; init; } = string.Empty;
 

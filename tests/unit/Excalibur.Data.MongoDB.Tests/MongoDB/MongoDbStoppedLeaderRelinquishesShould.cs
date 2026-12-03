@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch.LeaderElection;
-using Excalibur.Dispatch.LeaderElection.Fencing;
 using Excalibur.LeaderElection.MongoDB;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,12 +13,12 @@ namespace Excalibur.Data.MongoDB.Tests.MongoDB;
 
 /// <summary>
 /// A stopped or disposed candidate must report <c>IsLeader == false</c>, whether or not the lock document
-/// was deleted from the collection.
+/// reached the collection. Release expires the lock document in place.
 /// </summary>
 /// <remarks>
 /// <para>
 /// THE STARKEST OF THE THREE REAL DEFECTS, because this provider's release has no exception handling at
-/// all. <c>ReleaseLockAsync</c> awaits <c>DeleteOneAsync</c> with no <c>try</c> and no <c>catch</c>, and
+/// all. <c>ReleaseLockAsync</c> awaited its store write with no <c>try</c> and no <c>catch</c>, and
 /// the stop sequence used to read <c>await ReleaseLockAsync(); SetLeader(false, null);</c> — two
 /// statements in sequence. So a throwing delete did not merely skip a clear inside a success branch; it
 /// unwound past the clear entirely. The fix wraps the release in <c>try</c>/<c>finally</c> with the clear
@@ -65,6 +64,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
 		A.CallTo(() => _client.GetDatabase(A<string>._, A<MongoDatabaseSettings>._)).Returns(_database);
 		A.CallTo(() => _database.GetCollection<MongoDbLeaderElectionDocument>(
 			A<string>._, A<MongoCollectionSettings>._)).Returns(_collection);
+		A.CallTo(() => _collection.WithWriteConcern(A<WriteConcern>._)).Returns(_collection);
 
 		// The upsert answers with a document naming THIS candidate as the holder, which is the whole of
 		// what the acquisition path checks. Nothing here needs a cursor: the Find-based holder read is
@@ -106,9 +106,9 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
         sut.IsLeader.ShouldBeTrue();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        A.CallTo(_collection).Where(call => call.Method.Name == "DeleteOneAsync")
-            .WithReturnType<Task<DeleteResult>>()
-            .ReturnsLazily(async _ => { entered.TrySetResult(); await release.Task.ConfigureAwait(false); return new DeleteResult.Acknowledged(1); });
+        A.CallTo(_collection).Where(call => call.Method.Name == "UpdateOneAsync")
+            .WithReturnType<Task<UpdateResult>>()
+            .ReturnsLazily(async _ => { entered.TrySetResult(); await release.Task.ConfigureAwait(false); return new UpdateResult.Acknowledged(1, 1, null); });
         Task? stop = null;
         Task? disposal = null;
         try
@@ -132,12 +132,12 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
     }
 
 	[Fact]
-	public async Task ReportNotLeaderAfterStopWhenTheDeleteThrows()
+	public async Task ReportNotLeaderAfterStopWhenTheReleaseThrows()
 	{
 		// THE ARM THAT BINDS THE FIX. Pre-fix the throw unwound past the clear, so the instance kept
 		// reporting leadership for the life of the process with the election loop already cancelled.
 		var sut = await LeaderAsync().ConfigureAwait(false);
-		DeleteThrows();
+		ReleaseThrows();
 
 		// Both halves, together. The relinquish must happen AND the caller must still be told the store
 		// could not be reached — asserting only the first would be satisfied by a stop that swallowed it.
@@ -153,7 +153,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
 	}
 
 	[Fact]
-	public async Task ReportNotLeaderAfterAsyncDisposeWhenTheDeleteThrows()
+	public async Task ReportNotLeaderAfterAsyncDisposeWhenTheReleaseThrows()
 	{
         // Local truth must clear while the original failed native release remains observable.
         var sut = await LeaderAsync().ConfigureAwait(false);
@@ -162,7 +162,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
         {
             sut.CurrentLeaderId.ShouldBe(Us);
             sut.CurrentLeadership.ShouldNotBeNull().FencingToken.ShouldBe(1);
-            original = DeleteThrows();
+            original = ReleaseThrows();
             var lost = 0;
             sut.LostLeadership += (_, _) => Interlocked.Increment(ref lost);
             var first = sut.DisposeAsync().AsTask();
@@ -175,14 +175,14 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
             sut.CurrentLeadership.ShouldBeNull();
             await sut.NotificationsCompleted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             lost.ShouldBe(1, "the queued original-tenure loss is delivered exactly once after resource failure");
-            A.CallTo(_collection).Where(call => call.Method.Name == "DeleteOneAsync")
-                .WithReturnType<Task<DeleteResult>>().MustHaveHappenedOnceExactly();
+            A.CallTo(_collection).Where(call => call.Method.Name == "UpdateOneAsync")
+                .WithReturnType<Task<UpdateResult>>().MustHaveHappenedOnceExactly();
     	
         });
 	}
 
 	[Fact]
-	public async Task ReportNotLeaderAfterAsyncDisposeWhenTheDeleteSucceeds()
+	public async Task ReportNotLeaderAfterAsyncDisposeWhenTheReleaseSucceeds()
 	{
 		// REGRESSION, and honest about what it is worth: the defective code passes this one, because a
 		// delete that lands reached the clear on the next statement. It is here so the failed-delete arms
@@ -200,7 +200,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
 		// IDEMPOTENCE across the paths a host actually takes: stop on shutdown, then dispose. One tenure
 		// ends once, however many shutdown paths reach the clear.
 		var sut = await LeaderAsync().ConfigureAwait(false);
-		DeleteThrows();
+		ReleaseThrows();
 
 		var lost = 0;
 		sut.LostLeadership += (_, _) => Interlocked.Increment(ref lost);
@@ -223,7 +223,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
         {
             sut.CurrentLeaderId.ShouldBe(Us);
             sut.CurrentLeadership.ShouldNotBeNull().FencingToken.ShouldBe(1);
-            original = DeleteThrows();
+            original = ReleaseThrows();
             var lost = 0;
             sut.LostLeadership += (_, _) => Interlocked.Increment(ref lost);
             var first = sut.DisposeAsync().AsTask();
@@ -236,14 +236,14 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
             sut.CurrentLeadership.ShouldBeNull();
             await sut.NotificationsCompleted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             lost.ShouldBe(1, "the queued original-tenure loss is delivered exactly once after resource failure");
-            A.CallTo(_collection).Where(call => call.Method.Name == "DeleteOneAsync")
-                .WithReturnType<Task<DeleteResult>>().MustHaveHappenedOnceExactly();
+            A.CallTo(_collection).Where(call => call.Method.Name == "UpdateOneAsync")
+                .WithReturnType<Task<UpdateResult>>().MustHaveHappenedOnceExactly();
     	
         });
 	}
 
 	[Fact]
-	public async Task RetainTheOriginalDeleteFailureAndTheSameTaskAcrossRepeatedAsyncDisposal()
+	public async Task RetainTheOriginalReleaseFailureAndTheSameTaskAcrossRepeatedAsyncDisposal()
 	{
         // Repeated disposal cannot turn failed cleanup into a successful result or repeat the delete.
         var sut = await LeaderAsync().ConfigureAwait(false);
@@ -252,7 +252,7 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
         {
             sut.CurrentLeaderId.ShouldBe(Us);
             sut.CurrentLeadership.ShouldNotBeNull().FencingToken.ShouldBe(1);
-            original = DeleteThrows();
+            original = ReleaseThrows();
             var lost = 0;
             sut.LostLeadership += (_, _) => Interlocked.Increment(ref lost);
             var first = sut.DisposeAsync().AsTask();
@@ -265,8 +265,8 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
             sut.CurrentLeadership.ShouldBeNull();
             await sut.NotificationsCompleted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             lost.ShouldBe(1, "the queued original-tenure loss is delivered exactly once after resource failure");
-            A.CallTo(_collection).Where(call => call.Method.Name == "DeleteOneAsync")
-                .WithReturnType<Task<DeleteResult>>().MustHaveHappenedOnceExactly();
+            A.CallTo(_collection).Where(call => call.Method.Name == "UpdateOneAsync")
+                .WithReturnType<Task<UpdateResult>>().MustHaveHappenedOnceExactly();
     	
         });
 	}
@@ -306,18 +306,12 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
 			RetryInterval = TimeSpan.FromHours(1),
 		});
 
-		// Supplied rather than left null: the constructor otherwise builds the real provider against this
-		// faked client, which would put an unrelated store path inside the arrangement.
-		var fencing = A.Fake<IFencingTokenIssuer>();
-		A.CallTo(() => fencing.IssueTokenAsync(A<string>._, A<CancellationToken>._)).Returns(1L);
-
 		var sut = new MongoDbLeaderElection(
 			_client,
 			Resource,
 			mongoOptions,
 			electionOptions,
 			NullLogger<MongoDbLeaderElection>.Instance,
-			fencing,
 			_clock);
 
 		// The election step absorbs its own exceptions by design — a follower losing the race is the
@@ -345,10 +339,10 @@ public sealed class MongoDbStoppedLeaderRelinquishesShould
 	/// compile without matching, and a release that was never made to fail would leave every arm below
 	/// green against the defect it was written for.
 	/// </remarks>
-    private MongoException DeleteThrows()
+    private MongoException ReleaseThrows()
     {
         var original = new MongoException("the primary is unreachable");
-        A.CallTo(_collection).Where(call => call.Method.Name == "DeleteOneAsync").Throws(original);
+        A.CallTo(_collection).Where(call => call.Method.Name == "UpdateOneAsync").Throws(original);
         return original;
     }
     private static async Task JoinCheckedCleanupAsync(MongoDbLeaderElection sut, Func<MongoException?> expectedFailure, Func<Task> checks)

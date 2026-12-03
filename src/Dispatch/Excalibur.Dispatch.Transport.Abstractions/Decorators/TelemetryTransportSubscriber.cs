@@ -16,25 +16,26 @@ namespace Excalibur.Dispatch.Transport.Decorators;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Reuses existing receiver metric names for semantically identical operations:
-/// <c>dispatch.transport.messages.received</c>, <c>dispatch.transport.messages.acknowledged</c>,
-/// <c>dispatch.transport.messages.rejected</c>.
+/// Records the OpenTelemetry messaging metrics <c>messaging.client.consumed.messages</c> (once per delivery) and
+/// <c>messaging.process.duration</c> (seconds; a handler failure carries <c>error.type</c>).
 /// </para>
 /// <para>
-/// Adds subscriber-specific metrics: <c>dispatch.transport.messages.requeued</c>,
-/// <c>dispatch.transport.handler.errors</c>, <c>dispatch.transport.handler.duration</c>.
+/// Also records the settlement outcome: <c>dispatch.transport.messages.acknowledged</c>,
+/// <c>dispatch.transport.messages.rejected</c> and <c>dispatch.transport.messages.requeued</c>.
 /// </para>
 /// </remarks>
 internal sealed class TelemetryTransportSubscriber : DelegatingTransportSubscriber
 {
+	private const string Process = "process";
+
 	private readonly Counter<long> _receivedCounter;
 	private readonly Counter<long> _acknowledgedCounter;
 	private readonly Counter<long> _rejectedCounter;
 	private readonly Counter<long> _requeuedCounter;
-	private readonly Counter<long> _handlerErrorCounter;
-	private readonly Histogram<double> _handlerDurationHistogram;
+	private readonly Histogram<double> _processDuration;
 	private readonly ActivitySource _activitySource;
 	private readonly string _transportName;
+	private readonly string _messagingSystem;
 	private readonly TagCardinalityGuard _sourceGuard;
 
 	/// <summary>
@@ -56,12 +57,13 @@ internal sealed class TelemetryTransportSubscriber : DelegatingTransportSubscrib
 
 		_activitySource = activitySource;
 		_transportName = transportName;
+		_messagingSystem = TransportTelemetryConstants.MessagingConventions.Systems.For(transportName);
 		_sourceGuard = new TagCardinalityGuard(maxCardinality: 100);
 
 		_receivedCounter = meter.CreateCounter<long>(
-			TransportTelemetryConstants.MetricNames.MessagesReceived,
-			"{messages}",
-			"Total messages received by subscriber handler");
+			TransportTelemetryConstants.MetricNames.ClientConsumedMessages,
+			"{message}",
+			"Number of messages that were delivered to the application");
 
 		_acknowledgedCounter = meter.CreateCounter<long>(
 			TransportTelemetryConstants.MetricNames.MessagesAcknowledged,
@@ -78,15 +80,10 @@ internal sealed class TelemetryTransportSubscriber : DelegatingTransportSubscrib
 			"{messages}",
 			"Total messages requeued by subscriber handler");
 
-		_handlerErrorCounter = meter.CreateCounter<long>(
-			TransportTelemetryConstants.MetricNames.HandlerErrors,
-			"{errors}",
-			"Total handler errors during subscriber message processing");
-
-		_handlerDurationHistogram = meter.CreateHistogram<double>(
-			TransportTelemetryConstants.MetricNames.HandlerDuration,
-			"ms",
-			"Duration of subscriber handler invocations in milliseconds");
+		_processDuration = meter.CreateHistogram<double>(
+			TransportTelemetryConstants.MetricNames.ProcessDuration,
+			"s",
+			"Duration of processing operation");
 	}
 
 	/// <inheritdoc />
@@ -108,14 +105,26 @@ internal sealed class TelemetryTransportSubscriber : DelegatingTransportSubscrib
 				{ TransportTelemetryConstants.Tags.TransportName, _transportName },
 				{ TransportTelemetryConstants.Tags.Source, guardedSource },
 			};
+			var messagingTags = new TagList
+			{
+				{ TransportTelemetryConstants.MessagingConventions.System, _messagingSystem },
+				{ TransportTelemetryConstants.MessagingConventions.OperationName, TransportTelemetryConstants.MessagingConventions.OperationReceive },
+				{ TransportTelemetryConstants.MessagingConventions.DestinationName, guardedSource },
+			};
 
-			_receivedCounter.Add(1, tags);
+			_receivedCounter.Add(1, messagingTags);
+			messagingTags = new TagList
+			{
+				{ TransportTelemetryConstants.MessagingConventions.System, _messagingSystem },
+				{ TransportTelemetryConstants.MessagingConventions.OperationName, Process },
+				{ TransportTelemetryConstants.MessagingConventions.DestinationName, guardedSource },
+			};
 			var stopwatch = ValueStopwatch.StartNew();
 
 			try
 			{
 				var action = await handler(message, ct).ConfigureAwait(false);
-				_handlerDurationHistogram.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
+				_processDuration.Record(stopwatch.Elapsed.TotalSeconds, messagingTags);
 
 				switch (action)
 				{
@@ -134,8 +143,8 @@ internal sealed class TelemetryTransportSubscriber : DelegatingTransportSubscrib
 			}
 			catch (Exception ex)
 			{
-				_handlerErrorCounter.Add(1, tags);
-				_handlerDurationHistogram.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
+				messagingTags.Add(TransportTelemetryConstants.Tags.ErrorType, ex.GetType().Name);
+				_processDuration.Record(stopwatch.Elapsed.TotalSeconds, messagingTags);
 				activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
 				throw;
 			}

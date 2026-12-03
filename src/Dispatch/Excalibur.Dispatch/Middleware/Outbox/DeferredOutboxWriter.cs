@@ -4,8 +4,6 @@
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Outbox;
 
-using System.Diagnostics.CodeAnalysis;
-
 namespace Excalibur.Dispatch.Middleware.Outbox;
 
 /// <summary>
@@ -13,44 +11,38 @@ namespace Excalibur.Dispatch.Middleware.Outbox;
 /// by <see cref="OutboxStagingMiddleware"/>.
 /// </summary>
 /// <remarks>
-/// This is the default <see cref="IOutboxWriter"/> implementation used in
-/// <see cref="OutboxConsistencyMode.EventuallyConsistent"/> mode. Messages are
+/// This is the <see cref="IOutboxWriter"/> implementation registered by <c>UseOutbox()</c>. Messages are
 /// buffered during handler execution and staged after the handler completes.
 /// </remarks>
-internal sealed class DeferredOutboxWriter(IMessageContextAccessor contextAccessor) : IOutboxWriter, IScheduledOutboxWriter
+internal sealed class DeferredOutboxWriter : IOutboxWriter, IScheduledOutboxWriter
 {
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
-	[RequiresDynamicCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	public ValueTask WriteAsync(
 		IDispatchMessage message,
 		string? destination,
+		IMessageContext context,
 		CancellationToken cancellationToken) =>
-		Buffer(message, destination, scheduledAt: null);
+		Buffer(message, destination, scheduledAt: null, context);
 
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
-	[RequiresDynamicCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	public ValueTask WriteScheduledAsync(
 		IDispatchMessage message,
 		string? destination,
 		DateTimeOffset scheduledAt,
+		IMessageContext context,
 		CancellationToken cancellationToken) =>
-		Buffer(message, destination, scheduledAt);
+		Buffer(message, destination, scheduledAt, context);
 
-	private ValueTask Buffer(IDispatchMessage message, string? destination, DateTimeOffset? scheduledAt)
+	private static ValueTask Buffer(IDispatchMessage message, string? destination, DateTimeOffset? scheduledAt, IMessageContext context)
 	{
 		ArgumentNullException.ThrowIfNull(message);
 
-		var context = contextAccessor.MessageContext
-			?? throw new InvalidOperationException(
-				"DeferredOutboxWriter requires an active message context. " +
-				"Ensure this is called within a dispatch pipeline.");
+		ArgumentNullException.ThrowIfNull(context);
 
 		var outboxContext = context.GetItem<OutboxContext>("OutboxContext")
 			?? throw new InvalidOperationException(
 				"This handler wrote to the outbox, but the dispatch pipeline it ran on has no outbox " +
-				"staging stage, so the write has nowhere to be held until the transaction commits. Two " +
+					"staging stage, so the write has nowhere to be held until downstream processing completes. Two " +
 				"things are needed and they are separate: register an IOutboxStore for your provider -- " +
 				"AddSqlServerOutbox(), AddPostgresOutbox(), or your own IOutboxStore implementation -- " +
 				"and add the staging " +

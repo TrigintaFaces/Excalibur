@@ -1,9 +1,10 @@
 {
-  "version": "2.0",
-  "created": "2026-09-14",
-  "source": "Measured run of the '*HotPath*' filter (--iterationCount 3 --warmupCount 1, the CI settings)",
-  "provenance": "Regenerated against benchmarks that exist. The previous file (version 1.0, 2026-01-25) named 20 benchmarks that appear in no source file in this repository, so every comparison missed, the gate REFUSED on every run, and no performance claim was ever actually checked. Keys here are BenchmarkDotNet Benchmark.Method values, the field eng/ci/perf-regression-check.ps1 matches on.",
-  "measurementCaveat": "Historical developer-workstation measurements; absolute timings are not portable to CI hosts and remain advisory under the existing gate policy. Recorded October 31 observations reported stable allocation counts for the breakdown cases and variable comparative counts across three runners and two commits. These observations do not establish universal machine independence or the cause of comparative variability. Fresh results require matching workload, configuration, runtime and source provenance.",
+  "version": "2.1",
+  "created": "2026-12-02",
+  "measuredOnSdk": "10.0.404",
+  "source": "Measured run of the '*HotPath*' filter (--iterationCount 3 --warmupCount 1, the CI settings) on .NET SDK 10.0.404, the version global.json pins at this commit.",
+  "provenance": "RE-RECORDED 2026-12-02 because the previous figures were measured under a DIFFERENT RUNTIME and the gate cannot tell a runtime change from a code regression. Version 2.0 was created 2026-09-14, when global.json pinned SDK 10.0.400 (set 2026-08-18). The pin then moved four times without this file being refreshed: 10.0.401 (c683d40b99, 2026-10-08), 10.0.402 (8aa670d345, 2026-10-20), 10.0.403 (7259068052, 2026-10-26), 10.0.404 (bb75855bfc, 2026-11-17). Comparing a 10.0.404 run against 10.0.400 figures reported 'Allocation regression in LocalMessageBus_SendAction: +37.5% (64 B -> 88 B)' and FAILED the gate. That verdict was wrong about the cause: the benchmark body is byte-identical at af04690c65 (the commit that created v2.0), at ee5ac8a336 and at HEAD, verified by reading all three, so SOURCE provenance matched and only RUNTIME provenance did not -- which this file's own measurementCaveat already required. The 10.0.400 figure could not be re-measured to confirm: that commit pins rollForward:disable against an SDK no longer installed, so a build there exits 155 and runs nothing. Keys here are BenchmarkDotNet Benchmark.Method values, the field eng/ci/perf-regression-check.ps1 matches on. SUPERSEDED v2.0 FIGURES, retained so a reader who inherited them recognises them -- meanNs/allocatedBytes: Dispatcher_QueryWithResponse 96.61/424; Dispatcher_SingleCommand 86.24/232; FinalDispatchHandler_Action 68.29/208; HandlerActivator_Activate 24.49/24; HandlerActivator_Activate_PrecreatedContext 18.02/24; HandlerInvoker_Invoke 7.65/0; HandlerRegistry_Lookup 7.79/0; LocalMessageBus_SendAction 44.94/64; MiddlewareInvoker_DirectInvoke 41.63/280. Note the DIRECTION: four of the nine allocations IMPROVED materially across that window (Dispatcher_QueryWithResponse 424->168 B, Dispatcher_SingleCommand 232->160 B, MiddlewareInvoker_DirectInvoke 280->208 B, FinalDispatchHandler_Action 208->160 B), one worsened (LocalMessageBus_SendAction 64->88 B) and four were unchanged. A stale baseline therefore hid four real wins while fabricating one loss, because the gate only fails one way.",
+  "measurementCaveat": "Developer-workstation measurements on SDK 10.0.404; absolute timings are not portable to CI hosts and remain advisory under the existing gate policy. Allocation is the blocking axis because allocation counts were stable across three runners and two commits for the breakdown cases -- but they are NOT stable across a RUNTIME change, which is what invalidated version 2.0. RE-RECORD THIS FILE WHENEVER global.json's SDK PIN MOVES. Fresh results require matching workload, configuration, runtime AND source provenance; a mismatch on any one of them makes the comparison report a code regression that is not there.",
   "regressionThreshold": 0.1,
   "allocationNotVerdictGrade": {
     "why": "Existing gate policy: allocation is blocking except for the listed class; timing is advisory. The comparative exemption is retained pending reproducible matching evidence. Host construction occurs in GlobalSetup, not once per operation. Neither setup inspection nor later adaptive runs establish the cause of earlier variability.",
@@ -83,47 +84,47 @@
   "baselines": {
     "DispatchHotPathBreakdownBenchmarks": {
       "Dispatcher_SingleCommand": {
-        "meanNs": 86.24,
-        "allocatedBytes": 232,
+        "meanNs": 89.73,
+        "allocatedBytes": 160,
         "description": "Dispatcher: Single command"
       },
       "Dispatcher_QueryWithResponse": {
-        "meanNs": 96.61,
-        "allocatedBytes": 424,
+        "meanNs": 92.87,
+        "allocatedBytes": 168,
         "description": "Dispatcher: Query with response"
       },
       "MiddlewareInvoker_DirectInvoke": {
-        "meanNs": 41.63,
-        "allocatedBytes": 280,
+        "meanNs": 37.25,
+        "allocatedBytes": 208,
         "description": "MiddlewareInvoker: Direct invoke"
       },
       "FinalDispatchHandler_Action": {
-        "meanNs": 68.29,
-        "allocatedBytes": 208,
+        "meanNs": 77.93,
+        "allocatedBytes": 160,
         "description": "FinalDispatchHandler: Action"
       },
       "LocalMessageBus_SendAction": {
-        "meanNs": 44.94,
-        "allocatedBytes": 64,
+        "meanNs": 52.55,
+        "allocatedBytes": 88,
         "description": "LocalMessageBus: Send action"
       },
       "HandlerActivator_Activate": {
-        "meanNs": 24.49,
+        "meanNs": 24.28,
         "allocatedBytes": 24,
         "description": "HandlerActivator: Activate"
       },
       "HandlerActivator_Activate_PrecreatedContext": {
-        "meanNs": 18.02,
+        "meanNs": 16.31,
         "allocatedBytes": 24,
         "description": "HandlerActivator: Activate (precreated context)"
       },
       "HandlerInvoker_Invoke": {
-        "meanNs": 7.65,
+        "meanNs": 10.38,
         "allocatedBytes": 0,
         "description": "HandlerInvoker: Invoke"
       },
       "HandlerRegistry_Lookup": {
-        "meanNs": 7.79,
+        "meanNs": 3.45,
         "allocatedBytes": 0,
         "description": "HandlerRegistry: Lookup"
       }

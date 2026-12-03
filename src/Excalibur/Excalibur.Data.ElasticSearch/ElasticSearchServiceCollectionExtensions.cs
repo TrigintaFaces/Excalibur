@@ -115,8 +115,10 @@ public static class ElasticSearchServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(configuration);
 
+		var section = configuration.GetSection("ElasticSearch");
 		_ = services.AddOptions<ElasticsearchConfigurationOptions>()
-			.Bind(configuration.GetSection("ElasticSearch"))
+			.Bind(section)
+			.Validate(options => !ConnectionTargetWasNotBound(section, options), ConnectionTargetNotBoundMessage)
 			.ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<ElasticsearchConfigurationOptions>, ElasticsearchConfigurationOptionsValidator>());
@@ -160,8 +162,13 @@ public static class ElasticSearchServiceCollectionExtensions
 	/// </param>
 	/// <returns> The updated <see cref="IServiceCollection" /> with resilient Elasticsearch services registered. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="configuration" /> is <c> null </c>. </exception>
-	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
-	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
+	/// <remarks>
+	/// Binds the <c>ElasticSearch</c> configuration section by reflection. On a trimmed or Native AOT host the
+	/// binder does not populate the settings, and start-up fails saying so: use the overload that takes a built
+	/// client and an options object there.
+	/// </remarks>
+	[RequiresUnreferencedCode("Binds configuration by reflection, which does not populate the settings on a trimmed host. Use the overload that takes a client and an options object.")]
+	[RequiresDynamicCode("Binds configuration by reflection, which does not populate the settings on a Native AOT host. Use the overload that takes a client and an options object.")]
 	public static IServiceCollection AddResilientElasticsearchServices(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -173,9 +180,7 @@ public static class ElasticSearchServiceCollectionExtensions
 		// Register base Elasticsearch services
 		_ = services.AddElasticsearchServices(configuration, registry, configureSettings);
 
-		// Register resilience components
-		services.TryAddSingleton<ElasticsearchResiliencePipeline>();
-		services.TryAddSingleton<IElasticsearchCircuitBreaker, PollyElasticsearchCircuitBreaker>();
+		services.AddResilienceComponents();
 
 		// Register resilient client as primary client interface
 		services.TryAddSingleton<IResilientElasticsearchClient, ResilientElasticsearchClient>();
@@ -209,12 +214,95 @@ public static class ElasticSearchServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<ElasticsearchMonitoringOptions>, ElasticsearchMonitoringOptionsValidator>());
 
+		return services.AddElasticsearchMonitoringServices();
+	}
+
+	/// <summary>
+	/// Registers Elasticsearch services with resilience, metrics, tracing and request logging around a client
+	/// that is already built, taking every setting from an options object. Nothing is bound from configuration,
+	/// so this is the registration a trimmed or Native AOT host uses.
+	/// </summary>
+	/// <param name="services"> The <see cref="IServiceCollection" /> to which services will be added. </param>
+	/// <param name="client"> The Elasticsearch client the monitored resilient client sends through. </param>
+	/// <param name="options">
+	/// The settings: <see cref="ElasticsearchConfigurationOptions.Resilience"/> and
+	/// <see cref="ElasticsearchConfigurationOptions.Monitoring"/> are used. The connection settings are not: the
+	/// client is already built.
+	/// </param>
+	/// <param name="registry"> A delegate to register additional services related to Elasticsearch. </param>
+	/// <returns> The updated <see cref="IServiceCollection" />. </returns>
+	/// <remarks>
+	/// Inject <c>IResilientElasticsearchClient</c> to send requests. The health monitor is registered as a hosted
+	/// service, as it is by the configuration-bound registration.
+	/// </remarks>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown if <paramref name="client" /> or <paramref name="options" /> is null.
+	/// </exception>
+	/// <exception cref="OptionsValidationException"> Thrown when the monitoring settings are not valid. </exception>
+	public static IServiceCollection AddMonitoredResilientElasticsearchServices(
+		this IServiceCollection services,
+		ElasticsearchClient client,
+		ElasticsearchConfigurationOptions options,
+		Action<IServiceCollection>? registry = null)
+	{
+		ArgumentNullException.ThrowIfNull(client);
+		ArgumentNullException.ThrowIfNull(options);
+
+		// There is no start-up binding to validate later, so the settings are validated now.
+		var validation = new ElasticsearchMonitoringOptionsValidator().Validate(name: null, options.Monitoring);
+		if (validation.Failed)
+		{
+			throw new OptionsValidationException(
+				Microsoft.Extensions.Options.Options.DefaultName,
+				typeof(ElasticsearchMonitoringOptions),
+				validation.Failures);
+		}
+
+		_ = services.AddElasticsearchServices(client, registry);
+		_ = services.AddSingleton<IOptions<ElasticsearchConfigurationOptions>>(Microsoft.Extensions.Options.Options.Create(options));
+		_ = services.AddSingleton<IOptions<ElasticsearchMonitoringOptions>>(Microsoft.Extensions.Options.Options.Create(options.Monitoring));
+		_ = services.AddElasticsearchMonitoringServices();
+		services.AddResilienceComponents();
+		services.TryAddSingleton<IResilientElasticsearchClient, MonitoredResilientElasticsearchClient>();
+
+		return services;
+	}
+
+	// The message for a configuration section that names a connection target the binder did not deliver.
+	internal const string ConnectionTargetNotBoundMessage =
+		"The 'ElasticSearch' configuration section names a connection target (Url, Urls or CloudId), and none reached the options. "
+		+ "Configuration binding works by reflection and does not populate these settings on a trimmed or Native AOT host. "
+		+ "Register with a client you build instead: AddExcaliburElasticSearch, AddResilientElasticsearchServices(client, options) "
+		+ "or AddMonitoredResilientElasticsearchServices(client, options).";
+
+	// True when the section names a connection target and the bound options carry none: the binder ran and
+	// delivered nothing, which is what a host without the reflection it needs looks like.
+	internal static bool ConnectionTargetWasNotBound(IConfiguration section, ElasticsearchConfigurationOptions options) =>
+		(!string.IsNullOrWhiteSpace(section["Url"]) || !string.IsNullOrWhiteSpace(section["CloudId"]) || section.GetSection("Urls").GetChildren().Any())
+		&& options.Url is null
+		&& string.IsNullOrWhiteSpace(options.CloudId)
+		&& options.Urls?.Any() != true;
+
+	// The retry and circuit-breaker pipeline is built from the resilience settings of the registered options,
+	// whether they were bound from configuration or handed over.
+	private static void AddResilienceComponents(this IServiceCollection services)
+	{
+		services.TryAddSingleton<IOptions<ElasticsearchResilienceOptions>>(static sp =>
+			Microsoft.Extensions.Options.Options.Create(sp.GetRequiredService<IOptions<ElasticsearchConfigurationOptions>>().Value.Resilience));
+		services.TryAddSingleton<ElasticsearchResiliencePipeline>();
+		services.TryAddSingleton<IElasticsearchCircuitBreaker, PollyElasticsearchCircuitBreaker>();
+	}
+
+	private static IServiceCollection AddElasticsearchMonitoringServices(this IServiceCollection services)
+	{
 		// Register monitoring services
+		_ = services.AddMetrics();
 		services.TryAddSingleton(static sp =>
 		{
 			var options = sp.GetRequiredService<IOptions<ElasticsearchMonitoringOptions>>();
 			var settings = options.Value;
 			return new ElasticsearchMetrics(
+				sp.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>(),
 				settings.Tracing.ActivitySourceName,
 				version: null,
 				settings.Metrics.DurationHistogramBuckets);
@@ -249,8 +337,13 @@ public static class ElasticSearchServiceCollectionExtensions
 	/// </param>
 	/// <returns> The updated <see cref="IServiceCollection" /> with monitored resilient Elasticsearch services registered. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="configuration" /> is <c> null </c>. </exception>
-	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
-	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
+	/// <remarks>
+	/// Binds the <c>ElasticSearch</c> configuration section by reflection. On a trimmed or Native AOT host the
+	/// binder does not populate the settings, and start-up fails saying so: use the overload that takes a built
+	/// client and an options object there.
+	/// </remarks>
+	[RequiresUnreferencedCode("Binds configuration by reflection, which does not populate the settings on a trimmed host. Use the overload that takes a client and an options object.")]
+	[RequiresDynamicCode("Binds configuration by reflection, which does not populate the settings on a Native AOT host. Use the overload that takes a client and an options object.")]
 	public static IServiceCollection AddMonitoredResilientElasticsearchServices(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -265,9 +358,7 @@ public static class ElasticSearchServiceCollectionExtensions
 		// Register monitoring services
 		_ = services.AddElasticsearchMonitoring(configuration);
 
-		// Register resilience components
-		services.TryAddSingleton<ElasticsearchResiliencePipeline>();
-		services.TryAddSingleton<IElasticsearchCircuitBreaker, PollyElasticsearchCircuitBreaker>();
+		services.AddResilienceComponents();
 
 		// Register monitored resilient client as primary client interface
 		services.TryAddSingleton<IResilientElasticsearchClient, MonitoredResilientElasticsearchClient>();
@@ -298,15 +389,11 @@ public static class ElasticSearchServiceCollectionExtensions
 		// Register base Elasticsearch services
 		_ = services.AddElasticsearchServices(client, registry);
 
-		// Register resilience configuration Configure resilience settings through the configuration builder rather than modifying the
-		// already-created options object
-		_ = services.AddSingleton<IPostConfigureOptions<ElasticsearchConfigurationOptions>>(sp =>
-			new ElasticsearchConfigurationPostConfigure(
-				sp.GetService<ILogger<ElasticsearchConfigurationOptions>>()));
+		// The options handed over are the options every service here runs with. Registered as the options
+		// instance itself, so nothing has to bind or copy them.
+		_ = services.AddSingleton<IOptions<ElasticsearchConfigurationOptions>>(Microsoft.Extensions.Options.Options.Create(resilienceOptions));
 
-		// Register resilience components
-		services.TryAddSingleton<ElasticsearchResiliencePipeline>();
-		services.TryAddSingleton<IElasticsearchCircuitBreaker, PollyElasticsearchCircuitBreaker>();
+		services.AddResilienceComponents();
 
 		// Register resilient client as primary client interface
 		services.TryAddSingleton<IResilientElasticsearchClient, ResilientElasticsearchClient>();
@@ -466,6 +553,11 @@ public static class ElasticSearchServiceCollectionExtensions
 			sp.GetRequiredService<ILogger<ProjectionErrorHandler>>(),
 			sp.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>()));
 
+		// The rebuild manager and the schema evolution handler below both move aliases, so the alias
+		// manager is registered here and not left to a separate index-management call. Without it this
+		// method registers two services that cannot be constructed.
+		services.TryAddSingleton<IIndexAliasManager, IndexAliasManager>();
+
 		// Register projection rebuild manager. Built by hand rather than by the container so the event
 		// re-fold service stays OPTIONAL: it is registered separately, and a host that only moves indexes
 		// never registers it. Container-selected construction would make every such host fail to resolve
@@ -521,8 +613,15 @@ public static class ElasticSearchServiceCollectionExtensions
 		}
 		else if (esBuilder.CloudIdValue is not null)
 		{
+			// An Elastic Cloud identifier is not an address: the client decodes the deployment's address from
+			// it, and a cloud deployment is always reached with credentials. Refused here, when the services
+			// are registered, rather than at the first request.
 			var cloudId = esBuilder.CloudIdValue;
-			services.TryAddSingleton(_ => new ElasticsearchClient(new ElasticsearchClientSettings(new Uri(cloudId))));
+			var credentials = esBuilder.CloudCredentials
+				?? throw new InvalidOperationException(
+					"An Elastic Cloud deployment needs credentials, and none were given with the cloud identifier. "
+					+ $"Use {nameof(IElasticSearchDataBuilder.CloudId)}(cloudId, credentials).");
+			services.TryAddSingleton(_ => new ElasticsearchClient(new ElasticsearchClientSettings(cloudId, credentials)));
 		}
 		else if (esBuilder.NodeUrisValue is not null)
 		{
@@ -553,8 +652,15 @@ public static class ElasticSearchServiceCollectionExtensions
 		// Configure connection based on available options
 		if (!string.IsNullOrWhiteSpace(config.CloudId))
 		{
-			// Use Elastic Cloud configuration
-			settings = new ElasticsearchClientSettings(new Uri(config.CloudId));
+			// An Elastic Cloud identifier is not an address: the client decodes the deployment's address from
+			// it, and a cloud deployment is always reached with credentials.
+			var credentials = CreateAuthorizationHeader(config.Connection)
+				?? throw new InvalidOperationException(
+					$"An Elastic Cloud deployment needs credentials: with {nameof(ElasticsearchConfigurationOptions.CloudId)} set, "
+					+ $"also set {nameof(ElasticsearchConfigurationOptions.Connection)}.{nameof(ElasticsearchConnectionOptions.ApiKey)}, "
+					+ $"{nameof(ElasticsearchConnectionOptions.Base64ApiKey)}, or {nameof(ElasticsearchConnectionOptions.Username)} and "
+					+ $"{nameof(ElasticsearchConnectionOptions.Password)}.");
+			settings = new ElasticsearchClientSettings(config.CloudId, credentials);
 		}
 		else if (config.Urls?.Any() == true)
 		{
@@ -607,22 +713,28 @@ public static class ElasticSearchServiceCollectionExtensions
 			ElasticsearchClientSettings settings,
 			ElasticsearchConnectionOptions connection)
 	{
+		return CreateAuthorizationHeader(connection) is { } credentials ? settings.Authentication(credentials) : settings;
+	}
+
+	// The configured credentials, in the order they take precedence, or null when none are configured.
+	private static AuthorizationHeader? CreateAuthorizationHeader(ElasticsearchConnectionOptions connection)
+	{
 		if (!string.IsNullOrWhiteSpace(connection.Base64ApiKey))
 		{
-			return settings.Authentication(new Base64ApiKey(connection.Base64ApiKey));
+			return new Base64ApiKey(connection.Base64ApiKey);
 		}
 
 		if (!string.IsNullOrWhiteSpace(connection.ApiKey))
 		{
-			return settings.Authentication(new ApiKey(connection.ApiKey));
+			return new ApiKey(connection.ApiKey);
 		}
 
 		if (!string.IsNullOrWhiteSpace(connection.Username) && !string.IsNullOrWhiteSpace(connection.Password))
 		{
-			return settings.Authentication(new BasicAuthentication(connection.Username, connection.Password));
+			return new BasicAuthentication(connection.Username, connection.Password);
 		}
 
-		return settings;
+		return null;
 	}
 
 	/// <summary>
@@ -670,21 +782,5 @@ public static class ElasticSearchServiceCollectionExtensions
 		}
 
 		return settings;
-	}
-}
-
-/// <summary>
-/// Post-configures Elasticsearch settings to warn about missing resilience configuration.
-/// </summary>
-internal sealed class ElasticsearchConfigurationPostConfigure(
-	ILogger<ElasticsearchConfigurationOptions>? logger) : IPostConfigureOptions<ElasticsearchConfigurationOptions>
-{
-	/// <inheritdoc/>
-	public void PostConfigure(string? name, ElasticsearchConfigurationOptions options)
-	{
-		if (options.Resilience == null)
-		{
-			logger?.LogWarning("Elasticsearch resilience settings are not configured. Using defaults from resilience options.");
-		}
 	}
 }

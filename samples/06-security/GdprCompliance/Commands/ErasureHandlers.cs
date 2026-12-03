@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch.Features;
 using Excalibur.Application.Requests.Commands;
 using Excalibur.Dispatch;
 using Excalibur.Compliance;
@@ -40,8 +41,9 @@ public sealed class EraseCustomerHandler : ICommandHandler<EraseCustomerCommand,
 	}
 
 	/// <inheritdoc />
-	public async Task<CustomerErasureResponse> HandleAsync(
+	public async ValueTask<CustomerErasureResponse> HandleAsync(
 		EraseCustomerCommand action,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
@@ -76,6 +78,7 @@ public sealed class EraseCustomerHandler : ICommandHandler<EraseCustomerCommand,
 					result.Status,
 					result.ScheduledExecutionTime,
 					Pattern: "erase-in-place"),
+				context.CreateChildContext(),
 				cancellationToken)
 			.ConfigureAwait(false);
 
@@ -121,8 +124,9 @@ public sealed class TombstoneCustomerHandler : ICommandHandler<TombstoneCustomer
 	}
 
 	/// <inheritdoc />
-	public async Task<CustomerErasureResponse> HandleAsync(
+	public async ValueTask<CustomerErasureResponse> HandleAsync(
 		TombstoneCustomerCommand action,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
@@ -149,6 +153,7 @@ public sealed class TombstoneCustomerHandler : ICommandHandler<TombstoneCustomer
 					result.RequestId,
 					result.Status,
 					result.ScheduledExecutionTime),
+				context.CreateChildContext(),
 				cancellationToken)
 			.ConfigureAwait(false);
 

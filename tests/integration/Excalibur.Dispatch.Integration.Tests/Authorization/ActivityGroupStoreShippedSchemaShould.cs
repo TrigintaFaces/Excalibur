@@ -165,20 +165,42 @@ public abstract class ActivityGroupStoreShippedSchemaShould : IAsyncLifetime
 	}
 
 	/// <summary>
-	/// SAFETY: the same (tenant, group, activity) triple cannot be written twice -- which is the only thing
-	/// here that proves the shipped script actually declares a key.
+	/// SAFETY: the same (tenant, group, activity) triple is stored once, and the second attempt reports
+	/// that it added nothing rather than raising.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>RE-AIMED. This arm used to assert <c>Should.ThrowAsync&lt;DbException&gt;</c>, and its summary said
+	/// that was "the only thing here that proves the shipped script actually declares a key".</b> The throw
+	/// was the defect, not the evidence: the in-memory store added-if-absent and returned <c>0</c> for the
+	/// same call, so store-agnostic code got a silent <c>0</c> in development and an unhandled provider
+	/// exception in production, from a contract that promised neither.
+	/// </para>
+	/// <para>
+	/// <c>IActivityGroupStore.CreateActivityGroupAsync</c> now states the postcondition -- an existing
+	/// triple returns <c>0</c> and does not throw -- so this arm binds that, and the sibling arm below
+	/// proves the KEY directly from the catalogue rather than inferring it from an exception. Those were
+	/// always two different claims; only one of them needed a throw to observe.
+	/// </para>
+	/// </remarks>
 	[Fact]
-	public async Task RefuseTheSameTripleTwice()
+	public async Task StoreTheSameTripleOnceAndReportThatTheSecondAddedNothing()
 	{
 		var ct = TestContext.Current.CancellationToken;
 		var (store, db) = CreateStore();
 		using var ownedDb = db;
 
-		_ = await store.CreateActivityGroupAsync(TenantA, "Admins", "Read", ct).ConfigureAwait(false);
+		(await store.CreateActivityGroupAsync(TenantA, "Admins", "Read", ct).ConfigureAwait(false))
+			.ShouldBe(1, "the first add must actually insert, or the assertion below proves nothing.");
 
-		_ = await Should.ThrowAsync<DbException>(
-			async () => await store.CreateActivityGroupAsync(TenantA, "Admins", "Read", ct).ConfigureAwait(false));
+		(await store.CreateActivityGroupAsync(TenantA, "Admins", "Read", ct).ConfigureAwait(false))
+			.ShouldBe(
+				0,
+				"an existing triple must report that it added nothing. Raising here is what made this store "
+				+ "a non-conforming implementation: the same call returned 0 against the in-memory store.");
+
+		(await store.FindActivityGroupsAsync(TenantA, ct).ConfigureAwait(false)).ShouldHaveSingleItem(
+			"and the row must be stored exactly once -- tolerating the duplicate must not mean writing it.");
 	}
 
 	/// <summary>

@@ -113,9 +113,7 @@ public sealed class GetLatestSnapshotRequest : DataRequestBase<IDbConnection, IS
 		}
 
 		Dictionary<string, JsonElement>? raw;
-#pragma warning disable IL2026, IL3050 // Metadata deserialization inherently uses reflection (matches SqlServerEventStore precedent)
-		raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(metadata);
-#pragma warning restore IL2026, IL3050
+		raw = JsonSerializer.Deserialize(metadata, OracleSnapshotJsonContext.Default.DictionaryStringJsonElement);
 		if (raw is null)
 		{
 			return null;

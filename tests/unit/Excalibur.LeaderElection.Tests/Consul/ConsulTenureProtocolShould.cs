@@ -83,6 +83,14 @@ public sealed class ConsulTenureProtocolShould
         using var provider = services.BuildServiceProvider();
         if (!logging) { provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>().ShouldBeNull(); }
         if (!fencing) { provider.GetService<IFencingTokenIssuer>().ShouldBeNull(); }
+        if (fencing)
+        {
+            // An issuer registered independently of the built-in Consul counter would be minted after the claim,
+            // so the registration refuses it rather than running the election with it.
+            Should.Throw<InvalidOperationException>(() => provider.GetRequiredService<ILeaderElectionFactory>())
+                .Message.ShouldContain("independently registered IFencingTokenIssuer");
+            return;
+        }
         if (!withClassifier) { provider.GetService<IMessageFailureClassifier>().ShouldBeNull(); }
         var election = provider.GetRequiredService<ILeaderElectionFactory>().CreateElection("di-matrix", "same-public-id");
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

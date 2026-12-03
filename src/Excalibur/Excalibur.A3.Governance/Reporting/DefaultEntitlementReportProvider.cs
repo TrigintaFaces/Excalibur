@@ -8,6 +8,7 @@ using Excalibur.A3.Governance.OrphanedAccess;
 using Excalibur.A3.Governance.Reporting;
 using Excalibur.A3.Governance.SeparationOfDuties;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Excalibur.A3.Governance;
@@ -28,18 +29,26 @@ namespace Excalibur.A3.Governance;
 /// </para>
 /// </remarks>
 internal sealed partial class DefaultEntitlementReportProvider(
-	IGrantStore grantStore,
-	IAccessReviewStore? accessReviewStore,
-	ISoDEvaluator? sodEvaluator,
-	IOrphanedAccessDetector? orphanedDetector,
-	IPrincipalTypeProvider? principalTypeProvider,
-	ILogger<DefaultEntitlementReportProvider> logger) : IEntitlementReportProvider
+	IServiceScopeFactory scopeFactory,
+	ILogger<DefaultEntitlementReportProvider> logger,
+
+	// Optional subsystems: a default value is what makes the container treat a dependency as optional; a nullable
+	// annotation alone does not, and the report then could not be resolved without every subsystem registered.
+	IAccessReviewStore? accessReviewStore = null,
+	ISoDEvaluator? sodEvaluator = null,
+	IOrphanedAccessDetector? orphanedDetector = null,
+	IPrincipalTypeProvider? principalTypeProvider = null) : IEntitlementReportProvider
 {
 	/// <inheritdoc />
 	public async Task<EntitlementSnapshot> GenerateUserSnapshotAsync(
 		string userId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(userId);
+
+		// The grant store is scoped and this provider is a singleton, so each report reads in a scope of its own.
+		var scope = scopeFactory.CreateAsyncScope();
+		await using var _ = scope.ConfigureAwait(false);
+		var grantStore = scope.ServiceProvider.GetRequiredService<IGrantStore>();
 
 		// Entitlement reporting must surface expired grants too (governance visibility), so opt in.
 		var grants = await grantStore.GetAllGrantsAsync(userId, includeExpired: true, cancellationToken)
@@ -60,6 +69,10 @@ internal sealed partial class DefaultEntitlementReportProvider(
 		string tenantId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(tenantId);
+
+		var scope = scopeFactory.CreateAsyncScope();
+		await using var _ = scope.ConfigureAwait(false);
+		var grantStore = scope.ServiceProvider.GetRequiredService<IGrantStore>();
 
 		var queryStore = grantStore.GetService(typeof(IGrantQueryStore)) as IGrantQueryStore;
 		List<EntitlementEntry> entries;
@@ -93,15 +106,19 @@ internal sealed partial class DefaultEntitlementReportProvider(
 	{
 		try
 		{
+			var scope = scopeFactory.CreateAsyncScope();
+			await using var _ = scope.ConfigureAwait(false);
+			var grantStore = scope.ServiceProvider.GetRequiredService<IGrantStore>();
+
 			var entries = reportType switch
 			{
 				EntitlementReportType.UserEntitlements => throw new ArgumentException(
 					$"Use {nameof(GenerateUserSnapshotAsync)} for user-scoped reports.", nameof(reportType)),
-				EntitlementReportType.TenantEntitlements => await GenerateTenantEntriesAsync(tenantId, cancellationToken).ConfigureAwait(false),
+				EntitlementReportType.TenantEntitlements => await GenerateTenantEntriesAsync(grantStore, tenantId, cancellationToken).ConfigureAwait(false),
 				EntitlementReportType.OrphanedGrants => await GenerateOrphanedEntriesAsync(tenantId, cancellationToken).ConfigureAwait(false),
-				EntitlementReportType.ExpiringGrants => await GenerateExpiringEntriesAsync(tenantId, cancellationToken).ConfigureAwait(false),
-				EntitlementReportType.SoDViolations => await GenerateSoDViolationEntriesAsync(tenantId, cancellationToken).ConfigureAwait(false),
-				EntitlementReportType.UnreviewedGrants => await GenerateUnreviewedEntriesAsync(tenantId, cancellationToken).ConfigureAwait(false),
+				EntitlementReportType.ExpiringGrants => await GenerateExpiringEntriesAsync(grantStore, tenantId, cancellationToken).ConfigureAwait(false),
+				EntitlementReportType.SoDViolations => await GenerateSoDViolationEntriesAsync(grantStore, tenantId, cancellationToken).ConfigureAwait(false),
+				EntitlementReportType.UnreviewedGrants => await GenerateUnreviewedEntriesAsync(grantStore, tenantId, cancellationToken).ConfigureAwait(false),
 				_ => throw new ArgumentOutOfRangeException(nameof(reportType), reportType, "Unknown report type."),
 			};
 
@@ -123,7 +140,7 @@ internal sealed partial class DefaultEntitlementReportProvider(
 	}
 
 	private async Task<IReadOnlyList<EntitlementEntry>> GenerateTenantEntriesAsync(
-		string? tenantId, CancellationToken cancellationToken)
+		IGrantStore grantStore, string? tenantId, CancellationToken cancellationToken)
 	{
 		if (grantStore.GetService(typeof(IGrantQueryStore)) is not IGrantQueryStore queryStore)
 		{
@@ -169,7 +186,7 @@ internal sealed partial class DefaultEntitlementReportProvider(
 	}
 
 	private async Task<IReadOnlyList<EntitlementEntry>> GenerateExpiringEntriesAsync(
-		string? tenantId, CancellationToken cancellationToken)
+		IGrantStore grantStore, string? tenantId, CancellationToken cancellationToken)
 	{
 		if (grantStore.GetService(typeof(IGrantQueryStore)) is not IGrantQueryStore queryStore)
 		{
@@ -190,7 +207,7 @@ internal sealed partial class DefaultEntitlementReportProvider(
 	}
 
 	private async Task<IReadOnlyList<EntitlementEntry>> GenerateSoDViolationEntriesAsync(
-		string? tenantId, CancellationToken cancellationToken)
+		IGrantStore grantStore, string? tenantId, CancellationToken cancellationToken)
 	{
 		if (sodEvaluator is null)
 		{
@@ -246,7 +263,7 @@ internal sealed partial class DefaultEntitlementReportProvider(
 	}
 
 	private async Task<IReadOnlyList<EntitlementEntry>> GenerateUnreviewedEntriesAsync(
-		string? tenantId, CancellationToken cancellationToken)
+		IGrantStore grantStore, string? tenantId, CancellationToken cancellationToken)
 	{
 		if (accessReviewStore is null)
 		{

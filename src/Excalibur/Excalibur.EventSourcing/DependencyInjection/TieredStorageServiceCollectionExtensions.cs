@@ -243,10 +243,6 @@ public static class TieredStorageServiceCollectionExtensions
 	/// (e.g., Azure Blob, S3, or GCS provider).
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IEventSourcingBuilder UseTieredStorage(
 		this IEventSourcingBuilder builder,
 		IConfiguration configuration)

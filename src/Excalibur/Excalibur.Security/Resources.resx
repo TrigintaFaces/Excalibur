@@ -142,9 +142,6 @@
   <data name="MessageEncryptionMiddleware_EncryptedPayloadNotFound" xml:space="preserve">
     <value>Encrypted payload not found in context</value>
   </data>
-  <data name="RateLimitingMiddleware_UnsupportedAlgorithmFormat" xml:space="preserve">
-    <value>Rate limit algorithm {0} is not supported</value>
-  </data>
   <data name="SecureCredentialProvider_NoWritableStoresAvailableFormat" xml:space="preserve">
     <value>Failed to rotate credential '{0}' - no writable stores available</value>
   </data>

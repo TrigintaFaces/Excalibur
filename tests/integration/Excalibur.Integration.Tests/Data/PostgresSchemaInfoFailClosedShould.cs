@@ -123,7 +123,8 @@ public sealed class PostgresSchemaInfoFailClosedShould
 	private PersistenceProvider CreateInitializedProvider(out PostgresPersistenceOptions options)
 	{
 		options = new PostgresPersistenceOptions { ConnectionString = _fixture.ConnectionString };
-		return new PersistenceProvider(Options.Create(options), NullLogger<PersistenceProvider>.Instance);
+		return new PersistenceProvider(Options.Create(options), NullLogger<PersistenceProvider>.Instance,
+			new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	private static void ExecuteNonQuery(PersistenceProvider provider, string sql)

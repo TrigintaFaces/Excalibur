@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Excalibur.Application.Requests.Jobs;
@@ -17,7 +18,8 @@ public abstract class JobHandlerBase<TRequest> : IActionHandler<TRequest, JobRes
 	/// Handles the specified job action.
 	/// </summary>
 	/// <param name="action"> The job action to handle. </param>
+	/// <param name="context"> The context of the dispatch that delivered the job; valid only while this call is running. </param>
 	/// <param name="cancellationToken"> A token to monitor for cancellation requests. </param>
 	/// <returns> A task that represents the asynchronous operation. The task result contains the <see cref="JobResult" />. </returns>
-	public abstract Task<JobResult> HandleAsync(TRequest action, CancellationToken cancellationToken);
+	public abstract ValueTask<JobResult> HandleAsync(TRequest action, IMessageContext context, CancellationToken cancellationToken);
 }

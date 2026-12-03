@@ -28,12 +28,10 @@
 -- detect, manufactured by the table itself. Per-pair rows make the union form BY CONSTRUCTION: for each
 -- pair exactly one insert wins and every other is a no-op, with no read in the write path at all.
 --
--- THE TENANT IS IN THE PRIMARY KEY AND NOWHERE ELSE. The pair IS the identity of a row, so the key
--- addresses it completely. A tenant predicate added to a statement the key already addresses can only
--- ever turn the correct row into zero rows -- that is not hypothetical here, it is the mechanism that
--- once stopped the outbox marking messages it had claimed. The acceptance criterion for tenancy on this
--- table is "a provider that omits the tenant from the KEY fails", never "every statement carries a
--- predicate".
+-- Exact tenant/type identity is enforced by the natural unique NONCLUSTERED key, including both
+-- byte lengths because binary-collated SQL text equality still pads trailing spaces. Its maximum
+-- width is 1160 bytes, below the 1700-byte nonclustered-index limit. The clustered primary key uses
+-- a narrow surrogate so the advertised tenant/type maxima do not exceed its 900-byte limit.
 --
 -- THERE IS NO WRITE-ONCE TRIGGER, and that is the difference from the token-fingerprint table rather
 -- than an omission. A fingerprint must NEVER change, so write-once is its invariant. A declaration set
@@ -49,8 +47,11 @@
 IF OBJECT_ID(N'[compliance].[ErasureRetentionDeclarations]') IS NULL
 BEGIN
     CREATE TABLE [compliance].[ErasureRetentionDeclarations] (
+        [DeclarationId] BIGINT IDENTITY(1,1) NOT NULL,
         [TenantId] NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
         [AggregateType] NVARCHAR(512) COLLATE Latin1_General_BIN2 NOT NULL,
+        [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED NOT NULL,
+        [AggregateTypeLength] AS DATALENGTH([AggregateType]) PERSISTED NOT NULL,
         [RecordedAt] DATETIMEOFFSET NOT NULL
             CONSTRAINT [DF_ErasureRetentionDeclarations_RecordedAt] DEFAULT SYSDATETIMEOFFSET(),
 
@@ -64,7 +65,9 @@ BEGIN
         [WithdrawalReason] NVARCHAR(1000) NULL,
 
         CONSTRAINT [PK_ErasureRetentionDeclarations]
-            PRIMARY KEY CLUSTERED ([TenantId], [AggregateType]),
+            PRIMARY KEY CLUSTERED ([DeclarationId]),
+        CONSTRAINT [UQ_ErasureRetentionDeclarations_Identity] UNIQUE NONCLUSTERED
+            ([TenantId], [TenantIdLength], [AggregateType], [AggregateTypeLength]),
         CONSTRAINT [CK_ErasureRetentionDeclarations_TypeNotBlank]
             CHECK (LEN(LTRIM(RTRIM([AggregateType]))) > 0),
         CONSTRAINT [CK_ErasureRetentionDeclarations_WithdrawalComplete]

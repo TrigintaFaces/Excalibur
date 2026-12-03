@@ -109,6 +109,7 @@ internal sealed partial class OutboxBackgroundService : BackgroundService
 	private readonly IOptions<Partitioning.OutboxPartitionOptions>? _partitionOptions;
 	private readonly IServiceProvider _serviceProvider;
 	private readonly ILogger<OutboxBackgroundService> _logger;
+	private readonly Excalibur.Dispatch.Outbox.OutboxDispatchSignal? _wake;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="OutboxBackgroundService"/> class.
@@ -151,6 +152,22 @@ internal sealed partial class OutboxBackgroundService : BackgroundService
 		_gate = gate;
 		_partitioner = partitioner;
 		_partitionOptions = partitionOptions;
+		_wake = serviceProvider.GetService(typeof(Excalibur.Dispatch.Outbox.OutboxDispatchSignal)) as Excalibur.Dispatch.Outbox.OutboxDispatchSignal;
+	}
+
+	/// <summary>
+	/// Waits out the polling interval, or less when a writer in this process signals that it staged a message.
+	/// Polling stays the recovery path for anything staged elsewhere.
+	/// </summary>
+	private async Task WaitForWorkAsync(TimeSpan pollingInterval, CancellationToken cancellationToken)
+	{
+		if (_wake is null)
+		{
+			await Task.Delay(pollingInterval, cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
+		_ = await _wake.WaitAsync(pollingInterval, cancellationToken).ConfigureAwait(false);
 	}
 
 	internal static OutboxBackgroundService Create(IServiceProvider services)
@@ -263,7 +280,7 @@ internal sealed partial class OutboxBackgroundService : BackgroundService
 
 			try
 			{
-				await Task.Delay(_options.Value.PollingInterval, stoppingToken).ConfigureAwait(false);
+				await WaitForWorkAsync(_options.Value.PollingInterval, stoppingToken).ConfigureAwait(false);
 			}
 			catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
 			{
@@ -319,7 +336,7 @@ internal sealed partial class OutboxBackgroundService : BackgroundService
 					}
 					else
 					{
-						await Task.Delay(pollingInterval, stoppingToken).ConfigureAwait(false);
+						await WaitForWorkAsync(pollingInterval, stoppingToken).ConfigureAwait(false);
 					}
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

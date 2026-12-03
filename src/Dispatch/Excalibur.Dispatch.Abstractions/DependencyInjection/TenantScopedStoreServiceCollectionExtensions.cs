@@ -222,6 +222,11 @@ public static class TenantScopedStoreServiceCollectionExtensions
 				throw new UnreachableException($"Unhandled {nameof(TenantMechanism)} value: {mechanism}.");
 		}
 
+		if (mechanism != TenantMechanism.None)
+		{
+			AddStoreAttestation(services, typeof(TContract), typeof(TStore));
+		}
+
 		return services;
 	}
 
@@ -332,7 +337,7 @@ public static class TenantScopedStoreServiceCollectionExtensions
 		});
 
 		AddTenantScopingCapability<TCapabilityFamily>(services);
-
+		AddStoreAttestation(services, typeof(TCapabilityFamily), typeof(TStore));
 		return services;
 	}
 
@@ -584,6 +589,11 @@ public static class TenantScopedStoreServiceCollectionExtensions
 	/// <see cref="AddTenantAwareStore{TContract, TStore}(IServiceCollection, Func{IServiceProvider, TStore})"/>,
 	/// co-located with the store registration it attests.
 	/// </summary>
+	// Per store type, beside the per-contract marker: the marker says some provider of the contract attested,
+	// this says WHICH store did, so the startup gate can refuse an unattested store registered beside it.
+	private static void AddStoreAttestation(IServiceCollection services, Type contract, Type storeType) =>
+		services.Add(ServiceDescriptor.Singleton(new TenantStoreAttestation(contract, storeType)));
+
 	private static void AddTenantPartitionedCapability<TContract>(IServiceCollection services)
 		where TContract : class
 	{

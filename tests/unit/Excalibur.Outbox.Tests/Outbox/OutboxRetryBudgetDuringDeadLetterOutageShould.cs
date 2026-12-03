@@ -201,15 +201,15 @@ public sealed class OutboxRetryBudgetDuringDeadLetterOutageShould
                 if (((BudgetEvent)message).Value == "healthy")
                 {
                     Interlocked.Increment(ref state.HealthyCalls);
-                    return Task.FromResult<IMessageResult>(Excalibur.Dispatch.MessageResult.Success());
+                    return new ValueTask<IMessageResult>(Excalibur.Dispatch.MessageResult.Success());
                 }
                 Interlocked.Increment(ref state.FailedCalls);
                 if (state.Caller is { } caller)
                 {
                     caller.Cancel();
-                    return Task.FromException<IMessageResult>(new OperationCanceledException(token));
+                    return ValueTask.FromException<IMessageResult>(new OperationCanceledException(token));
                 }
-                return Task.FromException<IMessageResult>(state.Permanent
+                return ValueTask.FromException<IMessageResult>(state.Permanent
                     ? new Excalibur.Dispatch.Exceptions.ConfigurationException("CONTROLLED-PERMANENT-FAILURE")
                     : new IOException("CONTROLLED-DELIVERY-FAILURE"));
             });
@@ -269,7 +269,7 @@ public sealed class OutboxRetryBudgetDuringDeadLetterOutageShould
             MaxAttempts = 2,
             EnableBatchDatabaseOperations = batch,
             BatchProcessing = { ParallelProcessingDegree = degree },
-        }), provider.GetRequiredService<IOutboxStore>(), new DispatchJsonSerializer(), provider,
+        }), provider.GetRequiredService<IOutboxStore>(), new DispatchJsonSerializer(), MeteredServiceProvider.With(provider),
             NullLogger<OutboxProcessor>.Instance, registry ?? PassThroughCircuitBreakerRegistry.Instance,
             deadLetterQueue: queue, backoffCalculator: backoff);
     }

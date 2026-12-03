@@ -244,8 +244,8 @@ public sealed class SqlServerInboxStoreDeploymentModeShould : IClassFixture<SqlS
         var table = "inbox_triple_" + Guid.NewGuid().ToString("N");
         await ExecuteAsync(
             $"CREATE TABLE [{SchemaName}].[{table}] ({SharedColumns}, " +
-            $"TenantId NVARCHAR(255) NOT NULL, " +
-            $"CONSTRAINT [PK_{table}] PRIMARY KEY (MessageId, HandlerType, TenantId));").ConfigureAwait(false);
+            $"TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL, TenantIdLength AS DATALENGTH(TenantId) PERSISTED, " +
+            $"CONSTRAINT [PK_{table}] PRIMARY KEY NONCLUSTERED (MessageId, HandlerType, TenantId, TenantIdLength));").ConfigureAwait(false);
         return table;
     }
 

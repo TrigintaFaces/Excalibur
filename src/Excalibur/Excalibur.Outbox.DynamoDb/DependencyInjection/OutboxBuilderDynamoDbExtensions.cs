@@ -40,10 +40,6 @@ public static class OutboxBuilderDynamoDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IOutboxBuilder UseDynamoDb(
 		this IOutboxBuilder builder,
 		Action<IDynamoDBOutboxBuilder> configure)
@@ -62,10 +58,6 @@ public static class OutboxBuilderDynamoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IOutboxBuilder builder,
 		DynamoDBOutboxBuilder dynamoBuilder,
@@ -138,6 +130,16 @@ public static class OutboxBuilderDynamoDbExtensions
 		builder.Services.AddTenantAwareStore<ICloudNativeOutboxStore, DynamoDbOutboxStore>(
 			static sp => ActivatorUtilities.CreateInstance<DynamoDbOutboxStore>(sp));
 		builder.Services.TryAddSingleton<ICloudNativeOutboxStore>(sp => sp.GetRequiredService<DynamoDbOutboxStore>());
+
+		// DECLARED AT THE SAME SEAM THAT REGISTERS THE STORE, and inseparably from it. DynamoDB implements
+		// the change-feed PEER contract rather than IOutboxStore, so the staging validator -- which lives
+		// in a layer that cannot reference this one -- has no type to resolve. Without this declaration a
+		// correctly configured host calling UseOutbox() was refused startup and told to call
+		// AddSqlServerOutbox(), advice that is wrong for it.
+		//
+		// The declaration cannot be made without a store beside it: its interface member is internal to
+		// the abstractions assembly, so a cloned bare marker does not compile.
+		_ = builder.Services.DeclareOutboxStagingCapability();
 	}
 
 	private static void RegisterBuilderManagedClient(

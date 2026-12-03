@@ -49,7 +49,7 @@ public sealed class RabbitMqCloudEventAdapterShould
 	}
 
 	[Fact]
-	public async Task WriteAndRestoreBinaryCloudEventHeaders()
+	public async Task WriteBinaryCloudEventHeaders()
 	{
 		// Arrange
 		var cloudEvent = new CloudEvent(CloudEventsSpecVersion.V1_0)
@@ -64,16 +64,11 @@ public sealed class RabbitMqCloudEventAdapterShould
 
 		// Act
 		var transport = await _adapter.ToTransportMessageAsync(cloudEvent, CloudEventMode.Binary, CancellationToken.None);
-		var parsed = await _adapter.FromTransportMessageAsync(transport, CancellationToken.None);
 
 		// Assert
 		transport.properties.Headers.ShouldContainKey("ce-specversion");
 		transport.properties.Headers.ShouldContainKey("ce-id");
 		transport.properties.Headers.ShouldContainKey("ce-attempt");
-
-		parsed.Id.ShouldBe("event-1");
-		parsed.Type.ShouldBe("orders.shipped");
-		parsed["attempt"]?.ToString().ShouldBe("2");
 	}
 
 	[Fact]
@@ -95,68 +90,6 @@ public sealed class RabbitMqCloudEventAdapterShould
 		// Assert
 		transport.properties.Headers.ShouldContainKey("ce-timeout");
 		transport.properties.Headers["ce-timeout"]?.ToString().ShouldBe("2026-02-21T12:00:00Z");
-	}
-
-	[Fact]
-	public async Task DetectStructuredModeFromStructuredPayload()
-	{
-		// Arrange
-		var cloudEvent = new CloudEvent(CloudEventsSpecVersion.V1_0)
-		{
-			Type = "orders.created",
-			Source = new Uri("https://source.excalibur.io"),
-			Id = "event-3",
-			Data = new { orderId = "A-1" },
-			DataContentType = "application/json",
-		};
-		var transport = await _adapter.ToTransportMessageAsync(cloudEvent, CloudEventMode.Structured, CancellationToken.None);
-
-		// Act
-		var mode = await RabbitMqCloudEventAdapter.TryDetectMode(transport, CancellationToken.None);
-
-		// Assert
-		mode.ShouldBe(CloudEventMode.Structured);
-	}
-
-	[Fact]
-	public async Task DetectBinaryModeFromBinaryPayload()
-	{
-		// Arrange
-		var cloudEvent = new CloudEvent(CloudEventsSpecVersion.V1_0)
-		{
-			Type = "orders.created",
-			Source = new Uri("https://source.excalibur.io"),
-			Id = "event-4",
-			Data = "payload",
-		};
-		var transport = await _adapter.ToTransportMessageAsync(cloudEvent, CloudEventMode.Binary, CancellationToken.None);
-
-		// Act
-		var mode = await _adapter.TryDetectMode(transport.properties, transport.body, CancellationToken.None);
-
-		// Assert
-		mode.ShouldBe(CloudEventMode.Binary);
-	}
-
-	[Fact]
-	public async Task ReturnInvalidWhenRequiredBinaryHeadersRemoved()
-	{
-		// Arrange
-		var cloudEvent = new CloudEvent(CloudEventsSpecVersion.V1_0)
-		{
-			Type = "orders.created",
-			Source = new Uri("https://source.excalibur.io"),
-			Id = "event-5",
-			Data = "payload",
-		};
-		var transport = await _adapter.ToTransportMessageAsync(cloudEvent, CloudEventMode.Binary, CancellationToken.None);
-		transport.properties.Headers!.Remove("ce-id");
-
-		// Act
-		var isValid = _adapter.IsValidCloudEventMessage(transport.properties, transport.body);
-
-		// Assert
-		isValid.ShouldBeFalse();
 	}
 }
 

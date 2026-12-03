@@ -43,5 +43,5 @@ if (primitiveMismatches.Count != 0)
     throw new InvalidOperationException("Primitive Stage/GetUnsent mismatches: " + string.Join(" | ", primitiveMismatches));
 Console.WriteLine("PROBE-PASS primitive-stage-read");
 
-await HeaderMetadataProbe.RunAsync(provider, store, message, payload, run, connection, token);
-Console.WriteLine("PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=5");
+await HeaderMetadataProbe.RunAsync(store, message, payload, run, connection, token);
+Console.WriteLine("PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=4");

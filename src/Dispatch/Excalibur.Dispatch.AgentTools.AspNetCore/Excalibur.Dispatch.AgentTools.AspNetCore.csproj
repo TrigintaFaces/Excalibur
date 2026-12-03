@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageId>$(AssemblyName)</PackageId>
+    <Description>ASP.NET Core caller resolution for Excalibur.Dispatch.AgentTools. One call makes every agent tool run on behalf of the user of the HTTP request that is invoking it, read from the HTTP context for each invocation.</Description>
+    <PackageTags>dispatch;ai;agent;tools;aspnetcore;identity</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Dispatch.AgentTools\Excalibur.Dispatch.AgentTools.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

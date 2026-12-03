@@ -94,10 +94,14 @@ public sealed partial class AzureLogicAppsJobProvider : IJobSchedulerProvider
 			var workflowDefinition = CreateWorkflowDefinition<TJob>(jobName, recurrence);
 
 			var workflow = new LogicWorkflowData(new AzureLocation(_options.Location)) { Definition = workflowDefinition };
+			foreach (var (key, value) in _options.Tags)
+			{
+				workflow.Tags[key] = value;
+			}
 
 			var workflowName = $"EXCALIBUR-JOB-{jobName.ToUpperInvariant()}";
 			await _armClient.CreateOrUpdateWorkflowAsync(
-				_options.ResourceGroupName,
+				_options.ResourceGroupName!,
 				workflowName,
 				workflow,
 				cancellationToken).ConfigureAwait(false);
@@ -122,7 +126,7 @@ public sealed partial class AzureLogicAppsJobProvider : IJobSchedulerProvider
 		try
 		{
 			var workflowName = $"EXCALIBUR-JOB-{jobName.ToUpperInvariant()}";
-			var deleted = await _armClient.DeleteWorkflowAsync(_options.ResourceGroupName, workflowName, cancellationToken)
+			var deleted = await _armClient.DeleteWorkflowAsync(_options.ResourceGroupName!, workflowName, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (deleted)

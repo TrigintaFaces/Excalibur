@@ -60,33 +60,25 @@ public sealed class MiddlewareResultShould
 
 	#endregion
 
-	#region Constructor Tests
+	#region Failure Requires An Error
 
-	[Fact]
-	public void Constructor_SetsAllProperties()
+	// These two arms used to build "continue, but failed" and "success" through a public constructor.
+	// That constructor is gone; what remains to assert is that the one failing factory cannot produce a
+	// failure that says nothing.
+	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public void StopWithError_RefusesAMissingError(string? error)
 	{
-		// Arrange & Act
-		var result = new MiddlewareResult(
-			continueExecution: true,
-			success: false,
-			error: "custom error");
-
-		// Assert
-		result.ContinueExecution.ShouldBeTrue();
-		result.Success.ShouldBeFalse();
-		result.Error!.ShouldBe("custom error");
+		Should.Throw<ArgumentException>(() => MiddlewareResult.StopWithError(error!));
 	}
 
 	[Fact]
-	public void Constructor_DefaultError_IsNull()
+	public void SuccessfulResults_NeverCarryAnError()
 	{
-		// Act
-		var result = new MiddlewareResult(
-			continueExecution: true,
-			success: true);
-
-		// Assert
-		result.Error!.ShouldBeNull();
+		MiddlewareResult.Continue().Error.ShouldBeNull();
+		MiddlewareResult.StopWithSuccess().Error.ShouldBeNull();
 	}
 
 	#endregion
@@ -209,15 +201,19 @@ public sealed class MiddlewareResultShould
 	#region Struct Behavior Tests
 
 	[Fact]
-	public void DefaultValue_HasDefaultProperties()
+	public void DefaultValue_ReadsAsAStopWithAStatedError()
 	{
 		// Arrange & Act
 		var result = default(MiddlewareResult);
 
-		// Assert
+		// Assert - the default is a failure that says so, never a silent "failed with no error"
 		result.ContinueExecution.ShouldBeFalse();
 		result.Success.ShouldBeFalse();
-		result.Error!.ShouldBeNull();
+		result.Error.ShouldNotBeNull();
+		result.Error.ShouldContain("never assigned");
+		result.ShouldBe(default(MiddlewareResult));
+		result.ShouldNotBe(MiddlewareResult.StopWithSuccess());
+		result.ShouldNotBe(MiddlewareResult.Continue());
 	}
 
 	[Fact]

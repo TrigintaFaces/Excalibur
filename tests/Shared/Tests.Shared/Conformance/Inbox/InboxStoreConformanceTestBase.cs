@@ -652,6 +652,109 @@ public abstract class InboxStoreConformanceTestBase : IAsyncLifetime
 		failedEntries.Count().ShouldBe(2, "Should respect batch size limit");
 	}
 
+	/// <summary>
+	/// Declares that the store this deriver creates records a tenant term on every entry, so a read that
+	/// answers <see langword="null"/> is a DROPPED value rather than the correct answer.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// WHY THIS IS DECLARED AND NOT OBSERVED. The obvious implementation is to read the entry back and
+	/// treat whatever tenant it reports as the expectation. That is self-certifying: a provider whose
+	/// mapper drops the tenant on BOTH its read paths then defines the expectation as null and certifies
+	/// itself. Measured on this contract — DynamoDb's scoped read and its cross-tenant sweep share one
+	/// mapper, so an observed expectation is blind to it, while CosmosDb populates the tenant on the scoped
+	/// path and drops it only in the sweep's own mapper. Two providers, one defect, and only a declared
+	/// expectation sees both.
+	/// </para>
+	/// <para>
+	/// FALSE is correct for a deriver whose physical schema has no tenant column — a supported untenanted
+	/// deployment on the SQL providers, where the store reads the physical key once and
+	/// <c>InboxSchemaContract.VerifyTenantAdmissible</c> fails closed if an untenanted schema is paired
+	/// with a tenanted context. Such a store has no tenant to report.
+	/// </para>
+	/// <para>
+	/// IT DEFAULTS TO FALSE, AND THAT IS A KNOWN WEAKNESS RATHER THAN A DESIGN PREFERENCE. ADR-345's
+	/// acceptance criterion for tenancy is that a NEW provider which omits it FAILS, which wants a default
+	/// of <see langword="true"/>. It is <see langword="false"/> because eight of the eleven derivers of this
+	/// base require real infrastructure and their fixtures' schemas were not verified when this arm landed;
+	/// a strict default would have reddened shards on a configuration that may be legitimately untenanted.
+	/// Each deriver should flip this to <see langword="true"/> as its fixture is confirmed tenanted, and the
+	/// default should then be inverted.
+	/// </para>
+	/// </remarks>
+	protected virtual bool StoreRecordsATenantTerm => false;
+
+	/// <summary>
+	/// The cross-tenant sweep MUST report each entry's stored tenant, because an entry it cannot attribute
+	/// to a tenant is unusable for the one operator task a CROSS-TENANT sweep exists to serve.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// TWO ASSERTIONS, because the defect has two shapes and neither assertion sees both. The DIFFERENTIAL
+	/// half — the sweep must report what the scoped read reports — catches a provider that carries the
+	/// tenant on its scoped path and drops it in a sweep-only mapper. The ABSOLUTE half, gated on
+	/// <see cref="StoreRecordsATenantTerm"/>, catches a provider whose single shared mapper drops it on both
+	/// paths, which the differential cannot see because both sides are then equally wrong.
+	/// </para>
+	/// <para>
+	/// WHY THE EXISTING SWEEP ARMS COULD NOT SEE EITHER. The three arms already over this method assert
+	/// MessageId, Status, retry filtering and batch size. All four survive a mapper that omits the tenant,
+	/// so they stay green on a store whose sweep returns an unattributable entry.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutants: drop the tenant from a sweep-only mapper and the differential fails; drop it
+	/// from a shared mapper on a deriver declaring <see cref="StoreRecordsATenantTerm"/> and the absolute
+	/// assertion fails.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task GetAllTenantsFailedEntries_ReportsTheEntrysStoredTenant()
+	{
+		// Arrange
+		var payload = "payload"u8.ToArray();
+		var metadata = new Dictionary<string, object>();
+
+		var failedId = Guid.NewGuid().ToString();
+		_ = await Store.CreateEntryAsync(failedId, "Handler.A", "Type", payload, metadata, CancellationToken.None)
+			.ConfigureAwait(false);
+		await Store.MarkFailedAsync(failedId, "Handler.A", "Test error", CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var scoped = await Store.GetEntryAsync(failedId, "Handler.A", CancellationToken.None)
+			.ConfigureAwait(false);
+		scoped.ShouldNotBeNull();
+
+		// Act
+		var swept = (await AdminStore.GetAllTenantsFailedEntriesAsync(
+			maxRetries: 5, olderThan: null, batchSize: 100, CancellationToken.None)
+			.ConfigureAwait(false)).ToList();
+
+		// Assert
+		var sweptEntry = swept.SingleOrDefault(e => e.MessageId == failedId);
+		sweptEntry.ShouldNotBeNull(
+			"the cross-tenant sweep must return the failed entry that was just written");
+
+		if (StoreRecordsATenantTerm)
+		{
+			scoped.TenantId.ShouldNotBeNullOrEmpty(
+				"this deriver declares that its store records a tenant term, so a scoped read must report "
+				+ "one. A keyed store resolves the ambient context to a real tenant or to the reserved "
+				+ "untenanted sentinel, never to null or empty.");
+
+			sweptEntry.TenantId.ShouldNotBeNullOrEmpty(
+				"this deriver declares that its store records a tenant term, so the CROSS-TENANT sweep must "
+				+ "report one. A sweep that returns null here is dropping a value the store holds, and no "
+				+ "differential assertion can see it when the scoped read shares the same mapper.");
+		}
+
+		sweptEntry.TenantId.ShouldBe(
+			scoped.TenantId,
+			"the cross-tenant sweep must report the same tenant the scoped read reports for the same entry. "
+			+ "A sweep that drops it hands an operator an entry they cannot attribute to a tenant -- the one "
+			+ "thing a cross-tenant sweep exists to tell them -- and because MessageId and Status survive "
+			+ "the drop, every other arm over this method stays green while it happens.");
+	}
+
 	#endregion GetFailedEntries Tests
 
 	#region GetStatistics Tests

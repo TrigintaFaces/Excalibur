@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 using PrimarySqlAtomicSaga;
 
 var connection = Environment.GetEnvironmentVariable("SAGA_SQL_CONNECTION")

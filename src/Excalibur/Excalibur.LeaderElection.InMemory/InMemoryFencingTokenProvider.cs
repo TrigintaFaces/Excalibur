@@ -77,6 +77,15 @@ internal sealed class InMemoryFencingTokenProvider : IFencingTokenIssuer
 	}
 
 	/// <inheritdoc />
+	public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+		cancellationToken.ThrowIfCancellationRequested();
+		_ = _tokens.AddOrUpdate(resourceId, floor, (_, current) => Math.Max(current, floor));
+		return ValueTask.FromResult(true);
+	}
+
+	/// <inheritdoc />
 	public ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);

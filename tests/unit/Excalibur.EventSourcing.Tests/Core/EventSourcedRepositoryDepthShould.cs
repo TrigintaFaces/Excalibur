@@ -36,7 +36,7 @@ public sealed class EventSourcedRepositoryDepthShould
 	{
 		Should.Throw<ArgumentNullException>(() =>
 			new EventSourcedRepository<TestRepoAggregate, string>(
-				null!, _eventSerializer, id => new TestRepoAggregate(id), Options.Create(new EventSourcedRepositoryOptions())));
+				null!, _eventSerializer, id => new TestRepoAggregate(id), Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	[Fact]
@@ -44,7 +44,7 @@ public sealed class EventSourcedRepositoryDepthShould
 	{
 		Should.Throw<ArgumentNullException>(() =>
 			new EventSourcedRepository<TestRepoAggregate, string>(
-				_eventStore, null!, id => new TestRepoAggregate(id), Options.Create(new EventSourcedRepositoryOptions())));
+				_eventStore, null!, id => new TestRepoAggregate(id), Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	[Fact]
@@ -52,7 +52,7 @@ public sealed class EventSourcedRepositoryDepthShould
 	{
 		Should.Throw<ArgumentNullException>(() =>
 			new EventSourcedRepository<TestRepoAggregate, string>(
-				_eventStore, _eventSerializer, null!, Options.Create(new EventSourcedRepositoryOptions())));
+				_eventStore, _eventSerializer, null!, Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	[Fact]
@@ -123,7 +123,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		await repo.SaveAsync(aggregate, CancellationToken.None);
 
 		// Assert
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -134,7 +134,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		var aggregate = new TestRepoAggregate("agg-1");
 		aggregate.Create("agg-1");
 
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repo = CreateRepository();
@@ -155,7 +155,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		var aggregate = new TestRepoAggregate("agg-1");
 		aggregate.Create("agg-1");
 
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateConcurrencyConflict(0, 5));
 
 		var repo = CreateRepository();
@@ -171,7 +171,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		var aggregate = new TestRepoAggregate("agg-1");
 		aggregate.Create("agg-1");
 
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateFailure("generic error"));
 
 		var repo = CreateRepository();
@@ -203,7 +203,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		aggregate.ETag = "my-etag";
 		aggregate.Create("agg-1");
 
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repo = CreateRepository();
@@ -223,7 +223,7 @@ public sealed class EventSourcedRepositoryDepthShould
 		aggregate.ETag = "some-etag";
 		aggregate.Create("agg-1");
 
-		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _eventStore.AppendAsync(A<string>._, A<string>._, A<IReadOnlyList<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repo = CreateRepository();
@@ -233,26 +233,6 @@ public sealed class EventSourcedRepositoryDepthShould
 
 		// Assert
 		aggregate.HasUncommittedEvents.ShouldBeFalse();
-	}
-
-	[Fact]
-	public async Task DeleteAsync_ThrowsNotSupportedException()
-	{
-		// Arrange
-		var aggregate = new TestRepoAggregate("agg-1");
-		var repo = CreateRepository();
-
-		// Act & Assert
-		await Should.ThrowAsync<NotSupportedException>(() =>
-			repo.DeleteAsync(aggregate, CancellationToken.None));
-	}
-
-	[Fact]
-	public async Task DeleteAsync_ThrowsArgumentNullException_WhenAggregateIsNull()
-	{
-		var repo = CreateRepository();
-		await Should.ThrowAsync<ArgumentNullException>(() =>
-			repo.DeleteAsync(null!, CancellationToken.None));
 	}
 
 	[Fact]
@@ -348,11 +328,12 @@ public sealed class EventSourcedRepositoryDepthShould
 			id => new TestRepoAggregate(id),
 			Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			snapshotStrategy: snapshotStrategy);
+			snapshotStrategy: snapshotStrategy, tenantContext: TestTenantContext.SingleTenantDefault);
 	}
 
 	// Test types
 	[SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Test helper")]
+	[MessageName("TestRepoAggregate")]
 	public sealed class TestRepoAggregate : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public TestRepoAggregate() { }

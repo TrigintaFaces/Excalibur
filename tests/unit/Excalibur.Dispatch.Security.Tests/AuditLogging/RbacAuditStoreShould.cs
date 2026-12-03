@@ -322,10 +322,10 @@ public sealed class RbacAuditStoreShould
 
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Array.Empty<AuditEvent>());
+			.Returns(new AuditPage(Array.Empty<AuditEvent>(), null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, CancellationToken.None);
+		_ = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert
 		_ = capturedQuery.ShouldNotBeNull();
@@ -353,10 +353,10 @@ public sealed class RbacAuditStoreShould
 
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Array.Empty<AuditEvent>());
+			.Returns(new AuditPage(Array.Empty<AuditEvent>(), null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, CancellationToken.None);
+		_ = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert
 		_ = capturedQuery.ShouldNotBeNull();
@@ -382,10 +382,10 @@ public sealed class RbacAuditStoreShould
 
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Array.Empty<AuditEvent>());
+			.Returns(new AuditPage(Array.Empty<AuditEvent>(), null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, CancellationToken.None);
+		_ = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert
 		capturedQuery.ShouldBe(query); // Same reference - unmodified
@@ -407,10 +407,10 @@ public sealed class RbacAuditStoreShould
 
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Array.Empty<AuditEvent>());
+			.Returns(new AuditPage(Array.Empty<AuditEvent>(), null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, CancellationToken.None);
+		_ = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert
 		capturedQuery.ShouldBe(query); // Same reference - unmodified
@@ -716,10 +716,10 @@ public sealed class RbacAuditStoreShould
 
 		var query = new AuditQuery();
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(new List<AuditEvent> { CreateAuditEvent(AuditEventType.Security) });
+			.Returns(new AuditPage(new List<AuditEvent> { CreateAuditEvent(AuditEventType.Security) }, null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, CancellationToken.None);
+		_ = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert
 		_ = A.CallTo(() => _metaAuditLogger.LogAsync(
@@ -846,10 +846,10 @@ public sealed class RbacAuditStoreShould
 		var token = cts.Token;
 
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, token))
-			.Returns(Array.Empty<AuditEvent>());
+			.Returns(new AuditPage(Array.Empty<AuditEvent>(), null));
 
 		// Act
-		_ = await _sut.QueryAsync(query, token);
+		_ = (await _sut.QueryAsync(query, token)).Records;
 
 		// Assert
 		_ = A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, token))

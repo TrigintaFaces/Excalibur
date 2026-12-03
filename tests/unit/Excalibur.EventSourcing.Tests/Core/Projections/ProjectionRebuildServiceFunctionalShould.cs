@@ -49,7 +49,7 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		var serviceProvider = SubscriptionCheckpointTestSetup.CreateRebuildProvider<TestProjection>();
 
 		var v1 = new UpcastTestEventV1();
-		var stored = new StoredEvent("e1", "agg-1", "Agg", "UpcastTestEvent", [0x01], null, 1, DateTimeOffset.UtcNow);
+		var stored = new StoredEvent("e1", "agg-1", "Agg", "UpcastTestEvent", [0x01], null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
 
 		A.CallTo(() => serviceProvider.GetService(typeof(IGlobalStreamQuery))).Returns(globalQuery);
 		A.CallTo(() => serviceProvider.GetService(typeof(MultiStreamProjection<TestProjection>))).Returns(projection);
@@ -61,13 +61,13 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		A.CallTo(() => pipeline.Upcast(v1)).Returns(v1);
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 			.ReturnsNextFromSequence(
-				new List<StoredEvent> { stored },
-				new List<StoredEvent>());
+				new List<StoredEvent> { stored }.AtTheirPositions(),
+				new List<PositionedEvent>());
 
 		var sut = new ProjectionRebuildService(
 			serviceProvider,
 			serializer,
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true,  BatchSize = 100 }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true,  BatchSize = 100 }),
 			NullLogger<ProjectionRebuildService>.Instance);
 
 		await sut.RebuildAsync<TestProjection>(CancellationToken.None);
@@ -76,7 +76,7 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 	}
 
 	[Fact]
-	public async Task RebuildAsync_WithNoGlobalQuery_ShouldSetStatusToFailed()
+	public async Task RebuildAsync_WithNoGlobalQuery_ShouldThrowAndSetStatusToFailed()
 	{
 		// Arrange
 		var serviceProvider = SubscriptionCheckpointTestSetup.CreateRebuildProvider<TestProjection>();
@@ -86,19 +86,21 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		var sut = new ProjectionRebuildService(
 			serviceProvider,
 			A.Fake<IEventSerializer>(),
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			NullLogger<ProjectionRebuildService>.Instance);
 
-		// Act
-		await sut.RebuildAsync<TestProjection>(CancellationToken.None);
+		// Act -- a rebuild that cannot read the stream must not return as though it ran.
+		var thrown = await Should.ThrowAsync<InvalidOperationException>(
+			() => sut.RebuildAsync<TestProjection>(CancellationToken.None));
 
 		// Assert
+		thrown.Message.ShouldContain("IGlobalStreamQuery");
 		var status = await sut.GetStatusAsync<TestProjection>(CancellationToken.None);
 		status.State.ShouldBe(ProjectionRebuildState.Failed);
 	}
 
 	[Fact]
-	public async Task RebuildAsync_WithNoProjection_ShouldSetStatusToFailed()
+	public async Task RebuildAsync_WithNoProjection_ShouldThrowAndSetStatusToFailed()
 	{
 		// Arrange
 		var globalQuery = A.Fake<IGlobalStreamQuery>();
@@ -112,13 +114,15 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		var sut = new ProjectionRebuildService(
 			serviceProvider,
 			A.Fake<IEventSerializer>(),
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			NullLogger<ProjectionRebuildService>.Instance);
 
 		// Act
-		await sut.RebuildAsync<TestProjection>(CancellationToken.None);
+		var thrown = await Should.ThrowAsync<InvalidOperationException>(
+			() => sut.RebuildAsync<TestProjection>(CancellationToken.None));
 
 		// Assert
+		thrown.Message.ShouldContain(nameof(TestProjection));
 		var status = await sut.GetStatusAsync<TestProjection>(CancellationToken.None);
 		status.State.ShouldBe(ProjectionRebuildState.Failed);
 	}
@@ -136,12 +140,12 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		A.CallTo(() => serviceProvider.GetService(typeof(MultiStreamProjection<TestProjection>)))
 			.Returns(projection);
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new List<StoredEvent>());
+			.Returns(new List<PositionedEvent>());
 
 		var sut = new ProjectionRebuildService(
 			serviceProvider,
 			A.Fake<IEventSerializer>(),
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true,  BatchSize = 100 }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true,  BatchSize = 100 }),
 			NullLogger<ProjectionRebuildService>.Instance);
 
 		// Act
@@ -160,7 +164,7 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 		var sut = new ProjectionRebuildService(
 			SubscriptionCheckpointTestSetup.CreateRebuildProvider<TestProjection>(),
 			A.Fake<IEventSerializer>(),
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			NullLogger<ProjectionRebuildService>.Instance);
 
 		// Act
@@ -178,7 +182,7 @@ public sealed class ProjectionRebuildServiceFunctionalShould
 			new ProjectionRebuildService(
 				null!,
 				A.Fake<IEventSerializer>(),
-				Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+				Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 				NullLogger<ProjectionRebuildService>.Instance));
 	}
 }

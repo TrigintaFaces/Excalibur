@@ -11,6 +11,8 @@ using Excalibur.Dispatch.Validation;
 
 using Microsoft.Extensions.DependencyInjection;
 
+using Excalibur.Dispatch.Features;
+
 namespace Excalibur.Dispatch.Tests.Delivery;
 
 /// <summary>
@@ -50,8 +52,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		{
 			if (message is CachedAction)
 			{
-				context.Items["Dispatch:Result"] = MessageResult.Success();
-				context.Items["Dispatch:CacheHit"] = true;
+				context.SetCacheHit(MessageResult.Success());
 			}
 
 			return nextDelegate(message, context, cancellationToken);
@@ -100,7 +101,7 @@ public sealed class MissingHandlerDiagnosticsShould
 
 	private sealed class BoomHandler : IActionHandler<BoomAction>
 	{
-		public Task HandleAsync(BoomAction action, CancellationToken cancellationToken) =>
+		public ValueTask HandleAsync(BoomAction action, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new InvalidOperationException("handler blew up");
 	}
 
@@ -144,7 +145,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken).AsTask());
 
 		ShouldNameTheTypeAndBothRemedies(exception);
 	}
@@ -159,7 +160,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var action = new OrphanAction();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(action, new MessageContext(action, provider), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(action, new MessageContext(action, provider), TestContext.Current.CancellationToken).AsTask());
 
 		ShouldNameTheTypeAndBothRemedies(exception);
 	}
@@ -174,7 +175,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync<OrphanQuery, string>(new OrphanQuery(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync<OrphanQuery, string>(new OrphanQuery(), TestContext.Current.CancellationToken).AsTask());
 
 		exception.Message.ShouldContain(typeof(OrphanQuery).FullName!);
 		exception.Message.ShouldContain("AddHandlersFromAssembly");
@@ -191,7 +192,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var document = new OrphanDocument();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(document, new MessageContext(document, provider), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(document, new MessageContext(document, provider), TestContext.Current.CancellationToken).AsTask());
 
 		exception.Message.ShouldContain(typeof(OrphanDocument).FullName!);
 		exception.Message.ShouldContain("AddTransient<IDocumentHandler<");
@@ -230,7 +231,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
 		var faulted = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(new BoomAction(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(new BoomAction(), TestContext.Current.CancellationToken).AsTask());
 
 		faulted.Message.ShouldContain("handler blew up");
 		faulted.Message.Contains("AddTransient<IActionHandler<", StringComparison.Ordinal).ShouldBeFalse(
@@ -268,7 +269,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken).AsTask());
 
 		ShouldNameTheTypeAndBothRemedies(exception);
 	}
@@ -335,7 +336,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken).AsTask());
 
 		ShouldNameTheTypeAndBothRemedies(exception);
 		counter.Attempts.ShouldBe(1, "a missing registration must reach the host on the first attempt, not after three");
@@ -354,7 +355,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		// Exhausting every attempt rethrows the original fault, so the count is what separates this arm from the
 		// one above -- both faults reach the caller as themselves, and only the number of attempts differs.
 		_ = await Should.ThrowAsync<TimeoutException>(
-			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken));
+			() => dispatcher.DispatchAsync(new OrphanAction(), TestContext.Current.CancellationToken).AsTask());
 
 		// MaxRetryAttempts is retries AFTER the first, so exhaustion is one more try than that value.
 		counter.Attempts.ShouldBe(4, "a transient fault must still be retried to the configured cap");

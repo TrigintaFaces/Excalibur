@@ -334,7 +334,6 @@ public sealed class GdprErasureE2EShould
         // GDPR erasure, with the grace period allowed to be waived so the arm does not wait 72 hours.
         _ = services.AddGdprErasure(static o =>
         {
-            o.AllowImmediateErasure = true;
             o.MinimumGracePeriod = TimeSpan.Zero;
 
             // A completion certificate is tamper-evident evidence, so erasure refuses to issue one without

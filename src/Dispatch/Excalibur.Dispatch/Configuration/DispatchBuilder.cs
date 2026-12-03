@@ -41,18 +41,7 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 	private volatile bool _disposed;
 
 	/// <summary>
-	/// Gets a value indicating whether any handler registrations have been made via
-	/// <c>AddHandlersFromAssembly</c>.
-	/// </summary>
-	internal bool HasHandlerRegistrations
-	{
-		get => _state.HasHandlerRegistrations;
-		set => _state.HasHandlerRegistrations = value;
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="DispatchBuilder"/> class.
-	/// Creates a new Dispatch builder.
 	/// </summary>
 	public DispatchBuilder(IServiceCollection services)
 	{
@@ -162,7 +151,17 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		ArgumentNullException.ThrowIfNull(configure);
 
-		_pipelineConfigurations[name] = configure;
+		// COMPOSE, never replace. The configuration dictionary is shared by every builder over one service
+		// collection, and the framework's own convenience registrations configure the name "Default" -- so a
+		// last-writer-wins assignment here silently discarded whichever configuration was written first,
+		// with no exception, no log and no return value to report it. An operation that can discard its
+		// caller's input cannot be allowed to do so silently, and the two possible intents (replace, or add
+		// to) were never distinguishable at this call site. Composing satisfies both and removes the
+		// registration-order trap entirely: there is no longer an order in which a consumer loses their
+		// pipeline. Runs once, at composition -- no per-dispatch cost.
+		_pipelineConfigurations[name] = _pipelineConfigurations.TryGetValue(name, out var existing)
+			? existing + configure
+			: configure;
 		return this;
 	}
 
@@ -344,7 +343,6 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		}
 
 		// Register the synthesizer used during runtime construction
-		Services.TryAddSingleton<PipelineProfileSynthesizer>();
 
 		// Register runtime state that materializes pipelines using the caller's provider scope.
 		// Reached at most once per service collection due to the guard above.
@@ -441,6 +439,8 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<Options.Core.InMemoryBusOptions>, Options.Core.InMemoryBusOptionsValidator>());
 
+		// Every settable leaf of DispatchOptions must be carried below; an omitted one is silently dropped.
+		// DispatchBuilderOptionsPropagationShould enumerates the leaves and fails by name on an omission.
 		_ = Services.AddOptions<DispatchOptions>()
 			.Configure(opt =>
 			{
@@ -448,7 +448,6 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 				opt.MaxConcurrency = _options.MaxConcurrency;
 				opt.UseLightMode = _options.UseLightMode;
 				opt.MessageBufferSize = _options.MessageBufferSize;
-				opt.EnablePipelineSynthesis = _options.EnablePipelineSynthesis;
 				// Mutate the existing Features/CrossCutting instances in place, and only where the builder was
 				// actually asked to change something -- never swap the reference, and never blindly overwrite a
 				// property with the builder's own untouched default. A consumer's Configure<DispatchOptions>()
@@ -463,6 +462,8 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 				CopyIfChanged(_options.Features.EnableVersioning, featureDefaults.EnableVersioning, v => opt.Features.EnableVersioning = v);
 				CopyIfChanged(_options.Features.EnableAuthorization, featureDefaults.EnableAuthorization, v => opt.Features.EnableAuthorization = v);
 				CopyIfChanged(_options.Features.EnableTransactions, featureDefaults.EnableTransactions, v => opt.Features.EnableTransactions = v);
+				CopyIfChanged(_options.Features.AllowStreamingWithoutPipelineSecurity, featureDefaults.AllowStreamingWithoutPipelineSecurity, v => opt.Features.AllowStreamingWithoutPipelineSecurity = v);
+				CopyIfChanged(_options.Features.RunEventHandlersConcurrently, featureDefaults.RunEventHandlersConcurrently, v => opt.Features.RunEventHandlersConcurrently = v);
 
 				var performanceDefaults = new PerformanceOptions();
 				CopyIfChanged(_options.CrossCutting.Performance.EnableTypeMetadataCaching, performanceDefaults.EnableTypeMetadataCaching, v => opt.CrossCutting.Performance.EnableTypeMetadataCaching = v);
@@ -477,14 +478,16 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 				opt.Inbox.AckAfterHandle = _options.Inbox.AckAfterHandle;
 				opt.Inbox.MaxRetries = _options.Inbox.MaxRetries;
 				opt.Inbox.RetryDelayMinutes = _options.Inbox.RetryDelayMinutes;
-				opt.Inbox.MaxRetention = _options.Inbox.MaxRetention;
-				opt.Inbox.CleanupInterval = _options.Inbox.CleanupInterval;
+				opt.Inbox.ProcessingTimeout = _options.Inbox.ProcessingTimeout;
 
 				opt.Outbox.Enabled = _options.Outbox.Enabled;
 
 				opt.Consumer.Dedupe.Enabled = _options.Consumer.Dedupe.Enabled;
 				opt.Consumer.Dedupe.DefaultExpiry = _options.Consumer.Dedupe.DefaultExpiry;
 				opt.Consumer.Dedupe.CleanupInterval = _options.Consumer.Dedupe.CleanupInterval;
+				opt.Consumer.Dedupe.Strategy = _options.Consumer.Dedupe.Strategy;
+				opt.Consumer.Dedupe.MaxMemoryEntries = _options.Consumer.Dedupe.MaxMemoryEntries;
+				opt.Consumer.Dedupe.DeduplicationWindow = _options.Consumer.Dedupe.DeduplicationWindow;
 				opt.Consumer.AckAfterHandle = _options.Consumer.AckAfterHandle;
 				opt.Consumer.MaxConcurrentMessages = _options.Consumer.MaxConcurrentMessages;
 				opt.Consumer.VisibilityTimeout = _options.Consumer.VisibilityTimeout;
@@ -540,11 +543,48 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 			ServiceDescriptor.Singleton<IHostedService, AuthorizationWiringPrerequisiteValidator>());
 		Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, AuthorizationWiringPrerequisiteValidator>());
+
+		// A handler that writes through IOutboxWriter on a pipeline with no outbox staging stage throws on
+		// its first write. Inert unless an outbox store is registered and something takes the writer.
+		var services = Services;
+		Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, OutboxStagingPresenceValidator>(
+				sp => new OutboxStagingPresenceValidator(services, sp)));
+		Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IHostedService, OutboxStagingPresenceValidator>(
+				sp => new OutboxStagingPresenceValidator(services, sp)));
+	}
+
+	/// <summary>
+	/// Reports whether any composed dispatch pipeline seats <paramref name="middlewareType"/>. Composes the
+	/// pipelines if the first dispatch has not already done so.
+	/// </summary>
+	internal static bool ComposesMiddleware(IServiceProvider serviceProvider, Type middlewareType)
+	{
+		var state = serviceProvider.GetService<DispatchRuntimeState>();
+		if (state is null)
+		{
+			return false;
+		}
+
+		if (state.DefaultPipeline.MiddlewareTypes.Contains(middlewareType))
+		{
+			return true;
+		}
+
+		foreach (var entry in state.Pipelines.Values)
+		{
+			if (entry.MiddlewareTypes.Contains(middlewareType))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private DispatchRuntimeState BuildRuntimeState(IServiceProvider serviceProvider)
 	{
-		EnsureSynthesizedProfiles(serviceProvider);
 		BuildBindings();
 
 		var pipelines = new Dictionary<string, PipelineRuntimeEntry>(StringComparer.OrdinalIgnoreCase);
@@ -563,50 +603,15 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 			}
 		}
 
-		var defaultPipeline = pipelines.Values.First();
+		// Look the default pipeline up BY NAME. Selecting it by enumeration position made a correctness
+		// property depend on the order two statements appear in elsewhere: configure another pipeline before
+		// "Default" and every dispatched message silently ran that one instead. Values.First() remains the
+		// fallback for a composition that names no pipeline "Default", which is a supported shape -- a
+		// consumer may configure exactly one pipeline under a name of their own choosing.
+		var defaultPipeline = pipelines.TryGetValue("Default", out var namedDefault)
+			? namedDefault
+			: pipelines.Values.First();
 		return new DispatchRuntimeState(pipelines, defaultPipeline, _bindingRegistry);
-	}
-
-	private void EnsureSynthesizedProfiles(IServiceProvider serviceProvider)
-	{
-		if (!_options.EnablePipelineSynthesis || _profileRegistry.GetProfileNames().Any())
-		{
-			return;
-		}
-
-		var logger = serviceProvider.GetService<ILogger<DispatchBuilder>>();
-		if (logger != null)
-		{
-			LogNoPipelineProfilesRegisteredSynthesizing(logger);
-		}
-
-		var synthesizer = serviceProvider.GetRequiredService<PipelineProfileSynthesizer>();
-		var synthesisResult = synthesizer.SynthesizeRequiredProfiles();
-
-		foreach (var (profileName, profile) in synthesisResult.Profiles)
-		{
-			_profileRegistry.RegisterProfile(profile);
-			if (logger != null)
-			{
-				LogRegisteredSynthesizedProfile(logger, profileName);
-			}
-		}
-
-		foreach (var (messageKind, profileName) in synthesisResult.Mappings)
-		{
-			if (logger != null)
-			{
-				LogMappedMessageKindToProfile(logger, messageKind.ToString(), profileName);
-			}
-		}
-
-		foreach (var warning in synthesisResult.Warnings)
-		{
-			if (logger != null)
-			{
-				LogPipelineSynthesisWarning(logger, warning.Message);
-			}
-		}
 	}
 
 	private void BuildBindings()
@@ -753,14 +758,14 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		/// <inheritdoc />
 		public IServiceProvider? ServiceProvider => holder.GetOrThrow().ServiceProvider;
 
-		public Task<IMessageResult> DispatchAsync<TMessage>(
+		public ValueTask<IMessageResult> DispatchAsync<TMessage>(
 			TMessage message,
 			IMessageContext context,
 			CancellationToken cancellationToken)
 			where TMessage : IDispatchMessage =>
 			holder.GetOrThrow().DispatchAsync(message, context, cancellationToken);
 
-		public Task<IMessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
+		public ValueTask<MessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
 			TMessage message,
 			IMessageContext context,
 			CancellationToken cancellationToken)
@@ -826,21 +831,9 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 
 	#region LoggerMessage Definitions
 
-	[LoggerMessage(CoreEventId.SynthesisBeginning, LogLevel.Information,
-		"No pipeline profiles registered. Synthesizing default profiles.")]
-	private static partial void LogNoPipelineProfilesRegisteredSynthesizing(ILogger logger);
 
-	[LoggerMessage(CoreEventId.ProfileSynthesized, LogLevel.Information,
-		"Registered synthesized profile: {ProfileName}")]
-	private static partial void LogRegisteredSynthesizedProfile(ILogger logger, string profileName);
 
-	[LoggerMessage(CoreEventId.MappedMessageKinds, LogLevel.Debug,
-		"Mapped message kind {MessageKind} to profile {ProfileName}")]
-	private static partial void LogMappedMessageKindToProfile(ILogger logger, string messageKind, string profileName);
 
-	[LoggerMessage(CoreEventId.SynthesisWarning, LogLevel.Warning,
-		"Pipeline synthesis warning: {WarningMessage}")]
-	private static partial void LogPipelineSynthesisWarning(ILogger logger, string warningMessage);
 
 	#endregion
 }

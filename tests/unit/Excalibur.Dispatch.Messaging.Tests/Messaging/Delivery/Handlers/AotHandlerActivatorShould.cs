@@ -231,16 +231,16 @@ public sealed class AotHandlerActivatorShould
 
 	public sealed class TestAotHandler : IActionHandler<TestAotCommand>
 	{
-		public Task HandleAsync(TestAotCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestAotCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class AotHandlerWithContext : IActionHandler<TestAotCommand>
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestAotCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestAotCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 #pragma warning restore CA1034

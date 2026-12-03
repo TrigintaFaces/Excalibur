@@ -114,10 +114,6 @@ public static class DataProcessingServiceCollectionExtensions
 	/// services.AddDataProcessor&lt;MyProcessor&gt;(configuration, "DataProcessing");
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddDataProcessor<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProcessor>(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -229,10 +225,6 @@ public static class DataProcessingServiceCollectionExtensions
 	/// services.AddRecordHandler&lt;MyHandler, MyRecord&gt;(configuration, "DataProcessing");
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddRecordHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TRecord>(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -274,10 +266,6 @@ public static class DataProcessingServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddDataProcessing(
 		this IServiceCollection services,
 		Action<IDataProcessingBuilder> configure)
@@ -373,10 +361,6 @@ public static class DataProcessingServiceCollectionExtensions
 	/// </remarks>
 	[RequiresUnreferencedCode("Assembly scanning may require unreferenced types for reflection-based type discovery")]
 	[RequiresDynamicCode("Assembly scanning uses reflection to dynamically discover and register processor types")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddDataProcessing(
 		this IServiceCollection services,
 		Func<IDbConnection> connectionFactory,
@@ -506,10 +490,6 @@ public static class DataProcessingServiceCollectionExtensions
 	/// services.EnableDataProcessingBackgroundService(configuration, "DataProcessingService");
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection EnableDataProcessingBackgroundService(
 		this IServiceCollection services,
 		IConfiguration configuration,

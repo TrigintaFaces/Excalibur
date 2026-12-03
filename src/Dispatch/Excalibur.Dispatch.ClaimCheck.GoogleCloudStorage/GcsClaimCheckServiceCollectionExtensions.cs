@@ -34,10 +34,6 @@ public static class GcsClaimCheckServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddGcsClaimCheck(
 		this IServiceCollection services,
 		Action<IClaimCheckGcsBuilder> configure)
@@ -53,10 +49,6 @@ public static class GcsClaimCheckServiceCollectionExtensions
 		return services;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IServiceCollection services,
 		ClaimCheckGcsBuilder gcsBuilder)

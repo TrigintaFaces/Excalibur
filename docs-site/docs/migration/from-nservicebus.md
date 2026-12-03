@@ -93,12 +93,13 @@ public record PlaceOrderAction(
     List<OrderItem> Items) : IDispatchAction;
 
 // Handler
-public class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
+public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         PlaceOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Create order (raises OrderPlacedEvent internally)
@@ -110,6 +111,7 @@ public class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 }
 
 // Aggregate
+[MessageName("Order")]
 public class Order : AggregateRoot
 {
     public static Order Create(string orderId, string customerId)
@@ -170,12 +172,13 @@ public record OrderPlacedEvent(
 }
 
 // Handler
-public class OrderPlacedEventHandler : IEventHandler<OrderPlacedEvent>
+public sealed class OrderPlacedEventHandler : IEventHandler<OrderPlacedEvent>
 {
     private readonly IEmailService _emailService;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderPlacedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         await _emailService.SendOrderConfirmationAsync(
@@ -406,10 +409,7 @@ builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 builder.Services.AddOutboxHostedService();
 
 // For broker-backed transport, add the appropriate transport package
-builder.Services.AddRabbitMqTransport(options =>
-{
-    options.HostName = "localhost";
-});
+builder.Services.AddRabbitMQTransport("amqp://localhost");
 ```
 
 ## Step-by-Step Migration
@@ -485,10 +485,11 @@ public class PlaceOrderHandler : IHandleMessages<PlaceOrder>
 public record PlaceOrderAction(string OrderId, string CustomerId)
     : IDispatchAction;
 
-public class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
+public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         PlaceOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Handler logic (same)

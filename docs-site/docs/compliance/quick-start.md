@@ -23,8 +23,11 @@ review by qualified legal and compliance professionals. See the [Compliance Disc
 - **.NET 10.0**
 - Install the required packages:
   ```bash
-  dotnet add package Excalibur.Security
+  dotnet add package Excalibur.Domain
+  dotnet add package Excalibur.Compliance
+  dotnet add package Excalibur.EventSourcing
   ```
+  These are the three Step 2 below also names. Nothing on this page calls into `Excalibur.Security`.
 - Familiarity with [security overview](../security/index.md) and [audit logging](./audit-logging.md)
 
 ## Overview
@@ -192,14 +195,27 @@ builder.Services.AddDevEncryption();
 **Production Configuration (Fluent Builder):**
 
 ```csharp
+// PRODUCTION. The key-management provider is what must be registered -- the encryption provider is
+// constructed over it. A host with no IKeyManagementProvider does not start: the key-durability gate
+// runs under ValidateOnStart and refuses, because key material that dies with the process orphans
+// every value encrypted under it while each encrypt call still reports success.
+builder.Services.AddAzureKeyVaultKeyManagement(options =>
+{
+    options.VaultUri = new Uri("https://your-vault.vault.azure.net/");
+});
 builder.Services.AddEncryption(encryption => encryption
-    .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
+
+// DEVELOPMENT ONLY. UseInMemoryKeyManagement sets AllowVolatileKeyProvider, which is the explicit
+// opt-in the gate requires -- so this starts, and loses every key when the process exits.
+// builder.Services.AddEncryption(encryption => encryption
+//     .UseInMemoryKeyManagement("dev")
+//     .SetAsPrimary("dev"));
 ```
 
 :::note Key Management
 
-The `AddEncryption()` API uses a fluent builder pattern. Call `.UseKeyManagement<TProvider>(name)` to register your provider, then `.ConfigureOptions()` for settings. `AesGcmEncryptionProvider` and `RotatingEncryptionProvider` ship with the framework; to back field encryption with an external KMS, implement `IEncryptionProvider` against it — no cloud-KMS `IEncryptionProvider` is shipped.
+The `AddEncryption()` API uses a fluent builder pattern. Call `.UseKeyManagement<TProvider>(name)` to register your provider, then `.ConfigureOptions()` for settings. `AesGcmEncryptionProvider` and `RotatingEncryptionProvider` ship with the framework and are constructed over a **key-management** provider, which is the thing you register. Three durable ones ship: `AddAwsKmsKeyManagement` (`Excalibur.Compliance.Aws`), `AddAzureKeyVaultKeyManagement` (`Excalibur.Compliance.Azure`) and `AddVaultKeyManagement` (`Excalibur.Compliance.Vault`). You do **not** need to implement anything to back field encryption with a cloud KMS — and a host that registers no key-management provider will not start, which is the gate telling you this rather than a misconfiguration.
 
 Message-signing key material is a **separate** extension point (`IKeyProvider`), and cloud-backed implementations of that one *are* shipped:
 
@@ -303,7 +319,9 @@ using Excalibur.Compliance;
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
 });
 
 // Development (in-memory stores)

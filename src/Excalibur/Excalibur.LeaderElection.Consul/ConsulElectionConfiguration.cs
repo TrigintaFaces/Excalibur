@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 using Consul;
 using Microsoft.Extensions.Options;
@@ -23,7 +23,8 @@ internal static class ConsulElectionConfiguration
             RetryInterval = source.RetryInterval, GracePeriod = source.GracePeriod, EnableHealthChecks = source.EnableHealthChecks,
             MinimumHealthScore = source.MinimumHealthScore, StepDownWhenUnhealthy = source.StepDownWhenUnhealthy,
             ConsulAddress = source.ConsulAddress, Datacenter = source.Datacenter, Token = source.Token, KeyPrefix = source.KeyPrefix,
-            SessionTTL = source.SessionTTL, LockDelay = source.LockDelay, HealthCheckId = source.HealthCheckId, MaxRetryAttempts = source.MaxRetryAttempts
+            SessionTTL = source.SessionTTL, LockDelay = source.LockDelay, HealthCheckId = source.HealthCheckId, MaxRetryAttempts = source.MaxRetryAttempts,
+            MonitorInterval = source.MonitorInterval
         };
         foreach (var pair in source.CandidateMetadata) { copy.CandidateMetadata.Add(pair); }
         var validation = new ConsulLeaderElectionOptionsValidator().Validate(null, copy);

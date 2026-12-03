@@ -70,16 +70,6 @@ public sealed class FirestoreInboxOptionsShould
 	}
 
 	[Fact]
-	public void HaveDefaultTtlSeconds()
-	{
-		// Arrange & Act
-		var options = new FirestoreInboxOptions();
-
-		// Assert - 7 days in seconds
-		options.DefaultTtlSeconds.ShouldBe(604800);
-	}
-
-	[Fact]
 	public void HaveDefaultTimeoutInSeconds()
 	{
 		// Arrange & Act
@@ -117,19 +107,6 @@ public sealed class FirestoreInboxOptionsShould
 
 		// Assert
 		options.CollectionName.ShouldBe("custom_inbox");
-	}
-
-	[Fact]
-	public void AllowSettingDefaultTtlSeconds()
-	{
-		// Arrange
-		var options = new FirestoreInboxOptions();
-
-		// Act
-		options.DefaultTtlSeconds = 0;
-
-		// Assert
-		options.DefaultTtlSeconds.ShouldBe(0);
 	}
 
 	[Fact]

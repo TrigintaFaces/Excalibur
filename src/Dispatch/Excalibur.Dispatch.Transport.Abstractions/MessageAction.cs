@@ -16,6 +16,13 @@ public enum MessageAction
 	/// <summary>
 	/// Reject the message (mark as failed, do not requeue).
 	/// </summary>
+	/// <remarks>
+	/// This is the dead-letter outcome: the message goes to the transport's dead-letter destination where one
+	/// is configured. Where none is, the behaviour is per transport: Kafka and Pulsar keep the message (a
+	/// receiver refuses the reject; a subscriber redelivers it), IBM MQ throws, and the remaining brokers
+	/// discard it with a warning. Check <see cref="TransportReceiverCapabilities.HasDeadLetterDestination"/>. See
+	/// <see cref="ITransportReceiver.RejectAsync"/>.
+	/// </remarks>
 	Reject,
 
 	/// <summary>

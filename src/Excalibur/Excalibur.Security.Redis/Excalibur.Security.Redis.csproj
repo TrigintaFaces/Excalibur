@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RootNamespace>Excalibur.Security.Redis</RootNamespace>
+    <AssemblyName>Excalibur.Security.Redis</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- NuGet Package Metadata -->
+    <PackageId>Excalibur.Security.Redis</PackageId>
+    <Description>Redis store for Excalibur message signing replay protection, so a replayed signature is refused across every instance that shares the store.</Description>
+    <PackageTags>excalibur;security;signing;replay;redis</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Security\Excalibur.Security.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+</Project>

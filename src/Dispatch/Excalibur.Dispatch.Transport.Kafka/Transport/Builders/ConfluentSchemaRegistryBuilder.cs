@@ -75,7 +75,7 @@ internal sealed class ConfluentSchemaRegistryBuilder : IConfluentSchemaRegistryB
 	public IConfluentSchemaRegistryBuilder SubjectNameStrategy(SubjectNameStrategy strategy)
 	{
 		_options.Schema.SubjectNameStrategy = strategy;
-		_options.Schema.CustomSubjectNameStrategyType = null; // Clear any custom type
+		_options.Schema.CustomSubjectNameStrategyFactory = null; // Clear any custom strategy
 		return this;
 	}
 
@@ -83,7 +83,7 @@ internal sealed class ConfluentSchemaRegistryBuilder : IConfluentSchemaRegistryB
 	public IConfluentSchemaRegistryBuilder SubjectNameStrategy<TStrategy>()
 		where TStrategy : class, ISubjectNameStrategy, new()
 	{
-		_options.Schema.CustomSubjectNameStrategyType = typeof(TStrategy);
+		_options.Schema.CustomSubjectNameStrategyFactory = static () => new TStrategy();
 		return this;
 	}
 

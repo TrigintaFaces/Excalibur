@@ -60,10 +60,10 @@ public sealed class StatelessPromotionHonouredRegisteredLifetimeShould
 	/// </summary>
 	private sealed class LifetimeProbeHandler : IActionHandler<LifetimeProbeAction>
 	{
-		public Task HandleAsync(LifetimeProbeAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(LifetimeProbeAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Probe.Record(this);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

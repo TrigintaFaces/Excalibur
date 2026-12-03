@@ -72,29 +72,14 @@ public sealed class SqlServerEventStoreConformanceShould : EventStoreConformance
 	public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
 	/// <inheritdoc />
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 		=> _ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseSqlServer(sql =>
 		{
 			_ = sql
 				.ConnectionString(_fixture.ConnectionString)
 				.EventStoreSchema(_fixture.SchemaName)
 				.EventStoreTable(_fixture.TableName);
-
-			if (eventTypeInfoResolver is not null)
-			{
-				_ = sql.EventTypeInfoResolver(eventTypeInfoResolver);
-			}
 		})));
-
-	/// <summary>
-	/// An event type the configured resolver does not declare is refused by throwing, and nothing is
-	/// written.
-	/// </summary>
-	[Fact]
-	public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() =>
-		AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 
 	/// <summary>SAFETY: an append above this provider's atomic limit is refused whole rather than committed in pieces.</summary>
 	[Fact]
@@ -194,6 +179,11 @@ public sealed class SqlServerEventStoreConformanceShould : EventStoreConformance
 	[Fact]
 	public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() =>
 		LoadAsync_ExistingStream_ShouldReturnAllEvents();
+
+	/// <summary>One event, one story: a load reports exactly the global position the append reported for each event, or none on both.</summary>
+	[Fact]
+	public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() =>
+		LoadAsync_ShouldReportThePositionTheAppendReported();
 
 	/// <summary>Events read back in strictly ascending version order - replay depends on it.</summary>
 	[Fact]

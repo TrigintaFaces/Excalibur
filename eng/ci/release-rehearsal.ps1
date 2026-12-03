@@ -121,10 +121,17 @@ function Run-Step {
 
 # --- Step 1: Restore ---
 if (-not $NoBuild) {
-    Run-Step 'Restore (ShippingOnly.slnf)' {
-        $output = dotnet restore $ShippingSlnf --verbosity quiet 2>&1
+    # --locked-mode is LOAD-BEARING and must match release.yml:289, which restores this same shard
+    # with it. Without the flag a restore is PERMITTED TO REWRITE the lock files, so this step
+    # repaired a defect in its own working tree and reported PASS -- which is exactly what happened:
+    # ten lock files carried an empty win-x64 RID group while no project declared a RuntimeIdentifier,
+    # the real release restore failed with ten NU1004 errors, and every rehearsal passed over it. The
+    # ten lock files left modified after each run were the symptom, routinely reverted as stray churn.
+    # A rehearsal that resolves a DIFFERENT package graph than the release is not a rehearsal.
+    Run-Step 'Restore (ShippingOnly.slnf, --locked-mode as release.yml does)' {
+        $output = dotnet restore $ShippingSlnf --locked-mode --verbosity quiet 2>&1
         if ($LASTEXITCODE -ne 0) {
-            throw "dotnet restore failed (exit code $LASTEXITCODE): $($output | Select-Object -Last 5 | Out-String)"
+            throw "dotnet restore --locked-mode failed (exit code $LASTEXITCODE): $($output | Select-Object -Last 5 | Out-String)"
         }
     }
 

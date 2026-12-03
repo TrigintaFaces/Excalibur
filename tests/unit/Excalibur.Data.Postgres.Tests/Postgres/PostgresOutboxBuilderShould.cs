@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Data.Tests.Postgres.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="IPostgresOutboxBuilder"/> fluent API.
+/// Unit tests for <see cref="PostgresOutboxBuilder"/> fluent API.
 /// </summary>
 /// <remarks>
 /// These tests validate the Microsoft-style fluent builder pattern implementation
@@ -152,16 +152,16 @@ public sealed class PostgresOutboxBuilderShould : UnitTestBase
 			sd.ServiceType == typeof(IOutboxStore) &&
 			sd.Lifetime == ServiceLifetime.Singleton);
 
-		// And the dependency it resolves is registered under the type it asks for. The store's factory
-		// calls GetRequiredService<IDb>(), so a descriptor for IOutboxStore alone proves nothing: the
-		// registration above used a no-argument lambda, which cannot bind the factory overload and bound
-		// the instance overload instead, registering a Func<NpgsqlConnection> under its own type. IDb was
-		// registered nowhere and the store threw on first resolve. Asserting the service TYPE catches that
-		// without a database; resolving the store here would open a real connection and throw either way,
-		// which is why this arm checks the descriptor rather than building the provider.
+		// And the dependency it resolves is registered under the type it asks for. In connection-string mode
+		// the store takes a connection per operation from the pool its owner holds, never a shared IDb: an
+		// Npgsql connection runs one command at a time, so a shared one fails once staging overlaps the drain.
+		// Checked on the descriptor; resolving would open a real connection.
 		services.ShouldContain(
+			sd => sd.ServiceType == typeof(PostgresOutboxConnectionOwner),
+			"UsePostgres must register the pool owner, which is what PostgresOutboxStore resolves");
+		services.ShouldNotContain(
 			sd => sd.ServiceType == typeof(IDb),
-			"UsePostgres must register IDb, which is what PostgresOutboxStore resolves");
+			"connection-string mode must not register one shared IDb connection");
 	}
 
 	[Fact]
@@ -228,6 +228,42 @@ public sealed class PostgresOutboxBuilderShould : UnitTestBase
 		// Assert
 		var options = provider.GetRequiredService<IOptions<PostgresOutboxStoreOptions>>();
 		options.Value.DeadLetterTableName.ShouldBe("dead_letter_queue");
+	}
+
+	[Fact]
+	public void UsePostgres_ConfiguresFenceTableName()
+	{
+		var services = new ServiceCollection();
+
+		_ = services.AddExcaliburOutbox(builder =>
+		{
+			_ = builder.UsePostgres(pg =>
+			{
+				_ = pg.ConnectionString(TestConnectionString)
+					.SchemaName("messaging")
+					.FenceTableName("outbox_leadership");
+			});
+		});
+		var provider = services.BuildServiceProvider();
+
+		var options = provider.GetRequiredService<IOptions<PostgresOutboxStoreOptions>>();
+		options.Value.QualifiedFenceTableName.ShouldBe("\"messaging\".\"outbox_leadership\"");
+	}
+
+	[Fact]
+	public void UsePostgres_KeepsAFenceTableNameConfiguredBeforeRegistration()
+	{
+		var services = new ServiceCollection();
+		_ = services.Configure<PostgresOutboxStoreOptions>(options => options.FenceTableName = "host_named_fence");
+
+		_ = services.AddExcaliburOutbox(builder =>
+		{
+			_ = builder.UsePostgres(pg => _ = pg.ConnectionString(TestConnectionString));
+		});
+		var provider = services.BuildServiceProvider();
+
+		var options = provider.GetRequiredService<IOptions<PostgresOutboxStoreOptions>>();
+		options.Value.FenceTableName.ShouldBe("host_named_fence");
 	}
 
 	[Fact]

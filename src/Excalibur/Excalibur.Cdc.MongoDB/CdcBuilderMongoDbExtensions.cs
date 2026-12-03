@@ -10,8 +10,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using MongoDB.Driver;
+using Excalibur.Cdc.MongoDB;
 
-namespace Excalibur.Cdc.MongoDB;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring MongoDB CDC on <see cref="ICdcBuilder"/>.
@@ -50,13 +51,9 @@ public static class CdcBuilderMongoDbExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static ICdcBuilder UseMongoDB(
 		this ICdcBuilder builder,
-		Action<IMongoDbCdcBuilder> configure)
+		Action<MongoDbCdcBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
@@ -78,10 +75,6 @@ public static class CdcBuilderMongoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterCdcOptions(
 		IServiceCollection services,
 		MongoDbCdcBuilder mongoBuilder,
@@ -139,10 +132,6 @@ public static class CdcBuilderMongoDbExtensions
 			sp => sp.GetRequiredService<IMongoDbCdcProcessor>());
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterStateStore(
 		IServiceCollection services,
 		MongoDbCdcBuilder mongoBuilder)

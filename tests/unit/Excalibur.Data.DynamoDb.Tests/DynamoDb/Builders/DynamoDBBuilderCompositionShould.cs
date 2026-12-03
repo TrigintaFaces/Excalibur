@@ -113,7 +113,7 @@ public sealed class DynamoDBBuilderCompositionShould : UnitTestBase
     public void CdcBuilder_HasDistinctApiShape()
     {
         var options = new DynamoDbCdcOptions();
-        IDynamoDbCdcBuilder builder = new DynamoDbCdcBuilder(options);
+        DynamoDbCdcBuilder builder = new DynamoDbCdcBuilder(options);
 
         // CDC builder has TableName, StreamArn, ProcessorName, WithStateStore, BindConfiguration
         // but NOT ServiceUrl, Region, Client, ClientFactory (connection is managed differently)

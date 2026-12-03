@@ -31,6 +31,50 @@ public sealed class DispatchBuilderBuildMaterializationShould : IDisposable
 	#region Pipeline Materialization (AC-1)
 
 	[Fact]
+	public void ApplyBothConfigurationsWhenOnePipelineNameIsConfiguredTwice()
+	{
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+		var applied = new List<string>();
+		
+		_ = services.AddDispatch(dispatch =>
+		{
+			_ = dispatch.ConfigurePipeline("Default", _ => applied.Add("first"));
+			_ = dispatch.ConfigurePipeline("Default", _ => applied.Add("second"));
+		});
+		
+		_serviceProvider = services.BuildServiceProvider();
+		_ = _serviceProvider.GetService<IDispatchPipeline>();
+		
+		// A second configuration of a name must not discard the first, and the two must run IN CALL ORDER.
+		// Order is the load-bearing half: it decides whether one configuration's UseProfile -- which clears
+		// the middleware list -- lands before or after another's Use<T>(). Asserting two independent flags
+		// would leave order bound by nothing, and the sequence is what the guarantee claims.
+		// MUTANT 1: restore `_pipelineConfigurations[name] = configure;` -- only "second" is recorded.
+		// MUTANT 2: compose as `configure + existing` -- the sequence inverts and this arm goes RED.
+		applied.ShouldBe(["first", "second"],
+			"both configurations of a pipeline name must apply, in the order they were registered");
+	}
+
+	[Fact]
+	public void ApplyASingleConfigurationExactlyOnce()
+	{
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+		var applied = 0;
+		
+		_ = services.AddDispatch(dispatch => dispatch.ConfigurePipeline("Default", _ => applied++));
+		
+		_serviceProvider = services.BuildServiceProvider();
+		_ = _serviceProvider.GetService<IDispatchPipeline>();
+		
+		// The LIVENESS twin of the arm above: composing configurations must not re-apply one. Without
+		// this, a fix that appended the delegate to itself would satisfy the safety arm and double every
+		// consumer's middleware.
+		applied.ShouldBe(1, "a single configuration must be applied exactly once, not composed with itself");
+	}
+
+	[Fact]
 	public void MaterializePipeline_WhenConfigurePipelineCalledViaBuilder()
 	{
 		// Arrange
@@ -234,17 +278,22 @@ public sealed class DispatchBuilderBuildMaterializationShould : IDisposable
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 
-		// Act — verify Build() is called by checking that PipelineProfileSynthesizer
-		// is registered (it's only registered inside Build())
+		// Act -- Build() is observed through DispatchRuntimeState, which is registered only inside it.
+		// This used to watch for PipelineProfileSynthesizer, registered two lines away in the same
+		// method; the runtime state is the stronger marker because it IS the built pipeline rather than
+		// an incidental neighbour of it.
 		_ = services.AddDispatch(dispatch =>
 		{
 			_ = dispatch.ConfigurePipeline("Verify", _ => { });
 		});
 
-		// Assert — PipelineProfileSynthesizer is registered as part of Build()
-		var hasSynthesizer = services.Any(d =>
-			d.ServiceType == typeof(PipelineProfileSynthesizer));
-		hasSynthesizer.ShouldBeTrue("Build() should register PipelineProfileSynthesizer");
+		// Assert -- matched by NAME because DispatchRuntimeState is a private nested type, so it cannot
+		// be named here even with internals visible. That is a fair trade: it is the one registration
+		// made only by Build(), so its presence is exactly the property under test, and a rename breaks
+		// this arm loudly rather than leaving it passing and vacuous.
+		var hasRuntimeState = services.Any(static d =>
+			string.Equals(d.ServiceType.Name, "DispatchRuntimeState", StringComparison.Ordinal));
+		hasRuntimeState.ShouldBeTrue("Build() should register the dispatch runtime state");
 	}
 
 	[Fact]

@@ -43,8 +43,11 @@ namespace Excalibur.Outbox.Redis;
 /// <c>LeasedAt</c>/<c>LeasedBy</c> claim.
 /// </para>
 /// </remarks>
-public sealed partial class RedisOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, IAsyncDisposable, ITenantPartitionedStore, IOutboxPayloadTransformStore
+public sealed partial class RedisOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, IAsyncDisposable, ITenantPartitionedStore, IOutboxPayloadTransformStore, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds);
+
 	// Lua script for atomic MarkSent - checks status before updating
 	// Returns plain strings (not {err=...}) to avoid RedisServerException
 	private const string MarkSentLuaScript = """

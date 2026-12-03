@@ -91,8 +91,6 @@ public sealed class SqlServerAuthoritativeCapabilityShould
 		var stores = new[]
 		{
 			new SqlServerEventStore(ConnectionString, logger, context),
-			new SqlServerEventStore(ConnectionString, logger, context, null),
-			new SqlServerEventStore(ConnectionString, logger, context, null, null),
 			SqlServerEventStore.CreateWithOwnedPrimaryConnectionFactory(() => new SqlConnection(ConnectionString), logger, context),
 		};
 		foreach (var store in stores)

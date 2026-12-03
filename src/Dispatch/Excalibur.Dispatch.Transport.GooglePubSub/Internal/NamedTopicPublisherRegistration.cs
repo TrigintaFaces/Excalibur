@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport.Google;
 
@@ -48,7 +49,12 @@ internal static class NamedTopicPublisherRegistration
 			var serializer = sp.GetRequiredService<IPayloadSerializer>();
 			var options = GetOptions(sp, name);
 			var logger = sp.GetRequiredService<ILogger<GooglePubSubMessageBus>>();
-			return new GooglePubSubMessageBus(sp.GetRequiredKeyedService<TopicPublisherClientAdapter>(name), serializer, options, logger);
+			// Both are present only when CloudEvents was registered for this transport; the bus then publishes
+			// the encoder's CloudEvent in place of its default envelope.
+			return new GooglePubSubMessageBus(
+				sp.GetRequiredKeyedService<TopicPublisherClientAdapter>(name), serializer, options, logger,
+				sp.GetService<IEnvelopeCloudEventBridge>(),
+				sp.GetService<ICloudEventEncoder<PubsubMessage>>());
 		});
 		_ = services.AddRemoteMessageBus(name, sp => sp.GetRequiredKeyedService<GooglePubSubMessageBus>(name));
 	}

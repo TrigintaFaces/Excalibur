@@ -153,6 +153,20 @@ public sealed class SagaRegistrationGenerator : IIncrementalGenerator
 		{
 			var sagaType = group.Key;
 			var sagaName = group.First().ContainingTypeName;
+
+			// Two sagas may share a class name across namespaces. The method is named after the class when
+			// that is unique, and after the whole type name otherwise, so the two never collide.
+			if (sagaGroups.Count(g => g.First().ContainingTypeName == sagaName) > 1)
+			{
+				var qualified = new StringBuilder(sagaType.Length);
+				foreach (var c in sagaType.StartsWith("global::", StringComparison.Ordinal) ? sagaType.Substring(8) : sagaType)
+				{
+					_ = qualified.Append(char.IsLetterOrDigit(c) ? c : '_');
+				}
+
+				sagaName = qualified.ToString();
+			}
+
 			var orderedSteps = group.OrderBy(static s => s.Order).ToList();
 
 			sb.AppendLine($"    /// <summary>");
@@ -165,7 +179,12 @@ public sealed class SagaRegistrationGenerator : IIncrementalGenerator
 			sb.AppendLine("        ArgumentNullException.ThrowIfNull(services);");
 			sb.AppendLine();
 			sb.AppendLine($"        // Register the saga class itself");
-			sb.AppendLine($"        services.AddTransient({sagaType});");
+			// A type name is not an expression: the registration takes typeof. A generic saga has no
+			// closed type to name here, so it is left to the code that knows its type arguments.
+			if (sagaType.IndexOf('<') < 0)
+			{
+				sb.AppendLine($"        services.AddTransient(typeof({sagaType}));");
+			}
 			sb.AppendLine();
 
 			foreach (var step in orderedSteps)

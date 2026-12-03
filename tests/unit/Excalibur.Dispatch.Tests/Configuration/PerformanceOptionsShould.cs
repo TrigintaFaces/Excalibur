@@ -41,31 +41,5 @@ public sealed class PerformanceOptionsShould
 
 
 
-	// --- ThreadingOptions ---
 
-	[Fact]
-	public void ThreadingOptions_DefaultValues_AreCorrect()
-	{
-		// Act
-		var options = new ThreadingOptions();
-
-		// Assert
-		options.DefaultMaxDegreeOfParallelism.ShouldBe(0);
-		options.PrefetchBufferSize.ShouldBe(0);
-	}
-
-	[Fact]
-	public void ThreadingOptions_AllProperties_AreSettable()
-	{
-		// Act
-		var options = new ThreadingOptions
-		{
-			DefaultMaxDegreeOfParallelism = 16,
-			PrefetchBufferSize = 64,
-		};
-
-		// Assert
-		options.DefaultMaxDegreeOfParallelism.ShouldBe(16);
-		options.PrefetchBufferSize.ShouldBe(64);
-	}
 }

@@ -123,7 +123,7 @@ public sealed class InboxMiddlewareTraceReparentShould
 			.Returns(new LeaseToken("test-lease"));
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, inboxStore: null, deduplicator, new DispatchJsonSerializer(), NullLogger<InboxMiddleware>.Instance);
+		return new InboxMiddleware(options, inboxStore: null, deduplicator, NullLogger<InboxMiddleware>.Instance);
 	}
 
 	private static IMessageContext CreateContext(string? traceParent)

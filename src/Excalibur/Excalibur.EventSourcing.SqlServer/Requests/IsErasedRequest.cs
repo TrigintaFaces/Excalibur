@@ -34,7 +34,7 @@ internal sealed class IsErasedRequest : DataRequestBase<IDbConnection, bool>
 		// folds to the sentinel). A bare `= @TenantId` (no COALESCE) would miss legacy NULL untenanted rows;
 		// an empty predicate reads across tenants — both are the mutants the tenant-isolation arms forbid.
 		var partition = KeyedTenantPartition.FromScope(scope);
-		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId";
+		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		// EventType tombstone marker is the centralized framework-controlled constant (closed value, no
@@ -42,8 +42,8 @@ internal sealed class IsErasedRequest : DataRequestBase<IDbConnection, bool>
 		var sql = $"""
 			SELECT CASE WHEN EXISTS (
 			    SELECT 1 FROM {qualifiedTable}
-			    WHERE AggregateId = @AggregateId
-			      AND AggregateType = @AggregateType
+			    WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			      AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType)
 			      AND EventType = '{ErasedEventMarker.EventType}'{tenantPredicate}
 			) THEN 1 ELSE 0 END
 			""";

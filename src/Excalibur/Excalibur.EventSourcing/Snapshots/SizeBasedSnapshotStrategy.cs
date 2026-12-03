@@ -15,7 +15,7 @@ namespace Excalibur.EventSourcing.Snapshots;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Creates a snapshot when the estimated memory size of an aggregate exceeds a threshold.
+/// Creates a snapshot when the size of the aggregate's snapshot payload exceeds a threshold.
 /// Useful for aggregates with large event payloads or many uncommitted events.
 /// </para>
 /// </remarks>
@@ -41,8 +41,6 @@ public sealed class SizeBasedSnapshotStrategy : ISnapshotStrategy
 	}
 
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	public bool ShouldCreateSnapshot(IAggregateRoot aggregate)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
@@ -52,8 +50,6 @@ public sealed class SizeBasedSnapshotStrategy : ISnapshotStrategy
 		return estimatedSize > _maxSizeInBytes;
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private static long EstimateAggregateSize(IAggregateRoot aggregate)
 	{
 		try
@@ -65,10 +61,9 @@ public sealed class SizeBasedSnapshotStrategy : ISnapshotStrategy
 				return aggregate.Version * 1024;
 			}
 
-			// Create a simple representation of the aggregate for size estimation
-			var snapshot = snapshotSupport.CreateSnapshot();
-			var json = JsonSerializer.Serialize(snapshot);
-			return Encoding.UTF8.GetByteCount(json);
+			// The size of the state a snapshot would persist: its payload, measured directly. No serializer is
+			// involved, so the estimate is trim- and AOT-safe.
+			return snapshotSupport.CreateSnapshot().Data.Length;
 		}
 		catch
 		{

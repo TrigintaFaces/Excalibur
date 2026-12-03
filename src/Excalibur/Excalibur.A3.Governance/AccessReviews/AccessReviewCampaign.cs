@@ -21,6 +21,7 @@ namespace Excalibur.A3.Governance;
 /// State transitions: <c>Created</c> -> <c>InProgress</c> -> <c>Completed</c> | <c>Expired</c>.
 /// </para>
 /// </remarks>
+[MessageName("AccessReviewCampaign")]
 internal sealed class AccessReviewCampaign : AggregateRoot, IAggregateRoot<AccessReviewCampaign, string>
 {
 	private readonly List<AccessReviewItem> _items = [];

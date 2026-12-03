@@ -24,6 +24,9 @@ namespace Excalibur.AuditLogging;
 internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 {
 	private readonly ConcurrentDictionary<string, AuditEvent> _eventsById = new(StringComparer.Ordinal);
+
+	// The position each record was stored at, so a verification can state which positions it examined.
+	private readonly ConcurrentDictionary<string, long> _sequenceByEventId = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<string, List<AuditEvent>> _eventsByTenant = new(StringComparer.Ordinal);
 	private readonly SemaphoreSlim _sequenceSemaphore = new(1, 1);
 	private readonly IAuditIntegrityStrategy _integrity;
@@ -37,6 +40,12 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 		TenantScope.FromContext(_tenantContext);
 
 	private long _sequenceNumber;
+
+	/// <summary>
+	/// Identity bound into page tokens. Per INSTANCE, deliberately: this store's sequences are its own
+	/// and mean nothing to another instance, so a token must not survive being presented elsewhere.
+	/// </summary>
+	private readonly string _storeIdentity = "memory:" + Guid.NewGuid().ToString("N");
 	private volatile bool _disposed;
 
 	/// <summary>
@@ -124,6 +133,8 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 				throw new InvalidOperationException($"Audit event with ID '{storedEvent.EventId}' already exists.");
 			}
 
+			_sequenceByEventId[storedEvent.EventId] = sequenceNumber;
+
 			var tenantEvents = _eventsByTenant.GetOrAdd(tenantKey, _ => []);
 			lock (tenantEvents)
 			{
@@ -167,40 +178,115 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 	}
 
 	/// <inheritdoc />
-	public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
+	public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(query);
 		cancellationToken.ThrowIfCancellationRequested();
 
 		// SECURITY: the partition is resolved from AMBIENT context, never from query.TenantId. Reading the
-		// caller's field made tenancy opt-in — omitting it returned every tenant's events, and naming
-		// another tenant returned theirs. Both are closed by never consulting it here.
-		IEnumerable<AuditEvent> events;
+		// caller field made tenancy opt-in -- omitting it returned every tenant events, and naming another
+		// tenant returned theirs. Both are closed by never consulting it here. The same resolved value is
+		// what a page token is checked against, so a token cannot carry a cursor across tenants.
+		var partition = ResolveTenantKey();
 
-		if (!_eventsByTenant.TryGetValue(ResolveTenantKey(), out var tenantEvents))
+		if (!_eventsByTenant.TryGetValue(partition, out var tenantEvents))
 		{
-			return Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+			return Task.FromResult(AuditPage.Empty);
 		}
 
+		List<AuditEvent> snapshot;
 		lock (tenantEvents)
 		{
-			events = tenantEvents.ToList();
+			snapshot = tenantEvents.ToList();
 		}
 
-		events = ApplyFilters(events, query);
+		// Insertion order IS sequence order: appends happen under this store sequence lock and the list is
+		// only ever appended to. One-based so zero can mean "before everything" for a first page. EventId
+		// is unique by construction, since the add is a TryAdd that refuses a duplicate.
+		var sequenceOf = new Dictionary<string, long>(snapshot.Count, StringComparer.Ordinal);
+		for (var index = 0; index < snapshot.Count; index++)
+		{
+			sequenceOf[snapshot[index].EventId] = index + 1;
+		}
 
-		// Apply ordering
-		events = query.OrderByDescending
-			? events.OrderByDescending(e => e.Timestamp)
-			: events.OrderBy(e => e.Timestamp);
+		var fingerprint = AuditPageTokenCodec.Fingerprint(query);
+		long watermark;
+		long cursorTicks;
+		long cursorSequence;
 
-		// Apply pagination
-		var result = events
-			.Skip(query.Skip)
-			.Take(query.MaxResults)
-			.ToList();
+		if (query.PageToken is null)
+		{
+			// The watermark CLOSES the enumeration set at this first page. Records appended after this
+			// instant are out of scope by construction rather than missed, which is what lets an export
+			// state what it is complete as of.
+			watermark = snapshot.Count;
+			cursorTicks = query.OrderByDescending ? long.MaxValue : long.MinValue;
+			cursorSequence = query.OrderByDescending ? long.MaxValue : 0;
+		}
+		else if (!AuditPageTokenCodec.TryOpen(
+			query.PageToken,
+			_storeIdentity,
+			fingerprint,
+			query.OrderByDescending,
+			partition,
+			out watermark,
+			out cursorTicks,
+			out cursorSequence))
+		{
+			throw new ArgumentException(
+				"The page token does not belong to this enumeration. A token continues one query, in one "
+				+ "direction, for one tenant, on the store that issued it, and is refused rather than "
+				+ "silently answered when any of those differ -- including when the caller own "
+				+ "authorization has since narrowed what the query may see. Begin a new enumeration with "
+				+ "no token.",
+				nameof(query));
+		}
 
-		return Task.FromResult<IReadOnlyList<AuditEvent>>(result);
+		// THE CURSOR IS THE COMPOSITE BECAUSE THE SORT IS. Ordering is timestamp-first with the sequence
+		// as tiebreaker, so a cursor naming the sequence alone would skip records: at (ts 10, seq 1),
+		// (ts 30, seq 2), (ts 20, seq 3) the ascending order is first, third, second, and a page ending on
+		// sequence 3 followed by "sequence greater than 3" loses the record at ts 30 outright.
+		var candidates = ApplyFilters(snapshot, query).Where(e =>
+		{
+			var sequence = sequenceOf[e.EventId];
+			if (sequence > watermark)
+			{
+				return false;
+			}
+
+			var ticks = e.Timestamp.UtcTicks;
+			return query.OrderByDescending
+				? ticks < cursorTicks || (ticks == cursorTicks && sequence < cursorSequence)
+				: ticks > cursorTicks || (ticks == cursorTicks && sequence > cursorSequence);
+		});
+
+		var ordered = query.OrderByDescending
+			? candidates.OrderByDescending(e => e.Timestamp).ThenByDescending(e => sequenceOf[e.EventId])
+			: candidates.OrderBy(e => e.Timestamp).ThenBy(e => sequenceOf[e.EventId]);
+
+		// One more than asked for, so "is there another page" is OBSERVED rather than guessed. Issuing a
+		// token whenever a page came back full hands the caller a round trip that returns nothing; never
+		// issuing one on a full page truncates the enumeration.
+		var taken = ordered.Take(query.MaxResults + 1).ToList();
+		var hasMore = taken.Count > query.MaxResults;
+		var records = hasMore ? taken.GetRange(0, query.MaxResults) : taken;
+
+		if (!hasMore || records.Count == 0)
+		{
+			return Task.FromResult(new AuditPage(records, null));
+		}
+
+		var last = records[^1];
+		var nextToken = AuditPageTokenCodec.Format(
+			_storeIdentity,
+			fingerprint,
+			query.OrderByDescending,
+			partition,
+			watermark,
+			last.Timestamp.UtcTicks,
+			sequenceOf[last.EventId]);
+
+		return Task.FromResult(new AuditPage(records, nextToken));
 	}
 
 	/// <inheritdoc />
@@ -234,6 +320,9 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 		CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
+
+		// Taken before the snapshot: everything stored before this instant is in it.
+		var coveredAsOf = DateTimeOffset.UtcNow;
 
 		// Chain verification is a tenant-scoped read like every other read path. The flat by-id index spans
 		// all tenants, so reading it here would report another tenant's event count and leak the identifier
@@ -292,7 +381,7 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 		// chain, which is the one case a stored trail cannot pin from within itself.
 		var successor = lastInRange + 1 < tenantSnapshot.Count ? tenantSnapshot[lastInRange + 1] : null;
 
-		return await AuditChainVerifier.VerifyAsync(
+		var result = await AuditChainVerifier.VerifyAsync(
 			_integrity,
 			[AuditChainPartition.FromList(anchorPriorTag, events, successor)],
 			startDate,
@@ -301,6 +390,15 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 			// of the window, so deletion, insertion and reordering are tested.
 			isHashChained: true,
 			cancellationToken).ConfigureAwait(false);
+
+		// The positions the records were stored at. A record this store did not store itself has none, and
+		// then the range is not stated rather than guessed.
+		return result.Outcome != AuditIntegrityOutcome.NoEventsInScope
+			&& _sequenceByEventId.TryGetValue(events[0].EventId, out var first)
+			&& _sequenceByEventId.TryGetValue(events[^1].EventId, out var last)
+			&& first <= last
+				? result.WithCoverage(first, last, coveredAsOf)
+				: result;
 	}
 
 	/// <inheritdoc />
@@ -336,6 +434,7 @@ internal sealed class InMemoryAuditStore : IAuditStore, IDisposable
 		try
 		{
 			_eventsById.Clear();
+			_sequenceByEventId.Clear();
 			_eventsByTenant.Clear();
 			_sequenceNumber = 0;
 		}

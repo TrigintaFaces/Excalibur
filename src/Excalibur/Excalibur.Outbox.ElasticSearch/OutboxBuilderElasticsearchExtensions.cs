@@ -51,11 +51,10 @@ public static class OutboxBuilderElasticsearchExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
 
-		var options = new ElasticsearchOutboxOptions();
-		var esBuilder = new ElasticSearchOutboxBuilder(options);
+		var esBuilder = new ElasticSearchOutboxBuilder(new ElasticsearchOutboxOptions());
 		configure(esBuilder);
 
-		RegisterOptionsAndServices(builder, esBuilder, options);
+		RegisterOptionsAndServices(builder, esBuilder);
 
 		return builder;
 	}
@@ -66,15 +65,23 @@ public static class OutboxBuilderElasticsearchExtensions
 		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IOutboxBuilder builder,
-		ElasticSearchOutboxBuilder esBuilder,
-		ElasticsearchOutboxOptions options)
+		ElasticSearchOutboxBuilder esBuilder)
 	{
-		// Register store-specific options from builder state
+		// Apply only what was set through the builder. Writing the builder's defaults here would overwrite
+		// configuration the application registered before this call, with nothing to say it had happened.
 		_ = builder.Services.Configure<ElasticsearchOutboxOptions>(opt =>
 		{
-			opt.IndexName = options.IndexName;
-			opt.RefreshPolicy = options.RefreshPolicy;
-			opt.DefaultBatchSize = options.DefaultBatchSize;
+			if (esBuilder.IndexNameValue is { } indexName)
+			{
+				opt.IndexName = indexName;
+			}
+
+			// The store serializes its own document, so header metadata goes to the store and not to a client:
+			// it then applies to a client the application supplied as much as to one built here.
+			if (esBuilder.SourceTypeInfoResolver is { } headerTypes)
+			{
+				opt.HeaderTypeInfoResolver = headerTypes;
+			}
 		});
 
 		// Register BindConfiguration if set
@@ -94,6 +101,9 @@ public static class OutboxBuilderElasticsearchExtensions
 
 		// Register ElasticsearchClient based on connection path
 		RegisterClientFromBuilder(builder.Services, esBuilder);
+
+		// Creates or checks the index when the host starts; the store makes the same check before first use.
+		_ = builder.Services.AddHostedService<OutboxIndexInitializer>();
 
 		// Register store services
 		// AddTenantAwareStore emits ITenantPartitionedCapability<IOutboxStore> as part of THIS registration,
@@ -129,25 +139,19 @@ public static class OutboxBuilderElasticsearchExtensions
 		{
 			var cloudId = esBuilder.CloudIdValue;
 			services.TryAddSingleton(_ => new ElasticsearchClient(new ElasticsearchClientSettings(
-                new Elastic.Transport.CloudNodePool(cloudId, credentials: null!),
-                sourceSerializer: (_, settings) => ElasticsearchOutboxSerializer.Create(settings, esBuilder.SourceTypeInfoResolver))));
+				new Elastic.Transport.CloudNodePool(cloudId, credentials: null!))));
 		}
 		else if (esBuilder.NodeUrisValue is not null)
 		{
 			var uris = esBuilder.NodeUrisValue;
-			services.TryAddSingleton(_ =>
-			{
-				var pool = new Elastic.Transport.StaticNodePool(uris);
-				return new ElasticsearchClient(new ElasticsearchClientSettings(pool,
-                    sourceSerializer: (_, settings) => ElasticsearchOutboxSerializer.Create(settings, esBuilder.SourceTypeInfoResolver)));
-			});
+			services.TryAddSingleton(_ => new ElasticsearchClient(new ElasticsearchClientSettings(
+				new Elastic.Transport.StaticNodePool(uris))));
 		}
 		else if (esBuilder.NodeUriValue is not null)
 		{
 			var uri = esBuilder.NodeUriValue;
 			services.TryAddSingleton(_ => new ElasticsearchClient(new ElasticsearchClientSettings(
-                new Elastic.Transport.SingleNodePool(uri),
-                sourceSerializer: (_, settings) => ElasticsearchOutboxSerializer.Create(settings, esBuilder.SourceTypeInfoResolver))));
+				new Elastic.Transport.SingleNodePool(uri))));
 		}
 		// If no connection configured, the store will use whatever ElasticsearchClient
 		// is already registered in DI (e.g., from the Data package).

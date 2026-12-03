@@ -419,24 +419,24 @@ public sealed class EndpointRouteBuilderExtensionsShould : UnitTestBase
 
 		public CancellationToken LastDispatchCancellationToken { get; private set; } = CancellationToken.None;
 
-		public Task<IMessageResult> DispatchAsync<TAction>(
+		public ValueTask<IMessageResult> DispatchAsync<TAction>(
 			TAction message,
 			IMessageContext context,
 			CancellationToken cancellationToken)
 			where TAction : IDispatchMessage
 		{
 			LastDispatchCancellationToken = cancellationToken;
-			return Task.FromResult(MessageResult.Success());
+			return new ValueTask<IMessageResult>(MessageResult.Success());
 		}
 
-		public Task<IMessageResult<TResponse>> DispatchAsync<TAction, TResponse>(
+		public ValueTask<MessageResult<TResponse>> DispatchAsync<TAction, TResponse>(
 			TAction message,
 			IMessageContext context,
 			CancellationToken cancellationToken)
 			where TAction : IDispatchAction<TResponse>
 		{
 			LastDispatchCancellationToken = cancellationToken;
-			return Task.FromResult(MessageResult.Success(default(TResponse)!));
+			return new ValueTask<MessageResult<TResponse>>(new MessageResult<TResponse>(MessageResult.Success(default(TResponse)!)));
 		}
 
 		public IAsyncEnumerable<TOutput> DispatchStreamingAsync<TDocument, TOutput>(

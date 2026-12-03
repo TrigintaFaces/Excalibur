@@ -48,6 +48,8 @@ internal sealed class MessageContextPool : IMessageContextPool
 			{
 				context.RequestServices = _serviceProvider;
 			}
+
+			context.MarkRented();
 			return context;
 		}
 
@@ -56,6 +58,8 @@ internal sealed class MessageContextPool : IMessageContextPool
 		{
 			pooledContext.RequestServices = _serviceProvider;
 		}
+
+		pooledContext.MarkRented();
 		return pooledContext;
 	}
 
@@ -72,6 +76,13 @@ internal sealed class MessageContextPool : IMessageContextPool
 	{
 		if (context is PooledMessageContext pooled)
 		{
+			// Returning is disposal, and disposal is safe to repeat. Without this a second return puts the same
+			// instance in the pool twice and two renters are handed one object.
+			if (pooled.IsReturned)
+			{
+				return;
+			}
+
 			var cache = s_threadLocalCache;
 			var count = s_threadLocalCacheCount;
 			if (cache is null)
@@ -83,6 +94,7 @@ internal sealed class MessageContextPool : IMessageContextPool
 			if (count < ThreadLocalCacheSize)
 			{
 				pooled.Reset();
+				pooled.MarkReturned();
 				cache[count] = pooled;
 				s_threadLocalCacheCount = count + 1;
 				return;
@@ -94,11 +106,30 @@ internal sealed class MessageContextPool : IMessageContextPool
 
 	private sealed class MessageContextPooledObjectPolicy(IServiceProvider serviceProvider) : PooledObjectPolicy<PooledMessageContext>
 	{
-		public override PooledMessageContext Create() => new(serviceProvider);
+		public override PooledMessageContext Create()
+		{
+			var context = new PooledMessageContext(serviceProvider);
+
+			// NORMALISE THE COLD PATH THROUGH THE SAME RESET THE RETURN PATH USES. MessageContext's
+			// constructor rejects a null message, so a freshly constructed instance necessarily starts
+			// holding the EmptyMessage sentinel, while an instance coming back from the pool has been
+			// Reset to null. Without this call the parameterless Rent() exposes DIFFERENT state on a
+			// cold rent than on a reused one, and IMessageContextPool.Rent promises Message unset --
+			// a promise only one of the two paths kept.
+			// Null is the unset value rather than the sentinel: Message is declared IDispatchMessage?,
+			// Reset already uses null, and consumers test it that way (InMemoryMessageBusAdapter:333
+			// reads `context.Message is null`). Unifying on the sentinel would have had to change all
+			// three.
+			// COST: this runs once per pool MISS, never per message, so the steady-state rent path is
+			// unchanged.
+			context.Reset();
+			return context;
+		}
 
 		public override bool Return(PooledMessageContext obj)
 		{
 			obj.Reset();
+			obj.MarkReturned();
 			return true;
 		}
 	}
@@ -108,7 +139,7 @@ internal sealed class MessageContextPool : IMessageContextPool
 	{
 		public void Initialize(IDispatchMessage message) => Message = message;
 
-		// PERF: base.Reset() already sets Message = null and Result = null,
+		// PERF: base.Reset() already sets Message = null,
 		// so no need to repeat those assignments here.
 		public new void Reset() => base.Reset();
 	}

@@ -48,7 +48,7 @@ Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.GetCountAsync(Sy
 Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.GetMessagesAsync(Excalibur.Dispatch.ErrorHandling.DeadLetterFilter! filter, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.ErrorHandling.DeadLetterMessage!>!>!
 Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.MarkAsReplayedAsync(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.ErrorHandling.DeadLetterReplayOutcome>!
 Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.ReleaseReplayClaimAsync(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.SqlServerDeadLetterStore(Microsoft.Extensions.Options.IOptions<Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterOptions!>! options, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore!>! logger) -> void
+Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.SqlServerDeadLetterStore(Microsoft.Extensions.Options.IOptions<Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterOptions!>! options, Excalibur.Dispatch.ITenantContext! tenantContext, Excalibur.Data.IDataAccessPolicyFactory! policyFactory, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore!>! logger) -> void
 Excalibur.Data.SqlServer.ErrorHandling.SqlServerDeadLetterStore.StoreAsync(Excalibur.Dispatch.ErrorHandling.DeadLetterMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.SqlServer.Persistence.ApplicationIntent
 Excalibur.Data.SqlServer.Persistence.ApplicationIntent.ReadOnly = 1 -> Excalibur.Data.SqlServer.Persistence.ApplicationIntent
@@ -125,7 +125,7 @@ Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.RecordRetry() -
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.RecordTransactionCommitted(string! transactionId, long durationMs) -> void
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.RecordTransactionRolledBack(string! transactionId, long durationMs) -> void
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.RecordTransactionStarted() -> void
-Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.SqlServerPersistenceMetrics(Microsoft.Extensions.Options.IOptions<Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceOptions!>! options) -> void
+Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.SqlServerPersistenceMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, Microsoft.Extensions.Options.IOptions<Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceOptions!>! options) -> void
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceMetrics.UpdateCdcLag(long lagSeconds) -> void
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceOptions
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceOptions.CommandTimeout.get -> int

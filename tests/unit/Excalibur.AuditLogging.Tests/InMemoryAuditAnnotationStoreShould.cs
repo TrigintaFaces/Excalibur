@@ -587,4 +587,68 @@ public sealed class InMemoryAuditAnnotationStoreShould
 
         _sut.AnnotatedEventCount.ShouldBe(50);
     }
+
+    // ========================================
+    // Paging order
+    // ========================================
+
+    [Fact]
+    public async Task Page_a_query_in_a_stable_total_order_rather_than_dictionary_order()
+    {
+        // The SQL sibling orders by event id before it pages (ORDER BY a.EventId). This store paged a
+        // ConcurrentDictionary enumeration directly, and that enumeration has NO defined order -- so two
+        // calls could return the same id on both pages and omit another WITH NO MUTATION AT ALL. That is a
+        // strictly worse failure than the offset hazard the two stores share: the offset only misbehaves
+        // when a row is inserted or deleted below the cursor, whereas an undefined order misbehaves on a
+        // quiet store, and a consumer who develops against this store and deploys against SQL Server gets
+        // different enumeration semantics from the same contract.
+        //
+        // The fixture TAGS IN NON-ORDINAL ORDER on purpose. If it inserted ascending, insertion order and
+        // sort order would coincide and the arm could not tell a correctly-ordered store from an
+        // accidentally-ordered one -- the same vacuity that makes an ascending-timestamp paging fixture
+        // blind to a broken cursor.
+        foreach (var eventId in new[] { "evt-5", "evt-1", "evt-4", "evt-2", "evt-3" })
+        {
+            await _sut.TagAsync(eventId, ["audit"], CancellationToken.None);
+        }
+
+        var query = new AuditAnnotationQuery { Tags = ["audit"], MaxResults = 2 };
+
+        var first = await _sut.QueryByAnnotationAsync(query, CancellationToken.None);
+        var second = await _sut.QueryByAnnotationAsync(query with { Skip = 2 }, CancellationToken.None);
+        var third = await _sut.QueryByAnnotationAsync(query with { Skip = 4 }, CancellationToken.None);
+
+        first.ShouldBe(
+            ["evt-1", "evt-2"],
+            customMessage: "a page must be cut from a defined total order, not from whatever order the "
+                + "backing dictionary happens to enumerate");
+        second.ShouldBe(["evt-3", "evt-4"]);
+        third.ShouldBe(["evt-5"]);
+    }
+
+    [Fact]
+    public async Task Return_every_matching_event_exactly_once_across_pages()
+    {
+        // The LIVENESS half, and it is the property an auditor actually depends on. An implementation that
+        // returned an empty page every time would satisfy a safety-only assertion about duplicates, and a
+        // store that imposed an order but dropped a row would satisfy the ordering arm above while losing
+        // evidence. Walking the pages must reconstruct the whole set, once each.
+        var expected = new[] { "evt-1", "evt-2", "evt-3", "evt-4", "evt-5" };
+        foreach (var eventId in new[] { "evt-5", "evt-1", "evt-4", "evt-2", "evt-3" })
+        {
+            await _sut.TagAsync(eventId, ["audit"], CancellationToken.None);
+        }
+
+        var query = new AuditAnnotationQuery { Tags = ["audit"], MaxResults = 2 };
+        var walked = new List<string>();
+        for (var skip = 0; skip < expected.Length; skip += 2)
+        {
+            walked.AddRange(await _sut.QueryByAnnotationAsync(query with { Skip = skip }, CancellationToken.None));
+        }
+
+        walked.ToArray().ShouldBe(
+            expected,
+            customMessage: "paging must neither duplicate nor drop a record; an audit enumeration that "
+                + "silently omits one is indistinguishable from an audit trail that never held it");
+    }
 }

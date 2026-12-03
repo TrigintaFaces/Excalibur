@@ -46,7 +46,7 @@ internal sealed class HandlerRegistryEntry(
 	/// </summary>
 	/// <value> A <see cref="Type" /> representing the handler implementation that will process the message. </value>
 	/// <remarks>
-	/// The handler type must implement the appropriate handler interface (IDispatchHandler, IDispatchAction, etc.) and be registered in the
+	/// The handler type must implement the appropriate handler interface (IActionHandler, IEventHandler, etc.) and be registered in the
 	/// dependency injection container for successful activation. This type information enables the framework to instantiate the correct
 	/// handler at runtime. DynamicallyAccessedMembers annotation preserves PublicProperties for reflection-based context injection.
 	/// </remarks>

@@ -140,7 +140,6 @@ public sealed partial class CloudEventMiddleware(
 			DesiredVersion = int.TryParse(context.DesiredVersion(), out var desired) ? desired : null,
 			DeliveryCount = context.GetDeliveryCount(),
 			Message = dispatchEvent,
-			Result = context.Result,
 			RequestServices = context.RequestServices,
 			ReceivedTimestampUtc = context.GetReceivedTimestampUtc() ?? default,
 			SentTimestampUtc = context.GetSentTimestampUtc(),
@@ -231,9 +230,16 @@ public sealed partial class CloudEventMiddleware(
 		}
 
 		// Extract correlation ID from extensions
-		if (cloudEvent["correlationid"] is string correlationId)
+		// Two producers write these: the direct conversion uses the bare name, the envelope converter the
+		// configured prefix. Accept either, bare first.
+		if ((cloudEvent["correlationid"] ?? cloudEvent[_options.DispatchExtensionPrefix + "correlationid"]) is string correlationId)
 		{
 			context.CorrelationId = correlationId;
+		}
+
+		if ((cloudEvent["causationid"] ?? cloudEvent[_options.DispatchExtensionPrefix + "causationid"]) is string causationId)
+		{
+			context.CausationId = causationId;
 		}
 
 		// Extract trace context from extensions

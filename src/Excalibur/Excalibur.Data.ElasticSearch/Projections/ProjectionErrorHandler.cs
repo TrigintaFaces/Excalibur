@@ -12,6 +12,7 @@ using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.Data.ElasticSearch.Resilience;
 
 using Elastic.Transport;
@@ -244,24 +245,42 @@ public sealed class ProjectionErrorHandler : IProjectionErrorHandler
 		cancellationToken.ThrowIfCancellationRequested();
 		try
 		{
-			var searchRequest = new SearchRequest(_errorIndexName)
-			{
-				Size = maxResults,
-				Query = BuildErrorQuery(fromDate, toDate, projectionType),
-				Sort = [new SortOptions { Field = new FieldSort("timestamp") { Order = SortOrder.Desc } }],
-			};
+			// Read as JSON this package deserializes with generated metadata, not through the client's source
+			// serializer: on a trimmed host that serializer cannot build the record.
+			var response = await FrameworkDocumentTransport
+				.SearchAsync(
+					_client,
+					_errorIndexName,
+					writer =>
+					{
+						writer.WriteNumber("size", maxResults);
+						writer.WriteStartObject("query");
+						writer.WriteStartObject("bool");
+						writer.WriteStartArray("must");
+						ManagementDocumentTransport.WriteDateRangeQuery(writer, "timestamp", fromDate, toDate);
+						if (!string.IsNullOrWhiteSpace(projectionType))
+						{
+							ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", projectionType);
+						}
 
-			var response = await _client.SearchAsync<ProjectionErrorRecord>(searchRequest, cancellationToken).ConfigureAwait(false);
+						writer.WriteEndArray();
+						writer.WriteEndObject();
+						writer.WriteEndObject();
+						ManagementDocumentTransport.WriteSort(writer, "timestamp", descending: true);
+					},
+					FrameworkDocumentJson.For<ProjectionErrorRecord>(),
+					scroll: null,
+					cancellationToken)
+				.ConfigureAwait(false);
 			cancellationToken.ThrowIfCancellationRequested();
 
-			if (!response.IsValidResponse || response.Documents == null)
+			if (!response.Success)
 			{
-				var errorMessage = response.ApiCallDetails?.OriginalException?.Message ?? "Unknown error";
-				_logger.LogWarning("Failed to retrieve projection error records: {Error}", errorMessage);
+				_logger.LogWarning("Failed to retrieve projection error records: {Error}", response.DebugInformation);
 				return [];
 			}
 
-			return response.Documents;
+			return [.. response.Hits.Select(static hit => hit.Source)];
 		}
 		catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
 		{
@@ -321,23 +340,6 @@ public sealed class ProjectionErrorHandler : IProjectionErrorHandler
 	}
 
 	/// <summary>
-	/// Builds a query for retrieving error records within a date range and optional projection type filter.
-	/// </summary>
-	private static Query BuildErrorQuery(DateTime fromDate, DateTime toDate, string? projectionType)
-	{
-		var queries = new List<Query> { new DateRangeQuery("timestamp") { Gte = fromDate, Lte = toDate } };
-
-		if (!string.IsNullOrWhiteSpace(projectionType))
-		{
-			queries.Add(new TermQuery { Field = "projectionType", Value = projectionType });
-		}
-
-		return queries.Count == 1
-			? queries[0]
-			: new BoolQuery { Must = queries.ToArray() };
-	}
-
-	/// <summary>
 	/// Stores a single error record in Elasticsearch.
 	/// </summary>
 	private async Task StoreErrorRecordAsync(ProjectionErrorRecord record, CancellationToken cancellationToken)
@@ -347,24 +349,33 @@ public sealed class ProjectionErrorHandler : IProjectionErrorHandler
 			await EnsureErrorIndexExistsAsync(cancellationToken).ConfigureAwait(false);
 			var writeIndex = await ResolveErrorWriteIndexAsync(cancellationToken).ConfigureAwait(false);
 
-			var request = new CreateRequest<ProjectionErrorRecord>(record, writeIndex.Index, record.Id)
-			{
-				Routing = writeIndex.Routing is null ? null : new Routing(writeIndex.Routing),
-			};
-			CreateResponse? response = null;
+			// Written as JSON this package serializes with generated metadata. Handed to the client's source
+			// serializer instead, the record is stored as an empty object on a trimmed host while the create
+			// reports success.
+			var query = writeIndex.Routing is null ? null : "routing=" + Uri.EscapeDataString(writeIndex.Routing);
+			DocumentWriteResult? response = null;
 			_ = await _indexRetry.ExecuteAsync(async token =>
 			{
-				request.RequestConfiguration = CreateSingleAttemptConfiguration();
-				response = await _client.CreateAsync(request, token).ConfigureAwait(false);
+				response = await FrameworkDocumentTransport
+					.CreateAsync(
+						_client,
+						writeIndex.Index,
+						record.Id,
+						record,
+						FrameworkDocumentJson.For<ProjectionErrorRecord>(),
+						query,
+						CreateSingleAttemptConfiguration(),
+						token)
+					.ConfigureAwait(false);
 				token.ThrowIfCancellationRequested();
-				return ProjectionErrorPersistenceRetry.IsUnsettledCreateOutcome(response.ApiCallDetails?.HttpStatusCode);
+				return ProjectionErrorPersistenceRetry.IsUnsettledCreateOutcome(response.Value.StatusCode);
 			}, cancellationToken).ConfigureAwait(false);
 
-			if (response is { IsValidResponse: false })
+			if (response is { Success: false })
 			{
 				_logger.LogWarning(
 					"Unable to confirm storage of projection error record: {Error}",
-					response.ApiCallDetails?.OriginalException?.Message ?? "Unknown error");
+					response.Value.DebugInformation);
 			}
 		}
 		catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -387,22 +398,26 @@ public sealed class ProjectionErrorHandler : IProjectionErrorHandler
 			var permanentFailures = 0;
 			_ = await _bulkRetry.ExecuteAsync(async token =>
 			{
-				var request = new BulkRequest(writeIndex.Index)
-				{
-					Routing = writeIndex.Routing is null ? null : new Routing(writeIndex.Routing),
-					Operations = [.. pending.Select(static record => (IBulkOperation)new BulkCreateOperation<ProjectionErrorRecord>(record) { Id = record.Id })],
-					RequestConfiguration = CreateSingleAttemptConfiguration(),
-				};
-				var response = await _client.BulkAsync(request, token).ConfigureAwait(false);
+				var response = await FrameworkDocumentTransport
+					.BulkAsync(
+						_client,
+						writeIndex.Index,
+						"create",
+						pending.Select(static record => new KeyValuePair<string?, ProjectionErrorRecord>(record.Id, record)),
+						FrameworkDocumentJson.For<ProjectionErrorRecord>(),
+						writeIndex.Routing,
+						CreateSingleAttemptConfiguration(),
+						token)
+					.ConfigureAwait(false);
 				token.ThrowIfCancellationRequested();
-				if (response.Items is null || response.Items.Count == 0)
+				if (response.Items.Count == 0)
 				{
 					// No interpretable item list, so this envelope says nothing about any record in it --
 					// including a 200, which is the correct status for a HEALTHY bulk response and is only
 					// uninterpretable because of the condition just tested. `pending` is untouched on this
 					// path, so it is still the full set or the last set a response validated; replaying it
 					// is not an arbitrary subset.
-					return ProjectionErrorPersistenceRetry.IsUnsettledBulkEnvelope(response.ApiCallDetails?.HttpStatusCode);
+					return ProjectionErrorPersistenceRetry.IsUnsettledBulkEnvelope(response.StatusCode);
 				}
 
 				// A malformed response supplies no authority to replay an arbitrary subset -- which is what
@@ -444,7 +459,7 @@ public sealed class ProjectionErrorHandler : IProjectionErrorHandler
 				var retryable = new List<ProjectionErrorRecord>();
 				foreach (var item in response.Items)
 				{
-					switch (ProjectionErrorPersistenceRetry.ClassifyBulkItem(item.Status, item.Error is not null))
+					switch (ProjectionErrorPersistenceRetry.ClassifyBulkItem(item.Status, item.HasError))
 					{
 						case ProjectionErrorPersistenceRetry.BulkItemOutcome.Stored:
 							break;

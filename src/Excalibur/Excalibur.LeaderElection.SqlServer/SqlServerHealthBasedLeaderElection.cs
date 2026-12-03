@@ -29,9 +29,10 @@ namespace Excalibur.LeaderElection.SqlServer;
 /// <para>
 /// When a leader reports unhealthy status and <c>StepDownWhenUnhealthy</c> is enabled,
 /// the leader will voluntarily release the lock, allowing a healthy candidate to take over.
+/// The candidate competes again at its next healthy report.
 /// </para>
 /// </remarks>
-public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLeaderElection, IAsyncDisposable
+public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLeaderElection, IFencingTokenFloor, IAsyncDisposable
 {
 	private static readonly LeaderElectionJsonContext JsonContext = LeaderElectionJsonContext.Default;
 
@@ -53,7 +54,7 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
         {
             lock (_lifetimeGate)
             {
-                return _lifetime ??= new HealthElectionLifetime(StartCoreAsync, _inner.StopAsync,
+                return _lifetime ??= new HealthElectionLifetime(StartCoreAsync, StopInnerAsync,
                     _inner.DisposeAsync, RemoveOwnedHealthAsync, _ddlGate.Dispose,
                     beforeStart: () => LeaderElectionNotifications.ThrowIfNotificationReentrant(_inner.NotificationsCompleted));
             }
@@ -65,6 +66,15 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
         if (Volatile.Read(ref _metadataWriteAttempted) == 0) { return; }
         await RemoveHealthRecordAsync(CandidateId, token).ConfigureAwait(false);
         Volatile.Write(ref _metadataWriteAttempted, 0);
+    }
+
+    // Set when an unhealthy report stopped the inner elector; a host stop ends the suspension with the candidacy.
+    private volatile bool _suspendedForHealth;
+
+    private Task StopInnerAsync(CancellationToken token)
+    {
+        _suspendedForHealth = false;
+        return _inner.StopAsync(token);
     }
 
     private async Task StartCoreAsync(CancellationToken token)
@@ -184,6 +194,10 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
         LogStarted(CandidateId);
     }
 
+	/// <inheritdoc />
+	ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+		_inner is IFencingTokenFloor floor ? floor.AdvanceFencingTokenAsync(observedHighWater, cancellationToken) : ValueTask.FromResult(false);
+
 	/// <inheritdoc/>
 	public async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -197,6 +211,7 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
         var copy = metadata is null ? null : new Dictionary<string, string>(metadata, StringComparer.Ordinal);
         var metadataJson = copy is null ? "{}" : JsonSerializer.Serialize(copy, JsonContext.IDictionaryStringString);
         var steppedDown = false;
+        var resumed = false;
         await Lifetime.MutateAsync(ct =>
         {
             Interlocked.Exchange(ref _metadataWriteAttempted, 1);
@@ -208,11 +223,37 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
             {
                 try { await _inner.StopAsync(CancellationToken.None).ConfigureAwait(false); }
                 catch (ObjectDisposedException) when (Lifetime.DisposalRequested) { }
+                // The candidacy is suspended, not ended: the next healthy report resumes it.
+                _suspendedForHealth = true;
                 steppedDown = true;
+            }
+            else if (isHealthy && _suspendedForHealth)
+            {
+                // Cleared BEFORE the start. Health reports are not serialised against each other, so a step-down
+                // can land while this start is still in flight; clearing afterwards would erase it and strand
+                // the candidate. A host stop clears it too (StopInnerAsync), and the lifetime stops the inner
+                // elector again after joining this effect, so a resume racing a stop cannot outlive the stop.
+                _suspendedForHealth = false;
+                try
+                {
+                    await _inner.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                    resumed = true;
+                }
+                catch (ObjectDisposedException) when (Lifetime.DisposalRequested) { }
+                catch
+                {
+                    // Still suspended, so the next healthy report tries again. The failed start is stopped
+                    // first: the inner elector refuses a new start until its previous run has settled.
+                    _suspendedForHealth = true;
+                    try { await _inner.StopAsync(CancellationToken.None).ConfigureAwait(false); }
+                    catch (ObjectDisposedException) when (Lifetime.DisposalRequested) { }
+                    throw;
+                }
             }
         }, cancellationToken).ConfigureAwait(false);
         LogHealthUpdated(CandidateId, isHealthy);
         if (steppedDown) { LogSteppingDown(CandidateId); }
+        if (resumed) { LogStarted(CandidateId); }
     }
 
 	/// <inheritdoc/>

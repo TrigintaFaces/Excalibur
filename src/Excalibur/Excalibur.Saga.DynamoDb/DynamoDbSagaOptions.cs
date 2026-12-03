@@ -74,6 +74,25 @@ public sealed class DynamoDbSagaOptions
 	public bool CreateTableIfNotExists { get; set; } = true;
 
 	/// <summary>
+	/// Gets or sets the table that holds the durable timeout store's saga scopes.
+	/// </summary>
+	/// <value>The timeout table name. Defaults to "saga_timeout_scopes".</value>
+	[Required]
+	public string TimeoutTableName { get; set; } = "saga_timeout_scopes";
+
+	/// <summary>
+	/// Gets or sets how long a claimed timeout stays leased to its processor before another may claim it.
+	/// </summary>
+	/// <value>The lease in seconds. Defaults to 120.</value>
+	/// <remarks>
+	/// DynamoDB offers no server clock, so leases are judged on each host's clock: a host whose clock runs
+	/// ahead of the claimer's by <c>d</c> sees the lease end <c>d</c> early. Keep host clock skew well below
+	/// this value. Hosted delivery renews each timeout's lease immediately before delivering it.
+	/// </remarks>
+	[Range(1, int.MaxValue)]
+	public int TimeoutLeaseSeconds { get; set; } = 120;
+
+	/// <summary>
 	/// Gets the AWS region endpoint.
 	/// </summary>
 	/// <returns>The AWS region endpoint, or null if not configured.</returns>

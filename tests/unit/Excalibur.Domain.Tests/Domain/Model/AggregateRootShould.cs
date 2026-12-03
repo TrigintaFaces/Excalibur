@@ -220,7 +220,7 @@ public sealed class AggregateRootShould
 		var aggregate = new TestStringAggregate();
 
 		// Act & Assert
-		_ = Should.Throw<ArgumentNullException>(() => aggregate.ApplyEvent(null!));
+		_ = Should.Throw<ArgumentNullException>(() => aggregate.ApplyEventForTest(null!));
 	}
 
 	[Fact]
@@ -323,8 +323,12 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with string key (uses AggregateRoot alias).
 	/// </summary>
+	[MessageName("TestStringAggregate")]
 	private sealed class TestStringAggregate : AggregateRoot
 	{
+		// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
+		public void ApplyEventForTest(IDomainEvent eventData) => ApplyEvent(eventData);
+
 		public string? LastValue { get; private set; }
 
 		public TestStringAggregate()
@@ -357,6 +361,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with Guid key.
 	/// </summary>
+	[MessageName("TestGuidAggregate")]
 	private sealed class TestGuidAggregate : AggregateRoot<Guid>
 	{
 		public TestGuidAggregate(Guid id) : base(id)
@@ -373,6 +378,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with int key.
 	/// </summary>
+	[MessageName("TestIntAggregate")]
 	private sealed class TestIntAggregate : AggregateRoot<int>
 	{
 		public TestIntAggregate(int id) : base(id)
@@ -389,6 +395,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with snapshot support.
 	/// </summary>
+	[MessageName("TestSnapshotAggregate")]
 	private sealed class TestSnapshotAggregate : AggregateRoot
 	{
 		public string? SnapshotData { get; private set; }

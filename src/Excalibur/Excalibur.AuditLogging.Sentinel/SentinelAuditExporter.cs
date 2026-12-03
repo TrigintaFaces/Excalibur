@@ -351,7 +351,7 @@ public sealed partial class SentinelAuditExporter : IAuditLogExporter
 	private string BuildSignature(string dateString, int contentLength)
 	{
 		var stringToSign = $"POST\n{contentLength}\napplication/json\nx-ms-date:{dateString}\n/api/logs";
-		var keyBytes = Convert.FromBase64String(_options.SharedKey);
+		var keyBytes = Convert.FromBase64String(_options.SharedKey!);
 		var encoding = new UTF8Encoding();
 		var messageBytes = encoding.GetBytes(stringToSign);
 

@@ -46,7 +46,11 @@ public interface IAuditAnnotationStore
 	/// <param name="eventId">The audit event to annotate.</param>
 	/// <param name="note">The note text.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
-	/// <returns>The identifier of the created annotation.</returns>
+	/// <returns>The identifier of an annotation successfully created by this store.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// A provider requiring an accessible parent event cannot create the annotation for this target.
+	/// Missing events and events outside the caller's scope are reported identically.
+	/// </exception>
 	Task<AuditAnnotationId> AnnotateAsync(string eventId, string note, CancellationToken cancellationToken);
 
 	/// <summary>

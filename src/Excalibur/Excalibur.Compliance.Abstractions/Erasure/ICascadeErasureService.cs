@@ -69,6 +69,40 @@ public sealed class CascadeErasureOptions
 	/// Default: false.
 	/// </summary>
 	public bool DryRun { get; set; }
+
+	/// <summary>
+	/// Gets or sets the legal basis recorded on the PRIMARY subject's erasure request.
+	/// Default: <see cref="ErasureLegalBasis.DataSubjectRequest"/>.
+	/// </summary>
+	public ErasureLegalBasis LegalBasis { get; set; } = ErasureLegalBasis.DataSubjectRequest;
+
+	/// <summary>
+	/// Gets or sets the legal basis recorded on each RELATED subject's erasure request.
+	/// </summary>
+	/// <value>
+	/// <see langword="null"/> by default. A related subject did not request its own erasure, so no basis is
+	/// assumed for it: a cascade that discovers any related subject while this is <see langword="null"/> is
+	/// refused before anything is filed. Each related request becomes a signed certificate stating this basis.
+	/// </value>
+	public ErasureLegalBasis? RelatedSubjectLegalBasis { get; set; }
+
+	/// <summary>
+	/// Gets or sets the type of every identifier in the cascade, primary and related.
+	/// Default: <see cref="DataSubjectIdType.UserId"/>.
+	/// </summary>
+	public DataSubjectIdType IdType { get; set; } = DataSubjectIdType.UserId;
+
+	/// <summary>
+	/// Gets or sets the tenant every request in the cascade is filed for, or <see langword="null"/> for the
+	/// ambient tenant.
+	/// </summary>
+	public string? TenantId { get; set; }
+
+	/// <summary>
+	/// Gets or sets the requester recorded on every request in the cascade.
+	/// Default: <c>CascadeErasureService</c>.
+	/// </summary>
+	public string RequestedBy { get; set; } = "CascadeErasureService";
 }
 
 /// <summary>

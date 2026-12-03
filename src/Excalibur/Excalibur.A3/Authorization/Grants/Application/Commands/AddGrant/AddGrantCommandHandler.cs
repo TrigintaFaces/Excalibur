@@ -4,6 +4,7 @@
 
 using Excalibur.A3.Audit;
 using Excalibur.A3.Exceptions;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Excalibur.A3.Authorization.Grants;
@@ -17,12 +18,13 @@ namespace Excalibur.A3.Authorization.Grants;
 /// by a key carrying that revision, so a read following this grant composes a different key and cannot serve the stale entry.
 /// </remarks>
 /// <param name="grantRepository"> The repository for managing grants. </param>
-internal sealed class AddGrantCommandHandler(IGrantRepository grantRepository)
+/// <param name="timeProvider"> The clock an existing grant's expiry is judged against. Defaults to <see cref="TimeProvider.System"/>. </param>
+internal sealed class AddGrantCommandHandler(IGrantRepository grantRepository, TimeProvider? timeProvider = null)
 	: IActionHandler<AddGrantCommand, AuditableResult<bool>>
 {
 
 	/// <inheritdoc />
-	public async Task<AuditableResult<bool>> HandleAsync(AddGrantCommand request, CancellationToken cancellationToken)
+	public async ValueTask<AuditableResult<bool>> HandleAsync(AddGrantCommand request, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Validate AccessToken is present
 		if (request.AccessToken is null)
@@ -47,7 +49,7 @@ internal sealed class AddGrantCommandHandler(IGrantRepository grantRepository)
 		// If grant exists, check if it's expired or active
 		if (existingGrant is not null)
 		{
-			if (existingGrant.IsExpired())
+			if (existingGrant.IsExpired((timeProvider ?? TimeProvider.System).GetUtcNow()))
 			{
 				// Delete expired grant and allow creating a new one
 				await grantRepository.DeleteAsync(existingGrant, cancellationToken).ConfigureAwait(false);

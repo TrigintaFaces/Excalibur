@@ -50,13 +50,11 @@ public sealed class AwsObservabilityServiceCollectionExtensionsShould
 		services.AddAwsObservability(options =>
 		{
 			options.ServiceName = "my-service";
-			options.Region = "us-west-2";
 		});
 
 		var provider = services.BuildServiceProvider();
 		var options = provider.GetRequiredService<IOptions<AwsObservabilityOptions>>();
 		options.Value.ServiceName.ShouldBe("my-service");
-		options.Value.Region.ShouldBe("us-west-2");
 	}
 
 	[Fact]

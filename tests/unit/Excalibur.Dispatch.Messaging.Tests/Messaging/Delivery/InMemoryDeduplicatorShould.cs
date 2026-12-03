@@ -28,19 +28,19 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		_sut = new InMemoryDeduplicator(
-			options,
+			options, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 	}
 
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullOptions() =>
 		Should.Throw<ArgumentNullException>(() => new InMemoryDeduplicator(
-			null!, NullLogger<InMemoryDeduplicator>.Instance));
+			null!, new global::Tests.Shared.Helpers.TestMeterFactory(), null, NullLogger<InMemoryDeduplicator>.Instance));
 
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullLogger() =>
 		Should.Throw<ArgumentNullException>(() => new InMemoryDeduplicator(
-			Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions()), null!));
+			Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions()), new global::Tests.Shared.Helpers.TestMeterFactory(), null, null!));
 
 	[Fact]
 	public async Task ReturnFalseForNewMessage()
@@ -154,7 +154,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	public void DisposeMultipleTimesSafely()
 	{
 		var opts = Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions());
-		var instance = new InMemoryDeduplicator(opts, NullLogger<InMemoryDeduplicator>.Instance);
+		var instance = new InMemoryDeduplicator(opts, new global::Tests.Shared.Helpers.TestMeterFactory(), null, NullLogger<InMemoryDeduplicator>.Instance);
 		Should.NotThrow(() =>
 		{
 			instance.Dispose();
@@ -181,13 +181,13 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	// ========================================
 
 	private static InMemoryDeduplicator CreateCappedDeduplicator(int maxEntries) =>
-		new(
+		new InMemoryDeduplicator(
 			Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions
 			{
 				EnableAutomaticCleanup = false,
 				CleanupInterval = TimeSpan.FromHours(1),
 				MaxEntries = maxEntries,
-			}),
+			}), new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 	[Fact]
@@ -248,6 +248,38 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 
 		(await sut.IsDuplicateAsync("msg-1", TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false))
 			.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task RecordALapsedHoldersCompletion_AndKeepItThroughTheSuccessorsRelease()
+	{
+		// The first delivery's claim lapses and a redelivery takes over. The first then succeeds: its effects
+		// happened, so its completion is recorded. The redelivery fails and releases its own claim: that must
+		// not erase the completion, and a third delivery must be refused as a duplicate.
+		var first = (await _sut.TryClaimAsync("msg-lapse", ShortExpiry, CancellationToken.None).ConfigureAwait(false))
+			.ShouldNotBeNull();
+
+		LeaseToken? second = null;
+		var deadline = DateTime.UtcNow + global::Tests.Shared.Infrastructure.TestTimeouts.Scale(ExpirationTimeout);
+		while (second is null && DateTime.UtcNow < deadline)
+		{
+			await Task.Delay(20).ConfigureAwait(false);
+			second = await _sut.TryClaimAsync("msg-lapse", TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false);
+		}
+
+		second.ShouldNotBeNull("the lapsed claim must be taken over by the redelivery");
+
+		// Liveness of the fence: the lapsed holder cannot release the successor's live claim.
+		(await _sut.ReleaseAsync("msg-lapse", first, CancellationToken.None).ConfigureAwait(false)).ShouldBeFalse();
+
+		(await _sut.CompleteAsync("msg-lapse", first, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue(
+			"the first delivery's handler finished; its completion must be recorded although its claim lapsed");
+		_ = await _sut.ReleaseAsync("msg-lapse", second.Value, CancellationToken.None).ConfigureAwait(false);
+
+		(await _sut.IsCompletedAsync("msg-lapse", CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue(
+			"the successor's release must not erase a recorded completion");
+		(await _sut.TryClaimAsync("msg-lapse", TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeNull("a third delivery of a completed message must be refused");
 	}
 
 	public void Dispose() => _sut.Dispose();

@@ -82,10 +82,13 @@ public sealed class PostgresSagaStoreContainerFixture : ContainerFixtureBase
 		// whose body contains semicolons, and splitting on them would submit its fragments as separate
 		// statements. Npgsql sends a multi-statement command in a single implicit transaction, which is also
 		// what a consumer running the file through psql gets.
-		var shippedDdl = await File.ReadAllTextAsync(ResolveShippedScriptPath()).ConfigureAwait(false);
+		foreach (var script in new[] { "01-SagaSchema.sql", "03-SagaTimeoutStore.sql" })
+		{
+			var shippedDdl = await File.ReadAllTextAsync(ResolveShippedScriptPath(script)).ConfigureAwait(false);
 
-		await using var command = new NpgsqlCommand(shippedDdl, connection);
-		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+			await using var command = new NpgsqlCommand(shippedDdl, connection);
+			_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+		}
 
 	}
 
@@ -94,14 +97,14 @@ public sealed class PostgresSagaStoreContainerFixture : ContainerFixtureBase
 	/// rather than falling back to an inline copy: a missing product script is the defect, not a licence to
 	/// invent a schema.
 	/// </summary>
-	private static string ResolveShippedScriptPath()
+	private static string ResolveShippedScriptPath(string script)
 	{
-		const string RelativePath = "src/Excalibur/Excalibur.Saga.Postgres/Scripts/01-SagaSchema.sql";
+		var relativePath = "src/Excalibur/Excalibur.Saga.Postgres/Scripts/" + script;
 
 		var directory = new DirectoryInfo(AppContext.BaseDirectory);
 		while (directory is not null)
 		{
-			var candidate = Path.Combine(directory.FullName, RelativePath.Replace('/', Path.DirectorySeparatorChar));
+			var candidate = Path.Combine(directory.FullName, relativePath.Replace('/', Path.DirectorySeparatorChar));
 			if (File.Exists(candidate))
 			{
 				return candidate;
@@ -112,7 +115,7 @@ public sealed class PostgresSagaStoreContainerFixture : ContainerFixtureBase
 
 		throw new FileNotFoundException(
 			$"The shipped Postgres saga DDL was not found by walking up from '{AppContext.BaseDirectory}' "
-			+ $"looking for '{RelativePath}'. This fixture provisions its schema from the script the package "
+			+ $"looking for '{relativePath}'. This fixture provisions its schema from the script the package "
 			+ "ships; it deliberately does not carry its own copy.");
 	}
 
@@ -136,6 +139,33 @@ public sealed class PostgresSagaStoreContainerFixture : ContainerFixtureBase
 		var truncateSql = $"TRUNCATE TABLE \"{Schema}\".\"{TableName}\" RESTART IDENTITY";
 		await using var command = new NpgsqlCommand(truncateSql, connection);
 		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Removes every saga timeout scope the durable timeout store wrote.
+	/// </summary>
+	public async Task CleanupTimeoutTableAsync()
+	{
+		await using var connection = CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = new NpgsqlCommand($"TRUNCATE TABLE \"{Schema}\".\"saga_timeout_scopes\"", connection);
+		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Replaces one timeout scope's document with one the store cannot read, keeping its discovery columns.
+	/// Returns the number of rows changed.
+	/// </summary>
+	public async Task<int> CorruptTimeoutScopeAsync(string tenantId, string sagaKey)
+	{
+		await using var connection = CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = new NpgsqlCommand(
+			$"UPDATE \"{Schema}\".\"saga_timeout_scopes\" SET document = '{{\"Timers\":5}}'::jsonb WHERE tenant_id = @t AND saga_key = @s",
+			connection);
+		_ = command.Parameters.AddWithValue("t", tenantId);
+		_ = command.Parameters.AddWithValue("s", sagaKey);
+		return await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>

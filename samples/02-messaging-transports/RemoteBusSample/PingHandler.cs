@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace RemoteBusSample;
 
 public sealed class PingHandler : IEventHandler<PingEvent>
 {
-	public Task HandleAsync(PingEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(PingEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 		Console.WriteLine($"Received event: {eventMessage.Message}");
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

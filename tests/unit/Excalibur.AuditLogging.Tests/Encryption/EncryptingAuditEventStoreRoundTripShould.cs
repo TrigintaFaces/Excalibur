@@ -61,7 +61,8 @@ public sealed class EncryptingAuditEventStoreRoundTripShould : IDisposable
         new(
             _innerStore,
             _encryption,
-            Microsoft.Extensions.Options.Options.Create(options ?? new AuditEncryptionOptions()));
+            Microsoft.Extensions.Options.Options.Create(options ?? new AuditEncryptionOptions()),
+            TestTenantHosts.UntenantedAuditHost());
 
     [Fact]
     public async Task Refuse_to_hand_back_a_stored_value_it_could_not_read_as_an_envelope()
@@ -241,7 +242,7 @@ public sealed class EncryptingAuditEventStoreRoundTripShould : IDisposable
             }, CancellationToken.None);
         }
 
-        var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(3);
         for (var i = 0; i < 3; i++)

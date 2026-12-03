@@ -16,6 +16,38 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 public static class AggregateHandlerServiceCollectionExtensions
 {
+    /// <summary>Registers an aggregate decision handler that returns the committed save result.</summary>
+    /// <typeparam name="TAggregate">The event-sourced aggregate type.</typeparam>
+    /// <typeparam name="TKey">The aggregate identifier type.</typeparam>
+    /// <typeparam name="TMessage">The command declaring a <see cref="SaveResult"/> response.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="resolveId">Resolves the aggregate identity from the command.</param>
+    /// <param name="decide">Invokes domain methods that raise events; it does not persist directly.</param>
+    /// <returns>The service collection for chaining.</returns>
+    /// <remarks>
+    /// The response preserves the repository's committed version, optional session token and projection
+    /// attestation. A no-event decision returns the repository's no-write result. Missing aggregates,
+    /// concurrency conflicts and cancellation retain their normal repository semantics. The scoped
+    /// handler uses statically compiled invocation; no process-wide invoker registration is required.
+    /// This registration does not itself stage or publish outgoing messages.
+    /// </remarks>
+    public static IServiceCollection AddAggregateHandlerWithResult<TAggregate, TKey, TMessage>(
+        this IServiceCollection services,
+        Func<TMessage, TKey> resolveId,
+        Func<TAggregate, TMessage, CancellationToken, Task> decide)
+        where TAggregate : class, IAggregateRoot<TKey>, IAggregateSnapshotSupport
+        where TKey : notnull
+        where TMessage : IDispatchAction<SaveResult>
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(resolveId);
+        ArgumentNullException.ThrowIfNull(decide);
+        RejectIncompatibleHandler<TMessage>(services, returnsResult: true);
+        services.TryAddSingleton(new AggregateHandlerDefinition<TAggregate, TKey, TMessage>(resolveId, decide));
+        services.TryAddScoped<IActionHandler<TMessage, SaveResult>, AggregateResultHandler<TAggregate, TKey, TMessage>>();
+        return services;
+    }
+
 	/// <summary>
 	/// Registers a Decider that routes <typeparamref name="TMessage"/> to an event-sourced
 	/// aggregate: resolve identity, load, decide, then save with optimistic concurrency.
@@ -48,6 +80,7 @@ public static class AggregateHandlerServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(services);
 		ArgumentNullException.ThrowIfNull(resolveId);
 		ArgumentNullException.ThrowIfNull(decide);
+		RejectIncompatibleHandler<TMessage>(services, returnsResult: false);
 
 		// Registered by implementation TYPE, not by a factory closure. The handler index is built from
 		// ServiceDescriptor.ImplementationType and ImplementationInstance; a factory registration supplies
@@ -62,4 +95,19 @@ public static class AggregateHandlerServiceCollectionExtensions
 
 		return services;
 	}
+
+    private static void RejectIncompatibleHandler<TMessage>(IServiceCollection services, bool returnsResult)
+    {
+        var incompatibleDefinition = returnsResult ? typeof(IActionHandler<>) : typeof(IActionHandler<,>);
+        foreach (var descriptor in services)
+        {
+            var serviceType = descriptor.ServiceType;
+            if (serviceType.IsGenericType && !serviceType.ContainsGenericParameters
+                && serviceType.GetGenericTypeDefinition() == incompatibleDefinition
+                && serviceType.GenericTypeArguments[0] == typeof(TMessage))
+            {
+                throw new InvalidOperationException($"Command '{typeof(TMessage)}' already has an incompatible void or result handler. Register one handler shape per command.");
+            }
+        }
+    }
 }

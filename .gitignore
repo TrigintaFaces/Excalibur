@@ -589,6 +589,16 @@ spec/tla/states/
 spec/tla/*_TTrace_*.bin
 spec/tla/*_TTrace_*.tla
 spec/tla/_Arm_*
+# check-models.sh GENERATES one module per refuted arm by copying a tracked model and rewriting its
+# MODULE line -- 57 of them at 2026-11-20, across prefixes _Arm_ _C_ _E_ _F_ _L_ _P_ _R_ _SR_ _T_.
+# Only _Arm_* was ignored, so every other family left untracked cruft after a run, and a generated
+# copy committed by accident would then silently diverge from the model it was generated FROM.
+# Ignoring the underscore prefix and negating the one tracked exception is deliberate: a list of
+# prefixes decays the moment somebody adds a family, which is how _C_ and _E_ came to be missing.
+spec/tla/_*.tla
+spec/tla/_*.cfg
+!spec/tla/_SelfTest.tla
+!spec/tla/_SelfTest.cfg
 spec/tla/_L_*
 spec/tla/_C_*
 spec/tla/subscription-roster/_SR_*

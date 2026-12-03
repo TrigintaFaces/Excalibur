@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Globalization;
+
 using System.Linq;
 
 using Excalibur.Dispatch;
@@ -465,4 +467,146 @@ public sealed class SqlServerFencedCompletionPathShould : IClassFixture<SqlServe
 
 		return new SqlServerOutboxStore(options, NullLogger<SqlServerOutboxStore>.Instance);
 	}
+
+	/// <summary>
+	/// SAFETY: the dead-lettered row records WHICH TENURE wrote it, not merely that a fence allowed it.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The fence governs WHETHER the write happens. Until this was fixed it recorded nothing about WHO
+	/// wrote it: the row's SET list carried Status, LastError, RetryCount, LastAttemptAt and nulled the
+	/// lease, and no token column. So a redrive tool could not distinguish a record written by the
+	/// legitimate tenure from one written by a superseded leader -- and redriving the latter is a duplicate
+	/// delivery of a message that never failed.
+	/// </para>
+	/// <para>
+	/// The Sent transition already stamped the token this way. Dead-letter is the terminal row an operator
+	/// actually reads, and it was the one arm that did not.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task StampTheWritingTenureOnTheDeadLetteredRow()
+	{
+		await EnsureReadyAsync();
+		var store = CreateStore("tenure-stamp");
+		var row = new OutboundMessage("Test.MessageType", [1], "test-queue");
+		await store.StageMessageAsync(row, CancellationToken.None);
+
+		// THE TOKEN IS DERIVED FROM THE CURRENT FENCE, NOT PINNED. Every test in this class shares one
+		// outbox table and therefore one table-scoped fence, so a literal token is order-dependent: a
+		// sibling arm that raises the high-water above it makes this write refuse, and the arm then
+		// measures a row nothing stamped. Measured the hard way -- pinned at 7 this passed alone and failed
+		// in combination with SqlServerClaimCompletionShould.
+		var tenure = await NextTenureAboveTheFenceAsync();
+
+		(await store.MarkDeadLetteredAsync(row.Id, "stamped", 1, tenure, CancellationToken.None))
+			.ShouldBe(
+				OutboxCompletionOutcome.Applied,
+				"the write must actually apply, or the stamp assertion below measures a row nothing wrote.");
+
+		(await ReadFencingTokenAsync(row.Id)).ShouldBe(
+			tenure,
+			"the dead-lettered row must name the tenure that wrote it. Without it a redrive tool cannot tell "
+			+ "a legitimate terminal record from one a superseded leader wrote, and redriving the latter "
+			+ "delivers a message that never failed a second time.");
+	}
+
+	/// <summary>
+	/// SAFETY: a superseded tenure's refused write leaves the stamp alone.
+	/// </summary>
+	/// <remarks>
+	/// A refusal that still stamped would be worse than no stamp at all: the row would name the tenure
+	/// whose write was REJECTED, which is precisely the wrong answer to the question the column exists to
+	/// answer.
+	/// </remarks>
+	[Fact]
+	public async Task NotStampASupersededTenureThatWasRefused()
+	{
+		await EnsureReadyAsync();
+		var store = CreateStore("tenure-stamp-refused");
+		var row = new OutboundMessage("Test.MessageType", [1], "test-queue");
+		await store.StageMessageAsync(row, CancellationToken.None);
+
+		// Raise the TABLE's fence to a high tenure using a DIFFERENT message, so this row stays
+		// non-terminal. The fence is scoped to the outbox table, not to a row, which is what makes this
+		// arrangement possible without a claim.
+		var high = await NextTenureAboveTheFenceAsync();
+		var other = new OutboundMessage("Test.MessageType", [1], "test-queue");
+		await store.StageMessageAsync(other, CancellationToken.None);
+		(await store.MarkDeadLetteredAsync(other.Id, "high-tenure", 1, high, CancellationToken.None))
+			.ShouldBe(
+				OutboxCompletionOutcome.Applied,
+				"the high tenure's own write must apply, or the fence was never raised and the refusal below "
+				+ "would be measuring nothing.");
+
+		// A superseded tenure now tries to dead-letter OUR row.
+		// Strictly below the fence just raised, so it must be refused.
+		var refused = await store.MarkDeadLetteredAsync(row.Id, "stale", 1, high - 1, CancellationToken.None);
+		refused.ShouldNotBe(
+			OutboxCompletionOutcome.Applied,
+			"a tenure below the fence must be refused, or this arm is measuring the honest path.");
+
+		(await ReadFencingTokenAsync(row.Id)).ShouldNotBe(
+			high - 1,
+			"a refused write must not stamp. A row naming the tenure whose write was REJECTED is a worse "
+			+ "answer than no stamp at all.");
+	}
+
+	/// <summary>
+	/// LIVENESS: an unfenced dead-letter still applies.
+	/// </summary>
+	/// <remarks>
+	/// A host with no fencing configured has no tenure, so there is nothing to record -- but it must still
+	/// be able to dead-letter. Without this arm, a stamp implemented as a required parameter would make the
+	/// unfenced path fail outright, and the two safety arms above would still pass.
+	/// </remarks>
+	[Fact]
+	public async Task StillDeadLetterWhenTheHostHasNoFencingConfigured()
+	{
+		await EnsureReadyAsync();
+		var store = CreateStore("tenure-stamp-unfenced");
+		var row = new OutboundMessage("Test.MessageType", [1], "test-queue");
+		await store.StageMessageAsync(row, CancellationToken.None);
+
+		await store.MarkDeadLetteredAsync(row.Id, "unfenced", 2, CancellationToken.None);
+
+		(await ReadStatusAsync(row.Id)).ShouldBe(
+			StatusDeadLettered,
+			"an unfenced host must still be able to dead-letter -- the stamp is diagnostic, not a gate.");
+	}
+
+	/// <summary>
+	/// Returns a tenure strictly above the table's current fence high-water.
+	/// </summary>
+	/// <remarks>
+	/// The fence is scoped to the outbox TABLE and every arm in this class shares one, so its high-water
+	/// only ever rises as arms run. Any arm that needs its own write to APPLY has to present a token above
+	/// whatever earlier arms left, and any arm that needs a write REFUSED has to present one below it.
+	/// Deriving both from the live value is what makes those arms independent of execution order.
+	/// </remarks>
+	// CA2100 suppressed for this one statement: the schema name is an identifier, which no engine accepts
+	// as a parameter, and it comes from the test fixture rather than any caller.
+#pragma warning disable CA2100
+	private async Task<long> NextTenureAboveTheFenceAsync()
+	{
+		await using var connection = _fixture.CreateConnection();
+		await connection.OpenAsync();
+		await using var command = new SqlCommand(
+			$"SELECT ISNULL(MAX(HighWaterToken), 0) FROM [{_fixture.SchemaName}].[OutboxFence]", connection);
+		var scalar = await command.ExecuteScalarAsync();
+		var current = scalar is null or DBNull ? 0L : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+		return current + 100L;
+	}
+#pragma warning restore CA2100
+	private async Task<long?> ReadFencingTokenAsync(string id)
+	{
+		await using var connection = _fixture.CreateConnection();
+		await connection.OpenAsync();
+		await using var command = new SqlCommand(
+			"SELECT FencingToken FROM [dbo].[OutboxMessages] WHERE Id = @id", connection);
+		_ = command.Parameters.Add(new SqlParameter("@id", id));
+		var scalar = await command.ExecuteScalarAsync();
+		return scalar is null or DBNull ? null : (long)scalar;
+	}
+
 }

@@ -11,6 +11,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Tests.Shared.Fixtures;
+using Tests.Shared.Helpers;
 
 using Xunit;
 
@@ -192,8 +193,11 @@ public sealed class SqlServerDeadLetterQueueTenantProvenanceShould(SqlServerCont
 		replayedUnder.ShouldBe(TenantA, "the round trip must land back in the originating tenant");
 	}
 
-	[Fact]
-	public async Task RefuseTheScopedReadPathToAForeignTenantsEntryWhileTheNamedOperatorSeamReachesIt()
+	[Theory]
+	[InlineData(TenantA, TenantB)]
+	[InlineData(TenantA, TenantA + " ")]
+	[InlineData(TenantA + " ", TenantA)]
+	public async Task RefuseTheScopedReadPathToAForeignTenantsEntryWhileTheNamedOperatorSeamReachesIt(string ownerTenant, string readerTenant)
 	{
 		// This is the arm that was PARKED because the contract was not written down. It is written down now:
 		// IDeadLetterQueue states it is tenant-scoped, and estate-wide inspection lives on the admin surface
@@ -201,14 +205,41 @@ public sealed class SqlServerDeadLetterQueueTenantProvenanceShould(SqlServerCont
 		// is attributable to the operation called and to nothing else.
 		await EnsureSchemaAsync().ConfigureAwait(false);
 
-		var entryId = await QueueFor(TenantA).EnqueueAsync(
+		// A padded tenant cannot author a row through the store any more: an owner differing from its reader
+		// only by trailing whitespace is PLANTED — enqueued under a throwaway tenant, then re-stamped with the
+		// raw client — so the stored-row property under test (the reader's "T" predicate must not match a
+		// stored "T ") is still exercised against the real engine.
+		var ownerPadded = ownerTenant != ownerTenant.Trim();
+		var writer = ownerPadded ? $"staging-{Guid.NewGuid():N}" : ownerTenant;
+		var entryId = await QueueFor(writer).EnqueueAsync(
 			new OrderPayload("order-3"), DeadLetterReason.MaxRetriesExceeded, CancellationToken.None)
 			.ConfigureAwait(false);
+		if (ownerPadded)
+		{
+			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "dbo.DeadLetterQueue", writer, ownerTenant)
+				.ConfigureAwait(false)).ShouldBe(1);
+		}
+
+		if (readerTenant != readerTenant.Trim())
+		{
+			// A padded READER is no longer a caller the store admits: every scoped door refuses it before any
+			// SQL runs, so it cannot read, list or replay the entry — the strongest form of this arm's safety.
+			var padded = QueueFor(readerTenant, _ => throw new InvalidOperationException("Padded reader replay executed"));
+			_ = await Should.ThrowAsync<ArgumentException>(() => padded.GetEntryAsync(entryId, CancellationToken.None)).ConfigureAwait(false);
+			_ = await Should.ThrowAsync<ArgumentException>(() => padded.GetEntriesAsync(CancellationToken.None)).ConfigureAwait(false);
+			_ = await Should.ThrowAsync<ArgumentException>(() => padded.ReplayAsync(entryId, CancellationToken.None)).ConfigureAwait(false);
+
+			// LIVENESS — the entry is there, the operator seam reaches it, and its owner still reads it.
+			(await QueueFor(TenantB).GetAllTenantsEntryAsync(entryId, CancellationToken.None).ConfigureAwait(false))
+				.ShouldNotBeNull().Id.ShouldBe(entryId);
+			(await QueueFor(ownerTenant).GetEntryAsync(entryId, CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull();
+			return;
+		}
 
 		// SAFETY — the SCOPED read refuses a foreign tenant's entry. Entries carry the failed message body,
 		// so this is the half that must not regress: RED if the scoped path is ever widened back to the
 		// estate, which is exactly what an unconditional predicate-less query would do.
-		var scopedMiss = await QueueFor(TenantB).GetEntryAsync(entryId, CancellationToken.None)
+		var scopedMiss = await QueueFor(readerTenant).GetEntryAsync(entryId, CancellationToken.None)
 			.ConfigureAwait(false);
 		scopedMiss.ShouldBeNull(
 			"a tenant-scoped caller must not read another tenant's dead-letter entry, body included");
@@ -221,6 +252,19 @@ public sealed class SqlServerDeadLetterQueueTenantProvenanceShould(SqlServerCont
 		operatorHit.ShouldNotBeNull(
 			"the named estate-wide seam must reach the same entry — otherwise the miss above proves nothing");
 		operatorHit.Id.ShouldBe(entryId);
+		(await QueueFor(readerTenant).GetEntriesAsync(CancellationToken.None).ConfigureAwait(false)).ShouldBeEmpty();
+		(await QueueFor(readerTenant, _ => throw new InvalidOperationException("Foreign replay executed"))
+			.ReplayAsync(entryId, CancellationToken.None).ConfigureAwait(false)).ShouldBeFalse();
+		if (ownerPadded)
+		{
+			// The planted owner cannot be addressed through a scoped door; its row is proven intact by raw SQL.
+			(await RawPaddedTenant.CountAsync(_fixture.ConnectionString, "dbo.DeadLetterQueue", ownerTenant,
+				"Id = @v AND IsReplayed = 0", entryId).ConfigureAwait(false)).ShouldBe(1);
+		}
+		else
+		{
+			(await QueueFor(ownerTenant).GetEntryAsync(entryId, CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull();
+		}
 	}
 
 	// The arm above was PARKED while the tenancy contract for GetEntryAsync/ReplayAsync was undecided:
@@ -233,10 +277,12 @@ public sealed class SqlServerDeadLetterQueueTenantProvenanceShould(SqlServerCont
 	/// The caller's tenant, or <see langword="null"/> for an operator with no tenant established.
 	/// </param>
 	/// <param name="replayHandler">The handler invoked on replay.</param>
+	/// <param name="connectionFactory">Optional connection factory for controlled interleavings.</param>
 	/// <returns>A queue for that caller.</returns>
-	private SqlServerDeadLetterQueue QueueFor(string? tenantId, Func<object, Task>? replayHandler = null) =>
+	private SqlServerDeadLetterQueue QueueFor(string? tenantId, Func<object, Task>? replayHandler = null,
+		Func<SqlConnection>? connectionFactory = null) =>
 		new(
-			() => new SqlConnection(_fixture.ConnectionString),
+			connectionFactory ?? (() => new SqlConnection(_fixture.ConnectionString)),
 			new SqlServerDeadLetterQueueOptions(),
 			NullLogger<SqlServerDeadLetterQueue>.Instance,
 			// The operator is modelled as the reserved untenanted partition: it is the term an absent
@@ -267,34 +313,84 @@ public sealed class SqlServerDeadLetterQueueTenantProvenanceShould(SqlServerCont
 		await using var connection = new SqlConnection(_fixture.ConnectionString);
 		await connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
 
-		// Mirrors Excalibur.Outbox.SqlServer/Scripts/001_CreateOutboxSchema.sql — TenantId is NOT NULL with no
-		// default and is part of the primary key. Kept in lockstep with the shipped DDL (F-5: fixture DDL is a
-		// sibling artifact of a schema change).
-		_ = await connection.ExecuteAsync("""
-			IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterQueue]') AND type = N'U')
-			BEGIN
-			    CREATE TABLE [dbo].[DeadLetterQueue] (
-			        Id                     UNIQUEIDENTIFIER NOT NULL,
-			        TenantId               NVARCHAR(255)   NOT NULL,
-			        MessageType            NVARCHAR(500)   NOT NULL,
-			        Payload                VARBINARY(MAX)  NOT NULL,
-			        Reason                 INT             NOT NULL,
-			        ExceptionMessage       NVARCHAR(MAX)   NULL,
-			        ExceptionStackTrace    NVARCHAR(MAX)   NULL,
-			        EnqueuedAt             DATETIMEOFFSET  NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-			        OriginalAttempts       INT             NOT NULL DEFAULT 0,
-			        Metadata               NVARCHAR(MAX)   NULL,
-			        CorrelationId          NVARCHAR(255)   NULL,
-			        CausationId            NVARCHAR(255)   NULL,
-			        SourceQueue            NVARCHAR(255)   NULL,
-			        IsReplayed             BIT             NOT NULL DEFAULT 0,
-			        ReplayedAt             DATETIMEOFFSET  NULL,
-			        CONSTRAINT PK_DeadLetterQueue PRIMARY KEY (Id, TenantId)
-			    );
-			END
-			""").ConfigureAwait(false);
-
+		foreach (var batch in ShippedSchemaScript.ReadSqlCmdBatches(
+			"src/Excalibur/Excalibur.Outbox.SqlServer/Scripts/001_CreateOutboxSchema.sql"))
+		{
+			_ = await connection.ExecuteAsync(batch).ConfigureAwait(false);
+		}
 		_ = await connection.ExecuteAsync("DELETE FROM [dbo].[DeadLetterQueue]").ConfigureAwait(false);
+	}
+
+	[Fact]
+	public async Task KeepSameIdTrailingSpaceTenantsIndependentAndRejectAmbiguousAdminOperations()
+	{
+		await EnsureSchemaAsync().ConfigureAwait(false);
+		var id = await QueueFor(TenantA).EnqueueAsync(new OrderPayload("shared-id"),
+			DeadLetterReason.MaxRetriesExceeded, CancellationToken.None).ConfigureAwait(false);
+		await using (var connection = new SqlConnection(_fixture.ConnectionString))
+		{
+			await connection.OpenAsync().ConfigureAwait(false);
+			_ = await connection.ExecuteAsync("""
+				INSERT INTO dbo.DeadLetterQueue (Id, TenantId, MessageType, Payload, Reason, Metadata)
+				SELECT Id, @Tenant, MessageType, Payload, Reason, Metadata FROM dbo.DeadLetterQueue WHERE Id = @Id
+				""", new { Tenant = TenantA + " ", Id = id }).ConfigureAwait(false);
+		}
+		var observed = new List<string?>();
+		Task Replay(object _) { observed.Add(TenantContextHolder.Current); return Task.CompletedTask; }
+		// The padded sibling was planted by raw SQL above: no scoped door admits "tenant-A " any more, so its
+		// row is observed by exact (value AND byte length) raw counts, and the store acts only as "tenant-A".
+		var padded = TenantA + " ";
+		Task<int> PaddedRows(bool replayed) => RawPaddedTenant.CountAsync(_fixture.ConnectionString,
+			"dbo.DeadLetterQueue", padded, "Id = @v AND IsReplayed = " + (replayed ? "1" : "0"), id);
+		var first = QueueFor(TenantA, Replay);
+		var admin = QueueFor(null, Replay);
+		(await first.GetEntryAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull().TenantId.ShouldBe(TenantA);
+		(await PaddedRows(replayed: false).ConfigureAwait(false)).ShouldBe(1);
+		_ = await Should.ThrowAsync<ArgumentException>(() => QueueFor(padded, Replay).GetEntryAsync(id, CancellationToken.None)).ConfigureAwait(false);
+		await Should.ThrowAsync<InvalidOperationException>(() => admin.GetAllTenantsEntryAsync(id, CancellationToken.None)).ConfigureAwait(false);
+		await Should.ThrowAsync<InvalidOperationException>(() => admin.ReplayAllTenantsEntryAsync(id, CancellationToken.None)).ConfigureAwait(false);
+		await Should.ThrowAsync<InvalidOperationException>(() => admin.PurgeAsync(id, CancellationToken.None)).ConfigureAwait(false);
+		observed.ShouldBeEmpty();
+		await Should.ThrowAsync<InvalidOperationException>(() =>
+			QueueFor(TenantA, _ => throw new InvalidOperationException("Before external effect"))
+				.ReplayAsync(id, CancellationToken.None)).ConfigureAwait(false);
+		(await first.GetEntryAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull().IsReplayed.ShouldBeFalse();
+		(await PaddedRows(replayed: false).ConfigureAwait(false)).ShouldBe(1);
+		(await first.ReplayAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		observed.ShouldBe(new[] { TenantA });
+		(await first.GetEntryAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull().IsReplayed.ShouldBeTrue();
+		// SAFETY — replaying "tenant-A" marked only its own row: the same-id padded sibling is untouched.
+		(await PaddedRows(replayed: false).ConfigureAwait(false)).ShouldBe(1);
+		(await PaddedRows(replayed: true).ConfigureAwait(false)).ShouldBe(0);
+		(await first.ReplayAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task PurgeOnlyTheResolvedTenantWhenATrailingSpaceSiblingAppearsAfterLookup()
+	{
+		await EnsureSchemaAsync().ConfigureAwait(false);
+		var id = await QueueFor(TenantA).EnqueueAsync(new OrderPayload("purge-interleaving"),
+			DeadLetterReason.MaxRetriesExceeded, CancellationToken.None).ConfigureAwait(false);
+		var connections = 0;
+		SqlConnection Factory()
+		{
+			if (++connections == 2)
+			{
+				// The synchronous factory boundary is after lookup and before the purge statement.
+				using var insertConnection = new SqlConnection(_fixture.ConnectionString);
+				_ = insertConnection.Execute("""
+					INSERT INTO dbo.DeadLetterQueue (Id, TenantId, MessageType, Payload, Reason, Metadata)
+					SELECT Id, @Tenant, MessageType, Payload, Reason, Metadata FROM dbo.DeadLetterQueue WHERE Id = @Id
+					""", new { Tenant = TenantA + " ", Id = id });
+			}
+			return new SqlConnection(_fixture.ConnectionString);
+		}
+		(await QueueFor(null, connectionFactory: Factory).PurgeAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		connections.ShouldBe(2);
+		(await QueueFor(TenantA).GetEntryAsync(id, CancellationToken.None).ConfigureAwait(false)).ShouldBeNull();
+		// The sibling planted mid-purge survives; it is counted exactly by raw SQL since no door admits it.
+		(await RawPaddedTenant.CountAsync(_fixture.ConnectionString, "dbo.DeadLetterQueue", TenantA + " ", "Id = @v", id)
+			.ConfigureAwait(false)).ShouldBe(1);
 	}
 
 	private sealed record OrderPayload(string OrderId);

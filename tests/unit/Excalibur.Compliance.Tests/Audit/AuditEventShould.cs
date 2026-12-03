@@ -283,7 +283,7 @@ public sealed class AuditQueryShould
 		query.Action.ShouldBeNull();
 		query.IpAddress.ShouldBeNull();
 		query.MaxResults.ShouldBe(100);
-		query.Skip.ShouldBe(0);
+		query.PageToken.ShouldBeNull();
 		query.OrderByDescending.ShouldBeTrue();
 	}
 
@@ -307,7 +307,7 @@ public sealed class AuditQueryShould
 			Action = "Login",
 			IpAddress = "10.0.0.1",
 			MaxResults = 50,
-			Skip = 10,
+			PageToken = "a-token",
 			OrderByDescending = false
 		};
 
@@ -317,7 +317,7 @@ public sealed class AuditQueryShould
 		query.Outcomes!.Count.ShouldBe(1);
 		query.ActorId.ShouldBe("user-1");
 		query.MaxResults.ShouldBe(50);
-		query.Skip.ShouldBe(10);
+		query.PageToken.ShouldBe("a-token");
 		query.OrderByDescending.ShouldBeFalse();
 	}
 }

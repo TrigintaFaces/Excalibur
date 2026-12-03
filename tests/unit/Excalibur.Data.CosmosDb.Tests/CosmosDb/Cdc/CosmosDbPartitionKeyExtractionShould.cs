@@ -225,10 +225,10 @@ public sealed class CosmosDbPartitionKeyExtractionShould : UnitTestBase
 	}
 
 	[Theory]
-	[InlineData("/tenant", """{"metadata":{"operationType":"create"},"current":{"id":"d1","tenant":42}}""", "42", CosmosDbPartitionKeyKind.Number)]
-	[InlineData("/tenant/id", """{"metadata":{"operationType":"create"},"current":{"id":"d1","tenant":{"id":"t1"}}}""", "t1", CosmosDbPartitionKeyKind.String)]
-	[InlineData("/archived", """{"metadata":{"operationType":"create"},"current":{"id":"d1","archived":false}}""", "false", CosmosDbPartitionKeyKind.Boolean)]
-	[InlineData("/tenant", """{"metadata":{"operationType":"create"},"current":{"id":"d1","tenant":"t1"}}""", "t1", CosmosDbPartitionKeyKind.String)]
+	[InlineData("/tenant", """{"metadata":{"operationType":"create","crts":1700000000,"lsn":1},"current":{"id":"d1","tenant":42}}""", "42", CosmosDbPartitionKeyKind.Number)]
+	[InlineData("/tenant/id", """{"metadata":{"operationType":"create","crts":1700000000,"lsn":1},"current":{"id":"d1","tenant":{"id":"t1"}}}""", "t1", CosmosDbPartitionKeyKind.String)]
+	[InlineData("/archived", """{"metadata":{"operationType":"create","crts":1700000000,"lsn":1},"current":{"id":"d1","archived":false}}""", "false", CosmosDbPartitionKeyKind.Boolean)]
+	[InlineData("/tenant", """{"metadata":{"operationType":"create","crts":1700000000,"lsn":1},"current":{"id":"d1","tenant":"t1"}}""", "t1", CosmosDbPartitionKeyKind.String)]
 	public void CarryThePartitionKeyOnEventsBuiltByTheAllVersionsProcessor(
 		string partitionKeyPath,
 		string documentJson,
@@ -255,9 +255,10 @@ public sealed class CosmosDbPartitionKeyExtractionShould : UnitTestBase
 			}),
 			NullLogger<CosmosDbAllVersionsChangeFeedProcessor>.Instance);
 
-		using var document = JsonDocument.Parse(documentJson);
+		// Deserialized by System.Text.Json, the serializer the all-versions processor requires of its client.
+		var change = JsonSerializer.Deserialize<ChangeFeedItem<JsonDocument>>(documentJson)!;
 
-		var changeEvent = InvokeParseAllVersionsChangeEvent(processor, document);
+		var changeEvent = InvokeParseAllVersionsChangeEvent(processor, change);
 
 		changeEvent.PartitionKey.ShouldBe(expectedKey);
 		changeEvent.PartitionKeyKind.ShouldBe(expectedKind);
@@ -283,7 +284,7 @@ public sealed class CosmosDbPartitionKeyExtractionShould : UnitTestBase
 
 	private static CosmosDbDataChangeEvent InvokeParseAllVersionsChangeEvent(
 		CosmosDbAllVersionsChangeFeedProcessor processor,
-		JsonDocument document)
+		ChangeFeedItem<JsonDocument> change)
 	{
 		var method = typeof(CosmosDbAllVersionsChangeFeedProcessor).GetMethod(
 			"ParseAllVersionsChangeEvent",
@@ -293,7 +294,7 @@ public sealed class CosmosDbPartitionKeyExtractionShould : UnitTestBase
 			"the arm drives the processor's real event construction; if it was renamed, point this at "
 			+ "the new name rather than deleting the arm.");
 
-		return Invoke(method, processor, [document]);
+		return Invoke(method, processor, [change]);
 	}
 
 	private static CosmosDbDataChangeEvent Invoke(MethodInfo method, object target, object?[] arguments)

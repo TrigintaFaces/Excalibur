@@ -137,7 +137,7 @@ public sealed class RbacAuditStoreMetaAuditShould
         A.CallTo(() => _roleProvider.GetCurrentRoleAsync(A<CancellationToken>._))
             .Returns(AuditLogRole.Administrator);
         A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+            .Returns(Task.FromResult(AuditPage.Empty));
 
         await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
 

@@ -36,6 +36,7 @@ Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.BulkheadPolicy(string! name, Excalibur.Dispatch.Resilience.Polly.BulkheadOptions! options, Microsoft.Extensions.Logging.ILogger? logger = null) -> void
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.Dispose() -> void
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.GetMetrics() -> Excalibur.Dispatch.Resilience.Polly.BulkheadMetrics!
 Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.HasCapacity.get -> bool
@@ -170,6 +171,7 @@ Excalibur.Dispatch.Resilience.Polly.HedgingPolicy.ExecuteAsync(System.Func<Syste
 Excalibur.Dispatch.Resilience.Polly.HedgingPolicy.ExecuteAsync<TResult>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<TResult!>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult!>!
 Excalibur.Dispatch.Resilience.Polly.HedgingPolicy.HedgingPolicy(Excalibur.Dispatch.Resilience.Polly.HedgingOptions! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Resilience.Polly.HedgingPolicy!>? logger = null) -> void
 Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy
+Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
 Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
 Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy.GetMetrics() -> Excalibur.Dispatch.Resilience.Polly.BulkheadMetrics!
 Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy.HasCapacity.get -> bool
@@ -223,8 +225,6 @@ Excalibur.Dispatch.Resilience.Polly.PollyCircuitBreakerPolicyAdapter.StateChange
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.CircuitBreakerOptions.get -> Excalibur.Dispatch.Options.Resilience.CircuitBreakerOptions?
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.CircuitBreakerOptions.set -> void
-Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.EnableTelemetry.get -> bool
-Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.EnableTelemetry.set -> void
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.MaxBackoffDelay.get -> System.TimeSpan
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.MaxBackoffDelay.set -> void
 Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions.PollyResilienceAdapterOptions() -> void
@@ -263,12 +263,6 @@ Excalibur.Dispatch.Resilience.Polly.PollyTransportCircuitBreakerRegistry.PollyTr
 Excalibur.Dispatch.Resilience.Polly.PollyTransportCircuitBreakerRegistry.Remove(string! transportName) -> bool
 Excalibur.Dispatch.Resilience.Polly.PollyTransportCircuitBreakerRegistry.ResetAllAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Resilience.Polly.PollyTransportCircuitBreakerRegistry.TryGet(string! transportName) -> Excalibur.Dispatch.Resilience.ICircuitBreakerPolicy?
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline.Dispose() -> void
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline.ExecuteAsync<TResult>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<TResult>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult>!
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline.RecordCircuitBreakerTransition(string! fromState, string! toState) -> void
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline.RecordRetryAttempt(int attemptNumber, string! strategyType) -> void
-Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline.TelemetryResiliencePipeline(string! pipelineName, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Resilience.Polly.TelemetryResiliencePipeline!>! logger, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
 Excalibur.Dispatch.Resilience.Polly.TimeoutManager
 Excalibur.Dispatch.Resilience.Polly.TimeoutManager.DefaultTimeout.get -> System.TimeSpan
 Excalibur.Dispatch.Resilience.Polly.TimeoutManager.GetTimeout(string! operationName) -> System.TimeSpan
@@ -301,7 +295,6 @@ static Microsoft.Extensions.DependencyInjection.DispatchBuilderResilienceExtensi
 static Microsoft.Extensions.DependencyInjection.DispatchResilienceServiceCollectionExtensions.AddDispatchResilience(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! pipelineName, System.Action<Polly.ResiliencePipelineBuilder!>! configurePipeline) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.DispatchResilienceServiceCollectionExtensions.AddHedgingPolicy(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.DispatchResilienceServiceCollectionExtensions.AddHedgingPolicy(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Resilience.Polly.HedgingOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.DispatchResilienceServiceCollectionExtensions.AddResilienceTelemetry(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! pipelineName) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PollyResilienceServiceCollectionExtensions.AddBulkhead(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! resourceName, System.Action<Excalibur.Dispatch.Resilience.Polly.BulkheadOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PollyResilienceServiceCollectionExtensions.AddDistributedCircuitBreaker(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Action<Excalibur.Dispatch.Resilience.Polly.DistributedCircuitBreakerOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PollyResilienceServiceCollectionExtensions.AddPollyCircuitBreaker(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Action<Excalibur.Dispatch.Options.Resilience.CircuitBreakerOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -312,5 +305,3 @@ static Microsoft.Extensions.DependencyInjection.PollyResilienceServiceCollection
 static Microsoft.Extensions.DependencyInjection.PollyResilienceServiceCollectionExtensions.ConfigureTimeoutManager(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Resilience.Polly.TimeoutManagerOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 virtual Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.Dispose(bool disposing) -> void
 virtual Excalibur.Dispatch.Resilience.Polly.GracefulDegradationService.Dispose(bool disposing) -> void
-Excalibur.Dispatch.Resilience.Polly.BulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
-Excalibur.Dispatch.Resilience.Polly.IBulkheadPolicy.ExecuteAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<T>!>! operation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!

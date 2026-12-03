@@ -4,40 +4,27 @@
 namespace Excalibur.EventSourcing.Migration;
 
 /// <summary>
-/// Provides event batch migration capabilities for migrating events between streams.
+/// Migrates one event stream into another.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The event batch migrator enables bulk event migration scenarios such as:
-/// <list type="bullet">
-/// <item>Stream renaming or restructuring</item>
-/// <item>Event schema migration with transformation</item>
-/// <item>Selective event copying with filters</item>
-/// <item>Dry-run validation of migration plans</item>
-/// </list>
-/// </para>
-/// <para>
-/// Use <see cref="CreatePlanAsync"/> to build a migration plan from options,
-/// then execute it with <see cref="MigrateAsync"/>. The dry-run mode in
-/// <see cref="MigrationOptions"/> allows validating without writing.
+/// The target stream is the migration's only checkpoint. An implementation must keep the target a prefix of
+/// the plan's output at all times, must never report more events than an append confirmed, and must be safe
+/// to run again with the same plan after any interruption.
 /// </para>
 /// </remarks>
 public interface IEventBatchMigrator
 {
 	/// <summary>
-	/// Executes a migration plan, reading events from the source stream,
-	/// applying optional filters and transforms, and writing to the target stream.
+	/// Executes a migration plan: reads the source stream, applies the plan's filter and transform, verifies
+	/// what the target already holds, and appends the remainder.
 	/// </summary>
 	/// <param name="plan">The migration plan to execute.</param>
+	/// <param name="options">The batch size, event limit and dry-run setting for this execution.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns>The result of the migration operation.</returns>
-	Task<EventMigrationResult> MigrateAsync(MigrationPlan plan, CancellationToken cancellationToken);
-
-	/// <summary>
-	/// Creates a migration plan from the specified options.
-	/// </summary>
-	/// <param name="options">The migration configuration options.</param>
-	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns>A list of migration plans, one per matching source stream.</returns>
-	Task<IReadOnlyList<MigrationPlan>> CreatePlanAsync(MigrationOptions options, CancellationToken cancellationToken);
+	/// <returns>The outcome of the plan and the counts the store confirmed.</returns>
+	Task<MigrationPlanResult> MigrateAsync(
+		MigrationPlan plan,
+		MigrationOptions options,
+		CancellationToken cancellationToken);
 }

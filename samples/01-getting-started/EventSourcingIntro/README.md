@@ -6,6 +6,16 @@ A sample demonstrating full CQRS/Event Sourcing patterns using Excalibur and Exc
 
 This sample shows how to build event-sourced aggregates using the Excalibur framework. It progresses from the pure Dispatch patterns shown in `DispatchOnly` to full domain modeling with aggregates, events, and repositories.
 
+The in-memory event store returns detached payload and metadata buffers. Mutating a read result
+does not change stored history: make domain changes by raising and appending events. Compare event
+identifiers and values across reads rather than relying on object identity. In-memory state is lost
+when the process exits.
+
+For projection-enabled applications, `WithProjectionHealthChecks()` reports observed stream gaps
+as well as lag. Recovery must read through the missing position; unrelated readers cannot clear it.
+An incomplete gap-inventory warning can indicate too many unresolved positions or a delayed read
+outliving retained recovery evidence. Investigate the store before resetting host monitoring.
+
 ## Running the Sample
 
 ```bash
@@ -100,11 +110,11 @@ public class OrderAggregate : AggregateRoot<Guid>
 ### Command Handler with Repository
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
     private readonly IEventSourcedRepository<OrderAggregate, Guid> _repository;
 
-    public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+    public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = OrderAggregate.Create(Guid.NewGuid(), action.ProductId, action.Quantity);
         await _repository.SaveAsync(order, cancellationToken);
@@ -178,6 +188,12 @@ The in-memory event store is for development/testing only. For production, use:
 
 See the respective package documentation for setup instructions.
 
+When adapting this sample to Redis, use Redis 7.0 or newer for safe in-script permission preflight,
+and pass the request cancellation token to repository operations.
+Cancellation observed before dispatch prevents the operation; cancellation racing with dispatch does
+not prove rollback. The provider preserves an acknowledged commit and reports a lost append reply
+as an unknown outcome. Follow the Redis package's cancellation guidance when handling retries.
+
 ## License
 
 This project is multi-licensed under:
@@ -186,4 +202,23 @@ This project is multi-licensed under:
 - [SSPL-1.0](..\..\..\licenses\LICENSE-SSPL-1.0.txt)
 
 See [LICENSE](https://github.com/TrigintaFaces/Excalibur/blob/main/LICENSE) for details.
+
+
+## Retrying in-memory event appends
+
+When using the in-memory development provider, preserve the complete ordered event batch on a retry.
+It recognizes the original batch even after later writes; partial overlaps, reordered identities and
+cross-stream identity reuse are rejected before the batch is written. Do not regenerate events or
+rebase the expected version after an uncertain acknowledgement. Identity recognition does not verify
+changed payloads, and in-memory receipts do not survive process restart. Persistent providers require
+their own documented retry and transaction guarantees.
+
+When enabling automatic snapshots, metric measurement callback exceptions do not prevent snapshot policy evaluation
+or persistence and do not turn a successful snapshot into a reported failure. Snapshot failures remain
+best-effort after the event commit. See the snapshot guide for configuration; this sample does not
+enable snapshots by default.
+
+Global `UseAutoSnapshots` settings apply to all aggregate names; `UseAutoSnapshots<TAggregate>` overrides
+inherit untouched settings and take precedence in either registration order. Both registration forms
+validate thresholds at startup. Configuration-based registration uses generated binding.
 

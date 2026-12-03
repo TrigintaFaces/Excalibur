@@ -211,8 +211,16 @@ public sealed class ProductCacheKeyBuilder : ICacheKeyBuilder
             return null; // do not cache
         }
 
-        var tenant = context.GetTenantId() ?? "global";
-        return $"{tenant}:product:{product.ProductId}";
+        // Never fold a missing tenant into a readable default such as "global": a real tenant
+        // could carry that value and would then share entries with untenanted calls.
+        var tenant = context.GetTenantId();
+        if (tenant is null)
+        {
+            return null; // do not cache untenanted requests
+        }
+
+        // SegmentedKey escapes each term, so a tenant containing ':' cannot land on another key.
+        return SegmentedKey.Compose(tenant, "product", product.ProductId.ToString());
     }
 
     // Direct-invalidation overload: builds the stored key for a logical key under a
@@ -222,8 +230,10 @@ public sealed class ProductCacheKeyBuilder : ICacheKeyBuilder
     // and is AOT-/trimming-safe.
     public string CreateKey(string logicalKey, string? tenantId, string? userId)
     {
-        var tenant = tenantId ?? "global";
-        return $"{tenant}:{logicalKey}";
+        // A missing tenant is the raw segment "%", which SegmentedKey.Escape can never produce
+        // (it encodes '%' as "%25"), so it cannot equal any real tenant's segment.
+        var tenant = tenantId is null ? "%" : SegmentedKey.Escape(tenantId);
+        return string.Concat(tenant, ":", SegmentedKey.Escape(logicalKey));
     }
 }
 ```
@@ -243,6 +253,8 @@ The action/context overload returns `string?`:
 This overload **must be infallible** for a "cannot derive a key" condition: return `null` instead of throwing, so a key-building failure degrades to a cache miss rather than failing the request.
 
 > **Apply the same identity transform in both overloads.** A raw logical key can never equal the stored, identity-folded key, so the invalidation overload must fold tenant/user exactly as the request overload does — otherwise direct invalidation silently misses the entry it meant to remove.
+
+> **Multi-tenant hosts skip caching when no tenant was resolved.** When `TenantContextOptions.RequireTenant` is `true` and a message reaches the cache stage with no tenant on its context, the result is not cached and the handler runs. A key built from a missing tenant would be shared across tenants, so the cost is a cache miss, never another tenant's result. Resolve the tenant before the cache stage to get caching back.
 
 ## Attribute-Based Caching
 
@@ -300,7 +312,7 @@ public sealed class GetCustomerAction : IDispatchAction<CustomerDto> { public Gu
 public sealed class GetCustomerHandler(ICustomerRepository repo, IAuditLog audit)
     : IActionHandler<GetCustomerAction, CustomerDto>
 {
-    public async Task<CustomerDto> HandleAsync(GetCustomerAction action, CancellationToken cancellationToken)
+    public async ValueTask<CustomerDto> HandleAsync(GetCustomerAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         await audit.RecordAccessAsync(action.Id, cancellationToken); // side effect inside the value factory
         return await repo.GetAsync(action.Id, cancellationToken);
@@ -320,7 +332,7 @@ Invalidate caches by key or tag using `ICacheInvalidationService`:
 ```csharp ignore
 using Excalibur.Dispatch.Caching;
 
-public class UpdateProductHandler : IActionHandler<UpdateProductAction>
+public sealed class UpdateProductHandler : IActionHandler<UpdateProductAction>
 {
     private readonly ICacheInvalidationService _cache;
 
@@ -329,8 +341,9 @@ public class UpdateProductHandler : IActionHandler<UpdateProductAction>
         _cache = cache;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         UpdateProductAction action,
+        IMessageContext context,
         CancellationToken ct)
     {
         // Update the product...
@@ -412,22 +425,43 @@ When the projection handler processes `ProductUpdatedEvent`, the `IProjectionCac
 
 ## Tag Tracking
 
-### NativeAOT verification limits
+### Serialization, trimming and Native AOT
 
-`AddDispatchCaching` carries trimming and dynamic-code warnings because result caching reconstructs
-values using their runtime types. Do not treat the package's `IsAotCompatible` setting or a managed
-test pass as proof that this result-caching path works in a native executable.
+Cached results are written and read with `CacheOptions.SerializerOptions`. Where the runtime supports
+reflection, its resolver chain falls back to reflection, so any result type works. In a trimmed or Native AOT
+application the chain starts empty: add the source-generated context that describes your cached result types.
 
-The 2026-11-04 UTC direct-invalidation probe using HybridCache 10.5.0 also failed native compilation
-with IL2026, IL3050 and IL2070 diagnostics in its default JSON serializer factory. This is a failed
-verification of that composition, not a measured NativeAOT pass or proof that every configuration
-is unsupported. Original logs are under
-`artifacts/benchmarks/current-refresh-20261101/direct-invalidation-native-publish-r1` and
-`direct-invalidation-native-publish-r2`; the harness is
-`tests/harnesses/CacheInvalidationAotProbe`.
-Microsoft's [HybridCache NativeAOT guidance](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid?view=aspnetcore-10.0#use-hybrid-cache-with-native-aot)
-requires compatible serialization and trimming configuration. Verify the actual published executable
-and its cached types before relying on native deployment.
+```csharp
+[JsonSerializable(typeof(OrderSummary))]
+internal sealed partial class AppJsonContext : JsonSerializerContext;
+
+services.AddDispatchCaching(options =>
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+```
+
+A result whose type those options cannot describe is not cached: the handler serves every request for it and a
+warning names the type. A cached value is read back as the response type the requesting message declares, never
+as a type named by the cache entry, unless `AllowCachedTypeAssemblyScan` is enabled; that scan needs reflection and
+has no effect in a trimmed or Native AOT application.
+
+The registration stores each entry through its own HybridCache serializer for the entry type, so
+`AddDispatchCaching()`, `AddCachePolicy<TMessage, TPolicy>()` and `UseCaching()` carry no trimming or dynamic-code
+requirement. The overloads that bind `CacheOptions` from `IConfiguration` still do, because configuration binding
+reflects over the options type.
+
+Cache **key** building takes no reflection path where reflection-based serialization is unavailable. There, an
+action that implements `ICacheable<T>` is keyed from its declared `GetCacheKey()`, and any other action is not
+cached: the built-in key builder will not derive a key from the action's serialized form. Implement
+`ICacheable<T>` on every action you want cached in a native or trimmed deployment.
+
+:::warning HybridCache itself still reports trimming warnings
+`AddHybridCache()`, which result caching requires, registers HybridCache's default JSON serializer factory, and
+Microsoft.Extensions.Caching.Hybrid 10.5.0 reports IL2026, IL3050 and IL2070 from that factory when an application
+is published with Native AOT. They come from that package, not from Dispatch: a native publish of a host that
+caches results through Dispatch reports no warning from any `Excalibur.*` assembly, and the cached round trip
+through a distributed cache works in the published executable. The factory is not used for Dispatch's cache
+entries. If your build treats trimming warnings as errors, those warnings fail it until the package resolves them.
+:::
 
 ### Ordinary-tag propagation
 
@@ -511,7 +545,7 @@ services.AddDispatchCaching(options =>
 | `TagTrackerCapacity` | `int` | `10,000` | Max locally retained tag entries; distributed overflow bypasses memoization without deleting backend stamps |
 | `TagStampRefreshInterval` | `TimeSpan` | 5 sec | Local memo refresh interval, checked on demand; not a strict cross-instance visibility deadline |
 | `TagStampLifetime` | `TimeSpan` | 1000 days | How long a tag's version stamp record is retained in the distributed cache backend; must exceed `DefaultExpiration` |
-| `GlobalPolicy` | `IResultCachePolicy?` | `null` | Cross-cutting cache policy |
+| `GlobalPolicy` | `IResultCachePolicy?` | `null` | Cross-cutting cache policy; asked with the handler's result to decide whether that result is stored |
 | `CacheKeyBuilder` | `ICacheKeyBuilder?` | `null` | Custom key generation (default: `DefaultCacheKeyBuilder`) |
 
 ### CacheBehaviorOptions (`options.Behavior`)

@@ -12,14 +12,14 @@ internal static class HandlerInvokerPathVerification
 {
 	private static readonly MethodInfo Lookup = typeof(HandlerInvokerRegistry).GetMethod(
 		"TryGetRegisteredInvoker", BindingFlags.NonPublic | BindingFlags.Static, null,
-		[typeof(Type), typeof(Type), typeof(Func<object, IDispatchMessage, CancellationToken, Task<object?>>).MakeByRefType()], null)
+		[typeof(Type), typeof(Type), typeof(Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>).MakeByRefType()], null)
 		?? throw new InvalidOperationException("The exact registered-pair lookup contract changed.");
 
 	internal static async Task RunAsync(string mode)
 	{
 		Require(!HandlerInvokerRegistry.IsCacheFrozen && !HandlerInvoker.IsCacheFrozen, "fresh mutable process");
 		var sentinelCalls = 0;
-		HandlerInvokerRegistry.RegisterInvoker<SentinelHandler, IDispatchMessage, object?>((_, _, _) =>
+		HandlerInvokerRegistry.RegisterInvoker<SentinelHandler, IDispatchMessage, object?>((_, _, context, _) =>
 		{
 			sentinelCalls++;
 			return Task.FromResult<object?>(19);
@@ -94,15 +94,15 @@ internal static class HandlerInvokerPathVerification
 		}
 
 		Require(ReferenceEquals(sentinel, GetRegistered((typeof(SentinelHandler), typeof(IDispatchMessage)))), "sentinel identity preserved");
-		Require(Equals(await sentinel(new SentinelHandler(), null!, CancellationToken.None).ConfigureAwait(false), 19) && sentinelCalls == 1, "sentinel behavior preserved");
+		Require(Equals(await sentinel(new SentinelHandler(), null!, SharedHandlerContext.Instance, CancellationToken.None).ConfigureAwait(false), 19) && sentinelCalls == 1, "sentinel behavior preserved");
 		Console.WriteLine($"HandlerInvoker fixture controls passed: {mode}; managed functional controls only.");
 	}
 
-	private static Func<object, IDispatchMessage, CancellationToken, Task<object?>>? GetRegistered((Type Handler, Type Message) pair)
+	private static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? GetRegistered((Type Handler, Type Message) pair)
 	{
 		object?[] arguments = [pair.Handler, pair.Message, null];
 		var found = (bool)(Lookup.Invoke(null, arguments) ?? throw new InvalidOperationException("Lookup returned null."));
-		var result = arguments[2] as Func<object, IDispatchMessage, CancellationToken, Task<object?>>;
+		var result = arguments[2] as Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>;
 		Require(found == (result is not null), "lookup result consistency");
 		return result;
 	}

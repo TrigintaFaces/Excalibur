@@ -87,7 +87,10 @@ public sealed partial class SqlServerTransactionalAppendAtomicityShould
         var result = await events.AppendWithProjectionsAsync(id, "TestAggregate", [payload], -1,
             (_, _) => { called = true; return ValueTask.CompletedTask; }, CancellationToken.None);
         called.ShouldBeFalse();
-        result.Outcome.ShouldBe(AppendOutcome.Unknown);
+        result.Outcome.ShouldBe(AppendOutcome.ConcurrencyConflict);
+        result.Success.ShouldBeFalse();
+        result.FirstEventPosition.ShouldBeNull();
+        result.LastEventPosition.ShouldBeNull();
         (await CountEventsAsync(id)).ShouldBe(1);
     }
 

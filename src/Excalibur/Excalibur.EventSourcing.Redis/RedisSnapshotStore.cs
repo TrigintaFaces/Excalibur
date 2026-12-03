@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Globalization;
-using System.Text.Json;
 
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
@@ -146,10 +145,12 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var key = GetSnapshotKey(aggregateType, aggregateId);
 
+		cancellationToken.ThrowIfCancellationRequested();
 		var entries = await db.HashGetAllAsync(key).ConfigureAwait(false);
 		if (entries.Length == 0)
 		{
@@ -169,6 +170,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var key = GetSnapshotKey(snapshot.AggregateType, snapshot.AggregateId);
@@ -192,6 +194,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 
 		// The TTL is applied inside the script rather than by a following KeyExpireAsync, so a losing
 		// save cannot renew the lifetime of the snapshot it was refused permission to replace.
+		cancellationToken.ThrowIfCancellationRequested();
 		var applied = (long)await db.ScriptEvaluateAsync(SaveIfNewerScript, [key], args).ConfigureAwait(false);
 
 		if (applied == 0)
@@ -213,10 +216,12 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var key = GetSnapshotKey(aggregateType, aggregateId);
 
+		cancellationToken.ThrowIfCancellationRequested();
 		await db.KeyDeleteAsync(key).ConfigureAwait(false);
 
 		LogSnapshotsDeleted(aggregateId, aggregateType);
@@ -231,6 +236,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var key = GetSnapshotKey(aggregateType, aggregateId);
@@ -238,6 +244,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 		// Redis stores only one snapshot per aggregate, so the whole key goes when the stored version
 		// is below the threshold. Read and delete are one script: as two round trips, a save landing
 		// between them was deleted on the strength of the version it had just replaced.
+		cancellationToken.ThrowIfCancellationRequested();
 		var deleted = (long)await db.ScriptEvaluateAsync(
 			DeleteIfOlderScript,
 			[key],
@@ -268,9 +275,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 
 		if (snapshot.Metadata != null)
 		{
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			entries.Add(new HashEntry(HashFields.Metadata, JsonSerializer.Serialize(snapshot.Metadata)));
-#pragma warning restore IL2026, IL3050
+			entries.Add(new HashEntry(HashFields.Metadata, RedisSnapshotMetadataJson.Serialize(snapshot.Metadata)));
 		}
 
 		return entries.ToArray();
@@ -286,9 +291,7 @@ public sealed partial class RedisSnapshotStore : ISnapshotStore
 		IDictionary<string, object>? metadata = null;
 		if (dict.TryGetValue("metadata", out var metaValue) && metaValue.HasValue)
 		{
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			metadata = JsonSerializer.Deserialize<Dictionary<string, object>>(metaValue.ToString());
-#pragma warning restore IL2026, IL3050
+			metadata = RedisSnapshotMetadataJson.Deserialize(metaValue.ToString());
 		}
 
 		return new RedisSnapshot

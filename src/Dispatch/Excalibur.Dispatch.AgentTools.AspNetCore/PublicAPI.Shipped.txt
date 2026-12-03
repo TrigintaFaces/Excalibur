@@ -1,0 +1,3 @@
+#nullable enable
+Microsoft.Extensions.DependencyInjection.AgentToolsHttpContextBuilderExtensions
+static Microsoft.Extensions.DependencyInjection.AgentToolsHttpContextBuilderExtensions.UseHttpContextCaller(this Excalibur.Dispatch.AgentTools.IAgentToolsBuilder! builder) -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!

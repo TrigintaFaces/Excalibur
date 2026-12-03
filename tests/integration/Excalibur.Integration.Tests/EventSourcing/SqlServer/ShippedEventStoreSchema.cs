@@ -65,6 +65,16 @@ internal static class ShippedEventStoreSchema
 			}
 		}
 
+		using var transaction = connection.BeginTransaction();
+		await using (var options = new SqlCommand("""
+			SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON;
+			SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON;
+			SET QUOTED_IDENTIFIER ON; SET NUMERIC_ROUNDABORT OFF;
+			""", connection, transaction))
+		{
+			_ = await options.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+		}
+
 		// GO is a batch separator understood by sqlcmd and SSMS, not T-SQL: SqlCommand rejects it.
 		foreach (var batch in SplitBatches(Ddl))
 		{
@@ -73,32 +83,11 @@ internal static class ShippedEventStoreSchema
 			// — object definitions are not parameterisable in T-SQL. Scoped to this statement rather
 			// than the file so a genuine concatenation added later is still reported.
 #pragma warning disable CA2100 // Review SQL queries for security vulnerabilities
-			await using var command = new SqlCommand(batch, connection);
+			await using var command = new SqlCommand(batch, connection, transaction);
 #pragma warning restore CA2100
 			_ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 		}
-	}
-
-	/// <summary>
-	/// Deletes every row and restarts the global position ordinal.
-	/// </summary>
-	/// <remarks>
-	/// Range-query assertions compare absolute <c>Position</c> values, so the IDENTITY seed has to be
-	/// deterministic regardless of execution order. DELETE alone does not reset it.
-	/// </remarks>
-	/// <param name="connectionString">The target database.</param>
-	/// <param name="cancellationToken">The cancellation token.</param>
-	public static async Task ResetAsync(string connectionString, CancellationToken cancellationToken)
-	{
-		ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-
-		await using var connection = new SqlConnection(connectionString);
-		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-		await using var command = new SqlCommand(
-			"DELETE FROM [dbo].[EventStoreEvents]; DBCC CHECKIDENT ('[dbo].[EventStoreEvents]', RESEED, 0);",
-			connection);
-		_ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 	}
 
 	private static IEnumerable<string> SplitBatches(string script) =>

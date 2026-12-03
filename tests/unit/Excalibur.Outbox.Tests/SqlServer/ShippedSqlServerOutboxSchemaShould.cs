@@ -56,6 +56,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 	[
 		"OutboxMessages",
 		"OutboxFence",
+		"OutboxSubmissions",
 		"OutboxMessageTransports",
 		"DeadLetterQueue",
 	];
@@ -85,6 +86,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 	[Theory]
 	[InlineData("OutboxMessages")]
 	[InlineData("OutboxFence")]
+	[InlineData("OutboxSubmissions")]
 	[InlineData("OutboxMessageTransports")]
 	[InlineData("DeadLetterQueue")]
 	public void AddressEveryObjectThroughOneBracketQualifiedSpelling(string defaultName)
@@ -179,6 +181,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 	/// not, the store addresses one table while the DDL creates another, and this goes red.
 	/// </summary>
 	[Theory]
+	[InlineData("Tables.SubmissionReceiptsTableName", "OutboxSubmissions")]
 	[InlineData("Tables.SchemaName", "dbo")]
 	[InlineData("Tables.OutboxTableName", "OutboxMessages")]
 	[InlineData("Tables.FenceTableName", "OutboxFence")]
@@ -189,6 +192,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 	{
 		var live = optionsMember switch
 		{
+			"Tables.SubmissionReceiptsTableName" => OutboxDefaults.Tables.SubmissionReceiptsTableName,
 			"Tables.SchemaName" => OutboxDefaults.Tables.SchemaName,
 			"Tables.OutboxTableName" => OutboxDefaults.Tables.OutboxTableName,
 			"Tables.FenceTableName" => OutboxDefaults.Tables.FenceTableName,
@@ -222,6 +226,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 	{
 		var renamed = ExecutableScript
 			.Replace("[dbo].[OutboxMessages]", "[app].[MyOutbox]", StringComparison.Ordinal)
+			.Replace("[dbo].[OutboxSubmissions]", "[app].[MySubmissions]", StringComparison.Ordinal)
 			.Replace("[dbo].[OutboxFence]", "[app].[MyFence]", StringComparison.Ordinal)
 			.Replace("[dbo].[OutboxMessageTransports]", "[app].[MyTransports]", StringComparison.Ordinal)
 			.Replace("[dbo].[DeadLetterQueue]", "[app].[MyDeadLetters]", StringComparison.Ordinal);
@@ -242,6 +247,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 		// The substitution is only meaningful if it actually replaced something.
 		renamed.ShouldContain("[app].[MyOutbox]", Case.Sensitive);
 		renamed.ShouldContain("[app].[MyFence]", Case.Sensitive);
+		renamed.ShouldContain("[app].[MySubmissions]", Case.Sensitive);
 		renamed.ShouldContain("[app].[MyTransports]", Case.Sensitive);
 		renamed.ShouldContain("[app].[MyDeadLetters]", Case.Sensitive);
 	}
@@ -287,7 +293,7 @@ public sealed class ShippedSqlServerOutboxSchemaShould
 				RegexOptions.None,
 				TimeSpan.FromSeconds(1));
 
-			existenceCheck.IsMatch(ExecutableScript).ShouldBeTrue(
+			existenceCheck.IsMatch(ExecutableScript[ExecutableScript.IndexOf("DECLARE @missing", StringComparison.Ordinal)..]).ShouldBeTrue(
 				$"the verification block never checks whether '{defaultName}' was created, so a run that "
 				+ "silently built a decoy under a half-applied rename still reports success.");
 		}

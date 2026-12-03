@@ -101,7 +101,18 @@ try {
     Copy-Item -LiteralPath (Join-Path (Split-Path $sample) $lockPath) -Destination (Join-Path $run 'sample.packages.lock.json')
     Invoke-PackageCommand $dotnet @((Join-Path (Split-Path $sample) 'bin/Release/net10.0/Excalibur.DispatchOnly.dll')) (Join-Path $run 'sample.scenario') $repo -TimeoutSeconds $SampleTimeoutSeconds
     $verdict.scenario = 'passed'
-    Invoke-PackageCommand $shell @('-NoProfile','-File',"$PSScriptRoot/validate-package-composition.test.ps1",'-CandidateFeed',$feed,'-CandidateManifest',(Join-Path $run 'production/candidate-packages.json'),'-Version',$Version) (Join-Path $run 'scenario-controls') $repo -TimeoutSeconds 600
+    # This bound is a BACKSTOP against a hung self-test, not a budget for a healthy one, and at 600s it
+    # had become the latter. The self-test grows as controls are added -- it now covers metapackage modes
+    # and 186 dependency-preservation contexts across 93 projects -- and its duration tracked that growth
+    # straight into the cap: five consecutive healthy runs measured 475s, 492s, 523s, 560s and 566s, i.e.
+    # 79% to 94% of 600s, and the sixth was killed at 602s with every control it had reached reporting
+    # PASS and nothing hung. A cap a passing run sits at 94% of is a false failure already queued.
+    #
+    # The failure it produces also misreports its own cause: the message reads "Unexpected timeout", which
+    # a reader takes for a hang, so the real condition -- a control suite that no longer fits its budget --
+    # is invisible. Raising the bound is what stops it lying; the suite's duration is its own finding and
+    # is tracked separately. 1800s keeps a genuine hang bounded while leaving ~3x headroom for growth.
+    Invoke-PackageCommand $shell @('-NoProfile','-File',"$PSScriptRoot/validate-package-composition.test.ps1",'-CandidateFeed',$feed,'-CandidateManifest',(Join-Path $run 'production/candidate-packages.json'),'-Version',$Version) (Join-Path $run 'scenario-controls') $repo -TimeoutSeconds 1800
 
     # Detect candidate replacement during the run, even when id/version remain unchanged.
     $finalPackages = Get-CompositionPackages $feed $Version

@@ -9,8 +9,7 @@ namespace Excalibur.Dispatch.Hosting.GoogleCloudFunctions;
 /// Google Cloud Functions-specific cold start optimization implementation.
 /// </summary>
 /// <remarks>
-/// Extends <see cref="ColdStartOptimizerBase"/> with GCP-specific SDK warmup
-/// (Cloud Trace, metadata server, Secret Manager).
+/// Extends <see cref="ColdStartOptimizerBase"/>, which composes the dispatch pipeline, by reading the Google Cloud Functions environment. It creates no SDK clients.
 /// </remarks>
 /// <param name="serviceProvider">The service provider for DI container access.</param>
 /// <param name="logger">The logger instance.</param>
@@ -57,13 +56,13 @@ internal partial class GoogleCloudFunctionsColdStartOptimizer(
 		return Task.CompletedTask;
 	}
 
-	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupStarting, LogLevel.Debug, "Starting GCP SDK client warmup")]
+	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupStarting, LogLevel.Debug, "Reading the Google Cloud Functions environment")]
 	private partial void LogGcpSdkWarmupStarting();
 
-	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupCompleted, LogLevel.Debug, "GCP SDK client warmup completed")]
+	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupCompleted, LogLevel.Debug, "Google Cloud Functions environment read")]
 	private partial void LogGcpSdkWarmupCompleted();
 
-	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupFailed, LogLevel.Warning, "GCP SDK client warmup failed")]
+	[LoggerMessage(GoogleCloudFunctionsEventId.GcpSdkWarmupFailed, LogLevel.Warning, "Reading the Google Cloud Functions environment failed")]
 	private partial void LogGcpSdkWarmupFailed(Exception ex);
 
 	[LoggerMessage(GoogleCloudFunctionsEventId.CloudTraceEnabled, LogLevel.Debug, "Cloud Trace is enabled")]

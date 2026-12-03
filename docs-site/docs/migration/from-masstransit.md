@@ -135,12 +135,13 @@ public record OrderCreatedEvent(
 }
 
 // Publisher (via event sourcing)
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = Order.Create(action.OrderId, action.CustomerId);
@@ -187,12 +188,13 @@ cfg.ReceiveEndpoint("order-created", e =>
 **Excalibur.Dispatch:**
 ```csharp
 // Event handler
-public class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly ILogger<OrderCreatedEventHandler> _logger;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         _logger.LogInformation(
@@ -333,13 +335,14 @@ public class OrderCreatedConsumer : IConsumer<OrderCreated>
 }
 
 // Dispatch handler processes domain logic
-public class ProcessOrderHandler
+public sealed class ProcessOrderHandler
     : IActionHandler<ProcessOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         ProcessOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Domain logic with event sourcing
@@ -505,10 +508,11 @@ public class OrderCreatedConsumer : IConsumer<OrderCreated>
 
 **After:**
 ```csharp
-public class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Process event (same logic)
@@ -538,12 +542,13 @@ public class OrderService
 
 **After:**
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = Order.Create(action.OrderId, action.CustomerId);
@@ -554,6 +559,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 }
 
 // Aggregate raises events
+[MessageName("Order")]
 public class Order : AggregateRoot
 {
     public static Order Create(string orderId, string customerId)
@@ -631,11 +637,12 @@ public record GetOrderStatusAction(string OrderId)
 public record OrderStatusResult(string Status);
 
 // Handler
-public class GetOrderStatusHandler
+public sealed class GetOrderStatusHandler
     : IActionHandler<GetOrderStatusAction, OrderStatusResult>
 {
-    public async Task<OrderStatusResult> HandleAsync(
+    public async ValueTask<OrderStatusResult> HandleAsync(
         GetOrderStatusAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Get status
@@ -671,9 +678,9 @@ await _repository.SaveAsync(order, cancellationToken);
 // OrderCreatedEvent published via outbox
 
 // Subscriber
-public class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct) { }
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct) { }
 }
 ```
 
@@ -706,12 +713,8 @@ BackgroundJob.Schedule<SendOrderReminderEmailHandler>(
 
 ```csharp
 // Use RabbitMQ transport package for broker-backed messaging
-builder.Services.AddRabbitMqTransport(options =>
-{
-    options.HostName = "localhost";
-    options.UserName = "guest";
-    options.Password = "guest";
-});
+builder.Services.AddRabbitMQTransport(rabbit => rabbit
+    .ConnectionString("amqps://guest:guest@localhost:5671"));
 
 // Or use the outbox with transport integration
 builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
@@ -735,9 +738,10 @@ builder.Services.AddDispatch(dispatch =>
 });
 
 // Handler for order events
-public class OrderEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderEventHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
+        IMessageContext context,
         OrderCreatedEvent @event, CancellationToken cancellationToken)
     {
         // Route to orders service
@@ -745,9 +749,10 @@ public class OrderEventHandler : IEventHandler<OrderCreatedEvent>
 }
 
 // Handler for payment events
-public class PaymentEventHandler : IEventHandler<PaymentProcessedEvent>
+public sealed class PaymentEventHandler : IEventHandler<PaymentProcessedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
+        IMessageContext context,
         PaymentProcessedEvent @event, CancellationToken cancellationToken)
     {
         // Route to payments service
@@ -762,12 +767,13 @@ public class PaymentEventHandler : IEventHandler<PaymentProcessedEvent>
 **Solution:** Use outbox pattern for local consistency. For idempotent handling, track processed event IDs in your own store:
 
 ```csharp
-public class IdempotentEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class IdempotentEventHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IProcessedEventTracker _tracker;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Check if already processed (implement using your data store)

@@ -31,16 +31,14 @@ public sealed class TransportTelemetryConstantsShould
     [Fact]
     public void Have_Correct_MetricName_Constants()
     {
-        TransportTelemetryConstants.MetricNames.MessagesSent.ShouldBe("dispatch.transport.messages.sent");
-        TransportTelemetryConstants.MetricNames.MessagesSendFailed.ShouldBe("dispatch.transport.messages.send_failed");
-        TransportTelemetryConstants.MetricNames.MessagesReceived.ShouldBe("dispatch.transport.messages.received");
+        TransportTelemetryConstants.MetricNames.ClientSentMessages.ShouldBe("messaging.client.sent.messages");
+        TransportTelemetryConstants.MetricNames.ClientConsumedMessages.ShouldBe("messaging.client.consumed.messages");
+        TransportTelemetryConstants.MetricNames.ProcessDuration.ShouldBe("messaging.process.duration");
         TransportTelemetryConstants.MetricNames.MessagesAcknowledged.ShouldBe("dispatch.transport.messages.acknowledged");
         TransportTelemetryConstants.MetricNames.MessagesRejected.ShouldBe("dispatch.transport.messages.rejected");
         TransportTelemetryConstants.MetricNames.MessagesDeadLettered.ShouldBe("dispatch.transport.messages.dead_lettered");
         TransportTelemetryConstants.MetricNames.BatchSize.ShouldBe("dispatch.transport.batch.size");
         TransportTelemetryConstants.MetricNames.MessagesRequeued.ShouldBe("dispatch.transport.messages.requeued");
-        TransportTelemetryConstants.MetricNames.HandlerErrors.ShouldBe("dispatch.transport.handler.errors");
-        TransportTelemetryConstants.MetricNames.HandlerDuration.ShouldBe("dispatch.transport.handler.duration");
     }
 
     [Fact]
@@ -71,16 +69,11 @@ public sealed class TransportTelemetryConstantsShould
     {
         var metricNames = new[]
         {
-            TransportTelemetryConstants.MetricNames.MessagesSent,
-            TransportTelemetryConstants.MetricNames.MessagesSendFailed,
-            TransportTelemetryConstants.MetricNames.MessagesReceived,
             TransportTelemetryConstants.MetricNames.MessagesAcknowledged,
             TransportTelemetryConstants.MetricNames.MessagesRejected,
             TransportTelemetryConstants.MetricNames.MessagesDeadLettered,
             TransportTelemetryConstants.MetricNames.BatchSize,
             TransportTelemetryConstants.MetricNames.MessagesRequeued,
-            TransportTelemetryConstants.MetricNames.HandlerErrors,
-            TransportTelemetryConstants.MetricNames.HandlerDuration,
         };
 
         foreach (var name in metricNames)

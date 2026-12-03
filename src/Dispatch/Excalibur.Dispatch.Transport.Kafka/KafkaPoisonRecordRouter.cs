@@ -118,6 +118,37 @@ internal sealed partial class KafkaPoisonRecordRouter
 	}
 
 	/// <summary>
+	/// Gets a value indicating whether a dead-letter destination is configured. Without one, a Reject has
+	/// nowhere to put the record, so the caller keeps it owed rather than committing past it.
+	/// </summary>
+	public bool HasDeadLetterDestination => _deadLetter is not null;
+
+	/// <summary>
+	/// Copies a record a handler REJECTED to the dead-letter destination. The caller settles the offset only
+	/// after this returns; a failure propagates and leaves the record owed.
+	/// </summary>
+	public Task DeadLetterRejectedAsync(global::Confluent.Kafka.ConsumeResult<string, byte[]> record, string? reason, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(record);
+		return DeadLetterRejectedAsync(ToTransportMessage(record), reason, cancellationToken);
+	}
+
+	/// <inheritdoc cref="DeadLetterRejectedAsync(global::Confluent.Kafka.ConsumeResult{string, byte[]}, string?, CancellationToken)"/>
+	public async Task DeadLetterRejectedAsync(TransportMessage message, string? reason, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(message);
+		var deadLetter = _deadLetter
+			?? throw new InvalidOperationException("No dead-letter destination is configured for this Kafka consumer.");
+		_ = await deadLetter.MoveToDeadLetterAsync(message, reason ?? "Rejected", exception: null, cancellationToken)
+			.ConfigureAwait(false);
+		_deadLettered?.Add(1, new TagList
+		{
+			{ TransportTelemetryConstants.Tags.TransportName, TransportTelemetryConstants.MessagingConventions.Systems.Kafka },
+			{ TransportTelemetryConstants.Tags.Source, _source },
+		});
+	}
+
+	/// <summary>
 	/// Takes a copy of a poison record, or discards it when no dead-letter queue is configured.
 	/// </summary>
 	/// <param name="record">The record that cannot become a message.</param>

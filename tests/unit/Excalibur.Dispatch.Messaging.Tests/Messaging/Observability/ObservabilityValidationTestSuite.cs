@@ -133,7 +133,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_testLogger,
+			_testLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -170,7 +170,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 		// Arrange
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(50), MaxParallelism = 1 };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _testLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _testLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var correlationId = "test-correlation-456";
 		var traceId = "test-trace-789";
@@ -262,7 +262,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_testLogger,
+			_testLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 		_disposables.Add(batchProcessor);
 
@@ -273,7 +273,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 			MaxParallelism = 2,
 		};
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _testLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _testLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - Create parent activity for the entire operation (use block scope to ensure activity is stopped before assertion)
 		var operationStartTime = DateTimeOffset.UtcNow;

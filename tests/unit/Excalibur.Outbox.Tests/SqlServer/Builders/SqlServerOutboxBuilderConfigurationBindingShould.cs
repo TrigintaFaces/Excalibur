@@ -107,7 +107,7 @@ public sealed class SqlServerOutboxBuilderConfigurationBindingShould : UnitTestB
 			[$"{Section}:Processing:UseRowLocking"] = "false",
 		}).Build();
 
-	private static ServiceProvider CreateProvider(IConfiguration configuration, Action<ISqlServerOutboxBuilder> configure)
+	private static ServiceProvider CreateProvider(IConfiguration configuration, Action<SqlServerOutboxBuilder> configure)
 	{
 		var services = new ServiceCollection();
 		services.AddSingleton(configuration);

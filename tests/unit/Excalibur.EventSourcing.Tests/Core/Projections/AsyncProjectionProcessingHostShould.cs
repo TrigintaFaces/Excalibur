@@ -4,6 +4,7 @@
 #pragma warning disable CA1506 // Excessive class coupling -- integration-style tests for BackgroundService require many DI types
 
 using Excalibur.Dispatch;
+using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.Queries;
 using Excalibur.EventSourcing.Subscriptions;
@@ -170,7 +171,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			.ReturnsLazily(() =>
 			{
 				Interlocked.Increment(ref readAllCalled);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		_services.AddSingleton(fakeQuery);
@@ -222,10 +223,10 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			{
 				var count = Interlocked.Increment(ref callCount);
 				// Return events on first call, empty on subsequent calls (so loop idles)
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
 					count == 1
 						? storedEvents
-						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 
 		var fakeSerializer = A.Fake<IEventSerializer>();
@@ -289,10 +290,10 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			.ReturnsLazily(() =>
 			{
 				var count = Interlocked.Increment(ref callCount);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
 					count == 1
 						? storedEvents
-						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 
 		var fakeSerializer = A.Fake<IEventSerializer>();
@@ -384,7 +385,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			{ GlobalPosition = i }).ToArray();
 		A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily((GlobalStreamPosition position, int _, CancellationToken _) =>
-				new ValueTask<IReadOnlyList<StoredEvent>>(stored.Where(e => e.GlobalPosition > position.Position).ToArray()));
+				new ValueTask<IReadOnlyList<PositionedEvent>>((stored.Where(e => e.GlobalPosition > position.Position).ToArray()).AtTheirPositions()));
 		var serializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
 		A.CallTo(() => serializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(new TestOrderPlaced());
@@ -481,8 +482,8 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 				{
 					advanced.TrySetResult();
 				}
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
-					stored.Where(e => e.GlobalPosition > position.Position).ToArray());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
+					stored.Where(e => e.GlobalPosition > position.Position).ToArray()).AtTheirPositions());
 			});
 		var serializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
@@ -567,7 +568,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			$"e{i}", "order-1", "Order", "OrderCreated", [], null, i, DateTimeOffset.UtcNow)
 			{ GlobalPosition = i }).ToArray();
 		A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(stored));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>((stored).AtTheirPositions()));
 		var serializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
 		A.CallTo(() => serializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(new TestOrderPlaced());
@@ -627,7 +628,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			.ReturnsLazily((GlobalStreamPosition pos, int _, CancellationToken _) =>
 			{
 				capturedPosition ??= pos;
-				return new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		_services.AddSingleton(fakeQuery);
@@ -677,10 +678,10 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			.ReturnsLazily(() =>
 			{
 				var count = Interlocked.Increment(ref callCount);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
 					count == 1
 						? storedEvents
-						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 
 		var poisonObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -742,7 +743,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 
         // A durable poison event remains readable until the checkpoint passes it.
         A.CallTo(() => fakeQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .Returns(new ValueTask<IReadOnlyList<StoredEvent>>(storedEvents));
+            .Returns(new ValueTask<IReadOnlyList<PositionedEvent>>((storedEvents).AtTheirPositions()));
 
 		var poisonObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		var fakeSerializer = A.Fake<IEventSerializer>();
@@ -812,12 +813,12 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 		A.CallTo(() => fakeQuery.ReadAllAsync(
 				A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily((GlobalStreamPosition position, int _, CancellationToken _) =>
-				new ValueTask<IReadOnlyList<StoredEvent>>(
+				new ValueTask<IReadOnlyList<PositionedEvent>>((
 					// EXCLUSIVE: served while the cursor has not yet DELIVERED position 1. Under <= the stub
 					// re-serves the event after the host has processed it, and the host loops forever.
 					position.Position < pendingEvent.GlobalPosition
 						? new List<StoredEvent> { pendingEvent }
-						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()));
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions()));
 
 		var fakeSerializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => fakeSerializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
@@ -917,13 +918,13 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			.ReturnsLazily((GlobalStreamPosition pos, int batchSize, CancellationToken ct) =>
 			{
 				Interlocked.Increment(ref readCount);
-				return new ValueTask<IReadOnlyList<StoredEvent>>(
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((
 					pos.Position < 1
 						? new List<StoredEvent>
 						{
 							new("e1", "order-1", "Order", "OrderCreated", Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
 						}
-						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>());
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions());
 			});
 
 		var fakeSerializer = A.Fake<IEventSerializer>();
@@ -995,7 +996,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
     {
         var query = A.Fake<IGlobalStreamQuery>();
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+            .Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
         _services.AddSingleton(query);
         _registry.Register(CreateAsyncRegistration());
         using var provider = _services.BuildServiceProvider();
@@ -1012,7 +1013,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
     {
         var query = A.Fake<IGlobalStreamQuery>();
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+            .Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
         _services.AddSingleton(query);
         _registry.Register(CreateAsyncRegistration());
         var checkpoints = A.Fake<ISubscriptionCheckpointStore>();
@@ -1041,7 +1042,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
     {
         var query = A.Fake<IGlobalStreamQuery>();
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+            .Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
         _services.AddSingleton(query);
         _registry.Register(CreateAsyncRegistration());
         _registry.Register(new ProjectionRegistration(typeof(InventoryView), ProjectionMode.Async,
@@ -1075,6 +1076,75 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
         roster.Members.Single(m => m.ProjectionKey == SubscriptionKeys.ProjectionKey(typeof(InventoryView))).Position.ShouldBe(0);
         roster.Members.Single(m => m.ProjectionKey == SubscriptionKeys.ProjectionKey(typeof(OrderSummary))).Position.ShouldBeNull();
     }
+
+	/// <summary>
+	/// LIVENESS: an unreachable projection DESTINATION must not stop the host from starting.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Measured in a real production deployment: a misconfigured Elasticsearch URL in appsettings made the
+	/// WHOLE WEB APPLICATION fail to start. The destination probe faulted inside
+	/// <c>IHostedService.StartAsync</c>, the exception propagated through the generic host, and every
+	/// endpoint died -- including the write path and every route that never touches a projection. The URL
+	/// in that incident pointed at something that was not Elasticsearch at all, so the client faulted while
+	/// PARSING, which is why &quot;can it connect&quot; is the wrong question to guard on.
+	/// </para>
+	/// <para>
+	/// The startup bind is deliberately strict, and that is correct for the checks around this one -- no
+	/// probe registered, writes not positioned, scope not derivable -- because those are composition errors
+	/// that no amount of waiting fixes. The destination probe is different in kind: it opens a connection to
+	/// someone else&apos;s cluster. Optional and cross-cutting infrastructure fails OPEN here, as it does
+	/// throughout this framework and as the BCL&apos;s own caching abstractions do.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task StartWhenTheProjectionDestinationIsUnreachable()
+	{
+		var health = new ProjectionHealthState();
+		_ = _services.AddSingleton(health);
+		_ = _services.AddSingleton<IGlobalStreamQuery>(A.Fake<IGlobalStreamQuery>());
+		_ = _services.AddSingleton<IPositionedProjectionProbe>(new ThrowingDestinationProbe());
+
+		var sp = _services.BuildServiceProvider();
+		_registry.Register(CreateAsyncRegistration());
+
+		using var host = CreateHost(sp);
+
+		await Should.NotThrowAsync(
+			() => host.StartAsync(CancellationToken.None),
+			"an unreachable projection destination must not prevent the application from starting. Before "
+			+ "this, a wrong URL in appsettings took down every endpoint in the web application, including "
+			+ "the ones that never read a projection.");
+
+		await host.StopAsync(CancellationToken.None);
+
+		_ = health.HaltedSubscription.ShouldNotBeNull(
+			"and it must not be silent either. Degrading is only acceptable because the host records itself "
+			+ "UNHEALTHY, which the projection health check surfaces -- an operator sees a degraded endpoint "
+			+ "rather than a process that will not boot, and nothing about the read model is quietly assumed "
+			+ "to be working.");
+	}
+
+	/// <summary>A probe whose destination cannot be reached, as a wrong URL or a down cluster presents.</summary>
+	private sealed class ThrowingDestinationProbe : IPositionedProjectionProbe
+	{
+		public Type ProjectionType => typeof(OrderSummary);
+
+		public string ProjectionTypeName => nameof(OrderSummary);
+
+		public bool IsPositioned(IServiceProvider services) => true;
+
+		public Task EnsureVisibleAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+			Task.CompletedTask;
+
+		public string? GetDestinationIdentity(IServiceProvider services) => "unreachable-destination";
+
+		// Not a connection refusal on purpose: the measured incident faulted while PARSING a response from
+		// something that was not the expected store, so the guard must not key on a connectivity type.
+		public ValueTask<string?> GetDestinationScopeAsync(
+			IServiceProvider services, CancellationToken cancellationToken) =>
+			throw new InvalidDataException("Expected JSON 'StartObject' token, but got 'Number'.");
+	}
 
 	private static ProjectionRegistration CreateAsyncRegistration()
 	{

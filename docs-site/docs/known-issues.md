@@ -33,7 +33,7 @@ Every entry is re-checked against the code before each update. **This page lists
 |---|---|---|
 | [Authorization and multi-tenancy](#authorization-and-multi-tenancy) | 1 | A startup guard that cannot fire, so a mis-ordered pipeline is accepted. |
 | [Secrets and data protection](#secrets-and-data-protection) | 2 | Credentials that persist where you did not expect, and an attribute that protects nothing. |
-| [Compliance: GDPR and SOC 2](#compliance-gdpr-and-soc-2) | 5 | Reports and certificates that claim more than the framework checked, erasures that leave personal data readable, and a rotated hashing key that voids your erasure records and can destroy data you were required to keep. |
+| [Compliance: GDPR and SOC 2](#compliance-gdpr-and-soc-2) | 6 | Reports and certificates that claim more than the framework checked, erasures that leave personal data readable, and a rotated hashing key that voids your erasure records and can destroy data you were required to keep. |
 | [Event sourcing, outbox and projections](#event-sourcing-outbox-and-projections) | 5 | Writes reported as succeeding when they did not, or vice versa. |
 | [Transports](#transports) | 4 | Messages reported as sent, or acknowledged, when they were neither. |
 | [Data access](#data-access) | 1 | A shipped table definition that cannot store the identifiers its own columns accept. |
@@ -348,6 +348,111 @@ operation. They also do not mean the repair is available in a released NuGet pac
 prerequisite above remains unmet. Other framework paths retain their own AOT annotations and limitations.
 
 ### Compliance: GDPR and SOC 2
+
+#### The inbox dedup key changed encoding on Elasticsearch and Firestore, so in-flight messages can be delivered once more
+
+:::warning Only if you use the Elasticsearch or Firestore inbox
+Every other inbox provider is unaffected -- they already used the encoding everything now uses.
+:::
+
+**What changed.** The inbox deduplicates on a key composed from the message id, the handler type and
+the tenant. Two encodings existed: Cosmos DB, MongoDB, DynamoDB and Redis composed one way, and
+Elasticsearch and Firestore composed another. Both were correct in isolation -- each is injective and
+each store was self-consistent -- so no message was ever mis-deduplicated. But the package claimed the
+composition had **one** definition, and that was false while two existed.
+
+We converged on the one the majority already used, rather than softening the claim to match the code.
+
+**What it costs you, once.** The two encodings produce different bytes for any term containing a
+character outside the unreserved set. An Elasticsearch or Firestore inbox therefore holds dedup records
+under the old encoding that will not be recognised under the new one. **A message still in flight
+across the upgrade can be delivered a second time.**
+
+That is bounded and it is a one-time effect: records written after the upgrade are recognised normally.
+It is also something at-least-once delivery already permits, and this framework's inbox documentation
+states that handlers must be idempotent -- so a correct handler already tolerates it. We are telling
+you rather than migrating your data, and those are different things: the decision not to migrate does
+not extend to not saying so.
+
+**If a second delivery would be harmful** for a specific handler, drain the inbox before upgrading --
+let it reach a quiet point where nothing is mid-flight -- and the window closes entirely.
+
+#### Our compliance index overstated GDPR coverage, and claimed a traceability matrix we never produce
+
+:::warning Check your evidence, not your code
+Neither of these is a defect in the packages you installed. Both are sentences **we wrote for you to
+cite**, so if you copied either, the claim is in your audit evidence rather than in our code.
+:::
+
+**The GDPR count.** Our checklist index summarised GDPR as *"5 of 9 articles satisfied; 4 partial"*.
+The checklist it summarises marks **3 satisfied and 6 partial**. The arithmetic added to nine either
+way, which is why it survived. The two articles it wrongly promoted are the two you are most likely to
+have relied on: **Article 25 (Data Protection by Design)** and **Article 32 (Security of Processing)**
+are both PARTIAL, with substantial obligations left to you — the GDPR checklist names them, including
+that nothing is audited automatically.
+
+**What to do:** grep your SSP or assessment evidence for `5 of 9`, and for any statement that this
+framework satisfies Article 25 or Article 32. Replace with the per-article rows from the GDPR
+checklist, which were correct throughout; only the summary was wrong.
+
+**The traceability matrix.** Four places claimed a requirements traceability matrix (RTM) as a pipeline
+check and as collected artifact evidence. **No workflow produces or validates one.** The evidence
+collector creates an `rtm/` directory and nothing writes to it, so an evidence package built from this
+repository ships that directory empty — and our own control map points FedRAMP **PM-11** at it, so
+PM-11 cannot be evidenced from this pipeline at all.
+
+**What to do:** grep your evidence for `RTM` and `requirements traceability`. If you cited either as
+something our pipeline performs, that control is unevidenced. A traceability matrix is yours to
+produce; the corrected pages now say so.
+
+Both pages are corrected. We found these by reading every coverage and control claim in our compliance
+documentation against the code, which is how we would rather find them than have your assessor do it.
+
+#### Our SOC 2 checklist told you to attest to an automatic data discovery the framework does not perform
+
+:::warning Check your evidence, not your code
+This one is not a defect in the packages you installed. It is a sentence **we wrote for you to sign**,
+and if you copied it then the claim is in your audit evidence rather than in our code.
+:::
+
+**What you see.** Nothing, in your application. The problem surfaces when an auditor tests a statement
+you took from our SOC 2 checklist. Its C1 example read:
+
+> "C1 is satisfied through attribute-based data classification. All confidential fields are annotated
+> with `[PersonalData]` or `[Sensitive]` attributes. **Automatic discovery generates a comprehensive data
+> inventory.**"
+
+**The last sentence is not true of this framework.** There is no scan that finds your stores. The data
+inventory contains the locations your application registered through
+`IDataInventoryService.RegisterDataLocationAsync`, and a store you never registered is invisible to it.
+Annotations establish that personal data exists — which is what lets an erasure refuse to report itself
+complete while a location holding it is unaccounted for — but they do not make a store discoverable.
+The entry above on registration-based coverage describes that mechanism in full.
+
+An option named `EnableAutoDiscovery` reinforced the impression. It controls whether an erasure runs the
+inventory step at all; it does not change what the inventory can see.
+
+**What to do.**
+
+1. **Search your SSP, system description and control narratives for the phrase "automatic discovery"**
+   and for any claim that your data inventory is comprehensive, complete, or generated from annotations.
+2. **Replace it.** The statement we now publish, and the one we believe is defensible:
+
+   > "C1 is satisfied through attribute-based data classification. All confidential fields are annotated
+   > with `[PersonalData]` or `[Sensitive]` attributes, and every store holding them is registered with
+   > the data inventory. Annotations drive a coverage gate that refuses to report an erasure complete
+   > while a location holding classified data is unaccounted for."
+
+3. **Then make the second clause true**, because it is the one an auditor can test: enumerate every store
+   that holds classified data and confirm each is registered. An unregistered store is exactly the gap
+   the original sentence would have hidden from you.
+
+**Which versions.** This was published guidance on our documentation site, not code inside a package, so
+no version of any package is affected and there is nothing to upgrade. The statement was present from the
+checklist's first publication until it was corrected, so **if you drafted evidence from that page at any
+point before this entry appeared, assume you have the old wording.** The page now carries an explicit
+instruction not to attest to automatic discovery, quoting the sentence it replaced so you can recognise
+what you copied.
 
 #### An erasure certificate covers only the locations you registered, and reports `Completed` without mentioning the ones you did not
 

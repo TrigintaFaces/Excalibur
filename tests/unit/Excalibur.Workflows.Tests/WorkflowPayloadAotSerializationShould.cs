@@ -48,10 +48,11 @@ public sealed class WorkflowPayloadAotSerializationShould
         await using var scope = provider.CreateAsyncScope();
         var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
 
-        // The uncovered-type serialization throws NotSupportedException inside the activity step, surfaced as
-        // a WorkflowActivityException. Its presence proves the consumer resolver is on the path (reflection
-        // would have serialized the type successfully).
-        var ex = await Should.ThrowAsync<WorkflowActivityException>(async () =>
+        // The uncovered-type serialization throws NotSupportedException after the activity returned. It
+        // surfaces as itself, not as a WorkflowActivityException: the activity succeeded, so journaling a
+        // failure for it would be false. Its presence proves the consumer resolver is on the path
+        // (reflection would have serialized the type successfully).
+        var ex = await Should.ThrowAsync<NotSupportedException>(async () =>
             await executor.StartAsync(WorkflowName, "inst-aot-fail", new EchoPayload("x", 1), CancellationToken.None));
         ex.Message.ShouldContain("EchoPayload");
     }
@@ -65,7 +66,8 @@ public sealed class WorkflowPayloadAotSerializationShould
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
 
         services.AddWorkflows(payloadContext);
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<EchoPayload, object?>(WorkflowName, async (context, input, cancellationToken) =>
             await context.CallActivityAsync<EchoPayload>(ActivityName, input, cancellationToken));
         services.AddActivity<EchoActivity, EchoPayload, EchoPayload>(ActivityName);
 
@@ -74,7 +76,7 @@ public sealed class WorkflowPayloadAotSerializationShould
 
     private sealed class EchoActivity : IActivity<EchoPayload, EchoPayload>
     {
-        public ValueTask<EchoPayload> ExecuteAsync(EchoPayload input, CancellationToken cancellationToken) =>
+        public ValueTask<EchoPayload> ExecuteAsync(EchoPayload input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             ValueTask.FromResult(input);
     }
 }

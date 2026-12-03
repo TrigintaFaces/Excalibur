@@ -139,6 +139,42 @@ public sealed class EncryptingInboxStoreDecoratorShould
 	}
 
 	[Fact]
+	public async Task Decrypt_an_entry_stored_encrypted_after_the_mode_becomes_disabled()
+	{
+		// Arrange -- an entry written while encryption was on, read after the host reached Disabled
+		byte[]? stored = null;
+		A.CallTo(() => _registry.GetPrimary()).Returns(_provider);
+		A.CallTo(() => _provider.EncryptAsync(A<byte[]>._, A<EncryptionContext>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(new EncryptedData
+			{
+				Ciphertext = [99], Iv = new byte[12], KeyId = "k1", KeyVersion = 1, Algorithm = EncryptionAlgorithm.Aes256Gcm,
+			}));
+		A.CallTo(() => _inner.CreateEntryAsync(A<string>._, A<string>._, A<string>._, A<byte[]>._, A<IDictionary<string, object>>._, A<CancellationToken>._))
+			.ReturnsLazily((string id, string handler, string type, byte[] payload, IDictionary<string, object> _, CancellationToken _) =>
+			{
+				stored = payload.ToArray();
+				return new ValueTask<InboxEntry>(new InboxEntry { MessageId = id, HandlerType = handler, MessageType = type, Payload = payload });
+			});
+		_ = await CreateSut(EncryptionMode.EncryptAndDecrypt)
+			.CreateEntryAsync("m1", "handler", "type", [1, 2, 3], new Dictionary<string, object>(), CancellationToken.None)
+			.ConfigureAwait(false);
+		EncryptedData.IsFieldEncrypted(stored!).ShouldBeTrue();
+		A.CallTo(() => _registry.FindDecryptionProvider(A<EncryptedData>._)).Returns(_provider);
+		A.CallTo(() => _provider.DecryptAsync(A<EncryptedData>._, A<EncryptionContext>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(new byte[] { 1, 2, 3 }));
+		A.CallTo(() => _inner.GetEntryAsync("m1", "handler", A<CancellationToken>._))
+			.Returns(new ValueTask<InboxEntry?>(new InboxEntry { MessageId = "m1", HandlerType = "handler", MessageType = "type", Payload = stored! }));
+
+		// Act
+		var result = await CreateSut(EncryptionMode.Disabled).GetEntryAsync("m1", "handler", CancellationToken.None)
+			.ConfigureAwait(false);
+
+		// Assert -- the handler must receive the plaintext, never the envelope bytes
+		result.ShouldNotBeNull();
+		result.Payload.ShouldBe(new byte[] { 1, 2, 3 });
+	}
+
+	[Fact]
 	public async Task Return_unencrypted_entry_unchanged_on_get()
 	{
 		// Arrange

@@ -23,6 +23,8 @@ namespace Excalibur.Dispatch.Transport.Azure;
 /// <param name="producer"> The Azure Event Hub producer client for sending messages. </param>
 /// <param name="serializer"> Payload serializer for message body serialization with pluggable format support. </param>
 /// <param name="logger"> The logger instance for diagnostic information. </param>
+/// <param name="eventHubName"> The Event Hub published to; it is the source of the CloudEvent each event carries. </param>
+/// <param name="publishCloudEventAttributes"> Whether each event is also a binary-mode CloudEvent under the AMQP binding. </param>
 /// <param name="cloudEventBridge"> Optional envelope-to-CloudEvent bridge; when supplied with <paramref name="cloudEventEncoder"/>, every publish is emitted as a CloudEvent instead of the native envelope format. </param>
 /// <param name="cloudEventEncoder"> Optional CloudEvents encoder for <see cref="EventData"/>. </param>
 /// <remarks>
@@ -43,6 +45,8 @@ internal sealed partial class AzureEventHubMessageBus(
 	IEventHubProducer producer,
 	IPayloadSerializer serializer,
 	ILogger<AzureEventHubMessageBus> logger,
+	string eventHubName,
+	bool publishCloudEventAttributes = true,
 	IEnvelopeCloudEventBridge? cloudEventBridge = null,
 	ICloudEventEncoder<EventData>? cloudEventEncoder = null) : IMessageBus, IAsyncDisposable
 {
@@ -53,21 +57,24 @@ internal sealed partial class AzureEventHubMessageBus(
 	/// <param name="action"> The dispatch action to publish. </param>
 	/// <param name="context"> The message context containing correlation and tracing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns> A success result once the transport has accepted the message. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown when action or context is null. </exception>
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
 
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
-			return PublishWithCloudEventsAsync(action, context, LogSendingAction, cancellationToken);
+			await PublishWithCloudEventsAsync(action, context, LogSendingAction, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
 		LogSendingAction(action.GetType().Name);
 
-		return SendCoreAsync(action, context, cancellationToken);
+		await SendCoreAsync(action, context, cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
@@ -76,21 +83,24 @@ internal sealed partial class AzureEventHubMessageBus(
 	/// <param name="evt"> The dispatch event to publish. </param>
 	/// <param name="context"> The message context containing correlation and tracing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns> A success result once the transport has accepted the message. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown when evt or context is null. </exception>
-	public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
 
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
-			return PublishWithCloudEventsAsync(evt, context, LogPublishingEvent, cancellationToken);
+			await PublishWithCloudEventsAsync(evt, context, LogPublishingEvent, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
 		LogPublishingEvent(evt.GetType().Name);
 
-		return SendCoreAsync(evt, context, cancellationToken);
+		await SendCoreAsync(evt, context, cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
@@ -99,21 +109,24 @@ internal sealed partial class AzureEventHubMessageBus(
 	/// <param name="doc"> The dispatch document to publish. </param>
 	/// <param name="context"> The message context containing correlation and tracing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns> A success result once the transport has accepted the message. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown when doc or context is null. </exception>
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
 
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
-			return PublishWithCloudEventsAsync(doc, context, LogSendingDocument, cancellationToken);
+			await PublishWithCloudEventsAsync(doc, context, LogSendingDocument, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
 		LogSendingDocument(doc.GetType().Name);
 
-		return SendCoreAsync(doc, context, cancellationToken);
+		await SendCoreAsync(doc, context, cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
@@ -126,6 +139,7 @@ internal sealed partial class AzureEventHubMessageBus(
 	{
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(messageObj, messageObj.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 		ReadOnlyMemory<byte> body = payload;
 
 		using var batch = await producer.CreateBatchAsync(cancellationToken).ConfigureAwait(false);
@@ -139,6 +153,28 @@ internal sealed partial class AzureEventHubMessageBus(
 		if (!string.IsNullOrEmpty(traceParent))
 		{
 			evt.Properties["traceparent"] = traceParent;
+		}
+
+		// What the receiving side reads on a path that is not a CloudEvent: the message type and id, and every
+		// propagated item as a property of its own name, as the CloudEvents path carries each one as an extension
+		// attribute. A signature travels as propagated items.
+		foreach (var item in context.GetPropagatedItems())
+		{
+			evt.Properties[item.Key] = item.Value;
+		}
+
+		evt.MessageId = OutboundTransportHeaders.MessageIdOf(context);
+		evt.ContentType = OutboundCloudEventAttributes.DataContentTypeOf(context);
+		var messageType = messageObj is IDispatchMessage dispatchMessage
+			? OutboundTransportHeaders.MessageTypeOf(dispatchMessage, context)
+			: messageObj.GetType().FullName ?? messageObj.GetType().Name;
+		evt.Properties[OutboundTransportHeaders.MessageType] = messageType;
+		if (publishCloudEventAttributes)
+		{
+			// By default the event is also a binary-mode CloudEvent under the AMQP binding, whose id is the message id.
+			OutboundCloudEventAttributes.Write(
+				CloudEventBinding.Amqp10, context, evt.MessageId, messageType, eventHubName, hasNativeContentType: true,
+				evt.Properties, static (p, name, value) => p[name] = value);
 		}
 
 		// The result is load-bearing: a rejected event leaves the batch EMPTY, so sending it would
@@ -198,8 +234,8 @@ internal sealed partial class AzureEventHubMessageBus(
 		EventData eventData;
 		try
 		{
-			eventData = await cloudEventBridge!
-				.ToTransportAsync<EventData>(envelope, cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			eventData = await CloudEventPayloadProtection.ToTransportAsync<EventData>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 		}
 		finally

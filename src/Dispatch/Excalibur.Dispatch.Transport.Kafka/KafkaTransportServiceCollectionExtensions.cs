@@ -13,6 +13,7 @@ using Excalibur.Dispatch.Transport.Diagnostics;
 using Excalibur.Dispatch.Transport.Kafka;
 
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -90,8 +91,6 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode("Schema Registry uses Activator.CreateInstance for custom subject name strategy types.")]
-	[RequiresDynamicCode("Schema Registry uses Activator.CreateInstance for custom subject name strategy types.")]
 	public static IServiceCollection AddKafkaTransport(
 		this IServiceCollection services,
 		string name,
@@ -132,11 +131,11 @@ public static class KafkaTransportServiceCollectionExtensions
 		RegisterTransportAdapter(services, name);
 
 		// Register ITransportSubscriber with telemetry decorator
-		RegisterSubscriber(services, name, transportOptions);
+		KafkaTransportReceiveRegistration.RegisterSubscriber(services, name, transportOptions);
 
 		// Route the rich ITransportSender/ITransportReceiver classes through DI so they are
 		// reachable on the AddKafkaTransport path instead of orphaned (shared-seam wiring).
-		RegisterTransportSenderReceiver(services, name, transportOptions);
+		KafkaTransportReceiveRegistration.RegisterTransportSenderReceiver(services, name, transportOptions);
 
 		return services;
 	}
@@ -166,8 +165,6 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode("Schema Registry uses Activator.CreateInstance for custom subject name strategy types.")]
-	[RequiresDynamicCode("Schema Registry uses Activator.CreateInstance for custom subject name strategy types.")]
 	public static IServiceCollection AddKafkaTransport(
 		this IServiceCollection services,
 		Action<IKafkaTransportBuilder> configure)
@@ -178,8 +175,6 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// <summary>
 	/// Registers the core Kafka services with the service collection.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "Schema Registry registration is opt-in and uses reflection by design")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "Schema Registry registration is opt-in and uses reflection by design")]
 	private static void RegisterKafkaServices(
 		IServiceCollection services,
 		KafkaTransportOptions transportOptions)
@@ -234,8 +229,44 @@ public static class KafkaTransportServiceCollectionExtensions
 			}
 		}
 
-		_ = services.AddOptions<KafkaOptions>(transportName).Configure(ConfigureKafkaOptions).ValidateOnStart();
-		_ = services.AddOptions<KafkaOptions>().Configure(ConfigureKafkaOptions).ValidateOnStart();
+		// PostConfigure, not Configure. Configure delegates run in registration order, so a consumer who sets
+		// ConnectionStringName in their own Configure AFTER calling AddKafkaTransport would have it read
+		// before it was written and silently get the default address. PostConfigure runs after every
+		// Configure for these options, whoever registered them, which is the only ordering that makes the
+		// option work regardless of where the consumer sets it. IConfiguration arrives as a dependency rather
+		// than being resolved inside, which keeps this off any reflective binding path.
+		_ = services.AddOptions<KafkaOptions>(transportName)
+			.Configure(ConfigureKafkaOptions)
+			.PostConfigure<IServiceProvider>(ResolveBootstrapServersFromConnectionName)
+			.ValidateOnStart();
+		_ = services.AddOptions<KafkaOptions>()
+			.Configure(ConfigureKafkaOptions)
+			.PostConfigure<IServiceProvider>(ResolveBootstrapServersFromConnectionName)
+			.ValidateOnStart();
+
+		static void ResolveBootstrapServersFromConnectionName(
+			KafkaOptions kafkaOptions, IServiceProvider serviceProvider)
+		{
+			if (string.IsNullOrWhiteSpace(kafkaOptions.ConnectionStringName))
+			{
+				return;
+			}
+
+			// IServiceProvider, not IConfiguration, as the dependency. PostConfigure<TDep> resolves its
+			// dependency with GetRequiredService, so taking IConfiguration directly would make configuration
+			// MANDATORY for every consumer who registers this transport -- including one composing a bare
+			// ServiceCollection, who would get "No service for type IConfiguration has been registered"
+			// merely for calling AddKafkaTransport. Configuration is only genuinely required when a
+			// connection name was set, so it is resolved here and only on that path.
+			var configuration = serviceProvider.GetService<IConfiguration>()
+				?? throw new InvalidOperationException(
+					"The Kafka transport sets ConnectionStringName to "
+					+ $"'{kafkaOptions.ConnectionStringName}', but no IConfiguration is registered to resolve "
+					+ "it from. Register configuration, or set BootstrapServers directly.");
+
+			kafkaOptions.BootstrapServers = TransportConnectionString.Require(
+				configuration, kafkaOptions.ConnectionStringName, "Kafka");
+		}
 
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<KafkaOptions>, KafkaOptionsValidator>());
@@ -272,13 +303,15 @@ public static class KafkaTransportServiceCollectionExtensions
 		// tracker its rebalance handlers and the receiver settle through.
 		RegisterConsumer(services, transportName);
 
-		// Register the Kafka message bus
-		services.TryAddSingleton<KafkaMessageBus>();
+		// The bus is published keyed by transport name only (see the named registration above). An unkeyed
+		// registration by implementation type served nobody, and a container validated on build rejected it
+		// before the serializer prerequisite check could name the remedy.
 
 		// Register schema registry services if enabled
-		if (transportOptions.UseSchemaRegistryEnabled && transportOptions.SchemaRegistry is not null)
+		if (transportOptions.SchemaRegistry is not null)
 		{
-			RegisterSchemaRegistryServices(services, transportOptions.Name ?? DefaultTransportName, transportOptions.SchemaRegistry);
+			transportOptions.SchemaRegistryRegistration?.Invoke(
+				services, transportOptions.Name ?? DefaultTransportName, transportOptions.SchemaRegistry);
 		}
 	}
 
@@ -323,9 +356,9 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="transportName">The transport name for keyed services.</param>
 	/// <param name="options">The Schema Registry configuration options.</param>
-	[RequiresUnreferencedCode("Schema Registry uses reflection for subject name strategies and serialization")]
-	[RequiresDynamicCode("Schema Registry uses runtime code generation for subject name strategies and serialization")]
-	private static void RegisterSchemaRegistryServices(
+	[RequiresUnreferencedCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
+	[RequiresDynamicCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
+	internal static void RegisterSchemaRegistryServices(
 		IServiceCollection services,
 		string transportName,
 		ConfluentSchemaRegistryOptions options)
@@ -397,6 +430,9 @@ public static class KafkaTransportServiceCollectionExtensions
 		// Create adapter options from transport options
 		var adapterOptions = new KafkaTransportAdapterOptions { Name = name };
 
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
+
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
 		{
@@ -424,92 +460,5 @@ public static class KafkaTransportServiceCollectionExtensions
 
 		// Ensure hosted service lifecycle manager is registered (idempotent)
 		_ = services.AddTransportAdapterLifecycle();
-	}
-
-	/// <summary>
-	/// Registers the rich <see cref="ITransportSender"/> and <see cref="ITransportReceiver"/>
-	/// implementations keyed by transport name so they are instantiated and reachable on the
-	/// <c>AddKafkaTransport</c> path instead of orphaned. <c>TryAdd*</c> lets a consumer
-	/// override the registration (Microsoft-first).
-	/// </summary>
-	/// <remarks>
-	/// Unconditional registration is intentional: capabilities are
-	/// lazy factory lambdas that construct no infrastructure at registration time, so the
-	/// registered-iff-configured guard is scoped to eager-construct transports (GooglePubSub) only.
-	/// See the authoritative contract on <c>AwsSqsTransportServiceCollectionExtensions.RegisterTransportSenderReceiver</c>.
-	/// </remarks>
-	private static void RegisterTransportSenderReceiver(
-		IServiceCollection services,
-		string name,
-		KafkaTransportOptions transportOptions)
-	{
-		var source = transportOptions.ConsumerOptions?.GroupId ?? name;
-
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
-		{
-			var producer = sp.GetRequiredService<IProducer<string, byte[]>>();
-			var logger = sp.GetRequiredService<ILogger<KafkaTransportSender>>();
-			return new KafkaTransportSender(producer, name, logger);
-		});
-
-		var decodeConfluentFraming = transportOptions.UseSchemaRegistryEnabled && transportOptions.SchemaRegistry is not null;
-
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
-		{
-			var consumer = sp.GetRequiredService<IConsumer<string, byte[]>>();
-			var logger = sp.GetRequiredService<ILogger<KafkaTransportReceiver>>();
-			var consumerOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer;
-			var maxPayloadBytes = consumerOptions.MaxPayloadBytes;
-
-			// READ, not defaulted. KafkaOptions.Consumer.MaxBatchSize is a documented, Range-validated
-			// option with a fluent builder behind it, and the receiver used a private const instead --
-			// so a host calling MaxBatchSize(500) had the value carried through three types and then
-			// ignored. Advertised and unwired.
-			var maxBatchSize = consumerOptions.MaxBatchSize;
-			var progress = sp.GetRequiredService<KafkaPartitionProgress>();
-
-			// A record that cannot become a message goes to the dead-letter queue AddKafkaDeadLetterQueue registered
-			// under this transport's name; without one it is discarded with an Error log and a metric.
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
-			var poison = new KafkaPoisonRecordRouter(sp.GetKeyedService<IDeadLetterQueueManager>(name), meter, source, logger);
-			return new KafkaTransportReceiver(
-					consumer, source, logger, maxPayloadBytes, decodeConfluentFraming, progress, poison, maxBatchSize)
-				.WithCloudEventDecoding(CloudEventBinding.Kafka);
-		});
-	}
-
-	/// <summary>
-	/// Registers a keyed <see cref="ITransportSubscriber"/> composed with telemetry.
-	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "KafkaTransportSubscriber uses Activator.CreateInstance for subject name strategies")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "KafkaTransportSubscriber uses Activator.CreateInstance for subject name strategies")]
-	private static void RegisterSubscriber(
-		IServiceCollection services,
-		string name,
-		KafkaTransportOptions transportOptions)
-	{
-		var decodeConfluentFraming = transportOptions.UseSchemaRegistryEnabled && transportOptions.SchemaRegistry is not null;
-
-		_ = services.AddKeyedSingleton(name, (sp, _) =>
-		{
-			var consumer = sp.GetRequiredService<IConsumer<string, byte[]>>();
-			var logger = sp.GetRequiredService<ILogger<KafkaTransportSubscriber>>();
-			var source = transportOptions.ConsumerOptions?.GroupId ?? name;
-			var maxPayloadBytes = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer.MaxPayloadBytes;
-			// The SAME tracker the consumer's rebalance handlers update. A private one would never see a revoke,
-			// so every settlement would carry a generation that is never superseded.
-			var progress = sp.GetRequiredService<KafkaPartitionProgress>();
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
-			var poison = new KafkaPoisonRecordRouter(sp.GetKeyedService<IDeadLetterQueueManager>(name), meter, source, logger);
-			var nativeSubscriber = new KafkaTransportSubscriber(consumer, source, logger, maxPayloadBytes, decodeConfluentFraming, progress, poison);
-
-			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
-
-			return new TransportSubscriberBuilder(nativeSubscriber)
-				.UseTelemetry(name, meter, activitySource)
-				.Build();
-		});
 	}
 }

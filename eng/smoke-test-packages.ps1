@@ -560,7 +560,7 @@ var services = new ServiceCollection();
 services.AddLogging();
 services.Configure<DataSubjectHashingOptions>(o => o.Pepper = "test-only-not-a-secret-0123456789abcdefghij");
 if (Array.IndexOf(args, "--omit-registration") < 0)
-    services.$entryPoint(o => o.ConnectionString = "$providerConnectionString");
+    services.$entryPoint(o => { o.ConnectionString = "$providerConnectionString"; o.UseCompliance = true; });
 Require<IDispatcher>(services);
 Require<IEventStore>(services);
 Require<IInboxStore>(services);
@@ -571,6 +571,16 @@ Require<IErasureStore>(services);
 Require<ILegalHoldStore>(services);
 Require<IDataInventoryStore>(services);
 Require<ILegalHoldService>(services);
+// Compliance is OPT-IN, and both sides of that are asserted here. The four compliance Require lines
+// above cover the opt-in set, which is why the registration call sets UseCompliance; the block below
+// covers its ABSENCE from the default preset. Defaulting it on would register an irreversible erasure
+// pipeline unasked and refuse start-up for every host that has not supplied a DataSubjectHashingOptions
+// pepper, so the default-off is the contract and this is the arm that detects its loss.
+var defaults = new ServiceCollection();
+defaults.AddLogging();
+defaults.$entryPoint(o => o.ConnectionString = "$providerConnectionString");
+if (Has<IErasureStore>(defaults))
+    throw new InvalidOperationException("P06_COMPLIANCE_NOT_OPT_IN");
 if (Has<IOutboxStore>(services) != $expectOutbox)
     throw new InvalidOperationException("P06_OUTBOX_POLICY_MISMATCH");
 using var provider = services.BuildServiceProvider();

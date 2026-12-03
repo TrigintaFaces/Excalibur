@@ -55,7 +55,7 @@ public sealed class CreateOrderHandler : ICommandHandler<CreateOrderCommand, Gui
 	}
 
 	/// <inheritdoc />
-	public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -104,10 +104,10 @@ public sealed class CreateOrderHandler : ICommandHandler<CreateOrderCommand, Gui
 		// exercised without requiring the background outbox processor.
 		return @event switch
 		{
-			OrderCreated created => _dispatcher.DispatchAsync(created, cancellationToken),
-			OrderLineItemAdded added => _dispatcher.DispatchAsync(added, cancellationToken),
-			OrderShipped shipped => _dispatcher.DispatchAsync(shipped, cancellationToken),
-			OrderCancelled cancelled => _dispatcher.DispatchAsync(cancelled, cancellationToken),
+			OrderCreated created => _dispatcher.DispatchAsync(created, cancellationToken).AsTask(),
+			OrderLineItemAdded added => _dispatcher.DispatchAsync(added, cancellationToken).AsTask(),
+			OrderShipped shipped => _dispatcher.DispatchAsync(shipped, cancellationToken).AsTask(),
+			OrderCancelled cancelled => _dispatcher.DispatchAsync(cancelled, cancellationToken).AsTask(),
 			_ => Task.CompletedTask,
 		};
 	}

@@ -24,7 +24,8 @@ namespace Excalibur.A3.Authorization;
 /// <param name="conditionEvaluator"> The evaluator for When condition expressions. </param>
 /// <param name="logger"> The logger used to record denial reasons server-side. </param>
 /// <remarks>
-/// The caller's <see cref="IAccessToken"/> is resolved from the message's own request scope on every
+/// The caller's <see cref="Authentication.IAuthenticationToken"/> is resolved from the message's own
+/// request scope on every
 /// invocation and never held in a field. A middleware instance is built once, from the root provider,
 /// and lives for the process: a token captured in a constructor would be one caller's identity and
 /// grant set, answering every later message in the process as that first caller. Its registered
@@ -56,18 +57,8 @@ internal sealed partial class A3AuthorizationMiddleware(
 	/// <param name="nextDelegate"> The next middleware delegate in the pipeline. </param>
 	/// <param name="cancellationToken"> Token to cancel the operation. </param>
 	/// <returns> The result of the message processing, including authorization status. </returns>
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Authorization middleware uses reflection for dynamic type resolution.")]
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Authorization middleware may access types that could be trimmed.")]
 	[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 		Justification = "Authorization middleware requires coordination of multiple authorization types by design.")]
-	[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2046",
-		Justification = "This implementation reflects; IDispatchMiddleware does not declare that, because a consumer-authored "
-		+ "middleware need not reflect and must not inherit the claim. This type is internal, so the requirement cannot reach a "
-		+ "consumer through it; it is declared on AddExcaliburAuthorization, which is where a consumer opts in.")]
-	[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3051",
-		Justification = "This implementation requires runtime code generation; IDispatchMiddleware does not declare that, because "
-		+ "a consumer-authored middleware need not. This type is internal, so the requirement is declared on "
-		+ "AddExcaliburAuthorization, which is where a consumer opts in.")]
 	public async ValueTask<IMessageResult> InvokeAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -95,7 +86,8 @@ internal sealed partial class A3AuthorizationMiddleware(
 		// the ASP.NET Core request scope) and rejects the root provider. Resolving a scoped token from
 		// the root would cache one caller's grants for the lifetime of the container, which is the same
 		// cross-request identity leak in a different place.
-		var accessToken = (context.RequestServices as IServiceScope)?.ServiceProvider.GetService<IAccessToken>();
+		var accessToken = (context.RequestServices as IServiceScope)?.ServiceProvider
+			.GetService<Authentication.IAuthenticationToken>();
 		if (accessToken is null)
 		{
 			return CreateDeniedResult(
@@ -140,14 +132,14 @@ internal sealed partial class A3AuthorizationMiddleware(
 			}
 		}
 
-		// 2. Add attribute-based requirements (NEW - AND logic with interface requirements)
+		// 2. Add attribute-based requirements (AND logic with interface requirements). The resource the
+		// message names applies to every permission it declares, and is read through the interface rather
+		// than by property name, so no reflection runs on this path.
+		var resourceId = (message as IAuthorizationResource)?.ResourceId;
 		foreach (var attr in attributes)
 		{
 			// Use first permission as activity name if not set by interface
 			activityName ??= attr.Permission;
-
-			// Extract resource ID from property if specified
-			var resourceId = attributeCache.ExtractResourceId(message, attr.ResourceIdProperty);
 
 			requirements.Add(new GrantsAuthorizationRequirement(
 				attr.Permission,
@@ -183,12 +175,10 @@ internal sealed partial class A3AuthorizationMiddleware(
 		return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 	}
 
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(
-		"Condition evaluation may access properties via reflection.")]
 	private IMessageResult? EvaluateConditions(
 		RequirePermissionAttribute[] attributes,
 		IDispatchMessage message,
-		IAccessToken accessToken,
+		Authentication.IAuthenticationToken accessToken,
 		string? correlationId)
 	{
 		// Build subject attributes once (same for all permissions on this message)
@@ -231,7 +221,8 @@ internal sealed partial class A3AuthorizationMiddleware(
 		return null;
 	}
 
-	private static Dictionary<string, string> BuildSubjectAttributes(IAccessToken accessToken)
+	private static Dictionary<string, string> BuildSubjectAttributes(
+		Authentication.IAuthenticationToken accessToken)
 	{
 		var attrs = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -260,9 +251,7 @@ internal sealed partial class A3AuthorizationMiddleware(
 		};
 	}
 
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(
-		"Resource attribute extraction uses reflection.")]
-	private Dictionary<string, string> BuildResourceAttributes(
+	private static Dictionary<string, string> BuildResourceAttributes(
 		IDispatchMessage message,
 		RequirePermissionAttribute attr)
 	{
@@ -271,8 +260,7 @@ internal sealed partial class A3AuthorizationMiddleware(
 			["Type"] = message.GetType().Name,
 		};
 
-		var resourceId = attributeCache.ExtractResourceId(message, attr.ResourceIdProperty);
-		if (resourceId is not null)
+		if (message is IAuthorizationResource { ResourceId: { } resourceId })
 		{
 			attrs["Id"] = resourceId;
 		}
@@ -318,12 +306,14 @@ internal sealed partial class A3AuthorizationMiddleware(
 		"A3 authorization denied (correlation {CorrelationId}): {Reason}")]
 	private static partial void LogAuthorizationDenied(ILogger logger, string? correlationId, string reason);
 
-	private static ClaimsPrincipal BuildPrincipal(IAccessToken accessToken)
+	private static ClaimsPrincipal BuildPrincipal(Authentication.IAuthenticationToken accessToken)
 	{
 		switch (accessToken)
 		{
 			case not null:
-				var identity = new ClaimsIdentity(accessToken.Claims, accessToken.IsAuthenticated() ? "token" : "anonymous");
+				// A null authentication type is what makes IsAuthenticated false; any non-empty string,
+				// "anonymous" included, reports the identity as authenticated.
+				var identity = new ClaimsIdentity(accessToken.Claims, accessToken.IsAuthenticated() ? "token" : null);
 				return new ClaimsPrincipal(identity);
 
 			default:

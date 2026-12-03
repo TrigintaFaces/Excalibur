@@ -121,7 +121,7 @@ public static class MessageContextSerializer
 		identity.TraceParent = GetAttribute(attributes, TraceParentKey);
 
 		// Restore the W3C tracestate into the context-item slot the consumer reads
-		// (W3CTraceContextMiddleware), symmetric with traceparent. Only when present.
+		// (the tracing middleware), symmetric with traceparent. Only when present.
 		var traceState = GetAttribute(attributes, TraceStateKey);
 		if (!string.IsNullOrEmpty(traceState))
 		{
@@ -165,6 +165,7 @@ public static class MessageContextSerializer
 		// Set received timestamp at deserialization time using TimeProvider for testability.
 		var timeProvider = serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
 		context.SetReceivedTimestampUtc(timeProvider.GetUtcNow());
+		context.SetMessageDirection(MessageDirection.Inbound);
 
 		return context;
 	}

@@ -45,7 +45,7 @@ public sealed class ConsumerShimShould
         var handler = scope.ServiceProvider.GetRequiredService<IEventHandler<OrderPlaced>>();
 
         var evt = new OrderPlaced { Id = "order-1" };
-        await handler.HandleAsync(evt, CancellationToken.None);
+        await handler.HandleAsync(evt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
         consumer.Received.ShouldNotBeNull();
         consumer.Received!.Message.ShouldBeSameAs(evt);
@@ -64,7 +64,7 @@ public sealed class ConsumerShimShould
         var handler = scope.ServiceProvider.GetRequiredService<IEventHandler<OrderPlaced>>();
         using var cts = new CancellationTokenSource();
 
-        await handler.HandleAsync(new OrderPlaced { Id = "order-2" }, cts.Token);
+        await handler.HandleAsync(new OrderPlaced { Id = "order-2" }, new Excalibur.Dispatch.Messaging.MessageContext(), cts.Token);
 
         consumer.Received.ShouldNotBeNull();
         consumer.Received!.CancellationToken.ShouldBe(cts.Token);

@@ -19,7 +19,7 @@ public sealed class AutoMappingExecutionShould
         A.CallTo(() => dispatcher.ServiceProvider).Returns(null!);
         var result = succeeded ? MessageResult.Success(null, null, null, disposition) : MessageResult.Failed("rejected");
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.FromResult(result));
+            .Returns(new ValueTask<IMessageResult>(result));
         var services = CreateServices(dispatcher);
         // Explicit singleton keeps this arm independent of the mapper lifetime defect.
         services.AddSingleton<Mapper>();
@@ -34,7 +34,7 @@ public sealed class AutoMappingExecutionShould
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.ServiceProvider).Returns(null!);
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.FromResult(MessageResult.Success()));
+            .Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
         var services = CreateServices(dispatcher);
         var lifetimes = new List<MapperLease>();
         services.AddScoped(_ => { var lifetime = new MapperLease(); lifetimes.Add(lifetime); return lifetime; });

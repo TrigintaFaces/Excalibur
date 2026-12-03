@@ -24,8 +24,8 @@ internal sealed class HydratedConsumerFixture
                 var cursor = call.GetArgument<GlobalStreamPosition>(0)!.Position;
                 RequestedPositions.Add(cursor);
                 OnRead?.Invoke(cursor);
-                return new ValueTask<IReadOnlyList<StoredEvent>>(hot.Where(e => e.GlobalPosition > cursor)
-                    .Take(call.GetArgument<int>(1)).ToArray());
+                return new ValueTask<IReadOnlyList<PositionedEvent>>((hot.Where(e => e.GlobalPosition > cursor)
+                    .Take(call.GetArgument<int>(1)).ToArray()).AtTheirPositions());
             });
         A.CallTo(() => inner.GetHeadPositionAsync(A<CancellationToken>._)).Returns(5L);
         var cold = A.Fake<IColdEventStore>();

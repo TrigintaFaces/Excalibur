@@ -45,6 +45,7 @@ namespace Excalibur.EventSourcing.Tests.Core.Subscriptions;
 /// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "EventSourcing")]
+[Trait("Pattern", "Contract")]
 public sealed class ErasedEventSubscriptionShould
 {
 	[MessageName("Test.Es.SubscriptionTestEvent")]
@@ -70,9 +71,10 @@ public sealed class ErasedEventSubscriptionShould
 			{
 				PollingInterval = TimeSpan.FromMilliseconds(20),
 				MaxBatchSize = 10,
+				BufferSize = 1, // Force an erased-only page before the next live event.
 				StartPosition = SubscriptionStartPosition.Beginning,
 			},
-			NullLogger<EventStoreLiveSubscription>.Instance);
+			NullLogger<EventStoreLiveSubscription>.Instance, UntenantedContext.Instance);
 
 	[Fact]
 	public async Task DeliverEventsAppendedAfterAnErasedEvent()
@@ -84,7 +86,7 @@ public sealed class ErasedEventSubscriptionShould
 		// A data subject's event ...
 		var appended = await store.AppendAsync(
 			streamId,
-			streamId,
+			"Order",
 			new List<IDomainEvent>
 			{
 				new SubscriptionTestEvent { EventId = Guid.NewGuid().ToString(), AggregateId = streamId },
@@ -95,13 +97,13 @@ public sealed class ErasedEventSubscriptionShould
 
 		// ... erased on request: version 0 becomes a tombstone, its stream position preserved.
 		var erasedCount = await ((IEventStoreErasure)store).EraseEventsAsync(
-			streamId, streamId, Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false);
+			streamId, "Order", Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false);
 		erasedCount.ShouldBe(1, "the appended event must be tombstoned before the subscription reads it");
 
 		// ... and a genuine, non-erased event appended AFTER the tombstone. A live subscription must reach it.
 		var afterErasure = await store.AppendAsync(
 			streamId,
-			streamId,
+			"Order",
 			new List<IDomainEvent>
 			{
 				new SubscriptionTestEvent { EventId = "after-erasure", AggregateId = streamId },
@@ -128,7 +130,7 @@ public sealed class ErasedEventSubscriptionShould
 
 		// Act
 		await subscription.SubscribeAsync(
-			streamId,
+			streamId, "Order",
 			events =>
 			{
 				lock (received)
@@ -165,7 +167,7 @@ public sealed class ErasedEventSubscriptionShould
 
 		var appended = await store.AppendAsync(
 			streamId,
-			streamId,
+			"Order",
 			new List<IDomainEvent>
 			{
 				new SubscriptionTestEvent { EventId = "poison", AggregateId = streamId },
@@ -187,7 +189,7 @@ public sealed class ErasedEventSubscriptionShould
 
 		// Act
 		await subscription.SubscribeAsync(
-			streamId,
+			streamId, "Order",
 			events =>
 			{
 				lock (received)

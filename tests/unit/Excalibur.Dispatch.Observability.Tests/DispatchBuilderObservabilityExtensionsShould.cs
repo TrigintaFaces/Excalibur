@@ -3,7 +3,6 @@
 
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Observability.Metrics;
-using Excalibur.Dispatch.Observability.Sampling;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -46,20 +45,6 @@ public sealed class DispatchBuilderObservabilityExtensionsShould
 	}
 
 	[Fact]
-	public void UseW3CTraceContext_ThrowOnNullBuilder()
-	{
-		IDispatchBuilder builder = null!;
-		Should.Throw<ArgumentNullException>(() => builder.UseW3CTraceContext());
-	}
-
-	[Fact]
-	public void UseTraceSampling_ThrowOnNullBuilder()
-	{
-		IDispatchBuilder builder = null!;
-		Should.Throw<ArgumentNullException>(() => builder.UseTraceSampling());
-	}
-
-	[Fact]
 	public void UseTracing_RegistersTracingMiddleware()
 	{
 		// Arrange
@@ -88,46 +73,12 @@ public sealed class DispatchBuilderObservabilityExtensionsShould
 		services.ShouldContain(sd => sd.ServiceType == typeof(IDispatchMetrics));
 	}
 
-	[Fact]
-	public void UseTraceSampling_RegistersSamplerServices()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		var builder = CreateFakeBuilder(services);
-
-		// Act
-		builder.UseTraceSampling();
-
-		// Assert
-		services.ShouldContain(sd => sd.ServiceType == typeof(ITraceSampler));
-		services.ShouldContain(sd => sd.ServiceType == typeof(TraceSamplerMiddleware));
-	}
-
-	[Fact]
-	public void UseTraceSampling_AcceptsConfiguration()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		var builder = CreateFakeBuilder(services);
-
-		// Act
-		builder.UseTraceSampling(opts =>
-		{
-			opts.Strategy = SamplingStrategy.RatioBased;
-			opts.SamplingRatio = 0.5;
-		});
-
-		// Assert
-		services.ShouldContain(sd => sd.ServiceType == typeof(ITraceSampler));
-	}
-
 	private static IDispatchBuilder CreateFakeBuilder(IServiceCollection services)
 	{
 		var builder = A.Fake<IDispatchBuilder>();
 		A.CallTo(() => builder.Services).Returns(services);
 		A.CallTo(() => builder.UseMiddleware<TracingMiddleware>()).Returns(builder);
 		A.CallTo(() => builder.UseMiddleware<MetricsMiddleware>()).Returns(builder);
-		A.CallTo(() => builder.UseMiddleware<TraceSamplerMiddleware>()).Returns(builder);
 		return builder;
 	}
 }

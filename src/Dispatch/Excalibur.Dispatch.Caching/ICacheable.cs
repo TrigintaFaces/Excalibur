@@ -61,6 +61,13 @@ public interface ICacheable
 	/// non-generic interface has no type to construct.
 	/// </remarks>
 	IMessageResult? CreateCachedResult(object? value) => null;
+
+	/// <summary>
+	/// Gets the result type a cached value is read back as, or <see langword="null" /> when this message does not declare one.
+	/// </summary>
+	/// <value>The declared result type.</value>
+	/// <remarks>Read by the caching middleware instead of reflecting over the message's interfaces.</remarks>
+	internal Type? ResultType => null;
 }
 
 /// <summary>
@@ -80,4 +87,7 @@ public interface ICacheable<T> : ICacheable, IDispatchAction<T>
 	/// </remarks>
 	IMessageResult? ICacheable.CreateCachedResult(object? value) =>
 		value is T typed ? new CachedMessageResult<T>(typed) : null;
+
+	/// <inheritdoc cref="ICacheable.ResultType" />
+	Type? ICacheable.ResultType => typeof(T);
 }

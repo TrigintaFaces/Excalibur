@@ -40,10 +40,6 @@ public static class AzureBlobColdEventStoreExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IEventSourcingBuilder UseAzureBlobColdEventStore(
 		this IEventSourcingBuilder builder,
 		Action<IEventSourcingAzureBlobBuilder> configure)
@@ -59,10 +55,6 @@ public static class AzureBlobColdEventStoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		EventSourcingAzureBlobBuilder blobBuilder)

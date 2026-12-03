@@ -75,9 +75,10 @@ internal static class LeaderElectionAotHelpers
 		// services. Registering it by implementation type asked the container to resolve a string, which it
 		// can never do, so the registration could not produce an instance under any composition. The factory
 		// below supplies the values and takes the decorated factory from the container.
+		_ = services.AddMetrics();
 		services.TryAddSingleton(static sp => TelemetryLeaderElectionFactory.CreateOwned(
 			sp.GetRequiredService<ILeaderElectionFactory>(),
-			sp.GetService<IMeterFactory>(),
+			sp.GetRequiredService<IMeterFactory>(),
 			sp.GetRequiredService<ILeaderElectionFactory>().GetType().Name));
 		return services;
 	}

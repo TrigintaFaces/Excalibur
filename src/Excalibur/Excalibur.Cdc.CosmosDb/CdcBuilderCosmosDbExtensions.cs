@@ -4,8 +4,10 @@
 using System.Diagnostics.CodeAnalysis;
 
 using Microsoft.Extensions.DependencyInjection;
+using Excalibur.Cdc;
+using Excalibur.Cdc.CosmosDb;
 
-namespace Excalibur.Cdc.CosmosDb;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring CosmosDB CDC provider on <see cref="ICdcBuilder"/>.

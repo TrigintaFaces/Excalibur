@@ -8,17 +8,17 @@ using Excalibur.Domain.Model;
 namespace MultiTenantEventSourcing.Domain;
 
 /// <summary>
-/// Tenant-scoped order aggregate. The aggregate identity is
-/// <c>{tenantId}:{orderId}</c> so it can be uniquely addressed across shards.
+/// Tenant-scoped order aggregate with a tenant-free order identifier.
 /// </summary>
 /// <remarks>
 /// Two ways to encode tenant isolation in event-sourced aggregates:
-/// 1. Composite aggregate id (shown here) -- simple, works across providers.
+/// 1. Composite aggregate id -- includes the tenant in the identifier.
 /// 2. Ambient <see cref="Excalibur.Dispatch.ITenantContext"/> +
 ///    <c>EnableTenantSharding()</c> -- framework-managed, picks the right shard
 ///    per operation.
 /// This sample uses approach (2) and keeps the aggregate id tenant-free.
 /// </remarks>
+[MessageName("TenantScopedOrder")]
 public sealed class TenantScopedOrder : AggregateRoot<Guid>
 {
 	public TenantScopedOrder() { }

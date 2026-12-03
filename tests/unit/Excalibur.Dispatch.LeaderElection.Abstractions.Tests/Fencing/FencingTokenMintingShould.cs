@@ -23,6 +23,8 @@ public sealed class FencingTokenMintingShould
 	{
 		public int Calls { get; private set; }
 
+		public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+
 		public ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken)
 		{
 			var behaviour = behaviours[Math.Min(Calls, behaviours.Length - 1)];

@@ -44,6 +44,31 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		string outboxTableName,
 		int sqlTimeOutSeconds,
 		CancellationToken cancellationToken)
+		: this(dispatcherId, batchSize, reservationTimeout, outboxTableName, sqlTimeOutSeconds, partitionOrdered: false, cancellationToken)
+	{
+	}
+
+	/// <summary>
+	/// The head-of-line term: a row with a partition key is claimable only while no earlier row of the same
+	/// tenant and key remains in the outbox. The outbox holds only undelivered rows (mark-sent and dead-letter
+	/// both remove the row), so an earlier row still present is unsent, whether leased, backing off or scheduled.
+	/// </summary>
+	internal static string HeadOfLinePredicate(string outboxTableName) => $"""
+
+		                     AND (o.partition_key IS NULL OR NOT EXISTS (
+		                         SELECT 1 FROM {outboxTableName} e
+		                         WHERE e.partition_key = o.partition_key AND e.tenant_id = o.tenant_id
+		                           AND (e.sequence_number, e.occurred_on, e.message_id) < (o.sequence_number, o.occurred_on, o.message_id)))
+		""";
+
+	internal ReserveOutboxMessages(
+		string dispatcherId,
+		int batchSize,
+		int reservationTimeout,
+		string outboxTableName,
+		int sqlTimeOutSeconds,
+		bool partitionOrdered,
+		CancellationToken cancellationToken)
 	{
 		// Atomic claim: the CTE locks the eligible rows it selects (FOR UPDATE) and SKIP LOCKED steps
 		// over rows already locked by a concurrent dispatcher's in-flight transaction, so each row is
@@ -62,10 +87,10 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		var sql = $"""
 		           WITH cte_outbox AS (
 		                   SELECT message_id
-		                   FROM {outboxTableName}
+		                   FROM {outboxTableName} o
 		                   WHERE (dispatcher_id IS NULL OR NOW() > dispatcher_timeout)
 		                     AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
-		                     AND (scheduled_at IS NULL OR scheduled_at <= NOW())
+		                     AND (scheduled_at IS NULL OR scheduled_at <= NOW()){(partitionOrdered ? HeadOfLinePredicate(outboxTableName) : string.Empty)}
 		                   ORDER BY partition_key, sequence_number, occurred_on
 		                   LIMIT {batchSize}
 		                   FOR UPDATE SKIP LOCKED
@@ -73,7 +98,9 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		                   claimed AS (
 		                   UPDATE {outboxTableName}
 		                   SET dispatcher_id = @DispatcherId,
-		                   dispatcher_timeout = NOW() + (@ReservationTimeout || ' seconds')::interval
+		                   dispatcher_timeout = NOW() + (@ReservationTimeout || ' seconds')::interval,
+		                   -- Every claim is a delivery, counted in the claim itself so an abandoned claim still counts.
+		                   delivery_count = delivery_count + 1
 		                   WHERE message_id IN (SELECT message_id FROM cte_outbox)
 		                   RETURNING message_id AS MessageId,
 		                   message_type AS MessageType,
@@ -94,7 +121,8 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		                   attempts AS Attempts,
 		                   error_message AS LastError,
 		                   dispatcher_id AS DispatcherId,
-		                   dispatcher_timeout AS DispatcherTimeout
+		                   dispatcher_timeout AS DispatcherTimeout,
+		                   delivery_count AS DeliveryCount
 		                   )
 		                   SELECT * FROM claimed
 		                   ORDER BY PartitionKey, SequenceNumber, CreatedAt;

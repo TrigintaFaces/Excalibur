@@ -6,6 +6,7 @@
     <Description>Transactional outbox pattern implementation for Excalibur, providing reliable message delivery with at-least-once semantics.</Description>
     <PackageTags>excalibur;outbox;transactional-outbox;messaging;reliable-delivery</PackageTags>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <!-- AOT Configuration -->
   <PropertyGroup>
@@ -56,6 +57,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Outbox.Tests" />
     <InternalsVisibleTo Include="Excalibur.Outbox.SqlServer" />
+    <InternalsVisibleTo Include="Excalibur.Outbox.InMemory" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Postgres" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Oracle" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Messaging.Tests" />

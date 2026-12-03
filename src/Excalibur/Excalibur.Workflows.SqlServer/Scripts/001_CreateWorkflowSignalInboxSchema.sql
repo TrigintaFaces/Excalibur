@@ -1,5 +1,5 @@
 -- SQL Server Schema for Excalibur.Workflows.SqlServer
--- Version: 1.0
+-- Version: 2.0
 --
 -- Creates the table required by the durable workflow signal inbox. The store never
 -- creates this table at runtime: run this script against the target database before
@@ -12,7 +12,7 @@
 --
 -- If you override either of those, rename the corresponding object below to match.
 --
--- The UNIQUE (TenantId, InstanceId, SignalId) constraint is load-bearing, not decorative: it is
+-- The UNIQUE (TenantId, TenantIdLength, InstanceId, SignalId) constraint is load-bearing, not decorative: it is
 -- what makes a producer's redelivery of an already-admitted signal a no-op. The store's
 -- conditional insert relies on the server rejecting the duplicate — omit the constraint
 -- and every redelivery is admitted a second time, silently breaking exactly-once signal
@@ -40,11 +40,14 @@ BEGIN
         -- the admission check would treat their signals as duplicates of each other.
         TenantId    NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
 
+        -- BIN2 equality still pads spaces; length makes ordinal tenant identities distinct.
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
+
         InstanceId  NVARCHAR(200)        NOT NULL,
         SignalId    NVARCHAR(200)        NOT NULL,
         SignalName  NVARCHAR(200)        NOT NULL,
         PayloadJson NVARCHAR(MAX)        NULL,
-        CONSTRAINT UQ_workflow_signal_inbox UNIQUE (TenantId, InstanceId, SignalId)
+        CONSTRAINT UQ_workflow_signal_inbox UNIQUE (TenantId, TenantIdLength, InstanceId, SignalId)
     );
 END
 GO

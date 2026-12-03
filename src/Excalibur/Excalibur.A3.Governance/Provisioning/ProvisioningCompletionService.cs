@@ -5,14 +5,16 @@ using Excalibur.A3.Authorization;
 using Excalibur.A3.Governance.Provisioning;
 using Excalibur.A3.Governance.SeparationOfDuties;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Excalibur.A3.Governance;
 
 /// <summary>
 /// Completes the provisioning workflow by creating the actual grant after all
-/// approval steps have passed. Performs idempotency checks and SoD evaluation
-/// before creating the grant via <see cref="IGrantStore"/>.
+/// approval steps have passed. Performs idempotency checks before creating the grant via
+/// <see cref="IGrantStore"/>; separation of duties is enforced by that write, and a refused write
+/// marks the request failed.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,11 +22,13 @@ namespace Excalibur.A3.Governance;
 /// the <see cref="IProvisioningStore"/> and the approval workflow -- the completion
 /// wiring is handled automatically after the last approval step.
 /// </para>
+/// <para>
+/// A singleton over a scoped grant store: each completion resolves the store in a scope of its own.
+/// </para>
 /// </remarks>
 internal sealed partial class ProvisioningCompletionService(
 	IProvisioningStore provisioningStore,
-	IGrantStore grantStore,
-	ISoDEvaluator? sodEvaluator,
+	IServiceScopeFactory scopeFactory,
 	ILogger<ProvisioningCompletionService> logger)
 {
 	/// <summary>
@@ -39,6 +43,17 @@ internal sealed partial class ProvisioningCompletionService(
 	public async Task<bool> CompleteProvisioningAsync(string requestId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(requestId);
+
+		var scope = scopeFactory.CreateAsyncScope();
+		await using (scope.ConfigureAwait(false))
+		{
+			return await CompleteAsync(scope.ServiceProvider.GetRequiredService<IGrantStore>(), requestId, cancellationToken)
+				.ConfigureAwait(false);
+		}
+	}
+
+	private async Task<bool> CompleteAsync(IGrantStore grantStore, string requestId, CancellationToken cancellationToken)
+	{
 
 		LogProvisioningCompletionStarted(logger, requestId);
 
@@ -86,28 +101,8 @@ internal sealed partial class ProvisioningCompletionService(
 			return true;
 		}
 
-		// 3. SoD check (if evaluator is available)
-		if (sodEvaluator is not null)
-		{
-			var conflicts = await sodEvaluator.EvaluateHypotheticalAsync(
-				request.UserId,
-				request.GrantScope,
-				request.GrantType,
-				cancellationToken).ConfigureAwait(false);
-
-			if (conflicts.Count > 0)
-			{
-				var reason = $"SoD violation: {conflicts.Count} conflict(s) detected for scope '{request.GrantScope}'.";
-				LogProvisioningCompletionFailed(logger, requestId, reason);
-
-				var failedSummary = request with { Status = ProvisioningRequestStatus.Failed };
-				await provisioningStore.SaveRequestAsync(failedSummary, cancellationToken)
-					.ConfigureAwait(false);
-				return false;
-			}
-		}
-
-		// 4. Create the grant
+		// 3. Create the grant. Separation of duties is enforced by the grant write itself, under the grant's own
+		// tenant, with the same rule every other grant path gets; a refusal fails the request.
 		var grant = new Grant(
 			UserId: request.UserId,
 			FullName: null,
@@ -118,11 +113,23 @@ internal sealed partial class ProvisioningCompletionService(
 			GrantedBy: "ProvisioningCompletionService",
 			GrantedOn: DateTimeOffset.UtcNow);
 
-		await grantStore.SaveGrantAsync(grant, cancellationToken).ConfigureAwait(false);
+		try
+		{
+			await grantStore.SaveGrantAsync(grant, cancellationToken).ConfigureAwait(false);
+		}
+		catch (SoDViolationException refused)
+		{
+			LogProvisioningCompletionFailed(logger, requestId, refused.Message);
+
+			var failedSummary = request with { Status = ProvisioningRequestStatus.Failed };
+			await provisioningStore.SaveRequestAsync(failedSummary, cancellationToken)
+				.ConfigureAwait(false);
+			return false;
+		}
 
 		LogProvisioningGrantCreated(logger, requestId, request.UserId, request.GrantScope);
 
-		// 5. Mark request as provisioned
+		// 4. Mark request as provisioned
 		var completedSummary = request with { Status = ProvisioningRequestStatus.Provisioned };
 		await provisioningStore.SaveRequestAsync(completedSummary, cancellationToken)
 			.ConfigureAwait(false);

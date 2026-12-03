@@ -6,6 +6,7 @@ Demonstrates Native AOT compilation with Excalibur.Dispatch using source generat
 
 | Project | Description |
 |---------|-------------|
+| [HelloAot](HelloAot/) | **Start here.** One event, one handler, published as Native AOT with the generated registration: the smallest thing you can publish and run |
 | [Excalibur.Dispatch.Aot.Sample](Excalibur.Dispatch.Aot.Sample/) | Full AOT sample with `PublishAot=true`, source-generated handlers, and `JsonSerializerContext` |
 | [Excalibur.Dispatch.Scheduling.Aot.Sample](Excalibur.Dispatch.Scheduling.Aot.Sample/) | Public scheduled action and document delivery with source-generated metadata, tenant and correlation preservation, and NativeAOT runtime checks |
 

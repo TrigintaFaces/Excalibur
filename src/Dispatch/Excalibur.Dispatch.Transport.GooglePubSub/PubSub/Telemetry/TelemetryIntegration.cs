@@ -5,6 +5,7 @@
 using System.Diagnostics;
 
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Transport.Diagnostics;
 
 using Google.Cloud.PubSub.V1;
 
@@ -111,9 +112,9 @@ internal static class TelemetryIntegration
 			return;
 		}
 
-		_ = activity.SetTag("messaging.system", "pubsub");
-		_ = activity.SetTag("messaging.destination", subscription);
-		_ = activity.SetTag("messaging.message_id", message.MessageId);
+		_ = activity.SetTag(TransportTelemetryConstants.MessagingConventions.System, TransportTelemetryConstants.MessagingConventions.Systems.GooglePubSub);
+		_ = activity.SetTag(TransportTelemetryConstants.MessagingConventions.DestinationName, subscription);
+		_ = activity.SetTag(TransportTelemetryConstants.MessagingConventions.MessageId, message.MessageId);
 
 		if (!string.IsNullOrEmpty(message.OrderingKey))
 		{

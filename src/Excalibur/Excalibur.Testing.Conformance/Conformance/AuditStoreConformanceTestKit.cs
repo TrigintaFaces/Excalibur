@@ -103,6 +103,23 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 			"the ambient tenant.");
 
 	/// <summary>
+	/// Creates another instance of the store over the same underlying storage as <paramref name="store"/>,
+	/// as a second application instance would hold.
+	/// </summary>
+	/// <param name="store">The store the arm obtained first.</param>
+	/// <returns>A second store that appends to, and reads, the same records.</returns>
+	/// <remarks>
+	/// Abstract, with no default, because the only default available is to hand back
+	/// <paramref name="store"/> itself, and that turns the arm using it into a test of one instance. An
+	/// audit store is ordinarily written by every instance of an application at once, and serialising
+	/// appends inside one process says nothing about two: each instance holds its own locks, so both can
+	/// read the same head of a chain and both append a record naming it. A later verification then
+	/// reports tampering on a log nobody altered. A store whose records live in the instance itself, so
+	/// that no second instance can exist over them, returns <paramref name="store"/> and says why.
+	/// </remarks>
+	protected abstract IAuditStore CreateAdditionalInstance(IAuditStore store);
+
+	/// <summary>
 	/// Optional cleanup after each test.
 	/// </summary>
 	/// <returns>A task representing the cleanup operation.</returns>
@@ -407,7 +424,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 
 		var query = new AuditQuery { StartDate = now.AddDays(-1), EndDate = now.AddDays(1) };
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		if (!results.Any(e => e.EventId == recentEvent.EventId))
 		{
@@ -458,7 +475,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 		// shape under which the leak occurs.
 		var query = new AuditQuery();
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		// SAFETY -- NEITHER seeded tenant's event may appear. Asserted per event on the events' OWN
 		// identities rather than on a returned TenantId field: a store that leaks the row but rewrites
@@ -589,7 +606,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 		_ = await store.StoreAsync(otherEvent, CancellationToken.None).ConfigureAwait(false);
 
 		// No TenantId. The store resolves the partition itself; a caller cannot name one.
-		var results = await store.QueryAsync(new AuditQuery(), CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(new AuditQuery(), CancellationToken.None).ConfigureAwait(false)).Records;
 
 		// LIVENESS -- the caller's own event must come back. A store that answers every read with an
 		// empty set is perfectly isolated and completely useless, and it would satisfy every safety arm
@@ -625,7 +642,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 
 		var query = new AuditQuery { EventTypes = [AuditEventType.Authentication] };
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		if (!results.Any(e => e.EventId == authEvent.EventId))
 		{
@@ -655,7 +672,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 
 		var query = new AuditQuery { ActorId = "actor-1" };
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		if (!results.Any(e => e.EventId == actor1Event.EventId))
 		{
@@ -671,28 +688,219 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
-	/// Verifies that QueryAsync respects pagination parameters.
+	/// A full enumeration returns every record of the set exactly once, and ends on an ABSENT TOKEN.
 	/// </summary>
-	public virtual async Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults()
+	/// <remarks>
+	/// <para>
+	/// <b>This replaced an arm that could not fail.</b> The previous version stored five events, queried
+	/// with a page size of two and an offset of one, and asserted exactly one thing: that two records came
+	/// back. It never checked WHICH records. Measured by planting the mutation -- replacing the offset the
+	/// in-memory store applied with a constant zero -- the arm PASSED, so a provider could have ignored
+	/// paging entirely and stayed green on the only arm holding it to the contract. Five providers derived
+	/// from it.
+	/// </para>
+	/// <para>
+	/// <b>Two properties, and the second is the one implementations get wrong.</b> Disjointness and
+	/// completeness: the union of the pages is exactly the records stored, none of them twice. And
+	/// termination: the enumeration ends because the store stopped issuing a token, NOT because a page came
+	/// back shorter than asked for. A page may legitimately be empty and still continue, so a loop that
+	/// stops on a short page truncates its own export -- silently, which is the defect this contract exists
+	/// to remove.
+	/// </para>
+	/// <para>
+	/// The page size is deliberately smaller than the record count, so the arm cannot pass by fitting
+	/// everything into one page. A guard asserts more than one page was actually read, because an
+	/// implementation that returned everything at once would otherwise satisfy both properties without
+	/// exercising paging at all.
+	/// </para>
+	/// </remarks>
+	public virtual async Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce()
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 
-		// Store 5 events
-		for (var i = 0; i < 5; i++)
+		const int Total = 5;
+		const int PageSize = 2;
+
+		// Scoped by a DATE WINDOW unique to this run, never by actor. A store that encrypts a field at
+		// rest correctly REFUSES to filter on it -- randomized encryption means a plaintext comparison
+		// matches no ciphertext, and answering anyway would return an empty set reading as "no such
+		// events" while the events are present. An actor-scoped arm therefore fails against such a store
+		// for a reason that has nothing to do with paging. The timestamp is never encrypted, and it is
+		// the sort key the cursor is built on, so it is the right axis for this arm.
+		//
+		// The window is offset by a per-run amount so the enumeration set is exactly this arm's records
+		// even on a store shared with other arms.
+		var windowStart = new DateTimeOffset(2015, 1, 1, 0, 0, 0, TimeSpan.Zero)
+			.AddSeconds((uint)Guid.NewGuid().GetHashCode() % 50_000_000u);
+
+		// The timestamps are stored OUT OF ORDER relative to insertion, and that is the whole point of
+		// this fixture rather than incidental. Pages are ordered by timestamp while the store's own
+		// sequence is assigned on insert, so an implementation whose cursor names only the sequence
+		// agrees with a correct one for as long as the two orders coincide. Written ascending, this arm
+		// would pass against a cursor that loses records -- it would be green and vacuous.
+		//
+		// With these offsets, record 0 holds the LATEST timestamp and is inserted FIRST, so a
+		// sequence-only cursor positioned after the first page excludes it and the enumeration drops it.
+		// Timestamp is caller-supplied and required, so this shape is what any batched or retried
+		// writer produces -- not a constructed curiosity.
+		int[] offsets = [4, 1, 3, 0, 2];
+
+		var stored = new List<string>(Total);
+		for (var index = 0; index < Total; index++)
 		{
-			var evt = CreateAuditEvent();
+			var evt = CreateAuditEvent(timestamp: windowStart.AddSeconds(offsets[index]));
 			_ = await store.StoreAsync(evt, CancellationToken.None).ConfigureAwait(false);
+			stored.Add(evt.EventId);
 		}
 
-		var query = new AuditQuery { MaxResults = 2, Skip = 1 };
+		var query = new AuditQuery
+		{
+			StartDate = windowStart,
+			EndDate = windowStart.AddSeconds(Total),
+			MaxResults = PageSize,
+		};
+		var seen = new List<string>();
+		string? pageToken = null;
+		var pages = 0;
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		do
+		{
+			var page = await store
+				.QueryAsync(query with { PageToken = pageToken }, CancellationToken.None)
+				.ConfigureAwait(false);
 
-		if (results.Count != 2)
+			pages++;
+			seen.AddRange(page.Records.Select(e => e.EventId));
+			pageToken = page.NextPageToken;
+
+			if (pages > Total + 2)
+			{
+				throw new TestFixtureAssertionException(
+					$"Enumeration did not terminate: {pages} pages for {Total} records. A store must stop "
+					+ "issuing a token once the enumeration set is exhausted.");
+			}
+		}
+		while (pageToken is not null);
+
+		if (pages < 2)
 		{
 			throw new TestFixtureAssertionException(
-				$"Expected 2 results with MaxResults=2, got {results.Count}");
+				$"Expected more than one page for {Total} records at a page size of {PageSize}; read {pages}. "
+				+ "An implementation that returns everything in one page satisfies the properties below "
+				+ "without exercising paging at all.");
 		}
+
+		var duplicates = seen.GroupBy(id => id, StringComparer.Ordinal)
+			.Where(g => g.Count() > 1)
+			.Select(g => g.Key)
+			.ToList();
+
+		if (duplicates.Count > 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A full enumeration returned a record more than once: "
+				+ string.Join(", ", duplicates)
+				+ ". An auditor counting events would get a wrong count.");
+		}
+
+		var missing = stored.Except(seen, StringComparer.Ordinal).ToList();
+		if (missing.Count > 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A full enumeration omitted a committed record: "
+				+ string.Join(", ", missing)
+				+ $". Read {seen.Count} of {Total} across {pages} page(s), ending on an absent token — so "
+				+ "the omission would not be visible to the caller.");
+		}
+	}
+
+	/// <summary>
+	/// Two events sharing one timestamp must come back in OPPOSITE order from an ascending and a
+	/// descending query. Equivalently: the store's ordering is TOTAL, not merely ordered on the timestamp.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A keyset cursor cannot be built on a partial order. If two records compare equal under the sort,
+	/// a cursor positioned at one of them cannot say whether the other is before or after it, so a page
+	/// boundary falling between them either repeats one or skips one — silently, and only under the tie.
+	/// </para>
+	/// <para>
+	/// The assertion is that descending is the exact REVERSE of ascending, which is provider-independent:
+	/// it does not require the store to expose whatever it breaks ties on, only that it breaks them
+	/// consistently and in the direction asked for. A store that orders on the timestamp alone and relies
+	/// on a stable sort returns the SAME order for both directions when timestamps tie, and fails this.
+	/// </para>
+	/// <para>
+	/// Scoped by a unique DATE WINDOW, not by actor: a store that encrypts a field at rest correctly
+	/// refuses to filter on it, so an actor-scoped arm fails against such a store for a reason that has
+	/// nothing to do with ordering. The timestamp is never encrypted -- it is the sort key.
+	/// </para>
+	/// </remarks>
+	public virtual async Task QueryAsync_TiedTimestamps_ShouldOrderTotally()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		// One instant, shared by both records. Fixed rather than relative: the tie is the subject.
+		// Scoped by a DATE WINDOW rather than by actor, because a store that encrypts a field at rest
+		// correctly REFUSES to filter on it -- randomized encryption means a plaintext comparison can
+		// match no ciphertext, and answering anyway would return an empty set reading as "no such events"
+		// while the events are present. The timestamp is never encrypted; it is the sort key.
+		var tiedAt = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+
+		var firstStored = CreateAuditEvent(timestamp: tiedAt);
+		var secondStored = CreateAuditEvent(timestamp: tiedAt);
+
+		_ = await store.StoreAsync(firstStored, CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(secondStored, CancellationToken.None).ConfigureAwait(false);
+
+		var ascending = (await store.QueryAsync(
+			new AuditQuery { StartDate = tiedAt, EndDate = tiedAt, MaxResults = 100, OrderByDescending = false },
+			CancellationToken.None).ConfigureAwait(false)).Records;
+
+		var descending = (await store.QueryAsync(
+			new AuditQuery { StartDate = tiedAt, EndDate = tiedAt, MaxResults = 100, OrderByDescending = true },
+			CancellationToken.None).ConfigureAwait(false)).Records;
+
+		// The RELATIVE order of this arm's own two records, so anything else sharing the instant is
+		// irrelevant rather than a false failure.
+		var ascFirst = IndexOfEvent(ascending, firstStored.EventId);
+		var ascSecond = IndexOfEvent(ascending, secondStored.EventId);
+		var descFirst = IndexOfEvent(descending, firstStored.EventId);
+		var descSecond = IndexOfEvent(descending, secondStored.EventId);
+
+		if (ascFirst < 0 || ascSecond < 0 || descFirst < 0 || descSecond < 0)
+		{
+			throw new TestFixtureAssertionException(
+				"Both tied events must appear in both directions; the arm cannot test ordering it did not "
+				+ $"receive. Ascending had {ascending.Count} record(s), descending {descending.Count}.");
+		}
+
+		if ((ascFirst < ascSecond) == (descFirst < descSecond))
+		{
+			throw new TestFixtureAssertionException(
+				"Ordering is not total: two events sharing a timestamp held the same relative order in both "
+				+ "directions, so the store orders on the timestamp alone and leans on its sort's stability. "
+				+ "A keyset cursor cannot be built on a partial order -- a cursor sitting on one of a tied "
+				+ "pair cannot say whether the other is before or after it, so a page boundary between them "
+				+ "silently repeats one or skips one.");
+		}
+	}
+
+	/// <summary>Position of an event id in a result, or -1.</summary>
+	/// <param name="results">The query result.</param>
+	/// <param name="eventId">The event id to locate.</param>
+	/// <returns>The zero-based index, or -1 when absent.</returns>
+	private static int IndexOfEvent(IReadOnlyList<AuditEvent> results, string eventId)
+	{
+		for (var index = 0; index < results.Count; index++)
+		{
+			if (string.Equals(results[index].EventId, eventId, StringComparison.Ordinal))
+			{
+				return index;
+			}
+		}
+
+		return -1;
 	}
 
 	#endregion
@@ -979,6 +1187,158 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 		}
 	}
 
+	/// <summary>
+	/// Verifies that removing the last records of a verified window, while a later record survives, is
+	/// reported as a violation.
+	/// </summary>
+	/// <remarks>
+	/// The survivors of such a removal still chain to one another, so nothing inside the window shows it.
+	/// The record written after the window is the only one still naming what was removed, and a store that
+	/// does not check it against the window's last record reports the shortened window clean.
+	/// </remarks>
+	public virtual async Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var now = DateTimeOffset.UtcNow;
+
+		var first = CreateAuditEvent(timestamp: now.AddMinutes(-40));
+		var second = CreateAuditEvent(timestamp: now.AddMinutes(-30));
+		var afterWindow = CreateAuditEvent(timestamp: now.AddMinutes(-10));
+
+		_ = await store.StoreAsync(first, CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(second, CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(afterWindow, CancellationToken.None).ConfigureAwait(false);
+
+		var windowStart = now.AddMinutes(-45);
+		var windowEnd = now.AddMinutes(-20);
+
+		var before = await store.VerifyChainIntegrityAsync(windowStart, windowEnd, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (before.Outcome != AuditIntegrityOutcome.Verified)
+		{
+			throw new TestFixtureAssertionException(
+				$"The intact window must verify before the deletion, otherwise this arm proves nothing about "
+				+ $"deletion. The store reported {before.Outcome}: {before.ViolationDescription}");
+		}
+
+		await DeleteRecordOutOfBandAsync(store, second.EventId, CancellationToken.None).ConfigureAwait(false);
+
+		var result = await store.VerifyChainIntegrityAsync(windowStart, windowEnd, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (result.Outcome != AuditIntegrityOutcome.ViolationsDetected)
+		{
+			throw new TestFixtureAssertionException(
+				$"The last record of the verified window was removed while a later record survives, and the "
+				+ $"store reported {result.Outcome}. A store reaching this line does not check the record "
+				+ $"following the window against the window's last record, so the newest records of any "
+				+ $"window can be removed without trace.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a trail appended to by two store instances at once, which nobody altered, is reported
+	/// as verified.
+	/// </summary>
+	/// <remarks>
+	/// The second instance comes from <see cref="CreateAdditionalInstance"/>. Each round starts one append
+	/// on each instance together, to the same chain. A store that reads the head of the chain and then
+	/// inserts, with nothing making those two steps one across instances, lets both appends name the same
+	/// predecessor; verification then finds a record whose predecessor is not the record before it and
+	/// reports removal, insertion or reordering. That report is false, and a tamper alarm that an
+	/// ordinarily busy deployment can raise is one nobody can act on.
+	/// </remarks>
+	public virtual async Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified()
+	{
+		const int Rounds = 12;
+
+		var first = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var second = CreateAdditionalInstance(first);
+		var now = DateTimeOffset.UtcNow;
+
+		for (var round = 0; round < Rounds; round++)
+		{
+			var fromFirst = CreateAuditEvent(timestamp: now);
+			var fromSecond = CreateAuditEvent(timestamp: now);
+
+			await Task.WhenAll(
+				Task.Run(() => first.StoreAsync(fromFirst, CancellationToken.None)),
+				Task.Run(() => second.StoreAsync(fromSecond, CancellationToken.None))).ConfigureAwait(false);
+		}
+
+		var result = await first.VerifyChainIntegrityAsync(
+			now.AddHours(-1), now.AddHours(1), CancellationToken.None).ConfigureAwait(false);
+
+		if (result.Outcome == AuditIntegrityOutcome.ViolationsDetected)
+		{
+			throw new TestFixtureAssertionException(
+				$"A trail written by two store instances at once, which nobody altered, must not be reported "
+				+ $"as tampered, but the store reported a violation at '{result.FirstViolationEventId}': "
+				+ $"{result.ViolationDescription}. A store reaching this line lets two instances read the "
+				+ $"same head of a chain and both append to it, so it accuses any deployment that runs more "
+				+ $"than one instance.");
+		}
+
+		if (result.Outcome != AuditIntegrityOutcome.Verified || result.EventsVerified != 2 * Rounds)
+		{
+			throw new TestFixtureAssertionException(
+				$"Expected all {2 * Rounds} records written by the two instances to be examined and "
+				+ $"verified, got {result.Outcome} over {result.EventsVerified} records.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a verification states which records it examined.
+	/// </summary>
+	/// <remarks>
+	/// The window a caller asks for is a request. On a store that is being written, the records examined
+	/// stop at whatever had been committed when the verification read it, and a result that names only
+	/// the requested window lets its reader assume a verdict over records that were never looked at. The
+	/// store must report the write positions of the first and last records it examined, as returned by
+	/// <c>StoreAsync</c>, and the instant it began reading.
+	/// </remarks>
+	public virtual async Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var now = DateTimeOffset.UtcNow;
+
+		var first = await store.StoreAsync(CreateAuditEvent(timestamp: now), CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(CreateAuditEvent(timestamp: now), CancellationToken.None).ConfigureAwait(false);
+		var last = await store.StoreAsync(CreateAuditEvent(timestamp: now), CancellationToken.None).ConfigureAwait(false);
+
+		var begun = DateTimeOffset.UtcNow;
+		var result = await store.VerifyChainIntegrityAsync(
+			now.AddHours(-1), now.AddHours(1), CancellationToken.None).ConfigureAwait(false);
+		var finished = DateTimeOffset.UtcNow;
+
+		if (result.Outcome != AuditIntegrityOutcome.Verified)
+		{
+			throw new TestFixtureAssertionException(
+				$"Expected the intact trail to report Verified, got {result.Outcome}: {result.ViolationDescription}");
+		}
+
+		if (result.FirstSequenceNumber != first.SequenceNumber || result.LastSequenceNumber != last.SequenceNumber)
+		{
+			throw new TestFixtureAssertionException(
+				$"The verification examined the records stored at positions {first.SequenceNumber} through "
+				+ $"{last.SequenceNumber} and must say so, but reported "
+				+ $"{FormatPosition(result.FirstSequenceNumber)} through {FormatPosition(result.LastSequenceNumber)}. "
+				+ $"A store reaching this line hands back a verdict without stating what it covers; state it "
+				+ $"with AuditIntegrityResult.WithCoverage.");
+		}
+
+		if (result.CoveredAsOf is not { } coveredAsOf || coveredAsOf < begun.AddSeconds(-1) || coveredAsOf > finished)
+		{
+			throw new TestFixtureAssertionException(
+				$"The verification must report the instant it began reading the store, between {begun:O} and "
+				+ $"{finished:O}, but reported {(result.CoveredAsOf is { } reported ? reported.ToString("O") : "nothing")}.");
+		}
+
+		static string FormatPosition(long? position) =>
+			position is { } value ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "nothing";
+	}
+
 	#endregion
 
 	#region LastEvent Tests
@@ -1230,7 +1590,7 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 
 		var query = new AuditQuery { ApplicationName = "app-a" };
 
-		var results = await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(query, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		if (!results.Any(e => e.EventId == appAEvent.EventId))
 		{

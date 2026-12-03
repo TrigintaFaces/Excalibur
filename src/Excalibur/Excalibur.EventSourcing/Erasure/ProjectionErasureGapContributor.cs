@@ -90,23 +90,16 @@ internal sealed class ProjectionErasureGapContributor : IErasureContributor
 		// for an erasure to miss. Reporting a gap for one would be a false partial, and a control that
 		// fires when it should not is as wrong as one that stays silent when it should: an operator who
 		// sees it on every erasure stops reading it.
-		if (_serviceProvider.GetService(typeof(IProjectionRegistry)) is not IProjectionRegistry registry)
-		{
-			return Task.FromResult(ErasureContributorResult.Succeeded(0));
-		}
+		// ONE computation, shared with the pre-flight a consumer can ask BEFORE executing. Two copies of
+		// this chain would drift the first time either was edited, and a pre-flight that disagreed with the
+		// execution would be worse than none: a consumer decides whether to proceed with an irreversible
+		// operation on its answer.
+		var unreached = ProjectionErasureCoverage.Unreached(_serviceProvider, context.Scope);
 
-		var unreached = UnreachedProjections(registry, context.Scope);
-
-		// Nothing was left holding the subject: either no projection persists a row, or every persisted
-		// one was cleared per aggregate when its events were tombstoned.
+		// Nothing to report: no projection persists a row, every persisted one is cleared per aggregate when
+		// its events are tombstoned, or a consumer has taken the responsibility on with their own
+		// contributor. The shared computation collapses all three into an empty list.
 		if (unreached.Count == 0)
-		{
-			return Task.FromResult(ErasureContributorResult.Succeeded(0));
-		}
-
-		// A consumer has taken responsibility for projection erasure. Stand down rather than block them
-		// forever; their contributor is what the coverage gate now judges.
-		if (AnotherContributorCoversProjections())
 		{
 			return Task.FromResult(ErasureContributorResult.Succeeded(0));
 		}
@@ -114,15 +107,7 @@ internal sealed class ProjectionErasureGapContributor : IErasureContributor
 		// NAMED, never counted. A controller discharging an Article 17 request has to deal with these read
 		// models by hand, so the one thing the report must carry is WHICH ones. A count tells them nothing
 		// they can act on.
-		var reason = context.Scope == ErasureScope.Selective
-			? "This erasure names specific data categories, and event-store erasure is whole-aggregate, so "
-				+ "it tombstoned nothing and no projection was cleared. Every persisted read model still "
-				+ "holds whatever it folded."
-			: "A projection keyed per aggregate is cleared as part of the erasure: its row is replayed from "
-				+ "the tombstoned stream, so it keeps none of the subject's data. The projections named "
-				+ "above cannot be, because each registers a KeyedBy selector — many aggregates fold into "
-				+ "one row, and replaying a single aggregate could not produce a correct row for such a key. "
-				+ "Rebuild those projections to clear the subject from them.";
+		var reason = ProjectionErasureCoverage.Reason(context.Scope);
 
 		return Task.FromResult(new ErasureContributorResult
 		{
@@ -138,72 +123,4 @@ internal sealed class ProjectionErasureGapContributor : IErasureContributor
 		});
 	}
 
-	/// <summary>
-	/// Names every registered projection that may still hold the subject's material after this erasure.
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// An EPHEMERAL projection is excluded: it is computed on demand from the stream and persists no row,
-	/// so once the events are tombstoned the next computation carries none of the subject's data. A
-	/// control that fires when it should not is as wrong as one that stays silent when it should — an
-	/// operator who sees this on every erasure stops reading it.
-	/// </para>
-	/// <para>
-	/// A persisted projection is excluded when it carries a clear delegate, because that delegate is what
-	/// the erasure invoked per aggregate. Reading the SAME property the erasure dispatches on is what
-	/// keeps this report inseparable from the wiring it attests: a projection that became unclearable
-	/// would reappear here without anyone remembering to update a list.
-	/// </para>
-	/// <para>
-	/// A SELECTIVE erasure names data categories, and event-store erasure is whole-aggregate, so it
-	/// refuses the request outright and tombstones nothing. No projection was cleared, and reporting only
-	/// the keyed ones would credit a clearing that never happened.
-	/// </para>
-	/// </remarks>
-	private static List<string> UnreachedProjections(IProjectionRegistry registry, ErasureScope scope)
-	{
-		var unreached = new List<string>();
-
-		foreach (var registration in registry.GetAll())
-		{
-			if (registration.Mode is not (ProjectionMode.Async or ProjectionMode.Inline))
-			{
-				continue;
-			}
-
-			if (scope == ErasureScope.Selective || registration.ClearForAggregate is null)
-			{
-				unreached.Add(registration.ProjectionType.Name);
-			}
-		}
-
-		return unreached;
-	}
-
-	/// <summary>
-	/// Whether some other registered contributor declares coverage of projection stores.
-	/// </summary>
-	/// <remarks>
-	/// Resolved here rather than injected, and filtered by reference so this instance cannot answer for
-	/// itself. By the time an erasure runs, the contributor enumerable has already been materialized by
-	/// the erasure service, so this resolution is a cache read rather than a re-entrant construction.
-	/// </remarks>
-	private bool AnotherContributorCoversProjections()
-	{
-		if (_serviceProvider.GetService(typeof(IEnumerable<IErasureContributor>))
-			is not IEnumerable<IErasureContributor> contributors)
-		{
-			return false;
-		}
-
-		foreach (var contributor in contributors)
-		{
-			if (!ReferenceEquals(contributor, this) && contributor.CoveredStoreKinds.Contains(DataStoreKind.Projection))
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
 }

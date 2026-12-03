@@ -37,6 +37,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
 [Trait("Category", TestCategories.Integration)]
 [Trait("Component", TestComponents.Compliance)]
 [Trait("Infrastructure", TestInfrastructure.SqlServer)]
+[Trait("Pattern", "STORE")]
 public sealed class SqlServerLegalHoldStoreTenantIsolationShould : IntegrationTestBase
 {
 	private const string OwningTenant = "hold-tenant-owning";
@@ -239,6 +240,80 @@ public sealed class SqlServerLegalHoldStoreTenantIsolationShould : IntegrationTe
 	// The data subject is the CALLING ARM's name so every arm seeds a hold no other arm can match. Sharing
 	// one identifier makes a hold seeded by one arm indistinguishable from the hold another arm exists to
 	// detect, which reads exactly like a leak that has not happened.
+    [Theory]
+    [InlineData("hold-tenant", "hold-tenant ")]
+    [InlineData("hold-tenant ", "hold-tenant")]
+    [InlineData("__untenanted__ ", "another-tenant")]
+    public async Task PreserveExactHoldVisibilityAndOwnership(string ownerTenant, string foreignTenant)
+    {
+        // Exactly one side of each row is padded. A padded identifier is refused at every door that
+        // authors a tenant identity, so that side cannot be a caller: its hold is written under a staging
+        // tenant and re-stamped with the raw client, and every operation is made as the other tenant.
+        var (plainTenant, paddedTenant) = RawTenantRows.IsPadded(ownerTenant)
+            ? (foreignTenant, ownerTenant) : (ownerTenant, foreignTenant);
+        RawTenantRows.IsPadded(paddedTenant).ShouldBeTrue();
+        RawTenantRows.IsPadded(plainTenant).ShouldBeFalse();
+
+        var plain = CreateStore(plainTenant);
+        var hold = CreateHold($"padding-{Guid.NewGuid():N}");
+        await PlantPaddedHoldAsync(hold, paddedTenant);
+
+        (await plain.GetHoldAsync(hold.HoldId, TestCancellationToken)).ShouldBeNull();
+        (await plain.GetActiveHoldsForDataSubjectAsync(hold.DataSubjectIdHash!, null, DateTimeOffset.UtcNow, TestCancellationToken))
+            .ShouldNotContain(entry => entry.HoldId == hold.HoldId);
+        (await plain.GetActiveHoldsForTenantAsync(paddedTenant, DateTimeOffset.UtcNow, TestCancellationToken))
+            .ShouldNotContain(entry => entry.HoldId == hold.HoldId);
+        (await plain.UpdateHoldAsync(hold with { IsActive = false }, TestCancellationToken)).ShouldBeFalse();
+        (await ActivePaddedHoldsAsync(hold, paddedTenant)).ShouldBe(1, "the padded tenant's hold must still be active and at its original version.");
+
+        // Liveness: the unpadded tenant's own hold for the same data subject is served and releasable,
+        // and releasing it leaves the padded tenant's hold alone.
+        var own = hold with { HoldId = Guid.NewGuid() };
+        await plain.SaveHoldAsync(own, TestCancellationToken);
+        (await plain.GetActiveHoldsForDataSubjectAsync(hold.DataSubjectIdHash!, null, DateTimeOffset.UtcNow, TestCancellationToken))
+            .ShouldHaveSingleItem().HoldId.ShouldBe(own.HoldId);
+        var stillOwned = (await plain.GetHoldAsync(own.HoldId, TestCancellationToken)).ShouldNotBeNull();
+        (await plain.UpdateHoldAsync(stillOwned with { IsActive = false }, TestCancellationToken)).ShouldBeTrue();
+        (await ActivePaddedHoldsAsync(hold, paddedTenant)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PreserveGlobalVisibilityWithoutGivingItsPaddedNeighborOwnership()
+    {
+        // The neighbour is the untenanted sentinel with a trailing space. It can no longer be a caller, so
+        // its hold is planted with the raw client; what remains provable is that global visibility covers
+        // the exact sentinel only and never the padded one.
+        const string paddedSentinel = "__untenanted__ ";
+        await Should.ThrowAsync<ArgumentException>(
+            () => CreateStore(paddedSentinel).GetHoldAsync(Guid.NewGuid(), TestCancellationToken));
+
+        var global = CreateHold($"global-padding-{Guid.NewGuid():N}");
+        await CreateUnscopedStore().SaveHoldAsync(global, TestCancellationToken);
+        var neighbors = global with { HoldId = Guid.NewGuid() };
+        await PlantPaddedHoldAsync(neighbors, paddedSentinel);
+
+        var other = CreateStore("other");
+        (await other.GetHoldAsync(global.HoldId, TestCancellationToken)).ShouldNotBeNull().IsActive.ShouldBeTrue();
+        (await other.GetHoldAsync(neighbors.HoldId, TestCancellationToken)).ShouldBeNull();
+        (await other.GetActiveHoldsForDataSubjectAsync(global.DataSubjectIdHash!, null, DateTimeOffset.UtcNow, TestCancellationToken))
+            .ShouldHaveSingleItem().HoldId.ShouldBe(global.HoldId);
+        (await other.UpdateHoldAsync(neighbors with { IsActive = false }, TestCancellationToken)).ShouldBeFalse();
+        (await ActivePaddedHoldsAsync(neighbors, paddedSentinel)).ShouldBe(1);
+    }
+
+    private const string HoldsTable = "[compliance].[LegalHoldsTenantIsolation]";
+
+    private async Task PlantPaddedHoldAsync(LegalHold hold, string paddedTenant)
+    {
+        var stagingTenant = RawTenantRows.NewStagingTenant();
+        await CreateStore(stagingTenant).SaveHoldAsync(hold, TestCancellationToken);
+        (await RawTenantRows.RestampAsync(_fixture.ConnectionString, HoldsTable, stagingTenant, paddedTenant, TestCancellationToken)).ShouldBe(1);
+    }
+
+    private Task<int> ActivePaddedHoldsAsync(LegalHold hold, string paddedTenant) => RawTenantRows.CountExactAsync(
+        _fixture.ConnectionString, HoldsTable, paddedTenant, "HoldId = @HoldId AND IsActive = 1 AND Version = @Version",
+        new { hold.HoldId, hold.Version }, TestCancellationToken);
+
 	private static LegalHold CreateHold([CallerMemberName] string dataSubjectIdHash = "") => new()
 	{
 		HoldId = Guid.NewGuid(),

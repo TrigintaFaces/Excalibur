@@ -290,6 +290,7 @@ public class Percentage : ValueObjectBase
 Use value objects to express domain concepts clearly:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public CustomerId CustomerId { get; private set; }

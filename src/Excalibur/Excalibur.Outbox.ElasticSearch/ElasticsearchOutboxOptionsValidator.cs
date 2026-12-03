@@ -45,11 +45,6 @@ internal sealed class ElasticsearchOutboxOptionsValidator(
 			failures.Add("ElasticsearchOutboxOptions.IndexName is required.");
 		}
 
-		if (options.DefaultBatchSize is < 1 or > 10000)
-		{
-			failures.Add("ElasticsearchOutboxOptions.DefaultBatchSize must be between 1 and 10000.");
-		}
-
 		if (options.FailureBackoffFloorSeconds < 1)
 		{
 			failures.Add("ElasticsearchOutboxOptions.FailureBackoffFloorSeconds must be at least 1.");

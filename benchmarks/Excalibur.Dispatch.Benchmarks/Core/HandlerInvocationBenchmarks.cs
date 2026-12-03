@@ -332,9 +332,9 @@ public class HandlerInvocationBenchmarks
 		var busType = dispatcher.GetType().Assembly.GetType("Excalibur.Dispatch.Messaging.LocalMessageBus", throwOnError: true)!;
 		var field = dispatcher.GetType().GetFields(flags).Single(item => item.FieldType == busType);
 		var bus = field.GetValue(dispatcher) ?? throw new InvalidOperationException("Missing dispatcher-owned local bus.");
-		var handlers = busType.GetMethod("GetEventHandlers", flags)?.Invoke(bus, [messageType])
-			?? throw new InvalidOperationException("Cannot inspect event handlers.");
-		var plans = busType.GetMethod("GetEventDispatchPlans", flags)?.Invoke(bus, [messageType, handlers]) as Array
+		var slot = busType.GetMethod("GetEventSlot", flags)?.Invoke(bus, [messageType])
+			?? throw new InvalidOperationException("Cannot inspect the event slot.");
+		var plans = slot.GetType().GetProperty("Plans", flags)?.GetValue(slot) as Array
 			?? throw new InvalidOperationException("Cannot inspect executable event plans.");
 		var actual = new List<Type>();
 		foreach (var plan in plans)
@@ -386,109 +386,109 @@ public class HandlerInvocationBenchmarks
 	// Test Handlers
 	private class TestActionHandler : IActionHandler<TestAction>
 	{
-		public Task HandleAsync(TestAction action, CancellationToken cancellationToken = default)
+		public ValueTask HandleAsync(TestAction action, IMessageContext context, CancellationToken cancellationToken = default)
 		{
 			// Minimal work for performance baseline
 			_ = action.Value * 2;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler1 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler2 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler3 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler4 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler5 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler6 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler7 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler8 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler9 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler10 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestQueryHandler : IActionHandler<TestQuery, string>
 	{
-		public Task<string> HandleAsync(TestQuery action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult($"Result-{action.Id}");
+			return ValueTask.FromResult($"Result-{action.Id}");
 		}
 	}
 
@@ -499,10 +499,10 @@ public class HandlerInvocationBenchmarks
 
 	private class TestActionWithDIHandler(ITestService service) : IActionHandler<TestActionWithDI>
 	{
-		public Task HandleAsync(TestActionWithDI action, CancellationToken cancellationToken = default)
+		public ValueTask HandleAsync(TestActionWithDI action, IMessageContext context, CancellationToken cancellationToken = default)
 		{
 			_ = service.Process(action.Value);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -711,10 +711,10 @@ public class HandlerInvocationBenchmarks
 
 	private class BatchEventHandler<TMarker> : IEventHandler<BatchTestEvent>
 	{
-		public Task HandleAsync(BatchTestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(BatchTestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

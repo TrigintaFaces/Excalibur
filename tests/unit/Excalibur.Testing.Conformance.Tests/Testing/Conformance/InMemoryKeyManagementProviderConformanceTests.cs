@@ -116,6 +116,14 @@ public sealed class InMemoryKeyManagementProviderConformanceTests : KeyManagemen
 		RotateKeyAsync_ExistingKey_ShouldCreateNewVersionAndMarkOldDecryptOnly();
 
 	[Fact]
+	public Task RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves_Test() =>
+		RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves();
+
+	[Fact]
+	public Task CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve_Test() =>
+		CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve();
+
+	[Fact]
 	public Task RotateKeyAsync_NullKeyId_ShouldThrowArgumentException_Test() =>
 		RotateKeyAsync_NullKeyId_ShouldThrowArgumentException();
 

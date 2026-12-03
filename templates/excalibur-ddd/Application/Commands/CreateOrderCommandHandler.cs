@@ -23,7 +23,7 @@ public sealed class CreateOrderCommandHandler : IActionHandler<CreateOrderComman
     }
 
     /// <inheritdoc />
-    public async Task HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
     {
         var orderId = Guid.NewGuid();
         var order = Order.Create(orderId, action.ProductId, action.Quantity);

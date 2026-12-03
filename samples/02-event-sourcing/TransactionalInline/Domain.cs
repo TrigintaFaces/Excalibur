@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
@@ -9,8 +9,14 @@ namespace Excalibur.Examples.TransactionalInline;
 [MessageName("Sample.TransactionalInline.AmountAdded")]
 public sealed record AmountAdded(string OrderId, decimal Amount) : DomainEvent;
 
+[MessageName("Order")]
 public sealed class Order : AggregateRoot
 {
+    public Order() { }
+
+    // The repository loads a stream by the identifier of the aggregate its factory builds.
+    public Order(string id) : base(id) { }
+
     public decimal Total { get; private set; }
 
     public void Add(string id, decimal amount)

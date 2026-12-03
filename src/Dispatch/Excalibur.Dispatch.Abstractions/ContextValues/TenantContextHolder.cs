@@ -70,10 +70,15 @@ public static class TenantContextHolder
 	/// value into a throw. This ingress is not the tenant-naming guard; it establishes an ambient term,
 	/// and "no tenant" is one of the terms it must be able to carry.
 	/// </para>
+	/// <para>
+	/// An identifier with leading or trailing whitespace around real characters is neither of those: it
+	/// names a tenant, in a form the stores cannot tell apart from its trimmed form. It is refused, and not
+	/// trimmed, because trimming would silently merge the caller's tenant with another.
+	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">
 	/// <paramref name="tenantId"/> is longer than <see cref="TenantId.MaxLength"/> characters, which no
-	/// shipped provider can store whole.
+	/// shipped provider can store whole; or names a tenant with leading or trailing whitespace.
 	/// </exception>
 	public static IDisposable BeginScope(string? tenantId)
 	{
@@ -84,8 +89,29 @@ public static class TenantContextHolder
 				nameof(tenantId));
 		}
 
+		// A blank id is the untenanted partition (see remarks) and stays accepted; padding around a real
+		// identifier is refused by the one shared rule.
+		TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
+
+		return BeginStoredScope(tenantId);
+	}
+
+	/// <summary>
+	/// Re-establishes, as the ambient tenant, a term that was <strong>read back</strong> — off a stored
+	/// row, or captured from an ambient scope that was already established. Total: it refuses nothing.
+	/// </summary>
+	/// <param name="storedTenantId">The term exactly as it was stored or captured.</param>
+	/// <returns>A scope that restores the previous ambient tenant on disposal.</returns>
+	/// <remarks>
+	/// <see cref="BeginScope"/> guards <em>authoring</em> an ambient tenant from caller input. A drain,
+	/// replay or timer that processes a row which already exists must not fail on that row's own tenant
+	/// term, so those paths come here. Nothing is laundered by this: a store that resolves its partition
+	/// from the ambient context still applies the authoring guard at its own conversion.
+	/// </remarks>
+	internal static IDisposable BeginStoredScope(string? storedTenantId)
+	{
 		var previous = Ambient.Value;
-		Ambient.Value = tenantId;
+		Ambient.Value = storedTenantId;
 		return new AmbientScope(previous);
 	}
 

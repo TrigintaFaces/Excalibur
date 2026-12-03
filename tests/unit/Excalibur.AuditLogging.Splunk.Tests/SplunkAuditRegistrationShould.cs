@@ -61,4 +61,23 @@ public sealed class SplunkAuditRegistrationShould
 
 		services.Count(d => d.ServiceType == typeof(IAuditLogExporter)).ShouldBe(1);
 	}
+
+	/// <summary>
+	/// Splunk is added alongside any exporter registered before it, as every sibling exporter package does. A
+	/// TryAdd here silently dropped Splunk whenever another SIEM exporter came first.
+	/// </summary>
+	[Fact]
+	public void JoinTheExportersAlreadyRegistered()
+	{
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+		_ = services.AddTransient(_ => A.Fake<IAuditLogExporter>());
+#pragma warning disable IL2026, IL3050
+		_ = services.AddSplunkAuditExporter(splunk => splunk.HecEndpoint(new Uri("https://splunk.local:8088/services/collector")).HecToken("test-token"));
+#pragma warning restore IL2026, IL3050
+
+		using var provider = services.BuildServiceProvider();
+
+		provider.GetServices<IAuditLogExporter>().ShouldContain(e => e is SplunkAuditExporter);
+	}
 }

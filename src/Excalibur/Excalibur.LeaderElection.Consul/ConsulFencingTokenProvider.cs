@@ -80,40 +80,13 @@ internal sealed class ConsulFencingTokenProvider : IFencingTokenIssuer
 
 		for (var attempt = 1; attempt <= MaxCasAttempts; attempt++)
 		{
-			cancellationToken.ThrowIfCancellationRequested();
-
-			var existing = await _consulClient.KV.Get(key, ConsulElectionConfiguration.LeaderQueryOptions(_datacenter, _token), cancellationToken).ConfigureAwait(false);
-
-			var current = 0L;
-			var modifyIndex = 0UL;
-			if (existing.Response is { } pair)
-			{
-				// Propagates when the mark is unreadable: minting onto an unreadable predecessor IS the reset,
-				// because the CAS below carries a correct ModifyIndex and therefore succeeds.
-				current = ParseValue(pair.Value, key);
-				modifyIndex = pair.ModifyIndex;
-			}
-
-			if (current >= long.MaxValue)
-			{
-				// Next mint would overflow the int64 domain -> fail closed (never wrap a fencing token).
-				throw new FencingTokenExhaustedException(
-					string.Format(
-						CultureInfo.InvariantCulture,
-						"Consul fencing token domain is exhausted for resource '{0}'.",
-						resourceId))
-				{
-					ResourceId = resourceId,
-				};
-			}
-
-			var next = current + 1;
+			var (next, modifyIndex) = await ReadNextAsync(key, resourceId, cancellationToken).ConfigureAwait(false);
 
 			// CAS: ModifyIndex==0 creates the key only if absent (first mint); otherwise the write succeeds
 			// only if the key is unchanged since the read, so a concurrent minter loses and retries.
 			var kvPair = new KVPair(key)
 			{
-				Value = Encoding.UTF8.GetBytes(next.ToString(CultureInfo.InvariantCulture)),
+				Value = Encode(next),
 				ModifyIndex = modifyIndex,
 			};
 
@@ -124,14 +97,112 @@ internal sealed class ConsulFencingTokenProvider : IFencingTokenIssuer
 			}
 		}
 
-		// Bounded CAS retries exhausted under contention — transient, distinct from domain exhaustion.
-		throw new InvalidOperationException(
+		throw ContentionFailure(resourceId);
+	}
+
+	/// <summary>
+	/// Claims <paramref name="lockKey"/> for <paramref name="session"/> and mints the next token for
+	/// <paramref name="resourceId"/> in ONE Consul transaction, so the token is drawn while the claim is
+	/// held and a superseded claimant can never advance the counter past a later holder's token.
+	/// </summary>
+	/// <returns>The minted token, or <see langword="null"/> when another session holds the lock.</returns>
+	internal async Task<long?> AcquireAndIssueTokenAsync(string lockKey, string session, byte[] payload,
+		string resourceId, CancellationToken cancellationToken)
+	{
+		var key = CounterKey(resourceId);
+		for (var attempt = 1; attempt <= MaxCasAttempts; attempt++)
+		{
+			var (next, modifyIndex) = await ReadNextAsync(key, resourceId, cancellationToken).ConfigureAwait(false);
+			var result = await _consulClient.KV.Txn(
+				[
+					new KVTxnOp(lockKey, KVTxnVerb.Lock) { Session = session, Value = payload },
+					new KVTxnOp(key, KVTxnVerb.CAS) { Index = modifyIndex, Value = Encode(next) },
+				],
+				ConsulElectionConfiguration.WriteOptions(_datacenter, _token), cancellationToken).ConfigureAwait(false);
+			if (result.Response.Success)
+			{
+				return next;
+			}
+
+			// The transaction rolled back. A failed lock operation (index 0) is a lost acquisition race;
+			// otherwise only the counter moved since the read, so retry against the advanced value.
+			if (result.Response.Errors?.Exists(static error => error.OpIndex == 0) == true)
+			{
+				return null;
+			}
+		}
+
+		throw ContentionFailure(resourceId);
+	}
+
+	/// <inheritdoc />
+	public async ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+
+		var key = CounterKey(resourceId);
+		for (var attempt = 1; attempt <= MaxCasAttempts; attempt++)
+		{
+			var (next, modifyIndex) = await ReadNextAsync(key, resourceId, cancellationToken).ConfigureAwait(false);
+			if (next - 1 >= floor)
+			{
+				return true;
+			}
+
+			// The mint's own CAS, writing the floor instead of the next value, so it can only raise the counter.
+			var cas = await _consulClient.KV.CAS(new KVPair(key) { Value = Encode(floor), ModifyIndex = modifyIndex },
+				ConsulElectionConfiguration.WriteOptions(_datacenter, _token), cancellationToken).ConfigureAwait(false);
+			if (cas.Response)
+			{
+				return true;
+			}
+		}
+
+		throw ContentionFailure(resourceId);
+	}
+
+	private async Task<(long Next, ulong ModifyIndex)> ReadNextAsync(string key, string resourceId, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
+		var existing = await _consulClient.KV.Get(key, ConsulElectionConfiguration.LeaderQueryOptions(_datacenter, _token), cancellationToken).ConfigureAwait(false);
+
+		var current = 0L;
+		var modifyIndex = 0UL;
+		if (existing.Response is { } pair)
+		{
+			// Propagates when the mark is unreadable: minting onto an unreadable predecessor IS the reset,
+			// because the CAS that follows carries a correct ModifyIndex and therefore succeeds.
+			current = ParseValue(pair.Value, key);
+			modifyIndex = pair.ModifyIndex;
+		}
+
+		if (current >= long.MaxValue)
+		{
+			// Next mint would overflow the int64 domain -> fail closed (never wrap a fencing token).
+			throw new FencingTokenExhaustedException(
+				string.Format(
+					CultureInfo.InvariantCulture,
+					"Consul fencing token domain is exhausted for resource '{0}'.",
+					resourceId))
+			{
+				ResourceId = resourceId,
+			};
+		}
+
+		return (current + 1, modifyIndex);
+	}
+
+	private static byte[] Encode(long value) => Encoding.UTF8.GetBytes(value.ToString(CultureInfo.InvariantCulture));
+
+	// Bounded CAS retries exhausted under contention — transient, distinct from domain exhaustion.
+	private static InvalidOperationException ContentionFailure(string resourceId) =>
+		new(
 			string.Format(
 				CultureInfo.InvariantCulture,
 				"Failed to mint a Consul fencing token for resource '{0}' after {1} CAS attempts due to contention.",
 				resourceId,
 				MaxCasAttempts));
-	}
 
 	/// <inheritdoc />
 	public async ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)

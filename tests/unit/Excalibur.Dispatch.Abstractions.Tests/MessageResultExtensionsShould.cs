@@ -1526,6 +1526,38 @@ public sealed class MessageResultExtensionsShould
 		output.ReturnValue.ShouldBe(25);
 	}
 
+	[Fact]
+	public async Task Chain_From_The_Dispatcher_Awaitable()
+	{
+		// The dispatcher returns ValueTask<MessageResult<T>>; the chain stays on that awaitable.
+		var dispatched = new ValueTask<MessageResult<int>>(new MessageResult<int>(10));
+
+		var output = await dispatched
+			.Map(x => x * 2)
+			.Bind(x => MessageResult.Success(x + 5))
+			.Tap(_ => { });
+
+		output.Succeeded.ShouldBeTrue();
+		output.ReturnValue.ShouldBe(25);
+		(await new ValueTask<MessageResult<int>>(new MessageResult<int>(7)).GetValueOrThrow()).ShouldBe(7);
+	}
+
+	[Fact]
+	public async Task Stop_A_Dispatcher_Awaitable_Chain_At_The_First_Failure()
+	{
+		var problem = new MessageProblemDetails { Type = "test", Title = "Refused", Detail = "refused" };
+		var dispatched = new ValueTask<MessageResult<int>>(new MessageResult<int>(MessageResult.Failed<int>("refused", problem)));
+		var mapped = false;
+
+		var output = await dispatched.Map(x => { mapped = true; return x; });
+		var matched = await new ValueTask<MessageResult<int>>(output).Match(_ => "ok", p => p?.Detail ?? "none");
+
+		mapped.ShouldBeFalse();
+		output.Succeeded.ShouldBeFalse();
+		output.ProblemDetails.ShouldBeSameAs(problem);
+		matched.ShouldBe("refused");
+	}
+
 	#endregion
 }
 

@@ -4,9 +4,12 @@
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Diagnostics;
 
+using Excalibur.Dispatch.Options.Configuration;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Excalibur.Dispatch.Delivery.Pipeline;
 
@@ -35,6 +38,7 @@ internal sealed partial class StreamingPipelineBypassGuard
 {
 	private readonly ILogger _logger;
 	private readonly string[] _bypassedMiddleware;
+	private readonly string[] _bypassedSecurityMiddleware;
 	private int _warned;
 
 	/// <summary>
@@ -51,7 +55,11 @@ internal sealed partial class StreamingPipelineBypassGuard
 			?.CreateLogger("Excalibur.Dispatch.Delivery.Pipeline.StreamingPipeline")
 			?? NullLogger.Instance;
 
-		_bypassedMiddleware = ComputeBypassedMiddleware(serviceProvider);
+		var security = new List<string>();
+		_bypassedMiddleware = ComputeBypassedMiddleware(serviceProvider, security);
+		var allowed = serviceProvider.GetService<IOptions<DispatchOptions>>()?.Value.Features
+			.AllowStreamingWithoutPipelineSecurity ?? false;
+		_bypassedSecurityMiddleware = allowed || security.Count == 0 ? [] : [.. security];
 	}
 
 	/// <summary>
@@ -61,11 +69,24 @@ internal sealed partial class StreamingPipelineBypassGuard
 	public IReadOnlyList<string> BypassedMiddleware => _bypassedMiddleware;
 
 	/// <summary>
-	/// Emits a one-time warning naming the bypassed middleware, if any apply.
+	/// Refuses a streaming dispatch that would bypass authentication or authorization middleware, and
+	/// warns once about any other bypassed middleware.
 	/// </summary>
+	/// <exception cref="InvalidOperationException">An authentication- or authorization-stage middleware
+	/// applies to documents and the consumer has not opted out.</exception>
 	/// <param name="operation"> The streaming dispatch operation being invoked. </param>
-	public void WarnIfBypassed(string operation)
+	public void CheckBypass(string operation)
 	{
+		if (_bypassedSecurityMiddleware.Length > 0)
+		{
+			// Fail closed: running the handler would skip the check the consumer registered.
+			throw new InvalidOperationException(
+				$"Streaming dispatch path '{operation}' does not run the middleware pipeline, so registered "
+				+ $"security middleware ({string.Join(", ", _bypassedSecurityMiddleware)}) would not run. "
+				+ "Use a non-streaming dispatch path, or authorize inside the streaming handler and set "
+				+ $"{nameof(DispatchOptions.Features)}.{nameof(DispatchFeatureOptions.AllowStreamingWithoutPipelineSecurity)} = true.");
+		}
+
 		if (_bypassedMiddleware.Length == 0)
 		{
 			return;
@@ -84,7 +105,7 @@ internal sealed partial class StreamingPipelineBypassGuard
 			string.Join(", ", _bypassedMiddleware));
 	}
 
-	private string[] ComputeBypassedMiddleware(IServiceProvider serviceProvider)
+	private string[] ComputeBypassedMiddleware(IServiceProvider serviceProvider, List<string> security)
 	{
 		try
 		{
@@ -106,6 +127,10 @@ internal sealed partial class StreamingPipelineBypassGuard
 					if (strategy.ShouldApplyMiddleware(middleware.ApplicableMessageKinds, MessageKinds.Document))
 					{
 						bypassed.Add(middleware.GetType().Name);
+						if (middleware.Stage is DispatchMiddlewareStage.Authentication or DispatchMiddlewareStage.Authorization)
+						{
+							security.Add(middleware.GetType().Name);
+						}
 					}
 				}
 				catch (Exception ex)

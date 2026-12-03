@@ -8,6 +8,9 @@ description: How handlers participate in transactions using TransactionMiddlewar
 
 The `TransactionMiddleware` wraps handler execution in a `System.Transactions.TransactionScope`, providing automatic commit/rollback behavior for command handlers.
 
+`UseTransaction()` is all a host needs to call. It adds the middleware and registers the transaction
+service the middleware uses, so the host starts with nothing else registered.
+
 ## Quick Start
 
 ```csharp
@@ -24,10 +27,41 @@ services.AddDispatch(dispatch =>
 
 ## How It Works
 
-1. `TransactionMiddleware` creates a `TransactionScope` before calling the handler
-2. Connections created by `Func<SqlConnection>` auto-enlist in the ambient transaction
+1. `TransactionMiddleware` creates a `TransactionScope` before calling the handler. The scope flows
+   across `await`, so it is still ambient after the handler's first asynchronous call.
+2. A connection the handler **opens** inside the scope enlists in the ambient transaction. Enlistment is
+   performed by the ADO.NET provider when the connection opens, so a connection opened before the
+   handler ran does not take part.
 3. On handler success, the middleware commits the transaction
-4. On exception, the middleware rolls back the transaction
+4. On exception, or when the handler returns a failed result, the middleware rolls back the transaction
+
+### Which connections take part
+
+| Provider | Enlists in the ambient transaction |
+|----------|-----------------------------------|
+| `Microsoft.Data.SqlClient` | Yes, by default. The `Enlist` connection-string keyword controls it and defaults to `true`. |
+| `Npgsql` | Yes, by default. The `Enlist` connection-string parameter controls it and defaults to `true`. |
+
+Both are exercised against a real server by the framework's own tests: two connections opened one after
+the other in one handler commit together and roll back together. Opening a second connection to the same
+database after closing the first stays a local transaction. Two connections open at the same time, or
+connections to two different databases, make the transaction a distributed one, which needs a
+transaction coordinator and is not available on every platform; prefer the [outbox](./outbox) for work
+that spans systems.
+
+A resource that does not enlist in `System.Transactions` is not rolled back: an HTTP call, a message
+already sent to a broker, a store whose client has no such support.
+
+### Supplying your own transaction service
+
+Register your own `ITransactionService`, before or after `AddDispatch`, and it is used instead:
+
+```csharp
+services.AddSingleton<ITransactionService, MyTransactionService>();
+```
+
+`BeginTransactionAsync` returns the `ITransaction` the middleware commits when the handler succeeds and
+rolls back when it does not.
 
 ```
 TransactionMiddleware [begin TransactionScope]
@@ -53,7 +87,7 @@ public sealed class TransferFundsHandler : IActionHandler<TransferFunds>
         _connectionFactory = connectionFactory;
     }
 
-    public async Task HandleAsync(TransferFunds command, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(TransferFunds command, IMessageContext context, CancellationToken cancellationToken)
     {
         // Debit source -- auto-enlists in ambient TransactionScope
         using (var connection = _connectionFactory())

@@ -68,7 +68,7 @@ public class ValueTaskMigrationBenchmarks
 	/// Baseline: Single dispatch measuring allocation behavior.
 	/// </summary>
 	[Benchmark(Baseline = true)]
-	public Task<IMessageResult> SingleDispatch()
+	public ValueTask<IMessageResult> SingleDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -78,7 +78,7 @@ public class ValueTaskMigrationBenchmarks
 	/// Awaited dispatch; the await does not force asynchronous suspension.
 	/// </summary>
 	[Benchmark]
-	public async Task<IMessageResult> SingleDispatch_Awaited()
+	public async ValueTask<IMessageResult> SingleDispatch_Awaited()
 	{
 		var context = _contextFactory.CreateContext();
 		return await _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -88,7 +88,7 @@ public class ValueTaskMigrationBenchmarks
 	/// Reused context - measures allocation when context is pre-created.
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult> SingleDispatch_ReusedContext()
+	public ValueTask<IMessageResult> SingleDispatch_ReusedContext()
 	{
 		return _dispatcher.DispatchAsync(_command, _context, CancellationToken.None);
 	}
@@ -150,7 +150,7 @@ public class ValueTaskMigrationBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -174,11 +174,11 @@ public class ValueTaskMigrationBenchmarks
 
 	private sealed class FastSyncHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand command, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Fast synchronous completion
 			_ = command.OrderId;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

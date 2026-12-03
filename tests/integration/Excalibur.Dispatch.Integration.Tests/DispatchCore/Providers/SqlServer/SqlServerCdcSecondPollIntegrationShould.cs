@@ -122,6 +122,93 @@ public sealed class SqlServerCdcSecondPollIntegrationShould : IntegrationTestBas
 			+ "the moment its source goes quiet, which is exactly when nobody is watching.");
 	}
 
+	// THE ARM THAT PINS HOW A CANCELLATION SURFACES. The arm below cancels from inside the handler, and
+	// measurement showed that never catches a fetch in flight: it reports a cancellation whether or not
+	// the fetch translates anything, so it cannot tell the fix from its absence. This one makes the fetch
+	// provably in flight: a second connection holds an exclusive lock on the change table, the arm waits
+	// until the server reports a request blocked behind that session, and only then cancels. SqlClient
+	// then raises a provider fault ("Operation cancelled by user"), which the fetch must report as a
+	// cancellation; untranslated, a graceful shutdown is retried as a database fault and counted toward
+	// the circuit breaker.
+	// Mutant: make CdcRepository.FetchChangesAsync's translating catch never match -> this arm goes RED.
+	[Fact]
+	public async Task SurfaceACancellationWhenAFetchIsCancelledWhileItIsBlockedOnTheServer()
+	{
+		var (connectionString, provider, processor) = await ArrangeAsync("CancelInFlight").ConfigureAwait(false);
+		await using var scope = provider;
+
+		await InsertAndAwaitCaptureAsync(connectionString, 1, "blocked", 1).ConfigureAwait(false);
+
+		await using var blocker = new SqlConnection(connectionString);
+		await blocker.OpenAsync(TestCancellationToken).ConfigureAwait(false);
+		await using var hold = (SqlTransaction)await blocker.BeginTransactionAsync(TestCancellationToken).ConfigureAwait(false);
+		int blockerSession;
+		await using (var take = blocker.CreateCommand())
+		{
+			take.Transaction = hold;
+			take.CommandText = "SELECT TOP (0) 1 FROM cdc.dbo_Orders_CT WITH (TABLOCKX, HOLDLOCK); SELECT @@SPID;";
+			blockerSession = Convert.ToInt32(
+				await take.ExecuteScalarAsync(TestCancellationToken).ConfigureAwait(false) ?? 0,
+				System.Globalization.CultureInfo.InvariantCulture);
+			if (blockerSession == 0)
+			{
+				await using var spid = blocker.CreateCommand();
+				spid.Transaction = hold;
+				spid.CommandText = "SELECT @@SPID;";
+				blockerSession = Convert.ToInt32(
+					await spid.ExecuteScalarAsync(TestCancellationToken).ConfigureAwait(false),
+					System.Globalization.CultureInfo.InvariantCulture);
+			}
+		}
+
+		using var cancelledPoll = CancellationTokenSource.CreateLinkedTokenSource(TestCancellationToken);
+		var poll = processor.ProcessBatchAsync((_, _) => Task.CompletedTask, cancelledPoll.Token);
+
+		// Wait for the server to report a request blocked behind the lock, so the cancellation lands on a
+		// fetch that is in flight and not before it started.
+		var blocked = false;
+		var deadline = DateTime.UtcNow + CaptureWindow;
+		while (!blocked && DateTime.UtcNow < deadline)
+		{
+			blocked = Convert.ToInt32(
+				await ScalarAsync(
+					connectionString,
+					$"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = {blockerSession};").ConfigureAwait(false),
+				System.Globalization.CultureInfo.InvariantCulture) > 0;
+			if (!blocked)
+			{
+				await Task.Delay(50, TestCancellationToken).ConfigureAwait(false);
+			}
+		}
+
+		blocked.ShouldBeTrue(
+			"no request was ever blocked behind the change-table lock, so the fetch was not in flight and "
+			+ "nothing below tests how its cancellation surfaces");
+
+		await cancelledPoll.CancelAsync().ConfigureAwait(false);
+
+		Exception? surfaced = null;
+		try
+		{
+			_ = await poll.ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			surfaced = ex;
+		}
+
+		await hold.RollbackAsync(TestCancellationToken).ConfigureAwait(false);
+
+		_ = surfaced.ShouldNotBeNull("the poll returned normally although its fetch was cancelled while blocked");
+		_ = surfaced.ShouldBeAssignableTo<OperationCanceledException>(
+			"a fetch cancelled in flight must surface as a cancellation, not as a provider fault: "
+			+ surfaced.GetType().Name + ": " + surfaced.Message);
+
+		// And the instance is not wedged by it.
+		var afterCancel = await PollAsync(processor, TestCancellationToken).ConfigureAwait(false);
+		afterCancel.ShouldNotBeEmpty("a poll cancelled in flight left the instance unable to deliver again");
+	}
+
 	[Fact]
 	public async Task DeliverOnAPollThatFollowsACancelledOne()
 	{
@@ -137,6 +224,9 @@ public sealed class SqlServerCdcSecondPollIntegrationShould : IntegrationTestBas
 		using var cancelledPoll = CancellationTokenSource.CreateLinkedTokenSource(TestCancellationToken);
 		var delivered = new ConcurrentBag<DataChangeEvent>();
 
+		// Which shape the cancelled poll took. Recorded and printed, because a run in which the batch simply
+		// returned says nothing about how a cancellation surfaces.
+		var shape = "returned";
 		try
 		{
 			_ = await processor.ProcessBatchAsync(
@@ -150,26 +240,21 @@ public sealed class SqlServerCdcSecondPollIntegrationShould : IntegrationTestBas
 		}
 		catch (OperationCanceledException) when (!TestCancellationToken.IsCancellationRequested)
 		{
-			// The intended shape. A cancelled poll is a normal shutdown, not a fault.
+			// The contract: a cancelled poll is a normal shutdown, reported as a cancellation.
+			shape = "cancellation";
 		}
-		catch (SqlException) when (cancelledPoll.IsCancellationRequested
+		catch (SqlException ex) when (cancelledPoll.IsCancellationRequested
 			&& !TestCancellationToken.IsCancellationRequested)
 		{
-			// MEASURED, and it is a defect rather than a quirk of this arm - tracked as
-			// Excalibur_Dispatch-zshjlh. Cancelling while a change-fetch is in flight does not produce an
-			// OperationCanceledException at all: Microsoft.Data.SqlClient raises "A severe error occurred
-			// on the current command ... Operation cancelled by user", which travels back through the
-			// Polly retry engine and the circuit breaker before reaching CdcProcessor's cancellation
-			// handler - so the handler written to make cancellation quiet cannot fire, an ordinary
-			// shutdown is retried as a database fault, and it counts toward opening the breaker.
-			//
-			// This arm accepts both shapes DELIBERATELY, and the reason is worth stating so nobody
-			// "tidies" it: the property under test here is that a cancelled poll does not WEDGE the
-			// instance, which is independent of which exception type surfaces. Asserting the type here
-			// too would fuse two findings into one red and leave the restart property untested until
-			// somebody else's fix landed. The type is asserted on its own bead, against this same arm.
-#pragma warning restore CS0162
+			// The defect this arm used to tolerate: SqlClient raises a provider fault when a fetch is
+			// cancelled in flight, and it reached the caller untranslated, so a shutdown was retried as a
+			// database fault and counted toward the circuit breaker. The fetch now translates it.
+			throw new ShouldAssertException(
+				"a cancelled poll surfaced a provider fault instead of a cancellation: " + ex.Message, ex);
 		}
+
+		TestContext.Current.TestOutputHelper?.WriteLine("CANCEL-SHAPE=" + shape);
+		Console.WriteLine("CANCEL-SHAPE=" + shape);
 
 		delivered.ShouldNotBeEmpty(
 			"the handler never ran, so the cancellation did not happen where this arm assumes it did and the "

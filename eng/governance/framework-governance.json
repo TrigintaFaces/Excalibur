@@ -55,6 +55,8 @@
       "owner": "Dispatch",
       "dispatchPackages": [
         "Excalibur.Dispatch.Hosting.AspNetCore",
+        "Excalibur.Dispatch.Hosting.Grpc",
+        "Excalibur.Dispatch.Aspire",
         "Excalibur.Dispatch.Hosting.Serverless.Abstractions"
       ],
       "excaliburPackages": [],
@@ -306,6 +308,7 @@
       "quarantinedDefinition": "Known drift or missing dependencies; excluded from certified catalog until remediated."
     },
     "certified": [
+      "samples/02-event-sourcing/AggregateHandlers/AggregateHandlers.csproj",
       "samples/02-event-sourcing/TransactionalInline/TransactionalInline.csproj",
       "samples/01-getting-started/BindConfigurationPatterns/BindConfigurationPatterns.csproj",
       "samples/01-getting-started/DataAccessIntro/DataAccessIntro.csproj",
@@ -323,10 +326,13 @@
       "samples/02-messaging-transports/RabbitMQ/RabbitMQSample.csproj",
       "samples/02-messaging-transports/RemoteBusSample/RemoteBusSample.csproj",
       "samples/02-messaging-transports/TransportBindings/TransportBindings.csproj",
+      "samples/03-cloud-native/AspireAppHost/AspireAppHost.csproj",
       "samples/03-cloud-native/CloudEvents/CloudEvents.csproj",
+      "samples/03-cloud-native/GrpcEndpoints/GrpcEndpoints.csproj",
       "samples/03-cloud-native/CloudNativePatterns.Examples/ClaimCheck/ClaimCheck.csproj",
       "samples/04-reliability/OrderingValidation/OrderingValidation.csproj",
       "samples/04-reliability/OutboxPattern/OutboxPattern.csproj",
+      "samples/04-reliability/PreparedOutbox/PreparedOutbox.csproj",
       "samples/04-reliability/PrimarySqlAtomicSaga/PrimarySqlAtomicSaga.csproj",
       "samples/04-reliability/RetryAndCircuitBreaker/RetryAndCircuitBreaker.csproj",
       "samples/04-reliability/SagaOrchestration/SagaOrchestration.csproj",
@@ -350,6 +356,7 @@
       "samples/08-serialization/MemoryPackSample/MemoryPackSample.csproj",
       "samples/08-serialization/MessagePackSample/MessagePackSample.csproj",
       "samples/08-serialization/Protobuf/Protobuf.csproj",
+      "samples/09-advanced/AgentTools/AgentTools.csproj",
       "samples/09-advanced/ConsumerConformanceExample/ConsumerConformanceExample.csproj",
       "samples/09-advanced/advanced/Versioning.Examples/EcommerceOrderVersioning/EcommerceOrderVersioning.csproj",
       "samples/09-advanced/advanced/Versioning.Examples/EventUpcasting/EventUpcasting.csproj",
@@ -397,6 +404,7 @@
       "samples/09-advanced/querying/StreamingHandlers/StreamingHandlers.csproj",
       "samples/10-aot/Excalibur.Dispatch.Aot.Sample/Excalibur.Dispatch.Aot.Sample.csproj",
       "samples/10-aot/Excalibur.Dispatch.Scheduling.Aot.Sample/Excalibur.Dispatch.Scheduling.Aot.Sample.csproj",
+      "samples/10-aot/HelloAot/HelloAot.csproj",
       "samples/11-real-world/ECommerceSample/ECommerceSample.csproj",
       "samples/11-real-world/EnterpriseOrderProcessing/EnterpriseOrderProcessing.csproj",
       "samples/11-real-world/FullStackAddExcalibur/FullStackAddExcalibur.csproj",
@@ -411,6 +419,12 @@
       "samples/10-aot/BulkDataProcessing/BulkDataProcessing.csproj"
     ],
     "smokeProfiles": [
+      {
+        "project": "samples/02-event-sourcing/AggregateHandlers/AggregateHandlers.csproj",
+        "mode": "run",
+        "timeoutSeconds": 30,
+        "successMarker": "PASS typed aggregate dispatch, persisted replay, no-write result and missing-aggregate behavior."
+      },
       {
         "project": "samples/02-event-sourcing/TransactionalInline/TransactionalInline.csproj",
         "mode": "build",
@@ -556,7 +570,21 @@
         ]
       },
       {
+        "project": "samples/03-cloud-native/AspireAppHost/AspireAppHost.csproj",
+        "mode": "build",
+        "timeoutSeconds": null,
+        "buildOnlyReason": "requires-external-infrastructure",
+        "requiresExternalInfrastructure": [
+          "Aspire orchestrator and dashboard"
+        ]
+      },
+      {
         "project": "samples/03-cloud-native/CloudEvents/CloudEvents.csproj",
+        "mode": "run",
+        "timeoutSeconds": 60
+      },
+      {
+        "project": "samples/03-cloud-native/GrpcEndpoints/GrpcEndpoints.csproj",
         "mode": "run",
         "timeoutSeconds": 60
       },
@@ -586,6 +614,12 @@
         "requiresExternalInfrastructure": [
           "SQL Server"
         ]
+      },
+      {
+        "project": "samples/04-reliability/PreparedOutbox/PreparedOutbox.csproj",
+        "mode": "run",
+        "timeoutSeconds": 30,
+        "successMarker": "Verified in-memory prepared submission:"
       },
       {
         "project": "samples/04-reliability/PrimarySqlAtomicSaga/PrimarySqlAtomicSaga.csproj",
@@ -744,6 +778,11 @@
       },
       {
         "project": "samples/08-serialization/Protobuf/Protobuf.csproj",
+        "mode": "run",
+        "timeoutSeconds": 60
+      },
+      {
+        "project": "samples/09-advanced/AgentTools/AgentTools.csproj",
         "mode": "run",
         "timeoutSeconds": 60
       },
@@ -1124,6 +1163,11 @@
       },
       {
         "project": "samples/10-aot/Excalibur.Dispatch.Aot.Sample/Excalibur.Dispatch.Aot.Sample.csproj",
+        "mode": "run",
+        "timeoutSeconds": 20
+      },
+      {
+        "project": "samples/10-aot/HelloAot/HelloAot.csproj",
         "mode": "run",
         "timeoutSeconds": 20
       },

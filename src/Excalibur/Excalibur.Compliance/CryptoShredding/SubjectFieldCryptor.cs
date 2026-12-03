@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
@@ -41,26 +42,43 @@ public sealed class SubjectFieldCryptor
     private static readonly ConcurrentDictionary<Type, TypeFieldPlan> Plans = new();
 
     private readonly IFieldEncryptor _fieldEncryptor;
+    private readonly FrozenSet<Type> _storedUnencryptedByChoice;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubjectFieldCryptor"/> class.
     /// </summary>
     /// <param name="fieldEncryptor">The per-subject field encryptor used to protect personal-data fields.</param>
     public SubjectFieldCryptor(IFieldEncryptor fieldEncryptor)
+        : this(fieldEncryptor, [])
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance that also knows which record types the host has declared it stores
+    /// unencrypted on purpose.
+    /// </summary>
+    internal SubjectFieldCryptor(
+        IFieldEncryptor fieldEncryptor,
+        IEnumerable<UnencryptedPersonalDataAcceptance> storedUnencryptedByChoice)
     {
         _fieldEncryptor = fieldEncryptor ?? throw new ArgumentNullException(nameof(fieldEncryptor));
+        ArgumentNullException.ThrowIfNull(storedUnencryptedByChoice);
+        _storedUnencryptedByChoice = storedUnencryptedByChoice.Select(static a => a.RecordType).ToFrozenSet();
     }
 
     /// <summary>
     /// Encrypts each personal-data field of <paramref name="record"/> in place under its data subject's key.
     /// </summary>
     /// <remarks>
-    /// A record whose type declares no <c>[DataSubjectId]</c> property is a no-op: per-subject protection is
-    /// additive over whatever at-rest encryption already applies. The two other cases FAIL CLOSED rather than
-    /// passing through. A type that declares a data subject but carries no <c>[PersonalData]</c> field, and a
-    /// record whose declared data-subject identifier is null or blank, both throw
-    /// <see cref="EncryptionException"/> -- the second because the record has personal data and no key under
-    /// which to protect it, so proceeding would persist it in plaintext.
+    /// A record whose type carries no <c>[PersonalData]</c> member and no <c>[DataSubjectId]</c> member is a
+    /// no-op. Every case in which a <c>[PersonalData]</c> member would be written unencrypted FAILS CLOSED with
+    /// an <see cref="EncryptionException"/> naming the type and the member: a type that carries
+    /// <c>[PersonalData]</c> and declares no <c>[DataSubjectId]</c>, so there is no subject key; a
+    /// <c>[PersonalData]</c> member that is not a writable <see cref="string"/> or <see cref="byte"/> array, so
+    /// it cannot hold ciphertext; a type that declares a data subject and carries no <c>[PersonalData]</c>
+    /// member at all; and a record whose declared data-subject identifier is null or blank. The first two are
+    /// lifted, per type, by <c>StorePersonalDataUnencrypted&lt;TRecord&gt;()</c>, which states in the host's
+    /// registration code that those members of that type are stored in the clear.
     /// </remarks>
     /// <param name="record">The record whose personal-data fields are encrypted in place.</param>
     /// <param name="aggregateType">
@@ -99,8 +117,25 @@ public sealed class SubjectFieldCryptor
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(plan);
 
-        // Not a data-subject entity (no [DataSubjectId]) — nothing to protect, legitimate no-op.
+        // NO SILENT PLAINTEXT. A member the type's author marked [PersonalData] that this method would
+        // leave as it is -- because the type names no data subject, or because the member's type cannot hold
+        // ciphertext -- is refused by name unless the host declared that type as stored unencrypted. The
+        // decision is a property of the TYPE, read from the cached plan: two length tests per record, and
+        // nothing at all for a type that carries no [PersonalData] member, which the caller never passes in.
+        var accepted = _storedUnencryptedByChoice.Contains(record.GetType());
+        if (!accepted)
+        {
+            ThrowIfAMemberWouldBeStoredUnencrypted(record.GetType(), plan);
+        }
+
+        // Not a data-subject entity (no [DataSubjectId]): nothing here can be encrypted.
         if (plan.SubjectIdProperty is null)
+        {
+            return;
+        }
+
+        // Declared as stored unencrypted, and every [PersonalData] member is one that cannot be encrypted.
+        if (accepted && plan.PersonalDataProperties.Length == 0 && plan.UnencryptablePersonalDataMembers.Length != 0)
         {
             return;
         }
@@ -204,6 +239,88 @@ public sealed class SubjectFieldCryptor
         ArgumentNullException.ThrowIfNull(recordType);
 
         return GetPlan(recordType).PersonalDataProperties.Length != 0;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="recordType"/> carries <see cref="PersonalDataAttribute"/>
+    /// on any public property, encryptable or not.
+    /// </summary>
+    /// <remarks>
+    /// The question a WRITER asks before it decides to hand a record to
+    /// <see cref="EncryptFieldsAsync(object, string?, CancellationToken)"/>: a type that answers
+    /// <see langword="true"/> here and <see langword="false"/> to <see cref="HasPersonalDataFields"/> has
+    /// personal data that cannot be encrypted, and the encrypt call is what refuses it. The answer is read from
+    /// the same cached plan, so asking costs one dictionary lookup.
+    /// </remarks>
+    /// <param name="recordType">The record type to inspect.</param>
+    /// <returns><see langword="true"/> when at least one public property carries the attribute.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="recordType"/> is null.</exception>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2067:UnrecognizedReflectionPattern",
+        Justification = "Same runtime-resolved record type, and the same reasoning, as HasPersonalDataFields.")]
+    public static bool DeclaresPersonalData(Type recordType)
+    {
+        ArgumentNullException.ThrowIfNull(recordType);
+
+        var plan = GetPlan(recordType);
+        return plan.PersonalDataProperties.Length != 0 || plan.UnencryptablePersonalDataMembers.Length != 0;
+    }
+
+    /// <summary>
+    /// Refuses a record type one of whose <see cref="PersonalDataAttribute"/> members an encrypting store
+    /// would write unencrypted, unless the host declared that type as stored unencrypted.
+    /// </summary>
+    /// <remarks>
+    /// The same refusal <see cref="EncryptFieldsAsync(object, string?, CancellationToken)"/> makes for a
+    /// record, asked of a TYPE so a host can be refused at start-up for the types it registered rather than on
+    /// the first write of one.
+    /// </remarks>
+    /// <param name="recordType">The record type to inspect.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="recordType"/> is null.</exception>
+    /// <exception cref="EncryptionException">
+    /// A <c>[PersonalData]</c> member of the type would be stored unencrypted. The message names the type, the
+    /// member, why it cannot be encrypted, and the two remedies.
+    /// </exception>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2067:UnrecognizedReflectionPattern",
+        Justification = "Same runtime-resolved record type, and the same reasoning, as HasPersonalDataFields.")]
+    public void ThrowIfPersonalDataWouldBeStoredUnencrypted(Type recordType)
+    {
+        ArgumentNullException.ThrowIfNull(recordType);
+
+        if (!_storedUnencryptedByChoice.Contains(recordType))
+        {
+            ThrowIfAMemberWouldBeStoredUnencrypted(recordType, GetPlan(recordType));
+        }
+    }
+
+    private static void ThrowIfAMemberWouldBeStoredUnencrypted(Type recordType, TypeFieldPlan plan)
+    {
+        if (plan.UnencryptablePersonalDataMembers.Length != 0)
+        {
+            throw new EncryptionException(
+                $"Type '{recordType.FullName}' carries [PersonalData] on "
+                + $"'{string.Join("', '", plan.UnencryptablePersonalDataMembers)}', which cannot be encrypted: only a "
+                + "public property that is a readable and writable string or byte[] can hold ciphertext. Writing "
+                + "this record through an encrypting store would store that member unencrypted, so it is refused. "
+                + "Change the member to a writable string or byte[], or call "
+                + $"services.StorePersonalDataUnencrypted<{recordType.Name}>() to declare that this type's "
+                + "personal data is stored unencrypted on purpose.");
+        }
+
+        if (plan.SubjectIdProperty is null && plan.PersonalDataProperties.Length != 0)
+        {
+            throw new EncryptionException(
+                $"Type '{recordType.FullName}' carries [PersonalData] on "
+                + $"'{string.Join("', '", plan.PersonalDataProperties.Select(static p => p.Name))}' and declares no "
+                + "[DataSubjectId] member, so there is no data subject whose key could encrypt it. Writing this "
+                + "record through an encrypting store would store that member unencrypted, so it is refused. Put "
+                + "[DataSubjectId] on the member that identifies the data subject, or call "
+                + $"services.StorePersonalDataUnencrypted<{recordType.Name}>() to declare that this type's "
+                + "personal data is stored unencrypted on purpose.");
+        }
     }
 
     /// <summary>
@@ -384,6 +501,7 @@ public sealed class SubjectFieldCryptor
         // both build the same plan and one wins the add, which is the semantics GetOrAdd already had.
         PropertyInfo? subjectIdProperty = null;
         var personalData = new List<PropertyInfo>();
+        var unencryptable = new List<string>();
 
         foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
@@ -392,14 +510,24 @@ public sealed class SubjectFieldCryptor
                 subjectIdProperty ??= property;
             }
 
-            if (TypeFieldPlan.IsEncryptable(property)
-                && property.GetCustomAttribute<PersonalDataAttribute>() is not null)
+            if (property.GetCustomAttribute<PersonalDataAttribute>() is null)
+            {
+                continue;
+            }
+
+            if (TypeFieldPlan.IsEncryptable(property))
             {
                 personalData.Add(property);
             }
+            else
+            {
+                unencryptable.Add(property.Name);
+            }
         }
 
-        return Plans.GetOrAdd(type, new TypeFieldPlan(subjectIdProperty, [.. personalData]));
+        return Plans.GetOrAdd(
+            type,
+            new TypeFieldPlan(subjectIdProperty, [.. personalData]) { UnencryptablePersonalDataMembers = [.. unencryptable] });
     }
 
     /// <summary>
@@ -440,6 +568,13 @@ public sealed class SubjectFieldCryptor
     /// <summary>The data-subject identifier and the personal-data fields of one record type.</summary>
     internal sealed record TypeFieldPlan(PropertyInfo? SubjectIdProperty, PropertyInfo[] PersonalDataProperties)
     {
+        /// <summary>
+        /// The names of the <see cref="PersonalDataAttribute"/> members that cannot carry an envelope. They are
+        /// never encrypted, and a record of a type that has any is refused unless the host declared the type
+        /// as stored unencrypted.
+        /// </summary>
+        internal string[] UnencryptablePersonalDataMembers { get; init; } = [];
+
         /// <summary>
         /// The single rule for which properties can carry an encrypted envelope. Reflection and a supplied plan
         /// both pass through it, so a supplied plan cannot name a field the encrypt path would mishandle.

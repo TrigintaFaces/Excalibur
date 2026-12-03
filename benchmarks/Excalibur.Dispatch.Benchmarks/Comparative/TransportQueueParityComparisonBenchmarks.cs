@@ -68,9 +68,9 @@ public class TransportQueueParityComparisonBenchmarks
 		_ = dispatchServices.AddBenchmarkDispatch();
 
 		// Register handlers for benchmark message types -- pipeline requires handler resolution
-		_ = dispatchServices.AddHandler<DispatchQueuedCommandMessage, DispatchQueuedCommandHandler>();
-		_ = dispatchServices.AddHandler<DispatchQueuedEventMessage, DispatchQueuedEventHandler1>();
-		_ = dispatchServices.AddHandler<DispatchQueuedEventMessage, DispatchQueuedEventHandler2>();
+		_ = dispatchServices.AddTransient<IActionHandler<DispatchQueuedCommandMessage>, DispatchQueuedCommandHandler>();
+		_ = dispatchServices.AddTransient<IEventHandler<DispatchQueuedEventMessage>, DispatchQueuedEventHandler1>();
+		_ = dispatchServices.AddTransient<IEventHandler<DispatchQueuedEventMessage>, DispatchQueuedEventHandler2>();
 
 		_dispatchQueueBus = new DispatchQueuedParityMessageBus();
 		_ = dispatchServices.AddRemoteMessageBus("dispatch-queued", _ => _dispatchQueueBus);
@@ -321,7 +321,7 @@ public sealed record DispatchQueuedEventMessage : IDispatchEvent
 
 internal sealed class DispatchQueuedParityMessageBus : DispatchMessageBus
 {
-	public Task PublishAsync(IDispatchAction action, DispatchMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, DispatchMessageContext context, CancellationToken cancellationToken)
 	{
 		if (action is DispatchQueuedCommandMessage command)
 		{
@@ -335,10 +335,12 @@ internal sealed class DispatchQueuedParityMessageBus : DispatchMessageBus
 				preferLocal: true);
 		}
 
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchEvent evt, DispatchMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, DispatchMessageContext context, CancellationToken cancellationToken)
 	{
 		if (evt is DispatchQueuedEventMessage dispatchEvent)
 		{
@@ -352,12 +354,15 @@ internal sealed class DispatchQueuedParityMessageBus : DispatchMessageBus
 				preferLocal: true);
 		}
 
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchDocument doc, DispatchMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, DispatchMessageContext context, CancellationToken cancellationToken)
 	{
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 }
 
@@ -423,41 +428,35 @@ internal static class DispatchQueuedBenchmarkCompletionTracker
 /// Dispatch handler for DispatchQueuedCommandMessage.
 /// Pass-through handler -- completion is signaled by the message bus.
 /// </summary>
-internal sealed class DispatchQueuedCommandHandler : IDispatchHandler<DispatchQueuedCommandMessage>
+internal sealed class DispatchQueuedCommandHandler : IActionHandler<DispatchQueuedCommandMessage>
 {
-	private static readonly Task<IMessageResult> SuccessResult = Task.FromResult(MessageResult.Success());
-
-	public Task<IMessageResult> HandleAsync(DispatchQueuedCommandMessage message, DispatchMessageContext context, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DispatchQueuedCommandMessage action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing (same as Wolverine/MassTransit handlers)
-		_ = message.Value * 2;
-		return SuccessResult;
+		_ = action.Value * 2;
+		return ValueTask.CompletedTask;
 	}
 }
 
 /// <summary>
 /// Dispatch handler 1 for DispatchQueuedEventMessage (fan-out, matches 2-handler pattern).
 /// </summary>
-internal sealed class DispatchQueuedEventHandler1 : IDispatchHandler<DispatchQueuedEventMessage>
+internal sealed class DispatchQueuedEventHandler1 : IEventHandler<DispatchQueuedEventMessage>
 {
-	private static readonly Task<IMessageResult> SuccessResult = Task.FromResult(MessageResult.Success());
-
-	public Task<IMessageResult> HandleAsync(DispatchQueuedEventMessage message, DispatchMessageContext context, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DispatchQueuedEventMessage eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return SuccessResult;
+		return ValueTask.CompletedTask;
 	}
 }
 
 /// <summary>
 /// Dispatch handler 2 for DispatchQueuedEventMessage (fan-out, matches 2-handler pattern).
 /// </summary>
-internal sealed class DispatchQueuedEventHandler2 : IDispatchHandler<DispatchQueuedEventMessage>
+internal sealed class DispatchQueuedEventHandler2 : IEventHandler<DispatchQueuedEventMessage>
 {
-	private static readonly Task<IMessageResult> SuccessResult = Task.FromResult(MessageResult.Success());
-
-	public Task<IMessageResult> HandleAsync(DispatchQueuedEventMessage message, DispatchMessageContext context, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DispatchQueuedEventMessage eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return SuccessResult;
+		return ValueTask.CompletedTask;
 	}
 }
 

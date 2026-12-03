@@ -134,7 +134,7 @@ public sealed class RbacAuditStoreShould
         AuditQuery? capturedQuery = null;
         A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
             .Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+            .Returns(Task.FromResult(AuditPage.Empty));
 
         await _sut.QueryAsync(new AuditQuery(), CancellationToken.None);
 
@@ -153,7 +153,7 @@ public sealed class RbacAuditStoreShould
 
         var originalQuery = new AuditQuery();
         A.CallTo(() => _innerStore.QueryAsync(originalQuery, A<CancellationToken>._))
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+            .Returns(Task.FromResult(AuditPage.Empty));
 
         await _sut.QueryAsync(originalQuery, CancellationToken.None);
 
@@ -310,7 +310,7 @@ public sealed class RbacAuditStoreShould
         AuditQuery? capturedQuery = null;
         A.CallTo(() => _innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
             .Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-            .Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+            .Returns(Task.FromResult(AuditPage.Empty));
 
         // Query requests Authentication + DataAccess; analyst can only see Authentication
         var query = new AuditQuery

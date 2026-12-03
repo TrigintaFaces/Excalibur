@@ -301,7 +301,8 @@ public static class ErrorHandlingConfiguration224
 Every message that enters the DLQ is tagged with a `DeadLetterReason`. **The framework itself assigns
 only two of them:** `MaxRetriesExceeded`, when a handler fails on every retry attempt, and
 `DeserializationFailed`, when the outbox processor cannot read a stored message. The remaining values —
-`CircuitBreakerOpen`, `HandlerNotFound`, `ValidationFailed`, `AuthorizationFailed`, `MessageExpired`,
+`CircuitBreakerOpen`, `HandlerNotFound`, `ValidationFailed`, `AuthorizationFailed`, `MessageExpired`
+(defined but never produced -- see the dead-letter page),
 `ManualRejection`, `PoisonMessage`, `UnhandledException` and `Unknown` — are for your own code to use
 when it enqueues entries. Poison-message detection records its entries separately, with a free-text
 reason. See [Dead Letter Reasons](./dead-letter.md#dead-letter-reasons).

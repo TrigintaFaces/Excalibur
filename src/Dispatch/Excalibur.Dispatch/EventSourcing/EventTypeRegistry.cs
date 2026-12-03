@@ -43,6 +43,9 @@ internal sealed class EventTypeRegistry : IEventTypeRegistry
 	/// </summary>
 	internal IReadOnlyCollection<Type> RegisteredTypes => (IReadOnlyCollection<Type>)_byType.Keys;
 
+	/// <inheritdoc />
+	public IReadOnlyCollection<Type>? RegisteredEventTypes => RegisteredTypes;
+
 	/// <summary>
 	/// Registers an event type for secure name-based resolution.
 	/// </summary>

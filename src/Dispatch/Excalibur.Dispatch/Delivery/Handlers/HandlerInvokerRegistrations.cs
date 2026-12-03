@@ -20,12 +20,12 @@ internal static class HandlerInvokerRegistrations
 	{
 		// Register known handlers here to avoid reflection at runtime Example registrations (uncomment and add actual handler types):
 
-		// HandlerInvokerRegistry.RegisterInvoker<PingCommandHandler, PingCommand>( (handler, message, ct) => handler.HandleAsync(message, ct));
+		// HandlerInvokerRegistry.RegisterInvoker<PingCommandHandler, PingCommand>( (handler, message, context, ct) => handler.HandleAsync(message, context, ct));
 
-		// HandlerInvokerRegistry.RegisterInvoker<GetUserQueryHandler, GetUserQuery, UserDto>( (handler, message, ct) =>
-		// handler.HandleAsync(message, ct));
+		// HandlerInvokerRegistry.RegisterInvoker<GetUserQueryHandler, GetUserQuery, UserDto>( (handler, message, context, ct) =>
+		// handler.HandleAsync(message, context, ct));
 
-		// HandlerInvokerRegistry.RegisterInvoker<UserCreatedEventHandler, UserCreatedEvent>( (handler, message, ct) =>
-		// handler.HandleAsync(message, ct));
+		// HandlerInvokerRegistry.RegisterInvoker<UserCreatedEventHandler, UserCreatedEvent>( (handler, message, context, ct) =>
+		// handler.HandleAsync(message, context, ct));
 	}
 }

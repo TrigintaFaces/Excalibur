@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Compliance;
 using Excalibur.Security;
@@ -27,7 +28,7 @@ public sealed class CustomerCreatedHandler : IEventHandler<CustomerCreatedEvent>
 		_logger = logger;
 	}
 
-	public async Task HandleAsync(CustomerCreatedEvent message, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CustomerCreatedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"Processing customer created event for {CustomerId}",

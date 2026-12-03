@@ -365,7 +365,7 @@ Messages continuously redelivered without processing.
 
 **Solutions:**
 - Check for exceptions in message handler
-- Verify `RequeueOnReject` setting matches desired behavior
+- Check whether rejected messages are requeued or dead-lettered for this queue
 - Configure dead letter queue to capture failed messages
 - Review `PrefetchCount` to avoid overwhelming consumers
 

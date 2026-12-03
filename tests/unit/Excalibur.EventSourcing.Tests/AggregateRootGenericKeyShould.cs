@@ -34,6 +34,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with Guid key.
 	/// </summary>
+	[MessageName("GuidAggregate")]
 	internal sealed class GuidAggregate : AggregateRoot<Guid>
 	{
 		public GuidAggregate()
@@ -61,6 +62,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with int key.
 	/// </summary>
+	[MessageName("IntAggregate")]
 	internal sealed class IntAggregate : AggregateRoot<int>
 	{
 		public IntAggregate()
@@ -88,6 +90,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with long key.
 	/// </summary>
+	[MessageName("LongAggregate")]
 	internal sealed class LongAggregate : AggregateRoot<long>
 	{
 		public LongAggregate()
@@ -115,14 +118,17 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Custom value type for testing custom key types.
 	/// </summary>
-	internal readonly record struct CustomId(string Tenant, int Number)
+	internal readonly record struct CustomId(string Tenant, int Number) : IFormattable
 	{
-		public override string ToString() => $"{Tenant}-{Number}";
+		// The stream key comes from IFormattable with the invariant culture, never the record's ToString.
+		public string ToString(string? format, IFormatProvider? formatProvider) =>
+			Tenant + "-" + Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 	}
 
 	/// <summary>
 	/// Aggregate with custom value type key.
 	/// </summary>
+	[MessageName("CustomKeyAggregate")]
 	internal sealed class CustomKeyAggregate : AggregateRoot<CustomId>
 	{
 		public CustomKeyAggregate()
@@ -571,6 +577,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate implementing IAggregateRoot{TAggregate, TKey} with static factory methods.
 	/// </summary>
+	[MessageName("FactoryAggregate")]
 	internal sealed class FactoryAggregate : AggregateRoot<Guid>, IAggregateRoot<FactoryAggregate, Guid>
 	{
 		public FactoryAggregate()

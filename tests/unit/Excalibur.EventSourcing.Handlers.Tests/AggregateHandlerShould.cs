@@ -45,7 +45,7 @@ public sealed class AggregateHandlerShould
 				options: null,
 				allowAssemblyScan: false),
 			id => new Widget(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 	private static ServiceProvider BuildHandlerProvider(
 		EventSourcedRepository<Widget, string> repository,
@@ -82,7 +82,7 @@ public sealed class AggregateHandlerShould
 			});
 		var handler = provider.GetRequiredService<IActionHandler<PromoteWidget>>();
 
-		await handler.HandleAsync(new PromoteWidget(id, "Renamed"), CancellationToken.None);
+		await handler.HandleAsync(new PromoteWidget(id, "Renamed"), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Reload on a FRESH repository over the same store: the decision must be durably persisted.
 		var reloadRepo = NewRepository(store);
@@ -109,7 +109,7 @@ public sealed class AggregateHandlerShould
 		var handler = provider.GetRequiredService<IActionHandler<PromoteWidget>>();
 
 		_ = await Should.ThrowAsync<ResourceNotFoundException>(
-			() => handler.HandleAsync(new PromoteWidget(missingId, "Renamed"), CancellationToken.None));
+			() => handler.HandleAsync(new PromoteWidget(missingId, "Renamed"), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 
 		// Honest not-found: no aggregate was fabricated / persisted.
 		var reloadRepo = NewRepository(store);
@@ -144,12 +144,13 @@ public sealed class AggregateHandlerShould
 		var handler = provider.GetRequiredService<IActionHandler<PromoteWidget>>();
 
 		_ = await Should.ThrowAsync<ConcurrencyException>(
-			() => handler.HandleAsync(new PromoteWidget(id, "loser"), CancellationToken.None));
+			() => handler.HandleAsync(new PromoteWidget(id, "loser"), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 
 	#region Real test aggregate + message
 
 	/// <summary>A minimal real event-sourced aggregate with a domain method that raises an event.</summary>
+	[MessageName("Widget")]
 	internal sealed class Widget : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Widget()

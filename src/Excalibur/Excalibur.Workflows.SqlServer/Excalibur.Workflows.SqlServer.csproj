@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageId>Excalibur.Workflows.SqlServer</PackageId>
-    <Description>SQL Server implementation of the durable workflow signal inbox for Excalibur, providing restart-durable, deduplicated signal admission.</Description>
+    <Description>SQL Server implementations of the durable workflow signal inbox (restart-durable, deduplicated signal admission) and the workflow instance index (restart-durable resumption of waiting instances, on any node) for Excalibur.</Description>
     <PackageTags>excalibur;workflows;durable;signals;inbox;sqlserver</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

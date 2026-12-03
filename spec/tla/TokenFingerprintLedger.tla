@@ -1,5 +1,11 @@
 ---------------------------- MODULE TokenFingerprintLedger ----------------------------
 (***************************************************************************)
+(*                                                                         *)
+(* NO FAIRNESS CONDITION IS DECLARED. Spec is Init /\ [][Next]_vars with no *)
+(* WF_ or SF_ conjunct, so stuttering forever is an admitted behaviour and   *)
+(* THIS MODEL CANNOT REFUTE A LIVENESS PROPERTY. Every result it yields is a *)
+(* SAFETY result. Do not cite it as evidence that anything eventually        *)
+(* happens; a temporal "eventually" checked here passes vacuously.           *)
 (* SCOPE: read this before citing anything this model establishes.         *)
 (*                                                                         *)
 (* WHAT IS MODELLED. Several processes start against one token-keyed        *)

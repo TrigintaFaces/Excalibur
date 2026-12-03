@@ -10,8 +10,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using StackExchange.Redis;
 using Microsoft.Extensions.Options;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.Redis;
 
-namespace Excalibur.EventSourcing.Redis;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Redis event sourcing on <see cref="IEventSourcingBuilder"/>.
@@ -47,10 +49,6 @@ public static class EventSourcingBuilderRedisExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IEventSourcingBuilder UseRedis(
 		this IEventSourcingBuilder builder,
 		Action<IRedisEventSourcingBuilder> configure)
@@ -70,10 +68,6 @@ public static class EventSourcingBuilderRedisExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		RedisEventSourcingBuilder redisBuilder,
@@ -114,7 +108,8 @@ public static class EventSourcingBuilderRedisExtensions
 		}
 
 		// Register ValidateOnStart for both options types
-		builder.Services.AddOptions<RedisEventStoreOptions>().ValidateOnStart();
+		builder.Services.AddOptions<RedisEventStoreOptions>()
+			.ValidateOnStart();
 		builder.Services.AddOptions<RedisSnapshotStoreOptions>().ValidateOnStart();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<RedisEventStoreOptions>>(new RedisEventStoreOptionsValidator()));

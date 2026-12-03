@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.CodeAnalysis;
@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 
 using Excalibur.Data.OpenSearch.Diagnostics;
+using Excalibur.Data.OpenSearch.Internal;
 using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.Logging;
@@ -517,7 +518,12 @@ public sealed partial class OpenSearchMaterializedViewStore : IMaterializedViewS
 						.Date(d => d.Name("updatedAt")))),
 			cancellationToken).ConfigureAwait(false);
 
-		if (!createResponse.IsValid)
+		// A create refused because the index already exists is NOT a failure: two instances starting
+		// together both observe it absent above and both attempt it, and the loser was told the index is
+		// in the state it wanted. Throwing there crash-loops every follower on a rolling deploy or a
+		// scale-out, which is the deployment shape this store is built for. The exemption lives in the
+		// shared predicate so it cannot be present in one creator and missing from another.
+		if (OpenSearchIndexProvisioning.Failed(createResponse))
 		{
 			throw new InvalidOperationException(
 				$"Failed to create views index: {createResponse.DebugInformation}");
@@ -551,7 +557,9 @@ public sealed partial class OpenSearchMaterializedViewStore : IMaterializedViewS
 						.Date(d => d.Name("updatedAt")))),
 			cancellationToken).ConfigureAwait(false);
 
-		if (!createResponse.IsValid)
+		// Same race, same exemption as the views index above: a loser told the index already exists got
+		// the state it wanted, and crashing it would take down every follower that started concurrently.
+		if (OpenSearchIndexProvisioning.Failed(createResponse))
 		{
 			throw new InvalidOperationException(
 				$"Failed to create positions index: {createResponse.DebugInformation}");

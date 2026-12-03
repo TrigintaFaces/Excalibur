@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Pipeline;
 using Excalibur.Dispatch.Messaging;
@@ -33,8 +34,43 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>
 /// Provides extension methods for <see cref="IServiceCollection" /> to register dispatch messaging services.
 /// </summary>
+[SuppressMessage(
+	"Maintainability",
+	"CA1506:AvoidExcessiveClassCoupling",
+	Justification =
+		"This is the dispatch composition root, so it necessarily references every component it registers. "
+		+ "The coupling is inherent to the registration surface rather than to any one method, and reducing "
+		+ "it would mean splitting the consumer-facing AddDispatch entry points across types.")]
 public static class DispatchServiceCollectionExtensions
 {
+	/// <summary>
+	/// Registers <see cref="IMessageContextAccessor" />, which exposes the context of the dispatch the calling
+	/// code is running in.
+	/// </summary>
+	/// <param name="services"> The service collection. </param>
+	/// <returns> The configured <see cref="IServiceCollection" />. </returns>
+	/// <remarks>
+	/// <para>
+	/// The accessor is not registered by default. A handler receives its context as a parameter of
+	/// <c>HandleAsync</c>, and a dispatcher on a host without the accessor publishes nothing, which saves an
+	/// execution-context copy on every dispatch. Call this when code that cannot be handed the context, such as a
+	/// service beneath a handler, has to read it.
+	/// </para>
+	/// <para>
+	/// With the accessor registered, a <c>DispatchAsync(message, cancellationToken)</c> call made while a dispatch
+	/// is running becomes a child of that dispatch. Without it, that call always starts a new root; pass
+	/// <c>context.CreateChildContext()</c> to dispatch a child.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="ArgumentNullException"> <paramref name="services" /> is null. </exception>
+	public static IServiceCollection AddMessageContextAccessor(this IServiceCollection services)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+
+		services.TryAddSingleton<IMessageContextAccessor, MessageContextAccessor>();
+		return services;
+	}
+
 	/// <summary>
 	/// Registers the core Dispatch services and middleware pipeline.
 	/// </summary>
@@ -58,13 +94,25 @@ public static class DispatchServiceCollectionExtensions
 		// the consumer is what makes ValidateOnStart non-vacuous: without a registered validator the call
 		// has nothing to run, and a cap that could never admit an entry would drop every allowed key in
 		// silence while the configuration still read as though propagation were on.
-		_ = services.AddOptions<Excalibur.Dispatch.Options.BaggagePropagationOptions>().ValidateOnStart();
+		// Guarded so a repeat AddDispatchPipeline() adds nothing. ValidateOnStart TryAdds the startup
+		// validator itself, but the Configure<StartupValidatorOptions> it registers is additive, so an
+		// unguarded repeat call accumulates one descriptor every time. Measured on .NET 10;
+		// AddOptions<T>() on its own is re-callable. The sentinel is the validator registered just
+		// below: it is TryAddEnumerable'd, so it is present exactly when this block has already run.
+		if (!services.Any(static d =>
+			d.ServiceType == typeof(IValidateOptions<Excalibur.Dispatch.Options.BaggagePropagationOptions>)))
+		{
+			_ = services.AddOptions<Excalibur.Dispatch.Options.BaggagePropagationOptions>().ValidateOnStart();
+		}
+
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<Excalibur.Dispatch.Options.BaggagePropagationOptions>,
 				Excalibur.Dispatch.Configuration.BaggagePropagationOptionsValidator>());
 
 		services.TryAddSingleton<IMessageBusProvider, MessageBusProvider>();
-		services.TryAddSingleton<IMessageContextAccessor, MessageContextAccessor>();
+		// In-process wake shared by the outbox staging middleware (producer) and the outbox background service
+		// (consumer), so a message staged in this process is drained without waiting out the polling interval.
+		services.TryAddSingleton(static _ => new Excalibur.Dispatch.Outbox.OutboxDispatchSignal());
 		services.TryAddSingleton<IMessageContextPool>(static sp => new MessageContextPool(sp));
 		services.TryAddSingleton<IMessageContextFactory>(static sp =>
 			new PooledMessageContextFactory(sp.GetRequiredService<IMessageContextPool>()));
@@ -152,8 +200,8 @@ public static class DispatchServiceCollectionExtensions
 		}
 		else
 		{
-			// No default is possible here -- see AotEventSerializerRequirement. The composition is
-			// rejected at startup, naming the call that fixes it.
+			// No default is possible here -- see AotEventSerializerRequirement. Resolving the serializer
+			// fails, naming the call that fixes it; a composition that never resolves one is unaffected.
 			AotEventSerializerRequirement.Register(services);
 		}
 
@@ -188,7 +236,13 @@ public static class DispatchServiceCollectionExtensions
 		// automatically when the consumer adds OpenTelemetry with AddDispatchInstrumentation().
 		// This follows the ASP.NET Core pattern: instrumentation is always available,
 		// consumers just need to subscribe via AddOpenTelemetry().
-		_ = services.AddDispatchTelemetry();
+		// Same reason. AddDispatchTelemetry's Configure is deliberately ADDITIVE -- a consumer calling it
+		// twice with different lambdas must get both -- so the fix belongs at this internal call site,
+		// not in that public method's semantics.
+		if (!services.Any(static d => d.ServiceType == typeof(IConfigureOptions<DispatchTelemetryOptions>)))
+		{
+			_ = services.AddDispatchTelemetry();
+		}
 
 		// Captures handler ServiceLifetimes (built lazily from the final descriptor set) so the
 		// singleton LocalMessageBus resolves scoped handlers from a scope, never the root container.
@@ -272,8 +326,40 @@ public static class DispatchServiceCollectionExtensions
 	/// </description></item>
 	/// </list>
 	/// <para>
-	/// No implicit scanning of <c>AppDomain.CurrentDomain.GetAssemblies()</c> or other magic discovery
-	/// is performed. The consumer controls exactly which handlers are registered.
+	/// <b>This method</b> performs no implicit discovery: it registers what is already in the
+	/// <see cref="IServiceCollection" /> plus the assemblies you pass, and nothing else. It does not walk
+	/// <c>AppDomain.CurrentDomain.GetAssemblies()</c> looking for handlers, so you control exactly which
+	/// handlers this call registers.
+	/// </para>
+	/// <para>
+	/// That is a statement about this method rather than about the framework as a whole, and the
+	/// distinction matters when you are sizing cold start for a trimmed or serverless deployment. Four
+	/// components in this assembly do enumerate loaded assemblies, and they behave differently:
+	/// </para>
+	/// <list type="bullet">
+	/// <item><description>
+	/// <b>Message-type registry</b> and <b>type resolver</b> — both return before scanning when dynamic
+	/// code is unsupported, so <b>neither scans under Native AOT</b>. The type resolver additionally scans
+	/// only when its caller opts in, which is off by default.
+	/// </description></item>
+	/// <item><description>
+	/// <b>JSON event deserialization</b> — scans once per unresolved type name as a last-resort fallback
+	/// and memoizes the result in a bounded cache. It is <b>not</b> disabled under Native AOT and is
+	/// annotated as trim-unsafe, so publish it trimmed only with the types declared.
+	/// </description></item>
+	/// <item><description>
+	/// <b>Streaming-handler health check</b> — resolves registered streaming handlers from the service
+	/// provider and <b>does not scan</b>. Reporting healthy requires a registered handler that actually
+	/// resolves, so a type that is compiled in but unregistered reports degraded rather than healthy. An
+	/// ambient scan is available as an explicit opt-in and is trim-unsafe when taken.
+	/// </description></item>
+	/// </list>
+	/// <para>
+	/// So on an ahead-of-time published host, the two discovery paths and the health check cost nothing,
+	/// and the single remaining fallback — JSON event deserialization — is paid at most once per
+	/// unresolved type name, on first miss, not per message. To remove it rather than cache it, use
+	/// source-generated handler registration together with an explicit message-type registry and declared
+	/// event types.
 	/// </para>
 	/// </remarks>
 	[RequiresUnreferencedCode(
@@ -331,6 +417,7 @@ public static class DispatchServiceCollectionExtensions
 		services.TryAddSingleton<IHandlerRegistry>(serviceProvider =>
 		{
 			var registry = new HandlerRegistry();
+			var sharedHandlerTypes = new HashSet<Type>();
 
 			var handlerInterfaces = new[]
 			{
@@ -345,6 +432,11 @@ public static class DispatchServiceCollectionExtensions
 					var expectsResponse = serviceType.GetGenericTypeDefinition() == typeof(IActionHandler<,>);
 					var arguments = serviceType.GetGenericArguments();
 					registry.Register(arguments[0], preserved.HandlerType, expectsResponse, expectsResponse ? arguments[1] : null);
+					if (preserved.Lifetime == ServiceLifetime.Singleton)
+					{
+						_ = sharedHandlerTypes.Add(preserved.HandlerType);
+					}
+
 					continue;
 				}
 
@@ -357,16 +449,34 @@ public static class DispatchServiceCollectionExtensions
 						// keyed-safe accessors handle the keyed/non-keyed distinction.
 						// Refused rather than skipped: a descriptor with no implementation type contributes no
 						// index entry, and an unindexed handler is registered, resolvable, and never invoked.
-						var handlerType = HandlerRegistry.RequireIndexableHandlerType(
-							descriptor.ServiceType,
-							descriptor.GetImplementationType(),
-							descriptor.GetImplementationInstance());
+						var implementationType = descriptor.GetImplementationType();
+						var instance = descriptor.GetImplementationInstance();
 
-						if (handlerType is { IsAbstract: false, IsInterface: false })
+						// An action has exactly one handler, so a factory registration is resolved through its
+						// service type and needs no implementation type. Event and document handlers can have
+						// several registrations per service type, so a factory there stays refused.
+						var actionFactory = implementationType is null && instance is null && !descriptor.IsKeyedService
+							&& (genericDef == typeof(IActionHandler<>) || genericDef == typeof(IActionHandler<,>));
+						var handlerType = actionFactory
+							? descriptor.ServiceType
+							: HandlerRegistry.RequireIndexableHandlerType(descriptor.ServiceType, implementationType, instance);
+
+						if (handlerType is { IsAbstract: false, IsInterface: false } || actionFactory)
 						{
 							var expectsResponse = genericDef == typeof(IActionHandler<,>);
 							var responseType = expectsResponse ? descriptor.ServiceType.GetGenericArguments()[1] : null;
 							registry.Register(messageType, handlerType, expectsResponse, responseType);
+							if (descriptor.Lifetime == ServiceLifetime.Singleton && !actionFactory)
+							{
+								_ = sharedHandlerTypes.Add(handlerType);
+							}
+
+							// An instance or factory registration is the registered object itself: dispatch must
+							// resolve it rather than construct the concrete type.
+							if (implementationType is null && !descriptor.IsKeyedService)
+							{
+								registry.RegisterService(handlerType, instance, descriptor.ServiceType);
+							}
 						}
 					}
 				}
@@ -378,6 +488,16 @@ public static class DispatchServiceCollectionExtensions
 			}
 
 			var registryEntries = registry.GetAll();
+			// ALSO collect handlers shared by their CONCRETE registration. The walk above only sees
+			// descriptors whose service type is a handler INTERFACE, but activation resolves the CONCRETE
+			// type -- so AddSingleton<THandler>() shares the instance in fact while leaving the interface
+			// descriptor at its default transient lifetime, and the refusal below never saw it. A MISSED
+			// refusal is the dangerous direction here: the arrangement runs, concurrent dispatches read each
+			// other's tenant and correlation id, and nothing reports it. A spurious refusal would at least
+			// be loud.
+			CollectConcretelySharedHandlers(services, registryEntries, sharedHandlerTypes);
+
+			RefuseSharedContextReceivingHandlers(registryEntries, sharedHandlerTypes);
 
 			// Only pre-warm reflection-based caches in JIT mode. Under AOT the generated
 			// direct-dispatch table resolves handlers with closed-generic calls and bypasses
@@ -392,6 +512,105 @@ public static class DispatchServiceCollectionExtensions
 		});
 
 		return services;
+	}
+
+
+	/// <summary>
+	/// Adds handlers whose own concrete registration is shared across dispatches to
+	/// <paramref name="sharedHandlerTypes"/>.
+	/// </summary>
+	/// <remarks>
+	/// A self-registration (<c>ServiceType == ImplementationType</c>) at <see cref="ServiceLifetime.Singleton"/>,
+	/// or any registration supplying a ready-made instance, means every dispatch gets the same object. Only
+	/// handler types already in the index are considered, so this cannot widen the refusal to a type the
+	/// dispatcher never activates. A registration the framework's own scan made is skipped: it is transient
+	/// by construction and shares nothing.
+	/// </remarks>
+	private static void CollectConcretelySharedHandlers(
+		IServiceCollection services,
+		IReadOnlyList<IHandlerRegistryEntry> entries,
+		HashSet<Type> sharedHandlerTypes)
+	{
+		var indexed = new HashSet<Type>();
+		foreach (var entry in entries)
+		{
+			if (entry is HandlerRegistryEntry concrete)
+			{
+				_ = indexed.Add(concrete.HandlerType);
+			}
+		}
+
+		if (indexed.Count == 0)
+		{
+			return;
+		}
+
+		foreach (var descriptor in services)
+		{
+			if (descriptor is ScannedHandlerServiceDescriptor || !indexed.Contains(descriptor.ServiceType))
+			{
+				continue;
+			}
+
+			// SHARING IS A PROPERTY OF THE LIFETIME, not of how the instance is produced. A singleton
+			// descriptor for this handler type yields one object for the whole container whether it names an
+			// implementation type, a derived implementation type, a factory, or a ready-made instance. An
+			// earlier version of this check also required the implementation type to BE the service type,
+			// which silently excluded both AddSingleton<H>(sp => ...) and AddSingleton<H, Derived>() -- two
+			// ordinary registration shapes, left unrefused in the direction that leaks.
+			//
+			// SCOPED SHARES TOO. A scope outlives a dispatch, so every dispatch issued inside one scope gets
+			// the same instance: two that overlap (Task.WhenAll in one request), or a handler whose nested
+			// dispatch is handled by its own type, each overwrite the context the other is still reading.
+			// Only Transient gives a dispatch an instance of its own.
+			//
+			// Keyed registrations are excluded because the dispatch path resolves the handler type unkeyed, so
+			// a keyed singleton is not the instance it would get.
+			var sharesOneInstance = !descriptor.IsKeyedService
+				&& (descriptor.Lifetime != ServiceLifetime.Transient
+					|| descriptor.GetImplementationInstance() is not null);
+
+			if (sharesOneInstance)
+			{
+				_ = sharedHandlerTypes.Add(descriptor.ServiceType);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Refuses a composition in which one handler instance is shared by every dispatch AND has the message
+	/// context written into it on every dispatch. The context is per-message state; on a shared instance,
+	/// concurrent dispatches overwrite it, and each then reads another dispatch's tenant and correlation id.
+	/// </summary>
+	/// <remarks>
+	/// Runs once, when the handler index is first built: at host start-up or on the first dispatch, whichever
+	/// comes first. Nothing on the dispatch path changes.
+	/// </remarks>
+	private static void RefuseSharedContextReceivingHandlers(
+		IReadOnlyList<IHandlerRegistryEntry> entries,
+		HashSet<Type> sharedHandlerTypes)
+	{
+		if (sharedHandlerTypes.Count == 0)
+		{
+			return;
+		}
+
+		foreach (var entry in entries)
+		{
+			if (entry is HandlerRegistryEntry concrete
+				&& sharedHandlerTypes.Contains(concrete.HandlerType)
+				&& HandlerActivator.ReceivesContextPerDispatch(concrete.HandlerType))
+			{
+				throw new InvalidOperationException(
+					$"Handler '{concrete.HandlerType.FullName}' is registered Singleton, Scoped or as an instance, and "
+					+ "receives the message context on every dispatch, through IMessageContextAware or a settable "
+					+ "IMessageContext property. One shared instance would hold whichever dispatch's context was "
+					+ "written last, so overlapping dispatches would read each other's tenant and correlation id. "
+					+ "Register the handler Transient so every dispatch activates its own, or use the context "
+					+ "parameter of HandleAsync instead of holding one. Scoped is not sufficient: a scope outlives a dispatch, so two dispatches sharing one "
+					+ "scope share the handler.");
+			}
+		}
 	}
 
 	/// <summary>
@@ -418,6 +637,8 @@ public static class DispatchServiceCollectionExtensions
 	{
 		var handlerTypes = registryEntries
 			.Select(static entry => entry.HandlerType)
+			// A factory-registered action handler is indexed by its service interface; nothing to construct.
+			.Where(static type => !type.IsInterface)
 			.Distinct()
 			.ToArray();
 
@@ -491,10 +712,6 @@ public static class DispatchServiceCollectionExtensions
 		{
 			return new DispatchBuilder(services);
 		}
-
-		// Apply default performance promotion without calling Build().
-		_ = services.Configure<DispatchOptions>(static opt =>
-			opt.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = true);
 
 		// A builder over the same collection: the composition state lives with the collection, so this
 		// continues the composition rather than starting one beside it.
@@ -579,26 +796,24 @@ public static class DispatchServiceCollectionExtensions
 		// This allows the builder pattern to work without explicitly calling AddHandlersFromAssembly
 		_ = services.AddDispatchHandlers();
 
-		// Builder-mode idempotence guard. If a prior AddDispatch(configure) already
-		// materialised the pipeline (detected via DispatchBuilderSentinel), skip
-		// the builder path entirely to preserve first-configure-wins semantics.
-		// A second consumer configure lambda is NOT invoked — silent no-op
-		// masks consumer intent, so the guard fires *before* configure is
-		// called. Consumers wanting a different pipeline config must call
-		// AddDispatch(configure) exactly once per service collection.
-		if (services.Any(static d => d.ServiceType == typeof(DispatchBuilderSentinel)))
-		{
-			return new DispatchBuilder(services);
-		}
+		// A SECOND AddDispatch(configure) on one collection is NOT refused, and that is deliberate.
+		// Two independently-authored libraries may each configure dispatch on the same collection, and
+		// the conformance kit's idempotence gate invokes a consumer's whole registration action twice to
+		// prove exactly that is safe. Microsoft's equivalent accumulates rather than refusing: two calls
+		// to services.Configure<TOptions> both apply. Throwing here broke that contract for every
+		// consumer deriving MinimalWiringConformanceTestKit.
+		//
+		// The underlying defect is eager materialisation, not the repeat call: Build() below runs per
+		// call, so one call's middleware, validation and timeout settings can still be lost. The correct
+		// remedy is to accumulate every configure into one builder state and materialise once. That is a
+		// change to this registration path and is tracked separately, not smuggled in behind a throw.
 
 		// Mark that a builder-based configuration was applied, preventing subsequent
 		// parameterless AddDispatch() calls from overwriting the middleware invoker.
 		services.TryAddSingleton<DispatchBuilderSentinel>();
 
-		// Create builder and apply default performance promotion BEFORE configure,
-		// so consumers can opt out via configure action if desired.
+		// No default is applied to handler lifetime: a handler gets the lifetime it was registered with.
 		var builder = new DispatchBuilder(services);
-		EnableDefaultPerformancePromotion(builder);
 		configure?.Invoke(builder);
 
 		// This overload deliberately does NOT scan for handlers. It once fell back to
@@ -661,12 +876,6 @@ public static class DispatchServiceCollectionExtensions
 		return services;
 	}
 
-	private static void EnableDefaultPerformancePromotion(IDispatchBuilder builder)
-	{
-		builder.WithOptions(options =>
-			options.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = true);
-	}
-
 	/// <summary>
 	/// Registers a dispatch middleware component if it has not already been registered.
 	/// </summary>
@@ -718,8 +927,11 @@ public static class DispatchServiceCollectionExtensions
 		// Register each handler against the DI container
 		foreach (var handler in handlerTypes)
 		{
-			// Register the handler type itself so the activator can resolve it
-			services.TryAddTransient(handler.Type);
+			// Register the handler type itself so the activator can resolve it. MARKED as ours, so a
+			// consumer who later names a lifetime for this handler displaces this registration rather than
+			// silently yielding to it -- both calls use TryAdd, so without the mark whichever ran first won,
+			// and the documented order is this one.
+			services.TryAdd(new ScannedHandlerServiceDescriptor(handler.Type));
 
 			// Register the handler for each interface it implements. Which of the two branches applies
 			// is decided by the same predicate HandlerRegistry.Register uses to choose fan-out over
@@ -810,9 +1022,6 @@ public static class DispatchServiceCollectionExtensions
 		}
 	}
 
-	/// <summary>
-	/// Internal marker to detect that a builder-based AddDispatch(configure) has been called.
-	/// Prevents subsequent parameterless AddDispatch() from overwriting the configured middleware invoker.
-	/// </summary>
+
 	internal sealed class DispatchBuilderSentinel;
 }

@@ -22,4 +22,8 @@ public sealed partial class DynamoDbOutboxStreamsSubscription
 	[LoggerMessage(OutboxEventId.DynamoDbStreamsBatchReceived, LogLevel.Debug,
 		"DynamoDB outbox streams '{SubscriptionId}' received {TotalCount} records, {UnpublishedCount} unpublished")]
 	private partial void LogReceivedBatch(string subscriptionId, int totalCount, int unpublishedCount);
+
+	[LoggerMessage(OutboxEventId.DynamoDbStreamsShardRefreshFailed, LogLevel.Warning,
+		"DynamoDB outbox streams '{SubscriptionId}' could not refresh its shard set; continuing with {OpenShards} open shard(s) and retrying on the next poll")]
+	private partial void LogShardRefreshFailed(string subscriptionId, int openShards, Exception exception);
 }

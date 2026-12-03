@@ -70,6 +70,11 @@ public sealed class CosmosDbCdcPollingRecoveryShould
         else
         {
             (await processor.ProcessBatchAsync(Handler, CancellationToken.None)).ShouldBe(1);
+            // The batch saves nothing; it reports the page it reached, and the caller's confirm persists that.
+            A.CallTo(() => state.SavePositionAsync(A<string>._, A<CosmosDbCdcPosition>._, A<CancellationToken>._)).MustNotHaveHappened();
+            var reached = await processor.GetCurrentPositionAsync(CancellationToken.None);
+            reached.ContinuationToken.ShouldBe("delivered");
+            await processor.ConfirmPositionAsync(reached, CancellationToken.None);
             A.CallTo(() => state.SavePositionAsync("poll", A<CosmosDbCdcPosition>.That.Matches(p => p.ContinuationToken == "delivered"), A<CancellationToken>._)).MustHaveHappenedOnceExactly();
         }
         delivered.ShouldBe(1);

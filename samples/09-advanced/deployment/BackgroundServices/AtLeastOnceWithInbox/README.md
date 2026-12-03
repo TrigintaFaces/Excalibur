@@ -1,59 +1,69 @@
-# AtLeastOnce with Inbox Deduplication
+# At-least-once delivery with a SQL inbox
 
-This example demonstrates the **AtLeastOnce** delivery guarantee with inbox-based deduplication.
+This bounded consumer example executes the framework's public `ILeasedInboxStore` protocol against
+SQL Server. It completes and exits; a failed assertion, SQL failure or 60-second deadline produces a
+nonzero exit. It does not publish through a broker or run an outbox background service. The configured
+`OutboxDeliveryGuarantee.AtLeastOnce` illustrates the producer policy that can cause redelivery.
 
-## Overview
+## Run
 
-- **DeliveryGuarantee**: `AtLeastOnce` (default)
-- **Behavior**: Messages are marked as sent after the entire batch is published
-- **Throughput**: Workload-dependent; compare completed processing and database work using the same provider, batch size and recovery requirements.
-- **Failure Window**: Entire batch may be redelivered on crash
+Use a dedicated SQL Server database. Create the database first and set its connection string through
+configuration; do not commit credentials. From the repository root, in PowerShell:
 
-## When to Use
-
-Choose AtLeastOnce when:
-- Your handlers are **idempotent** (safe to process multiple times)
-- You have **inbox deduplication** to filter duplicates
-- Processing accepts possible batch redelivery and preserves required idempotency and deduplication behavior
-
-## Configuration
-
-```csharp
-services.Configure<OutboxDeliveryOptions>(options =>
-{
-    options.DeliveryGuarantee = OutboxDeliveryGuarantee.AtLeastOnce;
-    options.ConsumerBatchSize = 100;
-    options.PerRunTotal = 1000;
-});
+```powershell
+$env:ConnectionStrings__Inbox = '<connection string for your dedicated sample database>'
+dotnet run --project samples/09-advanced/deployment/BackgroundServices/AtLeastOnceWithInbox `
+  -p:BuildExamplesAndTests=true -- --Provision=true
 ```
 
-## Inbox Deduplication Pattern
+`--Provision=true` explicitly applies the canonical multi-tenant schema embedded from
+[src/Excalibur/Excalibur.Inbox.SqlServer/Scripts/001_CreateInboxSchema.MultiTenant.sql](../../../../../src/Excalibur/Excalibur.Inbox.SqlServer/Scripts/001_CreateInboxSchema.MultiTenant.sql).
+There is no copied schema in this sample. It uses the default `dbo.inbox_messages` table. Provisioning
+requires DDL permission and creates missing objects; it does not drop or upgrade existing tables.
+Use a fresh database if an earlier sample created an incompatible table.
 
-```csharp
-public class OrderHandler : IMessageHandler<OrderCreated>
-{
-    private readonly IInboxStore _inbox;
+After provisioning, run without `--Provision=true` using a login with the necessary table permissions.
+Normal execution performs no DDL. Every run uses new message IDs, so reruns do not reuse earlier results.
 
-    public async Task HandleAsync(OrderCreated message, CancellationToken ct)
-    {
-        // Check if already processed
-        if (await _inbox.IsProcessedAsync(message.MessageId, nameof(OrderHandler), ct))
-        {
-            return; // Skip duplicate
-        }
+## What the executable verifies
 
-        // Process the message
-        await ProcessOrder(message, ct);
+- Sixteen attempts begin together for one message and stable handler identity. The winner holds its
+  lease until all competing acquisition calls return: exactly one handler effect and one fenced
+  completion must occur.
+- A subsequent delivery is suppressed after processed state has been verified. A fresh service
+  provider must independently read that persisted state.
+- `sample-tenant` and `neighbor-tenant` use the same message/handler identity independently. Each
+  provider has a fixed tenant context; concurrent calls never mutate a shared context.
+- A simulated handler rejection before any effect is recorded with `FailAsync`. A new lease then
+  admits the retry, and fenced completion must persist successfully.
 
-        // Mark as processed
-        await _inbox.MarkProcessedAsync(message.MessageId, nameof(OrderHandler), ct);
-    }
-}
-```
+Successful output begins with `PASS` and reports each of these checks. These executable assertions
+are acceptance checks, not a throughput benchmark or a broker integration test.
 
-## Running the Example
+## Consumer protocol
 
-```bash
-cd samples/BackgroundServices/AtLeastOnceWithInbox
-dotnet run
-```
+Acquire with `TryAcquireLeaseAsync` before executing the handler. Keep the returned lease token and
+pass it to `CompleteAsync` after success, or to `FailAsync` when the handler fails. Check the returned
+boolean: a rejected fence must not be reported as successful processing.
+
+A null acquisition means **not acquired**: the message may already be processed, or another processor
+may still be running. Do not blindly acknowledge a broker delivery on that result. Your transport's
+redelivery/acknowledgment policy must distinguish those cases appropriately.
+
+Do not catch a completion timeout and call `FailAsync` as though the handler failed. The completion
+may already have committed; its outcome is uncertain. Reconcile durable state under the supported
+consumer protocol before deciding what to retry.
+
+The five-minute lease exceeds this demonstration's 60-second execution deadline. That bound does not
+prove safety during arbitrary process pauses. A crash after an external business effect but before
+completion can repeat the effect on redelivery. Use idempotent business operations or the framework's
+supported shared-transaction integration when effects and inbox completion must commit atomically.
+This example's in-memory counter demonstrates admission; it is not a durable business transaction.
+
+## Deployment scope
+
+This example is explicitly multi-tenant (`RequireTenant = true`). Its canonical schema includes the
+exact tenant discriminator and computed byte-length key. The single-tenant schema is a different
+mode and is intentionally rejected here. See the [SQL inbox package guide](../../../../../src/Excalibur/Excalibur.Inbox.SqlServer/README.md)
+for deployment-specific provisioning. No runtime source generation or NativeAOT claim is made by
+this managed SQL demonstration.

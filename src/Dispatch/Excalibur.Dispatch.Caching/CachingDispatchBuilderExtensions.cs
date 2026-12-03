@@ -34,8 +34,6 @@ public static class CachingDispatchBuilderExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode(CachingServiceCollectionExtensions.CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingServiceCollectionExtensions.CachingDynamicCodeReason)]
 	public static IDispatchBuilder UseCaching(
 		this IDispatchBuilder builder,
 		Action<CacheOptions>? configure = null)
@@ -84,8 +82,6 @@ public static class CachingDispatchBuilderExtensions
 	/// <param name="builder"> The <see cref="IDispatchBuilder" /> to configure. </param>
 	/// <param name="configure"> Callback used to set <see cref="CacheOptions" />. </param>
 	/// <returns> The configured <see cref="IDispatchBuilder" />. </returns>
-	[RequiresUnreferencedCode(CachingServiceCollectionExtensions.CachingTrimmingReason)]
-	[RequiresDynamicCode(CachingServiceCollectionExtensions.CachingDynamicCodeReason)]
 	public static IDispatchBuilder WithCachingOptions(
 		this IDispatchBuilder builder,
 		Action<CacheOptions> configure)

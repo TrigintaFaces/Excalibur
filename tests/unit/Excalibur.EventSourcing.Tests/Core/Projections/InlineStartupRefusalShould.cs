@@ -64,6 +64,7 @@ public sealed class InlineStartupRefusalShould
 		Should.NotThrow(() => provider.GetRequiredService<InlineProjectionPrerequisiteValidator>().Validate());
 	}
 
+
 	private static ServiceProvider Container(bool withGlobalStream, bool withCheckpoints)
 	{
 		var services = new ServiceCollection();

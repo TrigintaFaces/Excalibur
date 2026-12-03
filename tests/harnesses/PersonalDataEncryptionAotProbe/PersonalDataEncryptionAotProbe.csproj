@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot><IsAotCompatible>true</IsAotCompatible>
+    <!-- The driver script reads the publish log and fails on any trim or AOT diagnostic attributed to a framework assembly. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing/Excalibur.EventSourcing.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.InMemory/Excalibur.EventSourcing.InMemory.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.InMemory/Excalibur.Data.InMemory.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Compliance/Excalibur.Compliance.csproj" />
+  </ItemGroup>
+</Project>

@@ -30,14 +30,19 @@ public interface IMessageBus
 	/// <param name="action"> The action to publish. </param>
 	/// <param name="context"> The message context containing metadata and routing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns>
+	/// The outcome of the publish. A successful result carries the action's response on
+	/// <see cref="IMessageResult.UntypedReturnValue" /> when the bus has one (the in-process bus returns its handler's
+	/// response); a bus that only delivers returns a success with no value. A failed result is returned to the
+	/// dispatcher's caller as the dispatch result.
+	/// </returns>
 	/// <remarks>
-	/// Actions are typically routed to a single handler. For request-reply patterns, the context.ReplyTo property indicates where responses
-	/// should be sent. The implementation ensures the message is durably queued or delivered.
+	/// Actions are typically routed to a single handler. The response travels only on the returned result, never on the
+	/// context. The implementation ensures the message is durably queued or delivered before reporting success.
 	/// </remarks>
 	/// <exception cref="ArgumentNullException"> Thrown when action or context is null. </exception>
 	/// <exception cref="InvalidOperationException"> Thrown when the message bus is not properly configured. </exception>
-	Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken);
+	ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Publishes an event message to the message bus.
@@ -45,7 +50,7 @@ public interface IMessageBus
 	/// <param name="evt"> The event to publish. </param>
 	/// <param name="context"> The message context containing metadata and routing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns> The outcome of the publish; a failed result is returned to the dispatcher's caller as the dispatch result. </returns>
 	/// <remarks>
 	/// <para>
 	/// Events are typically published to multiple subscribers using pub-sub patterns. The implementation handles fan-out to all registered
@@ -88,7 +93,7 @@ public interface IMessageBus
 	/// <see cref="AggregateException.InnerExceptions"/>. A single failing handler rethrows its own exception
 	/// instead, regardless of how many handlers are subscribed.
 	/// </exception>
-	Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken);
+	ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Publishes a document message to the message bus.
@@ -96,12 +101,12 @@ public interface IMessageBus
 	/// <param name="doc"> The document to publish. </param>
 	/// <param name="context"> The message context containing metadata and routing information. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
-	/// <returns> A task representing the asynchronous publish operation. </returns>
+	/// <returns> The outcome of the publish; a failed result is returned to the dispatcher's caller as the dispatch result. </returns>
 	/// <remarks>
 	/// Documents may be routed to multiple handlers for processing different aspects. Large documents may be chunked or use claim-check
 	/// patterns depending on the transport limitations and configuration.
 	/// </remarks>
 	/// <exception cref="ArgumentNullException"> Thrown when doc or context is null. </exception>
 	/// <exception cref="InvalidOperationException"> Thrown when the message bus is not properly configured. </exception>
-	Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken);
+	ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken);
 }

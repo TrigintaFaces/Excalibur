@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
+using Excalibur.Dispatch.Middleware.Inbox;
+using Excalibur.Dispatch.Options.Configuration;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -25,41 +28,71 @@ namespace Excalibur.Dispatch.Options.Delivery;
 /// </remarks>
 internal sealed class TransactionalExactlyOnceCapabilityValidator : IValidateOptions<ExactlyOnceOptions>
 {
-	private readonly IInboxStore _inboxStore;
+	private readonly IInboxStore? _inboxStore;
+	private readonly IServiceProvider? _services;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="TransactionalExactlyOnceCapabilityValidator"/> class.
 	/// </summary>
 	/// <param name="inboxStore">The registered default inbox store.</param>
-	public TransactionalExactlyOnceCapabilityValidator([FromKeyedServices("default")] IInboxStore inboxStore) =>
+	/// <param name="services">The container, read for whether the inbox middleware is in the pipeline.</param>
+	public TransactionalExactlyOnceCapabilityValidator(
+		[FromKeyedServices("default")] IInboxStore? inboxStore = null,
+		IServiceProvider? services = null)
+	{
 		_inboxStore = inboxStore;
+		_services = services;
+	}
 
 	/// <inheritdoc/>
 	public ValidateOptionsResult Validate(string? name, ExactlyOnceOptions options)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 
+		// Absent only where delivery was configured without a store type; the container then passes the default.
+		if (_inboxStore is null)
+		{
+			return ValidateOptionsResult.Fail(DefaultStorePrerequisite.MissingInboxStore);
+		}
+
 		if (!options.RequireTransactionalExactlyOnce)
 		{
 			return ValidateOptionsResult.Success;
 		}
 
+		// The scoped seam, and only it: that is the one the inbox middleware takes its atomic path on. A store
+		// offering just the other transactional seam is run through claim-then-mark, where a crash between the
+		// handler's commit and the mark runs the handler again.
 		var supportsTransactional = _inboxStore is IInboxStoreCapabilities capabilities
-			? capabilities.SupportsTransactional
-			: _inboxStore is ITransactionalInboxStore or IScopedTransactionalInboxStore;
+			? capabilities.SupportsScopedTransactional
+			: _inboxStore is IScopedTransactionalInboxStore;
 
 		if (supportsTransactional)
 		{
-			return ValidateOptionsResult.Success;
+			// The store can; the inbox middleware is the only thing that asks it to. Without it in the pipeline
+			// and enabled, nothing is deduplicated and the host would start reporting a guarantee it does not run.
+			return InboxIsInThePipeline()
+				? ValidateOptionsResult.Success
+				: ValidateOptionsResult.Fail(
+					"AddExactlyOnceMessaging was configured with RequireTransactionalExactlyOnce=true, but the inbox " +
+					"is not in the dispatch pipeline, so no message would be deduplicated. Add it with " +
+					"AddDispatch(dispatch => dispatch.UseInbox()), or clear RequireTransactionalExactlyOnce.");
 		}
 
 		return ValidateOptionsResult.Fail(
 			$"AddExactlyOnceMessaging was configured with RequireTransactionalExactlyOnce=true, but the registered " +
-			$"inbox store '{_inboxStore.GetType().FullName}' offers neither transactional seam -- neither " +
-			$"'{nameof(ITransactionalInboxStore)}' nor '{nameof(IScopedTransactionalInboxStore)}'. " +
+			$"inbox store '{_inboxStore.GetType().FullName}' does not offer '{nameof(IScopedTransactionalInboxStore)}', " +
+			"the seam the inbox middleware commits the handler and the processed-mark through. " +
 			"Transactional exactly-once requires the handler and the processed-mark to commit in a single " +
 			"transaction; without it the pipeline would silently degrade to at-least-once. Register a " +
 			"transaction-capable inbox store (for example SqlServer or Postgres), or clear " +
 			"RequireTransactionalExactlyOnce to accept the documented at-least-once-with-deduplication boundary.");
 	}
+
+	// Fails open where the container cannot say what it holds: a refusal has to be about a host that is wrong,
+	// not about a container this code cannot inspect.
+	private bool InboxIsInThePipeline() =>
+		_services?.GetService<IServiceProviderIsService>() is not { } registered
+		|| (registered.IsService(typeof(InboxMiddleware))
+			&& _services.GetService<IOptions<InboxConfigurationOptions>>()?.Value.Enabled == true);
 }

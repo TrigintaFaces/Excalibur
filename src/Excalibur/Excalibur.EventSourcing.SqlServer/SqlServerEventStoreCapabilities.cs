@@ -43,6 +43,7 @@ internal sealed class SqlServerEventStoreCapabilities
 
 	internal object? GetService(Type serviceType) => serviceType == typeof(EventStoreSourceIdentity)
 		? _sourceIdentity : serviceType == typeof(IEventStoreAuthoritativeReader) ? _reader
+		: serviceType == typeof(IEventStoreStreamReader) ? _reader
 		: serviceType == typeof(IEventStoreArchiveReader) ? _archiveReader
 		: serviceType == typeof(IEventStoreArchiveScanner) ? _archiveScanner : null;
 }

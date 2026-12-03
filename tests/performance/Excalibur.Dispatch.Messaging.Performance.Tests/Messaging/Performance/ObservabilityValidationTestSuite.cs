@@ -168,7 +168,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -215,7 +215,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 		// Arrange - Use short delay to ensure batch processing
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 3, MaxBatchDelay = TimeSpan.FromMilliseconds(50), MaxParallelism = 2 };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var processedMessages = new ConcurrentBag<(string MessageId, string CorrelationId, string TraceId)>();
 
@@ -287,7 +287,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 		_disposables.Add(batchProcessor);
 
@@ -297,7 +297,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 			MaxBatchDelay = TimeSpan.FromMilliseconds(75),
 			MaxParallelism = 2,
 		};
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - Perform integrated operations with correlation context
 		using var rootActivity = _activitySource.StartActivity("IntegratedTest");
@@ -394,7 +394,7 @@ public sealed class ObservabilityValidationTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger);
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory());
 		_disposables.Add(errorProcessor);
 
 		// Act - Trigger different error scenarios

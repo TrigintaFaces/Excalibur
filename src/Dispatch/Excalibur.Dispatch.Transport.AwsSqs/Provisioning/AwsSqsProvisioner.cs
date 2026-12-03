@@ -195,10 +195,6 @@ internal sealed partial class AwsSqsProvisioner
 	/// Creates the configured SNS-to-SQS subscriptions and applies raw-message-delivery and filter
 	/// policy attributes.
 	/// </summary>
-	[UnconditionalSuppressMessage("Trimming", "IL2026",
-		Justification = "Filter-policy JSON is only serialized when the operator opts into provisioning AND configures a filter policy; AOT/trimmed consumers leave provisioning disabled.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050",
-		Justification = "Filter-policy JSON is only serialized when the operator opts into provisioning AND configures a filter policy; AOT/trimmed consumers leave provisioning disabled.")]
 	private async Task CreateSnsSubscriptionsAsync(
 		AwsSqsSnsOptions snsOptions,
 		CancellationToken cancellationToken)

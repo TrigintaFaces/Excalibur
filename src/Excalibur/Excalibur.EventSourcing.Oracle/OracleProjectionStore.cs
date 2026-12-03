@@ -18,13 +18,14 @@ namespace Excalibur.EventSourcing.Oracle;
 /// <typeparam name="TProjection">Read model type.</typeparam>
 /// <remarks>Provision its dedicated schema explicitly.</remarks>
 public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProjection>, ITransactionalProjectionStore<TProjection>, IPositionedProjectionStore<TProjection>,
-    IProjectionTenantBoundary, IProjectionDestinationIdentity where TProjection : class
+    IProjectionTenantBoundary, IProjectionDestinationIdentity, IProjectionSchemaProbe where TProjection : class
 {
     private readonly RelationalTransactionalProjectionStore<TProjection> _store;
     private readonly string _connectionString;
     private readonly ITenantContext _tenantContext;
     private readonly string _table;
     private readonly string _qualifiedTable;
+    private readonly string _schema;
     /// <summary>Which apply path owns this destination. Decided at construction, never probed.</summary>
     private readonly ProjectionDestinationKind _destinationKind;
 
@@ -53,6 +54,7 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
         _tenantContext = tenantContext;
         _table = ProjectionVersionConvention.Qualify(tableName, typeof(TProjection), '_').ToUpperInvariant();
         _qualifiedTable = OracleTableName.Format(schemaName, _table);
+        _schema = schemaName.ToUpperInvariant();
         SqlIdentifierValidator.ThrowIfInvalid(_table, nameof(tableName));
         _store = new(() => new OracleConnection(_connectionString), CreateCommand, ValidateTransaction,
             _qualifiedTable, tenantContext, jsonOptions ?? ProjectionSerializationDefaults.CreateReadModelOptions(),
@@ -68,6 +70,27 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
 
     ProjectionTenantBoundary IProjectionTenantBoundary.Boundary => ProjectionTenantBoundary.Partition(TenantScope.Scoped(_tenantContext.TenantId).TenantId);
     string IProjectionDestinationIdentity.Identity => "oracle:" + _qualifiedTable;
+
+    ProjectionSchemaRequirement IProjectionSchemaProbe.SchemaRequirement => new(
+        _qualifiedTable,
+        "LastAppliedPosition",
+        $"LastAppliedPosition NUMBER(19) DEFAULT {ProjectionPosition.UnplaceableSentinel.ToString(System.Globalization.CultureInfo.InvariantCulture)} NOT NULL",
+        "OracleProjectionSchema.CreateTransactionalTableScript");
+
+    async ValueTask<ProjectionTableState> IProjectionSchemaProbe.ProbeSchemaAsync(CancellationToken cancellationToken)
+    {
+        // ALL_TAB_COLUMNS lists only what this user may see, and the script creates the table unquoted, so
+        // owner, table and column are all compared in the upper case Oracle folded them to.
+        const string sql = "SELECT CASE WHEN COUNT(*) = 0 THEN 0 "
+            + "WHEN SUM(CASE WHEN COLUMN_NAME = :ColumnName THEN 1 ELSE 0 END) > 0 THEN 2 ELSE 1 END "
+            + "FROM ALL_TAB_COLUMNS WHERE OWNER = :Owner AND TABLE_NAME = :TableName";
+        await using var connection = new OracleConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = CreateCommand(connection, null, sql,
+            [("ColumnName", "LASTAPPLIEDPOSITION"), ("Owner", _schema), ("TableName", _table)]);
+        var state = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return (ProjectionTableState)Convert.ToInt32(state, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     /// <inheritdoc />
     [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
@@ -143,6 +166,13 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
     public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, CancellationToken cancellationToken) =>
         _store.UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
+
+    /// <inheritdoc />
+    [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
+    [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
+    public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+        _store.UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
     /// <inheritdoc />
     [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
@@ -153,6 +183,12 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
     public Task<ProjectionRebuildResult> RebuildAtPositionAsync(string id, TProjection projection, long newPosition, CancellationToken cancellationToken) =>
         _store.RebuildAtPositionAsync(id, projection, newPosition, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => _store.ClearAsync(fencingToken, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => _store.GetRebuildFenceAsync(cancellationToken);
 
     private void ValidateTransaction(ProjectionTransaction transaction)
     {

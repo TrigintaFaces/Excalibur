@@ -23,7 +23,7 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 
 	public ElasticsearchMonitoringServiceShould()
 	{
-		_metrics = new ElasticsearchMetrics();
+		_metrics = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 		_activitySource = new ElasticsearchActivitySource();
 
 		var monitoringOptions = new ElasticsearchMonitoringOptions
@@ -127,7 +127,7 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 	[Fact]
 	public void StartOperationReturnsContext()
 	{
-		using var context = _sut.StartOperation("search", new { Query = "test" }, "test-index");
+		using var context = _sut.StartOperation("search", "SearchRequest", "test-index");
 		context.ShouldNotBeNull();
 	}
 
@@ -136,14 +136,14 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new ElasticsearchMonitoringOptions { Enabled = false });
 		using var sut = new ElasticsearchMonitoringService(
-			new ElasticsearchMetrics(),
+			new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()),
 			new ElasticsearchActivitySource(),
 			new ElasticsearchRequestLogger(NullLogger<ElasticsearchRequestLogger>.Instance, options),
 			new ElasticsearchPerformanceDiagnostics(NullLogger<ElasticsearchPerformanceDiagnostics>.Instance, options),
 			options,
 			NullLogger<ElasticsearchMonitoringService>.Instance);
 
-		using var context = sut.StartOperation("search", new { });
+		using var context = sut.StartOperation("search", "SearchRequest");
 		context.ShouldNotBeNull();
 	}
 
@@ -160,7 +160,7 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new ElasticsearchMonitoringOptions { Enabled = false });
 		using var sut = new ElasticsearchMonitoringService(
-			new ElasticsearchMetrics(),
+			new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()),
 			new ElasticsearchActivitySource(),
 			new ElasticsearchRequestLogger(NullLogger<ElasticsearchRequestLogger>.Instance, options),
 			new ElasticsearchPerformanceDiagnostics(NullLogger<ElasticsearchPerformanceDiagnostics>.Instance, options),
@@ -182,7 +182,7 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new ElasticsearchMonitoringOptions { Enabled = false });
 		using var sut = new ElasticsearchMonitoringService(
-			new ElasticsearchMetrics(),
+			new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()),
 			new ElasticsearchActivitySource(),
 			new ElasticsearchRequestLogger(NullLogger<ElasticsearchRequestLogger>.Instance, options),
 			new ElasticsearchPerformanceDiagnostics(NullLogger<ElasticsearchPerformanceDiagnostics>.Instance, options),
@@ -203,7 +203,7 @@ public sealed class ElasticsearchMonitoringServiceShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new ElasticsearchMonitoringOptions { Enabled = false });
 		using var sut = new ElasticsearchMonitoringService(
-			new ElasticsearchMetrics(),
+			new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()),
 			new ElasticsearchActivitySource(),
 			new ElasticsearchRequestLogger(NullLogger<ElasticsearchRequestLogger>.Instance, options),
 			new ElasticsearchPerformanceDiagnostics(NullLogger<ElasticsearchPerformanceDiagnostics>.Instance, options),

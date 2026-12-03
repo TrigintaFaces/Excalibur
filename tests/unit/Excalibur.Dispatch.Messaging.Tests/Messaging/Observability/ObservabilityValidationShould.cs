@@ -119,7 +119,7 @@ public sealed class ObservabilityValidationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			logger,
+			logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(25) });
 
 		_disposables.Add(processor);
@@ -168,7 +168,7 @@ public sealed class ObservabilityValidationShould : IDisposable
 			ProcessAsOptimizedBulk = false,
 		});
 
-		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
@@ -288,7 +288,7 @@ public sealed class ObservabilityValidationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			logger,
+			logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) });
 
 		_disposables.Add(processor);
@@ -344,7 +344,7 @@ public sealed class ObservabilityValidationShould : IDisposable
 			MaxParallelism = 1,
 		});
 
-		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var processingTimes = new ConcurrentBag<TimeSpan>();
 		var message = new FakeDispatchMessage();
@@ -394,7 +394,7 @@ public sealed class ObservabilityValidationShould : IDisposable
 		// Arrange
 		var logger = _loggerFactory.CreateLogger<UnifiedBatchingMiddleware>();
 		var options = Microsoft.Extensions.Options.Options.Create(new UnifiedBatchingOptions());
-		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(options, logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Verify middleware stage is appropriate for observability
 		middleware.Stage.ShouldBe(DispatchMiddlewareStage.Optimization);

@@ -18,7 +18,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 {
 	private readonly IServiceProvider _serviceProvider = SubscriptionCheckpointTestSetup.CreateRebuildProvider<ProjectionRebuildTestState>();
 	private readonly IEventSerializer _eventSerializer = A.Fake<IEventSerializer>();
-	private readonly ProjectionRebuildOptions _options = new() { OfflineRebuildAcknowledged = true };
+	private readonly ProjectionRebuildOptions _options = new() { OfflineRebuildAcknowledged = true, SingleHost = true };
 	private readonly ProjectionRebuildService _sut;
 
 	public ProjectionRebuildServiceShould()
@@ -65,9 +65,11 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 			.Returns(null);
 
 		// Act
-		await _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None);
+		var thrown = await Should.ThrowAsync<InvalidOperationException>(
+			() => _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None));
 
 		// Assert
+		thrown.Message.ShouldContain("IGlobalStreamQuery");
 		var status = await _sut.GetStatusAsync<ProjectionRebuildTestState>(CancellationToken.None);
 		status.State.ShouldBe(ProjectionRebuildState.Failed);
 		status.ProjectionName.ShouldBe("ProjectionRebuildTestState");
@@ -84,9 +86,11 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 			.Returns(null);
 
 		// Act
-		await _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None);
+		var thrown = await Should.ThrowAsync<InvalidOperationException>(
+			() => _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None));
 
 		// Assert
+		thrown.Message.ShouldContain(nameof(ProjectionRebuildTestState));
 		var status = await _sut.GetStatusAsync<ProjectionRebuildTestState>(CancellationToken.None);
 		status.State.ShouldBe(ProjectionRebuildState.Failed);
 	}
@@ -102,7 +106,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 		A.CallTo(() => _serviceProvider.GetService(typeof(MultiStreamProjection<ProjectionRebuildTestState>)))
 			.Returns(projection);
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		// Act
 		await _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None);
@@ -126,8 +130,8 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 
 		IReadOnlyList<StoredEvent> batch1 =
 		[
-			new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data1"u8.ToArray(), null, 0, DateTimeOffset.UtcNow),
-			new StoredEvent("evt-2", "agg-1", "TestAggregate", "TestEvent", "data2"u8.ToArray(), null, 1, DateTimeOffset.UtcNow),
+			new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data1"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
+			new StoredEvent("evt-2", "agg-1", "TestAggregate", "TestEvent", "data2"u8.ToArray(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 2 },
 		];
 
 		var callCount = 0;
@@ -136,8 +140,8 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 			{
 				callCount++;
 				return callCount == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(batch1)
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((batch1).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		// Act
@@ -156,7 +160,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 		Should.Throw<ArgumentNullException>(() => new ProjectionRebuildService(
 			null!,
 			_eventSerializer,
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			NullLogger<ProjectionRebuildService>.Instance));
 	}
 
@@ -166,7 +170,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 		Should.Throw<ArgumentNullException>(() => new ProjectionRebuildService(
 			_serviceProvider,
 			null!,
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			NullLogger<ProjectionRebuildService>.Instance));
 	}
 
@@ -186,7 +190,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 		Should.Throw<ArgumentNullException>(() => new ProjectionRebuildService(
 			_serviceProvider,
 			_eventSerializer,
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }),
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }),
 			null!));
 	}
 
@@ -205,7 +209,7 @@ public sealed class ProjectionRebuildServiceShould : IDisposable
 		// Hold the first rebuild inside ReadAllAsync so it stays in-progress (claim held).
 		var gate = new TaskCompletionSource<IReadOnlyList<StoredEvent>>(TaskCreationOptions.RunContinuationsAsynchronously);
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(gate.Task));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>((gate.Task).AtTheirPositions()));
 
 		var first = _sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None);
 

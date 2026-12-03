@@ -309,11 +309,11 @@ public class MiddlewareChainBenchmarks
 	// Test Handler
 	private class TestActionHandler : IActionHandler<TestAction>
 	{
-		public Task HandleAsync(TestAction action, CancellationToken cancellationToken = default)
+		public ValueTask HandleAsync(TestAction action, IMessageContext context, CancellationToken cancellationToken = default)
 		{
 			// Minimal work for performance baseline
 			_ = action.Value * 2;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

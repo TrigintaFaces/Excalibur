@@ -29,7 +29,7 @@ public sealed class DatadogExporterOptions
 	/// Keep this secret secure - do not commit to source control.
 	/// </remarks>
 	[Required]
-	public required string ApiKey { get; set; }
+	public string? ApiKey { get; set; }
 
 	/// <summary>
 	/// Gets or sets the Datadog site/region.

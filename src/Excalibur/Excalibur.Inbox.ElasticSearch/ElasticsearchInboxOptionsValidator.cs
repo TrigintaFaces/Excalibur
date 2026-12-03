@@ -25,11 +25,6 @@ internal sealed class ElasticsearchInboxOptionsValidator : IValidateOptions<Elas
 			failures.Add("ElasticsearchInboxOptions.IndexName is required.");
 		}
 
-		if (options.RetentionDays < 0)
-		{
-			failures.Add("ElasticsearchInboxOptions.RetentionDays must be zero or greater.");
-		}
-
 		if (options.MaxConcurrencyRetries < 1)
 		{
 			failures.Add(

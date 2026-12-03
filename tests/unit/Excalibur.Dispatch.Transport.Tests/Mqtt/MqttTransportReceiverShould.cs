@@ -122,6 +122,35 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 		received[0].Properties["ce-type"].ShouldBe("com.excalibur.test.v1");
 	}
 
+	[Fact]
+	public async Task Carry_the_producer_message_id_as_the_message_id()
+	{
+		// The producer's id survives a redelivery, so it is the key a redelivery is recognised by.
+		var received = await DeliverAsync([new MqttUserProperty("message-id", "order-42")]);
+
+		received.MessageId.ShouldBe("order-42");
+	}
+
+	[Fact]
+	public async Task Leave_a_message_without_a_producer_id_unkeyed()
+	{
+		// The fallback Id is a per-delivery handle that a redelivery does not carry, so it is not a message id.
+		var received = await DeliverAsync([]);
+
+		received.MessageId.ShouldBeNull();
+		received.Id.ShouldNotBeNullOrWhiteSpace();
+	}
+
+	private async Task<TransportReceivedMessage> DeliverAsync(List<MqttUserProperty> userProperties)
+	{
+		var message = new MqttApplicationMessage { Topic = _options.Topic, UserProperties = userProperties };
+		var args = new MqttApplicationMessageReceivedEventArgs(
+			"client-1", message, new MqttPublishPacket(), static (_, _) => Task.CompletedTask);
+		var handler = typeof(MqttTransportReceiver).GetMethod("OnMessageReceivedAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+		await (Task)handler.Invoke(_sut, [args])!;
+		return (await _sut.ReceiveAsync(maxMessages: 1, CancellationToken.None)).ShouldHaveSingleItem();
+	}
+
 	/// <summary>
 	/// SAFETY. Two deliveries that share a correlation id settle independently: acknowledging one must
 	/// acknowledge that one and leave the other outstanding.
@@ -435,6 +464,12 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 	/// what it binds is the wider contract the fix actually establishes — a delivery's identity is derived
 	/// from <i>no</i> application metadata, not merely from something other than correlation. The next
 	/// person to key the map off a convenient field fails here.
+	/// </para>
+	/// <para>
+	/// The property used here is an arbitrary application one. The <c>message-id</c> property this
+	/// transport's own sender writes is different: the receiver reports it as the message's id, while the
+	/// settlement handle stays per delivery. <c>MqttMessageIdentityShould</c> binds that case, including two
+	/// outstanding deliveries reporting one id.
 	/// </para>
 	/// </remarks>
 	[Fact]

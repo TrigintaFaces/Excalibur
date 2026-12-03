@@ -1,5 +1,6 @@
 -- Retained ordinary timer recovery metadata. Apply while timer/saga writers are stopped.
--- Independent of saga state and timeout payload retention. No TTL or deletion-on-delivery.
+-- Independent of saga state and timeout payload retention. No TTL or deletion-on-delivery; authority the
+-- recovery fence dominates (cancelled or consumed timers of earlier batches) is pruned as batches apply.
 SET XACT_ABORT ON;
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
@@ -89,6 +90,17 @@ CREATE TABLE dispatch.SagaTimerRecoveryResults
       REFERENCES dispatch.SagaTimerRecoveryScopes(ScopeId),
     CONSTRAINT CK_SagaTimerRecoveryResults_Counters CHECK(Ordinal>=0 AND AuthorityRevision>=0)
 );
+GO
+-- Pruning state. Each applied batch removes authority the recovery fence dominates and records how far it
+-- pruned, so a delivery inside that record answers obsolete instead of "authority missing". Re-running this
+-- script adds the columns to an existing schema; the receiver refuses to mutate until they exist.
+IF COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'PrunedThrough') IS NULL
+  ALTER TABLE dispatch.SagaTimerRecoveryScopes ADD PrunedThrough BIGINT NOT NULL
+    CONSTRAINT DF_SagaTimerRecoveryScopes_PrunedThrough DEFAULT(0);
+IF COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'RetiredIncarnationId') IS NULL
+  ALTER TABLE dispatch.SagaTimerRecoveryScopes ADD RetiredIncarnationId UNIQUEIDENTIFIER NULL;
+IF COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'RetiredToken') IS NULL
+  ALTER TABLE dispatch.SagaTimerRecoveryScopes ADD RetiredToken UNIQUEIDENTIFIER NULL;
 GO
 -- Select the actual timeout table configured by SqlServerSagaTimeoutStoreOptions.
 -- For custom direct tables change only this identifier; do not create an alias/synonym.

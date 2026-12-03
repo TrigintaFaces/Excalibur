@@ -175,6 +175,13 @@ public sealed class IndexAliasManager(ElasticsearchClient client, ILogger<IndexA
 				return aliases;
 			}
 
+			// Elasticsearch answers 404 when nothing carries an alias of that name. That is an answer, and it
+			// is the empty one; only a read it did not answer leaves the alias state unknown.
+			if (response.ApiCallDetails?.HttpStatusCode == 404)
+			{
+				return [];
+			}
+
 			_logger.LogError("Failed to get aliases. Error: {Error}", response.DebugInformation);
 			throw new InvalidOperationException("The authoritative alias state could not be read.");
 		}

@@ -4,6 +4,7 @@
 using Excalibur.Dispatch.Middleware;
 using Excalibur.Dispatch.Middleware.Resilience;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Tests.Messaging.Middleware;
 
 /// <summary>
@@ -20,7 +21,7 @@ public sealed class RateLimitOptionsShould
 		var config = new RateLimitOptions();
 
 		// Assert
-		config.Algorithm.ShouldBe(MiddlewareRateLimitAlgorithm.TokenBucket);
+		config.Algorithm.ShouldBe(RateLimitAlgorithm.TokenBucket);
 	}
 
 	[Fact]
@@ -84,11 +85,11 @@ public sealed class RateLimitOptionsShould
 	}
 
 	[Theory]
-	[InlineData(MiddlewareRateLimitAlgorithm.TokenBucket)]
-	[InlineData(MiddlewareRateLimitAlgorithm.SlidingWindow)]
-	[InlineData(MiddlewareRateLimitAlgorithm.FixedWindow)]
-	[InlineData(MiddlewareRateLimitAlgorithm.Concurrency)]
-	public void AllowSettingAlgorithm(MiddlewareRateLimitAlgorithm algorithm)
+	[InlineData(RateLimitAlgorithm.TokenBucket)]
+	[InlineData(RateLimitAlgorithm.SlidingWindow)]
+	[InlineData(RateLimitAlgorithm.FixedWindow)]
+	[InlineData(RateLimitAlgorithm.Concurrency)]
+	public void AllowSettingAlgorithm(RateLimitAlgorithm algorithm)
 	{
 		// Arrange
 		var config = new RateLimitOptions();
@@ -206,7 +207,7 @@ public sealed class RateLimitOptionsShould
 		// Arrange & Act
 		var config = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.SlidingWindow,
+			Algorithm = RateLimitAlgorithm.SlidingWindow,
 			TokenLimit = 500,
 			ReplenishmentPeriod = TimeSpan.FromSeconds(10),
 			TokensPerPeriod = 50,
@@ -216,7 +217,7 @@ public sealed class RateLimitOptionsShould
 		};
 
 		// Assert
-		config.Algorithm.ShouldBe(MiddlewareRateLimitAlgorithm.SlidingWindow);
+		config.Algorithm.ShouldBe(RateLimitAlgorithm.SlidingWindow);
 		config.TokenLimit.ShouldBe(500);
 		config.ReplenishmentPeriod.ShouldBe(TimeSpan.FromSeconds(10));
 		config.TokensPerPeriod.ShouldBe(50);
@@ -257,7 +258,7 @@ public sealed class RateLimitOptionsShould
 		// Arrange & Act - High throughput API configuration
 		var config = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+			Algorithm = RateLimitAlgorithm.TokenBucket,
 			TokenLimit = 10000,
 			ReplenishmentPeriod = TimeSpan.FromSeconds(1),
 			TokensPerPeriod = 1000,
@@ -274,7 +275,7 @@ public sealed class RateLimitOptionsShould
 		// Arrange & Act - Conservative rate limit for expensive operations
 		var config = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+			Algorithm = RateLimitAlgorithm.FixedWindow,
 			PermitLimit = 10,
 			Window = TimeSpan.FromHours(1),
 		};
@@ -290,14 +291,14 @@ public sealed class RateLimitOptionsShould
 		// Arrange & Act - Sliding window for smoother rate limiting
 		var config = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.SlidingWindow,
+			Algorithm = RateLimitAlgorithm.SlidingWindow,
 			PermitLimit = 100,
 			Window = TimeSpan.FromMinutes(1),
 			SegmentsPerWindow = 6, // 10-second segments
 		};
 
 		// Assert
-		config.Algorithm.ShouldBe(MiddlewareRateLimitAlgorithm.SlidingWindow);
+		config.Algorithm.ShouldBe(RateLimitAlgorithm.SlidingWindow);
 		config.SegmentsPerWindow.ShouldBe(6);
 	}
 }

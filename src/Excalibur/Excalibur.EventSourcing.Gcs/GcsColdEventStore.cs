@@ -31,7 +31,7 @@ namespace Excalibur.EventSourcing.Gcs;
 /// without changing supplied clients; typed operations require a client configured to preserve raw bytes.
 /// Missing-object classification requires bucket metadata permission and rejects unavailable buckets.
 /// </remarks>
-internal sealed class GcsColdEventStore : IColdEventStore, IColdEventStoreMigration, IDisposable
+internal sealed class GcsColdEventStore : IColdEventStore, IColdEventStoreMigration, IColdEventStoreRangeReader, IDisposable
 {
 	private const int MaxConcurrencyRetries = 5;
 
@@ -245,6 +245,33 @@ internal sealed class GcsColdEventStore : IColdEventStore, IColdEventStoreMigrat
 		return allEvents.Where(e => e.Version > fromVersion).ToList();
 	}
 
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<StoredEvent>> ReadRangeAsync(KeyedTenantPartition tenant, string aggregateId,
+        string aggregateType, long afterVersion, long throughVersion, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+        ColdArchiveRangeDecoder.ValidateRange(afterVersion, throughVersion, maxCount);
+        cancellationToken.ThrowIfCancellationRequested();
+        var eventTypeInfo = (JsonTypeInfo<StoredEvent>)ArchiveTypeInfo.Options.GetTypeInfo(typeof(StoredEvent));
+        if (_layout == ColdArchiveLayout.TypedV2)
+        {
+            var validated = await _migration.Value.ReadValidatedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return validated is null ? [] : validated.Document.ReadRange(afterVersion, throughVersion, maxCount, eventTypeInfo, cancellationToken);
+        }
+        if (await ObjectExistsAsync(PrefixKey("layout-v1.json"), cancellationToken).ConfigureAwait(false)
+            || await ObjectExistsAsync(PrefixKey($"migration-v1/{ColdStorageKey.TenantSegment(tenant)}/{ColdStorageKey.AggregateSegment(aggregateId)}.json"), cancellationToken).ConfigureAwait(false))
+        { throw new InvalidOperationException("A layout marker or migration receipt exists; legacy archive operations are disabled."); }
+        var archive = await DownloadArchiveAsync(GetObjectName(tenant, aggregateId), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (archive is null) { return []; }
+        var json = ColdArchiveGzip.Decode(archive.CopyContent(), int.MaxValue, cancellationToken);
+        return ColdArchiveRangeDecoder.Decode(json, tenant, aggregateId, aggregateType, afterVersion, throughVersion,
+            maxCount, eventTypeInfo, cancellationToken);
+    }
+
 	/// <inheritdoc />
 	public async Task<bool> HasArchivedEventsAsync(
 		KeyedTenantPartition tenant,
@@ -348,6 +375,18 @@ internal sealed class GcsColdEventStore : IColdEventStore, IColdEventStoreMigrat
 		string objectName,
 		CancellationToken cancellationToken)
 	{
+		var archive = await DownloadArchiveAsync(objectName, cancellationToken).ConfigureAwait(false);
+		cancellationToken.ThrowIfCancellationRequested();
+		if (archive is null) { return ([], null); }
+		var json = ColdArchiveGzip.Decode(archive.CopyContent(), int.MaxValue, cancellationToken);
+		var events = JsonSerializer.Deserialize(json, ArchiveTypeInfo)
+			?? throw new JsonException("The archive must contain an event array, not null.");
+		cancellationToken.ThrowIfCancellationRequested();
+		return (events, long.Parse(archive.Revision, CultureInfo.InvariantCulture));
+	}
+
+	private async Task<ColdArchiveMigrationObject?> DownloadArchiveAsync(string objectName, CancellationToken cancellationToken)
+	{
 		using var memoryStream = new MemoryStream();
 		try
 		{
@@ -358,18 +397,12 @@ internal sealed class GcsColdEventStore : IColdEventStore, IColdEventStoreMigrat
 				throw new InvalidDataException("The downloaded archive does not identify the requested object and generation.");
 			}
 
-			memoryStream.Position = 0;
-			await using var gzipStream = new GZipStream(memoryStream, CompressionMode.Decompress);
-
-			var events = await JsonSerializer.DeserializeAsync(
-				gzipStream, ArchiveTypeInfo, cancellationToken).ConfigureAwait(false);
-
-			return (events ?? throw new JsonException("The archive must contain an event array, not null."), downloaded.Generation);
+			return new ColdArchiveMigrationObject(memoryStream.ToArray(), downloaded.Generation.Value.ToString(CultureInfo.InvariantCulture));
 		}
 		catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
 		{
 			await RequireBucketAsync(cancellationToken).ConfigureAwait(false);
-			return ([], null);
+			return null;
 		}
 	}
 

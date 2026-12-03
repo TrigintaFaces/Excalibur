@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 // PerformanceComparison Example
 // Demonstrates performance characteristics of each delivery guarantee level.
 

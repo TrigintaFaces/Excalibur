@@ -48,7 +48,7 @@ public sealed class CreateTenantOrderHandler : ICommandHandler<CreateTenantOrder
 	}
 
 	/// <inheritdoc />
-	public async Task<Guid> HandleAsync(CreateTenantOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateTenantOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 

@@ -88,6 +88,7 @@ public sealed class KeyedAggregateRootDepthShould
 		aggregate.AggregateType.ShouldBe(nameof(TestOrderAggregate));
 	}
 
+	[MessageName("TestOrderAggregate")]
 	private sealed class TestOrderAggregate : KeyedAggregateRoot<Guid, string>
 	{
 		private string _orderNumber = string.Empty;

@@ -41,17 +41,6 @@ public sealed class FirestoreInboxOptions
 	public string? EmulatorHost { get; set; }
 
 	/// <summary>
-	/// Gets or sets the default time to live for inbox entries in seconds.
-	/// </summary>
-	/// <remarks>
-	/// Set to 0 for no expiration. Defaults to 7 days (604800 seconds).
-	/// Note: Firestore doesn't have native TTL - use CleanupAllTenantsProcessedEntriesAsync for cleanup,
-	/// which sweeps every tenant's processed entries.
-	/// </remarks>
-	[Range(0, int.MaxValue)]
-	public int DefaultTtlSeconds { get; set; } = 604800;
-
-	/// <summary>
 	/// Gets or sets the timeout for operations in seconds.
 	/// </summary>
 	[Range(1, int.MaxValue)]

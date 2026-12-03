@@ -150,6 +150,39 @@ public sealed class VaultEnvelopeKeyWrappingShould : IAsyncLifetime
 		decrypted.ShouldBe(plaintext);
 	}
 
+	/// <summary>
+	/// The wrap happens under the version the caller resolved, never the latest, so the "vault:vN:" prefix the
+	/// envelope stores names the same version as the number the envelope carries.
+	/// </summary>
+	/// <remarks>
+	/// RED input: the wrap ignored the version argument and Transit encrypted under the latest, so a wrap asked
+	/// for version 1 after a rotation came back as "vault:v2:" -- an envelope whose number and ciphertext named
+	/// different versions. Rotation here also raises the minimum encryption version, so the honest answer for
+	/// version 1 is a refusal; the liveness half is that the latest version still wraps under itself.
+	/// </remarks>
+	[Fact]
+	public async Task Wrap_under_the_requested_version_and_never_silently_under_the_latest()
+	{
+		var keyId = "rotated-" + Guid.NewGuid().ToString("N");
+		await _fixture.CreateKeyAsync(BuildKeyName(keyId), TestContext.Current.CancellationToken).ConfigureAwait(true);
+		using var provider = CreateProvider();
+		var rotated = await provider.RotateKeyAsync(
+				keyId, EncryptionAlgorithm.Aes256Gcm, purpose: null, expiresAt: null, TestContext.Current.CancellationToken)
+			.ConfigureAwait(true);
+		rotated.Success.ShouldBeTrue(rotated.ErrorMessage);
+		var latest = rotated.NewKey.ShouldNotBeNull().Version;
+		latest.ShouldBe(2, "the premise: one rotation of a fresh key leaves version 2 as the latest");
+		var dataKey = new byte[32];
+
+		_ = await Should.ThrowAsync<EncryptionException>(
+				() => provider.WrapDataKeyAsync(keyId, 1, dataKey, TestContext.Current.CancellationToken))
+			.ConfigureAwait(true);
+
+		var wrapped = await provider.WrapDataKeyAsync(keyId, latest, dataKey, TestContext.Current.CancellationToken)
+			.ConfigureAwait(true);
+		Encoding.UTF8.GetString(wrapped.CiphertextBlob).ShouldStartWith("vault:v2:");
+	}
+
 	private static string BuildKeyName(string keyId) => $"excalibur-envelope-{keyId}";
 
 	// A fresh cache per instance on purpose: two providers sharing a cache would let one answer from

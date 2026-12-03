@@ -103,12 +103,6 @@ public sealed class RetentionEnforcementOptions
 	public bool DryRun { get; set; }
 
 	/// <summary>
-	/// Gets or sets the batch size for processing records.
-	/// Default: 100.
-	/// </summary>
-	public int BatchSize { get; set; } = 100;
-
-	/// <summary>
 	/// Gets or sets a value indicating whether the enforcement service is enabled.
 	/// Default: true.
 	/// </summary>

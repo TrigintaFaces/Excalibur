@@ -107,7 +107,6 @@ public sealed class OutboxTimeToLiveDoesNotDelayDeliveryShould : IAsyncDisposabl
 	private async Task<OutboundMessage> StageAsync(DateTimeOffset? expiresAt, DateTimeOffset? scheduledAt)
 	{
 		var options = Options.Create(DispatchOutboxOptions.Balanced());
-		options.Value.DefaultMessageTimeToLive = null;
 
 		_sut = new MessageOutbox(_outboxStore, _outboxProcessor, _serializer, options, _logger);
 

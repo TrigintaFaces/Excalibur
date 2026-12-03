@@ -35,8 +35,8 @@ namespace Excalibur.Dispatch.Tests.Conformance.Persistence;
 /// workers discover acquisition-scoped capabilities through <c>IOutboxStore.GetService</c>. The default
 /// processor requires plain claim completion and dead-letter completion; fenced topologies require the
 /// corresponding fenced capabilities. Missing required capabilities fail closed rather than downgrading
-/// to process-only completion. Marten deliberately lacks dead-letter completion; staging and a publisher
-/// route without store-terminal dead-letter have different prerequisites. Oracle additionally hides all
+/// to process-only completion. Marten offers claim completion and claim-scoped dead-letter completion but no
+/// fencing; staging and a publisher route without store-terminal dead-letter have different prerequisites. Oracle additionally hides all
 /// worker capabilities unless an owned worker connection source is configured. The instance controls
 /// below exercise these availability differences without opening a database.
 /// </para>
@@ -163,9 +163,9 @@ public sealed class OutboxCapabilityMatrixShould
 				typeof(IFencedDeadLetterableOutboxStore)
 			]),
 
-		// Marten's C-only footprint is deliberate: no store-terminal DLQ or durable fencing is advertised.
+		// Marten: claim completion and claim-scoped dead-lettering; no durable fencing is advertised.
 		new("Marten", typeof(global::Excalibur.Outbox.Marten.MartenOutboxStore), OutboxFamily.Traditional,
-			[typeof(IClaimScopedOutboxStore)]),
+			[typeof(IClaimScopedOutboxStore), typeof(IClaimScopedDeadLetterableOutboxStore)]),
 
 		// -- Cloud-native ICloudNativeOutboxStore family --
 		new("CosmosDb", typeof(global::Excalibur.Outbox.CosmosDb.CosmosDbOutboxStore), OutboxFamily.CloudNative,
@@ -337,7 +337,7 @@ public sealed class OutboxCapabilityMatrixShould
 			"cloud-native stores are intentionally NOT IOutboxStore — the two families are separate.");
 
 		typeof(IClaimScopedOutboxStore).IsAssignableFrom(Resolve("Marten").StoreType).ShouldBeTrue();
-		typeof(IClaimScopedDeadLetterableOutboxStore).IsAssignableFrom(Resolve("Marten").StoreType).ShouldBeFalse();
+		typeof(IClaimScopedDeadLetterableOutboxStore).IsAssignableFrom(Resolve("Marten").StoreType).ShouldBeTrue();
 		typeof(IFencedClaimScopedOutboxStore).IsAssignableFrom(Resolve("Redis").StoreType).ShouldBeFalse();
 		typeof(IClaimScopedOutboxStore).IsAssignableFrom(Resolve("CosmosDb").StoreType).ShouldBeFalse();
 
@@ -406,7 +406,7 @@ public sealed class OutboxCapabilityMatrixShould
 	}
 
 	[Fact]
-	public void Marten_InstanceExposesClaimCompletionWithoutInventingDeadLetterOrFencing()
+	public void Marten_InstanceExposesClaimCompletionAndDeadLetterWithoutInventingFencing()
 	{
 		var documentStore = A.Fake<global::Marten.IDocumentStore>();
 		using var concrete = new global::Excalibur.Outbox.Marten.MartenOutboxStore(documentStore,
@@ -414,10 +414,11 @@ public sealed class OutboxCapabilityMatrixShould
 			NullLogger<global::Excalibur.Outbox.Marten.MartenOutboxStore>.Instance);
 		IOutboxStore store = concrete;
 		store.GetService(typeof(IClaimScopedOutboxStore)).ShouldBeSameAs(concrete);
+		store.GetService(typeof(IClaimScopedDeadLetterableOutboxStore)).ShouldBeSameAs(concrete);
 		store.GetService(typeof(IOutboxStore)).ShouldBeSameAs(concrete);
 		foreach (var missing in new[]
 		{
-			typeof(IClaimScopedDeadLetterableOutboxStore), typeof(IFencedOutboxStore),
+			typeof(IFencedOutboxStore),
 			typeof(IFencedClaimScopedOutboxStore), typeof(IFencedDeadLetterableOutboxStore),
 			typeof(ICloudNativeOutboxStore),
 		})

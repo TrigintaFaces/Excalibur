@@ -148,8 +148,9 @@ public static class PostgresLeaderElectionBuilderExtensions
         builder.Services.TryAddSingleton(sp => new PostgresLeaderElectionFactory(
             sp.GetRequiredService<IOptions<PostgresLeaderElectionOptions>>(),
             sp.GetRequiredService<IOptions<LeaderElectionOptions>>(),
-            sp.GetRequiredService<ILoggerFactory>(), sp.GetService<IFencingTokenIssuer>(),
+            sp.GetRequiredService<ILoggerFactory>(), PostgresFencingTokenProvider.SelectIssuer(sp),
             sp.GetService<PostgresLeaderElectionContext>()));
+        PostgresLeaderElectionFactoryRegistration.Register(builder.Services);
 
         builder.Services.TryAddSingleton(sp =>
 		{
@@ -158,14 +159,15 @@ public static class PostgresLeaderElectionBuilderExtensions
 			var logger = sp.GetRequiredService<ILogger<PostgresLeaderElection>>();
 			// optional fencing-token provider (fencing is on by default; null only when the consumer
 			// called WithoutFencingTokens() â†’ no fencing).
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = PostgresFencingTokenProvider.SelectIssuer(sp);
 			return new PostgresLeaderElection(pgOptions, electionOptions, logger, fencingTokenProvider, sp.GetService<TimeProvider>(),
                 sp.GetService<PostgresLeaderElectionContext>());
 		});
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElection>("postgres", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<PostgresLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Postgres");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Postgres");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("postgres"));

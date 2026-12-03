@@ -57,10 +57,10 @@ public record OrderShippedEvent(
 Use `IEventHandler<TEvent>` to handle events. Multiple handlers can process the same event:
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 // Handler 1: Send confirmation email
-public class OrderCreatedEmailHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedEmailHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IEmailService _emailService;
     private readonly ICustomerRepository _customers;
@@ -73,8 +73,9 @@ public class OrderCreatedEmailHandler : IEventHandler<OrderCreatedEvent>
         _customers = customers;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var customer = await _customers.GetByIdAsync(
@@ -89,7 +90,7 @@ public class OrderCreatedEmailHandler : IEventHandler<OrderCreatedEvent>
 }
 
 // Handler 2: Update analytics
-public class OrderCreatedAnalyticsHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedAnalyticsHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IAnalyticsService _analytics;
 
@@ -98,8 +99,9 @@ public class OrderCreatedAnalyticsHandler : IEventHandler<OrderCreatedEvent>
         _analytics = analytics;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         await _analytics.TrackOrderAsync(
@@ -111,7 +113,7 @@ public class OrderCreatedAnalyticsHandler : IEventHandler<OrderCreatedEvent>
 }
 
 // Handler 3: Sync to external system
-public class OrderCreatedIntegrationHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedIntegrationHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IExternalOrderSystem _external;
 
@@ -120,8 +122,9 @@ public class OrderCreatedIntegrationHandler : IEventHandler<OrderCreatedEvent>
         _external = external;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         await _external.SyncOrderAsync(
@@ -157,7 +160,7 @@ var app = builder.Build();
 Publish events from your action handlers or services:
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IOrderRepository _orders;
     private readonly IDispatcher _dispatcher;
@@ -170,8 +173,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
         _dispatcher = dispatcher;
     }
 
-    public async Task<Guid> HandleAsync(
+    public async ValueTask<Guid> HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Create the order
@@ -193,7 +197,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
             order.TotalAmount,
             order.CreatedAt);
 
-        await _dispatcher.DispatchAsync(@event, cancellationToken);
+        await _dispatcher.DispatchAsync(@event, context.CreateChildContext(), cancellationToken);
 
         return order.Id;
     }
@@ -206,7 +210,7 @@ Here's a minimal working example:
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -245,7 +249,7 @@ public record OrderCreatedEvent(
     DateTime CreatedAt) : IDispatchEvent;
 
 // Action Handler
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IDispatcher _dispatcher;
 
@@ -254,7 +258,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
         _dispatcher = dispatcher;
     }
 
-    public async Task<Guid> HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var orderId = Guid.NewGuid();
         var total = action.Items.Sum(i => i.Price);
@@ -263,7 +267,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 
         // Dispatch event to all handlers
         await _dispatcher.DispatchAsync(
-            new OrderCreatedEvent(orderId, action.CustomerId, total, DateTime.UtcNow),
+            new OrderCreatedEvent(orderId, action.CustomerId, total, DateTime.UtcNow), context.CreateChildContext(),
             ct);
 
         return orderId;
@@ -271,7 +275,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 }
 
 // Event Handler 1: Log the order
-public class OrderCreatedLogHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedLogHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly ILogger<OrderCreatedLogHandler> _logger;
 
@@ -280,23 +284,23 @@ public class OrderCreatedLogHandler : IEventHandler<OrderCreatedEvent>
         _logger = logger;
     }
 
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         _logger.LogInformation(
             "Order {OrderId} created for customer {CustomerId}, total: {Total:C}",
             @event.OrderId, @event.CustomerId, @event.TotalAmount);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
 // Event Handler 2: Track metrics
-public class OrderCreatedMetricsHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedMetricsHandler : IEventHandler<OrderCreatedEvent>
 {
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // In real app: increment counters, update dashboards
         Console.WriteLine($"[Metrics] Order total: {@event.TotalAmount:C}");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -322,7 +326,13 @@ The `Excalibur.Dispatch.Hosting.AspNetCore` package does the whole mapping in on
 
 ## Handler Execution Order
 
-For local event delivery through `LocalMessageBus`, Dispatch invokes each handler before awaiting the collected asynchronous operations. Asynchronous work can overlap, while synchronous work in one invocation can delay the next handler. Dispatch waits for all operations to finish; completion order and execution on separate threads are not guaranteed. Handlers can share scoped dependencies, so they must coordinate shared mutable state.
+For local event delivery through `LocalMessageBus`, the handlers of one event share the dispatch's service scope, so by default Dispatch runs them one after another, in registration order: each handler completes before the next starts, and two handlers that resolve the same scoped service (a connection, a unit of work) never use it at the same time. Every handler runs even when an earlier one throws; a single failure is rethrown as itself and several as an `AggregateException`.
+
+To start every handler before awaiting any, opt in. The shared scoped services must then be safe for concurrent use, and completion order is not guaranteed:
+
+```csharp
+builder.Services.Configure<DispatchOptions>(options => options.Features.RunEventHandlersConcurrently = true);
+```
 
 The following pipeline profiles select middleware; they do not configure event fan-out scheduling:
 
@@ -381,7 +391,7 @@ Handle errors gracefully in your handlers:
 Handle errors gracefully:
 
 ```csharp
-public class ResilientEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class ResilientEventHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly ILogger<ResilientEventHandler> _logger;
 
@@ -390,7 +400,7 @@ public class ResilientEventHandler : IEventHandler<OrderCreatedEvent>
         _logger = logger;
     }
 
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         try
         {
@@ -449,38 +459,34 @@ must not arrive wrapped.
 | `IEventHandler<TEvent>` | Handler interface for events |
 | `DispatchAsync` | Dispatches event to all registered handlers |
 | Multiple handlers | Same event can have many handlers |
-| Local event fan-out | Asynchronous handler work can overlap; no completion-order guarantee |
+| Local event fan-out | Sequential in registration order by default; `Features.RunEventHandlersConcurrently` opts into overlap |
 
 ## Gotchas and Common Mistakes
 
-### Dispatching from inside a handler? Just call `DispatchAsync`
+### Dispatching from inside a handler? Pass `context.CreateChildContext()`
 
-When you dispatch a new message from within an existing handler, `DispatchAsync` automatically creates a child context that propagates correlation IDs, causation chains, and tenant information — there is nothing extra to call:
+When you dispatch a new message from within a handler, pass `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`). The child context carries the parent's correlation ID, causation chain and tenant information:
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IDispatcher _dispatcher;
 
-    public async Task<Guid> HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var orderId = Guid.NewGuid();
 
-        // Called from within a handler, DispatchAsync automatically creates a
-        // child context with proper lineage (fresh MessageId, CausationId set to
-        // the parent's MessageId, propagating correlation/tenant/identity).
+        // The child context has proper lineage: a fresh MessageId, CausationId set
+        // to the parent's MessageId, and the parent's correlation/tenant/identity.
         await _dispatcher.DispatchAsync(
-            new OrderCreatedEvent(orderId, action.CustomerId, 0m, DateTime.UtcNow), ct);
-
-        // To deliberately reuse the parent context instead of childing, pass it
-        // explicitly: DispatchAsync(message, context, ct).
+            new OrderCreatedEvent(orderId, action.CustomerId, 0m, DateTime.UtcNow), context.CreateChildContext(), ct);
 
         return orderId;
     }
 }
 ```
 
-Because `DispatchAsync` auto-childs when invoked from within a handler, the causal chain between parent and child messages is preserved automatically, keeping distributed tracing and debugging straightforward.
+A `DispatchAsync(message, ct)` with no context, written inside a handler, starts a **new root** on a default host: the follow-up carries none of the parent's correlation, causation, tenant or user. Analyzer [DISP009](../diagnostics/DISP009.md) reports that call and offers the fix. Do not pass `context` itself either; that dispatches on the context still carrying the message being handled.
 
 ### Context is scoped per dispatch call
 
@@ -495,7 +501,7 @@ context.SetItem("ProcessedBy", "HandlerA");
 await _dispatcher.DispatchAsync(new AnotherAction(), ct);
 ```
 
-If you need to pass data between related dispatches, rely on `DispatchAsync`'s auto-child behavior (which copies correlation metadata when called from within a handler), or pass data explicitly through the message itself.
+If you need to pass data between related dispatches, dispatch on `context.CreateChildContext()` (which copies correlation metadata from the parent), or pass data explicitly through the message itself.
 
 ## What's Next
 

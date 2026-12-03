@@ -6,6 +6,7 @@
     <Description>HashiCorp Vault integration for the Excalibur framework. Provides IKeyManagementProvider implementation using Transit secrets engine with auto-unseal, AppRole/Kubernetes auth, and cross-datacenter replication.</Description>
     <PackageTags>hashicorp;vault;kms;compliance;encryption;key-management;transit;security</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.Compliance.Abstractions\Excalibur.Compliance.Abstractions.csproj" />

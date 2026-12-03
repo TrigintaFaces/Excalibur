@@ -43,7 +43,7 @@ These stores verify their schema on startup and throw if it is absent. Provision
 run by executing **every** script shipped inside this package under `scripts/`, in numeric order:
 
 ```sh
-for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql; do
+for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql 008_*.sql 009_*.sql 010_*.sql; do
   psql -h host -U user -d database -f "$f"
 done
 ```
@@ -62,6 +62,10 @@ verifier requires tables that only the later scripts create:
 | `005_AddKeyMintLedger.sql` | `erasure_minted_keys` |
 | `006_AddDataSubjectTokenFingerprint.sql` | `erasure_token_fingerprint` |
 | `007_AddRetentionDeclarationLedger.sql` | `erasure_retention_declarations` |
+| `008_AddErasureClaimLease.sql` | column changes only: who holds an erasure request, and until when |
+| `009_AddCertificatePayloadColumns.sql` | column changes only |
+| `010_AddErasureHandleOutcomes.sql` | column changes only: what the erasure established about each key handle |
+| `011_AddErasureSubjectSeal.sql` | `erasure_subject_seals`, and the `abandoned_at` column on `erasure_minted_keys`: the seal an erasure holds on a data subject while it destroys the subject's keys |
 
 **The last two are required, not optional.** The erasure store will not start without
 `erasure_minted_keys`: the erasure enumerates the key handles it destroys from that ledger rather
@@ -79,6 +83,15 @@ right trade — prefer the script.
 
 If you override `SchemaName` or any table name, rename the corresponding objects in the script to
 match.
+
+### Ordering legal holds against key destruction
+
+When the legal-hold store and the erasure store are in one database, a hold that commits before a key's
+destruction decision always blocks that key. Placing a hold and updating one are both ordered. **Both
+connection strings must name the database** (`Database=`) and spell the server the same way: a connection string
+with no database orders nothing, and the server is compared as written. When the ordering is not in force
+the host logs one Warning at start-up giving the reason. A hold write that had to wait for an open key
+decision logs a Warning naming the hold.
 
 ## Requirements
 

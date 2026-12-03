@@ -1,4 +1,5 @@
 ﻿using Company.ExcaliburCqrs.Domain.Aggregates;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -22,7 +23,7 @@ public sealed class CreateOrderCommandHandler : IActionHandler<CreateOrderComman
     }
 
     /// <inheritdoc />
-    public async Task<CreateOrderResult> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+    public async ValueTask<CreateOrderResult> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
     {
         var orderId = Guid.NewGuid();
         var order = Order.Create(orderId, action.ProductId, action.Quantity);

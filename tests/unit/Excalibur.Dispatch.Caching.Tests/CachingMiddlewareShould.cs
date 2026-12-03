@@ -101,9 +101,11 @@ public sealed class CachingMiddlewareShould : IDisposable
 	}
 
 	[Fact]
-	public async Task PassThrough_WhenAttributeCacheableButPolicyRejectsMessageType()
+	public async Task ReturnTheHandlerResult_WhenAPerMessagePolicyRefusesEveryResult()
 	{
-		// Arrange — message has [CacheResult] but a per-message policy says no
+		// Arrange — message has [CacheResult] and a per-message policy that refuses every result. The policy
+		// does not bypass the cache; that a refused result is not STORED is proven against a real cache in
+		// CachingMiddlewareResultPolicyShould.CacheNothingUnderAPolicyThatRefusesEveryResult.
 		var options = new CacheOptions { Enabled = true };
 		var middleware = CreateMiddleware(options);
 		var message = new PublicTestCacheResultAction();
@@ -125,14 +127,15 @@ public sealed class CachingMiddlewareShould : IDisposable
 		var result = await middleware.InvokeAsync(
 			message, context, (_, _, _) => new ValueTask<IMessageResult>(expectedResult), CancellationToken.None);
 
-		// Assert — should pass through because policy rejected caching
+		// Assert — the caller still receives the handler's result
 		result.ShouldBe(expectedResult);
 	}
 
 	[Fact]
-	public async Task PassThrough_WhenGlobalPolicyRejects()
+	public async Task ReturnTheHandlerResult_WhenTheGlobalPolicyRefusesEveryResult()
 	{
-		// Arrange — global policy that rejects everything
+		// Arrange — global policy that refuses every result (non-storage is proven in
+		// CachingMiddlewareResultPolicyShould, against a real cache)
 		var globalPolicy = A.Fake<IResultCachePolicy>();
 		A.CallTo(() => globalPolicy.ShouldCache(A<IDispatchMessage>._, A<object?>._)).Returns(false);
 
@@ -151,7 +154,7 @@ public sealed class CachingMiddlewareShould : IDisposable
 		var result = await middleware.InvokeAsync(
 			message, context, (_, _, _) => new ValueTask<IMessageResult>(expectedResult), CancellationToken.None);
 
-		// Assert — global policy blocks caching, so handler still executes
+		// Assert — the caller still receives the handler's result
 		result.ShouldBe(expectedResult);
 	}
 

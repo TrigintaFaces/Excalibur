@@ -446,6 +446,7 @@ internal sealed class KafkaPartitionProgress
 				{
 					state.Reset();
 					state.Generation++;
+					EndTenure(state);
 				}
 			}
 		}
@@ -467,6 +468,7 @@ internal sealed class KafkaPartitionProgress
 			{
 				state.Reset();
 				state.Generation++;
+				EndTenure(state);
 			}
 		}
 	}
@@ -501,9 +503,37 @@ internal sealed class KafkaPartitionProgress
 	// ponytail: one lock per partition. Contention is bounded by a single receiver's assigned partitions,
 	// and every critical section is a handful of set operations. Partition into striped locks only if a
 	// profile ever shows this seam hot.
+	/// <summary>
+	/// Gets a token cancelled when this consumer's current tenure of <paramref name="partition"/> ends -- the
+	/// partition is revoked, lost, or assigned again -- so work on a record fetched in this tenure can stop.
+	/// </summary>
+	/// <param name="partition">The partition.</param>
+	/// <returns>The current tenure's token.</returns>
+	public CancellationToken GetTenureToken(TopicPartition partition)
+	{
+		ArgumentNullException.ThrowIfNull(partition);
+		var state = _partitions.GetOrAdd(partition, static _ => new PartitionState());
+		lock (state.Gate)
+		{
+			return state.Tenure.Token;
+		}
+	}
+
+	// Called under the partition gate, and the rebalance callbacks also hold the operation gate, so the
+	// cancellation callbacks are run asynchronously: a handler's continuation must not run under either lock.
+	private static void EndTenure(PartitionState state)
+	{
+		var ended = state.Tenure;
+		state.Tenure = new CancellationTokenSource();
+		_ = ended.CancelAsync();
+	}
+
 	private sealed class PartitionState
 	{
 		public Lock Gate { get; } = new();
+
+		/// <summary>Cancelled when the tenure this state belongs to ends.</summary>
+		public CancellationTokenSource Tenure { get; set; } = new();
 
 		/// <summary>Gets or sets the assignment epoch; receipts carry the value current when they were issued.</summary>
 		public long Generation { get; set; }

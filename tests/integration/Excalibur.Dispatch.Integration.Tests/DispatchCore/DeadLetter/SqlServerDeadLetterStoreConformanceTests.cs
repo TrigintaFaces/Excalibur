@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Microsoft.Extensions.Logging.Abstractions;
+using Excalibur.Data.SqlServer;
 using Excalibur.Data.SqlServer.ErrorHandling;
 using Excalibur.Dispatch.ErrorHandling;
 using Excalibur.Testing.Conformance;
@@ -66,6 +68,7 @@ public sealed class SqlServerDeadLetterStoreConformanceTests : DeadLetterStoreCo
 			Microsoft.Extensions.Options.Options.Create(
 				new SqlServerDeadLetterOptions { ConnectionString = _fixture.ConnectionString }),
 			ambientTenant,
+			new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance),
 			EnabledTestLogger.Create<SqlServerDeadLetterStore>());
 
 	/// <inheritdoc />

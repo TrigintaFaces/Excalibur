@@ -131,46 +131,46 @@ ValueTask<IReadOnlyList<StoredEvent>> LoadAsync(
 
 In SQL Server, these are stored as separate indexed columns (`WHERE AggregateId = @id AND AggregateType = @type`). Other providers use the same composite key (CosmosDB partition key, DynamoDB hash key, Firestore collection path).
 
-### Default Stream Naming
+### Declared Stream Names
 
-`AggregateType` defaults to the class name via `GetType().Name`:
+An aggregate declares its stream name with `[MessageName]`, the same attribute an event uses for its
+stored name. There is no derived default: the name is the stream's identity in the store, so it must not
+change when the class is renamed or moved.
 
 ```csharp
-// In AggregateRoot<TKey>:
-public virtual string AggregateType => GetType().Name;
-// e.g., OrderAggregate → "OrderAggregate"
+[MessageName("Sales.Order")]
+public class OrderAggregate : AggregateRoot<Guid>
+{
+    // AggregateType returns "Sales.Order"
+}
 ```
 
-The `EventSourcedRepository` reads this automatically when loading or saving:
+The repository refuses to register an aggregate that declares no name, with a message naming the type.
+Streams written before the name was required were addressed by the class name, so declare
+`[MessageName("OrderAggregate")]` (the existing class name) to keep reading them.
+
+The `EventSourcedRepository` reads the declared name when loading or saving:
 
 ```csharp
 var aggregate = aggregateFactory(aggregateId);
-var aggregateType = aggregate.AggregateType;  // "OrderAggregate"
+var aggregateType = aggregate.AggregateType;  // "Sales.Order"
 var storedEvents = await eventStore.LoadAsync(aggregateId, aggregateType, ...);
 ```
 
-### Customizing Stream Names
+### Stream Keys
 
-Override the `AggregateType` property on your aggregate to control the stream name:
+The stream key is the aggregate id formatted with the invariant culture. A `string` key is used as is;
+any other key type must implement `IFormattable`, and the repository refuses to register one that does
+not. A key's default `ToString()` is never used, because a `record struct OrderId(Guid Value)` prints
+`OrderId { Value = ... }` and renaming the type would orphan every stream:
 
 ```csharp
-public class OrderAggregate : AggregateRoot<Guid>
+public readonly record struct OrderId(Guid Value) : IFormattable
 {
-    // Use a shorter, stable name instead of the class name
-    public override string AggregateType => "Order";
-}
-
-public class CustomerAggregate : AggregateRoot<Guid>
-{
-    // Add a bounded context prefix
-    public override string AggregateType => "Sales.Customer";
+    public string ToString(string? format, IFormatProvider? formatProvider) =>
+        Value.ToString("D", CultureInfo.InvariantCulture);
 }
 ```
-
-:::tip Use stable names
-
-If you rename your aggregate class, the default `GetType().Name` changes — breaking existing streams. Override `AggregateType` with a fixed string to decouple storage from class names.
-:::
 
 ## Optimistic Concurrency
 
@@ -184,13 +184,10 @@ var order = await repository.GetByIdAsync(orderId);
 // Make changes
 order.AddLine("PROD-3", 1, 25.00m);
 
-// Save with expected version
-await eventStore.AppendAsync(
-    aggregateId: orderId,
-    events: order.GetUncommittedEvents(),
-    expectedVersion: 5);  // Must match current version
+// Save: the repository appends with the loaded version as the expected version
+await repository.SaveAsync(order, ct);
 
-// If another process appended events, this throws ConcurrencyException
+// If another process appended events meanwhile, this throws ConcurrencyException
 ```
 
 ### Handling Concurrency Conflicts

@@ -54,7 +54,11 @@ function Get-SourceFence {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate untracked source fence.' }
     $paths = @(@($tracked) + @($untracked) | ForEach-Object { Join-Path $repo $_ }) + @(Get-ChildItem -LiteralPath $PSScriptRoot -File | ForEach-Object FullName)
     $fence = [ordered]@{}
-    foreach ($path in $paths | Sort-Object -Unique) { $fence[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+    # A tracked file deleted in the working tree is recorded as absent, so a run on a tree with an uncommitted
+    # deletion still fences it: the file appearing during the run changes the record.
+    foreach ($path in $paths | Sort-Object -Unique) {
+        $fence[$path] = if (Test-Path -LiteralPath $path -PathType Leaf) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { 'absent' }
+    }
     return $fence
 }
 $before = Get-SourceFence
@@ -135,7 +139,7 @@ try {
     $run = Invoke-Bounded $binary @() 90 'native'
     if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $result.binarySha256) { throw 'Native binary changed during execution.' }
     foreach ($object in $result.nativeObjectHashes) { if ((Get-FileHash -LiteralPath $object.path).Hash -ne $object.sha256) { throw 'Native object changed during execution.' } }
-    $markers = @('PROBE-NATIVE dynamic-code=false json-reflection=false','PROBE-PASS primitive-stage-read','PROBE-PASS generated-header-stage-read','PROBE-PASS source-missing-metadata','PROBE-PASS stage-missing-metadata','PROBE-PASS no-accepted-missing-header-row','PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=5')
+    $markers = @('PROBE-NATIVE dynamic-code=false json-reflection=false','PROBE-PASS primitive-stage-read','PROBE-PASS generated-header-stage-read','PROBE-PASS stage-missing-metadata','PROBE-PASS no-accepted-missing-header-row','PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=4')
     foreach ($marker in $markers) { if (([regex]::Matches($run.stdout, '(?m)^' + [regex]::Escape($marker) + '\r?$')).Count -ne 1) { throw "Missing/duplicate native completeness marker: $marker" } }
     $result.native = 'passed'
 } catch {

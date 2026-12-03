@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using Polly;
 using Polly.Hedging;
+using Polly.Registry;
 
 namespace Excalibur.Dispatch.Resilience.Polly;
 
@@ -31,6 +32,11 @@ public sealed partial class HedgingPolicy
 	/// </summary>
 	/// <param name="options">The hedging options.</param>
 	/// <param name="logger">Optional logger instance.</param>
+	/// <remarks>
+	/// A policy constructed this way builds its pipeline with Polly's defaults: the system clock and no
+	/// telemetry. <c>AddHedgingPolicy</c> resolves it from Polly's registry instead, so it runs on the
+	/// container's <see cref="TimeProvider"/> and emits Polly's telemetry.
+	/// </remarks>
 	public HedgingPolicy(
 		HedgingOptions options,
 		ILogger<HedgingPolicy>? logger = null)
@@ -38,7 +44,25 @@ public sealed partial class HedgingPolicy
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? NullLogger<HedgingPolicy>.Instance;
 
-		_pipeline = BuildPipeline();
+		var builder = new ResiliencePipelineBuilder<object>();
+		Configure(builder);
+		_pipeline = builder.Build();
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="HedgingPolicy"/> class whose pipeline is held by Polly's registry.
+	/// </summary>
+	/// <param name="options">The hedging options.</param>
+	/// <param name="logger">The logger instance.</param>
+	/// <param name="registry">Polly's registry; the pipeline is registered under its own key.</param>
+	internal HedgingPolicy(HedgingOptions options, ILogger<HedgingPolicy>? logger, ResiliencePipelineRegistry<string> registry)
+	{
+		_options = options ?? throw new ArgumentNullException(nameof(options));
+		_logger = logger ?? NullLogger<HedgingPolicy>.Instance;
+		ArgumentNullException.ThrowIfNull(registry);
+
+		// One policy per container (it is registered as a singleton), so the fixed key is never shared.
+		_pipeline = registry.GetOrAddPipeline<object>(ResiliencePipelineBuilders.Hedging, Configure);
 	}
 
 	/// <summary>
@@ -87,10 +111,8 @@ public sealed partial class HedgingPolicy
 			cancellationToken).ConfigureAwait(false);
 	}
 
-	private ResiliencePipeline<object> BuildPipeline()
+	private void Configure(ResiliencePipelineBuilder<object> builder)
 	{
-		var builder = new ResiliencePipelineBuilder<object>();
-
 		_ = builder.AddHedging(new HedgingStrategyOptions<object>
 		{
 			MaxHedgedAttempts = _options.MaxHedgedAttempts,
@@ -106,8 +128,6 @@ public sealed partial class HedgingPolicy
 				return ValueTask.CompletedTask;
 			},
 		});
-
-		return builder.Build();
 	}
 
 	private static bool IsHedgeable(Exception ex) =>

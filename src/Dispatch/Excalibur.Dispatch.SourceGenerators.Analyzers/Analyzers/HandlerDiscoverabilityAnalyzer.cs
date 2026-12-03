@@ -9,31 +9,40 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Excalibur.Dispatch.SourceGenerators.Analyzers;
 
 /// <summary>
-/// Analyzes handler classes for discoverability by source generators.
+/// Reports DISP001 for a handler class the source generator cannot register.
 /// </summary>
 /// <remarks>
 /// <para>
-/// This analyzer reports DISP001 (Warning) and DISP002 (Info) diagnostics for handlers
-/// that may not be properly discovered by the Dispatch source generators.
+/// The generator registers every non-abstract, non-generic class that implements a handler interface, with or
+/// without <c>[AutoRegister]</c>. It cannot register an open generic handler class: the generated
+/// registration names the type in a <c>typeof(...)</c>, which needs closed type arguments. Such a handler is
+/// silently absent from <c>AddDiscoveredHandlers()</c>, so DISP001 names it.
 /// </para>
 /// <para>
-/// DISP001: Handler Not Discoverable - when a handler implements IDispatchHandler but
-/// doesn't have [AutoRegister] attribute and may not be in a scanned assembly.
-/// </para>
-/// <para>
-/// DISP002: Missing AutoRegister Attribute - informational suggestion to add the attribute.
+/// Handler interfaces are resolved by metadata name in the <c>Excalibur.Dispatch</c> namespace; a compilation
+/// that does not reference them is not analyzed.
 /// </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 {
+	private static readonly string[] HandlerInterfaceMetadataNames =
+	[
+		"Excalibur.Dispatch.IActionHandler`1",
+		"Excalibur.Dispatch.IActionHandler`2",
+		"Excalibur.Dispatch.IEventHandler`1",
+		"Excalibur.Dispatch.IDocumentHandler`1",
+		"Excalibur.Dispatch.IStreamingDocumentHandler`2",
+		"Excalibur.Dispatch.IStreamConsumerHandler`1",
+		"Excalibur.Dispatch.IStreamTransformHandler`2",
+		"Excalibur.Dispatch.IProgressDocumentHandler`1",
+	];
+
 	/// <summary>
 	/// Gets the supported diagnostics for this analyzer.
 	/// </summary>
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(
-			DiagnosticDescriptors.HandlerNotDiscoverable,
-			DiagnosticDescriptors.MissingAutoRegisterAttribute);
+		ImmutableArray.Create(DiagnosticDescriptors.HandlerNotDiscoverable);
 
 	/// <summary>
 	/// Initializes the analyzer context.
@@ -44,104 +53,55 @@ public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 		context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
 		context.EnableConcurrentExecution();
 
-		context.RegisterSymbolAction(AnalyzeNamedType, SymbolKind.NamedType);
+		context.RegisterCompilationStartAction(static start =>
+		{
+			var handlerInterfaces = ImmutableHashSet.CreateBuilder<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+			foreach (var name in HandlerInterfaceMetadataNames)
+			{
+				if (start.Compilation.GetTypeByMetadataName(name) is { } symbol)
+				{
+					_ = handlerInterfaces.Add(symbol);
+				}
+			}
+
+			if (handlerInterfaces.Count == 0)
+			{
+				return;
+			}
+
+			var known = handlerInterfaces.ToImmutable();
+			start.RegisterSymbolAction(symbolContext => AnalyzeNamedType(symbolContext, known), SymbolKind.NamedType);
+		});
 	}
 
-	private static void AnalyzeNamedType(SymbolAnalysisContext context)
+	private static void AnalyzeNamedType(SymbolAnalysisContext context, ImmutableHashSet<INamedTypeSymbol> handlerInterfaces)
 	{
 		var namedType = (INamedTypeSymbol)context.Symbol;
 
-		// Only analyze classes that are non-abstract and public/internal
-		if (namedType.TypeKind != TypeKind.Class ||
-			namedType.IsAbstract ||
-			namedType.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected)
+		if (namedType.TypeKind != TypeKind.Class || namedType.IsAbstract || namedType.IsStatic || !IsOpenGeneric(namedType))
 		{
 			return;
 		}
-
-		// Check if it implements any Dispatch handler interface
-		var handlerInterface = GetImplementedHandlerInterface(namedType, context.Compilation);
-		if (handlerInterface == null)
-		{
-			return;
-		}
-
-		// Check for [AutoRegister] attribute
-		var hasAutoRegisterAttribute = HasAutoRegisterAttribute(namedType);
-
-		if (!hasAutoRegisterAttribute)
-		{
-			// Report DISP001: Handler Not Discoverable (Warning)
-			var diagnostic = Diagnostic.Create(
-				DiagnosticDescriptors.HandlerNotDiscoverable,
-				namedType.Locations[0],
-				namedType.Name,
-				handlerInterface.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
-
-			context.ReportDiagnostic(diagnostic);
-
-			// Report DISP002: Missing AutoRegister Attribute (Info)
-			var infoDiagnostic = Diagnostic.Create(
-				DiagnosticDescriptors.MissingAutoRegisterAttribute,
-				namedType.Locations[0],
-				namedType.Name);
-
-			context.ReportDiagnostic(infoDiagnostic);
-		}
-	}
-
-	private static INamedTypeSymbol? GetImplementedHandlerInterface(
-		INamedTypeSymbol namedType,
-		Compilation compilation)
-	{
-		// Look for IDispatchHandler<T> interface
-		var dispatchHandlerInterface = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IDispatchHandler`1")
-			?? compilation.GetTypeByMetadataName("Excalibur.Dispatch.Delivery.IDispatchHandler`1");
 
 		foreach (var iface in namedType.AllInterfaces)
 		{
-			if (iface.IsGenericType &&
-				SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, dispatchHandlerInterface))
+			if (handlerInterfaces.Contains(iface.OriginalDefinition))
 			{
-				return iface;
+				context.ReportDiagnostic(Diagnostic.Create(
+					DiagnosticDescriptors.HandlerNotDiscoverable,
+					namedType.Locations[0],
+					namedType.Name,
+					iface.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+				return;
 			}
 		}
-
-		// Also check for IActionHandler<T> and IStreamingDocumentHandler<T,U>
-		var actionHandlerInterface = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IActionHandler`1");
-		if (actionHandlerInterface != null)
-		{
-			foreach (var iface in namedType.AllInterfaces)
-			{
-				if (iface.IsGenericType &&
-					SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, actionHandlerInterface))
-				{
-					return iface;
-				}
-			}
-		}
-
-		var streamingHandlerInterface = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IStreamingDocumentHandler`2");
-		if (streamingHandlerInterface != null)
-		{
-			foreach (var iface in namedType.AllInterfaces)
-			{
-				if (iface.IsGenericType &&
-					SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, streamingHandlerInterface))
-				{
-					return iface;
-				}
-			}
-		}
-
-		return null;
 	}
 
-	private static bool HasAutoRegisterAttribute(INamedTypeSymbol namedType)
+	private static bool IsOpenGeneric(INamedTypeSymbol type)
 	{
-		foreach (var attribute in namedType.GetAttributes())
+		for (var current = type; current is not null; current = current.ContainingType)
 		{
-			if (attribute.AttributeClass?.Name is "AutoRegisterAttribute" or "AutoRegister")
+			if (current.TypeParameters.Length > 0)
 			{
 				return true;
 			}

@@ -1,6 +1,8 @@
 using Excalibur.Compliance;
 
 
+using Excalibur.Dispatch.Resilience;
+
 namespace Excalibur.Dispatch.Security.Tests;
 
 /// <summary>
@@ -25,8 +27,6 @@ public sealed class SecurityOptionsShould : UnitTestBase
 		options.Encryption.EncryptionAlgorithm.ShouldBe(EncryptionAlgorithm.Aes256Gcm);
 		options.Signing.EnableSigning.ShouldBeFalse();
 		options.Signing.SigningAlgorithm.ShouldBe(SigningAlgorithm.HMACSHA256);
-		options.RateLimiting.EnableRateLimiting.ShouldBeFalse();
-		options.RateLimiting.RateLimitAlgorithm.ShouldBe(RateLimitAlgorithm.TokenBucket);
 		options.Authentication.EnableAuthentication.ShouldBeFalse();
 
 		// Not an Enable flag: this decides how authentication behaves once composed, not whether it is
@@ -112,42 +112,6 @@ public sealed class SecurityOptionsShould : UnitTestBase
 
 		// Assert
 		options.Signing.SigningAlgorithm.ShouldBe(SigningAlgorithm.HMACSHA512);
-	}
-
-	[Fact]
-	public void EnableRateLimiting_CanBeDisabled()
-	{
-		// Arrange
-		var options = new SecurityOptions();
-
-		// Act
-		options.RateLimiting.EnableRateLimiting = false;
-
-		// Assert
-		options.RateLimiting.EnableRateLimiting.ShouldBeFalse();
-	}
-
-	[Fact]
-	public void RateLimitAlgorithm_CanBeChangedToSlidingWindow()
-	{
-		// Arrange
-		var options = new SecurityOptions();
-
-		// Act
-		options.RateLimiting.RateLimitAlgorithm = RateLimitAlgorithm.SlidingWindow;
-
-		// Assert
-		options.RateLimiting.RateLimitAlgorithm.ShouldBe(RateLimitAlgorithm.SlidingWindow);
-	}
-
-	[Fact]
-	public void DefaultRateLimits_IsInitialized()
-	{
-		// Arrange & Act
-		var options = new SecurityOptions();
-
-		// Assert
-		_ = options.RateLimiting.DefaultRateLimits.ShouldNotBeNull();
 	}
 
 	[Fact]

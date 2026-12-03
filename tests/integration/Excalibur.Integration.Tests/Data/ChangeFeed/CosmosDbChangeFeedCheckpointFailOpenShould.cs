@@ -42,7 +42,7 @@ namespace Excalibur.Integration.Tests.Data.ChangeFeed;
 /// <b>Fault injection seam:</b> the change feed itself (the documents container) is REAL Cosmos -- that is
 /// what "the subscription keeps delivering events" actually has to prove. The checkpoint-save FAILURE is
 /// injected via <see cref="FaultInjectingCheckpointStore"/>, a thin decorator around the real
-/// <see cref="CosmosDbChangeFeedCheckpointStore"/> that can be told to throw on <c>SaveAsync</c> while still
+/// <see cref="CosmosDbChangeFeedCheckpointStore"/> that can be told to throw on <c>AdvanceAsync</c> while still
 /// forwarding <c>LoadAsync</c> to the real, persisted checkpoint. This controls exactly the condition under
 /// test (a checkpoint-save fault) without needing to induce an actual emulator failure (e.g. RU
 /// exhaustion), while everything the ruling's SAFETY arm actually cares about -- the change-feed
@@ -150,7 +150,7 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 
 		faultStore.SaveAttempts.ShouldBeGreaterThan(0,
 			"the fault-injecting store was never asked to save a checkpoint, so this run proves nothing "
-			+ "about the fail-open path -- the subscription must call SaveAsync after processing a page.");
+			+ "about the fail-open path -- the subscription must call AdvanceAsync after processing a page.");
 
 		// The failure was logged at Warning via the reserved ChangeFeedError event id.
 		logger.Entries.ShouldContain(
@@ -223,9 +223,9 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 
 			// End this run on the condition the SECOND run actually depends on -- a checkpoint that is
 			// durably READABLE -- instead of on elapsed time. The subscription's checkpoint key is
-			// restart-invariant (`cf-{container.Id}`, deliberately not the per-instance SubscriptionId),
+			// restart-invariant (database, container and document type; deliberately not the per-instance SubscriptionId),
 			// which is the whole reason run 2 is able to find it.
-			var checkpointKey = $"cf-{container.Id}";
+			var checkpointKey = $"cf|{container.Database.Id}|{container.Id}|{typeof(FailOpenDoc)}";
 			var persisted = await WaitHelpers.WaitUntilAsync(
 				async () => await store1.LoadAsync(checkpointKey, cts1.Token).ConfigureAwait(false) is not null,
 				TimeSpan.FromSeconds(30),
@@ -327,7 +327,7 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 	}
 
 	/// <summary>
-	/// Decorates a real <see cref="IChangeFeedCheckpointStore"/> so <c>SaveAsync</c> can be told to
+	/// Decorates a real <see cref="IChangeFeedCheckpointStore"/> so <c>AdvanceAsync</c> can be told to
 	/// throw on demand, while <c>LoadAsync</c> always forwards to the real store. This is the fault
 	/// injection seam: the change feed itself stays real Cosmos; only the checkpoint-save fault is
 	/// synthetic and controlled.
@@ -346,7 +346,11 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 		public Task<string?> LoadAsync(string subscriptionId, CancellationToken cancellationToken) =>
 			_inner.LoadAsync(subscriptionId, cancellationToken);
 
-		public Task SaveAsync(string subscriptionId, string continuationToken, CancellationToken cancellationToken)
+		public Task<Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome> AdvanceAsync(
+			string subscriptionId,
+			string? expectedContinuationToken,
+			string newContinuationToken,
+			CancellationToken cancellationToken)
 		{
 			Interlocked.Increment(ref _saveAttempts);
 
@@ -356,7 +360,7 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 					"Injected checkpoint-save failure (Excalibur_Dispatch-kb1u1u real-infra lock).");
 			}
 
-			return _inner.SaveAsync(subscriptionId, continuationToken, cancellationToken);
+			return _inner.AdvanceAsync(subscriptionId, expectedContinuationToken, newContinuationToken, cancellationToken);
 		}
 	}
 }

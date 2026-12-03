@@ -5,6 +5,8 @@ using System.Diagnostics.Metrics;
 
 using Excalibur.Dispatch.Transport;
 
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Excalibur.Dispatch.Transport.Tests;
 
 /// <summary>
@@ -23,12 +25,15 @@ public sealed class TransportConnectionGaugeShould : IDisposable
 	private const string GaugeName = "dispatch.transport.connection_status";
 
 	private readonly string _transport = "gauge-probe-" + Guid.NewGuid().ToString("N");
+	private readonly ServiceProvider _provider = new ServiceCollection().AddMetrics().BuildServiceProvider();
+	private readonly TransportMeter _meter;
 	private readonly MeterListener _listener = new();
 	private readonly List<Measurement<int>> _observed = [];
 	private bool _disposed;
 
 	public TransportConnectionGaugeShould()
 	{
+		_meter = new TransportMeter(_provider.GetRequiredService<IMeterFactory>());
 		_listener.InstrumentPublished = (instrument, listener) =>
 		{
 			if (instrument.Name == GaugeName)
@@ -56,8 +61,9 @@ public sealed class TransportConnectionGaugeShould : IDisposable
 		}
 
 		_disposed = true;
-		TransportMeter.RemoveTransport(_transport);
+		_meter.RemoveTransport(_transport);
 		_listener.Dispose();
+		_provider.Dispose();
 	}
 
 	/// <summary>
@@ -77,7 +83,7 @@ public sealed class TransportConnectionGaugeShould : IDisposable
 	[Fact]
 	public void ReportDisconnectedOnceThatIsKnown()
 	{
-		TransportMeter.UpdateTransportState(_transport, "kafka", isConnected: false);
+		_meter.UpdateTransportState(_transport, "kafka", isConnected: false);
 
 		_listener.RecordObservableInstruments();
 
@@ -91,7 +97,7 @@ public sealed class TransportConnectionGaugeShould : IDisposable
 	[Fact]
 	public void ReportConnectedOnceThatIsKnown()
 	{
-		TransportMeter.UpdateTransportState(_transport, "kafka", isConnected: true);
+		_meter.UpdateTransportState(_transport, "kafka", isConnected: true);
 
 		_listener.RecordObservableInstruments();
 

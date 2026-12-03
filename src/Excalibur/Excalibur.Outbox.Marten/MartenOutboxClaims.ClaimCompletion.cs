@@ -99,14 +99,14 @@ internal static partial class MartenOutboxClaims
 
     internal static async Task<bool> TransitionAcquisitionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string schema, string table, string id, string acquisition, TimeSpan timeout, bool sent,
-        int floorSeconds, DateTimeOffset? requested, CancellationToken token)
+        int floorSeconds, double? requestedDelaySeconds, CancellationToken token)
     {
         await using var command = new NpgsqlCommand($"""
             UPDATE {Qualify(schema, table)}
             SET dispatcher_id = CASE WHEN @Sent THEN @Terminal ELSE @Released END,
                 claimed_at = CASE WHEN @Sent THEN clock_timestamp() ELSE TIMESTAMPTZ 'epoch' END,
                 next_attempt_at = CASE WHEN @Sent THEN NULL ELSE
-                    GREATEST(clock_timestamp() + make_interval(secs => @Floor), @Requested) END
+                    clock_timestamp() + make_interval(secs => GREATEST(@Floor::float8, COALESCE(@Delay, 0))) END
             WHERE message_id = @Id AND dispatcher_id = @Acquisition
               AND claimed_at > clock_timestamp() - make_interval(secs => @Timeout)
             RETURNING message_id;
@@ -118,7 +118,7 @@ internal static partial class MartenOutboxClaims
         command.Parameters.AddWithValue("Terminal", TerminalDispatcherId);
         command.Parameters.AddWithValue("Released", "__excalibur_released__");
         command.Parameters.AddWithValue("Floor", floorSeconds);
-        command.Parameters.Add("Requested", NpgsqlTypes.NpgsqlDbType.TimestampTz).Value = requested is { } value ? value.ToUniversalTime() : DBNull.Value;
+        command.Parameters.Add("Delay", NpgsqlTypes.NpgsqlDbType.Double).Value = requestedDelaySeconds is { } delay ? delay : DBNull.Value;
         return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is not null;
     }
 #pragma warning restore CA2100

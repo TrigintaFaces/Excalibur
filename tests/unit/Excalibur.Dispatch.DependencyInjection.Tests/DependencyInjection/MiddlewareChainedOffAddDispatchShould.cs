@@ -269,7 +269,7 @@ public sealed class MiddlewareChainedOffAddDispatchShould
 		var context = provider.GetRequiredService<IMessageContextFactory>().CreateContext();
 		context.MessageId = Guid.NewGuid().ToString("N");
 
-		return dispatcher.DispatchAsync(action, context, TestContext.Current.CancellationToken);
+		return dispatcher.DispatchAsync(action, context, TestContext.Current.CancellationToken).AsTask();
 	}
 
 	internal sealed class ProbeTrace
@@ -325,10 +325,10 @@ public sealed class MiddlewareChainedOffAddDispatchShould
 
 	internal sealed class ProbeActionHandler(ProbeActionHandler.Recorder recorder) : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record();
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 
 		internal sealed class Recorder
@@ -345,12 +345,12 @@ public sealed class MiddlewareChainedOffAddDispatchShould
 
 	internal sealed class FailOnceActionHandler(FailOnceActionHandler.Recorder recorder) : IActionHandler<FailOnceAction>
 	{
-		public Task HandleAsync(FailOnceAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FailOnceAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Transient by the default failure classifier, so the retry middleware retries it.
 			return recorder.Record() == 1
 				? throw new TimeoutException("first attempt fails transiently")
-				: Task.CompletedTask;
+				: ValueTask.CompletedTask;
 		}
 
 		internal sealed class Recorder

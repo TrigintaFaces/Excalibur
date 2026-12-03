@@ -70,9 +70,33 @@ public interface IEventStoreErasure
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The number of events that were erased.</returns>
 	/// <remarks>
+	/// <para>
 	/// Confined to the ambient tenant established for this store instance: tombstones events only in the
 	/// caller's own tenant's stream for <paramref name="aggregateId"/>, and cannot reach or be triggered
 	/// by another tenant's stream under the same identifier.
+	/// </para>
+	/// <para>
+	/// <b>IMPLEMENTATION OBLIGATION — THIS MUST BE ALL-OR-NOTHING.</b> An interrupted erase must leave the
+	/// stream exactly as it was. It must not leave some events tombstoned and others carrying payloads,
+	/// and that is not a quality preference: <see cref="IsErasedAsync"/> answers EXISTENTIALLY — it reports
+	/// erased when ANY event in the stream carries the tombstone marker — so a partly-tombstoned stream
+	/// reports itself FULLY ERASED while the surviving events still hold personal data, and a projection
+	/// ordered globally still folds them. The erasure then completes, a certificate can be signed over it,
+	/// and nothing downstream ever learns.
+	/// </para>
+	/// <para>
+	/// The existential form of <see cref="IsErasedAsync"/> is CORRECT, and it is correct only because this
+	/// obligation holds. Every shipped relational provider satisfies it by erasing in a single statement,
+	/// which is why the dependency has never been visible. An implementation that applies the erase
+	/// per-document, per-partition or per-shard does NOT satisfy it by default and must take a transaction
+	/// or session to do so. Do not resolve a conflict here by weakening the predicate: that would make one
+	/// provider answer a different question from the others about the same contract, and would silently
+	/// redefine erasure for a stream whose events were resurrected after the fact.
+	/// </para>
+	/// <para>
+	/// A conformance arm for this must CONSTRUCT a partly-tombstoned stream. A stream erased normally in one
+	/// call never reaches that state, so an arm over a normally-erased stream passes against the defect.
+	/// </para>
 	/// </remarks>
 	Task<int> EraseEventsAsync(
 		string aggregateId,

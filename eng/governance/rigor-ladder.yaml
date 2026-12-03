@@ -46,7 +46,23 @@ conventions:
 seams:
   - name: outbox
     architecture_md: src/Excalibur/Excalibur.Outbox/ARCHITECTURE.md
-    implemented_by: ["src/Excalibur/Excalibur.Outbox.*/"]
+    # RULED 2026-11-22: the abstractions directory is added because the files DEFINING this
+    # guarantee resolved to no seam at all. --for-files on IPreparedOutboxStage.cs and
+    # OutboxStageResult.cs answered "none of the 2 path(s) sit on a laddered seam", while a
+    # provider file under the glob below correctly reported catastrophic/R3+R4 owed. A
+    # reassuring wrong answer, in the lookup whose whole job is to prevent one. Same class as
+    # the provider-sibling defect already recorded in rigor-ladder.md, recurring one package
+    # further in: a contract package is not a child of the implementation directory either.
+    # Scoped to the Outbox/ subdirectory, not the whole Abstractions package -- all 54 files
+    # there are outbox contracts (atomic claim, fencing, prepared submission), and naming a
+    # wrong seam is worse than naming none.
+    # Excalibur.EventSourcing/Outbox/ is listed because the reconciler that discharges the
+    # append-committed-but-never-staged obligation lives there, not in an Excalibur.Outbox.* package:
+    # it reads the global stream and stages into the outbox, so the guarantee it implements is THIS
+    # seam's. Without the glob those files resolve to the first of three seams that share
+    # Excalibur.EventSourcing/ARCHITECTURE.md, and the lookup names a projection-read rationale for
+    # code whose failure mode is a message that was never sent.
+    implemented_by: ["src/Excalibur/Excalibur.Outbox.*/", "src/Dispatch/Excalibur.Dispatch.Abstractions/Outbox/", "src/Excalibur/Excalibur.EventSourcing/Outbox/"]
     blast_radius: catastrophic
     why: "An atomic claim that is inert publishes one message twice, or marks sent a message never sent. Silent at the consumer."
     met: [R1, R2]
@@ -123,6 +139,52 @@ seams:
     # abstracts away time, leases and grace periods, and it ASSUMES each provider's mint is atomic
     # rather than checking it. A reader who needs the fence argument should read that block first.
 
+  # NEW SEAM, RULED 2026-11-22. Split out of the overloaded event-sourcing row below rather than
+  # widening it, because that row's own SCOPE WARNING already admits it stands in for several
+  # guarantees and its count does not close (it says SEVEN and enumerates SIX). Widening an
+  # overloaded row makes the single met/unmet verdict cover more, which is the wrong direction.
+  # Blast radius is CATASTROPHIC by the ladder's own discriminator -- silence, not severity: the
+  # fixed read returned hollow or wrong read models with no exception, undetectable by a consumer
+  # from outside. The manifest already classes the two ElasticSearch projection seams catastrophic
+  # for exactly this class, so classing the relational path lower would be inconsistent.
+  # R2 IS DELIBERATELY NOT CLAIMED. The read-shape guarantee is not yet stated in falsifiable terms
+  # in any ARCHITECTURE.md, so claiming R2 met would be the artifact-exists-is-not-rung-discharged
+  # trap this manifest warns about. Declaring it unmet RAISES enumerated debt by three rungs, which
+  # is the honest direction: the guarantee existed undeclared before.
+  - name: relational-projection-read
+    architecture_md: src/Excalibur/Excalibur.EventSourcing/ARCHITECTURE.md
+    implemented_by: ["src/Excalibur/Excalibur.EventSourcing.Postgres/", "src/Excalibur/Excalibur.EventSourcing.SqlServer/", "src/Excalibur/Excalibur.EventSourcing.Oracle/", "src/Excalibur/Excalibur.EventSourcing.Sqlite/"]
+    blast_radius: catastrophic
+    why: "A projection read that returns a hollow or wrong read model raises no exception and logs nothing, so a consumer serves incorrect data and nothing downstream ever learns the read model was never materialised."
+    met: [R1]
+    unmet: [R2, R3, R4]
+
+  # NEW SEAM, RULED 2026-11-22. The snapshot store carries a real guarantee -- monotone upsert,
+  # already stated in falsifiable terms in this ARCHITECTURE.md -- and it is NOT among the
+  # guarantees the event-sourcing row's SCOPE WARNING enumerates, so the gate could not see that
+  # snapshots owed anything.
+  # RUNG IS R3, NOT R4, AND THE BOUNDARY IS PART OF THE RULING: a dropped snapshot loses no consumer
+  # data, because a snapshot is derived state with no independent value and the stream remains the
+  # record. THAT HOLDS ONLY WHILE THE FRAMEWORK NEVER TRIMS EVENTS BELOW A SNAPSHOT. If tiered
+  # storage deletes hot events under a snapshot, the snapshot becomes the sole source for that
+  # prefix and this radius goes CATASTROPHIC. Anyone enabling a cold-tier deletion policy under
+  # snapshots must re-rule this row before shipping it, not after.
+  - name: serverless-invocation-context
+    architecture_md: src/Dispatch/Excalibur.Dispatch.Hosting.Serverless.Abstractions/ARCHITECTURE.md
+    implemented_by: ["src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/", "src/Dispatch/Excalibur.Dispatch.Hosting.AzureFunctions/", "src/Dispatch/Excalibur.Dispatch.Hosting.GoogleCloudFunctions/"]
+    blast_radius: high
+    why: "A request id shared by invocations merges a consumer's idempotency and correlation keys, and a deadline that never approaches lets deadline-bounded work run into a platform kill; both are visible only in production."
+    met: [R1, R2]
+    unmet: [R3]
+
+  - name: snapshot-monotone-upsert
+    architecture_md: src/Excalibur/Excalibur.EventSourcing/ARCHITECTURE.md
+    implemented_by: ["src/Excalibur/Excalibur.EventSourcing.Redis/", "src/Excalibur/Excalibur.EventSourcing.CosmosDb/"]
+    blast_radius: high
+    why: "A non-monotone upsert silently replaces a newer snapshot with an older one; the aggregate then rehydrates from a stale base and replays fewer events than it owes, with no error raised."
+    met: [R1, R2]
+    unmet: [R3]
+
   - name: event-sourcing
     architecture_md: src/Excalibur/Excalibur.EventSourcing/ARCHITECTURE.md
     implemented_by: ["src/Excalibur/Excalibur.EventSourcing.*/"]
@@ -134,11 +196,18 @@ seams:
     models: ["spec/tla/EventStoreGlobalPosition.tla", "spec/tla/cooperative-projection/CooperativeProjection.tla", "spec/tla/subscription-roster/SubscriptionRoster.tla", "spec/tla/subscription-roster/BindingLifetime.tla"]
     blast_radius: catastrophic
     why: "A lost or misordered append is unrecoverable: the stream IS the record, there is no second copy to reconcile against."
-    # SCOPE WARNING -- this ONE row covers SEVEN guarantees, because the manifest's unit is the FILE and
-    # this ARCHITECTURE.md declares seven: tenant isolation, atomic append, append reporting, stored
-    # message identity, global stream ordering, and position-conditional projection writes. The `why`
-    # above describes only the append. `met: [R1, R2]` is therefore a single verdict over all seven, and
-    # a vacuous R2 arm on any one of them still reads as met here.
+    # SCOPE WARNING -- this ONE row covers SIX guarantees, because the manifest's unit is the FILE and
+    # this ARCHITECTURE.md declares six that remain here: tenant isolation, atomic append, append
+    # reporting, stored message identity, global stream ordering, and position-conditional projection
+    # writes. The `why` above describes only the append. `met: [R1, R2]` is therefore a single verdict
+    # over all six, and a vacuous R2 arm on any one of them still reads as met here.
+    #
+    # CORRECTED 2026-11-22: this warning read "SEVEN guarantees ... declares seven" and then enumerated
+    # SIX. Its own count did not close, which is the defect it exists to warn about, committed in the
+    # warning itself. The number is now the length of the list beneath it. Two further guarantees
+    # declared in this same file were NOT in that enumeration and are now their own rows above --
+    # snapshot-monotone-upsert and relational-projection-read -- so they are no longer covered by this
+    # row's single verdict. Do not re-add them here.
     #
     # It also makes the artifact-exists-is-not-rung-discharged trap STRUCTURAL rather than hypothetical:
     # tests/property/Excalibur.EventSourcing.Properties/PositionedProjectionProperties.cs matches the
@@ -230,6 +299,41 @@ seams:
     architecture_md: src/Excalibur/Excalibur.Cdc.SqlServer/ARCHITECTURE.md
     blast_radius: catastrophic
     why: "A per-table checkpoint that advances past a change the handler never completed drops it silently, and a demoted leader's write would do the same."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: cdc-core
+    architecture_md: src/Excalibur/Excalibur.Cdc/ARCHITECTURE.md
+    blast_radius: catastrophic
+    why: "The shared fault decision is the only thing between a handler throw and a checkpoint advanced past the change; a wrong answer drops the change silently in every provider at once."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: cdc-cosmosdb
+    architecture_md: src/Excalibur/Excalibur.Cdc.CosmosDb/ARCHITECTURE.md
+    blast_radius: catastrophic
+    why: "A continuation token saved past an unhandled change loses it permanently, and the checkpoint looks healthy afterwards."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: cdc-dynamodb
+    architecture_md: src/Excalibur/Excalibur.Cdc.DynamoDb/ARCHITECTURE.md
+    blast_radius: catastrophic
+    why: "A shard sequence number checkpointed past an unhandled record loses it permanently, and the checkpoint looks healthy afterwards."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: cdc-firestore
+    architecture_md: src/Excalibur/Excalibur.Cdc.Firestore/ARCHITECTURE.md
+    blast_radius: catastrophic
+    why: "A watermark advanced past a change that was never handled filters it out on every restart, silently."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: cdc-mongodb
+    architecture_md: src/Excalibur/Excalibur.Cdc.MongoDB/ARCHITECTURE.md
+    blast_radius: catastrophic
+    why: "A resume token saved past an unhandled change loses it permanently, and the checkpoint looks healthy afterwards."
     met: [R1, R2]
     unmet: [R3, R4]
 
@@ -327,10 +431,26 @@ seams:
       the next key, stop the loop, keep a completed certificate unreachable, and record how many keys
       had already gone. The implementation already states exactly that, in prose, for LEGAL HOLDS -- the
       window is irreducible, so it is bounded to a single key and made loud -- while the retention
-      obligation is read once from a frozen snapshot outside the loop. Two obligations of one shape, one
-      bounded and loud, the other unbounded and silent; under the silence-not-severity discriminator the
-      silent one is the serious half, and that is a finding about shipped behaviour rather than a
-      modelling result.
+      obligation IS re-read per key at ErasureService.cs:1534. CORRECTED 2026-11-21 BY A LAMPORT REVIEW.
+      The superseded wording read 'the retention obligation is read once from a frozen snapshot outside
+      the loop. Two obligations of one shape, one bounded and loud, the other unbounded and silent' --
+      both halves wrong, and the correction makes this seam's record WORSE rather than better, which is
+      why it is kept in full. The per-key re-read exists, and against the shipped registry it is
+      UNSATISFIABLE rather than merely weak: destroyedHandleToType is populated at :789 only for types
+      whose TryGetRetention answered false at :769, and the shipped registry is a frozen dictionary built
+      from IOptions at construction, so the guard is P and not-P. It is live only for a consumer-supplied
+      mutating registry, which the public interface plus TryAdd registration permits. The protection
+      against a stale DEPLOYMENT view is a different mechanism -- the ledger comparison, which runs TWICE,
+      at :589 and :910, and only the later call is the safety one -- and it is a check-then-act with no
+      fence: a declaration landing in the ledger after :910 returns and before the loop reaches the
+      covered key is observed by nothing, errors stays empty, and the request is attested Completed with a
+      signed certificate. WORSE, AND WITH NO RACE AT ALL: ErasureRetentionAdvanceLatch has exactly one
+      caller, ErasureSchedulerBackgroundService.cs:170, and AddGdprErasure does not register the
+      scheduler, so a consumer who declares a retention without AddErasureScheduler never advances the
+      ledger and every erasure on that deployment destroys retained keys silently. Tracked, P0, with the
+      behaviour UNVERIFIED and the consumer-facing disposition owned by the requirements owner. The
+      ARCHITECTURE.md claim that each instance records its own once per process is false for an instance
+      with no scheduler.
       Mechanism 4's safety necessity remains unmeasured and this arm does not measure it: the claim
       enters only through the enumeration guard, which holds on both settings when there is one request,
       so independence is by construction.
@@ -371,9 +491,20 @@ seams:
   - name: dispatch-pipeline
     architecture_md: src/Dispatch/Excalibur.Dispatch/ARCHITECTURE.md
     blast_radius: catastrophic
-    why: "A middleware silently skipped or reordered produces no error. An authorization middleware that did not run looks exactly like one that ran and permitted. This row also covers scheduled-occurrence execution, whose failures are silent in the same way: an occurrence admitted by two hosts runs twice with nothing downstream learning, and one admitted by none is simply never dispatched."
+    why: "A middleware silently skipped or reordered produces no error. An authorization middleware that did not run looks exactly like one that ran and permitted."
     met: [R1, R2]
     unmet: [R3, R4]
+
+  - name: dispatch-scheduling
+    architecture_md: src/Dispatch/Excalibur.Dispatch/Delivery/Scheduling/ARCHITECTURE.md
+    # The schedule-store contracts live in the abstractions package and the durable provider in
+    # Excalibur.Data.SqlServer; neither is a child of the doc directory, so both are named.
+    implemented_by: ["src/Dispatch/Excalibur.Dispatch.Abstractions/Delivery/Scheduling/", "src/Excalibur/Excalibur.Data.SqlServer/Scheduling/"]
+    blast_radius: catastrophic
+    why: "An occurrence admitted by two hosts runs twice with nothing downstream learning, and one retired without a successful dispatch is simply never run; both look like a healthy schedule."
+    met: [R1]
+    # R2 is unmet: the guarantee is written down, but no arm is recorded going RED when it breaks.
+    unmet: [R2, R3, R4]
 
   - name: transport-settlement
     architecture_md: src/Dispatch/Excalibur.Dispatch.Transport.Abstractions/ARCHITECTURE.md
@@ -383,6 +514,30 @@ seams:
     met: [R1, R2]
     unmet: [R3, R4]
 
+  - name: separation-of-duties
+    architecture_md: src/Excalibur/Excalibur.A3.Governance/ARCHITECTURE.md
+    # RULED 2026-11-25 by SoftwareArchitect. Catastrophic by the silence discriminator, not by
+    # severity: two concurrent grant writes for one user could each pass the decision and together
+    # complete a forbidden pair, and with detective scanning turned off nothing ever reports it.
+    # (Corrected 2026-11-25: this comment said detective scanning is off "by default". It is not --
+    # SoDOptions.EnableDetectiveScanning defaults to true. The classification stands, because a
+    # consumer may turn it off and preventive enforcement is the control they are told to rely on.)
+    # A regulated consumer hands this control to an auditor. Implemented in this package only;
+    # grant stores elsewhere are wrapped by the decorator here, so they carry no obligation of their own.
+    #
+    # R4 IS MODELLED AND STILL LISTED UNMET, FOR ONE REASON ONLY: rungs are cumulative and R3 is unmet.
+    # spec/tla/SoDGrantWrite.tla carries a SCOPE statement and is checked by spec/tla/check-models.sh:
+    # with check-after-commit and self-revocation, NoForbiddenPair and Attributable HOLD (3 writers,
+    # 3 grants, an external revoker); decide-then-write, a stale check-after read, and a writer that
+    # stops between write and check each VIOLATE NoForbiddenPair, as required. Claiming R4 here with
+    # R3 unmet would fail this gate ("Rungs are cumulative"). Move R4 to met in the same change that
+    # discharges R3 -- a property suite whose generator produces concurrent conflicting writes.
+    models: ["spec/tla/SoDGrantWrite.tla"]
+    implemented_by: ["src/Excalibur/Excalibur.A3.Governance/SeparationOfDuties/"]
+    blast_radius: catastrophic
+    why: "Concurrent grant writes for one user can each pass the pre-write decision; only the check after the commit stops them completing a forbidden duty pair, which nothing would report with detective scanning off."
+    met: [R1, R2]
+    unmet: [R3, R4]
   - name: audit-logging
     architecture_md: src/Excalibur/Excalibur.AuditLogging/ARCHITECTURE.md
     # RULED 2026-11-10. The guarantee is that a broken hash chain is DETECTABLE on verification, so
@@ -395,8 +550,115 @@ seams:
     # matched a hash search on hmac.ComputeHash in SentinelAuditExporter, which authenticates the
     # request to the ingestion API and has nothing to do with the audit chain. Grepping for "hash"
     # finds cryptography, not participation; read the hit.
-    implemented_by: ["src/Excalibur/Excalibur.AuditLogging.Postgres/", "src/Excalibur/Excalibur.AuditLogging.SqlServer/"]
-    blast_radius: high
-    why: "A broken hash chain is detectable by the consumer on verification, but only after the fact."
+    # EXTENDED 2026-11-29 by SoftwareArchitect. The list above was ruled while the CHAIN was the
+    # property. The seam is catastrophic because of the EXPORT (see the reclassification below), and
+    # an export is served by whatever a consumer's query reads THROUGH, not only by the stores that
+    # carry the chain. Excalibur.Security.AuditLogging is such a path: SqlSecurityEventStore pages
+    # an IAuditStore, filters by severity and truncates to the caller's limit, so it can omit a
+    # committed record on its own. Until this line named it, the lookup an agent runs before
+    # touching that file answered "none of the path(s) sit on a laddered seam". The seven
+    # forwarders stay out for the reason given above: they neither establish the chain nor answer
+    # a consumer's export.
+    implemented_by: ["src/Excalibur/Excalibur.AuditLogging.Postgres/", "src/Excalibur/Excalibur.AuditLogging.SqlServer/", "src/Excalibur/Excalibur.Security.AuditLogging/"]
+    # RECLASSIFIED 2026-11-19 by SoftwareArchitect at design time. Superseded, quoted so a reader
+    # who absorbed it recognises it: blast_radius was "high", why was "A broken hash chain is
+    # detectable by the consumer on verification, but only after the fact."
+    #
+    # That why is TRUE ABOUT THE CHAIN AND SILENT ABOUT THE EXPORT, which is where the exposure
+    # is. Chain verification is a separate pass over a sequence range; it never examines what a
+    # consumer export returned, so an export defect is not detectable by verification at all --
+    # not late, not ever. The old why made the seam sound covered by its own strongest property.
+    blast_radius: catastrophic
+    why: >-
+      An audit export can silently omit a committed record, or return one twice, and report
+      success. The read path pages by OFFSET over a set that concurrent writes and the scheduled
+      purge both mutate: an append shifts rows later and duplicates one, a purge shifts them
+      earlier and drops one. Neither needs clock skew, a late commit, or any concurrency between
+      writers -- only a busy store and a paging auditor. Nothing detects it, because the chain
+      verifier walks a sequence range and is structurally blind to what the export returned; the
+      only observable is that a repeated export differs from the first, and nobody runs two. The
+      reader is an auditor at a regulated consumer who acts on the export as evidence. Silence is
+      the discriminator rather than severity, so this is catastrophic and not high.
+      TWO PROPERTIES OWE TWO DIFFERENT RUNGS, which is why the floor moved. The chain LINK
+      property -- at most one record in a partition names any given predecessor -- is settleable
+      at R3 and needs no model. EXPORT COMPLETENESS is what owes R4: it is a claim about every
+      reachable interleaving of writer commits, reader pages and purges, and no finite suite
+      samples that space. A model would state what an export promises relative to a recording
+      watermark and would abstract away the chain, which is verified independently.
     met: [R1, R2]
-    unmet: [R3]
+    unmet: [R3, R4]
+
+  - name: workflow-driver
+    architecture_md: src/Excalibur/Excalibur.Workflows/ARCHITECTURE.md
+    # The driver's guarantee is implemented per index provider, so the providers are its children.
+    # Excalibur.Workflows.Abstractions holds the contracts (the index, the journal events, the
+    # activity context) and is listed for the same reason the outbox lists its abstractions folder.
+    implemented_by: ["src/Excalibur/Excalibur.Workflows.*/"]
+    models: ["spec/tla/WorkflowDriver.tla"]
+    blast_radius: catastrophic
+    why: "A lost wake leaves a waiting instance Running forever with no error; an activity invoked without a journaled attempt, or a key shared across tenants, applies an effect twice or to the wrong tenant. None is visible to the consumer from outside."
+    met: [R1, R2, R3]
+    unmet: [R4]
+    # R3: tests/property/Excalibur.Workflows.Properties/WorkflowDriverProperties.cs generates schedules of
+    # starts, signals, clock advances, store faults (before and after commit), activity crashes and
+    # superseded episodes against the in-process index and journal, and checks S-J (journal grammar) and
+    # S-E (effects <= journaled attempts) after every step, then that the instance ends and its inbox is
+    # empty once the faults stop. Its generator reaches a crash between an activity's schedule and its
+    # completion: the suite asserts a positive count of such resumes, and the mutant that skips the
+    # ActivityAttemptStarted append only on such a resume reddens it. The schedules also suspend, resume,
+    # query and call a child workflow; a query must leave the journal and the effects unchanged, and a
+    # suspended journal must not grow past its suspension, and an entry the admin reports Suspended must not be
+    # claimable. Scope: one parent (and its child), one process,
+    # the in-process index; episodes run one at a time (a superseded episode runs before the current one,
+    # never interleaved with it). Interleavings inside an episode are the model's.
+    # R4 HAS ITS ARTIFACT AND IS STILL RECORDED UNMET: the model checks the PROTOCOL --
+    # check-models.sh answers every driver arm as required, including the lease-deleted must-pass and a
+    # diameter probe that moves with the executor count -- but nothing establishes that the C# refines it;
+    # the correspondence in its SCOPE block is by reading. Do not cite the model as a discharged rung.
+
+  - name: message-security
+    architecture_md: src/Excalibur/Excalibur.Security/ARCHITECTURE.md
+    # The guarantee depends on the receive paths that mark a context inbound, which live in Dispatch,
+    # so the direction feature is listed with the middleware that reads it.
+    implemented_by: ["src/Dispatch/Excalibur.Dispatch.Abstractions/Features/IMessageDirectionFeature.cs", "src/Excalibur/Excalibur.Security.Redis/", "src/Excalibur/Excalibur.Security.SqlServer/"]
+    blast_radius: catastrophic
+    why: "A received message that skips verification, or a replay inside the window, runs a forged or repeated command and nothing records it; a sensitive message sent in clear is disclosed with no error. Neither is visible to the consumer from outside."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: dispatch-caching
+    architecture_md: src/Dispatch/Excalibur.Dispatch.Caching/ARCHITECTURE.md
+    # ASSIGNED 2026-11-29 by SoftwareArchitect. The guarantee document landed without a rung, so the
+    # gate was red from that commit on. Classified on SILENCE, not severity: a cache hit is
+    # indistinguishable from a handler result, so an entry served to another tenant or user, or a
+    # failed result replayed as a success, reaches the caller as a normal answer and nothing
+    # downstream can tell. The fail-open guarantee is the loud half and would be moderate alone.
+    blast_radius: catastrophic
+    why: "A cached entry served to a different tenant, user or action, or a failed result replayed as a success, looks exactly like a fresh handler result; the caller cannot detect it from outside."
+    met: [R1, R2]
+    unmet: [R3, R4]
+
+  - name: agent-tools
+    architecture_md: src/Dispatch/Excalibur.Dispatch.AgentTools/ARCHITECTURE.md
+    # The door is one package plus its ASP.NET Core caller resolver and its registration generator.
+    implemented_by: ["src/Dispatch/Excalibur.Dispatch.AgentTools.*/"]
+    blast_radius: catastrophic
+    why: "A tool that runs on the rights of a party other than the one the call is for, or a model told an operation failed after it committed, is invisible from outside: the handler ran, the envelope is well formed, and nothing downstream learns otherwise."
+    met: [R1, R2, R3]
+    unmet: [R4]
+    # R3: tests/property/Excalibur.Dispatch.AgentTools.Properties/SchemaReaderAgreementProperties.cs puts
+    # generated documents (valid ones and mutated ones) to both the exported schema and the argument
+    # reader for a family of message shapes and requires the same answer. It reddens when required
+    # constructor parameters, nullable annotations, the integer range, the enum element schema or exact
+    # enum casing is removed. It samples DOCUMENTS over a fixed family of shapes: a shape outside the
+    # family is not covered, and the two stated one-way leaves (an integer written with a fraction, a
+    # string at a format leaf) are excluded from one direction only. It says nothing about identity.
+    # R4: no model. The property a model would have to state is S-AUTH across a follow-up dispatch and
+    # across a host that reuses one tool instance for many callers; it is covered today by example arms.
+
+  - name: grpc-hosting
+    architecture_md: src/Dispatch/Excalibur.Dispatch.Hosting.Grpc/ARCHITECTURE.md
+    blast_radius: moderate
+    why: "A wrong result mapping gives a gRPC client the wrong status code, which the client sees on the first call; nothing is persisted or lost by the mapping itself."
+    met: [R1, R2]
+    unmet: []

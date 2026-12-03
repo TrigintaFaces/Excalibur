@@ -517,7 +517,7 @@ public sealed class TheRecordNamesTheHandleThatReleasesARetentionShould
 			StoredTenantTerm = status!.TenantId;
 
 			A.CallTo(() => _legalHolds.CheckHoldsAsync(
-					A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+					A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 				.Returns(Task.FromResult(
 					new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 

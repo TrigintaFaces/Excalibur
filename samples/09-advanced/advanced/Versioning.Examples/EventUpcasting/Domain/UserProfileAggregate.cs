@@ -16,6 +16,7 @@ namespace EventUpcasting.Domain;
 /// Older event versions are automatically upgraded by the upcasting pipeline
 /// before being applied to the aggregate.
 /// </remarks>
+[MessageName("UserProfileAggregate")]
 public class UserProfileAggregate : AggregateRoot<string>
 {
 	public UserProfileAggregate()

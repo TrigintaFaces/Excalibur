@@ -39,7 +39,7 @@ public sealed class MongoDbTenantEventStoreResolverShould : UnitTestBase
 		});
 
 		return new MongoDbTenantEventStoreResolver(
-			shardMap, loggerFactory, options, UntenantedContext.Instance, null, null);
+			shardMap, loggerFactory, options, UntenantedContext.Instance);
 	}
 
 	[Fact]

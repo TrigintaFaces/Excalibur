@@ -4,6 +4,7 @@
 using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Versioning;
 using Excalibur.EventSourcing.Implementation;
 
@@ -47,6 +48,23 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 	public ExcaliburEventSourcingBuilder(IServiceCollection services)
 	{
 		Services = services ?? throw new ArgumentNullException(nameof(services));
+
+		// GUARANTEE THAT ITenantContext RESOLVES. The repository factories below take it as an OPTIONAL
+		// dependency (sp.GetService<ITenantContext>()), and a null there is not a benign default: the
+		// repository addresses one tenant partition when a context is registered and a DIFFERENT one when
+		// it is not, so rows written in either state are invisible in the other -- silently, with no error
+		// on the write or the read. A host that registered event sourcing and no tenant context reached
+		// that state through the ordinary dependency-injection path, with no direct construction.
+		//
+		// THIS MATCHES WHAT AddOutbox AND AddInbox ALREADY DO (DeliveryServiceCollectionExtensions.cs:49
+		// and :104), so the consistency guard this activates is already the norm for any composition using
+		// either of those. Event sourcing was the gap, not the exception.
+		//
+		// AddDefaultTenantContext is TryAdd-based, so a consumer's own ITenantContext still wins. It also
+		// registers TenantContextConsistencyValidator, which refuses -- at start-up -- a resolving tenant
+		// context while RequireTenant is false. That refusal is the point: it is the arrangement that
+		// applies the single-tenant schema while routing several tenants through the same keyed rows.
+		_ = Services.AddDefaultTenantContext();
 	}
 
 	/// <summary>
@@ -75,12 +93,16 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 		where TAggregate : class, Domain.Model.IAggregateRoot<string>, Domain.Model.IAggregateSnapshotSupport
 	{
 		ArgumentNullException.ThrowIfNull(aggregateFactory);
+		AggregateStreamIdentity.Require<TAggregate, string>();
 
 		if (configureOptions is not null)
 		{
 			_ = Services.Configure(typeof(TAggregate).Name, configureOptions);
 		}
 
+		EventSourcingServiceCollectionExtensions.AddEventDataEncoder(Services);
+		// Lets the start-up check see this repository's own staging choice, not only the host-wide one.
+		_ = Services.AddSingleton(new RepositoryStagingRegistration(typeof(TAggregate).Name, configureOptions));
 		Services.TryAddSingleton<IEventSourcedRepository<TAggregate>>(sp =>
 		{
 			var opts = ResolveRepositoryOptions<TAggregate>(sp, configureOptions);
@@ -90,15 +112,19 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 				aggregateFactory,
 				opts,
 				autoSnapshotOptions: sp.GetService<IOptionsMonitor<AutoSnapshotOptions>>(),
-				upcastingPipeline: sp.GetService<IUpcastingPipeline>(),
+				upcastingPipeline: StoredEventResolver.ReplayPipeline(sp),
 				snapshotManager: sp.GetService<ISnapshotManager>(),
 				snapshotStrategy: sp.GetService<ISnapshotStrategy>(),
 				transactionalOutboxWriter: sp.GetService<ITransactionalOutboxWriter>(),
 				outboxStore: sp.GetKeyedService<IOutboxStore>("default"),
 				snapshotVersionManager: sp.GetService<SnapshotVersionManager>(),
-				eventNotificationBroker: sp.GetService<IEventNotificationBroker>())
+				eventNotificationBroker: sp.GetService<IEventNotificationBroker>(),
+                outboxPayloadSerializer: sp.GetService<IPayloadSerializer>(),
+                tenantContext: sp.GetRequiredService<ITenantContext>())
             {
-                TransactionalProjections = sp.GetService<ITransactionalProjectionCoordinator>()
+                TransactionalProjections = sp.GetService<ITransactionalProjectionCoordinator>(),
+                EventDataEncoder = sp.GetRequiredService<EventDataEncoder>(),
+                OutboxRegisteredThatCannotBeStagedThrough = OutboxCannotBeStagedThrough(sp),
             };
 		});
 
@@ -123,7 +149,11 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 		where TKey : notnull
 	{
 		ArgumentNullException.ThrowIfNull(aggregateFactory);
+		AggregateStreamIdentity.Require<TAggregate, TKey>();
 
+		EventSourcingServiceCollectionExtensions.AddEventDataEncoder(Services);
+		// Lets the start-up check see this repository's own staging choice, not only the host-wide one.
+		_ = Services.AddSingleton(new RepositoryStagingRegistration(typeof(TAggregate).Name, configureOptions));
 		Services.TryAddSingleton<IEventSourcedRepository<TAggregate, TKey>>(sp =>
 		{
 			var opts = ResolveRepositoryOptions<TAggregate>(sp, configureOptions);
@@ -133,15 +163,19 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 				aggregateFactory,
 				opts,
 				autoSnapshotOptions: sp.GetService<IOptionsMonitor<AutoSnapshotOptions>>(),
-				upcastingPipeline: sp.GetService<IUpcastingPipeline>(),
+				upcastingPipeline: StoredEventResolver.ReplayPipeline(sp),
 				snapshotManager: sp.GetService<ISnapshotManager>(),
 				snapshotStrategy: sp.GetService<ISnapshotStrategy>(),
 				transactionalOutboxWriter: sp.GetService<ITransactionalOutboxWriter>(),
 				outboxStore: sp.GetKeyedService<IOutboxStore>("default"),
 				snapshotVersionManager: sp.GetService<SnapshotVersionManager>(),
-				eventNotificationBroker: sp.GetService<IEventNotificationBroker>())
+				eventNotificationBroker: sp.GetService<IEventNotificationBroker>(),
+                outboxPayloadSerializer: sp.GetService<IPayloadSerializer>(),
+                tenantContext: sp.GetRequiredService<ITenantContext>())
             {
-                TransactionalProjections = sp.GetService<ITransactionalProjectionCoordinator>()
+                TransactionalProjections = sp.GetService<ITransactionalProjectionCoordinator>(),
+                EventDataEncoder = sp.GetRequiredService<EventDataEncoder>(),
+                OutboxRegisteredThatCannotBeStagedThrough = OutboxCannotBeStagedThrough(sp),
             };
 		});
 
@@ -223,25 +257,28 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 	private const int DefaultTargetSnapshotVersion = 1;
 
 	/// <summary>
-	/// Resolves repository options, folding the framework-wide <see cref="UpcastingOptions" /> and
-	/// <see cref="SnapshotUpgradingOptions" /> in as defaults, then the <see cref="EventSourcedRepositoryOptions" />
-	/// global registration, then the per-aggregate override.
+	/// Resolves repository options, folding the framework-wide <see cref="SnapshotUpgradingOptions" /> in as
+	/// defaults, then the <see cref="EventSourcedRepositoryOptions" /> global registration, then the per-aggregate override.
 	/// </summary>
 	/// <remarks>
-	/// The two enabling flags COMBINE (logical OR) across sources rather than overwrite, so registering
-	/// the dedicated <see cref="EventSourcedRepositoryOptions" /> can never silently turn off what
-	/// <see cref="UpcastingOptions" /> or <see cref="SnapshotUpgradingOptions" /> already turned on.
+	/// The enabling flag COMBINES (logical OR) across sources rather than overwrite, so registering the dedicated
+	/// <see cref="EventSourcedRepositoryOptions" /> can never silently turn off what
+	/// <see cref="SnapshotUpgradingOptions" /> already turned on.
 	/// </remarks>
+	// A change-feed outbox declares the staging capability and registers no IOutboxStore, so the repository is
+	// handed no store and would otherwise treat the host as having no outbox at all.
+	private static bool OutboxCannotBeStagedThrough(IServiceProvider sp) =>
+		sp.GetService<IServiceProviderIsService>() is { } isService
+		&& isService.IsService(typeof(Excalibur.Dispatch.Outbox.IOutboxStagingCapability));
+
 	private static IOptions<EventSourcedRepositoryOptions> ResolveRepositoryOptions<TAggregate>(
 		IServiceProvider sp,
 		Action<EventSourcedRepositoryOptions>? configureOptions)
 	{
-		var upcastingOptions = sp.GetService<IOptions<UpcastingOptions>>()?.Value;
 		var snapshotUpgradingOptions = sp.GetService<IOptions<SnapshotUpgradingOptions>>()?.Value;
 
 		var options = new EventSourcedRepositoryOptions
 		{
-			EnableAutoUpcast = upcastingOptions?.EnableAutoUpcastOnReplay ?? false,
 			EnableAutoSnapshotUpgrade = snapshotUpgradingOptions?.EnableAutoUpgradeOnLoad ?? false,
 			TargetSnapshotVersion = snapshotUpgradingOptions?.CurrentSnapshotVersion ?? DefaultTargetSnapshotVersion,
 		};
@@ -249,7 +286,6 @@ public class ExcaliburEventSourcingBuilder : IEventSourcingBuilder
 		var globalOptions = sp.GetService<IOptions<EventSourcedRepositoryOptions>>()?.Value;
 		if (globalOptions is not null)
 		{
-			options.EnableAutoUpcast |= globalOptions.EnableAutoUpcast;
 			options.EnableAutoSnapshotUpgrade |= globalOptions.EnableAutoSnapshotUpgrade;
 			if (globalOptions.TargetSnapshotVersion != DefaultTargetSnapshotVersion)
 			{

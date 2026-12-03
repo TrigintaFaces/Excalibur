@@ -9,8 +9,8 @@ using Excalibur.Cdc.DynamoDb;
 namespace Excalibur.Data.Tests.DynamoDb.Cdc.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="IDynamoDbCdcBuilder.WithStateStore"/> and
-/// <see cref="IDynamoDbCdcBuilder.BindConfiguration"/> methods added in Sprint 662 (CDC Phase 2).
+/// Unit tests for <see cref="DynamoDbCdcBuilder.WithStateStore"/> and
+/// <see cref="DynamoDbCdcBuilder.BindConfiguration"/> methods added in Sprint 662 (CDC Phase 2).
 /// DynamoDB does not use connection strings; only factory-based overloads are provided.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]

@@ -126,22 +126,33 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 
 Use a different storage backend for snapshots:
 
-:::warning No `ISnapshotManager` implementation ships with the framework — you supply it
+:::info A built-in snapshot manager is registered when you configure a snapshot trigger
 Snapshot **stores** ship for Redis, SQL Server, Postgres, Oracle, SQLite, MongoDB, Cosmos DB,
-DynamoDB, Firestore and in-memory. The **manager** that drives them does not: the repository
-performs no snapshot read and no snapshot write unless one is registered, and it resolves the
-manager optionally, so a host without one simply never snapshots rather than failing at startup.
-`UseSnapshotManager<T>` is the supported extension point and takes your own type.
+DynamoDB, Firestore and in-memory. Calling `UseIntervalSnapshots`, `UseTimeBasedSnapshots`,
+`UseSizeBasedSnapshots`, `UseCompositeSnapshotStrategy`, `AddSnapshotStrategy<T>` or
+`UseAutoSnapshots` registers a built-in manager that asks the aggregate for its snapshot and reads
+and writes the registered snapshot store. You do not need to write one.
+
+- With **no trigger configured** (or `UseNoSnapshots()`), no manager is registered and the
+  repository performs no snapshot read and no snapshot write.
+- With a trigger configured and **no snapshot store registered**, each due snapshot fails and is
+  logged as a warning; the save itself still succeeds. Nothing fails at startup.
+- A strategy registered directly on `IServiceCollection`, rather than through the builder methods
+  above, does not register the built-in manager.
+- `UseSnapshotManager<T>` replaces the built-in manager with your own type, in either call order.
 :::
 
 ```csharp
 // Register event store and a snapshot store
 services.AddSqlServerEventStore(opts => opts.ConnectionString = connectionString);
 
-// Register YOUR snapshot manager -- the framework ships none
 services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 {
-    builder.UseSnapshotManager<MySnapshotManager>();
+    // Registers the built-in manager over the snapshot store
+    builder.UseIntervalSnapshots(100);
+
+    // Optional: replace it with your own
+    // builder.UseSnapshotManager<MySnapshotManager>();
 }));
 ```
 
@@ -150,6 +161,7 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 Your aggregate must override the snapshot methods from `AggregateRoot`. The `ISnapshot` interface uses `ReadOnlyMemory<byte> Data` for serialized state (ensuring immutability) — you define a domain state type and serialize it:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<OrderId>
 {
     public string CustomerId { get; private set; }
@@ -266,8 +278,8 @@ public interface ISnapshotManager
 Force a snapshot outside normal strategy:
 
 ```csharp
-// Resolves only if you registered a manager via UseSnapshotManager<T>; with none
-// registered this throws, because nothing supplies the interface.
+// Resolves once a snapshot trigger is configured (the built-in manager) or you called
+// UseSnapshotManager<T>; with neither, this throws because nothing supplies the interface.
 var manager = services.GetRequiredService<ISnapshotManager>();
 
 var snapshot = await manager.CreateSnapshotAsync(aggregate, ct);
@@ -346,15 +358,27 @@ public record GoodSnapshot
 services.AddOpenTelemetry()
     .WithMetrics(metrics =>
     {
-        metrics.AddEventSourcingInstrumentation();
+        metrics.AddMeter("Excalibur.EventSourcing.SnapshotStore");
+        metrics.AddMeter("Excalibur.EventSourcing.AutoSnapshot");
+        metrics.AddMeter("Excalibur.EventSourcing.EventStore");
     });
 ```
 
-Metrics:
-- `excalibur.snapshots.created` — Snapshots created
-- `excalibur.snapshots.loaded` — Snapshots loaded
-- `excalibur.snapshots.size_bytes` — Snapshot size distribution
-- `excalibur.events.replayed` — Events replayed after snapshot
+`AddEventSourcingInstrumentation()` registers the tracing `ActivitySource` only. Metrics are subscribed by meter name, as above.
+
+Meter `Excalibur.EventSourcing.SnapshotStore`:
+- `excalibur.eventsourcing.snapshotstore.operations` — Counter of snapshot store operations, tagged `store.operation` (`get_snapshot`, `save_snapshot`, `delete_snapshots`, `delete_snapshots_older`), `operation.result` (`success` or `failure`), `store.provider` and `aggregate.type`
+- `excalibur.eventsourcing.snapshotstore.duration` — Histogram in seconds over the same operations, carrying the same tags
+
+Meter `Excalibur.EventSourcing.AutoSnapshot`:
+- `excalibur.eventsourcing.auto_snapshot.evaluated` — Counter of auto-snapshot policy evaluations
+- `excalibur.eventsourcing.auto_snapshot.created` — Counter of auto-snapshots created
+- `excalibur.eventsourcing.auto_snapshot.failed` — Counter of auto-snapshot creation failures
+
+Meter `Excalibur.EventSourcing.EventStore`:
+- `excalibur.eventsourcing.eventstore.events_loaded` — Counter of events loaded from the store. After a snapshot this is the replayed tail, so it is the instrument behind "monitor replay counts" below.
+
+Snapshot payload size is not instrumented.
 
 ### Health Check
 

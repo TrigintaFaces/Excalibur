@@ -82,10 +82,11 @@ public class CreateOrderAction : IDispatchAction<Order>
 }
 
 // Handler with automatic permission check
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Order>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Order>
 {
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Permission already validated by framework

@@ -7,6 +7,7 @@ using System.Text.Json;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Delivery.Registry;
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Serialization;
 
 using FakeItEasy;
@@ -137,6 +138,27 @@ public sealed class InboxProcessorFinalizeKeyShould
 	}
 
 	[Fact]
+	public async Task ConsumeNoAttempt_WhenTheInboxStageRefusesBecauseTheEntryIsHeldElsewhere()
+	{
+		// The inbox stage reports an entry held by another processor as a FAILED result marked Declined, so a
+		// transport does not acknowledge it. The drain must read the refusal before the failure: the handler
+		// never ran, so charging an attempt would dead-letter a message on the strength of someone else's work.
+		await using var harness = await InboxDrainHarness.CreateAsync(maxAttempts: 3, dispatchIsDuplicate: false, dispatchDeclinedInFlight: true)
+			.ConfigureAwait(false);
+
+		var retriesBefore = (await harness.GetEntryAsync().ConfigureAwait(false))!.RetryCount;
+
+		_ = await harness.Processor.DispatchPendingMessagesAsync(CancellationToken.None).ConfigureAwait(false);
+
+		A.CallTo(() => harness.Dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
+		var entry = await harness.GetEntryAsync().ConfigureAwait(false);
+		entry.ShouldNotBeNull();
+		entry.RetryCount.ShouldBe(retriesBefore, "a refusal by the inbox stage is not a delivery failure");
+		entry.Status.ShouldNotBe(InboxStatus.Processed, "a refusal must not finalize an entry whose handler never ran");
+	}
+
+	[Fact]
 	public async Task RecordTheDeadLetterOutcomeAgainstTheEntry_WhenDispatchFailsAtTheCeiling()
 	{
 		// MaxAttempts 2: the seeded entry carries one attempt, so it is still re-admitted (RetryCount <
@@ -184,7 +206,8 @@ public sealed class InboxProcessorFinalizeKeyShould
 		public static async Task<InboxDrainHarness> CreateAsync(
 			int maxAttempts,
 			bool dispatchIsDuplicate,
-			bool dispatchSucceeds = false)
+			bool dispatchSucceeds = false,
+			bool dispatchDeclinedInFlight = false)
 		{
 			MessageTypeRegistry.RegisterType<FinalizeKeyProbeMessage>();
 
@@ -197,7 +220,20 @@ public sealed class InboxProcessorFinalizeKeyShould
 						A<IDispatchMessage>._,
 						A<IMessageContext>._,
 						A<CancellationToken>._))
-					.Returns(Task.FromResult<IMessageResult>(MessageResult.Success()));
+					.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
+			}
+
+			if (dispatchDeclinedInFlight)
+			{
+				_ = A.CallTo(() => dispatcher.DispatchAsync(
+						A<IDispatchMessage>._,
+						A<IMessageContext>._,
+						A<CancellationToken>._))
+					.ReturnsLazily((IDispatchMessage _, IMessageContext context, CancellationToken _) =>
+					{
+						context.GetOrCreateInboxLeaseFeature().Disposition = InboxLeaseDisposition.Declined;
+						return new ValueTask<IMessageResult>(MessageResult.Failed("held by another processor"));
+					});
 			}
 
 			var services = new ServiceCollection();
@@ -237,7 +273,7 @@ public sealed class InboxProcessorFinalizeKeyShould
 			var processor = new InboxProcessor(
 				CreateOptions(maxAttempts),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				deduplicationStore: deduplicationStore,

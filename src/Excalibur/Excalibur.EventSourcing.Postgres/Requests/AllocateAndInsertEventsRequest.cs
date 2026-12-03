@@ -70,6 +70,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 	/// <param name="schema">The schema name. Default: "public".</param>
 	/// <param name="table">The event store table name. Default: "events".</param>
 	/// <param name="positionTable">The position counter table name. Default: "events_position".</param>
+    /// <param name="appendKind">The operation kind shared by the entire append.</param>
 	public AllocateAndInsertEventsRequest(
 		IReadOnlyList<EventInsertRow> rows,
 		int totalEventCount,
@@ -78,7 +79,8 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 		CancellationToken cancellationToken,
 		string schema = "public",
 		string table = "events",
-		string positionTable = "events_position")
+		string positionTable = "events_position",
+        int appendKind = 0)
 	{
 		ArgumentNullException.ThrowIfNull(rows);
 		ArgumentNullException.ThrowIfNull(transaction);
@@ -98,6 +100,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 		var valuesBuilder = new StringBuilder();
 		var parameters = new DynamicParameters();
 		parameters.Add("@AllocCount", totalEventCount);
+        parameters.Add("@AppendKind", appendKind);
 
 		// The event store is a KEYED tenant table: the tenant column and parameter are ALWAYS emitted, so
 		// an un-partitioned write is unconstructable. One value for the batch, appended to every tuple.
@@ -172,8 +175,8 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 				WHERE id = 1
 				RETURNING value - @AllocCount + 1 AS first_pos
 			), ins AS (
-				INSERT INTO {qualifiedTable} (position, event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp{tenantColumn})
-				SELECT a.first_pos + v.ord, v.event_id, v.aggregate_id, v.aggregate_type, v.event_type, v.event_data, v.metadata, v.version, v.timestamp, v.tenant_id
+				INSERT INTO {qualifiedTable} (batch_first_position, batch_event_count, append_kind, position, event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp{tenantColumn})
+				SELECT a.first_pos, @AllocCount, @AppendKind, a.first_pos + v.ord, v.event_id, v.aggregate_id, v.aggregate_type, v.event_type, v.event_data, v.metadata, v.version, v.timestamp, v.tenant_id
 				FROM alloc a
 				CROSS JOIN (VALUES {valuesBuilder}) AS v(ord, event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp, tenant_id)
 				RETURNING 1

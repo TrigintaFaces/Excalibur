@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace RemoteBusSample;
 
 public sealed class PingCommandHandler : IActionHandler<PingCommand, string>
 {
-	public Task<string> HandleAsync(PingCommand action, CancellationToken cancellationToken)
+	public ValueTask<string> HandleAsync(PingCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		Console.WriteLine($"Handling command: {action.Text}");
-		return Task.FromResult($"Pong {action.Text}");
+		return ValueTask.FromResult($"Pong {action.Text}");
 	}
 }

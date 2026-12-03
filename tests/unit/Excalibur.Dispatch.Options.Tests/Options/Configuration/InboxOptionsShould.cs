@@ -65,46 +65,6 @@ public sealed class InboxOptionsShould
 		options.RetryDelayMinutes.ShouldBe(5);
 	}
 
-	[Fact]
-	public void Default_MaxRetention_IsSevenDays()
-	{
-		// Arrange & Act
-		var options = new InboxConfigurationOptions();
-
-		// Assert
-		options.MaxRetention.ShouldBe(TimeSpan.FromDays(7));
-	}
-
-	[Fact]
-	public void Default_CleanupInterval_IsOneHour()
-	{
-		// Arrange & Act
-		var options = new InboxConfigurationOptions();
-
-		// Assert
-		options.CleanupInterval.ShouldBe(TimeSpan.FromHours(1));
-	}
-
-	[Fact]
-	public void Default_CleanupIntervalSeconds_IsThirtySixHundred()
-	{
-		// Arrange & Act
-		var options = new InboxConfigurationOptions();
-
-		// Assert
-		options.CleanupIntervalSeconds.ShouldBe(3600);
-	}
-
-	[Fact]
-	public void Default_RetentionDays_IsSeven()
-	{
-		// Arrange & Act
-		var options = new InboxConfigurationOptions();
-
-		// Assert
-		options.RetentionDays.ShouldBe(7);
-	}
-
 	#endregion
 
 	#region Property Setter Tests
@@ -174,58 +134,6 @@ public sealed class InboxOptionsShould
 		options.RetryDelayMinutes.ShouldBe(10);
 	}
 
-	[Fact]
-	public void MaxRetention_CanBeSet()
-	{
-		// Arrange
-		var options = new InboxConfigurationOptions();
-
-		// Act
-		options.MaxRetention = TimeSpan.FromDays(14);
-
-		// Assert
-		options.MaxRetention.ShouldBe(TimeSpan.FromDays(14));
-	}
-
-	[Fact]
-	public void CleanupInterval_CanBeSet()
-	{
-		// Arrange
-		var options = new InboxConfigurationOptions();
-
-		// Act
-		options.CleanupInterval = TimeSpan.FromMinutes(30);
-
-		// Assert
-		options.CleanupInterval.ShouldBe(TimeSpan.FromMinutes(30));
-	}
-
-	[Fact]
-	public void CleanupIntervalSeconds_CanBeSet()
-	{
-		// Arrange
-		var options = new InboxConfigurationOptions();
-
-		// Act
-		options.CleanupIntervalSeconds = 1800;
-
-		// Assert
-		options.CleanupIntervalSeconds.ShouldBe(1800);
-	}
-
-	[Fact]
-	public void RetentionDays_CanBeSet()
-	{
-		// Arrange
-		var options = new InboxConfigurationOptions();
-
-		// Act
-		options.RetentionDays = 14;
-
-		// Assert
-		options.RetentionDays.ShouldBe(14);
-	}
-
 	#endregion
 
 	#region Object Initializer Tests
@@ -241,10 +149,6 @@ public sealed class InboxOptionsShould
 			AckAfterHandle = false,
 			MaxRetries = 5,
 			RetryDelayMinutes = 10,
-			MaxRetention = TimeSpan.FromDays(30),
-			CleanupInterval = TimeSpan.FromMinutes(15),
-			CleanupIntervalSeconds = 900,
-			RetentionDays = 30,
 		};
 
 		// Assert
@@ -253,10 +157,6 @@ public sealed class InboxOptionsShould
 		options.AckAfterHandle.ShouldBeFalse();
 		options.MaxRetries.ShouldBe(5);
 		options.RetryDelayMinutes.ShouldBe(10);
-		options.MaxRetention.ShouldBe(TimeSpan.FromDays(30));
-		options.CleanupInterval.ShouldBe(TimeSpan.FromMinutes(15));
-		options.CleanupIntervalSeconds.ShouldBe(900);
-		options.RetentionDays.ShouldBe(30);
 	}
 
 	#endregion
@@ -271,7 +171,6 @@ public sealed class InboxOptionsShould
 		{
 			Enabled = true,
 			MaxRetries = 5,
-			MaxRetention = TimeSpan.FromDays(14),
 		};
 
 		// Assert
@@ -292,22 +191,6 @@ public sealed class InboxOptionsShould
 		// Assert
 		options.Enabled.ShouldBeFalse();
 		options.DeduplicationExpiryHours.ShouldBeGreaterThan(24);
-	}
-
-	[Fact]
-	public void Options_ForAggressiveCleanup_HasShortRetention()
-	{
-		// Act
-		var options = new InboxConfigurationOptions
-		{
-			RetentionDays = 1,
-			CleanupIntervalSeconds = 600,
-			CleanupInterval = TimeSpan.FromMinutes(10),
-		};
-
-		// Assert
-		options.RetentionDays.ShouldBeLessThan(7);
-		options.CleanupIntervalSeconds.ShouldBeLessThan(3600);
 	}
 
 	#endregion

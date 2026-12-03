@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-namespace Excalibur.Dispatch.Delivery;
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler that produces a stream of outputs from a document.
@@ -35,6 +35,7 @@ namespace Excalibur.Dispatch.Delivery;
 /// {
 ///     public async IAsyncEnumerable&lt;DataRow&gt; HandleAsync(
 ///         CsvDocument document,
+///         IMessageContext context,
 ///         [EnumeratorCancellation] CancellationToken cancellationToken)
 ///     {
 ///         await foreach (var line in document.ReadLinesAsync(cancellationToken))
@@ -53,6 +54,7 @@ public interface IStreamingDocumentHandler<in TDocument, out TOutput>
 	/// Handles the specified document and produces a stream of outputs asynchronously.
 	/// </summary>
 	/// <param name="document">The document to process.</param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken">The cancellation token to observe throughout streaming.</param>
 	/// <returns>An asynchronous stream of output items.</returns>
 	/// <remarks>
@@ -67,5 +69,5 @@ public interface IStreamingDocumentHandler<in TDocument, out TOutput>
 	/// expressions when implementing in library code.
 	/// </para>
 	/// </remarks>
-	IAsyncEnumerable<TOutput> HandleAsync(TDocument document, CancellationToken cancellationToken);
+	IAsyncEnumerable<TOutput> HandleAsync(TDocument document, IMessageContext context, CancellationToken cancellationToken);
 }

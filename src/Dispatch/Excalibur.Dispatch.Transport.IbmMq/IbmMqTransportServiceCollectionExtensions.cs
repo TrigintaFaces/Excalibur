@@ -47,7 +47,7 @@ public static class IbmMqTransportServiceCollectionExtensions
 			return new IbmMqConnectionProvider(options);
 		});
 
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.TryAddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var provider = sp.GetRequiredKeyedService<IIbmMqConnectionProvider>(name);
 			var options = sp.GetRequiredService<IOptionsMonitor<IbmMqOptions>>().Get(name);
@@ -59,7 +59,7 @@ public static class IbmMqTransportServiceCollectionExtensions
 			return new IbmMqTransportSender(provider, options.QueueName, logger).WithCloudEventEncoding();
 		});
 
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var provider = sp.GetRequiredKeyedService<IIbmMqConnectionProvider>(name);
 			var options = sp.GetRequiredService<IOptionsMonitor<IbmMqOptions>>().Get(name);

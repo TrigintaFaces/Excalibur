@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
-
 using Excalibur.Dispatch;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -26,11 +22,6 @@ namespace Excalibur.EventSourcing.Projections;
 /// </remarks>
 internal sealed class EventNotificationBroker : IEventNotificationBroker
 {
-	// Cache MakeGenericType + GetMethod results to avoid repeated reflection per notification.
-	// Bounded to prevent unbounded growth from event type proliferation.
-	private static readonly ConcurrentDictionary<Type, (Type InterfaceType, System.Reflection.MethodInfo Method)> HandlerMethodCache = new();
-	private const int MaxCacheSize = 1024;
-
 	private readonly IServiceScopeFactory _scopeFactory;
 	private readonly IOptions<EventNotificationOptions> _options;
 	private readonly ILogger<EventNotificationBroker> _logger;
@@ -68,10 +59,6 @@ internal sealed class EventNotificationBroker : IEventNotificationBroker
 	}
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "MakeGenericType is used to resolve event notification handlers. Register handlers explicitly for AOT scenarios.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode",
-		Justification = "Handler types are preserved through DI registration.")]
 	public async Task<ProjectionCompletion> NotifyAsync(
 		IReadOnlyList<IDomainEvent> events,
 		EventNotificationContext context)
@@ -143,8 +130,6 @@ internal sealed class EventNotificationBroker : IEventNotificationBroker
 		}
 	}
 
-	[RequiresDynamicCode("Uses Type.MakeGenericType to construct IEventNotificationHandler<TEvent> at runtime.")]
-	[RequiresUnreferencedCode("Uses Type.GetMethod to dynamically invoke HandleAsync on resolved notification handlers.")]
 	private async Task InvokeNotificationHandlersAsync(
 		IReadOnlyList<IDomainEvent> events,
 		EventNotificationContext context,
@@ -160,11 +145,16 @@ internal sealed class EventNotificationBroker : IEventNotificationBroker
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			var eventType = @event.GetType();
-			_dispatchers.TryGetValue(eventType, out var dispatcher);
-			var fallback = dispatcher is null ? ResolveHandlerMethod(eventType) : default;
-			var handlers = dispatcher is null ? scope.ServiceProvider.GetServices(fallback.InterfaceType!)
-				: dispatcher.GetHandlers(scope.ServiceProvider);
-			foreach (var handler in handlers)
+
+			// Every supported registration supplies a typed dispatcher for its event type, and a handler
+			// registered any other way is refused at host start, so an event with no dispatcher has no
+			// handler to run.
+			if (!_dispatchers.TryGetValue(eventType, out var dispatcher))
+			{
+				continue;
+			}
+
+			foreach (var handler in dispatcher.GetHandlers(scope.ServiceProvider))
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 				if (handler is null)
@@ -174,45 +164,16 @@ internal sealed class EventNotificationBroker : IEventNotificationBroker
 
 				try
 				{
-					var task = dispatcher is null ? (Task)fallback.Method!.Invoke(handler, [@event, context, cancellationToken])!
-						: dispatcher.InvokeAsync(handler, @event, context, cancellationToken);
-					await task.ConfigureAwait(false);
-				}
-				catch (TargetInvocationException tie) when (dispatcher is null && tie.InnerException is not null)
-				{
-					// Unwrap reflection wrapper to surface the real exception
-					HandleNotificationError(tie.InnerException, handler, eventType, context, failurePolicy);
+					await dispatcher.InvokeAsync(handler, @event, context, cancellationToken).ConfigureAwait(false);
 				}
 #pragma warning disable CA1031 // Catch general exceptions -- handlers should not crash the notification pipeline
-				catch (Exception ex) when (dispatcher is not null || ex is not TargetInvocationException)
+				catch (Exception ex)
 #pragma warning restore CA1031
 				{
 					HandleNotificationError(ex, handler, eventType, context, failurePolicy);
 				}
 			}
 		}
-	}
-
-	[RequiresDynamicCode("Uses Type.MakeGenericType to construct IEventNotificationHandler<TEvent>.")]
-	[RequiresUnreferencedCode("Uses Type.GetMethod to resolve HandleAsync on notification handlers.")]
-	private static (Type InterfaceType, MethodInfo Method) ResolveHandlerMethod(Type eventType)
-	{
-		if (HandlerMethodCache.TryGetValue(eventType, out var cached))
-		{
-			return cached;
-		}
-
-		var interfaceType = typeof(IEventNotificationHandler<>).MakeGenericType(eventType);
-		var method = interfaceType.GetMethod("HandleAsync")!;
-		var entry = (interfaceType, method);
-
-		// Bounded cache: skip caching when full to prevent unbounded memory growth
-		if (HandlerMethodCache.Count < MaxCacheSize)
-		{
-			HandlerMethodCache.TryAdd(eventType, entry);
-		}
-
-		return entry;
 	}
 
 	private void HandleNotificationError(

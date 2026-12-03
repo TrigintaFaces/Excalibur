@@ -103,6 +103,7 @@ public class CdcStalePositionException : ResourceException
 
 		return $"CDC processor '{eventArgs.ProcessorId}' detected stale position. " +
 			   $"Reason: {eventArgs.ReasonCode}. Position: {stalePositionStr}. " +
-			   $"Detected at: {eventArgs.DetectedAt:O}";
+			   $"Detected at: {eventArgs.DetectedAt:O}" +
+			   (string.IsNullOrEmpty(eventArgs.ReasonMessage) ? string.Empty : $". {eventArgs.ReasonMessage}");
 	}
 }

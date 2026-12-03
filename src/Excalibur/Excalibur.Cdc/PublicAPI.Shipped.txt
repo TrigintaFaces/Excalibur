@@ -190,7 +190,6 @@ Excalibur.Cdc.ICdcTableBuilder.MapUpdate<TEvent>() -> Excalibur.Cdc.ICdcTableBui
 Excalibur.Cdc.ICdcTableBuilder.WithFilter(System.Func<Excalibur.Cdc.CdcDataChange!, bool>! predicate) -> Excalibur.Cdc.ICdcTableBuilder!
 Excalibur.Cdc.ICdcTableProvider
 Excalibur.Cdc.ICdcTableProvider.TableNames.get -> string![]!
-Excalibur.Cdc.InMemory.CdcBuilderInMemoryExtensions
 Excalibur.Cdc.InMemory.IInMemoryCdcBuilder
 Excalibur.Cdc.InMemory.IInMemoryCdcBuilder.AutoFlush(bool autoFlush = true) -> Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!
 Excalibur.Cdc.InMemory.IInMemoryCdcBuilder.BatchSize(int size) -> Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!
@@ -255,6 +254,7 @@ Excalibur.Cdc.StalePositionRecoveryStrategy.FallbackToEarliest = 1 -> Excalibur.
 Excalibur.Cdc.StalePositionRecoveryStrategy.FallbackToLatest = 2 -> Excalibur.Cdc.StalePositionRecoveryStrategy
 Excalibur.Cdc.StalePositionRecoveryStrategy.InvokeCallback = 3 -> Excalibur.Cdc.StalePositionRecoveryStrategy
 Excalibur.Cdc.StalePositionRecoveryStrategy.Throw = 0 -> Excalibur.Cdc.StalePositionRecoveryStrategy
+Microsoft.Extensions.DependencyInjection.CdcBuilderInMemoryExtensions
 Microsoft.Extensions.DependencyInjection.CdcExcaliburBuilderExtensions
 Microsoft.Extensions.DependencyInjection.CdcHealthChecksBuilderExtensions
 Microsoft.Extensions.DependencyInjection.CdcServiceCollectionExtensions
@@ -293,13 +293,13 @@ static Excalibur.Cdc.Diagnostics.CdcActivitySource.StartApplyChangeActivity(stri
 static Excalibur.Cdc.Diagnostics.CdcActivitySource.StartCheckpointActivity(string! provider) -> System.Diagnostics.Activity?
 static Excalibur.Cdc.Diagnostics.CdcActivitySource.StartPollActivity(string! provider) -> System.Diagnostics.Activity?
 static Excalibur.Cdc.Diagnostics.CdcActivitySource.StartProcessBatchActivity(string! provider, int batchSize) -> System.Diagnostics.Activity?
-static Excalibur.Cdc.InMemory.CdcBuilderInMemoryExtensions.UseInMemory(this Excalibur.Cdc.ICdcBuilder! builder, Excalibur.Cdc.InMemory.IInMemoryCdcStore! store, System.Action<Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!>? configure = null) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.InMemory.CdcBuilderInMemoryExtensions.UseInMemory(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!>? configure = null) -> Excalibur.Cdc.ICdcBuilder!
 static Excalibur.Cdc.InMemory.InMemoryCdcChange.Delete(string! tableName, params Excalibur.Cdc.CdcDataChange![]! changes) -> Excalibur.Cdc.InMemory.InMemoryCdcChange!
 static Excalibur.Cdc.InMemory.InMemoryCdcChange.Insert(string! tableName, params Excalibur.Cdc.CdcDataChange![]! changes) -> Excalibur.Cdc.InMemory.InMemoryCdcChange!
 static Excalibur.Cdc.InMemory.InMemoryCdcChange.Update(string! tableName, params Excalibur.Cdc.CdcDataChange![]! changes) -> Excalibur.Cdc.InMemory.InMemoryCdcChange!
 static Excalibur.Cdc.InMemory.InMemoryCdcStoreExtensions.AddChanges(this Excalibur.Cdc.InMemory.IInMemoryCdcStore! store, System.Collections.Generic.IEnumerable<Excalibur.Cdc.InMemory.InMemoryCdcChange!>! changes) -> void
 static Excalibur.Cdc.InMemory.InMemoryCdcStoreExtensions.GetHistory(this Excalibur.Cdc.InMemory.IInMemoryCdcStore! store) -> System.Collections.Generic.IReadOnlyList<Excalibur.Cdc.InMemory.InMemoryCdcChange!>!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderInMemoryExtensions.UseInMemory(this Excalibur.Cdc.ICdcBuilder! builder, Excalibur.Cdc.InMemory.IInMemoryCdcStore! store, System.Action<Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!>? configure = null) -> Excalibur.Cdc.ICdcBuilder!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderInMemoryExtensions.UseInMemory(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.InMemory.IInMemoryCdcBuilder!>? configure = null) -> Excalibur.Cdc.ICdcBuilder!
 static Microsoft.Extensions.DependencyInjection.CdcExcaliburBuilderExtensions.AddCdc(this Excalibur.Hosting.Builders.IExcaliburBuilder! builder, System.Action<Excalibur.Cdc.ICdcBuilder!>! configure) -> Excalibur.Hosting.Builders.IExcaliburBuilder!
 static Microsoft.Extensions.DependencyInjection.CdcHealthChecksBuilderExtensions.AddCdcHealthCheck(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! name = "cdc", Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus? failureStatus = null, System.Collections.Generic.IEnumerable<string!>? tags = null) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
 static Microsoft.Extensions.DependencyInjection.CdcHealthChecksBuilderExtensions.AddCdcHealthCheck(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! builder, System.Action<Excalibur.Data.CloudNative.CdcHealthCheckOptions!>? configure = null, string! name = "cdc", Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus? failureStatus = null, System.Collections.Generic.IEnumerable<string!>? tags = null) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!

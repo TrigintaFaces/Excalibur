@@ -199,34 +199,87 @@ public sealed class MongoDbCdcInvalidationRecoveryShould : UnitTestBase
 			"resumeAfter and startAfter are mutually exclusive on a change-stream open.");
 	}
 
+	// ── The batch path: a batch saves nothing, the caller confirms ──
+
+	/// <summary>
+	/// SAFETY. RED input: the batch saving its own position (the trailing save, or the invalidation checkpoint
+	/// taken after an earlier change of the same batch was handed over), after which a host that dies before
+	/// committing its own work resumes past a change it never committed.
+	/// </summary>
 	[Fact]
-	public async Task CheckpointTheInvalidateTokenInStartAfterModeFromTheBatchPathToo()
+	public async Task SaveNothingFromABatchThatHandedAChangeToTheHandler()
 	{
-		// The batch path carried the same defect and is the one a serverless host runs. Consistency with
-		// the continuous path is part of the recovery: either both advance past an invalidation or the
-		// deployment shape decides whether changes are lost.
-		var server = new FakeChangeStreamServer();
 		var store = new RecordingStateStore();
-		var processor = CreateProcessor(server, store);
+		var processor = CreateProcessor(new FakeChangeStreamServer(), store);
 		using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 
+		(await processor.ProcessBatchAsync((_, _) => Task.CompletedTask, stop.Token)).ShouldBe(1);
+
+		store.Saved.ShouldBeEmpty();
+	}
+
+	/// <summary>
+	/// LIVENESS. The documented sequence carries a host across the invalidation: the reported position is the
+	/// invalidate token in startAfter mode, confirming it persists that, and the next batch reaches what came
+	/// after. RED input: a reported position that cannot be reopened, or a confirm that saves something else.
+	/// </summary>
+	[Fact]
+	public async Task CarryTheCallerAcrossAnInvalidationThroughGetAndConfirm()
+	{
+		var store = new RecordingStateStore();
+		var processor = CreateProcessor(new FakeChangeStreamServer(), store);
+		using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 		_ = await processor.ProcessBatchAsync((_, _) => Task.CompletedTask, stop.Token);
 
-		store.Saved.ShouldContain(
-			p => TokenOf(p) == InvalidateToken && p.ResumeMode == MongoDbChangeStreamResumeMode.StartAfter,
-			customMessage: "the batch path saved a checkpoint that cannot be reopened past the invalidation.");
+		var reached = await processor.GetCurrentPositionAsync(stop.Token);
+		TokenOf(reached).ShouldBe(InvalidateToken);
+		reached.ResumeMode.ShouldBe(MongoDbChangeStreamResumeMode.StartAfter);
+		await processor.ConfirmPositionAsync(reached, stop.Token);
 
-		// LIVENESS: the next batch call must then reach the post-invalidation change.
+		store.Saved.ShouldHaveSingleItem().ResumeMode.ShouldBe(MongoDbChangeStreamResumeMode.StartAfter);
 		var received = new List<string?>();
 		_ = await processor.ProcessBatchAsync(
-			(change, _) =>
-			{
-				received.Add(TokenOf(change.Position));
-				return Task.CompletedTask;
-			},
-			stop.Token);
+			(change, _) => { received.Add(TokenOf(change.Position)); return Task.CompletedTask; }, stop.Token);
+		received.ShouldBe([AfterToken]);
+	}
 
-		received.ShouldContain(AfterToken, "the second batch never advanced past the invalidation.");
+	/// <summary>SAFETY: a host that did not confirm gets the same change again on its next call.</summary>
+	[Fact]
+	public async Task RedeliverABatchTheCallerDidNotConfirm()
+	{
+		var store = new RecordingStateStore();
+		var processor = CreateProcessor(new FakeChangeStreamServer(), store);
+		using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+		var received = new List<string?>();
+		Task Handler(MongoDbDataChangeEvent change, CancellationToken _) { received.Add(TokenOf(change.Position)); return Task.CompletedTask; }
+
+		_ = await processor.ProcessBatchAsync(Handler, stop.Token);
+		_ = await processor.ProcessBatchAsync(Handler, stop.Token);
+
+		received.ShouldBe([BeforeToken, BeforeToken]);
+		store.Saved.ShouldBeEmpty();
+	}
+
+	/// <summary>
+	/// LIVENESS, the one stated exception. An invalidation met BEFORE anything was handed to the handler is saved
+	/// by the batch: nothing of the caller's is skipped, the count is zero so the caller has nothing to confirm,
+	/// and without the save every later call would stop at the same invalidation. RED input: saving nothing here.
+	/// </summary>
+	[Fact]
+	public async Task SaveAnInvalidationMetBeforeAnyChangeWasHandedOver()
+	{
+		var store = new RecordingStateStore(new MongoDbCdcPosition(TokenFor(BeforeToken)));
+		var processor = CreateProcessor(new FakeChangeStreamServer(), store);
+		using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+		(await processor.ProcessBatchAsync((_, _) => Task.CompletedTask, stop.Token)).ShouldBe(0);
+
+		store.Saved.ShouldContain(
+			p => TokenOf(p) == InvalidateToken && p.ResumeMode == MongoDbChangeStreamResumeMode.StartAfter);
+		var received = new List<string?>();
+		_ = await processor.ProcessBatchAsync(
+			(change, _) => { received.Add(TokenOf(change.Position)); return Task.CompletedTask; }, stop.Token);
+		received.ShouldBe([AfterToken]);
 	}
 
 	private static string? TokenOf(MongoDbCdcPosition position) =>

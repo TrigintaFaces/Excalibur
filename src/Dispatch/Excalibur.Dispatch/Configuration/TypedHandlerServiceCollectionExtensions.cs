@@ -69,6 +69,32 @@ public static class TypedHandlerServiceCollectionExtensions
 		where TDocument : IDispatchDocument
 		where THandler : class, IDocumentHandler<TDocument> => AddTypedHandler<IDocumentHandler<TDocument>, THandler>(services, lifetime);
 
+	/// <summary>Registers a dispatch behaviour that wraps the handler call for one action type.</summary>
+	/// <typeparam name="TMessage">The action type.</typeparam>
+	/// <typeparam name="TResponse">The response type.</typeparam>
+	/// <typeparam name="TBehavior">The behaviour type.</typeparam>
+	/// <param name="services">The service collection.</param>
+	/// <returns>The service collection.</returns>
+	/// <remarks>
+	/// The behaviour is a singleton composed into the action's handler slot once per container, in registration
+	/// order (the first registered is outermost). Registering the same behaviour for the same action again has no
+	/// effect. The action's handler must be registered with a typed invoker: under Native AOT, one the
+	/// Excalibur.Dispatch source generator discovered; otherwise the first dispatch reports the behaviour as
+	/// unreachable rather than skipping it.
+	/// </remarks>
+	public static IServiceCollection AddDispatchBehavior<TMessage, TResponse,
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TBehavior>(
+		this IServiceCollection services)
+		where TMessage : IDispatchAction<TResponse>
+		where TBehavior : class, IDispatchBehavior<TMessage, TResponse>
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		services.TryAddSingleton<TBehavior>();
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<DispatchBehaviorRegistration, DispatchBehaviorRegistration<TMessage, TResponse, TBehavior>>());
+		return services;
+	}
+
 	private static IServiceCollection AddTypedHandler<TService,
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] THandler>(
 		IServiceCollection services, ServiceLifetime lifetime)
@@ -81,8 +107,34 @@ public static class TypedHandlerServiceCollectionExtensions
 			throw new ArgumentOutOfRangeException(nameof(lifetime));
 		}
 
+		// Displace the framework scan's OWN registration, and nothing else. The discriminator is PROVENANCE,
+		// not whether the caller typed a lifetime: a consumer who registered this handler themselves -- as a
+		// type, a factory, or a configured INSTANCE -- keeps what they registered, because the TryAdd below
+		// then finds it and yields exactly as it always has. Replacing on explicitness instead would discard
+		// a consumer's own instance and substitute type activation.
+		RemoveScannedRegistration(services, typeof(THandler));
 		services.TryAdd(new ServiceDescriptor(typeof(THandler), typeof(THandler), lifetime));
 		services.Add(new PreservedHandlerServiceDescriptor(typeof(TService), typeof(THandler), lifetime));
 		return services;
+	}
+
+	/// <summary>
+	/// Removes the concrete handler registration the framework's own assembly scan made, if it is still the
+	/// one in place.
+	/// </summary>
+	/// <remarks>
+	/// Walks backwards because it removes while iterating, and removes every match rather than the first so
+	/// a repeated scan cannot leave one behind. A consumer's registration is never a
+	/// <see cref="ScannedHandlerServiceDescriptor"/>, so this cannot reach one.
+	/// </remarks>
+	private static void RemoveScannedRegistration(IServiceCollection services, Type handlerType)
+	{
+		for (var index = services.Count - 1; index >= 0; index--)
+		{
+			if (services[index] is ScannedHandlerServiceDescriptor scanned && scanned.ServiceType == handlerType)
+			{
+				services.RemoveAt(index);
+			}
+		}
 	}
 }

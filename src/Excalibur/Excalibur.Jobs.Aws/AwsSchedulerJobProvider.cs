@@ -55,6 +55,7 @@ public sealed partial class AwsSchedulerJobProvider(
 		var request = new CreateScheduleRequest
 		{
 			Name = jobName,
+			GroupName = _options.ScheduleGroup,
 			ScheduleExpression = $"cron({cronExpression})",
 			ScheduleExpressionTimezone = _options.TimeZone,
 			State = ScheduleState.ENABLED,
@@ -63,6 +64,11 @@ public sealed partial class AwsSchedulerJobProvider(
 			{
 				Arn = _options.TargetArn,
 				RoleArn = _options.ExecutionRoleArn,
+				RetryPolicy = new RetryPolicy
+				{
+					MaximumEventAgeInSeconds = _options.MaximumEventAgeInSeconds,
+					MaximumRetryAttempts = _options.RetryPolicyMaximumRetryAttempts,
+				},
 				Input = JsonSerializer.Serialize(
 						new JobSchedulePayload { JobType = typeof(TJob).AssemblyQualifiedName!, JobName = jobName },
 						JobsAwsJsonContext.Default.JobSchedulePayload),
@@ -93,7 +99,7 @@ public sealed partial class AwsSchedulerJobProvider(
 
 		try
 		{
-			_ = await _schedulerClient.DeleteScheduleAsync(new DeleteScheduleRequest { Name = jobName }, cancellationToken)
+			_ = await _schedulerClient.DeleteScheduleAsync(new DeleteScheduleRequest { Name = jobName, GroupName = _options.ScheduleGroup }, cancellationToken)
 				.ConfigureAwait(false);
 
 			LogDeletedScheduleSuccess(jobName);

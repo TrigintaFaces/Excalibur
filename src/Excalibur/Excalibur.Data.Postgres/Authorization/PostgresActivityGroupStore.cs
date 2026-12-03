@@ -238,6 +238,15 @@ public sealed class PostgresActivityGroupStore : IActivityGroupStore
 		ThrowIfLongerThan(name, MaxNameLength, nameof(name));
 		ThrowIfLongerThan(activityName, MaxActivityNameLength, nameof(activityName));
 
+		// ADD-IF-ABSENT, NOT INSERT-OR-THROW. An existing triple returns 0 rather than raising, which is
+		// what the contract now states and what the in-memory store always did. Before this, the shipped
+		// primary key made the second insert raise a provider exception while the in-memory store returned
+		// 0 -- so store-agnostic code got a silent 0 in development and an unhandled provider exception in
+		// production, from the same call, with the interface promising neither.
+		//
+		// ON CONFLICT names the key's own columns rather than catching the violation: a catch cannot tell
+		// THIS key's violation from any other constraint the table might later carry, so it would swallow
+		// a real defect. The key still exists and still protects the table.
 		var sql = $"""
 		                      INSERT INTO {_table} (
 		                       tenant_id,
@@ -247,7 +256,8 @@ public sealed class PostgresActivityGroupStore : IActivityGroupStore
 		                       @TenantId,
 		                       @ActivityGroupName,
 		                       @ActivityName
-		                      );
+		                      )
+		                      ON CONFLICT (tenant_id, name, activity_name) DO NOTHING;
 		                   """;
 
 		return await _connection.ExecuteAsync(

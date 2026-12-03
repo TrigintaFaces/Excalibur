@@ -60,6 +60,11 @@ public sealed class CosmosDbCdcStateStoreOptionsValidator : IValidateOptions<Cos
 			return ValidateOptionsResult.Fail("ContainerId is required.");
 		}
 
+		if (options.LeaseDuration <= TimeSpan.Zero)
+		{
+			return ValidateOptionsResult.Fail("LeaseDuration must be greater than zero.");
+		}
+
 		return ValidateOptionsResult.Success;
 	}
 }

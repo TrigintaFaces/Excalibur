@@ -257,12 +257,14 @@ public readonly record struct SubscriptionCheckpoint(
 	long Position);
 
 /// <summary>
-/// The result of attempting to advance a subscription checkpoint.
+/// The result of attempting to advance a subscription checkpoint, whether the checkpoint is an ordered
+/// position or an opaque continuation token.
 /// </summary>
 public enum CheckpointAdvanceOutcome
 {
 	/// <summary>
-	/// The expected state matched and the requested position was accepted, including an equal position.
+	/// The expected state matched and the requested position or token was accepted, including one equal
+	/// to the expected value.
 	/// </summary>
 	Advanced,
 

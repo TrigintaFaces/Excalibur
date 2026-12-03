@@ -110,7 +110,7 @@ internal sealed class FaultIndependenceEvent : IDispatchEvent;
 /// </summary>
 internal sealed class FaultIsolatingEventBus(IReadOnlyList<Func<Task>> handlers) : IMessageBus
 {
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		List<Exception>? faults = null;
 		foreach (var handler in handlers)
@@ -131,12 +131,13 @@ internal sealed class FaultIsolatingEventBus(IReadOnlyList<Func<Task>> handlers)
 		{
 			throw new AggregateException("One or more handlers failed.", faults);
 		}
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
 		throw new NotSupportedException();
 
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
 		throw new NotSupportedException();
 }
 
@@ -146,18 +147,19 @@ internal sealed class FaultIsolatingEventBus(IReadOnlyList<Func<Task>> handlers)
 /// </summary>
 internal sealed class FailFastEventBus(IReadOnlyList<Func<Task>> handlers) : IMessageBus
 {
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// The first throw propagates immediately — siblings after it never run.
 		foreach (var handler in handlers)
 		{
 			await handler().ConfigureAwait(false);
 		}
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
 		throw new NotSupportedException();
 
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
 		throw new NotSupportedException();
 }

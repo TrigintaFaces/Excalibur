@@ -83,12 +83,12 @@ public class InterceptorBenchmarks
 		{
 			[typeof(InterceptorTestCommand)] = async (msg, ctx, ct) =>
 			{
-				await _commandHandler.HandleAsync((InterceptorTestCommand)msg, ct);
+				await _commandHandler.HandleAsync((InterceptorTestCommand)msg, ctx, ct);
 				return null;
 			},
 			[typeof(InterceptorTestQuery)] = async (msg, ctx, ct) =>
 			{
-				return await _queryHandler.HandleAsync((InterceptorTestQuery)msg, ct);
+				return await _queryHandler.HandleAsync((InterceptorTestQuery)msg, ctx, ct);
 			}
 		};
 
@@ -97,7 +97,7 @@ public class InterceptorBenchmarks
 		_frozenHandlerMap = handlerMap.ToFrozenDictionary();
 
 		// Warm up HandlerInvoker cache
-		_ = _handlerInvoker.InvokeAsync(_commandHandler, _command, CancellationToken.None).GetAwaiter().GetResult();
+		_ = _handlerInvoker.InvokeAsync(_commandHandler, _command, SharedHandlerContext.Instance, CancellationToken.None).GetAwaiter().GetResult();
 		HandlerInvoker.FreezeCache();
 	}
 
@@ -117,7 +117,7 @@ public class InterceptorBenchmarks
 	[BenchmarkCategory("Interceptor")]
 	public Task DirectHandlerInvocation_Command()
 	{
-		return _commandHandler.HandleAsync(_command, CancellationToken.None);
+		return _commandHandler.HandleAsync(_command, SharedHandlerContext.Instance, CancellationToken.None).AsTask();
 	}
 
 	/// <summary>
@@ -127,7 +127,7 @@ public class InterceptorBenchmarks
 	[BenchmarkCategory("Interceptor")]
 	public Task<InterceptorTestQueryResult> DirectHandlerInvocation_Query()
 	{
-		return _queryHandler.HandleAsync(_query, CancellationToken.None);
+		return _queryHandler.HandleAsync(_query, SharedHandlerContext.Instance, CancellationToken.None).AsTask();
 	}
 
 	#endregion
@@ -206,7 +206,7 @@ public class InterceptorBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult> FullPipeline_DispatchCommand()
+	public ValueTask<IMessageResult> FullPipeline_DispatchCommand()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -217,7 +217,7 @@ public class InterceptorBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult<InterceptorTestQueryResult>> FullPipeline_DispatchQuery()
+	public ValueTask<MessageResult<InterceptorTestQueryResult>> FullPipeline_DispatchQuery()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync<InterceptorTestQuery, InterceptorTestQueryResult>(_query, context, CancellationToken.None);
@@ -228,7 +228,7 @@ public class InterceptorBenchmarks
 	/// </summary>
 	[Benchmark]
 	[BenchmarkCategory("FullPipeline")]
-	public Task<IMessageResult> FullPipeline_WithReusedContext()
+	public ValueTask<IMessageResult> FullPipeline_WithReusedContext()
 	{
 		_reusableContext.Items.Clear();
 		return _dispatcher.DispatchAsync(_command, _reusableContext, CancellationToken.None);
@@ -245,7 +245,7 @@ public class InterceptorBenchmarks
 	[BenchmarkCategory("HandlerInvoker")]
 	public Task<object?> HandlerInvoker_FrozenCache()
 	{
-		return _handlerInvoker.InvokeAsync(_commandHandler, _command, CancellationToken.None);
+		return _handlerInvoker.InvokeAsync(_commandHandler, _command, SharedHandlerContext.Instance, CancellationToken.None);
 	}
 
 	#endregion
@@ -262,7 +262,7 @@ public class InterceptorBenchmarks
 	{
 		for (int i = 0; i < 100; i++)
 		{
-			await _commandHandler.HandleAsync(_command, CancellationToken.None);
+			await _commandHandler.HandleAsync(_command, SharedHandlerContext.Instance, CancellationToken.None);
 		}
 	}
 
@@ -309,7 +309,7 @@ public class InterceptorBenchmarks
 	{
 		for (int i = 0; i < 10; i++)
 		{
-			await _commandHandler.HandleAsync(_command, CancellationToken.None);
+			await _commandHandler.HandleAsync(_command, SharedHandlerContext.Instance, CancellationToken.None);
 		}
 	}
 
@@ -366,20 +366,20 @@ public class InterceptorBenchmarks
 
 	public sealed class InterceptorTestCommandHandler : IActionHandler<InterceptorTestCommand>
 	{
-		public Task HandleAsync(InterceptorTestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(InterceptorTestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Minimal work to prevent optimization
 			_ = action.Id;
 			_ = action.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	public sealed class InterceptorTestQueryHandler : IActionHandler<InterceptorTestQuery, InterceptorTestQueryResult>
 	{
-		public Task<InterceptorTestQueryResult> HandleAsync(InterceptorTestQuery action, CancellationToken cancellationToken)
+		public ValueTask<InterceptorTestQueryResult> HandleAsync(InterceptorTestQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult(new InterceptorTestQueryResult
+			return ValueTask.FromResult(new InterceptorTestQueryResult
 			{
 				Count = 1,
 				Items = [action.SearchTerm]

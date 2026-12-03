@@ -1,5 +1,5 @@
 ---
-description: Why the source generators may not discover a dispatch handler, and how to make it discoverable.
+description: Why the source generator cannot register an open generic handler class, and what to register instead.
 title: DISP001 — Handler may not be discoverable
 ---
 
@@ -15,61 +15,50 @@ title: DISP001 — Handler may not be discoverable
 
 ## Cause
 
-A class implements `IDispatchHandler<T>` but may not be discovered by the source generators. This typically happens when:
+An open generic class implements a handler interface (`IActionHandler<T>`, `IActionHandler<T, TResult>`,
+`IEventHandler<T>`, `IDocumentHandler<T>`, or one of the streaming and progress handler interfaces).
 
-- The handler is missing the `[AutoRegister]` attribute
-- The handler is not in an assembly that is scanned during source generation
+The source generator registers every closed handler class it finds, with or without `[AutoRegister]`.
+It cannot register an open generic one, because the generated registration names the class in a
+`typeof(...)` and needs its type arguments. `AddDiscoveredHandlers()` therefore does not register it, and a
+message it was meant to handle has no handler.
 
 ## Example
 
-The following code triggers DISP001:
-
 ```csharp
-// Warning DISP001: Handler 'CreateOrderHandler' implements IActionHandler<CreateOrder>
+using Excalibur.Dispatch;
+
+public sealed record CreateOrder(string OrderId) : IDispatchAction;
+
+// Warning DISP001: Handler 'AuditingHandler' implements IActionHandler<CreateOrder>
 // but may not be discovered by source generators
-public class CreateOrderHandler : IActionHandler<CreateOrder>
+public sealed class AuditingHandler<TAudit> : IActionHandler<CreateOrder>
 {
-    public Task HandleAsync(CreateOrder action, CancellationToken cancellationToken)
-    {
-        // ...
-        return Task.CompletedTask;
-    }
+    public ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 ```
 
 ## How to Fix
 
-**Option 1 (Recommended):** Add the `[AutoRegister]` attribute:
+Declare a closed handler class, which the generator registers:
 
 ```csharp
-[AutoRegister]
-public class CreateOrderHandler : IActionHandler<CreateOrder>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrder>
 {
-    public Task HandleAsync(CreateOrder action, CancellationToken cancellationToken)
-    {
-        // ...
-        return Task.CompletedTask;
-    }
+    public ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 ```
 
-**Option 2:** Register the handler manually in DI:
+Or register a closed construction yourself:
 
 ```csharp
-services.AddTransient<IActionHandler<CreateOrder>, CreateOrderHandler>();
+services.AddTransient<IActionHandler<CreateOrder>, AuditingHandler<DefaultAudit>>();
 ```
 
 ## When to Suppress
 
-Suppress this warning if you intentionally register handlers manually and do not use the source generator for discovery:
-
-```csharp
-#pragma warning disable DISP001
-public class CreateOrderHandler : IActionHandler<CreateOrder>
-#pragma warning restore DISP001
-```
+Suppress it only when you register every closed construction of the class yourself.
 
 ## See Also
 
-- [DISP002: Missing AutoRegister Attribute](./DISP002.md)
 - [Source Generators Getting Started](../source-generators/getting-started.md)

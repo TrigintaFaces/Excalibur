@@ -15,23 +15,6 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait("Pattern", "Regression")]
 public sealed class HandlerValueTaskConsumptionShould
 {
-	static HandlerValueTaskConsumptionShould()
-	{
-		PrecompiledDirectDispatchRegistry.Register(
-			static type => type == typeof(PrecompiledMessage),
-			static (Type type, out bool expectsResponse, out bool requiresContext) =>
-			{
-				expectsResponse = false;
-				requiresContext = false;
-				return type == typeof(PrecompiledMessage);
-			},
-			static (action, _, _, _) =>
-			{
-				var source = ((PrecompiledMessage)action).Source;
-				return new ValueTask<object?>(source, source.Token);
-			});
-	}
-
 	[Theory]
 	[InlineData(true, false, false)]
 	[InlineData(false, false, false)]
@@ -50,6 +33,7 @@ public sealed class HandlerValueTaskConsumptionShould
 			: new InvalidOperationException("precompiled source failure");
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		_ = services.AddTransient<IActionHandler<PrecompiledMessage>, SourceBackedHandler>();
 		_ = services.AddDispatch();
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = (Dispatcher)provider.GetRequiredService<IDispatcher>();
@@ -61,8 +45,8 @@ public sealed class HandlerValueTaskConsumptionShould
 
 		var message = new PrecompiledMessage(source);
 		var operation = contextLess
-			? dispatcher.DispatchAsync(message, CancellationToken.None)
-			: dispatcher.DispatchAsync(message, new MessageContext { RequestServices = provider }, CancellationToken.None);
+			? dispatcher.DispatchAsync(message, CancellationToken.None).AsTask()
+			: dispatcher.DispatchAsync(message, new MessageContext { RequestServices = provider }, CancellationToken.None).AsTask();
 		if (!completedBeforeInvocation)
 		{
 			operation.IsCompleted.ShouldBeFalse();
@@ -96,6 +80,7 @@ public sealed class HandlerValueTaskConsumptionShould
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		_ = services.AddTransient<IActionHandler<PrecompiledMessage>, SourceBackedHandler>();
 		_ = services.AddDispatch();
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = (Dispatcher)provider.GetRequiredService<IDispatcher>();
@@ -107,8 +92,8 @@ public sealed class HandlerValueTaskConsumptionShould
 
 		var message = new PrecompiledMessage(source);
 		var operation = contextLess
-			? dispatcher.DispatchAsync(message, CancellationToken.None)
-			: dispatcher.DispatchAsync(message, new MessageContext { RequestServices = provider }, CancellationToken.None);
+			? dispatcher.DispatchAsync(message, CancellationToken.None).AsTask()
+			: dispatcher.DispatchAsync(message, new MessageContext { RequestServices = provider }, CancellationToken.None).AsTask();
 		if (!completedBeforeInvocation)
 		{
 			operation.IsCompleted.ShouldBeFalse();
@@ -136,7 +121,7 @@ public sealed class HandlerValueTaskConsumptionShould
 		}
 
 		object handler = generic ? new GenericHandler(source) : new Handler(source);
-		var operation = new HandlerInvoker().InvokeAsync(handler, new Message(), CancellationToken.None);
+		var operation = new HandlerInvoker().InvokeAsync(handler, new Message(), new MessageContext(), CancellationToken.None);
 		if (!completedBeforeInvocation)
 		{
 			operation.IsCompleted.ShouldBeFalse();
@@ -169,7 +154,7 @@ public sealed class HandlerValueTaskConsumptionShould
 			source.Fail(failure);
 		}
 
-		var operation = new HandlerInvoker().InvokeAsync(new Handler(source), new Message(), CancellationToken.None);
+		var operation = new HandlerInvoker().InvokeAsync(new Handler(source), new Message(), new MessageContext(), CancellationToken.None);
 		if (!completedBeforeInvocation)
 		{
 			operation.IsCompleted.ShouldBeFalse();
@@ -199,6 +184,14 @@ public sealed class HandlerValueTaskConsumptionShould
 	private sealed class PrecompiledMessage(ObservedSource source) : IDispatchAction
 	{
 		public ObservedSource Source { get; } = source;
+	}
+
+	// A registered handler whose ValueTask is backed by a pooled-style source: the dispatcher must consume it
+	// exactly once on every path, as it must for any handler now that the contract is ValueTask.
+	private sealed class SourceBackedHandler : IActionHandler<PrecompiledMessage>
+	{
+		public ValueTask HandleAsync(PrecompiledMessage action, IMessageContext context, CancellationToken cancellationToken) =>
+			new(action.Source, action.Source.Token);
 	}
 
 	private sealed class Handler(ObservedSource source)

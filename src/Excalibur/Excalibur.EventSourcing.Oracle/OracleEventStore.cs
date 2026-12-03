@@ -29,65 +29,61 @@ namespace Excalibur.EventSourcing.Oracle;
 /// <see cref="AppendResult.CreateConcurrencyConflict(long, long?)"/> directly. The pre-check narrows the race
 /// window but is not itself atomic under ReadCommitted, so the shipped <c>UNIQUE(AGGREGATEID,
 /// AGGREGATETYPE, VERSION, TENANTID)</c> constraint (per aggregate stream) is the actual backstop: a loser
-/// that slips past the pre-check hits ORA-00001 on INSERT, which <see cref="IsStreamUniqueViolation"/> /
-/// <see cref="IsLostRace"/> classify as the same <see cref="AppendResult.CreateConcurrencyConflict(long, long?)"/>.
+/// that slips past the pre-check hits ORA-00001 on INSERT; a fresh stream-version read lets
+/// <see cref="IsLostRace"/> classify the result as the same <see cref="AppendResult.CreateConcurrencyConflict(long, long?)"/>.
 /// Converges Oracle onto the same ReadCommitted + UNIQUE-constraint pattern Postgres and SQL Server already
 /// use, retiring the SERIALIZABLE isolation and its ORA-08177 bounded-retry loop this store carried
 /// previously — atomicity of a multi-row append comes from the transaction boundary, not the isolation
 /// level, so neither depended on SERIALIZABLE in the first place.
 /// </para>
 /// <para>
-/// Supports pluggable serialization via <see cref="IPayloadSerializer"/> for event payloads, with a
-/// System.Text.Json fallback for backward compatibility.
+/// Events arrive already serialized as <see cref="EventData"/>, and their payload and metadata bytes are
+/// stored exactly as given.
 /// </para>
 /// </remarks>
 public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, ITransactionalEventStore, ITransactionalProjectionEventStore
 {
 	private readonly Func<OracleConnection> _connectionFactory;
 	private readonly ILogger<OracleEventStore> _logger;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly string _schema;
 	private readonly string _table;
 
-	/// <summary>
-	/// Asks whether the rows carrying THIS call's event identifiers are already durably present.
-	/// </summary>
-	/// <param name="connection">An open connection.</param>
-	/// <param name="eventList">The events this call attempted to write.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The committed outcome, or <see langword="null"/> when there is no identity to ask with.</returns>
-	/// <remarks>
-	/// Sound outside the write transaction because the store is append-only: once a row carrying event id e
-	/// exists it exists in every later state, so a stale read can only MISS it -- yielding the conflict that
-	/// would have been reported anyway. It must never fail the append: a probe that throws would turn a
-	/// recoverable lost acknowledgement into a hard failure, which is worse than the defect it closes.
-	/// </remarks>
-	private async Task<CommittedAppendOutcome?> ReadCommittedAppendOutcomeAsync(
-		OracleConnection connection,
-		IReadOnlyCollection<IDomainEvent> eventList,
-		CancellationToken cancellationToken)
-	{
-		var eventIds = eventList
-			.Select(static e => e.EventId)
-			.Where(static id => !string.IsNullOrWhiteSpace(id))
-			.ToArray();
+    private sealed record CapturedAppend(IReadOnlyList<EventData> Events, string[] EventIds, TenantScope Scope, short Kind);
 
-		if (eventIds.Length == 0)
-		{
-			return null;
-		}
+    private CapturedAppend CaptureAppend(string aggregateId, string aggregateType, IEnumerable<EventData> events,
+        long expectedVersion, short kind)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+        ArgumentNullException.ThrowIfNull(events);
+        var scope = CurrentTenantScope;
+        var captured = events.ToArray();
+        var ids = new string[captured.Length];
+        for (var i = 0; i < captured.Length; i++)
+        {
+            ArgumentNullException.ThrowIfNull(captured[i]);
+            ids[i] = captured[i].EventId;
+            ArgumentException.ThrowIfNullOrWhiteSpace(ids[i]);
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        _ = checked(expectedVersion + captured.Length);
+        return new(captured, ids, scope, kind);
+    }
 
-		try
-		{
-			return await connection.ResolveAsync(
-				new GetCommittedAppendOutcomeRequest(
-					eventIds, CurrentTenantScope, cancellationToken, _schema, _table)).ConfigureAwait(false);
-		}
-		catch (OracleException)
-		{
-			return null;
-		}
-	}
+    private async Task<CommittedAppendOutcome?> ReadCommittedAppendOutcomeAsync(
+        OracleConnection connection, string aggregateId, string aggregateType, CapturedAppend append,
+        long expectedVersion, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connection.ResolveAsync(new GetCommittedAppendOutcomeRequest(aggregateId, aggregateType,
+                append.EventIds, expectedVersion, append.Kind, append.Scope, cancellationToken, _schema, _table)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OracleException or OperationFailedException)
+        {
+            return null;
+        }
+    }
 
 	/// <summary>
 	/// The position counter table that orders this store's global stream. Named after the events table so
@@ -97,17 +93,6 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	private readonly string _positionTable;
 	private readonly ITenantContext _tenantContext;
 
-	// Cached rather than rebuilt per call: JsonSerializerOptions is expensive to construct, and the
-	// host's optional type-info resolver must be attached to ONE instance for the reflection-free path
-	// to be reachable at all.
-	private readonly System.Text.Json.JsonSerializerOptions _jsonOptions =
-		EventSerializationDefaults.CreateCanonicalOptions();
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
 	/// <summary>
 	/// Gets the tenant term this store runs under, resolved in one place so every statement it builds binds
 	/// the same value. The context is a required dependency, so the term is decided identically on every
@@ -124,7 +109,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	/// <param name="logger">The logger instance.</param>
 	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
 	public OracleEventStore(string connectionString, ILogger<OracleEventStore> logger, ITenantContext tenantContext)
-		: this(CreateConnectionFactory(connectionString), logger, payloadSerializer: null, schema: "EXCALIBUR", table: "EVENTSTOREEVENTS", tenantContext: tenantContext)
+		: this(CreateConnectionFactory(connectionString), logger, schema: "EXCALIBUR", table: "EVENTSTOREEVENTS", tenantContext: tenantContext)
 	{
 	}
 
@@ -133,17 +118,8 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	/// </summary>
 	/// <param name="connectionFactory">A factory that creates <see cref="OracleConnection"/> instances.</param>
 	/// <param name="logger">The logger instance.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
 	/// <param name="schema">The schema name for the event store table. Default: "EXCALIBUR".</param>
 	/// <param name="table">The event store table name. Default: "EVENTSTOREEVENTS".</param>
-	/// <param name="eventTypeInfoResolver">
-	/// An optional source-generated JSON type-info resolver covering the application's domain event types
-	/// and the runtime types of the values it places in
-	/// <see cref="Excalibur.Dispatch.IDomainEvent.Metadata"/>. Supplied, the store serializes without
-	/// reflection, which is what a native-AOT host published with reflection-based serialization disabled
-	/// requires. Omitted, the store serializes through the reflection-based serializer exactly as before, so
-	/// an existing caller is unaffected. The stored wire format is byte-identical either way.
-	/// </param>
 	/// <param name="tenantContext">
 	/// The ambient tenant context. Required: this store partitions rows by tenant, and it resolves that
 	/// partition from here, so there is no state in which the partition is undecided. A single-tenant host
@@ -153,15 +129,11 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		Func<OracleConnection> connectionFactory,
 		ILogger<OracleEventStore> logger,
 		ITenantContext tenantContext,
-		IPayloadSerializer? payloadSerializer = null,
 		string schema = "EXCALIBUR",
-		string table = "EVENTSTOREEVENTS",
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null)
+		string table = "EVENTSTOREEVENTS")
 	{
 		_connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_payloadSerializer = payloadSerializer;
-		_hasEventTypeInfoResolver = Excalibur.Dispatch.EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, eventTypeInfoResolver);
 		_schema = schema;
 		_table = table;
 		_positionTable = table + "POSITION";
@@ -227,7 +199,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	public async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -236,7 +208,8 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		var append = CaptureAppend(aggregateId, aggregateType, events, expectedVersion, 0);
+        var eventList = append.Events;
 
 		if (eventList.Count == 0)
 		{
@@ -247,7 +220,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		// The boundary must ENCLOSE the handler below, not sit inside it: its Unknown arm only fires for
 		// a fault that ESCAPES, and what lets a post-dispatch fault escape is the !state.Dispatched filter.
 		return await AppendCommitBoundary.ExecuteAsync(
-				state => AppendCoreAsync(state, aggregateId, aggregateType, eventList, expectedVersion, cancellationToken))
+				state => AppendCoreAsync(state, aggregateId, aggregateType, append, expectedVersion, cancellationToken))
 			.ConfigureAwait(false);
 	}
 
@@ -256,10 +229,11 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		CapturedAppend append,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
+        var eventList = append.Events;
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
 
@@ -269,7 +243,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		try
 		{
 			var appendResult = await ExecuteAppendTransactionAsync(
-					state, aggregateId, aggregateType, eventList, expectedVersion, activity, cancellationToken)
+					state, aggregateId, aggregateType, append, expectedVersion, activity, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (appendResult.IsConcurrencyConflict)
@@ -303,9 +277,9 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			// its version precondition to another writer, which is a concurrency conflict, or failed for its
 			// own reasons, which is not.
 			var currentVersion = await ReadCurrentVersionAfterFailedAppendAsync(
-				aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				aggregateId, aggregateType, append.Scope, cancellationToken).ConfigureAwait(false);
 
-			if (IsLostRace(ex, currentVersion, expectedVersion))
+			if (IsLostRace(currentVersion, expectedVersion))
 			{
 				result = WriteStoreTelemetry.Results.Conflict;
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
@@ -329,16 +303,23 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	public async ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		CancellationToken cancellationToken)
 	{
-		ArgumentNullException.ThrowIfNull(stageOutbox);
+        ArgumentNullException.ThrowIfNull(stageOutbox);
+        var append = CaptureAppend(aggregateId, aggregateType, events, expectedVersion, 1);
+        return await AppendWithCapturedOutboxAsync(aggregateId, aggregateType, append, expectedVersion, stageOutbox, cancellationToken).ConfigureAwait(false);
+    }
 
-		var stopwatch = ValueStopwatch.StartNew();
+    private async ValueTask<AppendResult> AppendWithCapturedOutboxAsync(string aggregateId, string aggregateType,
+        CapturedAppend append, long expectedVersion, Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
+        CancellationToken cancellationToken)
+    {
+        var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		var eventList = append.Events;
 
 		if (eventList.Count == 0)
 		{
@@ -352,7 +333,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		try
 		{
 			var appendResult = await AppendCommitBoundary.ExecuteAsync(state => ExecuteAppendWithOutboxTransactionAsync(
-					aggregateId, aggregateType, eventList, expectedVersion, stageOutbox, activity, state, cancellationToken))
+					aggregateId, aggregateType, append, expectedVersion, stageOutbox, activity, state, cancellationToken))
 				.ConfigureAwait(false);
 
 			if (appendResult.IsConcurrencyConflict)
@@ -379,13 +360,14 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	private async ValueTask<AppendResult> ExecuteAppendWithOutboxTransactionAsync(
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		CapturedAppend append,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		System.Diagnostics.Activity? activity,
         AppendCommitBoundary state,
 		CancellationToken cancellationToken)
 	{
+        var eventList = append.Events;
 		// The store owns ONE connection and ONE transaction for the whole unit of work; the append and the
 		// outbox staging both run on this same connection/transaction, so a two-connection split is
 		// structurally impossible.
@@ -399,7 +381,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		try
 		{
 			var currentVersion = await connection.ResolveAsync(
-					new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, append.Scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 
 			if (currentVersion != expectedVersion)
@@ -408,10 +390,15 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 
 				// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 				// acknowledgement was lost arrives HERE: its own committed write is what moved the version.
-				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, append, expectedVersion, cancellationToken)
 					.ConfigureAwait(false);
 
-				if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
+				if (committedOnRetry is null)
+                {
+                    return AppendResult.CreateUnknown("The original append could not be reconciled because its witness read failed.");
+                }
+
+                if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
 				{
 					activity.SetOperationResult(EventSourcingTagValues.Success);
 
@@ -441,7 +428,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			await stageOutbox(transaction, cancellationToken).ConfigureAwait(false);
 
 			var appended = await InsertEventsAsync(
-					connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+					connection, transaction, aggregateId, aggregateType, append, currentVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			state.MarkDispatched();
@@ -456,6 +443,8 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			activity.SetOperationResult(EventSourcingTagValues.Success);
 			return appended;
 		}
+		// This handler runs inside the transaction lifetime and attempts rollback before a fresh read.
+        // Unlike the plain append outer handler, transaction disposal has not happened yet.
 		// Mirrors ExecuteAppendTransactionAsync's classification (surfaced through AppendAsync's
 		// outer catch) and SqlServerEventStore.ExecuteAppendWithOutboxTransactionAsync. Before this, EVERY
 		// exception here -- including a genuine concurrent race lost past the pre-check above -- rethrew
@@ -476,9 +465,9 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			}
 
 			var currentVersion = await ReadCurrentVersionAfterFailedAppendAsync(
-				aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				aggregateId, aggregateType, append.Scope, cancellationToken).ConfigureAwait(false);
 
-			if (IsLostRace(ex, currentVersion, expectedVersion))
+			if (IsLostRace(currentVersion, expectedVersion))
 			{
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
 				return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
@@ -510,11 +499,12 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		CapturedAppend append,
 		long expectedVersion,
 		System.Diagnostics.Activity? activity,
 		CancellationToken cancellationToken)
 	{
+        var eventList = append.Events;
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
@@ -523,7 +513,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			.ConfigureAwait(false);
 
 		var currentVersion = await connection.ResolveAsync(
-				new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+				new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, append.Scope, cancellationToken, _schema, _table))
 			.ConfigureAwait(false);
 
 		if (currentVersion != expectedVersion)
@@ -532,10 +522,15 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 
 			// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 			// acknowledgement was lost arrives HERE: its own committed write is what moved the version.
-			var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+			var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, append, expectedVersion, cancellationToken)
 				.ConfigureAwait(false);
 
-			if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
+			if (committedOnRetry is null)
+                {
+                    return AppendResult.CreateUnknown("The original append could not be reconciled because its witness read failed.");
+                }
+
+                if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
 			{
 				activity.SetOperationResult(EventSourcingTagValues.Success);
 
@@ -548,7 +543,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		}
 
 		var appended = await InsertEventsAsync(
-				connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+				connection, transaction, aggregateId, aggregateType, append, currentVersion, cancellationToken)
 			.ConfigureAwait(false);
 
 		// Marked BEFORE the commit is sent, because from here on no fault can establish non-commit.
@@ -565,99 +560,17 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	}
 
 
-	/// <summary>
-	/// Determines whether an exception (or any exception it wraps) is an Oracle ORA-00001 unique-constraint
-	/// violation, which on the event table can only be the stream key: a second writer claiming a version
-	/// this stream already holds.
-	/// </summary>
-	private static bool IsStreamUniqueViolation(Exception? ex) => ContainsOracleErrorCode(ex, 1);
-
-	/// <summary>
-	/// Determines whether an exception (or any exception it wraps, or bundles) carries the given Oracle
-	/// error number.
-	/// </summary>
-	/// <remarks>
-	/// Walks the <see cref="Exception.InnerException"/> chain as before, but an array-bound INSERT
-	/// (<see cref="Requests.InsertEventsBatchRequest"/>'s <c>ArrayBindCount</c> execution) reports a
-	/// per-element failure differently: ODP.NET raises ONE <see cref="OracleException"/> numbered 24381
-	/// ("error(s) in array DML") whose <see cref="OracleException.Errors"/> collection carries the actual
-	/// per-row <see cref="OracleError"/> instances — an ORA-00001 unique-key collision on row K of an N-row
-	/// array bind surfaces there, not as this exception's own <see cref="OracleException.Number"/> and not
-	/// as an <see cref="Exception.InnerException"/>. Without unwrapping this, a genuine lost race inside an
-	/// array-bound batch would not classify as a concurrency conflict (missed by
-	/// <see cref="IsStreamUniqueViolation"/>/<see cref="IsLostRace"/>) — it would surface as an opaque
-	/// ORA-24381 failure instead.
-	/// </remarks>
-	private static bool ContainsOracleErrorCode(Exception? ex, int code)
-	{
-		for (var current = ex; current is not null; current = current.InnerException)
-		{
-			if (current is not OracleException oracleEx)
-			{
-				continue;
-			}
-
-			if (oracleEx.Number == code)
-			{
-				return true;
-			}
-
-			if (oracleEx.Number == 24381)
-			{
-				foreach (var error in oracleEx.Errors)
-				{
-					if (error is OracleError { Number: var errorNumber } && errorNumber == code)
-					{
-						return true;
-					}
-				}
-			}
-		}
-
-		return false;
-	}
-
-	/// <summary>
-	/// Determines whether a failed append lost an optimistic-concurrency race, rather than failing on its
-	/// own account.
-	/// </summary>
-	/// <param name="ex"> The exception that ended the append. </param>
-	/// <param name="currentVersion"> The stream version re-read after rollback, or <see langword="null"/> if it could not be read. </param>
-	/// <param name="expectedVersion"> The version the append required the stream to be at. </param>
-	/// <returns> <see langword="true"/> when the append is a concurrency conflict; otherwise <see langword="false"/>. </returns>
-	/// <remarks>
-	/// <para>
-	/// Under ReadCommitted the version pre-check narrows the race window but is not itself atomic, so a
-	/// loser can slip past it and fail at INSERT instead -- typically ORA-00001 on the stream's UNIQUE
-	/// constraint, but the shape a lost race takes on failure is not a closed set (a unique-constraint
-	/// violation, a deadlock victim, a session cancelled while waiting on the winner's locks all read the
-	/// same way: this writer's transaction rolled back and the stream moved). Classifying on a single error
-	/// code would report most losers correctly and mislabel the rest, and a caller whose retry policy keys
-	/// on the conflict flag does not reload and retry the ones it mislabels -- it surfaces an opaque failure
-	/// for an ordinary, expected outcome.
-	/// </para>
-	/// <para>
-	/// So the primary test is structural rather than a list of codes: the append's transaction has been
-	/// rolled back, so this writer wrote nothing; if the stream is no longer at the version this append
-	/// required, the precondition was lost to another writer, whatever surfaced. That test needs no
-	/// maintenance as engines and versions change, and it cannot over-report -- a stream still sitting at
-	/// the expected version proves nothing else claimed it, so the failure is the append's own and is
-	/// reported as one.
-	/// </para>
-	/// <para>
-	/// The unique-constraint code is kept as a first branch because a violation of the stream key is a
-	/// conflict on the error alone, and it stays decisive on the run where the re-read itself cannot be
-	/// performed.
-	/// </para>
-	/// </remarks>
-	private static bool IsLostRace(Exception ex, long? currentVersion, long expectedVersion) =>
-		IsStreamUniqueViolation(ex) || (currentVersion is { } version && version != expectedVersion);
+    /// <summary>Uses a measured stream version to classify a pre-commit failure.</summary>
+    /// <remarks>An unavailable reread is not evidence of a version conflict. Error numbers alone do not identify the violated constraint.</remarks>
+    private static bool IsLostRace(long? currentVersion, long expectedVersion) =>
+        currentVersion is { } version && version != expectedVersion;
 
 	/// <summary>
 	/// Re-reads the stream's committed version on a fresh connection after an append failed.
 	/// </summary>
 	/// <param name="aggregateId"> The aggregate whose append failed. </param>
 	/// <param name="aggregateType"> The aggregate type whose append failed. </param>
+    /// <param name="scope">The captured tenant scope of the failed append.</param>
 	/// <param name="cancellationToken"> Cancellation token. </param>
 	/// <returns> The current persisted version, or <see langword="null"/> if it cannot be read. </returns>
 	/// <remarks>
@@ -685,6 +598,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 	private async Task<long?> ReadCurrentVersionAfterFailedAppendAsync(
 		string aggregateId,
 		string aggregateType,
+        TenantScope scope,
 		CancellationToken cancellationToken)
 	{
 		try
@@ -694,7 +608,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 
 			return await connection.ResolveAsync(
 					new GetCurrentVersionRequest(
-						aggregateId, aggregateType, transaction: null, CurrentTenantScope, cancellationToken, _schema, _table))
+						aggregateId, aggregateType, transaction: null, scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 		}
 		catch (Exception ex) when (ex is OracleException or OperationFailedException)
@@ -711,28 +625,24 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		OracleTransaction transaction,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		CapturedAppend append,
 		long currentVersion,
 		CancellationToken cancellationToken)
 	{
+        var eventList = append.Events;
 		var version = currentVersion;
 
 		var rows = new List<EventInsertRow>(eventList.Count);
-		foreach (var (@event, eventTypeName) in eventList.AsNamedEvents())
+		foreach (var @event in eventList)
 		{
 			version++;
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			var eventData = SerializeEvent(@event, aggregateId, aggregateType);
-			var metadata = @event.Metadata != null ? SerializeMetadata(@event.Metadata) : null;
-#pragma warning restore IL2026, IL3050
-
 			rows.Add(new EventInsertRow(
-				@event.EventId,
+				append.EventIds[rows.Count],
 				aggregateId,
 				aggregateType,
-				eventTypeName,
-				eventData,
-				metadata,
+				@event.EventType,
+				EventDataBytes.Of(@event.Data),
+				EventDataBytes.Of(@event.Metadata),
 				version,
 				@event.OccurredAt));
 		}
@@ -751,7 +661,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 		// array back to input rows by index because an identity column chose the numbers.
 		for (var i = 0; i < rows.Count; i++)
 		{
-			rows[i] = rows[i] with { Position = firstPosition + i };
+			rows[i] = rows[i] with { Position = checked(firstPosition + i), BatchFirstPosition = firstPosition, BatchEventCount = rows.Count, AppendKind = append.Kind };
 		}
 
 		for (var offset = 0; offset < rows.Count; offset += InsertEventsBatchRequest.MaxEventsPerStatement)
@@ -760,7 +670,7 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 			var chunk = rows.GetRange(offset, count);
 
 			_ = await connection.ResolveAsync(
-					new InsertEventsBatchRequest(chunk, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					new InsertEventsBatchRequest(chunk, transaction, append.Scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 		}
 
@@ -811,27 +721,6 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
 
 		return sb.ToString();
 	}
-
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeEvent(IDomainEvent @event, string? aggregateId, string? aggregateType)
-	{
-		if (_payloadSerializer != null)
-		{
-			return _payloadSerializer.Serialize(@event);
-		}
-
-		return _hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(@event, _jsonOptions, aggregateId, aggregateType)
-			: System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(@event, @event.GetType(), _jsonOptions);
-	}
-
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? Excalibur.Dispatch.EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
 
 	/// <inheritdoc/>
 	public async Task<int> EraseEventsAsync(

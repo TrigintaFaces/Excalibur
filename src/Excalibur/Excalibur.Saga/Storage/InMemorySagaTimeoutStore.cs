@@ -32,11 +32,15 @@ namespace Excalibur.Saga.Storage;
 /// that presents as silence and that a safety-only isolation test still passes.
 /// </para>
 /// </remarks>
-internal sealed partial class InMemorySagaTimeoutStore(ITenantContext tenantContext) : ISagaTimeoutStore
+internal sealed partial class InMemorySagaTimeoutStore(ITenantContext tenantContext, TimeProvider? timeProvider = null)
+	: ISagaTimeoutStore, ISagaTimeoutClaimRenewal
 {
 	private static readonly TimeSpan LeaseTimeout = TimeSpan.FromSeconds(120);
 
 	private readonly ITenantContext _tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
+
+	// This store's clock: a renewed lease is stamped from it, the counterpart of a relational store's server clock.
+	private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
 	private readonly ConcurrentDictionary<string, SagaTimeout> _timeouts = new();
 	// The claim records WHO holds it, not merely WHEN it was taken. A map to a bare timestamp can answer
@@ -242,6 +246,32 @@ internal sealed partial class InMemorySagaTimeoutStore(ITenantContext tenantCont
 		}
 
 		return Task.FromResult(SagaTimeoutRetirementOutcome.Retired);
+	}
+
+	/// <inheritdoc />
+	public Task<bool> TryRenewClaimAsync(ClaimedSagaTimeout claim, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(claim);
+
+		var timeoutId = claim.Timeout.TimeoutId;
+		var partition = CurrentPartition();
+
+		// Same ownership test as MarkDeliveredAsync, under the same lock, so a lease cannot be taken over
+		// between testing the token and restarting the lease.
+		lock (_dueLock)
+		{
+			if (!_timeouts.TryGetValue(timeoutId, out var existing) || !OwnedBy(existing, partition)
+				|| IsFailureHeld(timeoutId)
+				|| !_claims.TryGetValue(timeoutId, out var held)
+				|| !string.Equals(held.Owner, claim.ClaimToken, StringComparison.Ordinal))
+			{
+				return Task.FromResult(false);
+			}
+
+			_claims[timeoutId] = (held.Owner, _clock.GetUtcNow());
+		}
+
+		return Task.FromResult(true);
 	}
 
 	/// <summary>

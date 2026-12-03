@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Delivery;
@@ -32,8 +32,8 @@ internal static class PipelineVerification
 		// Exercise the exact AOT invoker registry as well as dispatcher optimizations.
 		var invoker = new HandlerInvokerAot();
 		var handler = new VerificationHandler();
-		await invoker.InvokeAsync(handler, first, CancellationToken.None).ConfigureAwait(false);
-		var response = await invoker.InvokeAsync(handler, second, CancellationToken.None).ConfigureAwait(false);
+		await invoker.InvokeAsync(handler, first, new MessageContext(), CancellationToken.None).ConfigureAwait(false);
+		var response = await invoker.InvokeAsync(handler, second, new MessageContext(), CancellationToken.None).ConfigureAwait(false);
 		if (first.Calls != 2 || second.Calls != 2 || !Equals(response, "second"))
 		{
 			throw new InvalidOperationException("The AOT invoker must select the exact handler/message pair.");
@@ -108,15 +108,15 @@ internal sealed class VerifySecond : IDispatchAction<string>
 
 internal sealed class VerificationHandler : IActionHandler<VerifyFirst>, IActionHandler<VerifySecond, string>
 {
-	Task IActionHandler<VerifyFirst>.HandleAsync(VerifyFirst action, CancellationToken cancellationToken)
+	ValueTask IActionHandler<VerifyFirst>.HandleAsync(VerifyFirst action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		action.Calls++;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
-	Task<string> IActionHandler<VerifySecond, string>.HandleAsync(VerifySecond action, CancellationToken cancellationToken)
+	ValueTask<string> IActionHandler<VerifySecond, string>.HandleAsync(VerifySecond action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		action.Calls++;
-		return Task.FromResult("second");
+		return ValueTask.FromResult("second");
 	}
 }
 
@@ -130,8 +130,42 @@ internal sealed class VerificationMiddleware : IDispatchMiddleware
 		{
 			context.Items["verified"] = true;
 		}
+
+		// Record the lineage the order command and its follow-up event were dispatched with, so the demo can
+		// show the event is a child of the command rather than an unrelated root.
+		if (message is Messages.CreateOrderCommand)
+		{
+			OrderLineage.CommandMessageId = context.MessageId;
+			OrderLineage.CommandCorrelationId = context.CorrelationId;
+		}
+		else if (message is Messages.OrderCreatedEvent)
+		{
+			OrderLineage.EventCorrelationId = context.CorrelationId;
+			OrderLineage.EventCausationId = context.CausationId;
+		}
+
 		return nextDelegate(message, context, cancellationToken);
 	}
+}
+
+/// <summary>
+/// What the order command and the event its handler dispatched were handled with.
+/// </summary>
+internal static class OrderLineage
+{
+	internal static string? CommandMessageId { get; set; }
+
+	internal static string? CommandCorrelationId { get; set; }
+
+	internal static string? EventCorrelationId { get; set; }
+
+	internal static string? EventCausationId { get; set; }
+
+	internal static bool EventIsAChildOfTheCommand =>
+		CommandMessageId is not null
+		&& CommandCorrelationId is not null
+		&& EventCorrelationId == CommandCorrelationId
+		&& EventCausationId == CommandMessageId;
 }
 
 internal sealed class ScopedVerificationMiddleware : IDispatchMiddleware, IAsyncDisposable

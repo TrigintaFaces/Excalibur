@@ -16,17 +16,7 @@ public sealed class DispatchMetricsShould : UnitTestBase
 
 	public DispatchMetricsShould()
 	{
-		_metrics = new DispatchMetrics();
-	}
-
-	protected override void Dispose(bool disposing)
-	{
-		if (disposing)
-		{
-			_metrics.Dispose();
-		}
-
-		base.Dispose(disposing);
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	#region Constructor Tests
@@ -190,34 +180,6 @@ public sealed class DispatchMetricsShould : UnitTestBase
 		// Note: Gauge allows negative values - this verifies behavior
 		// Act & Assert - Should not throw (gauges accept any int)
 		Should.NotThrow(() => _metrics.UpdateActiveSessions(-1));
-	}
-
-	#endregion
-
-	#region Dispose Tests
-
-	[Fact]
-	public void DisposeWithoutError()
-	{
-		// Arrange
-		var metrics = new DispatchMetrics();
-
-		// Act & Assert - Should not throw
-		Should.NotThrow(() => metrics.Dispose());
-	}
-
-	[Fact]
-	public void AllowMultipleDisposeCalls()
-	{
-		// Arrange
-		var metrics = new DispatchMetrics();
-
-		// Act & Assert - Multiple dispose calls should not throw
-		Should.NotThrow(() =>
-		{
-			metrics.Dispose();
-			metrics.Dispose();
-		});
 	}
 
 	#endregion

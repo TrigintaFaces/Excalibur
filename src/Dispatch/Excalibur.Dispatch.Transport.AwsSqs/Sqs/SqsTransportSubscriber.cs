@@ -23,7 +23,8 @@ namespace Excalibur.Dispatch.Transport.Aws;
 /// Message settlement is determined by the <see cref="MessageAction"/> returned from the handler:
 /// <list type="bullet">
 /// <item><see cref="MessageAction.Acknowledge"/> deletes the message from the queue.</item>
-/// <item><see cref="MessageAction.Reject"/> deletes the message (SQS routes to DLQ after max receives via redrive policy).</item>
+/// <item><see cref="MessageAction.Reject"/> is the dead-letter outcome: with a dead-letter queue configured the
+/// message is left for SQS redrive to move there; without one it is deleted.</item>
 /// <item><see cref="MessageAction.Requeue"/> changes visibility timeout to 0 for immediate redelivery.</item>
 /// </list>
 /// Settlement is applied per receive batch using <c>DeleteMessageBatch</c> and
@@ -202,6 +203,13 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 					{
 						var action = await InvokeHandlerAsync(
 							handler, received, sqsMessage.ReceiptHandle, cancellationToken).ConfigureAwait(false);
+						if (action is null)
+						{
+							// The visibility lock was lost while the handler ran: the message is visible to other
+							// consumers, so settling it through this lapsed delivery could delete it from under
+							// the consumer that now holds it. It is left for that consumer.
+							continue;
+						}
 
 						switch (action)
 						{
@@ -215,13 +223,22 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 								break;
 
 							case MessageAction.Reject:
-								// Delete the message; DLQ routing is handled by the SQS redrive policy.
-								deleteEntries.Add(new DeleteMessageBatchRequestEntry
+								// Deleting would destroy the copy a dead-letter queue exists to keep; leaving the
+								// message lets redrive move it there. Without a DLQ it is discarded.
+								if (SqsPoisonPayloadSettlement.ShouldDelete(_hasDeadLetterQueue))
 								{
-									Id = entryId,
-									ReceiptHandle = sqsMessage.ReceiptHandle,
-								});
-								LogMessageRejected(received.Id, Source);
+									deleteEntries.Add(new DeleteMessageBatchRequestEntry
+									{
+										Id = entryId,
+										ReceiptHandle = sqsMessage.ReceiptHandle,
+									});
+									LogMessageRejected(received.Id, Source, "discarded: no dead-letter queue is configured");
+								}
+								else
+								{
+									LogMessageRejected(received.Id, Source, "left for redrive to the dead-letter queue");
+								}
+
 								break;
 
 							case MessageAction.Requeue:
@@ -229,7 +246,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 								{
 									Id = entryId,
 									ReceiptHandle = sqsMessage.ReceiptHandle,
-									VisibilityTimeout = 0,
+									VisibilityTimeout = SqsTransportReceiver.RequeueVisibilitySeconds(received.DeliveryCount),
 								});
 								LogMessageRequeued(received.Id, Source);
 								break;
@@ -243,12 +260,12 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 					{
 						LogError(received.Id, Source, ex);
 
-						// Make the message visible again immediately for retry.
+						// Visible again after the redelivery backoff, not at once.
 						requeueEntries.Add(new ChangeMessageVisibilityBatchRequestEntry
 						{
 							Id = entryId,
 							ReceiptHandle = sqsMessage.ReceiptHandle,
-							VisibilityTimeout = 0,
+							VisibilityTimeout = SqsTransportReceiver.RequeueVisibilitySeconds(received.DeliveryCount),
 						});
 					}
 				}
@@ -294,7 +311,11 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 	/// Invokes the handler, optionally running a visibility-timeout heartbeat alongside it so a
 	/// long-running handler does not have its message redelivered before it completes.
 	/// </summary>
-	private async Task<MessageAction> InvokeHandlerAsync(
+	/// <returns>
+	/// The handler's decision, or <see langword="null"/> when the heartbeat stopped while the handler ran: the
+	/// handler's token was cancelled and the message must not be settled through this delivery.
+	/// </returns>
+	private async Task<MessageAction?> InvokeHandlerAsync(
 		Func<TransportReceivedMessage, CancellationToken, Task<MessageAction>> handler,
 		TransportReceivedMessage received,
 		string receiptHandle,
@@ -306,11 +327,17 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 		}
 
 		using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		var heartbeatTask = RunVisibilityHeartbeatAsync(received.Id, receiptHandle, heartbeatCts.Token);
+		using var handlerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		var heartbeatTask = RunVisibilityHeartbeatAsync(received.Id, receiptHandle, handlerCts, heartbeatCts.Token);
 
 		try
 		{
-			return await handler(received, cancellationToken).ConfigureAwait(false);
+			var action = await handler(received, handlerCts.Token).ConfigureAwait(false);
+			return handlerCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested ? null : action;
+		}
+		catch (OperationCanceledException) when (handlerCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+		{
+			return null;
 		}
 		finally
 		{
@@ -330,9 +357,15 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 	/// Periodically extends the in-flight message's visibility timeout until the handler settles,
 	/// cancellation is requested, or the configured maximum extension budget is exhausted.
 	/// </summary>
+	/// <remarks>
+	/// When the heartbeat stops for any reason other than the handler settling -- an extension fails, or the
+	/// extension budget is spent -- the lock will lapse while the handler runs, so the handler's token is
+	/// cancelled. Cancellation is cooperative; the caller also declines to settle the delivery.
+	/// </remarks>
 	private async Task RunVisibilityHeartbeatAsync(
 		string messageId,
 		string receiptHandle,
+		CancellationTokenSource handlerCts,
 		CancellationToken cancellationToken)
 	{
 		var visibilitySeconds = (int)Math.Clamp(
@@ -366,10 +399,18 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 			}
 			catch (Exception ex)
 			{
-				// A failed extension is not fatal; stop heartbeating and let normal redelivery apply.
+				// The lock can no longer be held, so the message will be redelivered to another consumer.
 				LogVisibilityExtendFailed(messageId, Source, ex);
-				break;
+				await handlerCts.CancelAsync().ConfigureAwait(false);
+				return;
 			}
+		}
+
+		if (!cancellationToken.IsCancellationRequested)
+		{
+			// The extension budget is spent: the lock lapses with the last extension.
+			LogVisibilityBudgetExhausted(messageId, Source);
+			await handlerCts.CancelAsync().ConfigureAwait(false);
 		}
 	}
 
@@ -476,6 +517,10 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 		return new TransportReceivedMessage
 		{
 			Id = sqsMessage.MessageId,
+			// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps.
+			MessageId = properties.TryGetValue("message-id", out var producerId) && producerId is string { Length: > 0 } pid
+				? pid
+				: sqsMessage.MessageId,
 			Body = AwsSqsMessageBodyCodec.DecodeBody(sqsMessage, _maxPayloadBytes),
 			ContentType = contentType,
 			MessageType = messageType,
@@ -506,8 +551,8 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 	private partial void LogMessageAcknowledged(string messageId, string source);
 
 	[LoggerMessage(AwsSqsEventId.TransportSubscriberMessageRejected, LogLevel.Warning,
-		"SQS transport subscriber: message {MessageId} rejected from {Source}")]
-	private partial void LogMessageRejected(string messageId, string source);
+		"SQS transport subscriber: message {MessageId} rejected from {Source}; {Disposition}")]
+	private partial void LogMessageRejected(string messageId, string source, string disposition);
 
 	[LoggerMessage(AwsSqsEventId.TransportSubscriberMessageRequeued, LogLevel.Debug,
 		"SQS transport subscriber: message {MessageId} requeued from {Source}")]
@@ -536,6 +581,10 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 	[LoggerMessage(AwsSqsEventId.TransportSubscriberVisibilityExtendFailed, LogLevel.Warning,
 		"SQS transport subscriber: failed to extend visibility of message {MessageId} from {Source}")]
 	private partial void LogVisibilityExtendFailed(string messageId, string source, Exception exception);
+
+	[LoggerMessage(AwsSqsEventId.TransportSubscriberVisibilityBudgetExhausted, LogLevel.Warning,
+		"SQS transport subscriber: the visibility extension budget for message {MessageId} from {Source} is spent; the handler is cancelled and the message is left for redelivery")]
+	private partial void LogVisibilityBudgetExhausted(string messageId, string source);
 
 	[LoggerMessage(AwsSqsEventId.TransportSubscriberStopped, LogLevel.Information,
 		"SQS transport subscriber: subscription stopped for {Source}")]

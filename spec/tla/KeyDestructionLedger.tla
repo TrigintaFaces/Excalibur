@@ -1,5 +1,11 @@
 ---------------------------- MODULE KeyDestructionLedger ----------------------------
 (***************************************************************************)
+(*                                                                         *)
+(* NO FAIRNESS CONDITION IS DECLARED. Spec is Init /\ [][Next]_vars with no *)
+(* WF_ or SF_ conjunct, so stuttering forever is an admitted behaviour and   *)
+(* THIS MODEL CANNOT REFUTE A LIVENESS PROPERTY. Every result it yields is a *)
+(* SAFETY result. Do not cite it as evidence that anything eventually        *)
+(* happens; a temporal "eventually" checked here passes vacuously.           *)
 (* SCOPE: read this before trusting any result from this model.            *)
 (*                                                                         *)
 (* WHAT IS MODELLED. One key handle, a set of key generations provisioned  *)

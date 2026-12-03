@@ -92,6 +92,48 @@ public sealed class SqsTransportSubscriberShould : IAsyncDisposable
 			.MustNotHaveHappened();
 	}
 
+	[Theory]
+	[InlineData(null, "msg-sub-1")]
+	[InlineData("order-42", "order-42")]
+	public async Task CarryARedeliveryStableMessageId(string? producerId, string expected)
+	{
+		// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps. The same
+		// rule the receiver applies.
+		using var cts = new CancellationTokenSource();
+		string? seen = null;
+		var callCount = 0;
+		var message = new Message { MessageId = "msg-sub-1", Body = "Hello", ReceiptHandle = "rh-1" };
+		if (producerId is not null)
+		{
+			message.MessageAttributes = new Dictionary<string, MessageAttributeValue>
+			{
+				["message-id"] = new() { DataType = "String", StringValue = producerId },
+			};
+		}
+
+		A.CallTo(() => _fakeSqs.ReceiveMessageAsync(A<ReceiveMessageRequest>._, A<CancellationToken>._))
+			.ReturnsLazily(_ =>
+			{
+				if (++callCount == 1)
+				{
+					return Task.FromResult(new ReceiveMessageResponse { Messages = [message] });
+				}
+
+				cts.Cancel();
+				return Task.FromResult(new ReceiveMessageResponse { Messages = [] });
+			});
+
+		await _subscriber.SubscribeAsync(
+			(msg, _) =>
+			{
+				seen = msg.MessageId;
+				return Task.FromResult(MessageAction.Acknowledge);
+			},
+			cts.Token);
+
+		seen.ShouldBe(expected);
+	}
+
 	[Fact]
 	public async Task RejectMessageByDeletingIt()
 	{
@@ -173,7 +215,7 @@ public sealed class SqsTransportSubscriberShould : IAsyncDisposable
 		// Assert — requeue changes visibility to 0 via batch visibility change
 		A.CallTo(() => _fakeSqs.ChangeMessageVisibilityBatchAsync(
 			A<ChangeMessageVisibilityBatchRequest>.That.Matches(r =>
-				r.Entries.Exists(e => e.ReceiptHandle == "rh-req" && e.VisibilityTimeout == 0)),
+				r.Entries.Exists(e => e.ReceiptHandle == "rh-req" && e.VisibilityTimeout == 1)),
 			A<CancellationToken>._)).MustHaveHappened();
 	}
 
@@ -216,7 +258,7 @@ public sealed class SqsTransportSubscriberShould : IAsyncDisposable
 		// Assert - should change visibility to 0 for retry via batch visibility change
 		A.CallTo(() => _fakeSqs.ChangeMessageVisibilityBatchAsync(
 			A<ChangeMessageVisibilityBatchRequest>.That.Matches(r =>
-				r.Entries.Exists(e => e.ReceiptHandle == "rh-err" && e.VisibilityTimeout == 0)),
+				r.Entries.Exists(e => e.ReceiptHandle == "rh-err" && e.VisibilityTimeout == 1)),
 			A<CancellationToken>._)).MustHaveHappened();
 	}
 

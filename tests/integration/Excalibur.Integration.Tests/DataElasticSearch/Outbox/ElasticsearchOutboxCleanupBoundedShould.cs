@@ -48,13 +48,17 @@ public sealed class ElasticsearchOutboxCleanupBoundedShould(ElasticsearchContain
 			StagedDoc("staged-old", now.AddDays(-100)),
 		};
 
-		await IndexDocumentsAsync(customIndex, documents).ConfigureAwait(false);
-		(await SearchDocumentsAsync<OutboxTestDoc>(customIndex).ConfigureAwait(false)).Count.ShouldBe(5);
-
 		var store = new ElasticsearchOutboxStore(
 			Client,
 			Options.Create(new ElasticsearchOutboxOptions { IndexName = customIndex }),
 			LoggerFactory.CreateLogger<ElasticsearchOutboxStore>());
+
+		// The store creates its own index, and refuses one it did not; its first read is what creates it here,
+		// before the documents below are written to it directly.
+		(await store.GetAllTenantsFailedMessagesAsync(1, null, 1, CancellationToken.None)).ShouldBeEmpty();
+
+		await IndexDocumentsAsync(customIndex, documents).ConfigureAwait(false);
+		(await SearchDocumentsAsync<OutboxTestDoc>(customIndex).ConfigureAwait(false)).Count.ShouldBe(5);
 
 		// Act
 		var deleted = await store.CleanupAllTenantsSentMessagesAsync(cutoff, batchSize: 100, CancellationToken.None);

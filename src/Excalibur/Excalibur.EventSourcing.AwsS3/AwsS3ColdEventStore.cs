@@ -33,7 +33,7 @@ namespace Excalibur.EventSourcing.AwsS3;
 /// Legacy guards do not require endpoint discovery; typed operations and migration do. Activation never
 /// changes the captured layout, and does not supply the required external legacy-operation fence.
 /// </remarks>
-internal sealed class AwsS3ColdEventStore : IColdEventStore, IColdEventStoreMigration
+internal sealed class AwsS3ColdEventStore : IColdEventStore, IColdEventStoreMigration, IColdEventStoreRangeReader
 {
 	private const int MaxConcurrencyRetries = 5;
 
@@ -222,6 +222,33 @@ internal sealed class AwsS3ColdEventStore : IColdEventStore, IColdEventStoreMigr
 		var allEvents = await ReadAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 		return allEvents.Where(e => e.Version > fromVersion).ToList();
 	}
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<StoredEvent>> ReadRangeAsync(KeyedTenantPartition tenant, string aggregateId,
+        string aggregateType, long afterVersion, long throughVersion, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+        ColdArchiveRangeDecoder.ValidateRange(afterVersion, throughVersion, maxCount);
+        cancellationToken.ThrowIfCancellationRequested();
+        var eventTypeInfo = (JsonTypeInfo<StoredEvent>)ArchiveTypeInfo.Options.GetTypeInfo(typeof(StoredEvent));
+        if (_layout == ColdArchiveLayout.TypedV2)
+        {
+            var validated = await _migration.Value.ReadValidatedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return validated is null ? [] : validated.Document.ReadRange(afterVersion, throughVersion, maxCount, eventTypeInfo, cancellationToken);
+        }
+        if (await _migrationStorage.ReadAsync(_migrationStorage.GetLayoutKey(), cancellationToken).ConfigureAwait(false) is not null
+            || await _migrationStorage.ReadAsync(_migrationStorage.GetReceiptKey(tenant, aggregateId), cancellationToken).ConfigureAwait(false) is not null)
+        { throw new InvalidOperationException("A layout marker or migration receipt exists; legacy archive operations are disabled."); }
+        var archive = await _migrationStorage.ReadAsync(_migrationStorage.GetLegacyKey(tenant, aggregateId), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (archive is null) { return []; }
+        var json = await _migrationStorage.DecodeJsonAsync(archive, cancellationToken).ConfigureAwait(false);
+        return ColdArchiveRangeDecoder.Decode(json, tenant, aggregateId, aggregateType, afterVersion, throughVersion,
+            maxCount, eventTypeInfo, cancellationToken);
+    }
 
 	/// <inheritdoc />
 	public async Task<bool> HasArchivedEventsAsync(

@@ -64,20 +64,12 @@
     },
     "Database": {
       "type": "parameter",
-      "description": "The database provider for the outbox store.",
+      "description": "The database provider for the outbox store. SQL Server is the only choice: it is the only provider with a first-party dead-letter queue, which the outbox processor requires.",
       "datatype": "choice",
       "choices": [
         {
           "choice": "sqlserver",
           "description": "SQL Server"
-        },
-        {
-          "choice": "postgresql",
-          "description": "PostgreSQL"
-        },
-        {
-          "choice": "inmemory",
-          "description": "In-memory (development only)"
         }
       ],
       "defaultValue": "sqlserver"
@@ -105,14 +97,6 @@
     "UseSqlServer": {
       "type": "computed",
       "value": "(Database == \"sqlserver\")"
-    },
-    "UsePostgreSql": {
-      "type": "computed",
-      "value": "(Database == \"postgresql\")"
-    },
-    "UseInMemoryDatabase": {
-      "type": "computed",
-      "value": "(Database == \"inmemory\")"
     },
     "IncludeDocker": {
       "type": "parameter",

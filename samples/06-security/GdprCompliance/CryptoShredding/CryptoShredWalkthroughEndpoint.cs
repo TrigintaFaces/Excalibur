@@ -23,6 +23,53 @@ namespace GdprCompliance.CryptoShredding;
 internal static class CryptoShredWalkthroughEndpoint
 {
 	/// <summary>
+	/// Encrypts a note's personal fields, retrying while an erasure of the same data subject has the
+	/// subject sealed.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// An erasure seals its data subject while it enumerates and destroys the subject's keys, and for that
+	/// time a write that needs the subject's key is refused with
+	/// <see cref="SubjectSealedForErasureException"/>. Nothing was encrypted by the refused call. The seal is
+	/// not held while the erasure works through the stores, so the wait is short and a retry is the remedy.
+	/// </para>
+	/// <para>
+	/// Retrying the same object is safe: field encryption is idempotent, so a field an earlier attempt
+	/// already encrypted is left as it is.
+	/// </para>
+	/// <para>
+	/// A retry that succeeds AFTER the erasure completed writes new personal data for an erased subject,
+	/// under new key material. Whether to make that write is the application's decision; this sample makes
+	/// it. If the refusal outlasts the attempts here, the exception names the erasure request holding the
+	/// seal in <see cref="SubjectSealedForErasureException.ErasureRequestId"/>.
+	/// </para>
+	/// </remarks>
+	/// <param name="cryptor">The field cryptor.</param>
+	/// <param name="note">The note whose personal fields are encrypted in place.</param>
+	/// <param name="cancellationToken">A token to cancel the write.</param>
+	/// <returns>A task that completes when the fields are encrypted.</returns>
+	internal static async Task EncryptRetryingWhileSealedAsync(
+		SubjectFieldCryptor cryptor,
+		SupportNote note,
+		CancellationToken cancellationToken)
+	{
+		const int Attempts = 5;
+
+		for (var attempt = 1; ; attempt++)
+		{
+			try
+			{
+				await cryptor.EncryptFieldsAsync(note, aggregateType: null, cancellationToken).ConfigureAwait(false);
+				return;
+			}
+			catch (SubjectSealedForErasureException) when (attempt < Attempts)
+			{
+				await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken).ConfigureAwait(false);
+			}
+		}
+	}
+
+	/// <summary>
 	/// Maps <c>POST /crypto-shred/walkthrough</c>.
 	/// </summary>
 	/// <remarks>
@@ -80,7 +127,11 @@ internal static class CryptoShredWalkthroughEndpoint
 			// unconditionally. Naming an aggregate type here would only matter if that type were under a
 			// declared erasure retention, in which case the fields would be protected by the retained
 			// record's key and survive instead.
-			await cryptor.EncryptFieldsAsync(stored, aggregateType: null, ct).ConfigureAwait(false);
+			//
+			// The write goes through EncryptRetryingWhileSealedAsync, below: an erasure of this same data
+			// subject refuses the write for the moments it spends destroying the subject's keys, and the
+			// refusal is meant to be retried.
+			await EncryptRetryingWhileSealedAsync(cryptor, stored, ct).ConfigureAwait(false);
 
 			// `stored` now holds what the database would hold. Encryption mutates in place, so every read
 			// below works from a COPY of it — the stored bytes are never re-encrypted or mutated again.

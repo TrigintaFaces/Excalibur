@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Microsoft.Extensions.Time.Testing;
+using Tests.Shared.Infrastructure;
 
 namespace Excalibur.LeaderElection.Tests.Redis;
 
@@ -89,6 +90,14 @@ public sealed class RedisStopDuringAcquisitionShould
         var logger = new EventRecorder();
         var harness = new RedisTenureProtocolShould.Harness(acquire: false, clock: new FakeTimeProvider(), logger: logger);
         await harness.Sut.StartAsync(CancellationToken.None).WaitAsync(Backstop);
+        // StartAsync returns before the attempt is CLASSIFIED: the not-acquired branch runs on the
+        // acquisition actor, and the diagnostic is then dispatched by the notification worker. Disposing
+        // first lets the stop win that race, and a stop legitimately suppresses this diagnostic TWICE over
+        // -- the provider now prefers "stopped" over "lost", and LeaderElectionNotifications.EnqueueDiagnostic
+        // drops anything offered after Seal(). So wait on the CONDITION: sampling the counter after dispose
+        // measures the scheduler, not the contention loss, and it passed on Windows while failing on Linux.
+        (await WaitHelpers.WaitUntilAsync(() => logger.Count(LockAcquisitionFailed) > 0, Backstop))
+            .ShouldBeTrue("the contention diagnostic never reached the logger inside the backstop");
         await harness.Sut.DisposeAsync().AsTask().WaitAsync(Backstop);
         await harness.Sut.NotificationsCompleted.WaitAsync(Backstop);
 

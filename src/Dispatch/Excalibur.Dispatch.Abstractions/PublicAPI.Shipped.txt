@@ -199,22 +199,12 @@ Excalibur.Dispatch.Delivery.DocumentProgress.TotalItems.init -> void
 Excalibur.Dispatch.Delivery.ExcludeKindsAttribute
 Excalibur.Dispatch.Delivery.ExcludeKindsAttribute.ExcludeKindsAttribute(Excalibur.Dispatch.MessageKinds messageKinds) -> void
 Excalibur.Dispatch.Delivery.ExcludeKindsAttribute.ExcludedKinds.get -> Excalibur.Dispatch.MessageKinds
-Excalibur.Dispatch.Delivery.IActionHandler<TAction, TResult>
-Excalibur.Dispatch.Delivery.IActionHandler<TAction, TResult>.HandleAsync(TAction action, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult>!
-Excalibur.Dispatch.Delivery.IActionHandler<TAction>
-Excalibur.Dispatch.Delivery.IActionHandler<TAction>.HandleAsync(TAction action, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IDispatchScheduler
 Excalibur.Dispatch.Delivery.IDispatchScheduler.ScheduleOnceAsync<TMessage>(System.DateTimeOffset executeAtUtc, TMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IDispatchScheduler.ScheduleRecurringAsync<TMessage>(System.TimeSpan interval, TMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IDispatchScheduler.ScheduleRecurringAsync<TMessage>(string! cronExpression, Excalibur.Dispatch.Delivery.CronRecurrenceProfile! profile, TMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IDispatchScheduler.ScheduleRecurringAsync<TMessage>(string! cronExpression, System.TimeZoneInfo! timeZone, Excalibur.Dispatch.Delivery.CronRecurrenceProfile! profile, TMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IDispatchScheduler.ScheduleRecurringAsync<TMessage>(string! cronExpression, TMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Delivery.IDocumentHandler<TDocument>
-Excalibur.Dispatch.Delivery.IDocumentHandler<TDocument>.HandleAsync(TDocument document, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Delivery.IEventHandler<TEvent>
-Excalibur.Dispatch.Delivery.IEventHandler<TEvent>.HandleAsync(TEvent eventMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Delivery.IProgressDocumentHandler<TDocument>
-Excalibur.Dispatch.Delivery.IProgressDocumentHandler<TDocument>.HandleAsync(TDocument document, System.IProgress<Excalibur.Dispatch.Delivery.DocumentProgress>! progress, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Delivery.IScheduleExecutionFailureStore
 Excalibur.Dispatch.Delivery.IScheduleExecutionFailureStore.GetOccurrenceFailureAsync(System.Guid scheduleId, System.Guid generation, System.DateTimeOffset occurrenceUtc, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Delivery.ScheduleOccurrenceFailureSnapshot?>!
 Excalibur.Dispatch.Delivery.IScheduleExecutionFailureStore.GetQuarantinesAsync(string? tenantId, System.Guid? afterQuarantineId, int maximumCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.Delivery.ScheduleOccurrenceFailureSnapshot!>!>!
@@ -270,12 +260,6 @@ Excalibur.Dispatch.Delivery.IScheduledMessageMetadata.TraceParent.get -> string?
 Excalibur.Dispatch.Delivery.IScheduledMessageMetadata.TraceParent.set -> void
 Excalibur.Dispatch.Delivery.IScheduledMessageMetadata.UserId.get -> string?
 Excalibur.Dispatch.Delivery.IScheduledMessageMetadata.UserId.set -> void
-Excalibur.Dispatch.Delivery.IStreamConsumerHandler<TDocument>
-Excalibur.Dispatch.Delivery.IStreamConsumerHandler<TDocument>.HandleAsync(System.Collections.Generic.IAsyncEnumerable<TDocument>! documents, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Delivery.IStreamTransformHandler<TInput, TOutput>
-Excalibur.Dispatch.Delivery.IStreamTransformHandler<TInput, TOutput>.HandleAsync(System.Collections.Generic.IAsyncEnumerable<TInput>! input, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
-Excalibur.Dispatch.Delivery.IStreamingDocumentHandler<TDocument, TOutput>
-Excalibur.Dispatch.Delivery.IStreamingDocumentHandler<TDocument, TOutput>.HandleAsync(TDocument document, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
 Excalibur.Dispatch.Delivery.MissedExecutionBehavior
 Excalibur.Dispatch.Delivery.MissedExecutionBehavior.DisableSchedule = 3 -> Excalibur.Dispatch.Delivery.MissedExecutionBehavior
 Excalibur.Dispatch.Delivery.MissedExecutionBehavior.ExecuteAllMissed = 2 -> Excalibur.Dispatch.Delivery.MissedExecutionBehavior
@@ -427,6 +411,7 @@ Excalibur.Dispatch.Diagnostics.ValueStopwatch.Equals(Excalibur.Dispatch.Diagnost
 Excalibur.Dispatch.Diagnostics.ValueStopwatch.GetElapsedTime() -> System.TimeSpan
 Excalibur.Dispatch.Diagnostics.ValueStopwatch.IsActive.get -> bool
 Excalibur.Dispatch.Diagnostics.ValueStopwatch.ValueStopwatch() -> void
+Excalibur.Dispatch.DispatchActionDelegate<TMessage, TResponse>
 Excalibur.Dispatch.DispatchMiddlewareStage
 Excalibur.Dispatch.DispatchMiddlewareStage.Authentication = 175 -> Excalibur.Dispatch.DispatchMiddlewareStage
 Excalibur.Dispatch.DispatchMiddlewareStage.Authorization = 300 -> Excalibur.Dispatch.DispatchMiddlewareStage
@@ -535,6 +520,9 @@ Excalibur.Dispatch.Features.IInboxLeaseFeature.Lease.get -> Excalibur.Dispatch.L
 Excalibur.Dispatch.Features.IInboxLeaseFeature.Lease.set -> void
 Excalibur.Dispatch.Features.IInboxLeaseFeature.MessageId.get -> string?
 Excalibur.Dispatch.Features.IInboxLeaseFeature.MessageId.set -> void
+Excalibur.Dispatch.Features.IMessageDirectionFeature
+Excalibur.Dispatch.Features.IMessageDirectionFeature.Direction.get -> Excalibur.Dispatch.Features.MessageDirection
+Excalibur.Dispatch.Features.IMessageDirectionFeature.Direction.set -> void
 Excalibur.Dispatch.Features.IMessageIdentityFeature
 Excalibur.Dispatch.Features.IMessageIdentityFeature.ExternalId.get -> string?
 Excalibur.Dispatch.Features.IMessageIdentityFeature.ExternalId.set -> void
@@ -598,7 +586,15 @@ Excalibur.Dispatch.Features.InboxLeaseFeature.Lease.get -> Excalibur.Dispatch.Le
 Excalibur.Dispatch.Features.InboxLeaseFeature.Lease.set -> void
 Excalibur.Dispatch.Features.InboxLeaseFeature.MessageId.get -> string?
 Excalibur.Dispatch.Features.InboxLeaseFeature.MessageId.set -> void
+Excalibur.Dispatch.Features.MessageContextCallerExtensions
 Excalibur.Dispatch.Features.MessageContextFeatureExtensions
+Excalibur.Dispatch.Features.MessageDirection
+Excalibur.Dispatch.Features.MessageDirection.Inbound = 1 -> Excalibur.Dispatch.Features.MessageDirection
+Excalibur.Dispatch.Features.MessageDirection.Unspecified = 0 -> Excalibur.Dispatch.Features.MessageDirection
+Excalibur.Dispatch.Features.MessageDirectionFeature
+Excalibur.Dispatch.Features.MessageDirectionFeature.Direction.get -> Excalibur.Dispatch.Features.MessageDirection
+Excalibur.Dispatch.Features.MessageDirectionFeature.Direction.set -> void
+Excalibur.Dispatch.Features.MessageDirectionFeature.MessageDirectionFeature() -> void
 Excalibur.Dispatch.Features.MessageIdentityFeature
 Excalibur.Dispatch.Features.MessageIdentityFeature.ExternalId.get -> string?
 Excalibur.Dispatch.Features.MessageIdentityFeature.ExternalId.set -> void
@@ -691,6 +687,10 @@ Excalibur.Dispatch.Health.UnifiedHealthResult.ResponseTimeMs.get -> double
 Excalibur.Dispatch.Health.UnifiedHealthResult.ResponseTimeMs.init -> void
 Excalibur.Dispatch.Health.UnifiedHealthResult.Status.get -> Excalibur.Dispatch.Health.HealthStatus
 Excalibur.Dispatch.Health.UnifiedHealthResult.UnifiedHealthResult() -> void
+Excalibur.Dispatch.IActionHandler<TAction, TResult>
+Excalibur.Dispatch.IActionHandler<TAction, TResult>.HandleAsync(TAction action, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResult>
+Excalibur.Dispatch.IActionHandler<TAction>
+Excalibur.Dispatch.IActionHandler<TAction>.HandleAsync(TAction action, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Dispatch.IAuthorizationResult
 Excalibur.Dispatch.IAuthorizationResult.FailureMessage.get -> string?
 Excalibur.Dispatch.IAuthorizationResult.IsAuthorized.get -> bool
@@ -716,6 +716,8 @@ Excalibur.Dispatch.IClaimScopedOutboxStore.MarkFailedAsync(string! messageId, st
 Excalibur.Dispatch.IClaimScopedOutboxStore.MarkFailedWithBackoffAsync(string! messageId, string! errorMessage, int retryCount, System.DateTimeOffset nextAttemptAt, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.OutboxCompletionOutcome>
 Excalibur.Dispatch.IClaimScopedOutboxStore.MarkSentAsync(string! messageId, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.OutboxCompletionOutcome>
 Excalibur.Dispatch.IClaimableDeduplicator
+Excalibur.Dispatch.IClaimableDeduplicator.CompleteAsync(string! messageId, Excalibur.Dispatch.LeaseToken claim, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Dispatch.IClaimableDeduplicator.IsCompletedAsync(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Dispatch.IClaimableDeduplicator.ReleaseAsync(string! messageId, Excalibur.Dispatch.LeaseToken claim, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Dispatch.IClaimableDeduplicator.TryClaimAsync(string! messageId, System.TimeSpan expiry, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.LeaseToken?>!
 Excalibur.Dispatch.IClaimableInboxStore
@@ -740,10 +742,10 @@ Excalibur.Dispatch.IDispatchAction
 Excalibur.Dispatch.IDispatchAction<TResponse>
 Excalibur.Dispatch.IDispatchAmbientScopeAccessor
 Excalibur.Dispatch.IDispatchAmbientScopeAccessor.CurrentServiceProvider.get -> System.IServiceProvider?
+Excalibur.Dispatch.IDispatchBehavior<TMessage, TResponse>
+Excalibur.Dispatch.IDispatchBehavior<TMessage, TResponse>.HandleAsync(TMessage message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchActionDelegate<TMessage, TResponse>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResponse>
 Excalibur.Dispatch.IDispatchDocument
 Excalibur.Dispatch.IDispatchEvent
-Excalibur.Dispatch.IDispatchHandler<TMessage>
-Excalibur.Dispatch.IDispatchHandler<TMessage>.HandleAsync(TMessage message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult!>!
 Excalibur.Dispatch.IDispatchMessage
 Excalibur.Dispatch.IDispatchMiddleware
 Excalibur.Dispatch.IDispatchMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
@@ -754,10 +756,12 @@ Excalibur.Dispatch.IDispatchMiddlewareInvoker.InvokeAsync<T>(Excalibur.Dispatch.
 Excalibur.Dispatch.IDispatchPipeline
 Excalibur.Dispatch.IDispatchPipeline.ExecuteAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
 Excalibur.Dispatch.IDispatcher
-Excalibur.Dispatch.IDispatcher.DispatchAsync<TMessage, TResponse>(TMessage message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TResponse>!>!
-Excalibur.Dispatch.IDispatcher.DispatchAsync<TMessage>(TMessage message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult!>!
+Excalibur.Dispatch.IDispatcher.DispatchAsync<TMessage, TResponse>(TMessage message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TResponse>>
+Excalibur.Dispatch.IDispatcher.DispatchAsync<TMessage>(TMessage message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
 Excalibur.Dispatch.IDispatcher.ServiceProvider.get -> System.IServiceProvider?
 Excalibur.Dispatch.IDisposablePooledBuffer
+Excalibur.Dispatch.IDocumentHandler<TDocument>
+Excalibur.Dispatch.IDocumentHandler<TDocument>.HandleAsync(TDocument document, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.IDomainEvent
 Excalibur.Dispatch.IDomainEvent.CausationId.get -> string?
 Excalibur.Dispatch.IDomainEvent.CorrelationId.get -> string?
@@ -765,6 +769,8 @@ Excalibur.Dispatch.IDomainEvent.EventId.get -> string!
 Excalibur.Dispatch.IDomainEvent.Metadata.get -> System.Collections.Generic.IDictionary<string!, object!>?
 Excalibur.Dispatch.IDomainEvent.OccurredAt.get -> System.DateTimeOffset
 Excalibur.Dispatch.IEstablishesTenantContext
+Excalibur.Dispatch.IEventHandler<TEvent>
+Excalibur.Dispatch.IEventHandler<TEvent>.HandleAsync(TEvent eventMessage, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Dispatch.IEventSerializer
 Excalibur.Dispatch.IEventSerializer.DeserializeEvent(byte[]! data, System.Type! eventType) -> Excalibur.Dispatch.IDomainEvent!
 Excalibur.Dispatch.IEventSerializer.GetTypeName(System.Type! type) -> string!
@@ -772,9 +778,8 @@ Excalibur.Dispatch.IEventSerializer.ResolveType(string! typeName) -> System.Type
 Excalibur.Dispatch.IEventSerializer.SerializeEvent(Excalibur.Dispatch.IDomainEvent! domainEvent) -> byte[]!
 Excalibur.Dispatch.IEventTypeRegistry
 Excalibur.Dispatch.IEventTypeRegistry.GetTypeName(System.Type! eventType) -> string?
+Excalibur.Dispatch.IEventTypeRegistry.RegisteredEventTypes.get -> System.Collections.Generic.IReadOnlyCollection<System.Type!>?
 Excalibur.Dispatch.IEventTypeRegistry.ResolveType(string! eventTypeName) -> System.Type?
-Excalibur.Dispatch.IEventUpgrader<TFrom, TTo>
-Excalibur.Dispatch.IEventUpgrader<TFrom, TTo>.Upgrade(TFrom fromEvent) -> TTo
 Excalibur.Dispatch.IExceptionMapper
 Excalibur.Dispatch.IExceptionMapper.CanMap(System.Exception! exception) -> bool
 Excalibur.Dispatch.IExceptionMapper.Map(System.Exception! exception) -> Excalibur.Dispatch.IMessageProblemDetails!
@@ -792,6 +797,8 @@ Excalibur.Dispatch.IFencedOutboxStore.MarkSentAsync(string! messageId, long fenc
 Excalibur.Dispatch.IFencedOutboxStoreDiagnostics
 Excalibur.Dispatch.IFencedOutboxStoreDiagnostics.GetFencingHighWaterAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.Dispatch.IFencedOutboxStoreDiagnostics.ResetFencingHighWaterAsync(long newHighWater, bool force, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Dispatch.IGrantRequirementInspector
+Excalibur.Dispatch.IGrantRequirementInspector.RequiresGrant(System.Type! messageType) -> bool
 Excalibur.Dispatch.IInMemoryDeduplicator
 Excalibur.Dispatch.IInMemoryDeduplicator.CleanupExpiredEntriesAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.Dispatch.IInMemoryDeduplicator.ClearAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -846,10 +853,13 @@ Excalibur.Dispatch.IInboxStoreCapabilities.SupportsScopedTransactional.get -> bo
 Excalibur.Dispatch.IInboxStoreCapabilities.SupportsTransactional.get -> bool
 Excalibur.Dispatch.IInboxTransactionScope
 Excalibur.Dispatch.IIntegrationEvent
+Excalibur.Dispatch.IInvocableHandler
+Excalibur.Dispatch.IInvocableHandler.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<object?>
 Excalibur.Dispatch.ILeaderProcessingAuthorityDomain
 Excalibur.Dispatch.ILeaderProcessingAuthorityDomain.AuthorityDomain.get -> object!
 Excalibur.Dispatch.ILeaderProcessingGate
 Excalibur.Dispatch.ILeaderProcessingGate.FencingToken.get -> long?
+Excalibur.Dispatch.ILeaderProcessingGate.RelinquishAsync(long? observedHighWater, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Dispatch.ILeasedInboxStore
 Excalibur.Dispatch.ILeasedInboxStore.CompleteAsync(string! messageId, string! handlerType, Excalibur.Dispatch.LeaseToken lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Dispatch.ILeasedInboxStore.FailAsync(string! messageId, string! handlerType, Excalibur.Dispatch.LeaseToken lease, string! errorMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
@@ -889,8 +899,6 @@ Excalibur.Dispatch.IMessageContext.MessageId.get -> string?
 Excalibur.Dispatch.IMessageContext.MessageId.set -> void
 Excalibur.Dispatch.IMessageContext.RequestServices.get -> System.IServiceProvider!
 Excalibur.Dispatch.IMessageContext.RequestServices.set -> void
-Excalibur.Dispatch.IMessageContext.Result.get -> object?
-Excalibur.Dispatch.IMessageContext.Result.set -> void
 Excalibur.Dispatch.IMessageContextAware
 Excalibur.Dispatch.IMessageContextAware.SetContext(Excalibur.Dispatch.IMessageContext! context) -> void
 Excalibur.Dispatch.IMessageFailureClassifier
@@ -981,6 +989,8 @@ Excalibur.Dispatch.IMultiTransportOutboxStoreAdmin.GetTransportStatisticsAsync(s
 Excalibur.Dispatch.IMultiTransportOutboxStoreAdmin.UpdateAggregateStatusAsync(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.IOutboxBulkCleanup
 Excalibur.Dispatch.IOutboxBulkCleanup.BulkCleanupAllTenantsSentMessagesAsync(System.DateTimeOffset olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
+Excalibur.Dispatch.IOutboxClaimLease
+Excalibur.Dispatch.IOutboxClaimLease.ClaimLease.get -> System.TimeSpan
 Excalibur.Dispatch.IOutboxDispatcher
 Excalibur.Dispatch.IOutboxDispatcher.GetPendingMessagesAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDispatchMessage!>!>!
 Excalibur.Dispatch.IOutboxDispatcher.RunOutboxDispatchAsync(string! dispatcherId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
@@ -1017,6 +1027,8 @@ Excalibur.Dispatch.IOutboxMessageMapper.GetTargetTransports(string! messageType)
 Excalibur.Dispatch.IOutboxMessageMapper.MapToTransport(Excalibur.Dispatch.OutboundMessage! message, Excalibur.Dispatch.Transport.ITransportMessageContext! sourceContext, string! targetTransport) -> Excalibur.Dispatch.Transport.ITransportMessageContext!
 Excalibur.Dispatch.IOutboxPayloadTransformStore
 Excalibur.Dispatch.IOutboxPayloadTransformStore.EnqueueWithPayloadTransformAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, System.Func<System.ReadOnlyMemory<byte>, string?, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<byte[]!>>! transformPayload, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Dispatch.IOutboxPreparer
+Excalibur.Dispatch.IOutboxPreparer.PrepareMessageAsync(Excalibur.Dispatch.OutboundMessage! message, System.DateTimeOffset admissionExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IPreparedOutboxStage!>
 Excalibur.Dispatch.IOutboxProcessor
 Excalibur.Dispatch.IOutboxProcessor.DispatchPendingMessagesAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.Dispatch.IOutboxProcessor.Init(string! dispatcherId) -> void
@@ -1089,17 +1101,23 @@ Excalibur.Dispatch.IPooledBufferService.ReturnBuffer(Excalibur.Dispatch.IPooledB
 Excalibur.Dispatch.IPooledBufferServiceDiagnostics
 Excalibur.Dispatch.IPooledBufferServiceDiagnostics.TotalRentOperations.get -> long
 Excalibur.Dispatch.IPooledBufferServiceDiagnostics.TotalReturnOperations.get -> long
+Excalibur.Dispatch.IPreparedOutboxStage
+Excalibur.Dispatch.IPreparedOutboxStage.AdmissionExpiresAt.get -> System.DateTimeOffset
+Excalibur.Dispatch.IPreparedOutboxStage.StageAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.OutboxStageResult>
+Excalibur.Dispatch.IPreparedOutboxWrite
+Excalibur.Dispatch.IPreparedOutboxWrite.GetCanonicalWireBytes() -> byte[]!
+Excalibur.Dispatch.IPreparedOutboxWrite.MessageId.get -> string!
+Excalibur.Dispatch.IPreparedOutboxWrite.TenantId.get -> string?
 Excalibur.Dispatch.IPreparedTransactionalOutboxWrite
-Excalibur.Dispatch.IPreparedTransactionalOutboxWrite.GetCanonicalWireBytes() -> byte[]!
-Excalibur.Dispatch.IPreparedTransactionalOutboxWrite.MessageId.get -> string!
 Excalibur.Dispatch.IPreparedTransactionalOutboxWrite.StageAsync(System.Data.IDbTransaction! transaction, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
-Excalibur.Dispatch.IPreparedTransactionalOutboxWrite.TenantId.get -> string?
 Excalibur.Dispatch.IProcessingGate
 Excalibur.Dispatch.IProcessingGate.ShouldProcess.get -> bool
 Excalibur.Dispatch.IProcessingTrackingInboxStore
 Excalibur.Dispatch.IProcessingTrackingInboxStore.MarkProcessingAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Dispatch.IProgressDispatcher
 Excalibur.Dispatch.IProgressDispatcher.DispatchWithProgressAsync<TDocument>(TDocument document, Excalibur.Dispatch.IMessageContext! context, System.IProgress<Excalibur.Dispatch.Delivery.DocumentProgress>! progress, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Dispatch.IProgressDocumentHandler<TDocument>
+Excalibur.Dispatch.IProgressDocumentHandler<TDocument>.HandleAsync(TDocument document, System.IProgress<Excalibur.Dispatch.Delivery.DocumentProgress>! progress, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.IProjection<TKey>
 Excalibur.Dispatch.IProjection<TKey>.Id.get -> TKey
 Excalibur.Dispatch.IProjection<TKey>.LastModified.get -> System.DateTimeOffset
@@ -1119,10 +1137,18 @@ Excalibur.Dispatch.ISnapshotEnvelope<TKey>.ApplicationState.get -> string!
 Excalibur.Dispatch.ISnapshotEnvelope<TKey>.ApplicationState.init -> void
 Excalibur.Dispatch.ISnapshotEnvelope<TKey>.SnapshotMetadata.get -> string!
 Excalibur.Dispatch.ISnapshotEnvelope<TKey>.SnapshotMetadata.init -> void
+Excalibur.Dispatch.IStoreDecorator
+Excalibur.Dispatch.IStoreDecorator.InnerStore.get -> object!
+Excalibur.Dispatch.IStreamConsumerHandler<TDocument>
+Excalibur.Dispatch.IStreamConsumerHandler<TDocument>.HandleAsync(System.Collections.Generic.IAsyncEnumerable<TDocument>! documents, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Dispatch.IStreamTransformHandler<TInput, TOutput>
+Excalibur.Dispatch.IStreamTransformHandler<TInput, TOutput>.HandleAsync(System.Collections.Generic.IAsyncEnumerable<TInput>! input, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
 Excalibur.Dispatch.IStreamingDispatcher
 Excalibur.Dispatch.IStreamingDispatcher.DispatchStreamAsync<TDocument>(System.Collections.Generic.IAsyncEnumerable<TDocument>! documents, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.IStreamingDispatcher.DispatchStreamingAsync<TDocument, TOutput>(TDocument document, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
 Excalibur.Dispatch.IStreamingDispatcher.DispatchTransformStreamAsync<TInput, TOutput>(System.Collections.Generic.IAsyncEnumerable<TInput>! input, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
+Excalibur.Dispatch.IStreamingDocumentHandler<TDocument, TOutput>
+Excalibur.Dispatch.IStreamingDocumentHandler<TDocument, TOutput>.HandleAsync(TDocument document, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<TOutput>!
 Excalibur.Dispatch.ITenantAware
 Excalibur.Dispatch.ITenantAware.TenantId.get -> string!
 Excalibur.Dispatch.ITenantContext
@@ -1278,8 +1304,10 @@ Excalibur.Dispatch.MessageContextTransportExtensions
 Excalibur.Dispatch.MessageDisposition
 Excalibur.Dispatch.MessageDisposition.AcceptedForBackgroundExecution = 3 -> Excalibur.Dispatch.MessageDisposition
 Excalibur.Dispatch.MessageDisposition.Handled = 0 -> Excalibur.Dispatch.MessageDisposition
+Excalibur.Dispatch.MessageDisposition.InFlightElsewhere = 4 -> Excalibur.Dispatch.MessageDisposition
 Excalibur.Dispatch.MessageDisposition.ServedFromCache = 1 -> Excalibur.Dispatch.MessageDisposition
 Excalibur.Dispatch.MessageDisposition.SuppressedAsDuplicate = 2 -> Excalibur.Dispatch.MessageDisposition
+Excalibur.Dispatch.MessageDisposition.Unhandled = 5 -> Excalibur.Dispatch.MessageDisposition
 Excalibur.Dispatch.MessageEnvelope
 Excalibur.Dispatch.MessageEnvelope.AcknowledgeAsync.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>?
 Excalibur.Dispatch.MessageEnvelope.AcknowledgeAsync.set -> void
@@ -1342,8 +1370,6 @@ Excalibur.Dispatch.MessageEnvelope.ReplyTo.set -> void
 Excalibur.Dispatch.MessageEnvelope.RequestServices.get -> System.IServiceProvider!
 Excalibur.Dispatch.MessageEnvelope.RequestServices.set -> void
 Excalibur.Dispatch.MessageEnvelope.Reset() -> void
-Excalibur.Dispatch.MessageEnvelope.Result.get -> object?
-Excalibur.Dispatch.MessageEnvelope.Result.set -> void
 Excalibur.Dispatch.MessageEnvelope.RoutingDecision.get -> Excalibur.Dispatch.Routing.RoutingDecision?
 Excalibur.Dispatch.MessageEnvelope.RoutingDecision.set -> void
 Excalibur.Dispatch.MessageEnvelope.SentTimestampUtc.get -> System.DateTimeOffset?
@@ -1411,6 +1437,18 @@ Excalibur.Dispatch.MessageProblemDetails.Title.set -> void
 Excalibur.Dispatch.MessageProblemDetails.Type.get -> string!
 Excalibur.Dispatch.MessageProblemDetails.Type.set -> void
 Excalibur.Dispatch.MessageResult
+Excalibur.Dispatch.MessageResult<T>
+Excalibur.Dispatch.MessageResult<T>.AuthorizationResult.get -> object?
+Excalibur.Dispatch.MessageResult<T>.Disposition.get -> Excalibur.Dispatch.MessageDisposition
+Excalibur.Dispatch.MessageResult<T>.Equals(Excalibur.Dispatch.MessageResult<T> other) -> bool
+Excalibur.Dispatch.MessageResult<T>.ErrorMessage.get -> string?
+Excalibur.Dispatch.MessageResult<T>.MessageResult() -> void
+Excalibur.Dispatch.MessageResult<T>.MessageResult(Excalibur.Dispatch.IMessageResult<T>! result) -> void
+Excalibur.Dispatch.MessageResult<T>.MessageResult(T? value) -> void
+Excalibur.Dispatch.MessageResult<T>.ProblemDetails.get -> Excalibur.Dispatch.IMessageProblemDetails?
+Excalibur.Dispatch.MessageResult<T>.ReturnValue.get -> T?
+Excalibur.Dispatch.MessageResult<T>.Succeeded.get -> bool
+Excalibur.Dispatch.MessageResult<T>.ValidationResult.get -> object?
 Excalibur.Dispatch.MessageResultExtensions
 Excalibur.Dispatch.MessageVersionMetadata
 Excalibur.Dispatch.MessageVersionMetadata.MessageVersionMetadata() -> void
@@ -1579,8 +1617,6 @@ Excalibur.Dispatch.Messaging.MessageContext.Metadata.set -> void
 Excalibur.Dispatch.Messaging.MessageContext.RequestServices.get -> System.IServiceProvider!
 Excalibur.Dispatch.Messaging.MessageContext.RequestServices.set -> void
 Excalibur.Dispatch.Messaging.MessageContext.Reset() -> void
-Excalibur.Dispatch.Messaging.MessageContext.Result.get -> object?
-Excalibur.Dispatch.Messaging.MessageContext.Result.set -> void
 Excalibur.Dispatch.Messaging.MessageContext.Success.get -> bool
 Excalibur.Dispatch.Messaging.MessageContext.ValidationResult.get -> Excalibur.Dispatch.Validation.IValidationResult!
 Excalibur.Dispatch.Messaging.MessageContext.ValidationResult.set -> void
@@ -1675,12 +1711,18 @@ Excalibur.Dispatch.Messaging.SagaScopeIdentity.SagaScopeIdentity(string! tenantI
 Excalibur.Dispatch.Messaging.SagaScopeIdentity.StateType.get -> string!
 Excalibur.Dispatch.Messaging.SagaScopeIdentity.TenantId.get -> string!
 Excalibur.Dispatch.Messaging.SagaState
+Excalibur.Dispatch.Messaging.SagaState.CompensationStarted.get -> bool
+Excalibur.Dispatch.Messaging.SagaState.CompensationStarted.set -> void
 Excalibur.Dispatch.Messaging.SagaState.Completed.get -> bool
 Excalibur.Dispatch.Messaging.SagaState.Completed.set -> void
 Excalibur.Dispatch.Messaging.SagaState.CompletedAt.get -> System.DateTimeOffset?
 Excalibur.Dispatch.Messaging.SagaState.CompletedAt.set -> void
 Excalibur.Dispatch.Messaging.SagaState.CorrelationId.get -> string?
 Excalibur.Dispatch.Messaging.SagaState.CorrelationId.set -> void
+Excalibur.Dispatch.Messaging.SagaState.DeclaredStepStarted.get -> string?
+Excalibur.Dispatch.Messaging.SagaState.DeclaredStepStarted.set -> void
+Excalibur.Dispatch.Messaging.SagaState.DeclaredStepsCompleted.get -> System.Collections.Generic.IList<string!>!
+Excalibur.Dispatch.Messaging.SagaState.DeclaredStepsCompleted.init -> void
 Excalibur.Dispatch.Messaging.SagaState.HasProcessedEvent(string! eventId) -> bool
 Excalibur.Dispatch.Messaging.SagaState.LastTimerRecoveryBatchId.get -> System.Guid
 Excalibur.Dispatch.Messaging.SagaState.LastTimerRecoveryBatchId.set -> void
@@ -1694,6 +1736,8 @@ Excalibur.Dispatch.Messaging.SagaState.RecordPendingCompensation(string! stepNam
 Excalibur.Dispatch.Messaging.SagaState.SagaId.get -> System.Guid
 Excalibur.Dispatch.Messaging.SagaState.SagaId.set -> void
 Excalibur.Dispatch.Messaging.SagaState.SagaState() -> void
+Excalibur.Dispatch.Messaging.SagaState.StartedAt.get -> System.DateTimeOffset?
+Excalibur.Dispatch.Messaging.SagaState.StartedAt.set -> void
 Excalibur.Dispatch.Messaging.SagaState.TakePendingCompensations() -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Dispatch.Messaging.SagaState.TenantId.get -> string?
 Excalibur.Dispatch.Messaging.SagaState.TenantId.set -> void
@@ -1870,6 +1914,8 @@ Excalibur.Dispatch.OutboundMessage.CorrelationId.get -> string?
 Excalibur.Dispatch.OutboundMessage.CorrelationId.set -> void
 Excalibur.Dispatch.OutboundMessage.CreatedAt.get -> System.DateTimeOffset
 Excalibur.Dispatch.OutboundMessage.CreatedAt.set -> void
+Excalibur.Dispatch.OutboundMessage.DeliveryCount.get -> int
+Excalibur.Dispatch.OutboundMessage.DeliveryCount.set -> void
 Excalibur.Dispatch.OutboundMessage.Destination.get -> string!
 Excalibur.Dispatch.OutboundMessage.Destination.set -> void
 Excalibur.Dispatch.OutboundMessage.DispatcherId.get -> string?
@@ -1952,8 +1998,11 @@ Excalibur.Dispatch.OutboundMessageTransport.TransportMetadata.get -> string?
 Excalibur.Dispatch.OutboundMessageTransport.TransportMetadata.set -> void
 Excalibur.Dispatch.OutboundMessageTransport.TransportName.get -> string!
 Excalibur.Dispatch.OutboundMessageTransport.TransportName.set -> void
+Excalibur.Dispatch.Outbox.IOutboxStagingCapability
 Excalibur.Dispatch.Outbox.IOutboxWriter
-Excalibur.Dispatch.Outbox.IOutboxWriter.WriteAsync(Excalibur.Dispatch.IDispatchMessage! message, string? destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Dispatch.Outbox.IOutboxWriter.WriteAsync(Excalibur.Dispatch.IDispatchMessage! message, string? destination, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Dispatch.Outbox.IScheduledOutboxWriter
+Excalibur.Dispatch.Outbox.IScheduledOutboxWriter.WriteScheduledAsync(Excalibur.Dispatch.IDispatchMessage! message, string? destination, System.DateTimeOffset scheduledAt, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Dispatch.Outbox.OutboxConsistencyMode
 Excalibur.Dispatch.Outbox.OutboxConsistencyMode.EventuallyConsistent = 0 -> Excalibur.Dispatch.Outbox.OutboxConsistencyMode
 Excalibur.Dispatch.Outbox.OutboxConsistencyMode.Transactional = 1 -> Excalibur.Dispatch.Outbox.OutboxConsistencyMode
@@ -1974,6 +2023,12 @@ Excalibur.Dispatch.OutboxFencingTokenUnavailableException.OutboxFencingTokenUnav
 Excalibur.Dispatch.OutboxFencingTokenUnavailableException.OutboxFencingTokenUnavailableException(string! message) -> void
 Excalibur.Dispatch.OutboxFencingTokenUnavailableException.OutboxFencingTokenUnavailableException(string! message, System.Exception! innerException) -> void
 Excalibur.Dispatch.OutboxHeaderNames
+Excalibur.Dispatch.OutboxStageResult
+Excalibur.Dispatch.OutboxStageResult.AdmissionExpired = 4 -> Excalibur.Dispatch.OutboxStageResult
+Excalibur.Dispatch.OutboxStageResult.AlreadyStaged = 2 -> Excalibur.Dispatch.OutboxStageResult
+Excalibur.Dispatch.OutboxStageResult.Conflict = 3 -> Excalibur.Dispatch.OutboxStageResult
+Excalibur.Dispatch.OutboxStageResult.Staged = 1 -> Excalibur.Dispatch.OutboxStageResult
+Excalibur.Dispatch.OutboxStageResult.Unknown = 0 -> Excalibur.Dispatch.OutboxStageResult
 Excalibur.Dispatch.OutboxStagingStrategy
 Excalibur.Dispatch.OutboxStagingStrategy.Auto = 0 -> Excalibur.Dispatch.OutboxStagingStrategy
 Excalibur.Dispatch.OutboxStagingStrategy.Deferred = 3 -> Excalibur.Dispatch.OutboxStagingStrategy
@@ -2095,6 +2150,12 @@ Excalibur.Dispatch.Resilience.CircuitState
 Excalibur.Dispatch.Resilience.CircuitState.Closed = 0 -> Excalibur.Dispatch.Resilience.CircuitState
 Excalibur.Dispatch.Resilience.CircuitState.HalfOpen = 2 -> Excalibur.Dispatch.Resilience.CircuitState
 Excalibur.Dispatch.Resilience.CircuitState.Open = 1 -> Excalibur.Dispatch.Resilience.CircuitState
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm.Concurrency = 4 -> Excalibur.Dispatch.Resilience.RateLimitAlgorithm
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm.FixedWindow = 3 -> Excalibur.Dispatch.Resilience.RateLimitAlgorithm
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm.SlidingWindow = 2 -> Excalibur.Dispatch.Resilience.RateLimitAlgorithm
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm.TokenBucket = 1 -> Excalibur.Dispatch.Resilience.RateLimitAlgorithm
+Excalibur.Dispatch.Resilience.RateLimitAlgorithm.Unknown = 0 -> Excalibur.Dispatch.Resilience.RateLimitAlgorithm
 Excalibur.Dispatch.Routing.IDispatchRouter
 Excalibur.Dispatch.Routing.IDispatchRouter.CanRouteTo(Excalibur.Dispatch.IDispatchMessage! message, string! destination) -> bool
 Excalibur.Dispatch.Routing.IDispatchRouter.GetAvailableRoutes(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context) -> System.Collections.Generic.IEnumerable<Excalibur.Dispatch.Routing.RouteInfo!>!
@@ -2143,14 +2204,10 @@ Excalibur.Dispatch.Routing.RoutingContext.Timestamp.get -> System.DateTimeOffset
 Excalibur.Dispatch.Routing.RoutingContext.Timestamp.set -> void
 Excalibur.Dispatch.Routing.RoutingDecision
 Excalibur.Dispatch.Routing.RoutingDecision.Endpoints.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Excalibur.Dispatch.Routing.RoutingDecision.Endpoints.init -> void
 Excalibur.Dispatch.Routing.RoutingDecision.FailureReason.get -> string?
-Excalibur.Dispatch.Routing.RoutingDecision.FailureReason.init -> void
 Excalibur.Dispatch.Routing.RoutingDecision.IsSuccess.get -> bool
 Excalibur.Dispatch.Routing.RoutingDecision.MatchedRules.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Excalibur.Dispatch.Routing.RoutingDecision.MatchedRules.init -> void
 Excalibur.Dispatch.Routing.RoutingDecision.Transport.get -> string!
-Excalibur.Dispatch.Routing.RoutingDecision.Transport.init -> void
 Excalibur.Dispatch.SagaCorrelation
 Excalibur.Dispatch.SegmentedKey
 Excalibur.Dispatch.Serialization.CompressionAlgorithm
@@ -2520,9 +2577,9 @@ Excalibur.Dispatch.Transport.IKafkaMappingContext.SetHeader(string! key, string!
 Excalibur.Dispatch.Transport.IKafkaMappingContext.Topic.get -> string?
 Excalibur.Dispatch.Transport.IKafkaMappingContext.Topic.set -> void
 Excalibur.Dispatch.Transport.IMessageBus
-Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchAction! action, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchDocument! doc, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchEvent! evt, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchAction! action, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
+Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchDocument! doc, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
+Excalibur.Dispatch.Transport.IMessageBus.PublishAsync(Excalibur.Dispatch.IDispatchEvent! evt, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
 Excalibur.Dispatch.Transport.IMessageBusAdapter
 Excalibur.Dispatch.Transport.IMessageBusAdapter.IsConnected.get -> bool
 Excalibur.Dispatch.Transport.IMessageBusAdapter.Name.get -> string!
@@ -2643,6 +2700,10 @@ Excalibur.Dispatch.Transport.ITransportMessageContext.SourceTransport.get -> str
 Excalibur.Dispatch.Transport.ITransportMessageContext.TargetTransport.get -> string?
 Excalibur.Dispatch.Transport.ITransportMessageContext.TenantId.get -> string?
 Excalibur.Dispatch.Transport.ITransportMessageContext.Timestamp.get -> System.DateTimeOffset
+Excalibur.Dispatch.Transport.ITransportPayloadProtector
+Excalibur.Dispatch.Transport.ITransportPayloadProtector.ProtectAsync(System.ReadOnlyMemory<byte> payload, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.Transport.ProtectedTransportPayload>
+Excalibur.Dispatch.Transport.ITransportPayloadProtector.ProtectSendAsync(System.ReadOnlyMemory<byte> payload, string? messageType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.Transport.ProtectedTransportPayload>
+Excalibur.Dispatch.Transport.ITransportPayloadProtector.UnprotectAsync(System.ReadOnlyMemory<byte> payload, string! marker, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>
 Excalibur.Dispatch.Transport.MessageBusOptions
 Excalibur.Dispatch.Transport.MessageBusOptions.EnableRetries.get -> bool
 Excalibur.Dispatch.Transport.MessageBusOptions.EnableRetries.init -> void
@@ -2659,6 +2720,13 @@ Excalibur.Dispatch.Transport.MessageBusRegistration.IsRemote.get -> bool
 Excalibur.Dispatch.Transport.MessageBusRegistration.MessageBusRegistration(string! name, bool isRemote) -> void
 Excalibur.Dispatch.Transport.MessageBusRegistration.Name.get -> string!
 Excalibur.Dispatch.Transport.MessageMappingBuilderExtensions
+Excalibur.Dispatch.Transport.ProtectedTransportPayload
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.Marker.get -> string?
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.Marker.init -> void
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.Payload.get -> System.ReadOnlyMemory<byte>
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.Payload.init -> void
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.ProtectedTransportPayload() -> void
+Excalibur.Dispatch.Transport.ProtectedTransportPayload.ProtectedTransportPayload(System.ReadOnlyMemory<byte> Payload, string? Marker) -> void
 Excalibur.Dispatch.Transport.TransportHealthCheckCategory
 Excalibur.Dispatch.Transport.TransportHealthCheckCategory.All = Excalibur.Dispatch.Transport.TransportHealthCheckCategory.Connectivity | Excalibur.Dispatch.Transport.TransportHealthCheckCategory.Performance | Excalibur.Dispatch.Transport.TransportHealthCheckCategory.Resources | Excalibur.Dispatch.Transport.TransportHealthCheckCategory.Configuration -> Excalibur.Dispatch.Transport.TransportHealthCheckCategory
 Excalibur.Dispatch.Transport.TransportHealthCheckCategory.Configuration = 8 -> Excalibur.Dispatch.Transport.TransportHealthCheckCategory
@@ -2749,9 +2817,11 @@ Excalibur.Dispatch.Validation.ValidationSeverity.Error = 2 -> Excalibur.Dispatch
 Excalibur.Dispatch.Validation.ValidationSeverity.Info = 0 -> Excalibur.Dispatch.Validation.ValidationSeverity
 Excalibur.Dispatch.Validation.ValidationSeverity.Warning = 1 -> Excalibur.Dispatch.Validation.ValidationSeverity
 Microsoft.Extensions.DependencyInjection.DefaultTenantContextServiceCollectionExtensions
+Microsoft.Extensions.DependencyInjection.EventTypeInfoResolverOptionsBuilderExtensions
 Microsoft.Extensions.DependencyInjection.IStartupPrerequisiteValidator
 Microsoft.Extensions.DependencyInjection.IStartupPrerequisiteValidator.Validate() -> void
 Microsoft.Extensions.DependencyInjection.KeyedStoreServiceCollectionExtensions
+Microsoft.Extensions.DependencyInjection.OutboxStagingCapabilityServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.ServiceDescriptorExtensions
 Microsoft.Extensions.DependencyInjection.StartupValidationServiceProviderExtensions
 Microsoft.Extensions.DependencyInjection.TenantScopedStoreServiceCollectionExtensions
@@ -3064,6 +3134,7 @@ const Excalibur.Dispatch.ErrorConstants.Version = "Version." -> string!
 const Excalibur.Dispatch.ErrorConstants.ViewAlreadyRegistered = "View '{0}' already registered." -> string!
 const Excalibur.Dispatch.ErrorConstants.ViewNotRegistered = "View '{0}' not registered." -> string!
 const Excalibur.Dispatch.ErrorConstants.WidthMustBePositive = "Width must be positive." -> string!
+const Excalibur.Dispatch.EventSerializationDefaults.TypeInfoResolverServiceKey = "Excalibur.Dispatch.EventTypeInfoResolver" -> string!
 const Excalibur.Dispatch.MessageVersionMetadata.MetadataKey = "Excalibur.MessageVersionMetadata" -> string!
 const Excalibur.Dispatch.MetadataPropertyKeys.AggregateId = "AggregateId" -> string!
 const Excalibur.Dispatch.MetadataPropertyKeys.AggregateType = "AggregateType" -> string!
@@ -3168,6 +3239,8 @@ override Excalibur.Dispatch.InboxEntry.ToString() -> string!
 override Excalibur.Dispatch.KeyedTenantPartition.Equals(object? obj) -> bool
 override Excalibur.Dispatch.KeyedTenantPartition.GetHashCode() -> int
 override Excalibur.Dispatch.LeaseToken.ToString() -> string!
+override Excalibur.Dispatch.MessageResult<T>.Equals(object? obj) -> bool
+override Excalibur.Dispatch.MessageResult<T>.GetHashCode() -> int
 override Excalibur.Dispatch.OutboundMessage.ToString() -> string!
 override Excalibur.Dispatch.OutboundMessageTransport.ToString() -> string!
 override Excalibur.Dispatch.OutboxStatistics.ToString() -> string!
@@ -3219,6 +3292,7 @@ static Excalibur.Dispatch.EventSerializationDefaults.Canonical.get -> System.Tex
 static Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions() -> System.Text.Json.JsonSerializerOptions!
 static Excalibur.Dispatch.EventSerializationDefaults.SerializeMetadataWithResolver(System.Collections.Generic.IDictionary<string!, object!>! metadata, System.Text.Json.JsonSerializerOptions! jsonOptions) -> byte[]!
 static Excalibur.Dispatch.EventSerializationDefaults.TryApplyTypeInfoResolver(System.Text.Json.JsonSerializerOptions! jsonOptions, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? resolver) -> bool
+static Excalibur.Dispatch.Features.MessageContextCallerExtensions.GetCaller(this Excalibur.Dispatch.IMessageContext! context) -> System.Security.Claims.ClaimsPrincipal?
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.CreateChildContext(this Excalibur.Dispatch.IMessageContext! context, System.IServiceProvider? requestServices = null) -> Excalibur.Dispatch.IMessageContext!
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetDeliveryCount(this Excalibur.Dispatch.IMessageContext! context) -> int
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetExternalId(this Excalibur.Dispatch.IMessageContext! context) -> string?
@@ -3227,6 +3301,7 @@ static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetFirstAttem
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetIdentityFeature(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Features.IMessageIdentityFeature?
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetInboxLeaseFeature(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Features.IInboxLeaseFeature?
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetIsRetry(this Excalibur.Dispatch.IMessageContext! context) -> bool
+static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetMessageDirection(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Features.MessageDirection
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetOrCreateFeature<TFeature, TDefault>(this Excalibur.Dispatch.IMessageContext! context) -> TFeature!
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetOrCreateIdentityFeature(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Features.IMessageIdentityFeature!
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetOrCreateInboxLeaseFeature(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Features.IInboxLeaseFeature!
@@ -3259,7 +3334,10 @@ static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetValidation
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetValidationPassed(this Excalibur.Dispatch.IMessageContext! context) -> bool
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetValidationTimestamp(this Excalibur.Dispatch.IMessageContext! context) -> System.DateTimeOffset?
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.GetWorkflowId(this Excalibur.Dispatch.IMessageContext! context) -> string?
+static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.SetCacheHit(this Excalibur.Dispatch.IMessageContext! context, object? response) -> void
 static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.SetFeature<TFeature>(this Excalibur.Dispatch.IMessageContext! context, TFeature? feature) -> void
+static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.SetMessageDirection(this Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.Features.MessageDirection direction) -> void
+static Excalibur.Dispatch.Features.MessageContextFeatureExtensions.TryGetCacheHit(this Excalibur.Dispatch.IMessageContext! context, out object? response) -> bool
 static Excalibur.Dispatch.Health.ConnectionHealth.Healthy(double responseTimeMs = 0) -> Excalibur.Dispatch.Health.ConnectionHealth!
 static Excalibur.Dispatch.Health.ConnectionHealth.StartHealthCheck() -> Excalibur.Dispatch.Health.ConnectionHealth!
 static Excalibur.Dispatch.Health.ConnectionHealth.Unhealthy(string! errorMessage, double responseTimeMs = 0) -> Excalibur.Dispatch.Health.ConnectionHealth!
@@ -3344,20 +3422,27 @@ static Excalibur.Dispatch.MessageResult.Success<T>(T value) -> Excalibur.Dispatc
 static Excalibur.Dispatch.MessageResult.Success<T>(T value, Excalibur.Dispatch.Routing.RoutingDecision? routingDecision = null, object? validationResult = null, object? authorizationResult = null, Excalibur.Dispatch.MessageDisposition disposition = Excalibur.Dispatch.MessageDisposition.Handled) -> Excalibur.Dispatch.IMessageResult<T>!
 static Excalibur.Dispatch.MessageResult.SuccessFromCache() -> Excalibur.Dispatch.IMessageResult!
 static Excalibur.Dispatch.MessageResult.SuccessFromCache<T>(T value) -> Excalibur.Dispatch.IMessageResult<T>!
+static Excalibur.Dispatch.MessageResult<T>.operator !=(Excalibur.Dispatch.MessageResult<T> left, Excalibur.Dispatch.MessageResult<T> right) -> bool
+static Excalibur.Dispatch.MessageResult<T>.operator ==(Excalibur.Dispatch.MessageResult<T> left, Excalibur.Dispatch.MessageResult<T> right) -> bool
 static Excalibur.Dispatch.MessageResultExtensions.Bind<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, Excalibur.Dispatch.IMessageResult<TOut>!>! binder) -> Excalibur.Dispatch.IMessageResult<TOut>!
 static Excalibur.Dispatch.MessageResultExtensions.Bind<TIn, TOut>(this System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TIn>!>! resultTask, System.Func<TIn, Excalibur.Dispatch.IMessageResult<TOut>!>! binder) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TOut>!>!
+static Excalibur.Dispatch.MessageResultExtensions.Bind<TIn, TOut>(this System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TIn>> resultTask, System.Func<TIn, Excalibur.Dispatch.IMessageResult<TOut>!>! binder) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TOut>>
 static Excalibur.Dispatch.MessageResultExtensions.BindAsync<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TOut>!>!>! binder) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TOut>!>!
 static Excalibur.Dispatch.MessageResultExtensions.GetValueOrDefault<T>(this Excalibur.Dispatch.IMessageResult<T>! result, T? defaultValue = default(T?)) -> T?
 static Excalibur.Dispatch.MessageResultExtensions.GetValueOrThrow<T>(this Excalibur.Dispatch.IMessageResult<T>! result) -> T
 static Excalibur.Dispatch.MessageResultExtensions.GetValueOrThrow<T>(this System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<T>!>! resultTask) -> System.Threading.Tasks.Task<T>!
+static Excalibur.Dispatch.MessageResultExtensions.GetValueOrThrow<T>(this System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<T>> resultTask) -> System.Threading.Tasks.Task<T>!
 static Excalibur.Dispatch.MessageResultExtensions.Map<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, TOut>! mapper) -> Excalibur.Dispatch.IMessageResult<TOut>!
 static Excalibur.Dispatch.MessageResultExtensions.Map<TIn, TOut>(this System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TIn>!>! resultTask, System.Func<TIn, TOut>! mapper) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TOut>!>!
+static Excalibur.Dispatch.MessageResultExtensions.Map<TIn, TOut>(this System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TIn>> resultTask, System.Func<TIn, TOut>! mapper) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TOut>>
 static Excalibur.Dispatch.MessageResultExtensions.MapAsync<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, System.Threading.Tasks.Task<TOut>!>! mapper) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TOut>!>!
 static Excalibur.Dispatch.MessageResultExtensions.Match<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, TOut>! onSuccess, System.Func<Excalibur.Dispatch.IMessageProblemDetails?, TOut>! onFailure) -> TOut
 static Excalibur.Dispatch.MessageResultExtensions.Match<TIn, TOut>(this System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<TIn>!>! resultTask, System.Func<TIn, TOut>! onSuccess, System.Func<Excalibur.Dispatch.IMessageProblemDetails?, TOut>! onFailure) -> System.Threading.Tasks.Task<TOut>!
+static Excalibur.Dispatch.MessageResultExtensions.Match<TIn, TOut>(this System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<TIn>> resultTask, System.Func<TIn, TOut>! onSuccess, System.Func<Excalibur.Dispatch.IMessageProblemDetails?, TOut>! onFailure) -> System.Threading.Tasks.Task<TOut>!
 static Excalibur.Dispatch.MessageResultExtensions.MatchAsync<TIn, TOut>(this Excalibur.Dispatch.IMessageResult<TIn>! result, System.Func<TIn, System.Threading.Tasks.Task<TOut>!>! onSuccess, System.Func<Excalibur.Dispatch.IMessageProblemDetails?, System.Threading.Tasks.Task<TOut>!>! onFailure) -> System.Threading.Tasks.Task<TOut>!
 static Excalibur.Dispatch.MessageResultExtensions.Tap<T>(this Excalibur.Dispatch.IMessageResult<T>! result, System.Action<T>! action) -> Excalibur.Dispatch.IMessageResult<T>!
 static Excalibur.Dispatch.MessageResultExtensions.Tap<T>(this System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<T>!>! resultTask, System.Action<T>! action) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<T>!>!
+static Excalibur.Dispatch.MessageResultExtensions.Tap<T>(this System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<T>> resultTask, System.Action<T>! action) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.MessageResult<T>>
 static Excalibur.Dispatch.MessageResultExtensions.TapAsync<T>(this Excalibur.Dispatch.IMessageResult<T>! result, System.Func<T, System.Threading.Tasks.Task!>! action) -> System.Threading.Tasks.Task<Excalibur.Dispatch.IMessageResult<T>!>!
 static Excalibur.Dispatch.Messaging.MessageContext.CreateForDeserialization(System.IServiceProvider! serviceProvider) -> Excalibur.Dispatch.Messaging.MessageContext!
 static Excalibur.Dispatch.Messaging.Uuid7Extensions.CompareByTimestamp(System.Guid uuid1, System.Guid uuid2) -> int
@@ -3472,7 +3557,7 @@ static Excalibur.Dispatch.OrderingContextExtensions.MarkOrderingEnforced(this Ex
 static Excalibur.Dispatch.OrderingContextExtensions.SetOrderingSequence(this Excalibur.Dispatch.IMessageContext! context, long sequence, string? orderingKey = null) -> void
 static Excalibur.Dispatch.OrderingContextExtensions.TryGetOrderingSequence(this Excalibur.Dispatch.IMessageContext! context, out long sequence, out string! orderingKey) -> bool
 static Excalibur.Dispatch.OutboundMessage.FromContext(string! messageType, byte[]! payload, string! destination, Excalibur.Dispatch.IMessageContext! context, System.Collections.Generic.IDictionary<string!, object!>? headers = null) -> Excalibur.Dispatch.OutboundMessage!
-static Excalibur.Dispatch.Outbox.OutboxWriterExtensions.WriteScheduledAsync(this Excalibur.Dispatch.Outbox.IOutboxWriter! writer, Excalibur.Dispatch.IDispatchMessage! message, string? destination, System.DateTimeOffset scheduledAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+static Excalibur.Dispatch.Outbox.OutboxWriterExtensions.WriteScheduledAsync(this Excalibur.Dispatch.Outbox.IOutboxWriter! writer, Excalibur.Dispatch.IDispatchMessage! message, string? destination, System.DateTimeOffset scheduledAt, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 static Excalibur.Dispatch.OutboxStoreExtensions.MarkBatchFailedAsync(this Excalibur.Dispatch.IOutboxStore! store, System.Collections.Generic.IReadOnlyList<string!>! messageIds, string! reason, int retryCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 static Excalibur.Dispatch.OutboxStoreExtensions.MarkBatchFailedAsync(this Excalibur.Dispatch.IOutboxStore! store, System.Collections.Generic.IReadOnlyList<string!>! messageIds, string! reason, int retryCount, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.OutboxCompletionOutcome>!>
 static Excalibur.Dispatch.OutboxStoreExtensions.MarkBatchSentAsync(this Excalibur.Dispatch.IOutboxStore! store, System.Collections.Generic.IReadOnlyList<string!>! messageIds, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
@@ -3531,6 +3616,8 @@ static Excalibur.Dispatch.TenantContextHolder.AmbientContext.get -> Excalibur.Di
 static Excalibur.Dispatch.TenantContextHolder.BeginScope(string? tenantId) -> System.IDisposable!
 static Excalibur.Dispatch.TenantContextHolder.Current.get -> string?
 static Excalibur.Dispatch.TenantId.FromString(string! value) -> Excalibur.Dispatch.TenantId!
+static Excalibur.Dispatch.TenantId.HasSurroundingWhitespace(string? value) -> bool
+static Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(string? value, string? paramName = null) -> void
 static Excalibur.Dispatch.TenantScope.FromContext(Excalibur.Dispatch.ITenantContext! tenantContext) -> Excalibur.Dispatch.TenantScope
 static Excalibur.Dispatch.TenantScope.Scoped(string? tenantId) -> Excalibur.Dispatch.TenantScope
 static Excalibur.Dispatch.TenantScope.Untenanted.get -> Excalibur.Dispatch.TenantScope
@@ -3560,15 +3647,6 @@ static Excalibur.Dispatch.Transport.MessageMappingBuilderExtensions.UseDefaultMa
 static Excalibur.Dispatch.Transport.TransportHealthCheckResult.Degraded(string! description, Excalibur.Dispatch.Transport.TransportHealthCheckCategory categories, System.TimeSpan duration, System.Collections.Generic.IReadOnlyDictionary<string!, object!>? data = null) -> Excalibur.Dispatch.Transport.TransportHealthCheckResult!
 static Excalibur.Dispatch.Transport.TransportHealthCheckResult.Healthy(string! description, Excalibur.Dispatch.Transport.TransportHealthCheckCategory categories, System.TimeSpan duration, System.Collections.Generic.IReadOnlyDictionary<string!, object!>? data = null) -> Excalibur.Dispatch.Transport.TransportHealthCheckResult!
 static Excalibur.Dispatch.Transport.TransportHealthCheckResult.Unhealthy(string! description, Excalibur.Dispatch.Transport.TransportHealthCheckCategory categories, System.TimeSpan duration, System.Collections.Generic.IReadOnlyDictionary<string!, object!>? data = null) -> Excalibur.Dispatch.Transport.TransportHealthCheckResult!
-static Excalibur.Dispatch.Transport.TransportMeter.RecordError(string! transportName, string! transportType, string! errorType) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordMessageReceived(string! transportName, string! transportType, string? messageType = null) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordMessageSent(string! transportName, string! transportType, string? messageType = null) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordReceiveDuration(string! transportName, string! transportType, double durationMs) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordSendDuration(string! transportName, string! transportType, double durationMs) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordTransportStarted(string! transportName, string! transportType) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RecordTransportStopped(string! transportName, string! transportType) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.RemoveTransport(string! transportName) -> void
-static Excalibur.Dispatch.Transport.TransportMeter.UpdateTransportState(string! transportName, string! transportType, bool isConnected, long pendingMessages = 0) -> void
 static Excalibur.Dispatch.UntenantedContext.Instance.get -> Excalibur.Dispatch.UntenantedContext!
 static Excalibur.Dispatch.Validation.ValidationResult.Failure(params Excalibur.Dispatch.Validation.ValidationError![]! errors) -> Excalibur.Dispatch.Validation.ValidationResult!
 static Excalibur.Dispatch.Validation.ValidationResult.Failure(params string![]! errorMessages) -> Excalibur.Dispatch.Validation.ValidationResult!
@@ -3576,8 +3654,10 @@ static Excalibur.Dispatch.Validation.ValidationResult.FailureWithWarnings(Excali
 static Excalibur.Dispatch.Validation.ValidationResult.Success() -> Excalibur.Dispatch.Validation.ValidationResult!
 static Excalibur.Dispatch.Validation.ValidationResult.SuccessWithWarnings(params string![]! warnings) -> Excalibur.Dispatch.Validation.ValidationResult!
 static Microsoft.Extensions.DependencyInjection.DefaultTenantContextServiceCollectionExtensions.AddDefaultTenantContext(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.DefaultTenantContextServiceCollectionExtensions.AddTenantContextMode<TMode>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.DefaultTenantContextServiceCollectionExtensions.AddTenantContextMode<TMode>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! registeredBy = "") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.EventTypeInfoResolverOptionsBuilderExtensions.UseRegisteredEventTypeInfoResolver<TOptions>(this Microsoft.Extensions.Options.OptionsBuilder<TOptions!>! builder, System.Func<TOptions!, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?>! getResolver, System.Action<TOptions!, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver!>! setResolver) -> Microsoft.Extensions.Options.OptionsBuilder<TOptions!>!
 static Microsoft.Extensions.DependencyInjection.KeyedStoreServiceCollectionExtensions.DecorateKeyedStores<TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TService!, System.IServiceProvider!, TService!>! decoratorFactory, System.Collections.Generic.IReadOnlyCollection<object!>? reservedKeys = null) -> bool
+static Microsoft.Extensions.DependencyInjection.OutboxStagingCapabilityServiceCollectionExtensions.DeclareOutboxStagingCapability(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ServiceDescriptorExtensions.GetImplementationFactory(this Microsoft.Extensions.DependencyInjection.ServiceDescriptor! descriptor) -> System.Func<System.IServiceProvider!, object!>?
 static Microsoft.Extensions.DependencyInjection.ServiceDescriptorExtensions.GetImplementationInstance(this Microsoft.Extensions.DependencyInjection.ServiceDescriptor! descriptor) -> object?
 static Microsoft.Extensions.DependencyInjection.ServiceDescriptorExtensions.GetImplementationType(this Microsoft.Extensions.DependencyInjection.ServiceDescriptor! descriptor) -> System.Type?

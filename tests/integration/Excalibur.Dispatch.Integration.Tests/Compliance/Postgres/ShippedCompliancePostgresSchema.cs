@@ -73,7 +73,7 @@ internal static class ShippedCompliancePostgresSchema
 	}
 
 	/// <summary>Every embedded Postgres provisioning script, in the order a consumer applies them.</summary>
-	private static IReadOnlyList<string> ShippedScriptsInOrder()
+	internal static IReadOnlyList<string> ShippedScriptsInOrder()
 	{
 		var assembly = Assembly.GetExecutingAssembly();
 		var names = Array.FindAll(

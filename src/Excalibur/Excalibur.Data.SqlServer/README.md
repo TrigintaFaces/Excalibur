@@ -73,6 +73,35 @@ ls ~/.nuget/packages/excalibur.data.sqlserver/<version>/scripts/
 **The folder is authoritative.** If any list of scripts — including this one — disagrees with what is
 actually in the package you installed, the package is right.
 
+## Tenant-scoped dead-letter storage
+
+Provision `scripts/001_CreateDeadLetterSchema.sql` from `Excalibur.Data.SqlServer` before starting
+message processing. The default table is `[dbo].[DeadLetterMessages]`; if you configure another table
+or schema, adapt the script to the same names.
+
+The store binds tenant identity from `ITenantContext`. Lookup, listing, counts, replay claims and
+releases, deletion, and retention cleanup all stay within that exact tenant. `tenant` and `tenant `
+are distinct; an untenanted host is also separate from a named `__untenanted__ ` tenant. The store
+combines the indexed tenant predicate with byte-length and binary checks because SQL Server's BIN2
+equality still pads trailing spaces. The global row `Id` key remains unchanged; the same `MessageId`
+can belong to different tenants.
+
+These checks establish tenant isolation, not recovery from an uncertain replay outcome. Keep the
+existing replay error-handling and idempotency requirements when processing a failed message again.
+
+## Exact authorization tenant identity
+
+Authorization grants and activity groups preserve tenant IDs ordinally, including trailing spaces.
+Provision the current `002_CreateActivityGroupSchema.sql` and `003_CreateGrantSchema.sql`: both natural
+keys include persisted `TenantIdLength = DATALENGTH(TenantId)`. Each maximum clustered key is 900 bytes.
+The creation guards do not upgrade existing prerelease tables; provision the required schema before use.
+
+Catalogue replacement, grant snapshots, and tenant-scoped revocation accept the same nonblank tenant
+values up to 64 characters without trimming them. Existing restrictions on user IDs and group/activity
+names remain. Tenant-specific reads, updates, deletion and revocation compare both length and binary
+value; explicit all-tenant operations retain their scope. Revision fencing and transaction ownership
+continue to apply to grant mutations.
+
 ## Durable scheduled occurrences
 
 Provision `scripts/004_CreateScheduleSchema.sql`, then

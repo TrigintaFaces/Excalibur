@@ -15,9 +15,28 @@ internal sealed class WorkflowOptionsValidator : IValidateOptions<WorkflowOption
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        return options.MaxReplayEvents <= 0
-            ? ValidateOptionsResult.Fail(
-                $"{nameof(WorkflowOptions.MaxReplayEvents)} must be greater than zero.")
+        if (options.MaxReplayEvents <= 0)
+        {
+            return ValidateOptionsResult.Fail($"{nameof(WorkflowOptions.MaxReplayEvents)} must be greater than zero.");
+        }
+
+        if (options.LeaseDuration <= TimeSpan.Zero)
+        {
+            return ValidateOptionsResult.Fail($"{nameof(WorkflowOptions.LeaseDuration)} must be greater than zero.");
+        }
+
+        if (options.PollInterval <= TimeSpan.Zero)
+        {
+            return ValidateOptionsResult.Fail($"{nameof(WorkflowOptions.PollInterval)} must be greater than zero.");
+        }
+
+        if (options.MaxConcurrentEpisodes <= 0)
+        {
+            return ValidateOptionsResult.Fail($"{nameof(WorkflowOptions.MaxConcurrentEpisodes)} must be greater than zero.");
+        }
+
+        return options.EngineErrorRetryDelay < TimeSpan.Zero
+            ? ValidateOptionsResult.Fail($"{nameof(WorkflowOptions.EngineErrorRetryDelay)} must not be negative.")
             : ValidateOptionsResult.Success;
     }
 }

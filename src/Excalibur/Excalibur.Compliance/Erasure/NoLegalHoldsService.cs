@@ -72,6 +72,7 @@ internal sealed class NoLegalHoldsService : ILegalHoldService
 		string dataSubjectId,
 		DataSubjectIdType idType,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken) =>
 		Task.FromResult(LegalHoldCheckResult.NoHolds);
 
@@ -85,6 +86,7 @@ internal sealed class NoLegalHoldsService : ILegalHoldService
 	public Task<LegalHoldCheckResult> CheckHoldsByHashAsync(
 		string dataSubjectIdHash,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken) =>
 		Task.FromResult(LegalHoldCheckResult.NoHolds);
 

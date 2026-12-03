@@ -17,7 +17,7 @@ namespace Excalibur.Dispatch.Observability.Tests.Metrics;
 [Trait("Feature", "Metrics")]
 public sealed class DispatchMetricsFunctionalShould : IDisposable
 {
-	private readonly DispatchMetrics _metrics = new();
+	private readonly DispatchMetrics _metrics = new(new global::Tests.Shared.Helpers.TestMeterFactory());
 	private readonly MeterListener _listener = new();
 	private readonly object _recordingGate = new();
 	private readonly Dictionary<string, List<(object Value, KeyValuePair<string, object?>[] Tags)>> _recorded = new(StringComparer.Ordinal);
@@ -53,7 +53,6 @@ public sealed class DispatchMetricsFunctionalShould : IDisposable
 	public void Dispose()
 	{
 		_listener.Dispose();
-		_metrics.Dispose();
 	}
 
 	[Fact]
@@ -190,7 +189,7 @@ public sealed class DispatchMetricsFunctionalShould : IDisposable
 	public void SupportMeterFactoryConstructor()
 	{
 		var factory = new TestMeterFactory();
-		using var metricsWithFactory = new DispatchMetrics(factory);
+		var metricsWithFactory = new DispatchMetrics(factory);
 
 		metricsWithFactory.Meter.ShouldNotBeNull();
 		metricsWithFactory.Meter.Name.ShouldBe(DispatchMetrics.MeterName);
@@ -200,18 +199,6 @@ public sealed class DispatchMetricsFunctionalShould : IDisposable
 	public void ThrowOnNullMeterFactory()
 	{
 		Should.Throw<ArgumentNullException>(() => new DispatchMetrics((IMeterFactory)null!));
-	}
-
-	[Fact]
-	public void NotDisposeMeter_WhenCreatedFromFactory()
-	{
-		// When created from IMeterFactory, the factory owns the meter lifecycle
-		var factory = new TestMeterFactory();
-		var metricsWithFactory = new DispatchMetrics(factory);
-		metricsWithFactory.Dispose();
-
-		// Should not throw - meter still usable since factory owns it
-		metricsWithFactory.Meter.ShouldNotBeNull();
 	}
 
 	private void RecordMeasurement(string instrumentName, object value, ReadOnlySpan<KeyValuePair<string, object?>> tags)

@@ -1,5 +1,17 @@
 # Architecture — Excalibur.Cdc.Postgres (logical-replication change data capture)
 
+## Which event-driven pattern this is
+
+EVENT-CARRIED STATE TRANSFER. A change event carries the changed column values, not merely the identity of
+the row that changed, so a consumer can apply it to a local replica without reading back from the source
+database. That is the whole point of change data capture and it is why the ordering and position guarantees
+below matter as much as they do.
+
+CONSUMER OBLIGATION: because the state travels with the event, a consumer that skips one has a replica
+that is silently wrong rather than merely stale, and nothing downstream detects it. Apply every event, in
+position order, and treat a gap as a fault rather than as something to catch up past.
+
+
 This document states what the PostgreSQL CDC processor guarantees, how it achieves it, and what it does
 **not** yet prove. It is a contract, not a description: every claim below is meant to be falsifiable, and
 where a guarantee is not enforced by a test we say so rather than assert it.
@@ -11,7 +23,8 @@ Four questions you can answer about your own application without reading the res
 | Ask | If yes |
 |---|---|
 | Did you register with `AddPostgresCdcWithInMemoryState(...)`? | **The guarantees below do not apply to you.** They are stated in terms of a position that survives a restart, and the in-memory state store does not keep one. Use `AddPostgresCdc(...)` with the Postgres state store for anything you care about. |
-| Can two calls to `ProcessBatchAsync` overlap **in one process** — a timer trigger that can fire again before the previous run finishes? | You are exposed to the concurrency gap below. A `SemaphoreSlim(1,1)` in your own wrapper closes it, as does a host setting that keeps the trigger to one concurrent invocation. PostgreSQL already prevents a second *process* from interfering; it cannot prevent a second *call*. |
+| Can two calls to `ProcessBatchAsync` overlap **in one process** — a timer trigger that can fire again before the previous run finishes? | The second call returns `0` without touching the stream, and logs that it was skipped. A return of `0` therefore means either "no changes" or "another call held the processor"; the next call picks the work up. |
+| Can the replication slot be dropped, or lost in a failover or restore, while the processor is stopped? | After the processor has saved a position, a missing slot stops it with a `CdcStalePositionException` rather than being re-created. Restore the slot, or clear the processor's state to accept the gap. With the in-memory state store there is no saved position after a restart, so the slot is re-created and the gap is not detected. |
 | Are your configured table names unqualified (`orders` rather than `public.orders`) in a database with per-tenant schemas? | Changes from another schema's same-named table will reach your handler. Qualify the name. |
 | Does your handler do anything besides the write itself when it sees a `Truncate` — publish, audit, count? | That side effect can run more than once. See the truncate obligation below. |
 
@@ -53,6 +66,16 @@ the handler throws          ->  the iteration unwinds  ->  the confirm is UNREAC
 store.** A crash between the two writes therefore loses no work: the stream resumes from the slot, which
 is the older of the two, and redelivers.
 
+### A lost slot is refused, never silently re-created
+
+**With `AutoCreateSlot` (the default), the replication slot is created only when the processor has no saved
+position. When the processor has a saved position and the slot does not exist, both loops stop with a
+`CdcStalePositionException` whose `ReasonCode` is `REPLICATION_SLOT_INVALID`, and no slot is created.** A
+slot created at that point would begin at the current write-ahead log position, so every change committed
+while the slot was missing would never be delivered and nothing would record that it was skipped. The two
+remedies are the consumer's to choose: restore the slot, or clear the processor's state in the state store
+(`ClearStateAsync`), which makes the next start a first start and accepts the gap.
+
 ### Both loops resume from the slot, and the state store never decides where
 
 **The continuous loop and the batch loop both resume from the replication slot's confirmed position.** The
@@ -64,22 +87,28 @@ any change between the slot and that record that had not been delivered.
 
 ## How it is achieved
 
-- **The fan-out is inside one iteration.** The continuous loop at `PostgresCdcProcessor.cs:610` and the
+- **The fan-out is inside one iteration.** The continuous loop at `PostgresCdcProcessor.cs:668` and the
   batch loop at `:297` each drain the whole change list for a message before the iteration body
   continues.
 - **The confirm sits at the bottom of a later iteration.** `ConfirmCommitAsync` is reachable from exactly
-  one branch in each loop (`:635` continuous, `:317` batch), taken only for a commit message. `TRUNCATE`
+  one branch in each loop (`:692` continuous, `:316` batch), taken only for a commit message. `TRUNCATE`
   is transactional in PostgreSQL, so its commit always arrives as a strictly later message than the
   fan-out that produced the changes.
 - **No `catch` sits between the handler and the confirm.** The confirm is not skipped by a flag; an
   exception makes it unreachable. **That absence is the whole mechanism**, which is why the gap below is
   about protecting it rather than about any code that exists today.
-- **The confirm's write order is the invariant.** `ConfirmCommitAsync` (`:756`) writes the state store
-  first (`:760-762`) and acknowledges the slot second (`:765`). **Reversing those two writes converts this
+- **The confirm's write order is the invariant.** `ConfirmCommitAsync` (`:803`) writes the state store
+  first (`:807-809`) and acknowledges the slot second (`:812`). **Reversing those two writes converts this
   package from at-least-once to lossy**, and no test in the repository would fail.
 - **Ordering is log-sequence, never wall clock.** The commit timestamp carried on each change is the
   server's own stamp, passed through as data; no decision is made by comparing it to anything.
 
+- **A slot is created only on a first start.** `EnsureReplicationSlotAsync` (`PostgresCdcProcessor.cs:595`)
+  runs after the saved position is loaded; when that position is valid it reads `pg_replication_slots` on an
+  ordinary connection (`PostgresLostReplicationSlot.cs`) and, if the slot is absent, closes the replication
+  connection and throws before `CreatePgOutputReplicationSlot` is reached. The built-in classification treats the
+  exception as fatal, so the continuous loop stops rather than reconnecting; a registered
+  `IMessageFailureClassifier` that calls it transient makes the loop retry, and each retry refuses again.
 - **One resume source.** Both `StartReplication` calls in `PostgresCdcProcessor.cs` (the batch loop and the
   continuous loop) pass no start position, so the server resumes from the slot. The slot's confirmed
   position advances only from the flush position this processor reports, which `ConfirmCommitAsync` sets
@@ -102,6 +131,14 @@ any change between the slot and that record that had not been delivered.
   loop, never skip-gated. Each records a state-store position *ahead* of a change that was not delivered and
   asserts the change is still delivered; a change inserted afterwards is the control that the stream ran.
   With the continuous loop starting from the state store, its arm fails on exactly that assertion.
+- **Lost slot, real PostgreSQL** — `PostgresCdcLostSlotIntegrationShould`: never skip-gated. Each loop
+  delivers a change (so a position is saved), the slot is dropped, a change commits while it is missing, and
+  the restart must throw `CdcStalePositionException` and leave no slot behind. Before the refusal existed both
+  arms re-created the slot and streamed on. A liveness arm clears the state and shows the next start creates
+  the slot and delivers.
+- **Single caller, real PostgreSQL** — `PostgresCdcConcurrentInvocationIntegrationShould`: a second
+  overlapping `ProcessBatchAsync` returns `0` without touching the stream, and a sequential call after the
+  first still runs.
 - **Independent reliability review, 2026-09.** An adversarial review of the checkpoint invariant attempted
   to construct a violating interleaving for a single caller and could not.
 
@@ -117,27 +154,34 @@ any change between the slot and that record that had not been delivered.
    writing an audit row. Second, the obvious guard does not fit: a truncate has no row, so it is created
    without key columns and a `(table, primary key)` dedup has nothing to grip. Its identity is
    `(TransactionId, SchemaName, TableName)`.
-3. **Call `ProcessBatchAsync` from one caller at a time.** The processor is registered as a singleton, so
-   every resolved interface hands back the same instance; two overlapping calls are two callers of one
-   object. See the first known gap — this is an obligation today rather than something the type enforces.
+3. **Treat a `0` from `ProcessBatchAsync` as "nothing this time", not "nothing left".** The processor is
+   registered as a singleton, and an overlapping second call is refused: it returns `0` and logs the skip
+   rather than sharing the stream. The next call delivers whatever was pending.
 4. **A configured table name matches on suffix.** `orders` matches `public.orders` *and* `audit.orders`.
    This errs toward delivering more than you asked for, never less — but in a schema-per-tenant deployment
    it means changes from another tenant's schema reach your handler. Qualify the name if that matters.
+6. **A column whose value was not transmitted MUST NOT be applied.** PostgreSQL stores a large value out
+   of line and sends it only when it CHANGES, so an update touching some other column carries that one
+   with no value at all. `PostgresDataChange.IsValueUntransmitted` says so, `NewValue` is `null`, and
+   `HasChanged` is `false`. Writing anything for that column -- the null, a default, a placeholder --
+   replaces contents the source still holds, and nothing downstream can detect that it happened. This is
+   the one obligation here whose violation is silent on both sides: the write succeeds and the row looks
+   well-formed. If you apply changes by filtering on `HasChanged` you already satisfy it; if you iterate
+   every column, check the flag.
+   <br/>Note that `null` alone cannot carry this: a column genuinely set to SQL NULL arrives the same way,
+   and the flag is the only thing separating the two.
+
 5. **Batch size is a floor, not a ceiling.** A transaction is always processed whole, so a single
    transaction larger than the configured batch is delivered in full rather than split. Splitting it left a
    handled prefix unconfirmed and replaying forever, which is why it is not done.
 
 ## Known gaps
 
-- **Two overlapping callers of the batch entry point are not prevented, and the result is worse than a
-  stall.** The processor is registered as a singleton and keeps the current transaction identity in
-  instance state, so a second concurrent call can overwrite the identity the first is using — stamping a
-  transaction's changes with another transaction's id and commit time — and can acknowledge a transaction
-  whose changes the other caller has not yet handled. The mutual exclusion this package actually relies on
-  is PostgreSQL permitting one consumer per replication slot, which prevents a *second process* from
-  interfering and does not prevent a *second call in the same process*, because both share one connection.
-  Until this is enforced, obligation 3 above is the only thing standing between a serverless timer trigger
-  with overlapping invocations and a checkpoint that advances past undelivered work.
+- **A lost slot is detected only against a saved position.** With the in-memory state store, or after the
+  processor's state was cleared, there is no saved position, so a missing slot is created at the current
+  write-ahead log position and changes committed while it was missing are not delivered. A slot that exists
+  but was re-created by someone else behind a saved position is not detected either.
+
 - **By default, a handler that fails deterministically stalls the stream indefinitely and pins write-ahead
   log on the server — and the remedy is opt-in.** A fault is classified before the loop decides what to do.
   With no `IMessageFailureClassifier` registered, only a small set of definitively non-retryable framework

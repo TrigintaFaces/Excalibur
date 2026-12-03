@@ -29,7 +29,7 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 		_reader = reader;
 	}
 
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(position);
@@ -39,7 +39,7 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 		return await HydrateAsync(rows, position, maxCount, cancellationToken).ConfigureAwait(false);
 	}
 
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
@@ -53,7 +53,7 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 	public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 		_inner.GetHeadPositionAsync(cancellationToken);
 
-	private async ValueTask<IReadOnlyList<StoredEvent>> HydrateAsync(IReadOnlyList<StoredEvent> rows,
+	private async ValueTask<IReadOnlyList<PositionedEvent>> HydrateAsync(IReadOnlyList<PositionedEvent> rows,
 		GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
@@ -64,16 +64,17 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 			throw new InvalidOperationException("The global query exceeded its requested page size.");
 		}
 		var previous = position.Position;
-		foreach (var row in page)
+		foreach (var positioned in page)
 		{
+			var row = positioned?.Event;
 			if (row is null || string.IsNullOrWhiteSpace(row.TenantId)
 				|| string.IsNullOrWhiteSpace(row.AggregateId) || string.IsNullOrWhiteSpace(row.AggregateType)
 				|| string.IsNullOrWhiteSpace(row.EventId) || string.IsNullOrWhiteSpace(row.EventType)
-				|| row.Version < 0 || row.GlobalPosition <= 0 || row.GlobalPosition <= previous)
+				|| row.Version < 0 || positioned!.GlobalPosition <= previous)
 			{
 				throw new InvalidOperationException("The global page has invalid identity, tenant provenance, or position ordering.");
 			}
-			if (row.GlobalPosition != previous + 1)
+			if (positioned.GlobalPosition != previous + 1)
 			{
 				// This decorator INHERITS contiguity from the query it wraps and, until this check,
 				// asserted only that positions advance -- the same weaker predicate the projection
@@ -81,11 +82,11 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 				// property goes missing when the inner registration is displaced. A gap here would
 				// let a caller advance a cursor past a position nobody folded.
 				throw new InvalidOperationException(
-					$"The global page jumped from position {previous} to {row.GlobalPosition}. A tiered read must "
+					$"The global page jumped from position {previous} to {positioned.GlobalPosition}. A tiered read must "
 					+ "preserve the contiguous run it was given: a gap would let a caller advance its cursor past "
 					+ "an unfolded position, which is never redelivered.");
 			}
-			previous = row.GlobalPosition;
+			previous = positioned.GlobalPosition;
 			if (!ErasedEventMarker.IsErased(row.EventType) && row.EventData is null && row.ArchivedAt is null)
 			{
 				throw new InvalidOperationException("A non-erased global event has no payload or archive location.");
@@ -94,13 +95,14 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 
 		// ValueTuple's string equality is ordinal. Neither tenant nor aggregate type may be omitted.
 		var streams = new Dictionary<(string Tenant, string Type, string Id), ArchivedEventRevalidator>();
-		var result = new List<StoredEvent>(page.Length);
-		foreach (var row in page)
+		var result = new List<PositionedEvent>(page.Length);
+		foreach (var positioned in page)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
+			var row = positioned.Event;
 			if (ErasedEventMarker.IsErased(row.EventType) || row.EventData is not null)
 			{
-				result.Add(row);
+				result.Add(positioned);
 				continue;
 			}
 
@@ -113,7 +115,10 @@ internal sealed class TieredGlobalStreamQuery : IGlobalStreamQuery
 				streams.Add(key, revalidator);
 			}
 
-			result.Add(await revalidator.ResolveAsync(row, cancellationToken).ConfigureAwait(false));
+			// The position is the one this page was read at; revalidation restores only the payload.
+			result.Add(new PositionedEvent(
+				positioned.GlobalPosition,
+				await revalidator.ResolveAsync(row, cancellationToken).ConfigureAwait(false)));
 		}
 
 		return result;

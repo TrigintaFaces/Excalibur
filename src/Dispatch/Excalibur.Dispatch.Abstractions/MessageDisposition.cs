@@ -34,7 +34,7 @@ public enum MessageDisposition
 	ServedFromCache = 1,
 
 	/// <summary>
-	/// The message was recognised as one already accepted for processing and was suppressed. No handler
+	/// The message was recognised as one already processed to completion and was suppressed. No handler
 	/// ran, and that is the correct outcome — but the message was not handled by this invocation, and a
 	/// caller responsible for recording completion must not treat it as though it were.
 	/// </summary>
@@ -54,4 +54,28 @@ public enum MessageDisposition
 	/// accepted.
 	/// </remarks>
 	AcceptedForBackgroundExecution = 3,
+
+	/// <summary>
+	/// The message is already held by another processor that has not finished it, so no handler ran here and
+	/// the result is a failure. The outcome is <b>not settled</b>: the holder may still fail or crash.
+	/// </summary>
+	/// <remarks>
+	/// Settle the delivery as retryable (requeue, abandon, or let its lock lapse) rather than acknowledging
+	/// or dead-lettering it: a later redelivery is either suppressed as a duplicate, once the holder has
+	/// completed it, or admitted, once the holder has failed or its claim has expired. Acknowledging it
+	/// removes from the broker a message no handler has completed.
+	/// </remarks>
+	InFlightElsewhere = 4,
+
+	/// <summary>
+	/// The message was received from a transport and no handler is registered for it, so no handler ran and the
+	/// result is a failure. The outcome is settled: redelivering the message to this process changes nothing.
+	/// </summary>
+	/// <remarks>
+	/// Settle the delivery as undeliverable (dead-letter it) rather than acknowledging or requeueing it.
+	/// Acknowledging tells the broker a message was handled that nothing handled. This is reported only for a
+	/// message that arrived from outside the process; an event published in-process with no subscriber is a
+	/// success.
+	/// </remarks>
+	Unhandled = 5,
 }

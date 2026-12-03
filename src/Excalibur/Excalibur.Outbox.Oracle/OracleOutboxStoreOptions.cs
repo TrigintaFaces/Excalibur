@@ -74,6 +74,20 @@ public sealed class OracleOutboxStoreOptions : DispatchOutboxOptions
 	public int ReservationTimeout { get; set; } = 300;
 
 	/// <summary>
+	/// Gets or sets a value indicating whether delivery is held to strict order within a partition key.
+	/// </summary>
+	/// <remarks>
+	/// Off by default. When on, a message carrying a partition key is not claimed while an earlier undelivered
+	/// message of the same tenant and key (by sequence number, then creation time) is still in the outbox, so
+	/// sequence 2 is never published before sequence 1 even when sequence 1 is leased, backing off or scheduled.
+	/// The cost is head-of-line blocking: one message in flight per key, and a key whose head keeps failing
+	/// delivers nothing else until that head is sent or dead-lettered. Messages without a partition key are
+	/// unaffected.
+	/// </remarks>
+	/// <value><see langword="true"/> to deliver each partition key strictly in order; defaults to <see langword="false"/>.</value>
+	public bool EnforcePartitionOrder { get; set; }
+
+	/// <summary>
 	/// Gets or sets the failure-backoff floor F, in seconds: after <c>MarkFailedAsync</c> records a
 	/// sub-ceiling failure, the message is not re-claimable by the drain until F has elapsed. This bounds the
 	/// retry cadence of the plain (no fine-grained backoff) path so it cannot hot-loop the drain, while the

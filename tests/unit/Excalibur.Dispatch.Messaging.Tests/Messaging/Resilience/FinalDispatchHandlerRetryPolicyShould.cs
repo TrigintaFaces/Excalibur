@@ -35,11 +35,11 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 	{
 		var (message, context, first, second, third) = ConfigureThreeDestinationFanout();
 		var fault = new UnclassifiedFailureException("UNKNOWN-A");
-		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).Returns(Task.FromException(fault));
-		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).Returns(uncertain
+		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsPublish(Task.FromException(fault));
+		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).ReturnsPublish(uncertain
 			? Task.FromException(new Excalibur.Dispatch.Exceptions.DispatchDeliveryUncertainException("unestablished"))
 			: Task.CompletedTask);
-		A.CallTo(() => third.PublishAsync(message, context, A<CancellationToken>._)).Returns(Task.CompletedTask);
+		A.CallTo(() => third.PublishAsync(message, context, A<CancellationToken>._)).ReturnsPublish(Task.CompletedTask);
 		using var owner = RetryOwnershipScope.Enter(message, context);
 		var attempt = owner.BeginAttempt();
 		var result = await CreateHandler(CreatePollyPolicy()).HandleAsync(message, context, CancellationToken.None);
@@ -97,7 +97,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 				calls++;
 				if (calls == 1) { throw new IOException("before effect"); }
 				effects++;
-			}).Returns(Task.CompletedTask);
+			}).ReturnsPublish(Task.CompletedTask);
 		var result = outerOwner
 			? await CreateRetryMiddleware().InvokeAsync(action, context, (message, ctx, token) => handler.HandleAsync(message, ctx, token), CancellationToken.None).ConfigureAwait(false)
 			: await handler.HandleAsync(action, context, CancellationToken.None).ConfigureAwait(false);
@@ -125,7 +125,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		using var caller = new CancellationTokenSource();
 		var calls = 0;
 		A.CallTo(() => _messageBus.PublishAsync(action, context, A<CancellationToken>._))
-			.ReturnsLazily(() =>
+			.ReturnsLazilyPublish(() =>
 			{
 				calls++;
 				caller.Cancel();
@@ -145,7 +145,6 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		_busOptionsMap["Local"] = new TestMessageBusOptions { Name = "Local", EnableRetries = true };
 		var handler = CreateHandler(CreatePollyPolicy());
 		var context = CreateContext();
-		context.Result = "previous action";
 		var calls = 0;
 		Task Publish()
 		{
@@ -157,13 +156,13 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		{
 			var evt = A.Fake<IDispatchEvent>();
 			message = evt;
-			A.CallTo(() => _messageBus.PublishAsync(evt, context, A<CancellationToken>._)).ReturnsLazily(Publish);
+			A.CallTo(() => _messageBus.PublishAsync(evt, context, A<CancellationToken>._)).ReturnsLazilyPublish(Publish);
 		}
 		else
 		{
 			var doc = A.Fake<IDispatchDocument>();
 			message = doc;
-			A.CallTo(() => _messageBus.PublishAsync(doc, context, A<CancellationToken>._)).ReturnsLazily(Publish);
+			A.CallTo(() => _messageBus.PublishAsync(doc, context, A<CancellationToken>._)).ReturnsLazilyPublish(Publish);
 		}
 		await Should.ThrowAsync<IOException>(async () =>
 			await CreateRetryMiddleware().InvokeAsync(message, context, (payload, ctx, token) => handler.HandleAsync(payload, ctx, token), CancellationToken.None).ConfigureAwait(false));
@@ -186,8 +185,8 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var message = A.Fake<IDispatchEvent>();
 		var context = CreateContext();
 		context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("A", ["A", "B"]);
-		var first = A.Fake<IMessageBus>();
-		var second = A.Fake<IMessageBus>();
+		var first = MessageBusFakeExtensions.SucceedingBus();
+		var second = MessageBusFakeExtensions.SucceedingBus();
 		IMessageBus? firstOut = first;
 		IMessageBus? secondOut = second;
 		A.CallTo(() => _busProvider.TryGet("A", out firstOut)).Returns(true).AssignsOutAndRefParameters(first);
@@ -197,9 +196,9 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var firstCalls = 0;
 		var secondCalls = 0;
 		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._))
-			.Invokes(() => firstCalls++).Returns(Task.CompletedTask);
+			.Invokes(() => firstCalls++).ReturnsPublish(Task.CompletedTask);
 		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._))
-			.ReturnsLazily(() =>
+			.ReturnsLazilyPublish(() =>
 			{
 				secondCalls++;
 				return persistent || secondCalls == 1 ? Task.FromException(new IOException("before effect")) : Task.CompletedTask;
@@ -230,16 +229,16 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var message = A.Fake<IDispatchEvent>();
 		var context = CreateContext();
 		context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("A", ["A", "B"]);
-		var first = A.Fake<IMessageBus>();
-		var second = A.Fake<IMessageBus>();
+		var first = MessageBusFakeExtensions.SucceedingBus();
+		var second = MessageBusFakeExtensions.SucceedingBus();
 		IMessageBus? firstOut = first;
 		IMessageBus? secondOut = second;
 		A.CallTo(() => _busProvider.TryGet("A", out firstOut)).Returns(true).AssignsOutAndRefParameters(first);
 		A.CallTo(() => _busProvider.TryGet("B", out secondOut)).Returns(true).AssignsOutAndRefParameters(second);
 		var firstCalls = 0;
 		var secondCalls = 0;
-		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => firstCalls++).Returns(Task.CompletedTask);
-		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => secondCalls++).Returns(Task.CompletedTask);
+		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => firstCalls++).ReturnsPublish(Task.CompletedTask);
+		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => secondCalls++).ReturnsPublish(Task.CompletedTask);
 		var handler = CreateHandler(CreatePollyPolicy());
 		var callbacks = 0;
 		var result = await CreateRetryMiddleware().InvokeAsync(message, context, async (payload, ctx, token) =>
@@ -271,17 +270,17 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var firstCalls = 0;
 		var secondCalls = 0;
 		var thirdCalls = 0;
-		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazily(() =>
+		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazilyPublish(() =>
 		{
 			firstCalls++;
 			return Task.FromException(new ArgumentException("PERMANENT-A"));
 		});
-		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazily(() =>
+		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazilyPublish(() =>
 		{
 			secondCalls++;
 			return transient && secondCalls == 1 ? Task.FromException(new IOException("before effect")) : Task.CompletedTask;
 		});
-		A.CallTo(() => third.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => thirdCalls++).Returns(Task.CompletedTask);
+		A.CallTo(() => third.PublishAsync(message, context, A<CancellationToken>._)).Invokes(() => thirdCalls++).ReturnsPublish(Task.CompletedTask);
 		var handler = CreateHandler(CreatePollyPolicy());
 		var attempts = 0;
 		var result = await CreateRetryMiddleware().InvokeAsync(message, context, (payload, ctx, token) =>
@@ -306,7 +305,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		using var caller = new CancellationTokenSource();
 		var firstCalls = 0;
 		var effects = 0;
-		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazily(() =>
+		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazilyPublish(() =>
 		{
 			firstCalls++;
 			caller.Cancel();
@@ -328,7 +327,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 	{
 		var (message, context, first, second, third) = ConfigureThreeDestinationFanout();
 		var firstCalls = 0;
-		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazily(() =>
+		A.CallTo(() => first.PublishAsync(message, context, A<CancellationToken>._)).ReturnsLazilyPublish(() =>
 		{
 			firstCalls++;
 			return Task.FromException(new OperationCanceledException("attempt-local cancellation"));
@@ -347,9 +346,9 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var message = A.Fake<IDispatchEvent>();
 		var context = CreateContext();
 		context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("A", ["A", "B", "C"]);
-		var first = A.Fake<IMessageBus>();
-		var second = A.Fake<IMessageBus>();
-		var third = A.Fake<IMessageBus>();
+		var first = MessageBusFakeExtensions.SucceedingBus();
+		var second = MessageBusFakeExtensions.SucceedingBus();
+		var third = MessageBusFakeExtensions.SucceedingBus();
 		IMessageBus? firstOut = first;
 		IMessageBus? secondOut = second;
 		IMessageBus? thirdOut = third;
@@ -371,7 +370,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var classifier = A.Fake<IMessageFailureClassifier>();
 		A.CallTo(() => classifier.Classify(A<Exception>._)).Throws(fault);
 		A.CallTo(() => second.PublishAsync(message, context, A<CancellationToken>._))
-			.Returns(Task.FromException(new IOException("before effect")));
+			.ReturnsPublish(Task.FromException(new IOException("before effect")));
 		var middleware = new RetryMiddleware(Microsoft.Extensions.Options.Options.Create(new RetryOptions
 		{
 			MaxRetryAttempts = 1,
@@ -399,7 +398,8 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		{
 			context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("local", []);
 		}
-		context.Result = "cached payload";
+		context.SetCacheHit("cached payload");
+		// Only the explicit marker makes a staged result a cache hit; a bare result is left by an earlier dispatch.
 		var result = await CreateRetryMiddleware().InvokeAsync(action, context,
 			(message, ctx, token) => handler.HandleAsync(message, ctx, token), CancellationToken.None).ConfigureAwait(false);
 		result.Succeeded.ShouldBeTrue();
@@ -418,7 +418,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var calls = 0;
 		A.CallTo(() => _messageBus.PublishAsync(nested, context, A<CancellationToken>._))
 			.Invokes(() => { if (++calls == 1) { throw new IOException("before effect"); } })
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 		var result = await CreateRetryMiddleware().InvokeAsync(outer, context,
 			(_, ctx, token) => handler.HandleAsync(nested, ctx, token), CancellationToken.None).ConfigureAwait(false);
 		result.Succeeded.ShouldBeTrue();
@@ -434,7 +434,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 	{
 		_logger = NullLoggerFactory.Instance.CreateLogger<FinalDispatchHandler>();
 		_busProvider = A.Fake<IMessageBusProvider>();
-		_messageBus = A.Fake<IMessageBus>();
+		_messageBus = MessageBusFakeExtensions.SucceedingBus();
 		_busOptionsMap = new Dictionary<string, MessageBusOptions>();
 
 		// Default setup: bus provider returns the fake message bus
@@ -472,7 +472,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		var context = CreateContext();
 
 		_ = A.CallTo(() => _messageBus.PublishAsync(action, context, A<CancellationToken>._))
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(action, context, CancellationToken.None).ConfigureAwait(false);
@@ -506,7 +506,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 					throw new InvalidOperationException("First failure");
 				}
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(action, context, CancellationToken.None).ConfigureAwait(false);
@@ -567,7 +567,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 					throw new TimeoutException($"Transient failure {invocationCount}");
 				}
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(action, context, CancellationToken.None).ConfigureAwait(false);
@@ -601,7 +601,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 				invocationCount++;
 				throw new TimeoutException($"Persistent failure {invocationCount}");
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(action, context, CancellationToken.None).ConfigureAwait(false);
@@ -642,7 +642,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 					throw new TimeoutException("Transient failure");
 				}
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(integrationEvent, context, CancellationToken.None).ConfigureAwait(false);
@@ -683,7 +683,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 					throw new TimeoutException("Transient failure");
 				}
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(document, context, CancellationToken.None).ConfigureAwait(false);
@@ -752,7 +752,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 					throw new InvalidOperationException("First failure");
 				}
 			})
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Act
 		var result = await handler.HandleAsync(action, context, cts.Token).ConfigureAwait(false);
@@ -771,7 +771,7 @@ public sealed class FinalDispatchHandlerRetryPolicyShould
 		// Arrange
 		var action = A.Fake<IDispatchAction>();
 		_ = A.CallTo(() => _messageBus.PublishAsync(action, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.CompletedTask);
+			.ReturnsPublish(Task.CompletedTask);
 
 		// Test with NoOpRetryPolicy
 		var noOpHandler = CreateHandler(NoOpRetryPolicy.Instance);

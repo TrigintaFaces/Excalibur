@@ -53,6 +53,12 @@ public static class CloudEventExtensions
 			ce["correlationid"] = context.CorrelationId;
 		}
 
+		// The name is reserved below, so a consumer item cannot supply it: the cause is written here or lost.
+		if (!string.IsNullOrWhiteSpace(context.CausationId))
+		{
+			ce["causationid"] = context.CausationId;
+		}
+
 		var traceParent = context.GetTraceParent();
 		if (!string.IsNullOrWhiteSpace(traceParent))
 		{

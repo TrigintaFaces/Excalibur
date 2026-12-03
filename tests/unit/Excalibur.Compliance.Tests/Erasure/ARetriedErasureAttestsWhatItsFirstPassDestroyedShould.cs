@@ -173,7 +173,7 @@ public sealed class ARetriedErasureAttestsWhatItsFirstPassDestroyedShould
 
 		_ = await CreateService().ExecuteAsync(requestId, CancellationToken.None).ConfigureAwait(true);
 
-		A.CallTo(() => _store.RecordKeyDestroyedAsync(requestId, SubjectKey, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _store.RecordKeyDestroyedAsync(requestId, SubjectKey, A<string>._, A<string>._, A<CancellationToken>._))
 			.MustHaveHappened();
 	}
 
@@ -195,7 +195,7 @@ public sealed class ARetriedErasureAttestsWhatItsFirstPassDestroyedShould
 		A.CallTo(() => _keyAdmin.DeleteKeyAsync(A<string>._, A<int>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(KeyDestructionOutcome.CompletedAt(DateTimeOffset.UtcNow)));
 
-		A.CallTo(() => _store.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
+		A.CallTo(() => _store.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
 			.Throws(new InvalidOperationException("the destroyed-key record could not be written"));
 
 		SetupInventoryCoveredOnlyByTheSubjectKey();
@@ -387,8 +387,9 @@ public sealed class ARetriedErasureAttestsWhatItsFirstPassDestroyedShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 		A.CallTo(() => _legalHolds.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 	}
 

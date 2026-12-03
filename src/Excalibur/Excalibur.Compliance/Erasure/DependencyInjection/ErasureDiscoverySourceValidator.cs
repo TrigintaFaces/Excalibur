@@ -45,6 +45,7 @@ internal sealed partial class ErasureDiscoverySourceValidator : IHostedService, 
 		Validate();
 		await ValidateRegistryIsNotEmptyAsync(cancellationToken).ConfigureAwait(false);
 		await WarnWhenKeyDestructionCannotBeConfirmedAsync().ConfigureAwait(false);
+		await WarnWhenHoldOrderingIsNotInForceAsync().ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -99,6 +100,38 @@ internal sealed partial class ErasureDiscoverySourceValidator : IHostedService, 
 	/// erasure. Only an UNREADABLE store fails startup, because it is never a legitimate first boot.
 	/// </para>
 	/// </remarks>
+	// Said ONCE, at start-up, by name. The ordering is switched on by two stores agreeing about a database,
+	// so its absence is otherwise silent: nothing fails, and a hold placed in the window is simply missed.
+	private async Task WarnWhenHoldOrderingIsNotInForceAsync()
+	{
+		await using var scope = _services.CreateAsyncScope();
+
+		IErasureStore? store;
+		ILegalHoldService? legalHolds;
+		try
+		{
+			store = scope.ServiceProvider.GetService<IErasureStore>();
+			legalHolds = scope.ServiceProvider.GetService<ILegalHoldService>();
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			// Constructing either is its own registration's concern; this advisory adds no earlier failure.
+			return;
+		}
+
+		if (store is null || legalHolds is null)
+		{
+			return;
+		}
+
+		var ordering = ErasureHoldOrderingState.Describe(store, legalHolds, out _);
+
+		if (!ordering.InForce && !ordering.NothingToOrder)
+		{
+			LogHoldOrderingNotInForce(ordering.Reason);
+		}
+	}
+
 	private async Task ValidateRegistryIsNotEmptyAsync(CancellationToken cancellationToken)
 	{
 		if (_options.Value.KeyShredOnlyErasure)
@@ -198,6 +231,12 @@ internal sealed partial class ErasureDiscoverySourceValidator : IHostedService, 
 		+ "depend on them stay AwaitingKeyDestruction and are never certified. Implement "
 		+ "IKeyDestructionStatusProvider on the provider to let them complete.")]
 	private partial void LogKeyProviderCannotConfirmDestruction(string providerType);
+
+	[LoggerMessage(LogLevel.Warning,
+		"A legal hold coming into force is NOT ordered against key destruction decisions in this deployment: "
+		+ "{Reason} Erasure still reads the legal-hold store before each key and again before it completes, but "
+		+ "a hold written in the interval between that read and the key's destruction does not stop that key.")]
+	private partial void LogHoldOrderingNotInForce(string reason);
 
 	[LoggerMessage(LogLevel.Critical,
 		"GDPR erasure is registered but the data-location registry could not be READ at startup, so whether "

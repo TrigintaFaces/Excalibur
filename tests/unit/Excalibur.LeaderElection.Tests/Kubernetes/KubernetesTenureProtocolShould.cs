@@ -100,7 +100,10 @@ public sealed class KubernetesTenureProtocolShould(ITestOutputHelper output)
             var disposing = fixture.Sut.DisposeAsync().AsTask(); disposing.IsCompleted.ShouldBeFalse();
             fixture.Read = _ => Task.FromResult(fixture.Snapshot()); reply.TrySetResult(fixture.Snapshot());
             await disposing.WaitAsync(TimeSpan.FromSeconds(5));
-            fixture.Acquired.ShouldBe(1); fixture.Lost.ShouldBe(1);
+            // Disposal does not join notification delivery; the loss is observable only once delivery drains.
+            await fixture.Sut.NotificationsCompleted.WaitAsync(TimeSpan.FromSeconds(5));
+            fixture.Acquired.ShouldBe(1);
+            fixture.Lost.ShouldBe(1);
         }
         finally
         {

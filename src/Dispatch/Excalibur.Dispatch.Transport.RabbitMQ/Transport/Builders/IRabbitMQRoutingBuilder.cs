@@ -75,7 +75,7 @@ public interface IRabbitMQRoutingBuilder
 	/// <example>
 	/// <code>
 	/// // A development broker with no certificate:
-	/// rabbit.ConnectionString("amqp://guest:guest@localhost:5672").RequireTls(false);
+	/// rabbit.ConnectionString("amqp://orders:orders@localhost:5672").RequireTls(false);
 	/// </code>
 	/// </example>
 	IRabbitMQTransportBuilder RequireTls(bool required);

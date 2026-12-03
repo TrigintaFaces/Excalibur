@@ -148,6 +148,45 @@ public sealed class ProjectionErasureGapContributorShould
 		result.Success.ShouldBeFalse("the asynchronous projection persists rows that keep the subject's data");
 	}
 
+	/// <summary>
+	/// SAFETY: a transactional-inline projection is reported, because it can NEVER be cleared.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This mode was excluded from the report, and it was the whole mode rather than an edge of it.
+	/// <c>ProjectionBuilder</c> grants a clear delegate only to <c>Async</c> and <c>Inline</c>, so a
+	/// transactional-inline registration ALWAYS carries a null one. The builder's own comment beside that
+	/// decision says a null delegate is the subsystem's declared refusal, "stated where erasure can act on
+	/// it instead of discovered from a thrown exception" — and this report is the place that acts on it.
+	/// </para>
+	/// <para>
+	/// Excluded from here, such a registration was skipped in silence by the clear fan-out and never
+	/// counted as unreached, so the erasure reported itself complete while an aggregate-local read model
+	/// that commits in the same transaction as the events still held the data subject. The mode whose
+	/// defining property is a durable, transactionally-written row was the one mode nothing asked about.
+	/// </para>
+	/// <para>
+	/// The filter is now stated as the exclusion it actually is — only <c>Ephemeral</c>, which persists
+	/// nothing — so a mode added to the enum later is reported by default rather than silently omitted.
+	/// That is the safe direction for a compliance report: a new mode that does persist is covered without
+	/// anyone remembering this file, and a new one that does not costs a false gap, which is loud.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task Report_a_transactional_inline_projection_which_can_never_be_cleared()
+	{
+		var sut = new ProjectionErasureGapContributor(
+			Provider(new StubRegistry(ProjectionMode.TransactionalInline)));
+
+		var result = await sut.EraseAsync(Context(), TestContext.Current.CancellationToken);
+
+		result.Success.ShouldBeFalse(
+			"a transactional-inline projection commits a durable row in the event transaction and can "
+			+ "never be cleared, so the erasure must report it unreached rather than complete. Reporting "
+			+ "success here is the silent outcome: the subject's data survives in a read model and nothing "
+			+ "downstream ever learns.");
+	}
+
 	/// <summary>LIVENESS: a persisted projection the erasure DID clear must not be reported as a gap.</summary>
 	/// <remarks>
 	/// The erasure now clears a projection whose id is the aggregate id, so continuing to report it would
@@ -185,6 +224,115 @@ public sealed class ProjectionErasureGapContributorShould
 		result.Success.ShouldBeFalse(
 			"a selective erasure tombstones nothing, so every persisted read model still holds whatever it "
 			+ "folded -- including the ones that WOULD have been cleared");
+	}
+
+	/// <summary>
+	/// The pre-flight answer and the erasure result must name the SAME projections, for every arrangement
+	/// and every scope.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// THIS IS THE ONLY PROPERTY THAT MAKES A PRE-FLIGHT WORTH HAVING. A consumer asks it to decide whether
+	/// to proceed with an operation that cannot be undone — the tombstones are written and the subject's
+	/// key is destroyed by the time the result names anything. If the two answers could differ, the
+	/// consumer would have based an irreversible decision on a number nothing stands behind, and a
+	/// pre-flight that is sometimes wrong is worse than none because it is trusted.
+	/// </para>
+	/// <para>
+	/// IT ASSERTS AGREEMENT RATHER THAN A LITERAL SET, deliberately. Pinning an expected list would pass
+	/// while both sides drifted together to the same wrong answer, which is exactly the failure a shared
+	/// computation is supposed to make impossible — so the arm must bind the two sides TO EACH OTHER. It
+	/// also compares what each side actually PRODUCES: the pre-flight returns names, the contributor
+	/// returns a message a human reads, so every predicted name must appear in that message.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant, MEASURED rather than asserted: give the pre-flight its own copy of the chain
+	/// and drop the Ephemeral exclusion. Both theory cases here fail, and so does the stand-down arm below
+	/// — 3 of 12.
+	/// </para>
+	/// <para>
+	/// <b>A WEAKER FORM OF THIS ARM WAS BLIND TO THAT MUTANT, and the difference is one assertion.</b> The
+	/// first version checked each predicted name appeared in the message individually. This fixture gives
+	/// every projection the same type name, so TWO predictions and THREE are indistinguishable that way:
+	/// the mutant reddened only the stand-down arm and this one passed. Comparing the JOINED list binds
+	/// the count and the order too. A per-name check here was alive, correct about its own predicate, and
+	/// aimed at the wrong one.
+	/// </para>
+	/// </remarks>
+	[Theory]
+	[InlineData(ErasureScope.User)]
+	[InlineData(ErasureScope.Selective)]
+	public async Task Predict_exactly_what_the_erasure_result_goes_on_to_name(ErasureScope scope)
+	{
+		// A mix on purpose: one cleared, one that can never be cleared, one that persists nothing.
+		var registry = new StubRegistry(
+			ProjectionMode.Async,
+			ProjectionMode.TransactionalInline,
+			ProjectionMode.Ephemeral);
+
+		var provider = Provider(registry);
+
+		var predicted = new ErasureCoveragePreflight(provider).GetUncoveredProjections(scope);
+
+		var result = await new ProjectionErasureGapContributor(provider)
+			.EraseAsync(Context() with { Scope = scope }, TestContext.Current.CancellationToken);
+
+		(predicted.Count == 0).ShouldBe(
+			result.Success,
+			"the two must agree on WHETHER there is a gap. A pre-flight reporting none while the erasure "
+			+ "goes on to report one tells a consumer it is safe to proceed on exactly the configuration "
+			+ "where it is not, and they cannot discover that until the keys are gone.");
+
+		if (predicted.Count > 0)
+		{
+			// THE JOINED LIST, not each name in turn. Asserting names individually cannot distinguish TWO
+			// predictions from THREE when the fixture's projections share a type name -- which this one's do
+			// -- so a drifted chain that named one projection too many would satisfy a per-name check. The
+			// contributor builds its message by joining the same way, so comparing the joined form binds the
+			// COUNT and the ORDER as well as the membership. Measured: the per-name version of this
+			// assertion stayed GREEN against a pre-flight that dropped the Ephemeral exclusion.
+			result.ErrorMessage.ShouldNotBeNull();
+			result.ErrorMessage.ShouldContain(
+				string.Join(", ", predicted),
+				Case.Sensitive,
+				"the pre-flight's list must appear in the erasure result verbatim. A prediction the result "
+				+ "does not corroborate is a number the consumer cannot act on, and they acted on it before "
+				+ "the keys were destroyed.");
+		}
+	}
+
+	/// <summary>
+	/// The pre-flight stands down exactly where the contributor does — when a consumer's own contributor
+	/// covers projections.
+	/// </summary>
+	/// <remarks>
+	/// THE OTHER DIRECTION OF THE SAME AGREEMENT, and it needs its own arm because the arrangement is
+	/// different: this one turns on the registered CONTRIBUTORS rather than the registered projections. A
+	/// pre-flight that read only the registry would report a gap here while the erasure reported none —
+	/// frightening a consumer who has already taken the responsibility on, which is the kind of false
+	/// alarm that teaches an operator to stop reading the report.
+	/// </remarks>
+	[Fact]
+	public async Task Stand_down_in_the_preflight_too_when_another_contributor_covers_projections()
+	{
+		var services = new ServiceCollection();
+		_ = services.AddSingleton<IProjectionRegistry>(new StubRegistry(ProjectionMode.Async));
+		_ = services.AddSingleton<IErasureContributor>(
+			new ConsumerProjectionContributor());
+
+		var provider = services.BuildServiceProvider();
+
+		var predicted = new ErasureCoveragePreflight(provider).GetUncoveredProjections(ErasureScope.User);
+
+		var result = await new ProjectionErasureGapContributor(provider)
+			.EraseAsync(Context(), TestContext.Current.CancellationToken);
+
+		predicted.ShouldBeEmpty(
+			"a consumer who declares coverage of projections owns naming the residue, so the framework's "
+			+ "pre-flight must report nothing — the same stand-down the contributor performs.");
+		result.Success.ShouldBeTrue(
+			"precondition for the agreement above: the contributor stands down on this arrangement. If this "
+			+ "fails the arm is comparing two answers for a case neither side handles as expected.");
 	}
 
 	private static IServiceProvider Provider(IProjectionRegistry registry)

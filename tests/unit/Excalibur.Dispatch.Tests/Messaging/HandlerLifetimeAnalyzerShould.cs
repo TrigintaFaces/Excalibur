@@ -305,6 +305,82 @@ public sealed class HandlerLifetimeAnalyzerShould
 				+ "stop promotion happening at all");
 	}
 
+	// ---- State the old field scan could not see. ----
+	//
+	// Type.GetFields never returns a PRIVATE field declared on a base class, and an auto-property's backing
+	// field is private, so a handler whose base class declares `public string? Tenant { get; set; }` looked
+	// stateless. A `readonly` field was skipped outright, so `private readonly List<T> _pending = new()` --
+	// a mutable collection behind an immutable reference -- looked stateless too. Both were promoted, and one
+	// instance then carried per-message state between concurrent dispatches.
+
+	[Fact]
+	public void NotPromoteAHandlerWhoseBaseClassDeclaresState()
+	{
+		var services = new ServiceCollection();
+		services.AddTransient<IActionHandler<TestCommand>, HandlerWithStatefulBase>();
+
+		HandlerLifetimeAnalyzer.PromoteEligibleHandlers(services).ShouldBe(
+			0,
+			"a handler whose BASE class declares an auto-property was promoted; the backing field is private to "
+			+ "the base, so a scan of the derived type alone cannot see it");
+	}
+
+	[Fact]
+	public void NotPromoteAHandlerWithAReadonlyMutableCollection()
+	{
+		var services = new ServiceCollection();
+		services.AddTransient<IActionHandler<TestCommand>, HandlerWithReadonlyList>();
+
+		HandlerLifetimeAnalyzer.PromoteEligibleHandlers(services).ShouldBe(
+			0,
+			"a handler holding a readonly List<T> was promoted; readonly fixes the reference, not the list it "
+			+ "points to, so the list is per-message state shared by every dispatch");
+	}
+
+	[Fact]
+	public void NotPromoteAContextAwareHandler()
+	{
+		var services = new ServiceCollection();
+		services.AddTransient<IActionHandler<TestCommand>, ContextAwareFieldlessHandler>();
+
+		HandlerLifetimeAnalyzer.PromoteEligibleHandlers(services).ShouldBe(
+			0,
+			"a handler that receives the message context per dispatch was promoted, so one shared instance would "
+			+ "have the context of every concurrent dispatch written into it");
+	}
+
+	[Fact]
+	public void NotPromoteWhenADependencyIsAlsoRegisteredTransient()
+	{
+		// A dependency registered twice resolves through the LAST registration, so the conservative reading is
+		// the shortest-lived one. The map kept the longest instead (ServiceLifetime orders Singleton < Scoped <
+		// Transient, the inverse of its comment), so a Transient re-registration was read as Singleton.
+		var services = new ServiceCollection();
+		services.AddSingleton<ISingletonDep, SingletonDep>();
+		services.AddTransient<ISingletonDep, SingletonDep>();
+		services.AddTransient<IActionHandler<TestCommand>, HandlerWithSingletonDep>();
+
+		HandlerLifetimeAnalyzer.PromoteEligibleHandlers(services).ShouldBe(
+			0,
+			"a handler whose dependency is also registered Transient was promoted, capturing that dependency");
+	}
+
+	[Fact]
+	public void StillPromoteAHandlerHoldingASingletonDependencyInAReadonlyField()
+	{
+		// LIVENESS. The ordinary handler keeps its injected singletons in readonly fields. Refusing every
+		// readonly field would end promotion for every handler that takes a dependency.
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton<ISingletonDep, SingletonDep>();
+		services.AddTransient<IActionHandler<TestCommand>, HandlerHoldingSingletonFields>();
+
+		HandlerLifetimeAnalyzer.PromoteEligibleHandlers(services).ShouldBe(
+			1,
+			"a handler whose only fields are readonly references to singleton services was not promoted, so "
+			+ "the stricter rule stopped promotion for the common shape");
+	}
+
 	#region Test Types
 
 	public sealed class TestCommand : IDispatchAction
@@ -360,7 +436,7 @@ public sealed class HandlerLifetimeAnalyzerShould
 
 	public sealed class StatelessHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	/// <summary>
@@ -371,10 +447,10 @@ public sealed class HandlerLifetimeAnalyzerShould
 	{
 		private int _handled;
 
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_handled++;
-			return Task.FromResult(_handled);
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -390,52 +466,102 @@ public sealed class HandlerLifetimeAnalyzerShould
 		{
 		}
 
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_handled++;
-			return Task.FromResult(_handled);
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	public sealed class StatelessEventHandler : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	public sealed class StatelessQueryHandler : IActionHandler<TestQuery, string>
 	{
-		public Task<string> HandleAsync(TestQuery action, CancellationToken cancellationToken) =>
-			Task.FromResult("result");
+		public ValueTask<string> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.FromResult("result");
 	}
 
 	#pragma warning disable CS9113
 	public sealed class HandlerWithSingletonDep(ISingletonDep _dep) : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	#pragma warning disable CS9113
 	public sealed class HandlerWithScopedDep(IScopedDep _dep) : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	#pragma warning disable CS9113
 	public sealed class HandlerWithTransientDep(ITransientDep _dep) : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	#pragma warning disable CS9113
 	public sealed class HandlerWithUnknownDep(IUnknownDep _dep) : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	#pragma warning disable CS9113
 	public sealed class HandlerWithLoggerDep(ILogger<HandlerWithLoggerDep> _logger) : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+	}
+
+	public abstract class StatefulHandlerBase
+	{
+		public string? Tenant { get; set; }
+	}
+
+	public sealed class HandlerWithStatefulBase : StatefulHandlerBase, IActionHandler<TestCommand>
+	{
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			Tenant = action.MessageId;
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	public sealed class HandlerWithReadonlyList : IActionHandler<TestCommand>
+	{
+		private readonly List<string> _pending = [];
+
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			_pending.Add(action.MessageId);
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	public sealed class ContextAwareFieldlessHandler : IActionHandler<TestCommand>, IMessageContextAware
+	{
+		public void SetContext(IMessageContext context)
+		{
+		}
+
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+	}
+
+	public sealed class HandlerHoldingSingletonFields(ISingletonDep dep, ILogger<HandlerHoldingSingletonFields> logger)
+		: IActionHandler<TestCommand>
+	{
+		private readonly ISingletonDep _dep = dep;
+		private readonly ILogger<HandlerHoldingSingletonFields> _logger = logger;
+		private readonly int _limit = 3;
+
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			_ = _dep;
+			_ = _logger;
+			_ = _limit;
+			return ValueTask.CompletedTask;
+		}
 	}
 
 	#endregion

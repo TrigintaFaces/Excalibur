@@ -17,16 +17,6 @@ public sealed class DeliveryInboxOptionsShould
 	#region Default Value Tests
 
 	[Fact]
-	public void Default_DuplicateBehavior_IsSilent()
-	{
-		// Arrange & Act
-		var options = new InboxOptions();
-
-		// Assert
-		options.DuplicateBehavior.ShouldBe(SkipBehavior.Silent);
-	}
-
-	[Fact]
 	public void Default_PerRunTotal_Is1000()
 	{
 		// Arrange & Act
@@ -74,26 +64,6 @@ public sealed class DeliveryInboxOptionsShould
 
 		// Assert
 		options.MaxAttempts.ShouldBe(5);
-	}
-
-	[Fact]
-	public void Default_DefaultMessageTimeToLive_IsNull()
-	{
-		// Arrange & Act
-		var options = new InboxOptions();
-
-		// Assert
-		options.DefaultMessageTimeToLive.ShouldBeNull();
-	}
-
-	[Fact]
-	public void Default_Deduplication_IsNotNull()
-	{
-		// Arrange & Act
-		var options = new InboxOptions();
-
-		// Assert
-		_ = options.Deduplication.ShouldNotBeNull();
 	}
 
 	[Fact]

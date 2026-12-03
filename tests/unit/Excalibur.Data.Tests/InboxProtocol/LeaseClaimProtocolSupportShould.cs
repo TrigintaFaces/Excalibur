@@ -17,8 +17,7 @@ namespace Excalibur.Data.Tests.InboxProtocol;
 
 /// <summary>
 /// The standard full-inbox path must select the self-expiring lease protocol only for stores that
-/// actually implement it. Three shipped stores support the caller-governed claim and no lease; selecting
-/// the lease branch for them raised on the first deduplicated message.
+/// actually implement it, and must select it for every shipped store that does.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -45,24 +44,23 @@ public sealed class LeaseClaimProtocolSupportShould : UnitTestBase
 		{ "Firestore", CreateFirestoreStore },
 	};
 
-	public static TheoryData<string> StoresWithoutALeasePath() => [.. StoreFactories.Keys];
+	public static TheoryData<string> DocumentStores() => [.. StoreFactories.Keys];
 
 	/// <summary>
-	/// The three stores offer the caller-governed claim and no lease. This pins the shape that
-	/// <see cref="ClaimOnlyStore"/> models below, so the middleware facts are not asserted against a
-	/// straw man: if a store ever gains or declares a lease path, this fact fails and the model is stale.
+	/// These three stores once offered only the caller-governed claim, which never expires, so an entry
+	/// left in flight by a crashed holder was refused forever. They now offer the self-expiring lease, and
+	/// the middleware reaches them through it; the real-infrastructure arms prove the lease behaviour.
 	/// </summary>
 	[Theory]
-	[MemberData(nameof(StoresWithoutALeasePath))]
-	public void OfferTheClaimProtocolAndNoLease(string provider)
+	[MemberData(nameof(DocumentStores))]
+	public void OfferTheLeaseProtocol(string provider)
 	{
 		var store = StoreFactories[provider]();
 		store.ShouldBeAssignableTo<IClaimableInboxStore>(
-			$"{provider} is reached through the claim protocol.");
+			$"{provider} still offers the caller-governed claim.");
 
-		store.ShouldNotBeAssignableTo<ILeasedInboxStore>(
-			$"{provider} has no lease path. Declaring one it cannot serve is what put the standard inbox "
-			+ "path onto a protocol the store does not implement.");
+		store.ShouldBeAssignableTo<ILeasedInboxStore>(
+			$"{provider} must offer the lease protocol: without it a crashed holder's entry is never re-admitted.");
 	}
 
 	/// <summary>
@@ -119,7 +117,6 @@ public sealed class LeaseClaimProtocolSupportShould : UnitTestBase
 			Options.Create(new InboxConfigurationOptions { Enabled = true }),
 			store,
 			deduplicator: null,
-			new DispatchJsonSerializer(),
 			NullLogger<InboxMiddleware>.Instance);
 
 		var context = A.Fake<IMessageContext>();

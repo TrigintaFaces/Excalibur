@@ -6,6 +6,7 @@
     <Description>SQL Server Change Data Capture (CDC) implementation for Excalibur, using SQL Server CDC tables for real-time row-level change detection.</Description>
     <PackageTags>excalibur;cdc;change-data-capture;sqlserver</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.SqlServer.Tests" />

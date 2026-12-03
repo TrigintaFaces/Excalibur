@@ -34,9 +34,17 @@ public sealed partial class LegalHoldService : ILegalHoldService
 			CompositeFormat.Parse(Resources.LegalHoldService_HoldAlreadyReleased);
 
 	private readonly ILegalHoldStore _store;
+	private readonly TimeProvider _timeProvider;
 	private readonly ILegalHoldQueryStore _queryStore;
 	private readonly IDataSubjectHasher _dataSubjectHasher;
 	private readonly ILogger<LegalHoldService> _logger;
+
+	/// <summary>
+	/// Gets the database in which the hold store behind this service orders a hold placement against a key's
+	/// destruction decision, or <see langword="null"/> when that store offers no such ordering.
+	/// </summary>
+	internal string? HoldOrderingDomain =>
+		(_store.GetService(typeof(IErasureHoldOrdering)) as IErasureHoldOrdering)?.OrderingDomain;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="LegalHoldService"/> class.
@@ -44,11 +52,14 @@ public sealed partial class LegalHoldService : ILegalHoldService
 	/// <param name="store">The legal hold store.</param>
 	/// <param name="dataSubjectHasher">The keyed hasher used to pseudonymize data-subject identifiers.</param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public LegalHoldService(
 		ILegalHoldStore store,
 		IDataSubjectHasher dataSubjectHasher,
-		ILogger<LegalHoldService> logger)
+		ILogger<LegalHoldService> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_store = store ?? throw new ArgumentNullException(nameof(store));
 		_queryStore = (ILegalHoldQueryStore?)store.GetService(typeof(ILegalHoldQueryStore))
 			?? throw new InvalidOperationException("The legal hold store does not support query operations.");
@@ -65,7 +76,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		ValidateRequest(request);
 
 		var holdId = Guid.NewGuid();
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 
 		// Hash the data subject ID if provided
 		string? dataSubjectIdHash = null;
@@ -128,7 +139,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		{
 			IsActive = false,
 			ReleasedBy = releasedBy,
-			ReleasedAt = DateTimeOffset.UtcNow,
+			ReleasedAt = _timeProvider.GetUtcNow(),
 			ReleaseReason = reason
 		};
 
@@ -151,6 +162,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		string dataSubjectId,
 		DataSubjectIdType idType,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectId);
@@ -164,13 +176,14 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		// the method NAME rather than left to a parameter comment: a caller cannot pick the wrong one
 		// without the call site saying so.
 		return await CheckHoldsByHashAsync(
-			HashDataSubjectId(dataSubjectId), tenantId, cancellationToken).ConfigureAwait(false);
+			HashDataSubjectId(dataSubjectId), tenantId, lapseEvaluatedAt, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc />
 	public async Task<LegalHoldCheckResult> CheckHoldsByHashAsync(
 		string dataSubjectIdHash,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
@@ -179,19 +192,28 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		// entry points share, so the raw and hashed callers cannot drift apart.
 		var activeHolds = new List<LegalHold>();
 
-		// ONE INSTANT FOR BOTH READS, AND THAT IS THE WHOLE REASON THE STORE TAKES IT AS A PARAMETER.
-		// This method reads the store twice -- subject-specific holds, then tenant-wide ones -- and UNIONS
-		// the results. While each read derived in-force against its own clock, the two could straddle an
-		// expiry boundary, so the union was of two sets that were never simultaneously true: a hold could
-		// be absent from the first read and present in the second, or the reverse. Pinning one instant
-		// makes the union one coherent answer to one question.
-		var asOf = DateTimeOffset.UtcNow;
+		// ONE INSTANT FOR BOTH READS, AND IT IS THE CALLER'S. This method reads the store twice --
+		// subject-specific holds, then tenant-wide ones -- and UNIONS the results. Judged against two
+		// clock readings, the two reads could straddle an expiry boundary and the union would be of two
+		// sets that were never simultaneously true. The same holds across CALLS: an operation that checks
+		// before each of several irreversible steps must not see a hold in force for one step and lapsed
+		// for the next because the clock moved, so the instant is supplied rather than read here.
+		//
+		// THE INSTANT GOVERNS LAPSE ONLY. Both reads below query the store as it stands NOW; no in-force
+		// read carries a creation-time term, so a hold created after lapseEvaluatedAt is still returned.
+		// Do not add one, here or in a store: it would hide a newly placed hold from the re-check that
+		// exists to observe it, and the destruction that follows is irreversible.
+		//
+		// SUPERSEDED WORDING, quoted so anyone who absorbed it recognises it: "THE PIN IS PER-CALL. DO NOT
+		// HOIST IT TO THE CALLER OR TO THE REQUEST", justified by "a hold created after it would not be in
+		// force at it, the re-check would return nothing". That mechanism never existed in any shipped
+		// store, and the instant is now hoisted to the caller deliberately.
 
 		// Check for data subject-specific holds
 		var subjectHolds = await _queryStore.GetActiveHoldsForDataSubjectAsync(
 			dataSubjectIdHash,
 			tenantId,
-			asOf,
+			lapseEvaluatedAt,
 			cancellationToken).ConfigureAwait(false);
 		activeHolds.AddRange(subjectHolds);
 
@@ -219,8 +241,8 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		// Over-blocking is recoverable: release the hold, or pass the tenant. Under-blocking
 		// destroys data that a court order said to keep.
 		var tenantHolds = string.IsNullOrEmpty(tenantId)
-			? await _queryStore.ListActiveHoldsAsync(null, asOf, cancellationToken).ConfigureAwait(false)
-			: await _queryStore.GetActiveHoldsForTenantAsync(tenantId, asOf, cancellationToken).ConfigureAwait(false);
+			? await _queryStore.ListActiveHoldsAsync(null, lapseEvaluatedAt, cancellationToken).ConfigureAwait(false)
+			: await _queryStore.GetActiveHoldsForTenantAsync(tenantId, lapseEvaluatedAt, cancellationToken).ConfigureAwait(false);
 
 		// Tenant-wide holds only -- those without a specific data subject.
 		var widened = 0;
@@ -280,7 +302,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 	{
 		// The caller of a store read now names the instant. This surface does not expose it, so the
 		// instant is pinned here, at the call, rather than inside the store where it was unobservable.
-		return await _queryStore.ListActiveHoldsAsync(tenantId, DateTimeOffset.UtcNow, cancellationToken)
+		return await _queryStore.ListActiveHoldsAsync(tenantId, _timeProvider.GetUtcNow(), cancellationToken)
 			.ConfigureAwait(false);
 	}
 
@@ -327,7 +349,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 		return releasedCount;
 	}
 
-	private static void ValidateRequest(LegalHoldRequest request)
+	private void ValidateRequest(LegalHoldRequest request)
 	{
 		if (string.IsNullOrWhiteSpace(request.DataSubjectId) && string.IsNullOrWhiteSpace(request.TenantId))
 		{
@@ -349,7 +371,7 @@ public sealed partial class LegalHoldService : ILegalHoldService
 			throw new ArgumentException(Resources.LegalHoldService_CreatedByRequired, nameof(request));
 		}
 
-		if (request.ExpiresAt.HasValue && request.ExpiresAt.Value <= DateTimeOffset.UtcNow)
+		if (request.ExpiresAt.HasValue && request.ExpiresAt.Value <= _timeProvider.GetUtcNow())
 		{
 			throw new ArgumentException(Resources.LegalHoldService_ExpiresAtMustBeFuture, nameof(request));
 		}

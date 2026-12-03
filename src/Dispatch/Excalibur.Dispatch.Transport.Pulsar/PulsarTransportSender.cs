@@ -49,14 +49,11 @@ internal sealed partial class PulsarTransportSender : ITransportSender
 			var metadata = CreateMetadata(message);
 			var messageId = await _producer.Send(metadata, message.Body.ToArray(), cancellationToken).ConfigureAwait(false);
 			LogMessageSent(message.Id, Destination, messageId.ToString());
-			return new SendResult
-			{
-				IsSuccess = true,
-				MessageId = message.Id,
-				Partition = messageId.Partition.ToString(System.Globalization.CultureInfo.InvariantCulture),
-				SequenceNumber = (long)messageId.EntryId,
-				AcceptedAt = DateTimeOffset.UtcNow,
-			};
+			return SendResult.Success(
+				message.Id,
+				(long)messageId.EntryId,
+				messageId.Partition.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				DateTimeOffset.UtcNow);
 		}
 		catch (OperationCanceledException)
 		{

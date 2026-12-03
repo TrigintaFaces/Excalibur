@@ -179,83 +179,26 @@ GO
 USE EventStore;
 GO
 
--- Events table (stores domain events per aggregate stream)
--- Default table name: dbo.EventStoreEvents (configurable via SqlServerEventSourcingOptions)
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'EventStoreEvents')
-BEGIN
-    CREATE TABLE [dbo].[EventStoreEvents]
-    (
-        [Position]       BIGINT                NOT NULL,
-        [EventId]        NVARCHAR(255)         NOT NULL,
-        [AggregateId]    NVARCHAR(255)         NOT NULL,
-        [AggregateType]  NVARCHAR(255)         NOT NULL,
-        [EventType]      NVARCHAR(255)         NOT NULL,
-        -- MUST be nullable. GDPR erasure tombstones an event by setting EventData to
-        -- NULL while preserving its position in the stream. A NOT NULL column makes
-        -- every erasure fail.
-        [EventData]      VARBINARY(MAX)        NULL,
-        [Metadata]       VARBINARY(MAX)        NULL,
-        [Version]        BIGINT                NOT NULL,
-        [Timestamp]      DATETIMEOFFSET        NOT NULL,
-        -- Set when the payload has been moved to cold storage; the row and its position stay.
-        [ArchivedAt]      DATETIMEOFFSET NULL,
-        [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2         NOT NULL
-            CONSTRAINT [DF_EventStoreEvents_TenantId] DEFAULT '__untenanted__',
-
-        CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
-        CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
-    );
-
-    CREATE INDEX [IX_EventStoreEvents_AggregateId] ON [dbo].[EventStoreEvents]([AggregateId], [AggregateType]);
-    CREATE INDEX [IX_EventStoreEvents_EventType] ON [dbo].[EventStoreEvents]([EventType]);
-
-    PRINT 'Created table: dbo.EventStoreEvents';
-END
+-- SQLCMD driver for the canonical SQL Server event-sourcing schema.
+-- Run sqlcmd with its working directory set to the canonical provider Scripts directory.
+-- Requires a fresh schema: CREATE statements are not rerunnable and do not upgrade existing objects.
+:On Error exit
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
 GO
 
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'EventStoreEventsPosition')
-BEGIN
-    -- The global position counter. Its row lock is released only at COMMIT and its increment rolls
-    -- back with the transaction, so the committed positions are always a contiguous prefix and a
-    -- subscriber may treat the highest position it has seen as a high-water mark.
-    CREATE TABLE [dbo].[EventStoreEventsPosition] (
-        [Id]    TINYINT NOT NULL CONSTRAINT [PK_EventStoreEventsPosition] PRIMARY KEY,
-        [Value] BIGINT  NOT NULL,
-        CONSTRAINT [CK_EventStoreEventsPosition_Singleton] CHECK ([Id] = 1)
-    );
-
-    -- Seeded from the table's own high-water mark: Position is the PRIMARY KEY, so a counter seeded
-    -- at 0 against a table that already holds events would reissue existing values.
-    INSERT INTO [dbo].[EventStoreEventsPosition] ([Id], [Value])
-    SELECT 1, ISNULL((SELECT MAX([Position]) FROM [dbo].[EventStoreEvents]), 0);
-END
-GO
-
--- Snapshots table (stores latest aggregate snapshot for fast rehydration)
--- Default table name: dbo.EventStoreSnapshots (configurable via SqlServerEventSourcingOptions)
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'EventStoreSnapshots')
-BEGIN
-    CREATE TABLE [dbo].[EventStoreSnapshots]
-    (
-        [SnapshotId]     NVARCHAR(255)         NOT NULL,
-        [AggregateId]    NVARCHAR(255)         NOT NULL,
-        [AggregateType]  NVARCHAR(255)         NOT NULL,
-        [Version]        BIGINT                NOT NULL,
-        [Data]           VARBINARY(MAX)        NOT NULL,
-        [CreatedAt]      DATETIMEOFFSET        NOT NULL,
-        [Metadata]       VARBINARY(MAX)        NULL,
-        -- Part of the primary key so two tenants holding the same aggregate identifier occupy
-        -- separate rows instead of overwriting one another. NOT NULL and no default:
-        -- SQL Server forbids a nullable column in a PRIMARY KEY, and the reserved '__untenanted__' sentinel is the single-tenant value the
-        -- store writes explicitly — omitting it must fail the INSERT, not silently land in that partition.
-        [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2         NOT NULL,
-
-        CONSTRAINT [PK_EventStoreSnapshots] PRIMARY KEY CLUSTERED ([AggregateId], [AggregateType], [TenantId])
-    );
-
-    PRINT 'Created table: dbo.EventStoreSnapshots';
-END
-GO
+:r "001_CreateEventStoreSchema.sql"
+:r "002_CreateSnapshotSchema.sql"
+:r "003_CreateCursorMapSchema.sql"
+:r "004_CreateSubscriptionCheckpointSchema.sql"
+-- 005 is a per-projection template, not a provisioning script.
+-- SQL projections require SqlServerProjectionSchema.CreateTableScript(configuredTableName).
+:r "006_CreateOperationReceipts.sql"
 
 -- Outbox table: dbo.OutboxMessages is NOT part of the event store schema, and it is
 -- NOT created for you. AddOutbox(...) registers services only -- it runs no DDL. You

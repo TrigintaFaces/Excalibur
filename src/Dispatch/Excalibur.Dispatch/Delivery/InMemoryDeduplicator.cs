@@ -77,35 +77,23 @@ internal sealed partial class InMemoryDeduplicator : IInMemoryDeduplicator, ICla
 	/// Initializes a new instance of the <see cref="InMemoryDeduplicator"/> class.
 	/// </summary>
 	/// <param name="options">Configuration options for the deduplicator.</param>
-	/// <param name="logger"> Logger for diagnostic information. </param>
-	public InMemoryDeduplicator(
-		IOptions<InMemoryDeduplicatorOptions> options,
-		ILogger<InMemoryDeduplicator> logger)
-		: this(options, meterFactory: null, timeProvider: null, logger)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="InMemoryDeduplicator"/> class.
-	/// </summary>
-	/// <param name="options">Configuration options for the deduplicator.</param>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed metric lifecycle; when null a standalone meter is created. </param>
+	/// <param name="meterFactory"> The meter factory that owns the deduplicator's meter. </param>
 	/// <param name="timeProvider"> Optional time source for entry expiry and the cleanup timer; when null <see cref="TimeProvider.System"/> is used. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
 	public InMemoryDeduplicator(
 		IOptions<InMemoryDeduplicatorOptions> options,
-		IMeterFactory? meterFactory,
+		IMeterFactory meterFactory,
 		TimeProvider? timeProvider,
 		ILogger<InMemoryDeduplicator> logger)
 	{
 		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(meterFactory);
 		ArgumentNullException.ThrowIfNull(logger);
 
 		_logger = logger;
 		_timeProvider = timeProvider ?? TimeProvider.System;
 
-		_meter = meterFactory?.Create(DispatchTelemetryConstants.Meters.ExactlyOnce)
-			?? new Meter(DispatchTelemetryConstants.Meters.ExactlyOnce, "1.0.0");
+		_meter = meterFactory.Create(DispatchTelemetryConstants.Meters.ExactlyOnce, "1.0.0");
 		_duplicatesSuppressedCounter = _meter.CreateCounter<long>(
 			"dispatch.exactlyonce.duplicates.suppressed",
 			unit: "{duplicates}",
@@ -199,7 +187,7 @@ internal sealed partial class InMemoryDeduplicator : IInMemoryDeduplicator, ICla
 		var now = _timeProvider.GetUtcNow();
 		var expiresAt = now.Add(expiry);
 
-		var entry = new ProcessedEntry { ClaimId = NewClaimId(), MessageId = messageId, ProcessedAt = now, ExpiresAt = expiresAt };
+		var entry = new ProcessedEntry { ClaimId = NewClaimId(), MessageId = messageId, ProcessedAt = now, ExpiresAt = expiresAt, Completed = true };
 
 		// Atomic TryAdd to prevent race conditions between concurrent IsDuplicate/MarkProcessed calls.
 		// If the key already exists (another thread raced ahead), we keep the existing entry.
@@ -296,7 +284,9 @@ internal sealed partial class InMemoryDeduplicator : IInMemoryDeduplicator, ICla
 		//
 		// No status predicate substitutes for this: at the instant of the bad removal the entry is a
 		// perfectly valid, unexpired claim -- its successor's.
+		// A completed entry is never removed: the completion records effects that happened, whoever finished.
 		if (!_processedMessages.TryGetValue(messageId, out var entry) ||
+			entry.Completed ||
 			!string.Equals(entry.ClaimId, claim.Value, StringComparison.Ordinal))
 		{
 			return Task.FromResult(false);
@@ -305,6 +295,51 @@ internal sealed partial class InMemoryDeduplicator : IInMemoryDeduplicator, ICla
 		// Remove the exact entry whose term matched. The value-comparing overload closes the remaining
 		// window in which a concurrent caller swaps the entry between the check above and the removal.
 		return Task.FromResult(_processedMessages.TryRemove(new KeyValuePair<string, ProcessedEntry>(messageId, entry)));
+	}
+
+	/// <inheritdoc />
+	public Task<bool> CompleteAsync(string messageId, LeaseToken claim, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+		// Not fenced by the term: the handler's effects happened whoever holds the claim now, so the completion
+		// is recorded by whoever finishes and never undone. It lands on whatever entry occupies the id (a
+		// successor's claim keeps its expiry), and the release above refuses a completed entry.
+		_ = claim;
+		while (_processedMessages.TryGetValue(messageId, out var entry))
+		{
+			if (entry.Completed)
+			{
+				return Task.FromResult(true);
+			}
+
+			var completed = new ProcessedEntry
+			{
+				ClaimId = entry.ClaimId,
+				MessageId = entry.MessageId,
+				ProcessedAt = entry.ProcessedAt,
+				ExpiresAt = entry.ExpiresAt,
+				Completed = true,
+			};
+
+			if (_processedMessages.TryUpdate(messageId, completed, entry))
+			{
+				return Task.FromResult(true);
+			}
+		}
+
+		return Task.FromResult(false);
+	}
+
+	/// <inheritdoc />
+	public Task<bool> IsCompletedAsync(string messageId, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+		return Task.FromResult(
+			_processedMessages.TryGetValue(messageId, out var entry) &&
+			entry.Completed &&
+			entry.ExpiresAt > _timeProvider.GetUtcNow());
 	}
 
 	/// <summary>
@@ -496,6 +531,12 @@ internal sealed partial class InMemoryDeduplicator : IInMemoryDeduplicator, ICla
 		/// </summary>
 		/// <value>The current <see cref="ExpiresAt"/> value.</value>
 		public required DateTimeOffset ExpiresAt { get; init; }
+
+		/// <summary>
+		/// Gets a value indicating whether the holder finished handling the message; a claim still running reads false.
+		/// </summary>
+		/// <value><see langword="true"/> once the message was handled.</value>
+		public bool Completed { get; init; }
 	}
 
 	// Source-generated logging methods

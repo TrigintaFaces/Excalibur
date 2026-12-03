@@ -16,11 +16,10 @@ using MQTTnet;
 namespace Excalibur.Dispatch.Transport.Tests.Mqtt;
 
 /// <summary>
-/// Part of the j3f6so arm: MQTT previously had no CloudEvents mapper at all. This proves the new
-/// <see cref="MqttCloudEventAdapter"/> round-trips a CloudEvent through the real MQTTnet wire types
-/// (<see cref="MqttApplicationMessage"/>/<see cref="MqttApplicationMessageBuilder"/>) in both modes the
-/// CNCF CloudEvents spec defines -- structured and binary. No broker involved; this is the pure mapping
-/// contract the sibling AWS/Azure/GCP/Kafka/RabbitMQ adapters are each covered by.
+/// Proves <see cref="MqttCloudEventAdapter"/> encodes a CloudEvent onto the real MQTTnet wire type
+/// (<see cref="MqttApplicationMessage"/>) in both modes the CNCF CloudEvents spec defines -- structured
+/// and binary. Encode only: the adapter has no decode half, and the receive path is covered by the
+/// transport decoder's own tests and the MQTT conformance suite. No broker involved.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Transport)]
@@ -31,7 +30,7 @@ public sealed class MqttCloudEventAdapterShould
 		NullLogger<MqttCloudEventAdapter>.Instance);
 
 	[Fact]
-	public async Task RoundTrip_BinaryMode_PreservesCoreAttributesAndData()
+	public async Task Encode_BinaryMode_WritesCoreAttributesAsUserProperties()
 	{
 		var original = new CloudEvent(CloudEventsSpecVersion.V1_0)
 		{
@@ -51,18 +50,10 @@ public sealed class MqttCloudEventAdapterShould
 		wireMessage.UserProperties!.ShouldContain(p => p.Name == "type" && p.Value == original.Type);
 		wireMessage.UserProperties!.ShouldContain(p => p.Name == "id" && p.Value == original.Id);
 		wireMessage.UserProperties!.ShouldContain(p => p.Name == "specversion");
-
-		var roundTripped = await _adapter.FromTransportMessageAsync(wireMessage, CancellationToken.None);
-
-		roundTripped.Type.ShouldBe(original.Type);
-		roundTripped.Id.ShouldBe(original.Id);
-		roundTripped.Source.ShouldBe(original.Source);
-		roundTripped.Subject.ShouldBe(original.Subject);
-		roundTripped.DataContentType.ShouldBe(original.DataContentType);
 	}
 
 	[Fact]
-	public async Task RoundTrip_StructuredMode_PreservesCoreAttributesAndData()
+	public async Task Encode_StructuredMode_WritesTheEnvelopeAsThePayload()
 	{
 		var original = new CloudEvent(CloudEventsSpecVersion.V1_0)
 		{
@@ -76,27 +67,10 @@ public sealed class MqttCloudEventAdapterShould
 
 		wireMessage.ContentType.ShouldBe("application/cloudevents+json");
 		wireMessage.Payload.Length.ShouldBeGreaterThan(0);
-
-		var roundTripped = await _adapter.FromTransportMessageAsync(wireMessage, CancellationToken.None);
-
-		roundTripped.Type.ShouldBe(original.Type);
-		roundTripped.Id.ShouldBe(original.Id);
-		roundTripped.Source.ShouldBe(original.Source);
 	}
 
 	[Fact]
-	public void DetectMode_ReturnsNull_ForPlainNonCloudEventMessage()
-	{
-		var plain = new MqttApplicationMessageBuilder()
-			.WithTopic("some/topic")
-			.WithPayload("just a regular payload"u8.ToArray())
-			.Build();
-
-		MqttCloudEventAdapter.DetectMode(plain).ShouldBeNull();
-	}
-
-	[Fact]
-	public async Task RoundTrip_BinaryMode_CarriesExtensionAttributesUnprefixed()
+	public async Task Encode_BinaryMode_CarriesExtensionAttributesUnprefixed()
 	{
 		var original = new CloudEvent(CloudEventsSpecVersion.V1_0)
 		{
@@ -112,9 +86,5 @@ public sealed class MqttCloudEventAdapterShould
 		// The MQTT binding gives extensions no prefix either -- the name goes on the wire unchanged.
 		wireMessage.UserProperties!.ShouldContain(p => p.Name == "tenantid" && p.Value == "acme");
 		wireMessage.UserProperties!.ShouldNotContain(p => p.Name.StartsWith("ce-", StringComparison.Ordinal));
-
-		var roundTripped = await _adapter.FromTransportMessageAsync(wireMessage, CancellationToken.None);
-
-		roundTripped["tenantid"].ShouldBe("acme");
 	}
 }

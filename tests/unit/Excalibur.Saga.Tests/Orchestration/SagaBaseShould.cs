@@ -323,7 +323,7 @@ public sealed class SagaBaseShould : UnitTestBase
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
 		// Act 1 — emit: buffered, NOT dispatched.
 		await saga.CallSendCommandAsync(command);
@@ -363,7 +363,7 @@ public sealed class SagaBaseShould : UnitTestBase
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
 		// Act 1 — emit: buffered, NOT dispatched.
 		await saga.CallPublishEventAsync(@event);
@@ -397,7 +397,7 @@ public sealed class SagaBaseShould : UnitTestBase
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync<IDispatchMessage>(
 				A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Failed("the transport refused the publish")));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Failed("the transport refused the publish")));
 
 		var saga = new TestSaga(new TestSagaState { SagaId = Guid.NewGuid() }, dispatcher, logger);
 		await saga.CallSendCommandAsync(new TestCommand());
@@ -428,7 +428,7 @@ public sealed class SagaBaseShould : UnitTestBase
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync<IDispatchMessage>(
 				A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
 		var saga = new TestSaga(new TestSagaState { SagaId = Guid.NewGuid() }, dispatcher, logger);
 		await saga.CallSendCommandAsync(new TestCommand());

@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Cdc.CosmosDb.CdcBuilderCosmosDbExtensions
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.CosmosDbAllVersionsChangeFeedOptions() -> void
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.FeedPollInterval.get -> System.TimeSpan
@@ -10,11 +9,10 @@ Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.MaxBatchSize.get -> 
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.MaxBatchSize.set -> void
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.ProcessorName.get -> string!
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.ProcessorName.set -> void
-Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.StartTime.get -> System.DateTimeOffset?
-Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions.StartTime.set -> void
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor.CosmosDbAllVersionsChangeFeedProcessor(Microsoft.Azure.Cosmos.CosmosClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CosmosDb.CosmosDbCdcOptions!>! cdcOptions, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor!>! logger) -> void
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor.LastFeedError.get -> System.Exception?
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor.StartAsync(System.Func<Excalibur.Cdc.CosmosDb.CosmosDbDataChangeEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! eventHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedProcessor.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcMode
@@ -42,7 +40,7 @@ Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.IsBeginning.get -> bool
 Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.ToBase64() -> string!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor
 Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.ConfirmPositionAsync(Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.CosmosDbCdcProcessor(Microsoft.Azure.Cosmos.CosmosClient! client, Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore! stateStore, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CosmosDb.CosmosDbCdcOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.CosmosDb.CosmosDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null) -> void
+Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.CosmosDbCdcProcessor(Microsoft.Azure.Cosmos.CosmosClient! client, Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore! stateStore, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CosmosDb.CosmosDbCdcOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.CosmosDb.CosmosDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcOptions!>? cdcOptions = null) -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.Dispose() -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Cdc.CosmosDb.CosmosDbCdcProcessor.GetCurrentPositionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition!>!
@@ -76,6 +74,8 @@ Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.CreateContainerIfNotExists.g
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.CreateContainerIfNotExists.set -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.DatabaseId.get -> string!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.DatabaseId.set -> void
+Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.LeaseDuration.get -> System.TimeSpan
+Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.LeaseDuration.set -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.PartitionKeyPath.get -> string!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.PartitionKeyPath.set -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.Validate() -> void
@@ -149,6 +149,7 @@ Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.DeletePositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition?>!
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Microsoft.Extensions.DependencyInjection.CdcBuilderCosmosDbExtensions
 Microsoft.Extensions.DependencyInjection.CosmosDbCdcServiceCollectionExtensions
 const Excalibur.Cdc.CosmosDb.CosmosDbStalePositionDetector.HttpGone = 410 -> int
 const Excalibur.Cdc.CosmosDb.CosmosDbStalePositionDetector.HttpNotFound = 404 -> int
@@ -167,7 +168,6 @@ override Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.IsValid.get -> bool
 override Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.Timestamp.get -> System.DateTimeOffset?
 override Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.ToString() -> string!
 override Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.ToToken() -> string!
-static Excalibur.Cdc.CosmosDb.CdcBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.CosmosDb.ICosmosDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.Beginning() -> Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition!
 static Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.FromBase64(string! base64) -> Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition!
 static Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition.FromContinuationToken(string! continuationToken) -> Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition!
@@ -187,6 +187,7 @@ static Excalibur.Cdc.CosmosDb.CosmosDbStalePositionDetector.IsStalePositionStatu
 static Excalibur.Cdc.CosmosDb.CosmosDbStalePositionDetector.StalePositionStatusCodes.get -> System.Collections.Generic.IReadOnlySet<int>!
 static Excalibur.Cdc.CosmosDb.CosmosDbStalePositionReasonCodes.FromErrorMessage(string? errorMessage) -> string!
 static Excalibur.Cdc.CosmosDb.CosmosDbStalePositionReasonCodes.FromStatusCode(int statusCode) -> string!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.CosmosDb.ICosmosDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Microsoft.Extensions.DependencyInjection.CosmosDbCdcServiceCollectionExtensions.AddCosmosDbAllVersionsChangeFeed(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.CosmosDb.CosmosDbAllVersionsChangeFeedOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CosmosDbCdcServiceCollectionExtensions.AddCosmosDbCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CosmosDbCdcServiceCollectionExtensions.AddCosmosDbCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

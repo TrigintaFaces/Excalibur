@@ -332,6 +332,9 @@ public sealed class ErasedProjectionRecoveryShould
     /// </summary>
     private sealed class ConjunctEnforcingStore : IPositionedProjectionStore<Tally>
     {
+        public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+        public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) { _rows.Clear(); return Task.FromResult(true); }
         private readonly Dictionary<string, (Tally State, long? Position)> _rows = new(StringComparer.Ordinal);
 
         public void Seed(string id, Tally state, long? position) => _rows[id] = (state, position);
@@ -369,6 +372,9 @@ public Task<(Tally? Projection, ProjectionPosition Position)> GetWithPositionAsy
         /// MaxRecoveryAttempts replays before saying the right thing.
         /// </remarks>
         public int AdvanceAttempts { get; private set; }
+
+        public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Tally projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken ct) =>
+            UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, ct);
 
         public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
             string id, Tally projection, long? expectedPosition, long newPosition, CancellationToken ct)

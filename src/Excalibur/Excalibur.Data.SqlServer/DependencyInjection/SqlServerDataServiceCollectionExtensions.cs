@@ -6,6 +6,8 @@ using System.Data;
 
 using System.Diagnostics.CodeAnalysis;
 
+using Excalibur.Data;
+using Excalibur.Data.SqlServer;
 using Excalibur.Data.SqlServer.ErrorHandling;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.ErrorHandling;
@@ -79,6 +81,13 @@ public static class SqlServerDataServiceCollectionExtensions
 		// not optional -- a hand-rolled factory here would carry a stale justification the constructor no
 		// longer supports.
 		_ = services.AddDefaultTenantContext();
+		// The dead-letter store REQUIRES the transient-fault policy: it owns the classification of SQL
+		// error 1205 (deadlock victim), and without it a deadlock would reach the caller as an exception
+		// indistinguishable from a store outage -- retried, and so written twice. Registered here rather
+		// than left to a sibling extension, so the store cannot be resolved without it.
+		services.TryAddSingleton<IDataAccessPolicyFactory>(static sp =>
+			new SqlDataAccessPolicyFactory(
+				sp.GetRequiredService<ILogger<SqlDataAccessPolicyFactory>>()));
 		_ = services.AddTenantAwareStore<IDeadLetterStore, SqlServerDeadLetterStore>();
 		services.TryAddSingleton<IDeadLetterStore>(sp => sp.GetRequiredService<SqlServerDeadLetterStore>());
 		services.TryAddSingleton<IDeadLetterStoreAdmin>(sp => sp.GetRequiredService<SqlServerDeadLetterStore>());
@@ -92,10 +101,6 @@ public static class SqlServerDataServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind options from.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddSqlServerDeadLetterStore(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -118,6 +123,13 @@ public static class SqlServerDataServiceCollectionExtensions
 		// not optional -- a hand-rolled factory here would carry a stale justification the constructor no
 		// longer supports.
 		_ = services.AddDefaultTenantContext();
+		// The dead-letter store REQUIRES the transient-fault policy: it owns the classification of SQL
+		// error 1205 (deadlock victim), and without it a deadlock would reach the caller as an exception
+		// indistinguishable from a store outage -- retried, and so written twice. Registered here rather
+		// than left to a sibling extension, so the store cannot be resolved without it.
+		services.TryAddSingleton<IDataAccessPolicyFactory>(static sp =>
+			new SqlDataAccessPolicyFactory(
+				sp.GetRequiredService<ILogger<SqlDataAccessPolicyFactory>>()));
 		_ = services.AddTenantAwareStore<IDeadLetterStore, SqlServerDeadLetterStore>();
 		services.TryAddSingleton<IDeadLetterStore>(sp => sp.GetRequiredService<SqlServerDeadLetterStore>());
 		services.TryAddSingleton<IDeadLetterStoreAdmin>(sp => sp.GetRequiredService<SqlServerDeadLetterStore>());

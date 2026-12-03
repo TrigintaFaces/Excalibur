@@ -42,9 +42,9 @@ namespace Excalibur.Integration.Tests.EventSourcing.Redis;
 /// </description></item>
 /// <item><description>
 /// <see cref="StillReportAConflictRatherThanRecognisingAWriterItCannotIdentify"/> — remove the
-/// <c>first_event_id ~= ''</c> guard around the record and the probe: two writers that both omit event
-/// identifiers then recognise each other's appends, the second writer's event is silently never written,
-/// RED. The other two carry real identifiers and stay green.
+/// blank-identifier check in <c>EventData</c>'s constructor: the anonymous event reaches the store and is
+/// written, RED. (The script's own blank-identifier guard is no longer reachable through the append
+/// contract.) The other two carry real identifiers and stay green.
 /// </description></item>
 /// <item><description>
 /// <see cref="ReportAConflictForARetryOlderThanTheConfiguredWindow"/> — delete the
@@ -158,23 +158,16 @@ public sealed class RedisEventStoreRetryRecognitionWindowShould : IntegrationTes
 		(await store.LoadAsync(aggregateId, AggregateType, TestCancellationToken)).Count
 			.ShouldBe(2, "the rival's event must not have been appended");
 
-		// Half two — two writers whose events carry no identifier. The store cannot tell them apart, so it
-		// must recognise NEITHER. Treating a blank identifier as a match would make the second writer's
-		// append report success while its event was never written.
+		// Half two — an event with no identifier. The store cannot recognise a writer it cannot identify, so
+		// such an event is refused before it reaches the store: EventData requires an event id, and the
+		// stream must be left exactly as it was. Accepting it would leave recognition to guess.
 		var anonymousId = Guid.NewGuid().ToString();
-		var anonymousFirst = new TestDomainEvent(anonymousId, eventId: string.Empty);
-		(await store.AppendAsync(anonymousId, AggregateType, [anonymousFirst], -1, TestCancellationToken))
-			.Success.ShouldBeTrue("an event with no identifier is still appendable — it simply gets no recognition");
+		var anonymous = new TestDomainEvent(anonymousId, eventId: string.Empty);
+		_ = await Should.ThrowAsync<ArgumentException>(
+			() => store.AppendAsync(anonymousId, AggregateType, [anonymous], -1, TestCancellationToken).AsTask());
 
-		var anonymousRival = new TestDomainEvent(anonymousId, eventId: string.Empty);
-		var anonymousResult = await store.AppendAsync(anonymousId, AggregateType, [anonymousRival], -1, TestCancellationToken);
-
-		anonymousResult.Success.ShouldBeFalse(
-			"an unidentifiable writer must never be mistaken for a retry of an unrelated unidentifiable writer");
-		anonymousResult.IsConcurrencyConflict.ShouldBeTrue("it is a conflict, and the caller must be told so");
-
-		(await store.LoadAsync(anonymousId, AggregateType, TestCancellationToken)).Count
-			.ShouldBe(1, "exactly the first anonymous event — a reported success here would have lost the second");
+		(await store.LoadAsync(anonymousId, AggregateType, TestCancellationToken)).ShouldBeEmpty(
+			"a refused anonymous event must not have been written");
 	}
 
 	[Fact]
@@ -224,10 +217,8 @@ public sealed class RedisEventStoreRetryRecognitionWindowShould : IntegrationTes
 	[Fact]
 	public async Task KeepAppendingWhenAStreamStillCarriesTheEarlierSingleMarkerShape()
 	{
-		// The in-place upgrade path. An earlier revision kept a single-field HASH where the recognition set
-		// now lives. Reading a sorted set out of a hash aborts the Lua script, so without the type guard a
-		// store upgraded over existing streams would fail EVERY append to every one of them — a total
-		// outage on upgrade, not a narrowed guarantee.
+		// Earlier revisions used a different receipt namespace. Legacy metadata must remain untouched
+		// and must not prevent the current provider from recording complete append receipts.
 		_redisFixture.DockerAvailable.ShouldBeTrue(NeverSkip);
 
 		await using var connection = await ConnectionMultiplexer.ConnectAsync(_redisFixture.ConnectionString);
@@ -243,10 +234,10 @@ public sealed class RedisEventStoreRetryRecognitionWindowShould : IntegrationTes
 		// store's business, and a test that rebuilt it would pass while the real key went untouched.
 		var db = connection.GetDatabase();
 		var server = connection.GetServer(connection.GetEndPoints()[0]);
-		var markerKey = server.Keys(db.Database, pattern: $"*{prefix}*:retry").Single();
+		var receiptKey = server.Keys(db.Database, pattern: $"*{prefix}*:retry:v2").Single();
+		RedisKey markerKey = receiptKey.ToString()[..^3];
 
-		// Put the stream back into the shape the earlier revision left: a single-field hash.
-		await db.KeyDeleteAsync(markerKey);
+		// Reproduce legacy metadata alongside the current receipt namespace.
 		await db.HashSetAsync(markerKey, [new HashEntry("eventId", first.EventId), new HashEntry("version", 0)]);
 		(await db.KeyTypeAsync(markerKey)).ShouldBe(RedisType.Hash, "the arm must actually reproduce the old shape");
 
@@ -259,8 +250,13 @@ public sealed class RedisEventStoreRetryRecognitionWindowShould : IntegrationTes
 		result.NextExpectedVersion.ShouldBe(1);
 
 		(await db.KeyTypeAsync(markerKey)).ShouldBe(
-			RedisType.SortedSet,
-			"the stale shape is replaced on first contact, so the stream self-heals rather than failing forever");
+			RedisType.Hash,
+			"legacy metadata remains untouched");
+		(await db.HashGetAsync(markerKey, "eventId")).ToString().ShouldBe(first.EventId);
+		(await db.HashGetAsync(markerKey, "version")).ToString().ShouldBe("0");
+		(await db.SortedSetLengthAsync(receiptKey)).ShouldBe(2);
+		(await store.AppendAsync(aggregateId, AggregateType, [next], 0, TestCancellationToken))
+			.Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
 
 		(await store.LoadAsync(aggregateId, AggregateType, TestCancellationToken)).Count.ShouldBe(2);
 	}

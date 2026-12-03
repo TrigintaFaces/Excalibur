@@ -208,8 +208,8 @@ public sealed partial class SplunkAuditExporter : IAuditLogExporter
 		try
 		{
 			// Send a health check request to the HEC endpoint
-			using var request = new HttpRequestMessage(HttpMethod.Get, _options.Connection.HecEndpoint);
-			request.Headers.Authorization = new AuthenticationHeaderValue("Splunk", _options.Connection.HecToken);
+			using var request = new HttpRequestMessage(HttpMethod.Get, _options.Connection.HecEndpoint!);
+			request.Headers.Authorization = new AuthenticationHeaderValue("Splunk", _options.Connection.HecToken!);
 
 			using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -223,7 +223,7 @@ public sealed partial class SplunkAuditExporter : IAuditLogExporter
 			{
 				IsHealthy = isHealthy,
 				ExporterName = Name,
-				Endpoint = _options.Connection.HecEndpoint.ToString(),
+				Endpoint = _options.Connection.HecEndpoint!.ToString(),
 				LatencyMs = elapsedMs,
 				CheckedAt = DateTimeOffset.UtcNow,
 				ErrorMessage = isHealthy ? null : $"Unexpected status code: {response.StatusCode}",
@@ -244,7 +244,7 @@ public sealed partial class SplunkAuditExporter : IAuditLogExporter
 			{
 				IsHealthy = false,
 				ExporterName = Name,
-				Endpoint = _options.Connection.HecEndpoint.ToString(),
+				Endpoint = _options.Connection.HecEndpoint!.ToString(),
 				LatencyMs = elapsedMs,
 				CheckedAt = DateTimeOffset.UtcNow,
 				ErrorMessage = ex.Message
@@ -293,7 +293,7 @@ public sealed partial class SplunkAuditExporter : IAuditLogExporter
 	{
 		var request = new HttpRequestMessage(HttpMethod.Post, _options.Connection.HecEndpoint) { Content = content };
 
-		request.Headers.Authorization = new AuthenticationHeaderValue("Splunk", _options.Connection.HecToken);
+		request.Headers.Authorization = new AuthenticationHeaderValue("Splunk", _options.Connection.HecToken!);
 
 		if (_options.UseAck && !string.IsNullOrEmpty(_options.Channel))
 		{

@@ -4,6 +4,7 @@
 
 using Excalibur.A3.Audit;
 using Excalibur.A3.Exceptions;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Excalibur.A3.Authorization.Grants;
@@ -22,7 +23,7 @@ internal sealed class RevokeGrantCommandHandler(IGrantRepository grantRepository
 {
 
 	/// <inheritdoc />
-	public async Task<AuditableResult<bool>> HandleAsync(RevokeGrantCommand request, CancellationToken cancellationToken)
+	public async ValueTask<AuditableResult<bool>> HandleAsync(RevokeGrantCommand request, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Validate AccessToken is present
 		if (request.AccessToken is null)

@@ -24,6 +24,13 @@ public sealed class ConsulLeaderElectionOptionsValidator : IValidateOptions<Cons
         if (options.LockDelay < TimeSpan.Zero || options.LockDelay > TimeSpan.FromMinutes(1)) { failures.Add("LockDelay must be between zero and sixty seconds."); }
         // Retain the existing framework policy; this relation is not asserted as a Consul server requirement.
         if (options.LockDelay >= options.SessionTTL) { failures.Add("LockDelay must be less than SessionTTL."); }
+        // After a health-check invalidation the old holder may still believe it leads for up to R + G; a shorter
+        // positive delay lets a new leader in during that window while appearing to prevent it. Zero is Consul's
+        // explicit "no lock delay", where the overlap is bounded by R + G as on providers without one.
+        if (options.LockDelay > TimeSpan.Zero && options.LockDelay < options.RenewInterval + options.GracePeriod)
+        {
+            failures.Add("LockDelay must be zero or at least RenewInterval + GracePeriod; a shorter delay admits a new leader while the invalidated holder may still act.");
+        }
         var timing = ValidateEffectiveTtl(options, options.SessionTTL);
         if (timing is not null) { failures.Add(timing); }
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
@@ -33,6 +40,8 @@ public sealed class ConsulLeaderElectionOptionsValidator : IValidateOptions<Cons
     {
         if (ttl < MinimumSessionTtl || ttl > MaximumSessionTtl) { return "SessionTTL must be between ten seconds and twenty-four hours."; }
         if (options.RenewInterval <= TimeSpan.Zero || options.GracePeriod <= TimeSpan.Zero) { return "RenewInterval and GracePeriod must be positive."; }
+        // A non-positive monitor interval would spin the follower poll loop against Consul with no delay.
+        if (options.MonitorInterval <= TimeSpan.Zero) { return "MonitorInterval must be positive."; }
         if (options.RenewInterval >= ttl) { return "RenewInterval must be less than the actual SessionTTL."; }
         var remaining = ttl - options.RenewInterval;
         if (options.GracePeriod >= remaining || ClockMargin >= remaining - options.GracePeriod)

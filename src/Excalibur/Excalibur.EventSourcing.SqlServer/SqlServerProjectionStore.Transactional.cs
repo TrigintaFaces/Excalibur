@@ -51,13 +51,13 @@ public sealed partial class SqlServerProjectionStore<TProjection>
 #pragma warning disable CA2100 // _qualifiedTable is validated and quoted by the store constructor; values are parameters.
         command.CommandText = $"""
             IF EXISTS (SELECT 1 FROM {_qualifiedTable} WITH (UPDLOCK, HOLDLOCK)
-                WHERE TenantId = @Tenant AND Id = @Id
+                WHERE TenantId = @Tenant AND DATALENGTH(TenantId) = DATALENGTH(@Tenant) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @Tenant) AND Id = @Id
                   AND (LastAppliedPosition IS NULL OR LastAppliedPosition <> @Unnumbered OR TransactionalSource IS NULL
                        OR TransactionalSource <> @Source OR TransactionalAggregateType IS NULL
                        OR TransactionalAggregateType <> @Type))
                 THROW 51000, 'Transactional projection destination is retired or belongs to another source/mode/aggregate type.', 1;
             UPDATE {_qualifiedTable} SET Data = @Data, UpdatedAt = SYSDATETIMEOFFSET(), LastAppliedPosition = @Unnumbered
-                WHERE TenantId = @Tenant AND Id = @Id;
+                WHERE TenantId = @Tenant AND DATALENGTH(TenantId) = DATALENGTH(@Tenant) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @Tenant) AND Id = @Id;
             IF @@ROWCOUNT = 0
                 INSERT INTO {_qualifiedTable}
                     (TenantId, Id, Data, CreatedAt, UpdatedAt, LastAppliedPosition, TransactionalSource, TransactionalAggregateType)

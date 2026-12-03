@@ -107,6 +107,19 @@ Supply exactly one of the two. Options are validated at startup (`ValidateOnStar
 configuration with neither a connection string nor a fully-qualified namespace -- or one with no
 `Sender.DefaultEntityName` -- fails when the host starts rather than on the first send.
 
+## CloudEvents by default
+
+With no CloudEvents registration, every message the message bus publishes is a binary-mode CloudEvent under the AMQP 1.0 binding: `cloudEvents_` application properties, with the data content type in `ContentType`.
+The serialized payload is the body; the message id is the event id, the message name is the type and the
+destination is the source. Any CloudEvents-aware consumer can type and deduplicate it. To publish the plain
+message instead, opt out:
+
+```csharp
+services.Configure<AzureServiceBusOptions>("azure-servicebus", options => options.PublishCloudEventAttributes = false);
+```
+
+See [CloudEvents on transports](./index.md#transport-interfaces) for every transport.
+
 ## CloudEvents Entity Defaults
 CloudEvents options are applied when the Service Bus broker auto-creates
 topics/subscriptions. Configure them via `ConfigureCloudEvents()` on the transport builder:
@@ -225,6 +238,47 @@ services.AddAzureServiceBusTransport("orders", sb =>
       .MapEntity<OrderCreated>("orders-queue");
 });
 ```
+
+## Azure Event Hubs (publish-only)
+
+The same package registers an Azure Event Hubs transport:
+
+```csharp
+services.AddAzureEventHubsTransport("telemetry", eh => eh
+    .FullyQualifiedNamespace("mynamespace.servicebus.windows.net")
+    .UseManagedIdentity()
+    .EventHubName("telemetry-hub"));
+```
+
+**Azure Event Hubs is publish-only in this framework today: it produces conformant CloudEvents and has no
+receive path.** The registration contributes a producer and a message bus, and no receiver or subscriber;
+`AddTransportInboundPump` over an Event Hubs transport refuses to start. To consume from an Event Hub, read
+it with the Azure SDK or an Azure Functions trigger and dispatch from your own code.
+
+### CloudEvents on Event Hubs
+
+With no CloudEvents registration, every published event is a binary-mode CloudEvent under the AMQP 1.0
+binding: `cloudEvents_` application properties (`specversion`, `id`, `type`, `source`, `time`), the data
+content type in `ContentType`, and the serialized payload as the body. Opt out per transport:
+
+```csharp
+services.AddAzureEventHubsTransport("telemetry", eh => eh
+    .ConnectionString("Endpoint=sb://...")
+    .EventHubName("telemetry-hub")
+    .ConfigureOptions(options => options.PublishCloudEventAttributes = false));
+```
+
+Registering CloudEvents for Event Hubs replaces that default with the full envelope mapping: the event
+carries the message's type, correlation and cause as extension attributes, in structured mode
+(`application/cloudevents+json`, the whole event in the body) unless you choose binary:
+
+```csharp
+services.AddCloudEventsForEventHubs(
+    configureGeneral: options => options.DefaultMode = CloudEventMode.Binary);
+```
+
+Payload serialization for that path is chosen by the core `AddCloudEvents` registration; use its resolver
+overload with a source-generated `JsonSerializerContext` for trimmed and Native AOT builds.
 
 ## Scheduled Delivery
 

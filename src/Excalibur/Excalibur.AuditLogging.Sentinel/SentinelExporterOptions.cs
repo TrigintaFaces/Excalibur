@@ -29,7 +29,7 @@ public sealed class SentinelExporterOptions
 	/// Found in Azure Portal: Log Analytics workspace > Agents management > Workspace ID.
 	/// </remarks>
 	[Required]
-	public required string WorkspaceId { get; set; }
+	public string? WorkspaceId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the primary or secondary shared key for the workspace.
@@ -39,7 +39,7 @@ public sealed class SentinelExporterOptions
 	/// Keep this secret secure - do not commit to source control.
 	/// </remarks>
 	[Required]
-	public required string SharedKey { get; set; }
+	public string? SharedKey { get; set; }
 
 	/// <summary>
 	/// Gets or sets the custom log type name.

@@ -179,7 +179,7 @@ public sealed class OutboxPrefersTheFencedCompletionShould
 			options,
 			store,
 			new DispatchJsonSerializer(),
-			services,
+			MeteredServiceProvider.With(services),
 			NullLogger<OutboxProcessor>.Instance,
 			leaderGate: gate,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

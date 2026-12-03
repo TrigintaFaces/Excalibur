@@ -17,8 +17,8 @@ public sealed class HandlerInvokerSourceGeneratorShould
 	[Theory]
 	[InlineData("")]
 	[InlineData("namespace Foreign { public interface IActionHandler<T> { } public sealed class Other : IActionHandler<string>; }")]
-	[InlineData("namespace Consumer { public static class Container { private sealed class Hidden : Excalibur.Dispatch.Delivery.IActionHandler<First> { public System.Threading.Tasks.Task HandleAsync(First message, System.Threading.CancellationToken token) => System.Threading.Tasks.Task.CompletedTask; } } }")]
-	[InlineData("namespace Consumer { file sealed class Hidden : Excalibur.Dispatch.Delivery.IActionHandler<First> { public System.Threading.Tasks.Task HandleAsync(First message, System.Threading.CancellationToken token) => System.Threading.Tasks.Task.CompletedTask; } }")]
+	[InlineData("namespace Consumer { public static class Container { private sealed class Hidden : Excalibur.Dispatch.IActionHandler<First> { public System.Threading.Tasks.ValueTask HandleAsync(First message, Excalibur.Dispatch.IMessageContext context, System.Threading.CancellationToken token) => System.Threading.Tasks.ValueTask.CompletedTask; } } }")]
+	[InlineData("namespace Consumer { file sealed class Hidden : Excalibur.Dispatch.IActionHandler<First> { public System.Threading.Tasks.ValueTask HandleAsync(First message, Excalibur.Dispatch.IMessageContext context, System.Threading.CancellationToken token) => System.Threading.Tasks.ValueTask.CompletedTask; } }")]
 	public void CompileExplicitInterfaceHandlers(string additionalSource)
 	{
 		const string source = """
@@ -31,8 +31,8 @@ public sealed class HandlerInvokerSourceGeneratorShould
 			public sealed class Second : IDispatchAction<string>;
 			public sealed class Handler : IActionHandler<First>, IActionHandler<Second, string>
 			{
-			    Task IActionHandler<First>.HandleAsync(First message, CancellationToken token) => Task.CompletedTask;
-			    Task<string> IActionHandler<Second, string>.HandleAsync(Second message, CancellationToken token) => Task.FromResult("second");
+			    ValueTask IActionHandler<First>.HandleAsync(First message, IMessageContext context, CancellationToken token) => ValueTask.CompletedTask;
+			    ValueTask<string> IActionHandler<Second, string>.HandleAsync(Second message, IMessageContext context, CancellationToken token) => ValueTask.FromResult("second");
 			}
 			""";
 		var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)

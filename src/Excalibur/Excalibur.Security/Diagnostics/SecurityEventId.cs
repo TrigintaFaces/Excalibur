@@ -194,6 +194,18 @@ internal static class SecurityEventId
 	/// <summary>ECDSA signature verification failed.</summary>
 	public const int EcdsaVerificationFailed = 70233;
 
+	/// <summary>Message signing middleware refused a replayed signature.</summary>
+	public const int SigningMiddlewareReplayRejected = 70234;
+
+	/// <summary>Message signing middleware refused a signature outside the clock-skew window.</summary>
+	public const int SigningMiddlewareSignatureOutsideWindow = 70235;
+
+	/// <summary>Message signing middleware answered a copy as in flight because another copy holds the claim.</summary>
+	public const int SigningMiddlewareClaimInFlight = 70236;
+
+	/// <summary>Message signing middleware recorded a success after the handler outlived its claim lease.</summary>
+	public const int SigningMiddlewareClaimOverrun = 70237;
+
 	/// <summary>Composite signing service created.</summary>
 	public const int CompositeSigningServiceCreated = 70238;
 
@@ -273,14 +285,11 @@ internal static class SecurityEventId
 	/// <summary>Data protection configuration validation failed.</summary>
 	public const int DataProtectionConfigurationValidationFailed = 70315;
 
-	/// <summary>Message encryption middleware encryption failed.</summary>
-	public const int EncryptionMiddlewareEncryptionFailed = 70316;
+	/// <summary>Message encryption middleware refused to send a message that must be encrypted.</summary>
+	public const int EncryptionMiddlewareUnencryptedSendRefused = 70316;
 
-	/// <summary>Message encryption middleware message encrypted.</summary>
-	public const int EncryptionMiddlewareMessageEncrypted = 70317;
-
-	/// <summary>Message encryption middleware message decrypted.</summary>
-	public const int EncryptionMiddlewareMessageDecrypted = 70318;
+	/// <summary>Message encryption middleware refused a sensitive message received in plaintext.</summary>
+	public const int EncryptionMiddlewarePlaintextSensitiveRefused = 70317;
 
 	// ========================================
 	// 70400-70499: Encryption Migration

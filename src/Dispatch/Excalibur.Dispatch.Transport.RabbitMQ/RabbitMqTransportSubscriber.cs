@@ -176,6 +176,25 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 			}
 		};
 
+		// A channel the broker closes with a channel-level exception (403, 404, 405 or 406) is never reopened, not
+		// even by the client's automatic recovery, so it delivers nothing more. The subscription then ends with an
+		// error instead of waiting for ever, so the failure is visible and a reconnect decorator, which restarts a
+		// subscription when it ends, can restart it. A connection loss is left to automatic recovery, which restores
+		// the channel and its consumer.
+		var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		Task OnChannelShutdownAsync(object sender, ShutdownEventArgs args)
+		{
+			if (args.Initiator == ShutdownInitiator.Peer && args.ReplyCode is 403 or 404 or 405 or 406)
+			{
+				_ = closed.TrySetException(new InvalidOperationException(
+					$"The RabbitMQ channel for '{_queueName}' was closed (initiator {args.Initiator}): {args.ReplyCode} {args.ReplyText}. The subscription has ended."));
+			}
+
+			return Task.CompletedTask;
+		}
+
+		_channel.ChannelShutdownAsync += OnChannelShutdownAsync;
+
 		var consumerTag = await _channel.BasicConsumeAsync(
 			_queueName,
 			autoAck: false,
@@ -186,8 +205,14 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 
 		try
 		{
-			// Block until cancellation is requested
-			await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+			// Until cancellation, or until the broker closes the channel.
+			var cancelled = Task.Delay(Timeout.Infinite, cancellationToken);
+			if (await Task.WhenAny(cancelled, closed.Task).ConfigureAwait(false) == closed.Task)
+			{
+				await closed.Task.ConfigureAwait(false);
+			}
+
+			await cancelled.ConfigureAwait(false);
 		}
 		catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
 		{
@@ -195,6 +220,8 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 		}
 		finally
 		{
+			_channel.ChannelShutdownAsync -= OnChannelShutdownAsync;
+
 			// Cancel in-flight message processing after a grace period
 			// to allow current handlers to complete ack/nack
 			await messageProcessingCts.CancelAsync().ConfigureAwait(false);
@@ -239,52 +266,6 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 		return ValueTask.CompletedTask;
 	}
 
-	/// <summary>
-	/// Computes the true delivery attempt count. Quorum queues publish the count of prior (failed)
-	/// deliveries in the <c>x-delivery-count</c> header (0 on the first delivery), so the attempt count is
-	/// that value + 1 — this lets poison-detection thresholds (e.g. attempts &gt;= 5) actually fire. When the
-	/// header is absent (classic queues), fall back to the coarse <see cref="BasicDeliverEventArgs.Redelivered"/>
-	/// flag, which only distinguishes a first delivery (1) from any redelivery (2) and therefore saturates.
-	/// </summary>
-	private static int ComputeDeliveryCount(BasicDeliverEventArgs args)
-	{
-		if (args.BasicProperties.Headers is not null
-			&& args.BasicProperties.Headers.TryGetValue("x-delivery-count", out var raw)
-			&& TryGetInt64(raw, out var priorDeliveries)
-			&& priorDeliveries >= 0)
-		{
-			// priorDeliveries is a long from the broker; clamp into int for the (attempts + 1) count.
-			var attempts = priorDeliveries + 1;
-			return attempts > int.MaxValue ? int.MaxValue : (int)attempts;
-		}
-
-		return args.Redelivered ? 2 : 1;
-	}
-
-	/// <summary>
-	/// Reads a RabbitMQ header numeric value (delivered as a boxed integral type, or a UTF-8 byte string)
-	/// into an <see cref="long"/>.
-	/// </summary>
-	private static bool TryGetInt64(object? raw, out long value)
-	{
-		switch (raw)
-		{
-			case long l: value = l; return true;
-			case int i: value = i; return true;
-			case short s: value = s; return true;
-			case byte b: value = b; return true;
-			case sbyte sb: value = sb; return true;
-			case uint ui: value = ui; return true;
-			case ushort us: value = us; return true;
-			case byte[] bytes when long.TryParse(Encoding.UTF8.GetString(bytes), out var parsed):
-				value = parsed; return true;
-			case string str when long.TryParse(str, out var parsed):
-				value = parsed; return true;
-			default:
-				value = 0; return false;
-		}
-	}
-
 	private TransportReceivedMessage ConvertToReceivedMessage(BasicDeliverEventArgs args)
 	{
 		// Defense-in-depth DoS guard: reject an oversized payload BEFORE materializing the body
@@ -310,12 +291,13 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 		return new TransportReceivedMessage
 		{
 			Id = args.BasicProperties.MessageId ?? receiptHandle,
+			MessageId = RabbitMqDeliveryIdentity.MessageId(args.BasicProperties),
 			Body = args.Body.ToArray(),
 			ContentType = args.BasicProperties.ContentType,
 			MessageType = args.BasicProperties.Type,
 			CorrelationId = args.BasicProperties.CorrelationId,
 			Subject = properties.TryGetValue("subject", out var subj) ? subj as string : null,
-			DeliveryCount = ComputeDeliveryCount(args),
+			DeliveryCount = RabbitMqDeliveryIdentity.DeliveryCount(args.BasicProperties, args.Redelivered),
 			EnqueuedAt = args.BasicProperties.Timestamp.UnixTime > 0
 				? DateTimeOffset.FromUnixTimeSeconds(args.BasicProperties.Timestamp.UnixTime)
 				: DateTimeOffset.UtcNow,

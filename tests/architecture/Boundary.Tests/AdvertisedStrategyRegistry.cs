@@ -123,8 +123,9 @@ internal static class AdvertisedStrategyRegistry
 					"Auto", 0, CoverageKind.DocumentedFallback,
 					"Excalibur.EventSourcing.Implementation.EventSourcedRepository", EsAsm,
 					"Auto picks Transactional/EventuallyConsistent/Deferred from the registered infrastructure at runtime "
-					+ "(ResolveEffectiveStagingStrategy) — it can only resolve to a strategy whose infrastructure is present, "
-					+ "so it is safe by construction."),
+					+ "(OutboxStagingResolution.Resolve). A store being present does not mean it can do what the resolved "
+					+ "strategy asks: EventSourcedRepositoryStagingCapabilityValidator resolves Auto with the same rule at "
+					+ "start-up and refuses a repository whose resolved strategy the registered outbox cannot serve."),
 				new StrategyValueCoverage(
 					"Transactional", 1, CoverageKind.FailLoudGuard,
 					"Excalibur.EventSourcing.DependencyInjection.TransactionalStagingCapabilityValidator", EsAsm,
@@ -305,9 +306,6 @@ internal static class AdvertisedStrategyRegistry
 			"Excalibur.Dispatch.DeduplicationStrategy", "Excalibur.Dispatch.Abstractions",
 			"Parameterizes the dedup hash-key option only; IDeduplicationStrategy implementations are DI-selected "
 			+ "independently, not chosen by this enum."),
-		new ExcludedStrategyEnum(
-			"Excalibur.Dispatch.Observability.Sampling.SamplingStrategy", "Excalibur.Dispatch.Observability",
-			"TraceSampler switch returns a bool sampling decision; selects no implementor."),
 		new ExcludedStrategyEnum(
 			"Excalibur.Dispatch.Resilience.BackoffStrategy", "Excalibur.Dispatch",
 			"RetryPolicy switch picks a delay formula (Constant/Linear/Exponential); selects no implementor."),

@@ -77,8 +77,6 @@ Excalibur.Compliance.ReEncryptionOptions::MaxDegreeOfParallelism
 Excalibur.Compliance.Rectification.RectificationOptions::RequireApproval
 Excalibur.Compliance.Restriction.ProcessingRestrictionOptions::NotifyOnRestriction
 Excalibur.Compliance.SqlServer.SqlServerKeyEscrowOptions::AutoExpireTokens
-Excalibur.Compliance.SqlServer.SqlServerKeyEscrowOptions::DefaultCustodianCount
-Excalibur.Compliance.SqlServer.SqlServerKeyEscrowOptions::DefaultThreshold
 Excalibur.Compliance.Vault.VaultKeyOptions::DefaultKeyType
 Excalibur.Compliance.Vault.VaultKeyOptions::MinDecryptionVersion
 Excalibur.Compliance.Vault.VaultKeyOptions::MinEncryptionVersion
@@ -100,7 +98,6 @@ Excalibur.Data.DynamoDb.DynamoDbConnectionOptions::WriteCapacityUnits
 Excalibur.Data.DynamoDb.DynamoDbOptions::EnableStreams
 Excalibur.Data.DynamoDb.DynamoDbOptions::StreamViewType
 Excalibur.Data.ElasticSearch.ConsistencyTrackingOptions::EnableAlerting
-Excalibur.Data.ElasticSearch.ElasticsearchConfigurationOptions::Monitoring
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions::RetentionPeriod
 Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions::Environment
 Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions::RefreshInterval
@@ -192,12 +189,6 @@ Excalibur.Dispatch.Options.Channels.SpinWaitOptions::AggressiveSpin
 Excalibur.Dispatch.Options.Channels.SpinWaitOptions::MaxSpinCycles
 Excalibur.Dispatch.Options.Channels.SpinWaitOptions::SpinIterations
 Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions::UseCompression
-Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions::CleanupIntervalSeconds
-Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions::RetentionDays
-Excalibur.Dispatch.Options.Configuration.InboxRetentionOptions::CleanupInterval
-Excalibur.Dispatch.Options.Configuration.InboxRetentionOptions::CleanupIntervalSeconds
-Excalibur.Dispatch.Options.Configuration.InboxRetentionOptions::MaxRetention
-Excalibur.Dispatch.Options.Configuration.InboxRetentionOptions::RetentionDays
 Excalibur.Dispatch.Options.Core.CompressionOptions::Enabled
 Excalibur.Dispatch.Options.Core.HealthCheckOptions::Enabled
 Excalibur.Dispatch.Options.Core.HealthCheckOptions::Interval
@@ -217,10 +208,8 @@ Excalibur.Dispatch.Options.Delivery.DeliveryGuaranteeOptions::Guarantee
 Excalibur.Dispatch.Options.Delivery.DeliveryGuaranteeOptions::IdempotencyKeyRetention
 Excalibur.Dispatch.Options.Delivery.InMemoryDeduplicatorOptions::DefaultExpiry
 Excalibur.Dispatch.Options.Middleware.AuthenticationOptions::DefaultScheme
-Excalibur.Dispatch.Options.Middleware.AuthenticationOptions::MaxCacheSize
 Excalibur.Dispatch.Options.Middleware.AuthenticationOptions::TokenHeader
 Excalibur.Dispatch.Options.Middleware.AuthorizationOptions::DefaultPolicyName
-Excalibur.Dispatch.Options.Middleware.ContractVersionCheckOptions::BypassVersionCheckForTypes
 Excalibur.Dispatch.Options.Middleware.MetricsLoggingOptions::SlowOperationThreshold
 Excalibur.Dispatch.Options.Middleware.OutboxStagingOptions::BypassOutboxForTypes
 Excalibur.Dispatch.Options.Middleware.OutboxStagingOptions::CompressMessageData
@@ -243,7 +232,6 @@ Excalibur.Dispatch.Resilience.Polly.BulkheadOptions::PrioritySelector
 Excalibur.Dispatch.Resilience.Polly.GracefulDegradationOptions::Levels
 Excalibur.Dispatch.Resilience.Polly.GracefulDegradationOptions::MinimumLevelDuration
 Excalibur.Dispatch.Resilience.Polly.HedgingOptions::EnableDetailedLogging
-Excalibur.Dispatch.Resilience.Polly.PollyResilienceAdapterOptions::EnableTelemetry
 Excalibur.Dispatch.Resilience.Polly.PollyRetryOptions::EnableDetailedLogging
 Excalibur.Dispatch.Transport.BatchCollectionOptions::CollectionTimeout
 Excalibur.Dispatch.Transport.BatchCollectionOptions::MaxBatchSize
@@ -293,11 +281,8 @@ Excalibur.Domain.ApplicationContextOptions::ServiceAccountPrivateKeyPasswordSecu
 Excalibur.Domain.ApplicationContextOptions::ServiceAccountPrivateKeyPath
 Excalibur.Domain.BoundedContext.BoundedContextOptions::ValidateOnStartup
 Excalibur.EventSourcing.Firestore.FirestoreEventStoreOptions::CreateCollectionIfNotExists
-Excalibur.EventSourcing.Migration.MigrationRunnerOptions::MigrationAssembly
 Excalibur.EventSourcing.Projections.ProjectionRebuildOptions::RebuildOnStartup
-Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions::BufferSize
 Excalibur.EventSourcing.Views.MaterializedViewOptions::CatchUpOnStartup
-Excalibur.Inbox.Firestore.FirestoreInboxOptions::DefaultTtlSeconds
 Excalibur.Inbox.Firestore.FirestoreInboxOptions::TimeoutInSeconds
 Excalibur.Jobs.IJobOptions::CronSchedule
 Excalibur.Jobs.IJobOptions::DegradedThreshold
@@ -442,6 +427,16 @@ Excalibur.AuditLogging.AuditLoggingOptions::AllowVolatileAuditStore
 Excalibur.Compliance.KeyDurabilityOptions::AllowVolatileKeyProvider
 Excalibur.Dispatch.Delivery.ScheduleDurabilityOptions::AllowVolatileScheduleStore
 #
+# Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions::AllowVolatileEscrow
+#   Shape (2), the same durability hatch as the four above, on key escrow: left at its default the host
+#   refuses to start when the registered IKeyEscrowService is the in-memory one, which loses every
+#   escrowed key at process exit while still handing back a receipt for each backup; setting it to true
+#   is how a development host accepts that. The read is in KeyEscrowDurabilityValidator, the only place
+#   that can see which escrow is registered, and the value has no other consumer by design.
+#   Locked on both arms -- refusal without the flag, startup with it, and startup of a durable escrow
+#   without it: AVolatileKeyEscrowIsRefusedAtStartupShould.
+Excalibur.Compliance.KeyManagement.KeyEscrowBackupOptions::AllowVolatileEscrow
+#
 # Excalibur.Dispatch.Options.Delivery.ExactlyOnceOptions::RequireTransactionalExactlyOnce
 #   Shape (2), pointing the other way: left at its default the host starts and accepts the documented
 #   at-least-once-with-deduplication boundary, and setting it to true is how a host demands a store
@@ -502,3 +497,78 @@ Excalibur.Dispatch.Transport.Azure.RequestReplyOptions::RequestTimeToLive
 # The reader belongs to the consumer's assembly and is deliberately outside this shipped census.
 # Collection-initialization replacement remains supported and is separately exercised there.
 Excalibur.Dispatch.Transport.ProviderOptions::Metadata
+#
+# SqlServerWorkflowSignalInboxOptions::SchemaName is READ, and the framework demonstrably observes the
+# value -- it is not a deferred or unwired option. SqlServerWorkflowSignalInboxOptions.cs:43 declares
+# QualifiedTableName => $"[{SchemaName}].[{TableName}]", and SqlServerWorkflowSignalInbox.cs reads
+# _options.QualifiedTableName at :116 and :189 to build the signal-inbox SQL. A consumer who sets
+# SchemaName changes the table the store reads and writes.
+#
+# The census cannot credit that read, and the reason is deliberate rather than a bug to work around.
+# This scanner credits a same-type sibling read only through its forwarding mechanism, which requires
+# the two accessors to "prove identical primitive storage" (OptionLivenessScanner.cs:278). A string
+# interpolation composing TWO properties into a new value is not identical storage, so it sits outside
+# that mechanism by design. Widening forwarding to cover composition would relax a deliberately strict
+# property across every one of this file's entries, which is a change that needs its own adversarial
+# review and blast-radius measurement -- not a line in a baseline.
+#
+# This is NOT the forbidden shape named in the header. A test does not read it, a sample does not read
+# it, and it is not merely documented: the FRAMEWORK reads it, on the store's own query path, in
+# shipped IL. What the census cannot see is the same-type indirection, not the observation.
+Excalibur.Workflows.SqlServer.SqlServerWorkflowSignalInboxOptions::SchemaName
+#
+# SagaOptions::CompletedSagaDedupWindow is READ, and setting it demonstrably changes behaviour a
+# consumer can observe -- it is not an unwired knob. SagaOptionsValidator.cs:69 refuses startup when
+# EnableAutomaticCleanup is true and SagaRetentionPeriod is shorter than this window, and :62 refuses a
+# non-positive value. A consumer who raises this above their retention period gets a failed start, which
+# is the whole point of the property: it was added by 3b29235454 for exactly that refusal, and that
+# commit's own subject states it -- automatic cleanup refuses a retention shorter than the redelivery
+# window, because a purged saga leaves no tombstone.
+#
+# The census cannot credit that read, and the exclusion is deliberate rather than a bug to work around.
+# This guard excludes the option's OWN validator by design: PublicOptionLivenessGuardTests plants a
+# ReadOnlyByItsOwnValidator probe that MUST be flagged, on the stated ground that crediting a
+# validator's read "certifies inertness as liveness". That strictness is correct for the general case --
+# most validator-only options really are dead knobs whose validation is the only thing that ever looks
+# at them -- and it is proven non-vacuous in both directions, since an option read by a DIFFERENT
+# type's validator is correctly NOT flagged.
+#
+# This entry is the shape that strictness over-catches: an option whose ENTIRE PURPOSE is to constrain
+# another option at startup. Its read is its behaviour; there is no runtime consumer to find, by design.
+#
+# NOT WIRED INTO THE RUNTIME PURGE, deliberately, and that is the load-bearing half of this rationale.
+# Making the cleanup floor max(SagaRetentionPeriod, CompletedSagaDedupWindow) would make the property
+# load-bearing at run time and would look like the stronger fix. It would be defending a state the
+# validator already makes unreachable: with EnableAutomaticCleanup true the short-retention config is
+# refused at startup, and with it false no purge runs at all. A guard on an unreachable path costs every
+# consumer a comparison on the cleanup path and buys nothing -- and the measured precedent in this
+# repository is that a defensive sweep for an impossible case broke a shipped outbox guarantee.
+#
+# NOT DELETED, because the capability is real: it lets a consumer declare their redelivery horizon
+# separately from how long they keep data, and be refused at startup if the two disagree. Deleting it
+# would remove a fail-fast and push the consumer back to deriving retention by hand.
+#
+# This is NOT the forbidden shape named in the header. No test reads it, no sample reads it, and it is
+# not merely documented: the FRAMEWORK reads it, in shipped IL, on the startup validation path that can
+# refuse the host. What the census cannot see is the own-validator read it is built to distrust.
+Excalibur.Saga.SagaOptions::CompletedSagaDedupWindow
+#
+# PostgresErasureStoreOptions::DestructionIntentsTableName and MongoDbComplianceOptions::CollectionPrefix
+# are READ, on the same terms as the workflow signal inbox schema name above: each is consumed only
+# through another member of its own options type that composes it into a larger name, which the census
+# does not credit because composition is not identical storage.
+#
+#   PostgresErasureStoreOptions.FullDestructionIntentsTableName => "schema"."DestructionIntentsTableName",
+#   read by PostgresErasureStore wherever it stages, joins, deletes and creates the intents table, and by
+#   PostgresErasureSchemaVerifier. Locked on a real server by PostgresErasureIntentsTableNameShould: the
+#   configured name is the table that exists and nothing is provisioned under the default.
+#
+#   MongoDbComplianceOptions.ConsentCollectionName / ErasureLogsCollectionName / SubjectAccessCollectionName
+#   => CollectionPrefix + a fixed suffix, read by MongoDbComplianceStore when it opens its collections.
+#   Locked on a real server by MongoDbComplianceCollectionPrefixShould: the server's own catalogue lists
+#   the collections under the configured prefix, and a store on another prefix does not read them.
+#
+# The SQL Server sibling of the first is not listed because its store also reads the bare name when it
+# names the table's primary-key constraint, which the census does see.
+Excalibur.Compliance.Postgres.Erasure.PostgresErasureStoreOptions::DestructionIntentsTableName
+Excalibur.Compliance.Stores.MongoDb.MongoDbComplianceOptions::CollectionPrefix

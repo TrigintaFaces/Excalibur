@@ -59,7 +59,7 @@ SBOM generation is automated in the framework's GitHub Actions CI workflow, in t
 sbom-generation:
   name: SBOM Generation (CycloneDX)
   runs-on: ubuntu-latest
-  timeout-minutes: 20
+  timeout-minutes: 120
   steps:
     # Actions are pinned by commit SHA, not by tag. A tag is mutable; a SHA is not.
     - name: Checkout code
@@ -76,7 +76,9 @@ sbom-generation:
     - name: Generate CycloneDX SBOM for all packages
       run: |
         dotnet tool restore   # the generator is version-pinned in .config/dotnet-tools.json
-        dotnet CycloneDX ./src -o ./src -F Json -t
+        # The solution filter is normalised to a sibling path first, so its relative project paths still
+        # resolve. Without that step the BOM comes back with ZERO components and the tool still exits 0.
+        dotnet CycloneDX eng/ci/sbom/ShippingOnly.slnf -o artifacts/sbom -F Json -t -dpr
 
     - name: Upload SBOM artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -117,23 +119,24 @@ Each generated SBOM includes:
 
 ### Automated Validation
 
-The CI pipeline validates SBOM completeness:
+The CI pipeline validates SBOM completeness, and the check is stronger than a file-existence test --
+`security.yml` runs the validator's own self-test and then asserts per-package coverage:
 
 ```yaml
-- name: Validate SBOM completeness
+- name: Validate SBOM
   run: |
-    # Check that SBOM files were generated
-    sbom_count=$(find . -name "bom.json" -o -name "bom.xml" | wc -l)
-
-    if [ "$sbom_count" -eq 0 ]; then
-      echo "No SBOM files generated"
-      exit 1
-    fi
-
-    # List all SBOM files for verification
-    echo "Generated SBOM files:"
-    find . -name "bom.json" -o -name "bom.xml"
+    python3 eng/ci/validate-sbom.test.py   # proves the validator can FAIL
+    python3 eng/ci/validate-sbom.py --source eng/ci/shards/ShippingOnly.slnf \
+                                    --bom artifacts/sbom/bom.json
 ```
+
+It fails when the bill of materials contains no NuGet components, and when it omits any restored
+shipping dependency -- so every dependency that was restored must appear as a component. **Schema
+validity and licence completeness are not asserted**, so do not cite those.
+
+*An illustrative `find . -name bom.json | wc -l` snippet used to sit here, labelled as the weaker half.
+It showed a check the pipeline does not run, directly beneath the description of the one it does — so it
+could only mislead a reader skimming for the command. The two lines above are the real gate.*
 
 **Validation Criteria (what CI actually enforces):**
 - At least one SBOM file is produced; a run that produces none fails the job.
@@ -324,6 +327,9 @@ authorization boundary.
 
 ---
 
-**Last Updated:** 2026-09-12
-**Status:** IMPLEMENTED
-**Compliance:** CM-8 SATISFIED
+**Status:** see the header of this page. CM-8 is **PARTIAL** — this page covers the framework's own
+packages, and your system's component inventory is larger than that.
+
+*A second status footer used to sit here reading "IMPLEMENTED / CM-8 SATISFIED", with its own older
+date. It contradicted the header and the body, and it was the single most quotable line in the file —
+the one an assessor would lift. Removed rather than updated: one status, in one place.*

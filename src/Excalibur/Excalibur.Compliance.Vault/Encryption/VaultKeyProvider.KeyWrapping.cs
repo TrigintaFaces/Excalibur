@@ -50,7 +50,9 @@ public sealed partial class VaultKeyProvider : IKeyWrappingProvider
 
 			var response = await _vaultClient.V1.Secrets.Transit.EncryptAsync(
 				keyName,
-				new EncryptRequestOptions { Base64EncodedPlainText = Convert.ToBase64String(dataKey) },
+				// The version the caller resolved, not the latest: the encryption provider binds this number into the
+				// envelope, so wrapping under the latest would let the "vault:vN:" prefix name a different version.
+				new EncryptRequestOptions { Base64EncodedPlainText = Convert.ToBase64String(dataKey), KeyVersion = version },
 				_options.Keys.TransitMountPath).ConfigureAwait(false);
 
 			var ciphertext = response?.Data?.CipherText;

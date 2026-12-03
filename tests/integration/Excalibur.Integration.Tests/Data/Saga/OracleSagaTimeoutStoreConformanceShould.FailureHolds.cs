@@ -120,7 +120,11 @@ public sealed partial class OracleSagaTimeoutStoreConformanceShould
         await store.ScheduleTimeoutAsync(FailureTimeout(), token);
         var claim = (await store.ClaimDueTimeoutsAsync(DateTimeOffset.MaxValue, 1, token)).ShouldHaveSingleItem();
         var observation = new SagaTimeoutFailureObservation(claim, MessageFailureKind.Unknown, "original");
-        (await FailureFacet(NewFailureStore(tenant: "hold-tenant ")).TryHoldFailureAsync(observation, claim, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
+        // The trailing-space sibling of the owner can no longer be a caller: its store refuses the identifier before
+        // any SQL runs. A foreign tenant that IS a valid caller must still be rejected as the wrong partition.
+        await Should.ThrowAsync<ArgumentException>(async () => await FailureFacet(NewFailureStore(tenant: "hold-tenant "))
+            .TryHoldFailureAsync(observation, claim, Guid.NewGuid(), token));
+        (await FailureFacet(NewFailureStore(tenant: "hold-tenant-other")).TryHoldFailureAsync(observation, claim, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
         var padded = claim with { Timeout = claim.Timeout with { TimeoutId = claim.Timeout.TimeoutId + " " } };
         (await facet.TryHoldFailureAsync(new(padded, MessageFailureKind.Unknown, "original"), padded, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
         var saga = claim with { Timeout = claim.Timeout with { SagaId = "another-saga" } };

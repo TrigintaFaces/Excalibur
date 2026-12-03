@@ -9,8 +9,13 @@ namespace Excalibur.Data.ElasticSearch.Security;
 /// Source-generated JSON serializer context for <see cref="SecurityAuditEvent"/>.
 /// Enables AOT-safe serialization for integrity hashing and archival.
 /// </summary>
+/// <remarks>
+/// <see cref="System.Text.Json.JsonElement"/> is listed because that is what the values of an event's details are
+/// once the event has been read back from the index, which is the form archival writes.
+/// </remarks>
 [JsonSourceGenerationOptions(
 	PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
 	WriteIndented = false)]
 [JsonSerializable(typeof(SecurityAuditEvent))]
+[JsonSerializable(typeof(System.Text.Json.JsonElement))]
 internal sealed partial class SecurityAuditEventSerializerContext : JsonSerializerContext;

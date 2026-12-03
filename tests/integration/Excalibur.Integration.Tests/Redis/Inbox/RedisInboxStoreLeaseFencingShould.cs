@@ -96,24 +96,24 @@ public sealed class RedisInboxStoreLeaseFencingShould
 		return (messageId, handlerType, termA, termB);
 	}
 
-	// SAFETY (headline) — the lapsed caller cannot finalize its successor's record.
+	// LIVENESS (headline) — the lapsed caller's completion is recorded: its effects have happened.
 	[Fact]
-	public async Task RefuseToCompleteUnderALapsedTerm()
+	public async Task RecordTheProcessedMarkFromALapsedHolder()
 	{
 		await using var connection = await ConnectionMultiplexer.ConnectAsync(_fixture.ConnectionString).ConfigureAwait(false);
 		var store = CreateStore(connection);
 		var (messageId, handlerType, termA, _) = await LapsedReclaimAsync(store).ConfigureAwait(false);
 		var ct = CancellationToken.None;
 
-		(await store.CompleteAsync(messageId, handlerType, termA, ct).ConfigureAwait(false)).ShouldBeFalse(
-			"A's lease had lapsed and been reclaimed, so its finalize must match no entry");
+		// The handler's effects happened whoever holds the lease now, so A's completion is recorded.
+		(await store.CompleteAsync(messageId, handlerType, termA, ct).ConfigureAwait(false)).ShouldBeTrue(
+			"a lapsed holder's completion must still record the processed mark");
 
-		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeFalse(
-			"B is still processing; A must not have marked B's entry terminal");
+		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeTrue();
 
 		var entry = await store.GetEntryAsync(messageId, handlerType, ct).ConfigureAwait(false);
 		entry.ShouldNotBeNull();
-		entry.Status.ShouldBe(InboxStatus.Processing, "the entry still belongs to B");
+		entry.Status.ShouldBe(InboxStatus.Processed, "the processed mark is recorded by whoever finishes");
 	}
 
 	// SAFETY — the failure path, which is the one that would resurrect a terminal entry.
@@ -183,7 +183,7 @@ public sealed class RedisInboxStoreLeaseFencingShould
 		var (messageId, handlerType, termA, termB) = await LapsedReclaimAsync(store).ConfigureAwait(false);
 		var ct = CancellationToken.None;
 
-		(await store.CompleteAsync(messageId, handlerType, termA, ct).ConfigureAwait(false)).ShouldBeFalse();
+		(await store.FailAsync(messageId, handlerType, termA, "A failed after losing its lease", ct).ConfigureAwait(false)).ShouldBeFalse();
 
 		(await store.CompleteAsync(messageId, handlerType, termB, ct).ConfigureAwait(false)).ShouldBeTrue(
 			"the live holder must still finalize after the lapsed caller was fenced out");

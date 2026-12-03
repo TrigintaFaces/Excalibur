@@ -173,33 +173,12 @@ public sealed class FirestoreEventStoreBehaviorShould : UnitTestBase
 	}
 
 	[Fact]
-	public void ExtractCorrelationId_ResolveBothKeyCasings()
-	{
-		var method = typeof(FirestoreEventStore).GetMethod("ExtractCorrelationId", BindingFlags.NonPublic | BindingFlags.Static);
-		method.ShouldNotBeNull();
-
-		var upper = new IDomainEvent[] { new TestDomainEvent("evt-1", new Dictionary<string, object> { ["CorrelationId"] = "c1" }) };
-		method!.Invoke(null, [upper]).ShouldBe("c1");
-
-		var lower = new IDomainEvent[] { new TestDomainEvent("evt-2", new Dictionary<string, object> { ["correlationId"] = "c2" }) };
-		method.Invoke(null, [lower]).ShouldBe("c2");
-
-		var none = new IDomainEvent[] { new TestDomainEvent("evt-3", null) };
-		method.Invoke(null, [none]).ShouldBeNull();
-	}
-
-	[Fact]
 	public void ExtractEventId_ReturnFirstNonEmptyId()
 	{
 		var method = typeof(FirestoreEventStore).GetMethod("ExtractEventId", BindingFlags.NonPublic | BindingFlags.Static);
 		method.ShouldNotBeNull();
 
-		var events = new IDomainEvent[]
-		{
-			new TestDomainEvent("", null),
-			new TestDomainEvent("evt-9", null),
-			new TestDomainEvent("evt-10", null)
-		};
+		var events = new[] { "", "evt-9", "evt-10" };
 		method!.Invoke(null, [events]).ShouldBe("evt-9");
 	}
 

@@ -31,10 +31,33 @@ public enum EncryptionKeyScope
 /// Service for discovering personal data associated with a data subject.
 /// </summary>
 /// <remarks>
-/// The data inventory service supports:
-/// - Automatic discovery from [PersonalData] attributed fields
-/// - Manual registration for custom data locations
-/// - Data mapping for GDPR RoPA (Records of Processing Activities)
+/// <para>
+/// <b>REGISTRATION IS THE MECHANISM, NOT A SUPPLEMENT.</b> This service finds a subject's data in the
+/// locations a consumer has registered through <see cref="RegisterDataLocationAsync"/>. A location that
+/// was never registered is invisible here, and an erasure cannot report on what the inventory cannot
+/// see — so registering every store that holds personal data is a consumer obligation, not an
+/// optimisation.
+/// </para>
+/// <para>
+/// <b>A <c>[PersonalData]</c> annotation does NOT make a location discoverable.</b> The attribute marks a
+/// field as personal; it carries no storage location, so nothing can be erased from it on the strength of
+/// the annotation alone. What annotations drive is the <em>coverage gate</em>: they establish that personal
+/// data exists, which is what lets an erasure refuse to report itself complete while a location holding it
+/// is unaccounted for. Annotating a field and registering its store are two separate acts and both are
+/// required.
+/// </para>
+/// <para>
+/// This paragraph replaces a summary that listed "automatic discovery from [PersonalData] attributed
+/// fields" as a supported capability and described registration as "manual". That contradicted the
+/// implementation's own account, which states plainly that inventory does not synthesize erase-able
+/// locations from the attribute — and the difference is not academic on a right-to-erasure path: a
+/// consumer who believed discovery was automatic would annotate their fields, register nothing, and get
+/// an erasure that completed over the locations it knew about.
+/// </para>
+/// <para>
+/// Also supported: data mapping for GDPR RoPA (Records of Processing Activities), through
+/// <see cref="GetDataMapAsync"/>.
+/// </para>
 /// </remarks>
 public interface IDataInventoryService
 {

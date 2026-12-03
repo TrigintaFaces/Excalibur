@@ -20,7 +20,7 @@ This package contains the foundational abstractions for Dispatch messaging. Use 
 - `IDispatchEvent` - Event notification messages
 - `IDomainEvent` - Domain events for aggregate state changes
 - `IIntegrationEvent` - Cross-boundary integration events
-- `IDispatchHandler<T>` - Message handler interface
+- `IActionHandler<T>` / `IEventHandler<T>` / `IDocumentHandler<T>` - Message handler interfaces
 - `IDispatcher` - Message dispatch interface
 - `IDispatchMiddleware` - Middleware pipeline interface
 - `IMessageContext` - Per-message context and metadata
@@ -35,15 +35,12 @@ public record CreateOrder(string CustomerId, decimal Amount) : IDispatchAction;
 public record GetOrder(string OrderId) : IDispatchDocument;
 
 // Define a handler
-public class CreateOrderHandler : IDispatchHandler<CreateOrder>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrder>
 {
-    public Task<IMessageResult> HandleAsync(
-        CreateOrder message,
-        IMessageContext context,
-        CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         // Handle command
-        return Task.FromResult(MessageResult.Success());
+        return ValueTask.CompletedTask;
     }
 }
 ```

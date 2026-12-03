@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // MessagePack Serialization Sample
 // =================================
@@ -58,6 +58,7 @@ builder.Services.AddDispatch(dispatch =>
 // The AddMessagePackSerializer overload accepts MessagePackSerializerOptions
 // so LZ4 compression can be configured inline.
 var lz4Options = MessagePackSerializerOptions.Standard
+	.WithSecurity(MessagePackSecurity.UntrustedData)
 	.WithCompression(MessagePackCompression.Lz4BlockArray);
 builder.Services.AddMessagePackSerializer(lz4Options);
 
@@ -143,11 +144,11 @@ logger.LogInformation("=== MessagePack Binary Format with LZ4 Compression ===");
 logger.LogInformation("");
 
 // Serialize without compression
-var uncompressedBytes = MessagePackSerializer.Serialize(orderPlaced);
+var uncompressedOptions = MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
+var uncompressedBytes = MessagePackSerializer.Serialize(orderPlaced, uncompressedOptions);
 
 // Serialize with LZ4 compression
-var lz4CompressionOptions = MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray);
-var compressedBytes = MessagePackSerializer.Serialize(orderPlaced, lz4CompressionOptions);
+var compressedBytes = MessagePackSerializer.Serialize(orderPlaced, lz4Options);
 
 // Compare with JSON
 var jsonString = System.Text.Json.JsonSerializer.Serialize(new
@@ -174,7 +175,7 @@ logger.LogInformation("");
 logger.LogInformation("=== MessagePack Deserialization Demo ===");
 logger.LogInformation("");
 
-var deserializedEvent = MessagePackSerializer.Deserialize<OrderPlacedEvent>(compressedBytes, lz4CompressionOptions);
+var deserializedEvent = MessagePackSerializer.Deserialize<OrderPlacedEvent>(compressedBytes, lz4Options);
 
 logger.LogInformation("Deserialized event from LZ4 compressed data:");
 logger.LogInformation("  OrderId: {OrderId}", deserializedEvent.OrderId);
@@ -213,8 +214,8 @@ IOrderEvent[] events =
 
 foreach (var evt in events)
 {
-	var bytes = MessagePackSerializer.Serialize(evt);
-	var deserialized = MessagePackSerializer.Deserialize<IOrderEvent>(bytes);
+	var bytes = MessagePackSerializer.Serialize(evt, uncompressedOptions);
+	var deserialized = MessagePackSerializer.Deserialize<IOrderEvent>(bytes, uncompressedOptions);
 	logger.LogInformation("  Serialized {Type} ({Bytes} bytes) -> Deserialized as {DeserializedType}",
 		evt.GetType().Name,
 		bytes.Length,

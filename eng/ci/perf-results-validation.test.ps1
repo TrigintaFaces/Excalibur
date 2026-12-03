@@ -67,6 +67,47 @@ Check 'healthy-full' 0 { param($r,$d) $r|ConvertTo-Json -Depth 12|Set-Content "$
 Check 'multiple-launches' 0 { param($r,$d) $r.Benchmarks[0].Measurements[3].LaunchIndex=1; $r.Benchmarks[0].Measurements[4].LaunchIndex=2; Save $r $d }
 Check 'invalid-actual' 2 { param($r,$d) $r.Benchmarks[0].Measurements[0].Operations=0; Save $r $d }
 Check 'extreme-mean-mismatch' 2 { param($r,$d) $r.Benchmarks[0].Measurements|ForEach-Object {$_.Nanoseconds=1e308; $_.Operations=1}; Save $r $d }
+# ---- SDK provenance -----------------------------------------------------------------
+# These arms exercise the COMPARISON path (no -RequireResultsOnly), which the arms above never
+# reach. They exist because a baseline recorded on one SDK and compared against a run on another
+# reported a CODE regression that did not exist -- measured 2026-12-02, SDK 10.0.400 baseline vs a
+# 10.0.404 run, "+37.5% allocation regression" on a byte-identical benchmark body. The gate now
+# REFUSES that comparison; without these arms, nothing would prove the refusal still fires.
+function Check-Baseline([string]$Name, [int]$Expected, [scriptblock]$MutateBaseline) {
+    $dir = Join-Path $Output $Name
+    New-Item -ItemType Directory "$dir/nested" | Out-Null
+    Save (New-Report) $dir
+
+    $sdk = ([string](& dotnet --version 2>$null | Select-Object -First 1)).Trim()
+    $baseline = [ordered]@{
+        version            = 'self-test'
+        measuredOnSdk      = $sdk
+        regressionThreshold = 0.10
+        baselines          = [ordered]@{
+            FixtureBenchmarks = [ordered]@{
+                Measure = [ordered]@{ meanNs = 10.0; allocatedBytes = 0; description = 'fixture' }
+            }
+        }
+    }
+    & $MutateBaseline $baseline
+
+    $baselinePath = Join-Path $dir 'baseline.json'
+    $baseline | ConvertTo-Json -Depth 8 | Set-Content $baselinePath
+    & pwsh -NoProfile -File $Gate -ResultsPath $dir -BaselinesPath $baselinePath *> "$dir/gate.log"
+    $actual = $LASTEXITCODE
+    $results.Add(@{ name=$Name; expected=$Expected; actual=$actual; passed=($actual -eq $Expected) })
+}
+
+# The running SDK matches: the comparison is valid, so the gate must NOT refuse. This is the
+# liveness arm -- without it, a gate that refused unconditionally would pass the two below.
+Check-Baseline 'sdk-matches' 0 { param($b) }
+
+# A different SDK: REFUSE (2). Timing and allocation both move with the runtime.
+Check-Baseline 'sdk-differs' 2 { param($b) $b.measuredOnSdk = '0.0.000-selftest' }
+
+# No provenance recorded at all: REFUSE (2) rather than assume it matches.
+Check-Baseline 'sdk-absent' 2 { param($b) $b.Remove('measuredOnSdk') }
+
 $results | ConvertTo-Json -Depth 5 | Set-Content "$Output/results.json"
 $failed=@($results|Where-Object {-not $_.passed})
 Write-Output "$($results.Count) controls; $($failed.Count) failed"

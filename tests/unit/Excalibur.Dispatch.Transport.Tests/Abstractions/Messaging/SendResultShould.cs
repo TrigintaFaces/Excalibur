@@ -41,27 +41,31 @@ public sealed class SendResultShould
     }
 
     [Fact]
-    public void Set_And_Get_SequenceNumber()
+    public void Carry_The_SequenceNumber_A_Broker_Reported()
     {
-        var result = new SendResult { IsSuccess = true, SequenceNumber = 42L };
+        var result = SendResult.Success("msg-42", 42L, partition: null, acceptedAt: null);
+        result.IsSuccess.ShouldBeTrue();
         result.SequenceNumber.ShouldBe(42L);
     }
 
     [Fact]
-    public void Set_And_Get_Partition()
+    public void Carry_The_Partition_A_Broker_Reported()
     {
-        var result = new SendResult { IsSuccess = true, Partition = "partition-0" };
+        var result = SendResult.Success("msg-42", sequenceNumber: null, "partition-0", acceptedAt: null);
+        result.IsSuccess.ShouldBeTrue();
         result.Partition.ShouldBe("partition-0");
     }
 
     [Fact]
-    public void Have_Default_Properties_As_Null()
+    public void Leave_Everything_A_Failure_Cannot_State_As_Null()
     {
-        var result = new SendResult();
+        // There is no empty result any more: the state with nothing set is a failure, and it has an error.
+        var result = SendResult.Failure(new SendError { Code = "Rejected", Message = "Rejected by the broker" });
+        result.IsSuccess.ShouldBeFalse();
+        result.Error.ShouldNotBeNull();
         result.MessageId.ShouldBeNull();
         result.SequenceNumber.ShouldBeNull();
         result.Partition.ShouldBeNull();
         result.AcceptedAt.ShouldBeNull();
-        result.Error!.ShouldBeNull();
     }
 }

@@ -118,7 +118,7 @@ public static class EventSourcingBuilderExtensions
 	}
 
 	/// <summary>
-	/// Configures a custom snapshot manager.
+	/// Configures a custom snapshot manager, replacing the built-in one and any registered earlier.
 	/// </summary>
 	/// <typeparam name="TManager"> The snapshot manager implementation type. </typeparam>
 	/// <param name="builder"> The builder. </param>
@@ -129,7 +129,10 @@ public static class EventSourcingBuilderExtensions
 		where TManager : class, ISnapshotManager
 	{
 		ArgumentNullException.ThrowIfNull(builder);
-		builder.Services.TryAddSingleton<ISnapshotManager, TManager>();
+		// Replace, not TryAdd: a snapshot strategy configured earlier has already registered the
+		// built-in manager, and the consumer's own must win whichever order the two calls come in.
+		_ = builder.Services.RemoveAll<ISnapshotManager>();
+		_ = builder.Services.AddSingleton<ISnapshotManager, TManager>();
 		return builder;
 	}
 
@@ -270,7 +273,7 @@ public static class EventSourcingBuilderExtensions
 				erasure,
 				sp.GetRequiredService<IAggregateDataSubjectMapping>(),
 				sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EventStoreErasureContributor>>(),
-				sp.GetKeyedService<ISnapshotStore>("default"),
+				ResolveSnapshotStore(sp),
 				// Lets the contributor reach the read models: it enumerates the projection registry and
 				// invokes each registration's pre-bound clear delegate after the tombstone. Passed as the
 				// provider rather than as the registry so a host with no projections registers nothing extra
@@ -293,6 +296,16 @@ public static class EventSourcingBuilderExtensions
 		builder.Services.TryAddEnumerable(ServiceDescriptor
 			.Singleton<global::Excalibur.Compliance.IErasureContributor, ProjectionErasureGapContributor>(
 				sp => new ProjectionErasureGapContributor(sp)));
+
+		// THE SAME QUESTION, ASKABLE BEFORE THE IRREVERSIBLE STEP. The contributor above reports the
+		// residue AFTER the tombstones are written and the key is destroyed, which is too late to act on:
+		// nothing about an erasure can be undone. The set of projections an erasure cannot clear does not
+		// depend on the subject being erased -- it is a property of what the host registered -- so a
+		// controller can obtain it while the decision is still open. Registered HERE so it is available
+		// exactly when projections are, and backed by the same computation as the contributor so the two
+		// can never disagree.
+		builder.Services.TryAddSingleton<IErasureCoveragePreflight>(
+			sp => new ErasureCoveragePreflight(sp));
 
 		// Fail-closed startup gate: GDPR event-store erasure composed with tenant-sharding is not yet
 		// supported — the tenant-routing store does not route erasure to per-tenant shards, so an erase would
@@ -547,7 +560,49 @@ public static class EventSourcingBuilderExtensions
 		}
 
 		services.Add(descriptor);
+
+		if (!ReferenceEquals(descriptor.GetImplementationInstance(), NoSnapshotStrategy.Instance))
+		{
+			TryAddDefaultSnapshotManager(services);
+		}
 	}
+
+	/// <summary>
+	/// Registers the built-in snapshot manager over the registered <see cref="ISnapshotStore"/> unless
+	/// the host has registered a manager of its own. Called only when a snapshot trigger is configured,
+	/// so a host that configured none keeps loading aggregates without reading a snapshot store.
+	/// </summary>
+	internal static void TryAddDefaultSnapshotManager(IServiceCollection services) =>
+		services.TryAddSingleton<ISnapshotManager>(static sp =>
+			new DefaultSnapshotManager(ResolveSnapshotStore(sp)));
+
+	/// <summary>
+	/// Resolves the one snapshot store this host has: the keyed <c>default</c> registration a provider
+	/// publishes, or failing that the plain <see cref="ISnapshotStore"/> registration a host adds for a
+	/// store of its own.
+	/// </summary>
+	/// <param name="services">The resolving provider.</param>
+	/// <returns>The snapshot store, or <see langword="null"/> when the host registered none.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The built-in snapshot manager and the erasure contributor both resolve through here, and that is
+	/// the property.</b> If they resolved separately they could hold different stores, and an erasure would
+	/// delete from one nobody wrote to and report completion.
+	/// </para>
+	/// <para>
+	/// A plain registration counts because it is the obvious way to register a store of one's own, and
+	/// ignoring it made that host's snapshots invisible to both: none were written, and none were erased.
+	/// </para>
+	/// <para>
+	/// This cannot loop. The plain registration the core itself adds only forwards to the keyed
+	/// <c>default</c> one, and it forwards with a lookup that answers <see langword="null"/> for an absent
+	/// key. So when the first lookup here finds nothing, a second one that lands on that forwarder repeats
+	/// the same miss and stops. Nothing is registered under the keyed <c>default</c> by the core, because a
+	/// provider registers its own there only when the key is free, and a core entry would displace it.
+	/// </para>
+	/// </remarks>
+	internal static ISnapshotStore? ResolveSnapshotStore(IServiceProvider services) =>
+		services.GetKeyedService<ISnapshotStore>("default") ?? services.GetService<ISnapshotStore>();
 
 	/// <summary>
 	/// Requires every registered projection to be written through a store that records how far the

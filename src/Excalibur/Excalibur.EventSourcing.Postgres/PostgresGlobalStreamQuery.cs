@@ -77,7 +77,7 @@ internal sealed class PostgresGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -101,7 +101,7 @@ internal sealed class PostgresGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -142,7 +142,7 @@ internal sealed class PostgresGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 		return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
 	}
 
-	private static async ValueTask<IReadOnlyList<StoredEvent>> ReadAsync(
+	private static async ValueTask<IReadOnlyList<PositionedEvent>> ReadAsync(
 		NpgsqlConnection connection,
 		string sql,
 		long position,
@@ -158,19 +158,20 @@ internal sealed class PostgresGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 		if (eventType is not null) { command.Parameters.Add(new NpgsqlParameter<string>("EventType", eventType)); }
 		await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 
-		var result = new List<StoredEvent>();
+		var result = new List<PositionedEvent>();
 		while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
 		{
-			result.Add(new StoredEvent(
+			var rowPosition = rows.GetInt64(0);
+			result.Add(new PositionedEvent(rowPosition, new StoredEvent(
 				rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4),
 				await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : await rows.GetFieldValueAsync<byte[]>(5, cancellationToken).ConfigureAwait(false),
 				await rows.IsDBNullAsync(6, cancellationToken).ConfigureAwait(false) ? null : await rows.GetFieldValueAsync<byte[]>(6, cancellationToken).ConfigureAwait(false),
 				rows.GetInt64(7), await rows.GetFieldValueAsync<DateTimeOffset>(8, cancellationToken).ConfigureAwait(false))
 			{
-				GlobalPosition = rows.GetInt64(0),
+				GlobalPosition = rowPosition,
 				ArchivedAt = await rows.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false) ? null : await rows.GetFieldValueAsync<DateTimeOffset>(9, cancellationToken).ConfigureAwait(false),
 				TenantId = rows.GetString(10),
-			});
+			}));
 		}
 
 		return result.AsReadOnlyList();

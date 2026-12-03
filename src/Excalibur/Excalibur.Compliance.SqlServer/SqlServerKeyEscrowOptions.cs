@@ -72,14 +72,17 @@ public sealed class SqlServerKeyEscrowOptions
 	public TimeSpan DefaultTokenExpiration { get; set; } = TimeSpan.FromHours(24);
 
 	/// <summary>
-	/// Gets or sets the default number of custodians for Shamir's Secret Sharing.
-	/// Defaults to 5.
+	/// Gets or sets the number of custodian shares generated when recovery tokens are requested without
+	/// a custodian count.
 	/// </summary>
+	/// <value>5 by default. Must be at least <see cref="DefaultThreshold"/> and no greater than 255.</value>
 	public int DefaultCustodianCount { get; set; } = 5;
 
 	/// <summary>
-	/// Gets or sets the default threshold for Shamir's Secret Sharing.
-	/// Defaults to 3.
+	/// Gets or sets the number of custodian shares that must be combined to recover a key when recovery
+	/// tokens are requested without a threshold.
 	/// </summary>
+	/// <value>3 by default. Must be at least 2 and no greater than <see cref="DefaultCustodianCount"/>.</value>
+	/// <remarks>This is a default, not a minimum: a caller that passes an explicit threshold gets that threshold.</remarks>
 	public int DefaultThreshold { get; set; } = 3;
 }

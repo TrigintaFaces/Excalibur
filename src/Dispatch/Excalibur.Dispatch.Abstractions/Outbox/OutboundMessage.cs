@@ -214,6 +214,17 @@ public sealed class OutboundMessage
 	public int RetryCount { get; set; }
 
 	/// <summary>
+	/// Gets or sets how many times the message has been claimed for delivery, including the claim that returned it.
+	/// </summary>
+	/// <remarks>
+	/// Unlike <see cref="RetryCount"/>, which counts recorded failures, this counts every claim, so it also
+	/// counts a delivery whose publish never reported back because the process stopped. Set by the store's claim
+	/// statement; <c>0</c> on a store that does not count claims.
+	/// </remarks>
+	/// <value> The number of claims, or <c>0</c> when the store does not count them. </value>
+	public int DeliveryCount { get; set; }
+
+	/// <summary>
 	/// Gets or sets the error message if delivery failed.
 	/// </summary>
 	/// <value> Error description or exception message, null if no error occurred. </value>
@@ -285,6 +296,12 @@ public sealed class OutboundMessage
 	/// This postcondition is a contract on the store, enforced by the published outbox conformance kit
 	/// rather than by this type — the property is settable so that staging can express "no tenant", which
 	/// means the type itself cannot make the absence unrepresentable.
+	/// </para>
+	/// <para>
+	/// The setter accepts any string; the outbox does not. An identifier with leading or trailing
+	/// whitespace is refused with an <see cref="ArgumentException"/> when the message is staged — never
+	/// trimmed, because trimming would stage it under a different tenant. A message already stored under
+	/// such an identifier is still drained and reports it here unchanged.
 	/// </para>
 	/// </remarks>
 	public string? TenantId { get; set; }

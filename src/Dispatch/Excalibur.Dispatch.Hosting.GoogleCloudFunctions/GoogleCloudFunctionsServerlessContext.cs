@@ -10,6 +10,8 @@ namespace Excalibur.Dispatch.Hosting.GoogleCloudFunctions;
 /// </summary>
 internal sealed class GoogleCloudFunctionsServerlessContext : ServerlessContextBase
 {
+	private readonly string _requestId;
+	private readonly DateTimeOffset _executionDeadline;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="GoogleCloudFunctionsServerlessContext" /> class.
@@ -19,16 +21,22 @@ internal sealed class GoogleCloudFunctionsServerlessContext : ServerlessContextB
 	public GoogleCloudFunctionsServerlessContext(object httpContext, ILogger logger)
 		: base(httpContext, ServerlessPlatform.GoogleCloudFunctions, logger)
 	{
+		// The request's own identifier: an environment variable is process-wide, so every invocation an
+		// instance serves would share it.
+		_requestId = httpContext is Microsoft.AspNetCore.Http.HttpContext { TraceIdentifier: { Length: > 0 } traceIdentifier }
+			? traceIdentifier
+			: Guid.NewGuid().ToString();
+
+		// Default 60 seconds when the platform does not report the configured timeout.
+		var timeout = int.TryParse(Environment.GetEnvironmentVariable("FUNCTION_TIMEOUT_SEC"), out var timeoutSec) && timeoutSec > 0
+			? TimeSpan.FromSeconds(timeoutSec)
+			: TimeSpan.FromMinutes(1);
+		_executionDeadline = DateTimeOffset.UtcNow.Add(timeout);
 	}
 
 	/// <inheritdoc />
-	public override string RequestId
-	{
-		get
-		{
-			return Environment.GetEnvironmentVariable("FUNCTION_EXECUTION_ID") ?? Guid.NewGuid().ToString();
-		}
-	}
+	/// <remarks>Captured once per invocation: the HTTP request's trace identifier, or a new identifier when there is no request.</remarks>
+	public override string RequestId => _requestId;
 
 	/// <inheritdoc />
 	public override string FunctionName =>
@@ -102,18 +110,8 @@ internal sealed class GoogleCloudFunctionsServerlessContext : ServerlessContextB
 		Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT") ?? "unknown";
 
 	/// <inheritdoc />
-	public override DateTimeOffset ExecutionDeadline
-	{
-		get
-		{
-			// Google Cloud Functions timeout varies by configuration. Default is 60 seconds, maximum is 540 seconds (9 minutes)
-			var timeoutStr = Environment.GetEnvironmentVariable("FUNCTION_TIMEOUT_SEC");
-			var timeout = int.TryParse(timeoutStr, out var timeoutSec) ? TimeSpan.FromSeconds(timeoutSec) : TimeSpan.FromMinutes(1);
-
-			return DateTimeOffset.UtcNow.Add(timeout);
-		}
-	}
-
+	/// <remarks>Captured once, when the invocation starts, from <c>FUNCTION_TIMEOUT_SEC</c>; 60 seconds when it is not set.</remarks>
+	public override DateTimeOffset ExecutionDeadline => _executionDeadline;
 
 	/// <inheritdoc />
 	protected override void Dispose(bool disposing)

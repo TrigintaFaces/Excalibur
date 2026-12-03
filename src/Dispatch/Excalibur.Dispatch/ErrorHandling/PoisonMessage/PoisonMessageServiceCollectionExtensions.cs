@@ -86,7 +86,8 @@ public static class PoisonMessageServiceCollectionExtensions
 			provider.GetRequiredService<CompositePoisonDetector>(),
 			provider.GetRequiredService<IPoisonMessageHandler>(),
 			provider.GetRequiredService<IOptions<PoisonMessageOptions>>(),
-			provider.GetRequiredService<ILogger<PoisonMessageMiddleware>>()));
+			provider.GetRequiredService<ILogger<PoisonMessageMiddleware>>(),
+			provider.GetService<System.Diagnostics.Metrics.IMeterFactory>()));
 
 		// Decided BEFORE the default is added, and the order is load-bearing. The framework's own default
 		// is registered by a FACTORY (see below), and a factory descriptor exposes no implementation type —
@@ -101,6 +102,10 @@ public static class PoisonMessageServiceCollectionExtensions
 		// TryAdd semantics match this call site exactly: a consumer's own IDeadLetterStore, registered
 		// before AddPoisonMessageHandling(), still wins.
 		_ = services.AddDefaultTenantContext();
+
+		// The handler serializes the message it dead-letters, so the serializer is registered here and not
+		// left to whichever other registration happens to bring it.
+		services.TryAddSingleton<Excalibur.Dispatch.Serialization.DispatchJsonSerializer>();
 		_ = services.AddTenantAwareStore<IDeadLetterStore, InMemoryDeadLetterStore>();
 		services.TryAddSingleton<IDeadLetterStore>(sp => sp.GetRequiredService<InMemoryDeadLetterStore>());
 

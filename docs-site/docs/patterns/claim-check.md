@@ -165,7 +165,7 @@ public class ReportGeneratorService
 ### Consumer Side
 
 ```csharp
-public class ProcessReportHandler : IActionHandler<ProcessReportAction>
+public sealed class ProcessReportHandler : IActionHandler<ProcessReportAction>
 {
     private readonly IClaimCheckProvider _claimCheck;
 
@@ -174,8 +174,9 @@ public class ProcessReportHandler : IActionHandler<ProcessReportAction>
         _claimCheck = claimCheck;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         ProcessReportAction action,
+        IMessageContext context,
         CancellationToken ct)
     {
         // Retrieve payload if stored externally

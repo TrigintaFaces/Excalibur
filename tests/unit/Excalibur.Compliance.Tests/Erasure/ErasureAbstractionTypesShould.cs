@@ -259,7 +259,7 @@ public sealed class ErasureAbstractionTypesShould
 	public void Enumerate_all_erasure_request_statuses()
 	{
 		var statuses = Enum.GetValues<ErasureRequestStatus>();
-		statuses.Length.ShouldBe(10);
+		statuses.Length.ShouldBe(11);
 	}
 
 	[Fact]

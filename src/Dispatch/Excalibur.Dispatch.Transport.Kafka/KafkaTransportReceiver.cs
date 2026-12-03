@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 
 using Confluent.Kafka;
+
+using Excalibur.Dispatch.Transport.Decorators;
 
 using Microsoft.Extensions.Logging;
 
@@ -39,6 +42,9 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	private readonly KafkaPartitionProgress _progress;
 	private readonly KafkaOffsetSettler _settler;
 	private readonly KafkaPoisonRecordRouter _poison;
+	private readonly TimeProvider _timeProvider;
+	private readonly IReadOnlyList<string> _topics;
+	private volatile bool _subscribed;
 	private readonly ConcurrentDictionary<string, Receipt> _receipts = new(StringComparer.Ordinal);
 
 	/// <summary>
@@ -100,6 +106,11 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	/// batch, it is a receiver that returns nothing while reporting success, which no caller can tell
 	/// apart from an empty topic.
 	/// </exception>
+	/// <param name="timeProvider">The clock that paces a requeue. Defaults to the system clock.</param>
+	/// <param name="topics">
+	/// The topics the consumer subscribes to on the first receive. Empty when the caller subscribes the consumer
+	/// itself.
+	/// </param>
 	public KafkaTransportReceiver(
 		IConsumer<string, byte[]> consumer,
 		string source,
@@ -108,9 +119,13 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		bool decodeConfluentFraming = false,
 		KafkaPartitionProgress? progress = null,
 		KafkaPoisonRecordRouter? poison = null,
-		int maxBatchSize = DefaultMaxBatchSize)
+		int maxBatchSize = DefaultMaxBatchSize,
+		TimeProvider? timeProvider = null,
+		IReadOnlyList<string>? topics = null)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(maxBatchSize, 1);
+		_topics = topics ?? [];
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
 		Source = source ?? throw new ArgumentNullException(nameof(source));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -151,6 +166,8 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		{
 			return [];
 		}
+
+		EnsureSubscribed();
 
 		var messages = new List<TransportReceivedMessage>();
 
@@ -304,9 +321,98 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	}
 
 	/// <inheritdoc />
-	public Task RejectAsync(TransportReceivedMessage message, string? reason, bool requeue, CancellationToken cancellationToken)
+	public async Task RejectAsync(TransportReceivedMessage message, string? reason, bool requeue, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(message);
+		if (!requeue)
+		{
+			await DeadLetterAsync(message, reason, cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
+		await PaceRequeueAsync(message, cancellationToken).ConfigureAwait(false);
+		RequeueOrSettle(message, reason, requeue);
+	}
+
+	/// <summary>
+	/// Waits the redelivery backoff before a requeue: the broker cannot delay a redelivery, so an immediate
+	/// requeue replays a failing message at full speed. A cancelled caller ends the wait and the requeue
+	/// proceeds at once, so the message is never left unsettled by the wait.
+	/// </summary>
+	private async Task PaceRequeueAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
+	{
+		try
+		{
+			await Task.Delay(RedeliveryBackoff.For(message.DeliveryCount), _timeProvider, cancellationToken).ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+		}
+	}
+
+	/// <summary>
+	/// The dead-letter outcome. The record is copied to the dead-letter destination BEFORE its offset is
+	/// settled. With no destination configured the reject is refused and the record stays owed, because
+	/// committing past it would declare it dealt with while no copy exists anywhere.
+	/// </summary>
+	private async Task DeadLetterAsync(TransportReceivedMessage message, string? reason, CancellationToken cancellationToken)
+	{
+		string receiptHandle;
+		Receipt receipt;
+		lock (_progress.OperationGate)
+		{
+			receiptHandle = GetReceiptHandle(message);
+			receipt = GetSettlementReceipt(message, receiptHandle);
+		}
+
+		if (DeadLetterCopyMarker.IsMarked(message))
+		{
+			// A dead-letter decorator already took the copy; the original is settled.
+			RequeueOrSettle(message, reason, requeue: false);
+			return;
+		}
+
+		if (!_poison.HasDeadLetterDestination)
+		{
+			throw SettlementRefusal(
+				$"Kafka cannot reject receipt '{receiptHandle}' without requeue: no dead-letter destination is configured, so the record would be lost. It stays owed; acknowledge or requeue it.");
+		}
+
+		try
+		{
+			await _poison.DeadLetterRejectedAsync(ToDeadLetterMessage(message, receipt), reason, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			throw NativeSettlementFailure("dead-letter", ex);
+		}
+
+		RequeueOrSettle(message, reason, requeue: false);
+	}
+
+	private static TransportMessage ToDeadLetterMessage(TransportReceivedMessage message, Receipt receipt)
+	{
+		var copy = new TransportMessage
+		{
+			Id = string.Create(CultureInfo.InvariantCulture, $"{receipt.Partition.Topic}:{receipt.Partition.Partition.Value}:{receipt.Offset}"),
+			Body = message.Body,
+			ContentType = message.ContentType,
+			CorrelationId = message.CorrelationId,
+			Subject = message.PartitionKey,
+		};
+		foreach (var (key, value) in message.Properties)
+		{
+			copy.Properties[key] = value;
+		}
+
+		// The dead-letter topic is named after the source topic.
+		copy.Properties[Excalibur.Dispatch.Transport.Diagnostics.TransportTelemetryConstants.Tags.Source] = receipt.Partition.Topic;
+
+		return copy;
+	}
+
+	private void RequeueOrSettle(TransportReceivedMessage message, string? reason, bool requeue)
+	{
 		lock (_progress.OperationGate)
 		{
 			try
@@ -341,7 +447,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 					LogMessageRejected(message.Id, Source, reason ?? "no reason");
 				}
 
-				return Task.CompletedTask;
+				return;
 			}
 			catch (TransportSettlementException)
 			{
@@ -350,6 +456,27 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			catch (Exception ex)
 			{
 				throw NativeSettlementFailure("reject", ex);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Subscribes the consumer to the configured topics once, before the first poll. A consumer that is never
+	/// subscribed polls nothing, so a receiver registered without this returned no records at all.
+	/// </summary>
+	private void EnsureSubscribed()
+	{
+		if (_subscribed || _topics.Count == 0)
+		{
+			return;
+		}
+
+		lock (_progress.OperationGate)
+		{
+			if (!_subscribed)
+			{
+				_consumer.Subscribe(_topics);
+				_subscribed = true;
 			}
 		}
 	}
@@ -400,6 +527,12 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		if (serviceType == typeof(IConsumer<string, byte[]>))
 		{
 			return _consumer;
+		}
+
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// Kafka keeps no delivery count.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = _poison.HasDeadLetterDestination, ReportsDeliveryCount = false, PacesRedelivery = true };
 		}
 
 		if (serviceType == typeof(KafkaPartitionProgress))
@@ -522,9 +655,20 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		var correlationId = properties.TryGetValue(OutboxHeaderNames.CorrelationId, out var ci) ? ci as string : null;
 		var messageId = properties.TryGetValue("message-id", out var mi) ? mi as string : null;
 
-		return new TransportReceivedMessage
+		var received = new TransportReceivedMessage
 		{
-			Id = messageId ?? consumeResult.Message.Key ?? receiptHandle,
+			// The producer's message-id header, else the broker's append position. The partition KEY is
+			// deliberately NOT a fallback here: it is the entity id by Kafka convention, so it is shared by
+			// every message for that entity and is not an identifier OF A MESSAGE. It used to sit between
+			// these two, which preferred a non-injective value over an injective one -- and this property is
+			// documented as the unique identifier of the message, so anything landing here is taken at its
+			// word by whoever reads it next.
+			Id = messageId ?? receiptHandle,
+			// Kafka counts no deliveries, so DeliveryCount stays unknown (null). The identity is the producer's, else
+			// the record's position, which names the same record on every redelivery.
+			MessageId = messageId
+				?? (properties.TryGetValue("ce_id", out var ceId) ? ceId as string : null)
+				?? string.Create(CultureInfo.InvariantCulture, $"{consumeResult.Topic}:{consumeResult.Partition.Value}:{consumeResult.Offset.Value}"),
 			Body = MaterializeBody(consumeResult.Message.Value),
 			ContentType = contentType,
 			MessageType = messageType,
@@ -544,6 +688,11 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 				["kafka.receipt_entry"] = receipt,
 			},
 		};
+
+		// Cancelled when this consumer's tenure of the partition ends, so a handler on this record can stop
+		// while the partition's new owner runs it.
+		TransportDeliveryLease.Attach(received, _progress.GetTenureToken(consumeResult.TopicPartition));
+		return received;
 	}
 
 	private static string GetReceiptHandle(TransportReceivedMessage message)

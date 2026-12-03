@@ -269,7 +269,7 @@ public sealed class ContextFlowMetricsDepthCoverageShould : IDisposable
 
 	private static ContextFlowMetrics CreateMetrics()
 	{
-		return new ContextFlowMetrics(MsOptions.Create(new ContextObservabilityOptions()));
+		return new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), MsOptions.Create(new ContextObservabilityOptions()));
 	}
 
 	/// <summary>

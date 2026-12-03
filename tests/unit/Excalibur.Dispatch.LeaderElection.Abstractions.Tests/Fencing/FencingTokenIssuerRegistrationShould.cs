@@ -173,6 +173,8 @@ public sealed class FencingTokenIssuerRegistrationShould
         public string? LastResource { get; private set; }
         public CancellationToken LastToken { get; private set; }
         public Exception? Failure { get; set; }
+        public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+
         public ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken)
         { Observe(resourceId, cancellationToken); return ValueTask.FromResult(++_mark); }
         public ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)

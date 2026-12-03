@@ -123,6 +123,10 @@ internal sealed class ColdArchiveMigrationCoordinator
 	}
 
 	internal async Task<ColdArchiveMigrationObject?> ReadTypedAsync(KeyedTenantPartition tenant, string aggregateId,
+		string aggregateType, CancellationToken cancellationToken) =>
+		(await ReadValidatedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false))?.Archive;
+
+	internal async Task<ValidatedObject?> ReadValidatedTypedAsync(KeyedTenantPartition tenant, string aggregateId,
 		string aggregateType, CancellationToken cancellationToken)
 	{
 		ValidateIdentity(tenant, aggregateId, aggregateType, cancellationToken);
@@ -138,7 +142,7 @@ internal sealed class ColdArchiveMigrationCoordinator
 			throw new InvalidOperationException("The legacy archive has no completed migration receipt.");
 		}
 
-		return await ReadValidatedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+		return await ReadUnmigratedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<bool> TryVerifyPublishedRetryAsync(KeyedTenantPartition tenant, string aggregateId,
@@ -165,7 +169,7 @@ internal sealed class ColdArchiveMigrationCoordinator
 		_ = await ReadPublishedAsync(receipt, tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<ColdArchiveMigrationObject?> ReadPublishedAsync(ColdArchiveMigrationReceipt receipt,
+	private async Task<ValidatedObject?> ReadPublishedAsync(ColdArchiveMigrationReceipt receipt,
 		KeyedTenantPartition tenant, string aggregateId, string requestedType, CancellationToken cancellationToken)
 	{
 		if (receipt.FormatVersion != 1 || receipt.DigestAlgorithm != "SHA256"
@@ -184,27 +188,32 @@ internal sealed class ColdArchiveMigrationCoordinator
 			throw new InvalidOperationException("The retained legacy archive does not match the migration receipt.");
 		}
 
-		var sourceEvents = await _storage.DecodeAsync(source, cancellationToken).ConfigureAwait(false);
-		var baseline = ColdArchiveMigrationBaseline.Capture(tenant, aggregateId, receipt.AggregateType, sourceEvents);
+		var sourceDocument = await ValidateObjectAsync(source, tenant, aggregateId, receipt.AggregateType, cancellationToken).ConfigureAwait(false);
 		var migrated = await RequireObjectAsync(receipt.TypedKey, cancellationToken).ConfigureAwait(false);
-		baseline.VerifyPreservedBy(await _storage.DecodeAsync(migrated, cancellationToken).ConfigureAwait(false));
+		var migratedDocument = await ValidateObjectAsync(migrated, tenant, aggregateId, receipt.AggregateType, cancellationToken).ConfigureAwait(false);
+		ColdArchiveMigrationBaseline.VerifyPreservedBy(sourceDocument.Document, migratedDocument.Document, cancellationToken);
 		return string.Equals(requestedType, receipt.AggregateType, StringComparison.Ordinal)
-			? migrated
-			: await ReadValidatedTypedAsync(tenant, aggregateId, requestedType, cancellationToken).ConfigureAwait(false);
+			? migratedDocument
+			: await ReadUnmigratedTypedAsync(tenant, aggregateId, requestedType, cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<ColdArchiveMigrationObject?> ReadValidatedTypedAsync(KeyedTenantPartition tenant,
+	private async Task<ValidatedObject?> ReadUnmigratedTypedAsync(KeyedTenantPartition tenant,
 		string aggregateId, string aggregateType, CancellationToken cancellationToken)
 	{
 		var result = await _storage.ReadAsync(_storage.GetTypedKey(tenant, aggregateId, aggregateType), cancellationToken).ConfigureAwait(false);
-		if (result is not null)
-		{
-			var events = await _storage.DecodeAsync(result, cancellationToken).ConfigureAwait(false);
-			ColdArchiveBatch.ValidateStream(events, tenant, aggregateId, aggregateType);
-		}
-
-		return result;
+		cancellationToken.ThrowIfCancellationRequested();
+		return result is null ? null : await ValidateObjectAsync(result, tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 	}
+
+	private async Task<ValidatedObject> ValidateObjectAsync(ColdArchiveMigrationObject archive,
+		KeyedTenantPartition tenant, string aggregateId, string aggregateType, CancellationToken cancellationToken)
+	{
+		var json = await _storage.DecodeJsonAsync(archive, cancellationToken).ConfigureAwait(false);
+		return new ValidatedObject(archive, ColdArchiveRangeDecoder.Validate(json, tenant, aggregateId, aggregateType, cancellationToken));
+	}
+
+	/// <summary>Pairs the validated document with the exact stored bytes and conditional-write revision observed.</summary>
+	internal sealed record ValidatedObject(ColdArchiveMigrationObject Archive, ColdArchiveRangeDecoder.ValidatedArchive Document);
 
 	private async Task<ColdArchiveMigrationReceipt?> ReadReceiptAsync(KeyedTenantPartition tenant, string aggregateId,
 		CancellationToken cancellationToken)

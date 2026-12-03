@@ -40,6 +40,7 @@ internal sealed partial class ErasureHoldReevaluationProcessor : IErasureHoldRee
 	private readonly IErasureStore _store;
 	private readonly ILegalHoldService _legalHoldService;
 	private readonly ILogger<ErasureHoldReevaluationProcessor> _logger;
+	private readonly TimeProvider _timeProvider;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ErasureHoldReevaluationProcessor"/> class.
@@ -47,11 +48,14 @@ internal sealed partial class ErasureHoldReevaluationProcessor : IErasureHoldRee
 	/// <param name="store">The erasure store to read deferred requests from and write the resume to.</param>
 	/// <param name="legalHoldService">The authority asked whether a hold still blocks the request.</param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="timeProvider">The clock a pass judges hold lapse against. Defaults to <see cref="TimeProvider.System"/>.</param>
 	public ErasureHoldReevaluationProcessor(
 		IErasureStore store,
 		ILegalHoldService legalHoldService,
-		ILogger<ErasureHoldReevaluationProcessor> logger)
+		ILogger<ErasureHoldReevaluationProcessor> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_store = store ?? throw new ArgumentNullException(nameof(store));
 		_legalHoldService = legalHoldService ?? throw new ArgumentNullException(nameof(legalHoldService));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -86,6 +90,10 @@ internal sealed partial class ErasureHoldReevaluationProcessor : IErasureHoldRee
 			return 0;
 		}
 
+		// One instant for the whole pass: every deferred request is judged against the same lapse instant.
+		// The store is still read fresh per request, so a hold placed during the pass is observed.
+		var lapseEvaluatedAt = _timeProvider.GetUtcNow();
+
 		var resumed = 0;
 		foreach (var request in deferred.DistinctBy(static row => row.RequestId))
 		{
@@ -108,7 +116,7 @@ internal sealed partial class ErasureHoldReevaluationProcessor : IErasureHoldRee
 			try
 			{
 				var holdCheck = await _legalHoldService.CheckHoldsByHashAsync(
-					request.DataSubjectIdHash, request.TenantId, cancellationToken).ConfigureAwait(false);
+					request.DataSubjectIdHash, request.TenantId, lapseEvaluatedAt, cancellationToken).ConfigureAwait(false);
 
 				// A PARTIAL hold blocks this erasure exactly as a full one does, because neither mechanism
 				// the executor runs can exclude a category from destruction -- the subject key is scoped to

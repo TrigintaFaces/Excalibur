@@ -5,6 +5,7 @@
 #pragma warning disable IDE0270 // Null check can be simplified
 
 using Excalibur.Compliance;
+using Excalibur.Compliance.Erasure;
 
 namespace Excalibur.Testing.Conformance;
 
@@ -689,6 +690,65 @@ public abstract class DataInventoryStoreConformanceTestKit : ConformanceTestKit
 			{
 				throw new TestFixtureAssertionException(
 					$"GetDiscoveredLocationsAsync should return all locations for subject. Expected at least 2 but got {locations.Count}");
+			}
+		}
+		finally
+		{
+			await CleanupAsync().ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>
+	/// The data-subject hasher the store under test was constructed with.
+	/// </summary>
+	/// <remarks>
+	/// The erasure path holds only the subject's HASH, so the kit must compute the same hash the store
+	/// recorded under. A deriver that does not override this fails the hash-keyed arm loudly rather than
+	/// skipping it.
+	/// </remarks>
+	protected virtual IDataSubjectHasher? DataSubjectHasher => null;
+
+	/// <summary>
+	/// Verifies that a location recorded under a subject's raw identifier is found by the subject's HASH,
+	/// which is the only form the erasure execution path holds.
+	/// </summary>
+	public virtual async Task GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId()
+	{
+		var hasher = DataSubjectHasher ?? throw new TestFixtureAssertionException(
+			"Override DataSubjectHasher to return the hasher the store under test was constructed with.");
+		var store = CreateStore();
+		var subject = GenerateDataSubjectId();
+		var other = GenerateDataSubjectId();
+
+		try
+		{
+			await store.RecordDiscoveredLocationAsync(CreateLocation("Customers", "Email"), subject, CancellationToken.None)
+				.ConfigureAwait(false);
+			await store.RecordDiscoveredLocationAsync(CreateLocation("Customers", "Phone"), other, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			// LIVENESS. The erasure path reads by hash; a miss here leaves the location's key undestroyed.
+			var found = await GetQueryStore(store)
+				.GetDiscoveredLocationsByHashAsync(hasher.HashDataSubjectId(subject), CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (found.Count != 1 || found[0].FieldName != "Email")
+			{
+				throw new TestFixtureAssertionException(
+					$"A location recorded under the raw id must be found by the subject's hash; got {found.Count}. "
+					+ "Erasure holds only the hash, so a miss leaves that location's key undestroyed.");
+			}
+
+			// SAFETY. Hashing the hash again (the defect this read replaces) must not find anything.
+			var doubleHashed = await GetQueryStore(store)
+				.GetDiscoveredLocationsByHashAsync(
+					hasher.HashDataSubjectId(hasher.HashDataSubjectId(subject)), CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (doubleHashed.Count != 0)
+			{
+				throw new TestFixtureAssertionException(
+					"A hash-keyed read must compare the supplied hash as-is, not hash it again.");
 			}
 		}
 		finally

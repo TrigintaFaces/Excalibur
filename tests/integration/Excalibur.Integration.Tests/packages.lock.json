@@ -518,14 +518,6 @@
           "AWSSDK.Core": "[4.0.3.10, 5.0.0)"
         }
       },
-      "AWSSDK.Extensions.CborProtocol": {
-        "type": "Transitive",
-        "resolved": "4.0.0.36",
-        "contentHash": "iI9Sxkzb0UW8PspXwwjXT7Ex83fYWytQkgCH+7aFF46Z6vnQeqheCHe8gL7GWBBwF0/UTLAxh+aVJi4nGa4CUQ==",
-        "dependencies": {
-          "AWSSDK.Core": "4.0.3.29"
-        }
-      },
       "AWSSDK.SimpleSystemsManagement": {
         "type": "Transitive",
         "resolved": "4.0.6.11",
@@ -796,6 +788,11 @@
         "dependencies": {
           "JasperFx": "2.24.0"
         }
+      },
+      "Konscious.Security.Cryptography.Blake2": {
+        "type": "Transitive",
+        "resolved": "1.1.1",
+        "contentHash": "odwOyzj/J/lHJZNwFWJGU/LRecBShupAJ2S8TQqZfhUe9niHzu/voBYK5wuVKsvSpzbfupKQYZguVyIk1sgOkQ=="
       },
       "librdkafka.redist": {
         "type": "Transitive",
@@ -1399,6 +1396,27 @@
         "resolved": "0.7.3",
         "contentHash": "U9Ix4l4cl58Kzz1rJzj5hoVTjmbx1qGMwzAcbv1j/d3NzrFaESIurQyg+ow4mivCgkE3S413y+U9k4WdnEIkRA=="
       },
+      "aggregatehandlers": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Dispatch": "[1.0.0, )",
+          "Excalibur.EventSourcing.Handlers": "[1.0.0, )",
+          "Excalibur.EventSourcing.InMemory": "[1.0.0, )",
+          "Excalibur.Outbox.InMemory": "[1.0.0, )"
+        }
+      },
+      "CosmosDbEventStoreSample": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Dispatch": "[1.0.0, )",
+          "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Excalibur.Domain": "[1.0.0, )",
+          "Excalibur.EventSourcing": "[1.0.0, )",
+          "Excalibur.EventSourcing.Abstractions": "[1.0.0, )",
+          "Excalibur.EventSourcing.CosmosDb": "[1.0.0, )",
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
+        }
+      },
       "excalibur.a3": {
         "type": "Project",
         "dependencies": {
@@ -1471,6 +1489,13 @@
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )"
         }
       },
+      "excalibur.compliance.mongodb": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Compliance.Abstractions": "[1.0.0, )",
+          "MongoDB.Driver": "[3.11.1, )"
+        }
+      },
       "excalibur.data": {
         "type": "Project",
         "dependencies": {
@@ -1501,7 +1526,7 @@
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Excalibur.Saga": "[1.0.0, )",
-          "Microsoft.Azure.Cosmos": "[3.58.0, )"
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
         }
       },
       "excalibur.data.dataprocessing": {
@@ -1741,7 +1766,8 @@
         "dependencies": {
           "Excalibur.Dispatch": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Polly": "[8.6.6, )"
+          "Polly": "[8.6.6, )",
+          "Polly.Extensions": "[8.6.6, )"
         }
       },
       "excalibur.dispatch.serialization.memorypack": {
@@ -1775,6 +1801,7 @@
           "Excalibur.Domain": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Excalibur.EventSourcing.Abstractions": "[1.0.0, )",
+          "Excalibur.EventSourcing.InMemory": "[1.0.0, )",
           "Excalibur.Outbox.CosmosDb": "[1.0.0, )",
           "Excalibur.Outbox.DynamoDb": "[1.0.0, )",
           "Excalibur.Outbox.ElasticSearch": "[1.0.0, )",
@@ -1813,10 +1840,7 @@
       "excalibur.dispatch.transport.awssqs": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.CloudWatch": "[4.0.9.4, )",
-          "AWSSDK.DynamoDBv2": "[4.0.17.9, )",
           "AWSSDK.EventBridge": "[4.0.5.26, )",
-          "AWSSDK.S3": "[4.0.21.2, )",
           "AWSSDK.SQS": "[4.0.2.25, )",
           "AWSSDK.Scheduler": "[4.0.2.24, )",
           "AWSSDK.SimpleNotificationService": "[4.0.2.27, )",
@@ -1825,8 +1849,7 @@
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Resilience.Polly": "[1.0.0, )",
           "Excalibur.Dispatch.Transport.Abstractions": "[1.0.0, )",
-          "Polly": "[8.6.6, )",
-          "StackExchange.Redis": "[2.12.14, )"
+          "Polly": "[8.6.6, )"
         }
       },
       "excalibur.dispatch.transport.azureservicebus": {
@@ -1840,10 +1863,7 @@
           "CloudNative.CloudEvents": "[2.8.0, )",
           "Excalibur.Dispatch": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Transport.Abstractions": "[1.0.0, )",
-          "OpenTelemetry": "[1.15.3, )",
-          "OpenTelemetry.Api": "[1.15.3, )",
-          "Polly": "[8.6.6, )"
+          "Excalibur.Dispatch.Transport.Abstractions": "[1.0.0, )"
         }
       },
       "excalibur.dispatch.transport.googlepubsub": {
@@ -1859,7 +1879,6 @@
           "OpenTelemetry": "[1.15.3, )",
           "OpenTelemetry.Api": "[1.15.3, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.15.3, )",
-          "Polly": "[8.6.6, )",
           "Snappier": "[1.3.1, )"
         }
       },
@@ -1879,8 +1898,7 @@
           "Confluent.SchemaRegistry": "[2.14.0, )",
           "Excalibur.Dispatch": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Transport.Abstractions": "[1.0.0, )",
-          "Polly": "[8.6.6, )"
+          "Excalibur.Dispatch.Transport.Abstractions": "[1.0.0, )"
         }
       },
       "excalibur.dispatch.transport.mqtt": {
@@ -1966,7 +1984,7 @@
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Data.CosmosDb": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
-          "Microsoft.Azure.Cosmos": "[3.58.0, )"
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
         }
       },
       "excalibur.eventsourcing.dynamodb": {
@@ -1996,6 +2014,15 @@
           "Polly": "[8.6.6, )"
         }
       },
+      "excalibur.eventsourcing.handlers": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Data.Abstractions": "[1.0.0, )",
+          "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Excalibur.Domain": "[1.0.0, )",
+          "Excalibur.EventSourcing.Abstractions": "[1.0.0, )"
+        }
+      },
       "excalibur.eventsourcing.inmemory": {
         "type": "Project",
         "dependencies": {
@@ -2018,7 +2045,6 @@
           "Dapper": "[2.1.89, )",
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Serialization.MemoryPack": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Oracle.ManagedDataAccess.Core": "[23.8.0, )"
         }
@@ -2030,7 +2056,6 @@
           "Dapper": "[2.1.89, )",
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Serialization.MemoryPack": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Npgsql": "[10.0.2, )"
         }
@@ -2050,7 +2075,6 @@
           "Dapper": "[2.1.89, )",
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Serialization.MemoryPack": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Microsoft.Data.Sqlite": "[10.0.13, )"
         }
@@ -2062,7 +2086,6 @@
           "Dapper": "[2.1.89, )",
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
-          "Excalibur.Dispatch.Serialization.MemoryPack": "[1.0.0, )",
           "Excalibur.EventSourcing": "[1.0.0, )",
           "Microsoft.Data.SqlClient": "[7.1.1, )"
         }
@@ -2115,7 +2138,7 @@
           "Excalibur.Data.CosmosDb": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Excalibur.Inbox": "[1.0.0, )",
-          "Microsoft.Azure.Cosmos": "[3.58.0, )"
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
         }
       },
       "excalibur.inbox.dynamodb": {
@@ -2326,7 +2349,7 @@
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Data.CosmosDb": "[1.0.0, )",
           "Excalibur.Outbox": "[1.0.0, )",
-          "Microsoft.Azure.Cosmos": "[3.58.0, )"
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
         }
       },
       "excalibur.outbox.dynamodb": {
@@ -2440,7 +2463,7 @@
           "Excalibur.Data.CosmosDb": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Excalibur.Saga": "[1.0.0, )",
-          "Microsoft.Azure.Cosmos": "[3.58.0, )"
+          "Microsoft.Azure.Cosmos": "[3.64.0, )"
         }
       },
       "excalibur.saga.dynamodb": {
@@ -2500,6 +2523,36 @@
           "Excalibur.Data.Abstractions": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Excalibur.Saga": "[1.0.0, )",
+          "Microsoft.Data.SqlClient": "[7.1.1, )"
+        }
+      },
+      "excalibur.security": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Compliance.Abstractions": "[1.0.0, )",
+          "Excalibur.Dispatch": "[1.0.0, )",
+          "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Excalibur.Security.Abstractions": "[1.0.0, )",
+          "FluentValidation": "[12.1.1, )",
+          "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
+          "Microsoft.IdentityModel.Tokens": "[8.17.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.17.0, )"
+        }
+      },
+      "excalibur.security.abstractions": {
+        "type": "Project"
+      },
+      "excalibur.security.redis": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Security": "[1.0.0, )",
+          "StackExchange.Redis": "[2.12.14, )"
+        }
+      },
+      "excalibur.security.sqlserver": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Security": "[1.0.0, )",
           "Microsoft.Data.SqlClient": "[7.1.1, )"
         }
       },
@@ -2563,6 +2616,30 @@
           "Excalibur.EventSourcing.Abstractions": "[1.0.0, )"
         }
       },
+      "excalibur.workflows.mongodb": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Workflows.Abstractions": "[1.0.0, )",
+          "MongoDB.Driver": "[3.11.1, )"
+        }
+      },
+      "excalibur.workflows.postgres": {
+        "type": "Project",
+        "dependencies": {
+          "Excalibur.Data.Abstractions": "[1.0.0, )",
+          "Excalibur.Workflows.Abstractions": "[1.0.0, )",
+          "Npgsql": "[10.0.2, )"
+        }
+      },
+      "excalibur.workflows.sqlserver": {
+        "type": "Project",
+        "dependencies": {
+          "Dapper": "[2.1.89, )",
+          "Excalibur.Data.SqlServer": "[1.0.0, )",
+          "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Excalibur.Workflows.Abstractions": "[1.0.0, )"
+        }
+      },
       "tests.shared": {
         "type": "Project",
         "dependencies": {
@@ -2582,6 +2659,7 @@
           "Excalibur.Saga": "[1.0.0, )",
           "FakeItEasy": "[9.0.1, )",
           "Microsoft.AspNetCore.Mvc.Testing": "[10.0.13, )",
+          "Microsoft.Azure.Cosmos": "[3.64.0, )",
           "Microsoft.Data.SqlClient": "[7.1.1, )",
           "Microsoft.EntityFrameworkCore.InMemory": "[10.0.13, )",
           "Microsoft.Extensions.TimeProvider.Testing": "[10.5.0, )",
@@ -2677,16 +2755,6 @@
         "contentHash": "DDehPLD6mjb1MWRPa8gtJqdA8RQ6NxyoX1eQ5gnUleAHWgTp9bf450AaAnvtL6DUQpbZCjlKcMxQbhh4WVFqAw==",
         "dependencies": {
           "System.ServiceProcess.ServiceController": "8.0.0"
-        }
-      },
-      "AWSSDK.CloudWatch": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.9.4, )",
-        "resolved": "4.0.9.4",
-        "contentHash": "GJrUTWU0BabdJt06ymuy+ls1cFOkANMA+fioPvuwEE2JQt9eGC4a99tvcAZ78y63eg8TwUc0AdkeNDYqC6e3PA==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.3.29, 5.0.0)",
-          "AWSSDK.Extensions.CborProtocol": "[4.0.0.36, 5.0.0)"
         }
       },
       "AWSSDK.Core": {
@@ -3000,6 +3068,15 @@
           "System.Reflection.TypeExtensions": "4.5.1"
         }
       },
+      "Konscious.Security.Cryptography.Argon2": {
+        "type": "CentralTransitive",
+        "requested": "[1.3.1, )",
+        "resolved": "1.3.1",
+        "contentHash": "T+OAGwzYYXftahpOxO7J4xA5K6urxwGnWQf3M+Jpi+76Azv/0T3M5SuN+h7/QvXuiqNw3ZEZ5QqVLI5ygDAylw==",
+        "dependencies": {
+          "Konscious.Security.Cryptography.Blake2": "1.1.1"
+        }
+      },
       "Marten": {
         "type": "CentralTransitive",
         "requested": "[9.13.0, )",
@@ -3053,9 +3130,9 @@
       },
       "Microsoft.Azure.Cosmos": {
         "type": "CentralTransitive",
-        "requested": "[3.58.0, )",
-        "resolved": "3.58.0",
-        "contentHash": "YuqS7w7URMizfavitu2wBz51n5JhlBZlFEUD01JMqYf9JWpKA2DS/JuJYdmM+/Hov3fmpxeP41ONi8IY1J22Ew==",
+        "requested": "[3.64.0, )",
+        "resolved": "3.64.0",
+        "contentHash": "4aXl5AgXiLMR7Y1/XPYcNsfjSub8hffiNAvcfOtKrLVLGW2sD6aYvEhjv0tWiBeokBzIwtKK2lQYi0JsGUsqzA==",
         "dependencies": {
           "Azure.Core": "1.44.1",
           "Microsoft.Bcl.AsyncInterfaces": "6.0.0",
@@ -3304,6 +3381,15 @@
         "requested": "[8.6.6, )",
         "resolved": "8.6.6",
         "contentHash": "czKHYJ6uGowPijuZt4kgF4njfGvWxVZ8mKBcrZ9iEtwDe9HKdF0ug6p6TwUG8EHuuufgbDU//rSBFebt5/0Fyw==",
+        "dependencies": {
+          "Polly.Core": "8.6.6"
+        }
+      },
+      "Polly.Extensions": {
+        "type": "CentralTransitive",
+        "requested": "[8.6.6, )",
+        "resolved": "8.6.6",
+        "contentHash": "hUhiTVtJud5PhVmt6bnns164wn5BPLzdzXIu09aZOHf/1NiHYgL+wzpQpvj00Fhcp0OYnFaVMcolMYQjxtVKrg==",
         "dependencies": {
           "Polly.Core": "8.6.6"
         }

@@ -241,6 +241,15 @@ namespace Excalibur.Compliance {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to The key-management provider returned key handle '{0}' for a request for '{1}'..
+        /// </summary>
+        internal static string AesGcmEncryptionProvider_KeyHandleSubstituted {
+            get {
+                return ResourceManager.GetString("AesGcmEncryptionProvider_KeyHandleSubstituted", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Key status '{0}' does not allow encryption..
         /// </summary>
         internal static string AesGcmEncryptionProvider_KeyStatusNotAllowedForEncryption {
@@ -870,23 +879,7 @@ namespace Excalibur.Compliance {
             }
         }
 
-        /// <summary>
-        ///   Looks up a localized string similar to TenantId is required for Tenant scope.
-        /// </summary>
-        internal static string ErasureService_TenantIdRequiredForScope {
-            get {
-                return ResourceManager.GetString("ErasureService_TenantIdRequiredForScope", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to DataCategories must be specified for Selective scope.
-        /// </summary>
-        internal static string ErasureService_DataCategoriesRequired {
-            get {
-                return ResourceManager.GetString("ErasureService_DataCategoriesRequired", resourceCulture);
-            }
-        }
         /// <summary>
         ///   Looks up a localized string similar to Already in failover mode. Use FailbackToPrimaryAsync to return to primary..
         /// </summary>

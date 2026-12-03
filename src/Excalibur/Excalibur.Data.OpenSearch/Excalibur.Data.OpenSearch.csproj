@@ -10,6 +10,7 @@
     <!-- PublicAPI baseline populated (A.10) -->
     <!-- NoWarn RS0016/RS0017 removed: baseline being populated -->
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="OpenSearch.Client" />

@@ -335,7 +335,7 @@ public sealed partial class TransactionMiddleware : IDispatchMiddleware
 	/// Internal structure to hold transaction configuration.
 	/// </summary>
 	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-	private readonly record struct TransactionConfiguration(
+	internal readonly record struct TransactionConfiguration(
 		IsolationLevel IsolationLevel,
 		TimeSpan Timeout,
 		bool EnableDistributedTransactions);

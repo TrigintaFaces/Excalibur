@@ -15,8 +15,9 @@ namespace Excalibur.EventSourcing.Sharding;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Registered as Scoped when <c>IEventSourcingBuilder.EnableTenantSharding(...)</c> is called.
-/// All <see cref="IEventStore"/> methods route transparently.
+/// Registered as a singleton router with an unkeyed scoped alias and a keyed default singleton alias
+/// when <c>IEventSourcingBuilder.EnableTenantSharding(...)</c> is called.
+/// Ordinary <see cref="IEventStore"/> methods route using the current tenant.
 /// </para>
 /// <para>
 /// Store instances are cached per shard ID via <see cref="ITenantStoreResolver{TStore}"/>
@@ -30,7 +31,7 @@ namespace Excalibur.EventSourcing.Sharding;
 /// not claim they do.
 /// </para>
 /// </remarks>
-internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
+internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure, ITenantShardRoutedStore
 {
 	private readonly ITenantStoreResolver<IEventStore> _resolver;
 	private readonly ITenantContext _tenantContext;
@@ -76,7 +77,7 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
 	public ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -106,14 +107,14 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
 		=> RequireErasure(ResolveStore()).IsErasedAsync(aggregateId, aggregateType, cancellationToken);
 
 	/// <summary>
-	/// Resolves the <see cref="IEventStoreErasure"/> capability, routed to the ambient tenant's own shard
-	/// rather than declared unconditionally by this router's static type.
+	/// Resolves optional capabilities through the ambient tenant's outer shard store.
 	/// </summary>
 	/// <param name="serviceType">The capability interface being resolved.</param>
 	/// <returns>
 	/// This router when <paramref name="serviceType"/> is <see cref="IEventStoreErasure"/> and the ambient
 	/// tenant's resolved shard provides it; the router itself when <paramref name="serviceType"/> is
-	/// <see cref="IEventStore"/>; otherwise <see langword="null"/>.
+	/// <see cref="IEventStore"/>; a mediated bounded reader or transactional view when the selected
+	/// outer store supports that capability; otherwise <see langword="null"/>.
 	/// </returns>
 	/// <remarks>
 	/// A plain type test (<c>this is IEventStoreErasure</c>) would read this class's unconditional interface
@@ -123,11 +124,23 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
 	/// cannot erase truthfully answers <see langword="null"/>. Resolving requires an ambient tenant, so this
 	/// probe fails closed with <see cref="TenantRequiredException"/> exactly as every other operation on
 	/// this store does — there is no shard-independent answer to "can this router erase".
+	/// A bounded reader captures the tenant and outer store binding at resolution. Every read requires
+	/// the same authorized tenant and outer binding; it never redirects an existing run to another store.
+	/// This check is not a migration fence and cannot detect changes hidden inside the same binding,
+	/// or a binding replaced and restored between observations.
 	/// </remarks>
 	/// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is <see langword="null"/>.</exception>
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+
+		if (serviceType == typeof(IEventStoreStreamReader))
+		{
+			var tenant = KeyedTenantPartition.FromContext(_tenantContext);
+			var store = _resolver.Resolve(tenant.TenantId);
+			return store.GetService(serviceType) is IEventStoreStreamReader reader
+				? new TenantRoutingStreamReader(this, tenant, store, reader) : null;
+		}
 
 		if (serviceType == typeof(IEventStoreErasure))
 		{
@@ -156,6 +169,45 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
 		return serviceType.IsInstanceOfType(this) ? this : null;
 	}
 
+	// A bounded stream run has an explicit address and must not silently switch history between pages.
+	// Compare the outer store, not just a shared provider marker: replacement wrappers may restrict access.
+	private sealed class TenantRoutingStreamReader(
+		TenantRoutingEventStore owner, KeyedTenantPartition capturedTenant, IEventStore capturedStore,
+		IEventStoreStreamReader capturedReader) : IEventStoreStreamReader
+	{
+		public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, CancellationToken cancellationToken)
+		{
+			RequireCapturedRoute(tenant, cancellationToken);
+			return capturedReader.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken);
+		}
+
+		public ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			RequireCapturedRoute(tenant, cancellationToken);
+			return capturedReader.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount, cancellationToken);
+		}
+
+		private void RequireCapturedRoute(KeyedTenantPartition tenant, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(tenant);
+			cancellationToken.ThrowIfCancellationRequested();
+			var authorized = KeyedTenantPartition.FromContext(owner._tenantContext);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!capturedTenant.Equals(tenant) || !capturedTenant.Equals(authorized))
+			{
+				throw new InvalidOperationException("The bounded reader belongs to a different tenant scope.");
+			}
+			var current = owner._resolver.Resolve(capturedTenant.TenantId);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!ReferenceEquals(current, capturedStore))
+			{
+				throw new InvalidOperationException("The tenant's outer event-store binding changed. Resolve a new bounded reader before reading another stream run.");
+			}
+		}
+	}
+
 	/// <summary>
 	/// Routes a transactional append+outbox to the ambient tenant's shard, resolving the shard per call.
 	/// </summary>
@@ -169,7 +221,7 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure
 		public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)

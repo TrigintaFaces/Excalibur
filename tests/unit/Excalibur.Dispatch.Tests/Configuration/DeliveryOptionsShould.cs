@@ -102,14 +102,11 @@ public sealed class DeliveryOptionsShould
 		var options = new InboxOptions();
 
 		// Assert
-		options.DuplicateBehavior.ShouldBe(SkipBehavior.Silent);
 		options.Capacity.PerRunTotal.ShouldBe(1000);
 		options.Capacity.QueueCapacity.ShouldBe(1000);
 		options.Capacity.ProducerBatchSize.ShouldBe(100);
 		options.Capacity.ConsumerBatchSize.ShouldBe(100);
 		options.MaxAttempts.ShouldBe(5);
-		options.DefaultMessageTimeToLive.ShouldBeNull();
-		options.Deduplication.ShouldNotBeNull();
 		options.Capacity.ParallelProcessingDegree.ShouldBe(1);
 		options.BatchTuning.EnableDynamicBatchSizing.ShouldBeFalse();
 		options.BatchTuning.MinBatchSize.ShouldBe(10);
@@ -251,7 +248,6 @@ public sealed class DeliveryOptionsShould
 		options.ProducerBatchSize.ShouldBe(100);
 		options.ConsumerBatchSize.ShouldBe(100);
 		options.MaxAttempts.ShouldBe(5);
-		options.DefaultMessageTimeToLive.ShouldBeNull();
 		options.BatchProcessing.ParallelProcessingDegree.ShouldBe(1);
 		options.BatchProcessing.EnableDynamicBatchSizing.ShouldBeFalse();
 		options.BatchProcessing.MinBatchSize.ShouldBe(10);

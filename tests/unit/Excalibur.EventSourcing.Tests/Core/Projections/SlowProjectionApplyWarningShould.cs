@@ -98,8 +98,8 @@ public sealed class SlowProjectionApplyWarningShould
 		{ GlobalPosition = 1 };
 		A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily((GlobalStreamPosition position, int _, CancellationToken _) =>
-				new ValueTask<IReadOnlyList<StoredEvent>>(
-					position.Position >= 1 ? [] : new[] { stored }));
+				new ValueTask<IReadOnlyList<PositionedEvent>>((
+					position.Position >= 1 ? [] : new[] { stored }).AtTheirPositions()));
 
 		var serializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));

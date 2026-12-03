@@ -41,14 +41,17 @@ public sealed class SqlServerEventStoreCommitOutcomeShould(SqlServerEventStoreCo
 	/// Verifies a lost commit acknowledgement is reported as Unknown on both sides of the commit.
 	/// </summary>
 	/// <param name="committed">Whether the injected fault is raised after the commit really landed.</param>
+	/// <param name="interveningWriter">Whether another writer commits after this transaction rolls back.</param>
 	/// <returns>A task representing the asynchronous operation.</returns>
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public async Task ReportUnknownWhenTheCommitAcknowledgementIsLost(bool committed)
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public async Task ReportUnknownWhenTheCommitAcknowledgementIsLost(bool committed, bool interveningWriter)
 	{
 		await InitializeAsync().ConfigureAwait(true);
 		var id = Guid.NewGuid().ToString("N");
+		var interveningEventId = Guid.NewGuid().ToString("N");
 		var store = new SqlServerEventStore(
 			fixture.ConnectionString,
 			NullLogger<SqlServerEventStore>.Instance,
@@ -59,6 +62,15 @@ public sealed class SqlServerEventStoreCommitOutcomeShould(SqlServerEventStoreCo
 				if (committed)
 				{
 					await transaction.CommitAsync(token).ConfigureAwait(false);
+				}
+				else if (interveningWriter)
+				{
+					await transaction.RollbackAsync(token).ConfigureAwait(false);
+					var other = new SqlServerEventStore(fixture.ConnectionString,
+						NullLogger<SqlServerEventStore>.Instance, SingleTenantTestContext.Instance);
+					var won = await other.AppendAsync(id, "CommitOutcome",
+						[new TestDomainEvent { AggregateId = id, EventId = interveningEventId, Data = "another-writer" }], -1, token).ConfigureAwait(false);
+					won.Outcome.ShouldBe(AppendOutcome.Committed);
 				}
 
 				// A connection reset, a command timeout, or a pause past the client timeout all arrive
@@ -78,7 +90,7 @@ public sealed class SqlServerEventStoreCommitOutcomeShould(SqlServerEventStoreCo
 		result.Outcome.ShouldNotBe(
 			AppendOutcome.Failed,
 			"Failed asserts nothing was written, which this store cannot establish once the commit was sent");
-		result.IsConcurrencyConflict.ShouldBeFalse("no other writer took this version");
+		result.IsConcurrencyConflict.ShouldBeFalse("another writer's version cannot establish the fate of a dispatched commit");
 
 		// The two sides differ, and the difference is the probe earning its round trip rather than a
 		// weaker answer being tolerated. When the commit landed, the store reads its OWN events back by
@@ -100,7 +112,11 @@ public sealed class SqlServerEventStoreCommitOutcomeShould(SqlServerEventStoreCo
 		// durable when the fault followed a real commit, so Failed would have been a falsehood about
 		// state the caller can go and read.
 		var loaded = await store.LoadAsync(id, "CommitOutcome", CancellationToken.None).ConfigureAwait(true);
-		loaded.Count.ShouldBe(committed ? 1 : 0);
+		loaded.Count.ShouldBe(committed || interveningWriter ? 1 : 0);
+		if (interveningWriter)
+		{
+			loaded.Single().EventId.ShouldBe(interveningEventId);
+		}
 	}
 
 	// SqlException cannot be constructed directly, and the store's catch filter is an allow-list of

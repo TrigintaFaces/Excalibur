@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Tests.Shared.Fixtures;
+
 using Excalibur.Dispatch;
 using MsOptions = Microsoft.Extensions.Options.Options;
 using System.Text.Json;
@@ -37,54 +39,10 @@ public sealed class CosmosDbEventStoreTelemetryTestFixture : IAsyncLifetime, IDi
 	private CosmosClient? _cosmosClient;
 	private Database? _database;
 
-	private static bool IsTransientCosmosFailure(Exception exception)
-	{
-		if (exception is CosmosException cosmosException)
-		{
-			return cosmosException.StatusCode is HttpStatusCode.RequestTimeout
-				or HttpStatusCode.TooManyRequests
-				or HttpStatusCode.ServiceUnavailable;
-		}
-
-		if (exception is TimeoutException or TaskCanceledException or HttpRequestException)
-		{
-			return true;
-		}
-
-		return exception.InnerException is not null && IsTransientCosmosFailure(exception.InnerException);
-	}
-
-	private static async Task<T> ExecuteWithTransientRetryAsync<T>(
-		Func<Task<T>> operation,
-		int maxAttempts = 4,
-		TimeSpan? initialDelay = null)
-	{
-		ArgumentNullException.ThrowIfNull(operation);
-		var delay = initialDelay ?? TimeSpan.FromMilliseconds(250);
-
-		Exception? lastException = null;
-		for (var attempt = 1; attempt <= maxAttempts; attempt++)
-		{
-			try
-			{
-				return await operation().ConfigureAwait(false);
-			}
-			catch (Exception ex) when (IsTransientCosmosFailure(ex) && attempt < maxAttempts)
-			{
-				lastException = ex;
-				await Task.Delay(delay).ConfigureAwait(false);
-				delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 2000));
-			}
-			catch (Exception ex) when (IsTransientCosmosFailure(ex))
-			{
-				lastException = ex;
-				break;
-			}
-		}
-
-		throw lastException ?? new InvalidOperationException("Transient retry failed without captured exception.");
-	}
-
+	// The transient-failure policy lives in Tests.Shared.Fixtures.CosmosTransientFailure now. It used to
+	// be two private static members of THIS class, which is why eight other Cosmos fixtures had no 503
+	// policy at all: the knowledge existed in the tree and was structurally unavailable to the code that
+	// needed it, so which retry semantics a fixture got was decided by accident of authorship.
 	/// <summary>
 	/// Initializes a new instance of the <see cref="CosmosDbEventStoreTelemetryTestFixture"/> class.
 	/// </summary>
@@ -201,7 +159,7 @@ public sealed class CosmosDbEventStoreTelemetryTestFixture : IAsyncLifetime, IDi
 				.Build();
 
 			// Create database
-			var databaseResponse = await ExecuteWithTransientRetryAsync(
+			var databaseResponse = await CosmosTransientFailure.ExecuteAsync(
 				() => _cosmosClient.CreateDatabaseIfNotExistsAsync(DatabaseName))
 				.ConfigureAwait(false);
 			_database = databaseResponse.Database;
@@ -261,13 +219,13 @@ public sealed class CosmosDbEventStoreTelemetryTestFixture : IAsyncLifetime, IDi
 		{
 			// Drop and let the store recreate on next test
 			var container = _database.GetContainer(ContainerName);
-			_ = await ExecuteWithTransientRetryAsync(() => container.DeleteContainerAsync()).ConfigureAwait(false);
+			_ = await CosmosTransientFailure.ExecuteAsync(() => container.DeleteContainerAsync()).ConfigureAwait(false);
 		}
 		catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
 		{
 			// Container doesn't exist, that's fine
 		}
-		catch (Exception ex) when (IsTransientCosmosFailure(ex))
+		catch (Exception ex) when (CosmosTransientFailure.IsTransient(ex))
 		{
 			// Best-effort cleanup in CI: transient emulator overload should not fail tests.
 		}

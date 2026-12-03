@@ -6,6 +6,7 @@ using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -32,12 +33,32 @@ public sealed partial class DefaultCacheKeyBuilder(DispatchJsonSerializer serial
 	private const int SerializationFallbackEventId = 2551;
 	private const int IncompleteIdentityEventId = 2552;
 
+	// Unreachable from SegmentedKey.Escape, which always encodes '%' as "%25".
+	private const string MissingIdentitySegment = "%";
+
 	private static readonly ConcurrentDictionary<Type, bool> LossyIdentityTypes = new();
 	private readonly ILogger<DefaultCacheKeyBuilder> _logger = logger ?? NullLogger<DefaultCacheKeyBuilder>.Instance;
 
+	/// <summary>
+	/// Whether a non-<see cref="ICacheable"/> action may be keyed by reflection-based serialization: only where the runtime
+	/// supports it (dynamic code, and System.Text.Json reflection enabled), the feature switches
+	/// <see cref="DispatchJsonSerializer"/> uses. Under Native AOT or a trimmed publish it is off and such an action is not
+	/// cached; an action opts into caching there by declaring <see cref="ICacheable"/> and stating its own key.
+	/// </summary>
+	internal static readonly bool ReflectionDerivedKeysSupported =
+		RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault;
+
+	/// <summary>
+	/// Gets a value indicating whether this instance derives keys for non-<see cref="ICacheable"/> actions by serialization.
+	/// Tests set it to exercise the Native AOT behaviour on a JIT runtime.
+	/// </summary>
+	internal bool ReflectionDerivedKeysEnabled { get; init; } = ReflectionDerivedKeysSupported;
+
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Cache key generation may use JSON serialization which requires unreferenced code")]
-	[RequiresDynamicCode("Cache key generation may use JSON serialization which requires dynamic code generation")]
+	/// <remarks>
+	/// AOT-safe by default: a declared <see cref="ICacheable"/> key needs no reflection, and the serialization-derived key for
+	/// any other action is taken only where reflection-based serialization is supported.
+	/// </remarks>
 	public string? CreateKey(IDispatchAction action, IMessageContext context)
 	{
 		ArgumentNullException.ThrowIfNull(action);
@@ -72,15 +93,25 @@ public sealed partial class DefaultCacheKeyBuilder(DispatchJsonSerializer serial
 	/// </summary>
 	private static string BuildIdentityKey(string baseKey, string? tenantId, string? userId)
 	{
-		var tenant = tenantId ?? "global";
-		var user = userId ?? "anonymous";
-
 		// Composed, not interpolated. TWO of these three terms are consumer-supplied identities and the
 		// result is then hashed, so a raw join lets one tenant's identity absorb the separator and land
 		// on another tenant's key -- serving one tenant a response cached for another. The hash makes
 		// that collision unrecoverable rather than merely visible.
-		return SegmentedKey.Compose(tenant, user, baseKey);
+		//
+		// A MISSING tenant or user is the reserved segment below, written raw. Every present identity goes
+		// through SegmentedKey.Escape, which turns '%' into "%25", so no real identifier can encode to a lone
+		// '%'. A readable default ("global", "anonymous") was a value a real tenant or user could carry, and
+		// then an untenanted call shared its entries.
+		return string.Concat(
+			EncodeIdentity(tenantId),
+			SegmentedKey.Separator.ToString(),
+			EncodeIdentity(userId),
+			SegmentedKey.Separator.ToString(),
+			SegmentedKey.Escape(baseKey));
 	}
+
+	private static string EncodeIdentity(string? identity) =>
+		identity is null ? MissingIdentitySegment : SegmentedKey.Escape(identity);
 
 	/// <summary>
 	/// Resolves the base cache key for <paramref name="action" />, or <see langword="null" /> when no cache
@@ -92,8 +123,6 @@ public sealed partial class DefaultCacheKeyBuilder(DispatchJsonSerializer serial
 	/// cannot be resolved, when the runtime type has no <see cref="System.Type.FullName" />, or when a
 	/// non-cacheable action cannot be serialized. Never throws for a "cannot derive a key" condition.
 	/// </returns>
-	[RequiresUnreferencedCode("Cache key generation may use JSON serialization which requires unreferenced code")]
-	[RequiresDynamicCode("Cache key generation may use JSON serialization which requires dynamic code generation")]
 	private string? ResolveBaseKey(IDispatchAction action)
 	{
 		switch (TryGetDeclaredCacheKey(action, out var cacheKey))
@@ -107,9 +136,22 @@ public sealed partial class DefaultCacheKeyBuilder(DispatchJsonSerializer serial
 				// default serialization is NOT its cache identity, so guessing one risks a false cross-request hit.
 				return null;
 
+			case CacheKeySource.NotCacheable when !ReflectionDerivedKeysEnabled:
+				// Native AOT / trimmed: no reflection-based key. Skip caching rather than guess one.
+				return null;
+
 			default:
 				// Not ICacheable: derive a content-stable key from serialization. Fail open — an unnamed or
-				// unserializable action yields null (skip) rather than failing the request.
+				// unserializable action yields null (skip) rather than failing the request. Reached only when
+				// ReflectionDerivedKeysEnabled, which is off unless dynamic code and STJ reflection are supported.
+				// The switches are tested again here, inline, because the ahead-of-time compiler removes a branch
+				// only when its condition is a feature switch it can substitute; a value read from a field is not.
+				if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
+				{
+					return null;
+				}
+
+#pragma warning disable IL2026, IL3050 // Guarded by the feature switches tested immediately above.
 				var actionType = action.GetType();
 				var fullName = actionType.FullName;
 				if (fullName is null)
@@ -136,6 +178,7 @@ public sealed partial class DefaultCacheKeyBuilder(DispatchJsonSerializer serial
 					LogSerializationFallback(action.GetType().Name, ex.GetType().Name);
 					return null;
 				}
+#pragma warning restore IL2026, IL3050
 		}
 	}
 

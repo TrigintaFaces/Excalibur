@@ -17,27 +17,28 @@ namespace Excalibur.EventSourcing.Tests.Core.Subscriptions;
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Contract")]
 public sealed class EventSubscriptionManagerDepthShould
 {
 	[Fact]
 	public void Constructor_ThrowsArgumentNullException_WhenEventStoreIsNull()
 	{
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(null!, A.Fake<IEventSerializer>(), NullLoggerFactory.Instance));
+			new EventSubscriptionManager(null!, A.Fake<IEventSerializer>(), NullLoggerFactory.Instance, UntenantedContext.Instance));
 	}
 
 	[Fact]
 	public void Constructor_ThrowsArgumentNullException_WhenSerializerIsNull()
 	{
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(A.Fake<IEventStore>(), null!, NullLoggerFactory.Instance));
+			new EventSubscriptionManager(A.Fake<IEventStore>(), null!, NullLoggerFactory.Instance, UntenantedContext.Instance));
 	}
 
 	[Fact]
 	public void Constructor_ThrowsArgumentNullException_WhenLoggerFactoryIsNull()
 	{
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(A.Fake<IEventStore>(), A.Fake<IEventSerializer>(), null!));
+			new EventSubscriptionManager(A.Fake<IEventStore>(), A.Fake<IEventSerializer>(), null!, UntenantedContext.Instance));
 	}
 
 	[Fact]
@@ -132,6 +133,6 @@ public sealed class EventSubscriptionManagerDepthShould
 		return new EventSubscriptionManager(
 			A.Fake<IEventStore>(),
 			A.Fake<IEventSerializer>(),
-			NullLoggerFactory.Instance);
+			NullLoggerFactory.Instance, UntenantedContext.Instance);
 	}
 }

@@ -85,6 +85,18 @@ services.AddEventGridTransport(options =>
 
 An Event Grid topic is created with one schema and does not accept the other. `CloudEvents` is the default here and the one to prefer for new topics; choose `EventGridSchema` only for a topic already created with the Event Grid schema. A mismatch is rejected by Event Grid at publish time, not at startup.
 
+### Publishing your own CloudEvent
+
+In `CloudEvents` mode, a message carrying `message.WithCloudEvent(cloudEvent)` is published as that event: its
+`id`, `source`, `type`, `subject`, `time`, `datacontenttype`, `dataschema`, extensions and data are sent as
+given. A message without one is published as a CloudEvent built from the message (`Id`, `MessageType` or
+`DefaultEventType`, `DefaultEventSource`, `Subject`, `CreatedAt`, `ContentType`, and `correlationid` /
+`causationid` extensions). The payload must be a `JsonElement`, a `string` or bytes. In `EventGridSchema`
+mode an attached CloudEvent throws `InvalidOperationException`.
+
+Events are encoded by the framework's own structured CloudEvents encoder, which uses no reflection, and
+published with `EventGridPublisherClient.SendEncodedCloudEventsAsync`.
+
 ## What's Next
 
 - [Transports overview](./index.md) — the transport seam and what a transport provides

@@ -3,7 +3,6 @@
 
 using System.Collections.Concurrent;
 
-using Dapper;
 
 using Excalibur.Dispatch;
 
@@ -65,14 +64,12 @@ internal static class SqliteTableInitializer
 				return;
 			}
 
-			await connection.ExecuteAsync(
-				new CommandDefinition(EventsTableDdl(table, ifNotExists: true), cancellationToken: cancellationToken))
+			await SqliteCommands.ExecuteAsync(connection, EventsTableDdl(table, ifNotExists: true), cancellationToken: cancellationToken)
 				.ConfigureAwait(false);
 
 			// The counter the store allocates positions from. Created alongside the events table because a
 			// store that has one without the other cannot append at all.
-			await connection.ExecuteAsync(
-				new CommandDefinition(PositionTableDdl(table), cancellationToken: cancellationToken))
+			await SqliteCommands.ExecuteAsync(connection, PositionTableDdl(table), cancellationToken: cancellationToken)
 				.ConfigureAwait(false);
 
 			// An existing table is NOT touched by CREATE TABLE IF NOT EXISTS, so a database created by an
@@ -83,6 +80,8 @@ internal static class SqliteTableInitializer
 			await ConvergeUntenantedEventsToDefaultTenantAsync(connection, table, requireTenant, cancellationToken)
 				.ConfigureAwait(false);
 
+            await EnsureAppendWitnessSchemaAsync(connection, table, cancellationToken).ConfigureAwait(false);
+
 			Initialized[key] = true;
 		}
 		finally
@@ -90,6 +89,30 @@ internal static class SqliteTableInitializer
 			InitLock.Release();
 		}
 	}
+
+    private static async Task EnsureAppendWitnessSchemaAsync(SqliteConnection connection, string table, CancellationToken token)
+    {
+#pragma warning disable CA1849 // SQLite exposes its nondeferred writer reservation through the synchronous overload.
+        await using var transaction = connection.BeginTransaction(deferred: false);
+#pragma warning restore CA1849
+        var columns = (await SqliteCommands.QueryAsync(connection, static row => row.GetString(0),
+            "SELECT name FROM pragma_table_info(@Table);", [("Table", table)], transaction,
+            cancellationToken: token).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in new[] { "BatchFirstPosition", "BatchEventCount", "AppendKind" })
+        {
+            if (!columns.Contains(name))
+            {
+                await SqliteCommands.ExecuteAsync(connection,
+                    $"ALTER TABLE [{table}] ADD COLUMN [{name}] INTEGER;", transaction: transaction,
+                    cancellationToken: token).ConfigureAwait(false);
+            }
+        }
+        // Existing duplicates fail admission. Do not delete rows or invent ownership to create this key.
+        await SqliteCommands.ExecuteAsync(connection,
+            $"CREATE UNIQUE INDEX IF NOT EXISTS [IX_{table}_EventIdentity] ON [{table}] (TenantId, EventId);",
+            transaction: transaction, cancellationToken: token).ConfigureAwait(false);
+        await transaction.CommitAsync(token).ConfigureAwait(false);
+    }
 
 	internal static async Task EnsureSnapshotsTableAsync(
 		SqliteConnection connection,
@@ -111,8 +134,7 @@ internal static class SqliteTableInitializer
 				return;
 			}
 
-			await connection.ExecuteAsync(
-				new CommandDefinition(SnapshotsTableDdl(table, ifNotExists: true), cancellationToken: cancellationToken))
+			await SqliteCommands.ExecuteAsync(connection, SnapshotsTableDdl(table, ifNotExists: true), cancellationToken: cancellationToken)
 				.ConfigureAwait(false);
 
 			// An existing table is NOT touched by CREATE TABLE IF NOT EXISTS, so a database created by an
@@ -160,8 +182,7 @@ internal static class SqliteTableInitializer
 				return;
 			}
 
-			await connection.ExecuteAsync(
-				new CommandDefinition(CheckpointsTableDdl(table), cancellationToken: cancellationToken))
+			await SqliteCommands.ExecuteAsync(connection, CheckpointsTableDdl(table), cancellationToken: cancellationToken)
 				.ConfigureAwait(false);
 
 			Initialized[key] = true;
@@ -253,6 +274,9 @@ internal static class SqliteTableInitializer
 			-- append would still leave a hole, and a subscriber cannot tell a hole it must wait for from
 			-- one it must skip. Allocating here removes the distinction rather than documenting it.
 			GlobalPosition INTEGER PRIMARY KEY,
+			BatchFirstPosition INTEGER,
+			BatchEventCount INTEGER,
+			AppendKind INTEGER,
 			EventId TEXT NOT NULL,
 			AggregateId TEXT NOT NULL,
 			AggregateType TEXT NOT NULL,
@@ -367,11 +391,10 @@ internal static class SqliteTableInitializer
 		string table,
 		CancellationToken cancellationToken)
 	{
-		var columns = (await connection.QueryAsync<string>(
-			new CommandDefinition(
+		var columns = (await SqliteCommands.QueryAsync(connection, static row => row.GetString(0),
 				"SELECT name FROM pragma_table_info(@Table);",
-				new { Table = table },
-				cancellationToken: cancellationToken)).ConfigureAwait(false)).ToList();
+				[("Table", table)],
+				cancellationToken: cancellationToken).ConfigureAwait(false)).ToList();
 
 		if (columns.Count == 0)
 		{
@@ -413,8 +436,7 @@ internal static class SqliteTableInitializer
 				ON [{table}] (AggregateId, AggregateType, Version);
 			""";
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(sql, transaction: transaction, cancellationToken: cancellationToken))
+		_ = await SqliteCommands.ExecuteAsync(connection, sql, transaction: transaction, cancellationToken: cancellationToken)
 			.ConfigureAwait(false);
 
 		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -430,8 +452,7 @@ internal static class SqliteTableInitializer
 		// (AggregateId, AggregateType, Version) triple, not the aggregate alone. Two rows collide only if
 		// they would become the SAME stream position under the sentinel; different versions of the same
 		// aggregate never collide with each other.
-		var collision = await connection.QueryFirstOrDefaultAsync<CollidingEvent>(
-			new CommandDefinition(
+		var collision = await SqliteCommands.FirstAsync(connection, static row => new CollidingEvent { AggregateId = row.GetString(0), AggregateType = row.GetString(1), Version = row.GetInt64(2) },
 				$"""
 				SELECT older.AggregateId, older.AggregateType, older.Version
 				FROM [{table}] AS older
@@ -443,8 +464,8 @@ internal static class SqliteTableInitializer
 				WHERE older.TenantId = ''
 				LIMIT 1;
 				""",
-				new { Sentinel = UntenantedTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		if (collision is not null)
 		{
@@ -457,11 +478,10 @@ internal static class SqliteTableInitializer
 				$"the application again.");
 		}
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(
+		_ = await SqliteCommands.ExecuteAsync(connection,
 				$"UPDATE [{table}] SET TenantId = @Sentinel WHERE TenantId = '';",
-				new { Sentinel = UntenantedTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -490,8 +510,7 @@ internal static class SqliteTableInitializer
 
 		// Guard, then converge -- scoped to (AggregateId, AggregateType, Version), the same reasoning as
 		// ConvergeEmptyStringEventTenantRowsAsync above.
-		var collision = await connection.QueryFirstOrDefaultAsync<CollidingEvent>(
-			new CommandDefinition(
+		var collision = await SqliteCommands.FirstAsync(connection, static row => new CollidingEvent { AggregateId = row.GetString(0), AggregateType = row.GetString(1), Version = row.GetInt64(2) },
 				$"""
 				SELECT untenanted.AggregateId, untenanted.AggregateType, untenanted.Version
 				FROM [{table}] AS untenanted
@@ -503,8 +522,8 @@ internal static class SqliteTableInitializer
 				WHERE untenanted.TenantId = @Sentinel
 				LIMIT 1;
 				""",
-				new { Sentinel = UntenantedTenantId, DefaultTenant = TenantDefaults.DefaultTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId), ("DefaultTenant", TenantDefaults.DefaultTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		if (collision is not null)
 		{
@@ -519,11 +538,10 @@ internal static class SqliteTableInitializer
 				$"untenanted rows are left alone.");
 		}
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(
+		_ = await SqliteCommands.ExecuteAsync(connection,
 				$"UPDATE [{table}] SET TenantId = @DefaultTenant WHERE TenantId = @Sentinel;",
-				new { Sentinel = UntenantedTenantId, DefaultTenant = TenantDefaults.DefaultTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId), ("DefaultTenant", TenantDefaults.DefaultTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -569,11 +587,10 @@ internal static class SqliteTableInitializer
 		string table,
 		CancellationToken cancellationToken)
 	{
-		var columns = (await connection.QueryAsync<string>(
-			new CommandDefinition(
+		var columns = (await SqliteCommands.QueryAsync(connection, static row => row.GetString(0),
 				"SELECT name FROM pragma_table_info(@Table);",
-				new { Table = table },
-				cancellationToken: cancellationToken)).ConfigureAwait(false)).ToList();
+				[("Table", table)],
+				cancellationToken: cancellationToken).ConfigureAwait(false)).ToList();
 
 		if (columns.Count == 0)
 		{
@@ -611,8 +628,7 @@ internal static class SqliteTableInitializer
 			ALTER TABLE [{staging}] RENAME TO [{table}];
 			""";
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(sql, transaction: transaction, cancellationToken: cancellationToken))
+		_ = await SqliteCommands.ExecuteAsync(connection, sql, transaction: transaction, cancellationToken: cancellationToken)
 			.ConfigureAwait(false);
 
 		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -626,8 +642,7 @@ internal static class SqliteTableInitializer
 		// Guard, then converge. An aggregate holding BOTH representations cannot be converged: the two
 		// rows would become one UNIQUE key. Fail naming the table and the colliding aggregate so the
 		// operator can resolve it, rather than half-applying the UPDATE.
-		var collision = await connection.QueryFirstOrDefaultAsync<CollidingAggregate>(
-			new CommandDefinition(
+		var collision = await SqliteCommands.FirstAsync(connection, static row => new CollidingAggregate { AggregateId = row.GetString(0), AggregateType = row.GetString(1) },
 				$"""
 				SELECT older.AggregateId, older.AggregateType
 				FROM [{table}] AS older
@@ -638,8 +653,8 @@ internal static class SqliteTableInitializer
 				WHERE older.TenantId = ''
 				LIMIT 1;
 				""",
-				new { Sentinel = UntenantedTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		if (collision is not null)
 		{
@@ -651,11 +666,10 @@ internal static class SqliteTableInitializer
 				$"snapshot is stale, then start the application again.");
 		}
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(
+		_ = await SqliteCommands.ExecuteAsync(connection,
 				$"UPDATE [{table}] SET TenantId = @Sentinel WHERE TenantId = '';",
-				new { Sentinel = UntenantedTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -690,8 +704,7 @@ internal static class SqliteTableInitializer
 		// Guard, then converge -- the same shape as the empty-string convergence above. An aggregate holding
 		// BOTH terms cannot be converged: the two rows would collapse onto one UNIQUE key. Fail naming the
 		// table and the aggregate so an operator can resolve it, rather than half-applying the UPDATE.
-		var collision = await connection.QueryFirstOrDefaultAsync<CollidingAggregate>(
-			new CommandDefinition(
+		var collision = await SqliteCommands.FirstAsync(connection, static row => new CollidingAggregate { AggregateId = row.GetString(0), AggregateType = row.GetString(1) },
 				$"""
 				SELECT untenanted.AggregateId, untenanted.AggregateType
 				FROM [{table}] AS untenanted
@@ -702,8 +715,8 @@ internal static class SqliteTableInitializer
 				WHERE untenanted.TenantId = @Sentinel
 				LIMIT 1;
 				""",
-				new { Sentinel = UntenantedTenantId, DefaultTenant = TenantDefaults.DefaultTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId), ("DefaultTenant", TenantDefaults.DefaultTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		if (collision is not null)
 		{
@@ -717,11 +730,10 @@ internal static class SqliteTableInitializer
 				$"call AddMultiTenancy() so its untenanted rows are left alone.");
 		}
 
-		_ = await connection.ExecuteAsync(
-			new CommandDefinition(
+		_ = await SqliteCommands.ExecuteAsync(connection,
 				$"UPDATE [{table}] SET TenantId = @DefaultTenant WHERE TenantId = @Sentinel;",
-				new { Sentinel = UntenantedTenantId, DefaultTenant = TenantDefaults.DefaultTenantId },
-				cancellationToken: cancellationToken)).ConfigureAwait(false);
+				[("Sentinel", UntenantedTenantId), ("DefaultTenant", TenantDefaults.DefaultTenantId)],
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 	}
 
 	private sealed class CollidingAggregate

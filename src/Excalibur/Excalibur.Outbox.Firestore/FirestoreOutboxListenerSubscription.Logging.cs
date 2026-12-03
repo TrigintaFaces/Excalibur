@@ -20,6 +20,6 @@ public sealed partial class FirestoreOutboxListenerSubscription
 	private partial void LogStopping(string subscriptionId);
 
 	[LoggerMessage(OutboxEventId.FirestoreListenerBatchReceived, LogLevel.Debug,
-		"Firestore outbox listener '{SubscriptionId}' received {TotalCount} changes, {UnpublishedCount} unpublished inserts")]
+		"Firestore outbox listener '{SubscriptionId}' received {TotalCount} changes, {UnpublishedCount} unpublished added or modified")]
 	private partial void LogReceivedBatch(string subscriptionId, int totalCount, int unpublishedCount);
 }

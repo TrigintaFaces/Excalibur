@@ -62,9 +62,7 @@ public sealed class FirestoreEventStoreConformanceShould : EventStoreConformance
 	public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
 	/// <inheritdoc />
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 	{
 		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseFirestore(firestore =>
 			_ = firestore
@@ -72,19 +70,7 @@ public sealed class FirestoreEventStoreConformanceShould : EventStoreConformance
 				.ProjectId(_fixture.ProjectId)
 				.CollectionName(_fixture.CollectionName))));
 
-		// The Firestore builder exposes no resolver method, so the consumer surface is the options type
-		// the registration reads.
-		_ = services.Configure<FirestoreEventStoreOptions>(
-			options => options.EventTypeInfoResolver = eventTypeInfoResolver);
 	}
-
-	/// <summary>
-	/// An event type the configured resolver does not declare is refused by throwing, and nothing is
-	/// written.
-	/// </summary>
-	[Fact]
-	public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() =>
-		AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 
 	/// <inheritdoc />
 	/// <remarks>Firestore caps a transaction at 500 operations and offers no larger atomic primitive.</remarks>
@@ -227,6 +213,11 @@ public sealed class FirestoreEventStoreConformanceShould : EventStoreConformance
 	[Fact]
 	public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() =>
 		LoadAsync_ExistingStream_ShouldReturnAllEvents();
+
+	/// <summary>One event, one story: a load reports exactly the global position the append reported for each event, or none on both.</summary>
+	[Fact]
+	public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() =>
+		LoadAsync_ShouldReportThePositionTheAppendReported();
 
 	/// <summary>Events read back in strictly ascending version order - replay depends on it.</summary>
 	[Fact]

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -22,7 +23,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 	public OrderPlacedHandler(ILogger<OrderPlacedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderPlacedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderPlacedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order placed: {OrderId} for customer {CustomerId}, Total: ${Amount:F2}, Product: {Product} x{Qty}",
@@ -32,7 +33,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 			message.ProductName,
 			message.Quantity);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -49,7 +50,7 @@ public sealed class OrderCancelledHandler : IEventHandler<OrderCancelledEvent>
 	public OrderCancelledHandler(ILogger<OrderCancelledHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderCancelledEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCancelledEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order cancelled: {OrderId}, Reason: {Reason}, By: {CancelledBy}",
@@ -57,6 +58,6 @@ public sealed class OrderCancelledHandler : IEventHandler<OrderCancelledEvent>
 			message.Reason,
 			message.CancelledBy);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

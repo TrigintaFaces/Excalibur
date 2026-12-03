@@ -11,6 +11,8 @@ using Excalibur.Dispatch.Transport;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
+using Tests.Shared.TestFakes;
+
 namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 
 [Trait("Category", "Unit")]
@@ -25,7 +27,7 @@ public sealed class FinalDispatchHandlerSingleTransportLazinessShould
     {
         var bus = A.Fake<IMessageBus>();
         A.CallTo(() => bus.PublishAsync(A<IDispatchEvent>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.CompletedTask);
+            .ReturnsPublish(Task.CompletedTask);
         var provider = new ControlledProvider(bus) { Armed = true };
         var handler = CreateHandler(provider);
         provider.RemoteCalls.ShouldBe(0, "construction must inspect names without forcing a remote bus");
@@ -49,7 +51,7 @@ public sealed class FinalDispatchHandlerSingleTransportLazinessShould
     {
         var bus = A.Fake<IMessageBus>();
         A.CallTo(() => bus.PublishAsync(A<IDispatchEvent>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.CompletedTask);
+            .ReturnsPublish(Task.CompletedTask);
         var fault = new ResolutionException();
         var provider = new ControlledProvider(bus);
         // The OLD constructor probes once. Keep that probe absent/unarmed so this compatibility

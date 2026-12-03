@@ -277,7 +277,7 @@ sequenceDiagram
 **Payment Service (reacts to OrderPlaced):**
 
 ```csharp
-public class PaymentService : IEventHandler<OrderPlaced>
+public sealed class PaymentService : IEventHandler<OrderPlaced>
 {
     private readonly IPaymentGateway _gateway;
     private readonly IDispatcher _dispatcher;
@@ -290,9 +290,9 @@ public class PaymentService : IEventHandler<OrderPlaced>
         _dispatcher = dispatcher;
     }
 
-    public async Task HandleAsync(OrderPlaced evt, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderPlaced evt, IMessageContext context, CancellationToken ct)
     {
-        // Called from within a handler, DispatchAsync auto-childs, propagating causation/correlation from the handled event.
+        // Dispatching on context.CreateChildContext() propagates causation/correlation from the handled event.
         try
         {
             var paymentId = await _gateway.ChargeAsync(
@@ -305,7 +305,7 @@ public class PaymentService : IEventHandler<OrderPlaced>
                 OrderId = evt.OrderId,
                 PaymentId = paymentId,
                 Amount = evt.Amount
-            }, ct);
+            }, context.CreateChildContext(), ct);
         }
         catch (PaymentException ex)
         {
@@ -313,7 +313,7 @@ public class PaymentService : IEventHandler<OrderPlaced>
             {
                 OrderId = evt.OrderId,
                 Reason = ex.Message
-            }, ct);
+            }, context.CreateChildContext(), ct);
         }
     }
 }
@@ -322,7 +322,7 @@ public class PaymentService : IEventHandler<OrderPlaced>
 **Inventory Service (reacts to PaymentProcessed):**
 
 ```csharp
-public class InventoryService : IEventHandler<PaymentProcessed>
+public sealed class InventoryService : IEventHandler<PaymentProcessed>
 {
     private readonly IInventoryRepository _inventory;
     private readonly IDispatcher _dispatcher;
@@ -335,9 +335,9 @@ public class InventoryService : IEventHandler<PaymentProcessed>
         _dispatcher = dispatcher;
     }
 
-    public async Task HandleAsync(PaymentProcessed evt, CancellationToken ct)
+    public async ValueTask HandleAsync(PaymentProcessed evt, IMessageContext context, CancellationToken ct)
     {
-        // Called from within a handler, DispatchAsync auto-childs, propagating causation/correlation from the handled event.
+        // Dispatching on context.CreateChildContext() propagates causation/correlation from the handled event.
         try
         {
             var reservation = await _inventory.ReserveAsync(
@@ -348,7 +348,7 @@ public class InventoryService : IEventHandler<PaymentProcessed>
             {
                 OrderId = evt.OrderId,
                 ReservationId = reservation.Id
-            }, ct);
+            }, context.CreateChildContext(), ct);
         }
         catch (InsufficientInventoryException ex)
         {
@@ -358,7 +358,7 @@ public class InventoryService : IEventHandler<PaymentProcessed>
                 OrderId = evt.OrderId,
                 PaymentId = evt.PaymentId,
                 Reason = ex.Message
-            }, ct);
+            }, context.CreateChildContext(), ct);
         }
     }
 }
@@ -367,7 +367,7 @@ public class InventoryService : IEventHandler<PaymentProcessed>
 **Payment Service (compensation - reacts to InventoryReservationFailed):**
 
 ```csharp
-public class PaymentCompensationHandler : IEventHandler<InventoryReservationFailed>
+public sealed class PaymentCompensationHandler : IEventHandler<InventoryReservationFailed>
 {
     private readonly IPaymentGateway _gateway;
     private readonly IDispatcher _dispatcher;
@@ -380,7 +380,7 @@ public class PaymentCompensationHandler : IEventHandler<InventoryReservationFail
         _dispatcher = dispatcher;
     }
 
-    public async Task HandleAsync(InventoryReservationFailed evt, CancellationToken ct)
+    public async ValueTask HandleAsync(InventoryReservationFailed evt, IMessageContext context, CancellationToken ct)
     {
         // Compensate by refunding the payment
         await _gateway.RefundAsync(evt.PaymentId, ct);
@@ -389,7 +389,7 @@ public class PaymentCompensationHandler : IEventHandler<InventoryReservationFail
         {
             OrderId = evt.OrderId,
             PaymentId = evt.PaymentId
-        }, ct);
+        }, context.CreateChildContext(), ct);
     }
 }
 ```
@@ -397,7 +397,7 @@ public class PaymentCompensationHandler : IEventHandler<InventoryReservationFail
 **Shipping Service (reacts to InventoryReserved):**
 
 ```csharp
-public class ShippingService : IEventHandler<InventoryReserved>
+public sealed class ShippingService : IEventHandler<InventoryReserved>
 {
     private readonly IShippingProvider _shipping;
     private readonly IDispatcher _dispatcher;
@@ -410,7 +410,7 @@ public class ShippingService : IEventHandler<InventoryReserved>
         _dispatcher = dispatcher;
     }
 
-    public async Task HandleAsync(InventoryReserved evt, CancellationToken ct)
+    public async ValueTask HandleAsync(InventoryReserved evt, IMessageContext context, CancellationToken ct)
     {
         var shipment = await _shipping.ScheduleAsync(
             evt.OrderId,
@@ -422,7 +422,7 @@ public class ShippingService : IEventHandler<InventoryReserved>
             OrderId = evt.OrderId,
             ShipmentId = shipment.Id,
             EstimatedDelivery = shipment.EstimatedDelivery
-        }, ct);
+        }, context.CreateChildContext(), ct);
     }
 }
 ```
@@ -499,7 +499,7 @@ public class ComplexOrderSaga : SagaBase<ComplexOrderState>
 
 ```csharp
 // Example: Simple notification workflow
-public class NotificationHandler : IEventHandler<OrderShipped>
+public sealed class NotificationHandler : IEventHandler<OrderShipped>
 {
     private readonly IEmailService _emailService;
     private readonly IDispatcher _dispatcher;
@@ -510,7 +510,7 @@ public class NotificationHandler : IEventHandler<OrderShipped>
         _dispatcher = dispatcher;
     }
 
-    public async Task HandleAsync(OrderShipped evt, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderShipped evt, IMessageContext context, CancellationToken ct)
     {
         // Simple reaction - no complex logic
         await _emailService.SendShippingConfirmationAsync(
@@ -546,24 +546,24 @@ public class OrderOrchestrator : SagaBase<OrderState>
 }
 
 // Notifications use choreography
-public class NotificationHandler : IEventHandler<OrderCompleted>
+public sealed class NotificationHandler : IEventHandler<OrderCompleted>
 {
     // React to completion event (choreographed)
-    public Task HandleAsync(OrderCompleted evt, CancellationToken ct)
+    public ValueTask HandleAsync(OrderCompleted evt, IMessageContext context, CancellationToken ct)
     {
         // Send email, SMS, push notifications
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
 // Analytics use choreography
-public class AnalyticsHandler : IEventHandler<OrderCompleted>
+public sealed class AnalyticsHandler : IEventHandler<OrderCompleted>
 {
     // React independently (choreographed)
-    public Task HandleAsync(OrderCompleted evt, CancellationToken ct)
+    public ValueTask HandleAsync(OrderCompleted evt, IMessageContext context, CancellationToken ct)
     {
         // Update dashboards, reports
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```

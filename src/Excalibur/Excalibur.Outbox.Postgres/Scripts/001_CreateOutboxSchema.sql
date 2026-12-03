@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS public.outbox (
     -- the value survives the stage-then-reload round trip.
     occurred_on         TIMESTAMPTZ                     NOT NULL DEFAULT NOW(),
     attempts            INT                             NOT NULL DEFAULT 0,
+    -- Claims taken, counted by every claim, so a delivery that never reported back still counts.
+    delivery_count      INT                             NOT NULL DEFAULT 0,
     error_message       TEXT,
     -- The claim token written by a drain that has reserved the row, and the instant that
     -- reservation lapses. A row is eligible for claim when dispatcher_id IS NULL or the
@@ -115,6 +117,8 @@ ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS target_transports  VARCHAR(50
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS is_multi_transport BOOLEAN      NOT NULL DEFAULT FALSE;
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS occurred_on        TIMESTAMPTZ  NOT NULL DEFAULT NOW();
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS attempts           INT          NOT NULL DEFAULT 0;
+-- Claims taken, incremented by every claim; read against OutboxDeliveryOptions.MaxDeliveryCount.
+ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS delivery_count     INT          NOT NULL DEFAULT 0;
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS error_message      TEXT;
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS dispatcher_id      VARCHAR(100);
 ALTER TABLE public.outbox ADD COLUMN IF NOT EXISTS dispatcher_timeout TIMESTAMPTZ;

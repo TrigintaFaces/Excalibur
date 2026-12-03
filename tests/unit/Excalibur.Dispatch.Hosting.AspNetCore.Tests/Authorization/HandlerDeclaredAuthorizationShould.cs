@@ -219,13 +219,13 @@ public sealed class HandlerDeclaredAuthorizationShould
 	[Authorize(Roles = "Admin")]
 	private sealed class AdminOnlyHandler : IEventHandler<PlainMessage>
 	{
-		public Task HandleAsync(PlainMessage eventMessage, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(PlainMessage eventMessage, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private sealed class UndecoratedHandler : IEventHandler<PlainMessage>
 	{
-		public Task HandleAsync(PlainMessage eventMessage, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(PlainMessage eventMessage, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 }

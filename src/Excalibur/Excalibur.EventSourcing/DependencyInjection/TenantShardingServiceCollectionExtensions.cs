@@ -21,21 +21,55 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 public static class TenantShardingServiceCollectionExtensions
 {
+	/// <summary>Registers an immutable in-memory tenant shard map with exact ordinal identities.</summary>
+	/// <param name="services">The service collection.</param>
+	/// <param name="shards">Physical shards keyed by their exact <see cref="ShardInfo.ShardId"/>.</param>
+	/// <param name="tenantMappings">Exact tenant identifiers mapped to registered shard identifiers.</param>
+	/// <param name="configure">Optional shared shard-map options configuration.</param>
+	/// <returns>The service collection.</returns>
+	/// <remarks>
+	/// Dictionaries are copied during registration using ordinal comparison. Use ordinal dictionaries
+	/// when constructing the inputs; entries already collapsed by a caller's comparer cannot be recovered.
+	/// An existing ITenantShardMap registration is preserved. Options use the same pipeline as
+	/// EnableTenantSharding; later configuration follows standard options ordering. The registered map
+	/// does not support live remapping. Restart with new configuration to replace its immutable mappings.
+	/// </remarks>
+	public static IServiceCollection AddInMemoryTenantShardMap(
+		this IServiceCollection services,
+		IReadOnlyDictionary<string, ShardInfo> shards,
+		IReadOnlyDictionary<string, string> tenantMappings,
+		Action<ShardMapOptions>? configure = null)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		ArgumentNullException.ThrowIfNull(shards);
+		ArgumentNullException.ThrowIfNull(tenantMappings);
+		var shardSnapshot = new Dictionary<string, ShardInfo>(shards, StringComparer.Ordinal);
+		var tenantSnapshot = new Dictionary<string, string>(tenantMappings, StringComparer.Ordinal);
+		if (configure is not null) { services.Configure(configure); }
+		services.TryAddSingleton<ITenantShardMap>(sp => new InMemoryTenantShardMap(
+			shardSnapshot, tenantSnapshot,
+			() => sp.GetRequiredService<IOptions<ShardMapOptions>>().Value.DefaultShardId));
+		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ShardMapOptions>, ShardMapOptionsValidator>());
+		services.AddOptionsWithValidateOnStart<ShardMapOptions>();
+		return services;
+	}
+
 	/// <summary>
-	/// Enables tenant-aware data sharding for event stores and projection stores.
+	/// Enables tenant-aware data sharding for event stores and, when a saga provider is registered, saga stores.
 	/// </summary>
 	/// <param name="builder">The event sourcing builder.</param>
 	/// <param name="configure">Action to configure shard map options.</param>
 	/// <returns>The builder for fluent chaining.</returns>
 	/// <remarks>
 	/// <para>
-	/// When enabled, <see cref="IEventStore"/> and <see cref="IProjectionStore{TProjection}"/>
-	/// are re-registered as Scoped services that route to the correct shard based on
-	/// the current tenant (via <see cref="Excalibur.Dispatch.ITenantContext"/>).
+	/// When enabled, the unkeyed <see cref="IEventStore"/> registration is a scoped alias that routes to the
+	/// correct shard based on the current tenant (via <see cref="Excalibur.Dispatch.ITenantContext"/>).
+	/// <see cref="IProjectionStore{TProjection}"/> registrations are not routed.
+	/// The event-store router is a singleton; the keyed "default" singleton alias selects that same router.
 	/// </para>
 	/// <para>
 	/// Consumers must also register an <see cref="ITenantShardMap"/> implementation
-	/// (e.g., <c>InMemoryTenantShardMap</c>) and provider-specific
+	/// (e.g., via <c>AddInMemoryTenantShardMap</c>) and provider-specific
 	/// <see cref="ITenantStoreResolver{TStore}"/> implementations.
 	/// </para>
 	/// <para>
@@ -82,7 +116,7 @@ public static class TenantShardingServiceCollectionExtensions
 	}
 
 	/// <summary>
-	/// Enables tenant-aware data sharding for event stores and projection stores,
+	/// Enables tenant-aware data sharding for event stores and, when a saga provider is registered, saga stores,
 	/// with options bound from an <see cref="IConfiguration"/> section.
 	/// </summary>
 	/// <param name="builder">The event sourcing builder.</param>
@@ -112,10 +146,6 @@ public static class TenantShardingServiceCollectionExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IEventSourcingBuilder EnableTenantSharding(
 		this IEventSourcingBuilder builder,
 		IConfiguration configuration)
@@ -211,6 +241,11 @@ public static class TenantShardingServiceCollectionExtensions
 		// Without an attestation a sharding host would be a multi-tenant host whose IEventStore attests
 		// nothing, and the tenant-capability gate would correctly refuse to start it.
 		_ = services.AddTenantAwareStore<IEventStore, TenantRoutingEventStore>();
+
+		// Repositories, subscriptions and the startup prerequisite validator select this key.
+		// Both aliases must resolve the same outer router; never retain the previous raw default.
+		services.AddKeyedSingleton<IEventStore>("default",
+			static (sp, _) => sp.GetRequiredService<TenantRoutingEventStore>());
 
 		// The seam registers the CONCRETE store (singleton; both of its dependencies are singletons). The
 		// contract is forwarded onto it, keeping IEventStore scoped exactly as before. This is a factory

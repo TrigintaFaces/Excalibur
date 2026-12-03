@@ -62,7 +62,7 @@ public sealed partial class AwsTracingIntegration : IAwsTracingIntegration, IDis
 
 		ActivitySource.AddActivityListener(_activityListener);
 
-		LogXRayConfigured(_options.ServiceName, _options.SamplingRate);
+		LogXRayConfigured(_options.ServiceName!, _options.SamplingRate);
 
 		return Task.CompletedTask;
 	}
@@ -79,7 +79,7 @@ public sealed partial class AwsTracingIntegration : IAwsTracingIntegration, IDis
 
 		// CloudWatch metrics integration registers listeners for Dispatch meters
 		// The actual publishing is done via the OpenTelemetry CloudWatch exporter
-		LogCloudWatchMetricsConfigured(_options.ServiceName, _options.MetricsNamespace);
+		LogCloudWatchMetricsConfigured(_options.ServiceName!, _options.MetricsNamespace);
 
 		return Task.CompletedTask;
 	}

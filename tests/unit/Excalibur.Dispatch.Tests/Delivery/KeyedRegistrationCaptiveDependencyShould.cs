@@ -94,18 +94,18 @@ public sealed class KeyedRegistrationCaptiveDependencyShould
 	private sealed class CaptiveProbeHandler(IProbeDependency dependency, DependencyRecorder recorder)
 		: IActionHandler<CaptiveProbeCommand>
 	{
-		public Task HandleAsync(CaptiveProbeCommand message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(CaptiveProbeCommand message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(dependency);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	/// <summary>A handler with no constructor dependencies: nothing scoped is reachable from it.</summary>
 	private sealed class DependencyFreeProbeHandler : IActionHandler<DependencyFreeProbeCommand>
 	{
-		public Task HandleAsync(DependencyFreeProbeCommand message, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(DependencyFreeProbeCommand message, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	// ---- SAFETY. The measured failing arms: a keyed descriptor registered last must not mask the ----
@@ -265,7 +265,6 @@ public sealed class KeyedRegistrationCaptiveDependencyShould
 			_ = dispatch.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;

@@ -1,0 +1,11 @@
+#nullable enable
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.CollectionName.get -> string!
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.CollectionName.set -> void
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.ConnectionString.get -> string!
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.ConnectionString.set -> void
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.DatabaseName.get -> string!
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.DatabaseName.set -> void
+Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions.MongoDbWorkflowInstanceIndexOptions() -> void
+Microsoft.Extensions.DependencyInjection.WorkflowInstanceIndexMongoDbExtensions
+static Microsoft.Extensions.DependencyInjection.WorkflowInstanceIndexMongoDbExtensions.AddMongoDbWorkflowInstanceIndex(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Workflows.MongoDB.MongoDbWorkflowInstanceIndexOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

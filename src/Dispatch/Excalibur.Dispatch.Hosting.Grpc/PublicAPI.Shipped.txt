@@ -1,0 +1,14 @@
+#nullable enable
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcEndpointRouteBuilderExtensions
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcMarshallers
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.MapClientStreaming<TDocument>(string! methodName, Grpc.Core.Marshaller<TDocument!>! requestMarshaller) -> Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.MapDuplexStreaming<TInput, TOutput>(string! methodName, Grpc.Core.Marshaller<TInput!>! requestMarshaller, Grpc.Core.Marshaller<TOutput!>! responseMarshaller) -> Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.MapServerStreaming<TDocument, TOutput>(string! methodName, Grpc.Core.Marshaller<TDocument!>! requestMarshaller, Grpc.Core.Marshaller<TOutput!>! responseMarshaller) -> Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.MapUnary<TAction, TResponse>(string! methodName, Grpc.Core.Marshaller<TAction!>! requestMarshaller, Grpc.Core.Marshaller<TResponse!>! responseMarshaller) -> Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.MapUnary<TMessage>(string! methodName, Grpc.Core.Marshaller<TMessage!>! requestMarshaller) -> Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!
+Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder.ServiceName.get -> string!
+Microsoft.Extensions.DependencyInjection.DispatchGrpcServiceCollectionExtensions
+static Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcEndpointRouteBuilderExtensions.MapDispatchGrpcService(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! serviceName, System.Action<Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcServiceBuilder!>! configure) -> Microsoft.AspNetCore.Builder.GrpcServiceEndpointConventionBuilder!
+static Excalibur.Dispatch.Hosting.Grpc.DispatchGrpcMarshallers.Json<T>(System.Text.Json.Serialization.Metadata.JsonTypeInfo<T!>! typeInfo) -> Grpc.Core.Marshaller<T!>!
+static Microsoft.Extensions.DependencyInjection.DispatchGrpcServiceCollectionExtensions.AddDispatchGrpc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Grpc.AspNetCore.Server.IGrpcServerBuilder!

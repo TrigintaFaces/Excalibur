@@ -78,7 +78,8 @@ public sealed class WorkflowStateQueryShould
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
             await context.CallActivityAsync<string>(ActivityName, input, cancellationToken));
         services.AddActivity<ChargeActivity, string, string>(ActivityName);
 
@@ -87,7 +88,7 @@ public sealed class WorkflowStateQueryShould
 
     private sealed class ChargeActivity : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken) =>
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             ValueTask.FromResult($"charged:{input}");
     }
 }

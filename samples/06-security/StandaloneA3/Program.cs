@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 // Standalone A3 Sample
 // Demonstrates using Excalibur.A3.Core for grant management and authorization
 // without any database, event sourcing, outbox, or Dispatch pipeline dependencies.
@@ -225,5 +228,18 @@ Console.WriteLine($"tenant-1 groups remaining: {tenant1After.Count}");
 Console.WriteLine($"tenant-2 groups remaining: {tenant2After.Count}  (untouched)");
 
 Console.WriteLine();
+// Tenant identifiers are exact values. A trailing space must never widen revocation to a neighbor.
+_ = await grantStore.SaveGrantAsync(new Grant("exact-tenant-user", null, "tenant-exact",
+    "Activity", "Read", null, "admin", DateTimeOffset.UtcNow), CancellationToken.None);
+_ = await grantStore.SaveGrantAsync(new Grant("exact-tenant-user", null, "tenant-exact ",
+    "Activity", "Read", null, "admin", DateTimeOffset.UtcNow), CancellationToken.None);
+var exactRevocation = await atomic.RevokeAllAsync(new GrantRevocationRequest(Guid.NewGuid(),
+    "exact-tenant-user", GrantRevocationScope.ForTenant("tenant-exact "), "admin"), CancellationToken.None);
+var exactSurvivors = await grantStore.GetAllGrantsAsync("exact-tenant-user", CancellationToken.None);
+if (exactRevocation.RevokedCount != 1 || exactSurvivors.Count != 1 || exactSurvivors[0].TenantId != "tenant-exact")
+{
+    throw new InvalidOperationException("Exact tenant revocation affected a neighboring tenant.");
+}
+Console.WriteLine("Exact tenant revocation: padded tenant revoked; neighboring tenant preserved.");
 Console.WriteLine("=== Sample Complete ===");
 

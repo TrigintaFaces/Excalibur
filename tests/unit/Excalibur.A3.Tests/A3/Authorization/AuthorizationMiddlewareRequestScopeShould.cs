@@ -63,6 +63,12 @@ public sealed class AuthorizationMiddlewareRequestScopeShould : IDisposable
 			return token;
 		});
 
+		// The middleware resolves the IDENTITY contract, which is all it reads. The same fake serves both
+		// registrations because IAccessToken derives from it -- so this arm still exercises one caller per
+		// scope and would still fail if the middleware cached an identity across scopes.
+		_ = services.AddScoped<Excalibur.A3.Authentication.IAuthenticationToken>(sp =>
+			sp.GetRequiredService<IAccessToken>());
+
 		_serviceProvider = services.BuildServiceProvider();
 
 		// Built once, from the root, exactly as the invoker builds it.
@@ -157,6 +163,78 @@ public sealed class AuthorizationMiddlewareRequestScopeShould : IDisposable
 			.OfType<AuditMiddleware>()
 			.Count()
 			.ShouldBe(1);
+	}
+
+	/// <summary>
+	/// A real request scope that carries NO identity source must produce the clean denial this middleware
+	/// already has text for -- not a fault.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This reproduces a host the registration permits.</b> <c>AddExcaliburA3</c> registers
+	/// <c>IAccessToken</c> to the concrete <c>AccessToken</c>, whose constructor requires an
+	/// <c>IAuthenticationToken</c> -- and the only registration of that contract anywhere ships in the
+	/// ASP.NET Core package. So a worker, function or edge host that wires A3 and has no HTTP identity
+	/// source is in exactly this state, with a genuine scope and nothing to identify the caller.
+	/// </para>
+	/// <para>
+	/// <b>What the middleware does with it is the defect.</b> A registered service whose DEPENDENCY
+	/// cannot be resolved makes <c>GetService</c> THROW rather than return <see langword="null" />, so the
+	/// <c>is null</c> fail-closed branch -- whose own message says "Authorization requires a request scope
+	/// carrying the caller's identity" -- cannot be reached by a missing identity. The exception escapes
+	/// instead: this middleware contains no try/catch at all. The same condition over HTTP is caught by
+	/// the grant handlers and denied cleanly, so one input produced two outcomes decided only by path.
+	/// </para>
+	/// <para>
+	/// <b>The fix this arm pins is structural, not a catch.</b> The middleware reads exactly three members
+	/// off the token -- Claims, Login, IsAuthenticated -- all of them identity, none of them a grant. Once
+	/// it asks the container for the identity contract it actually reads, the lookup is a single
+	/// registration test: absent returns null, the branch fires, and no authorization policy is resolved
+	/// on the dispatch path at all. Classifying the exception instead would make an authorization decision
+	/// depend on catching the right type, and a catch wide enough for a missing identity also swallows a
+	/// transient grant-store outage -- turning a fault we must see into a denial.
+	/// </para>
+	/// <para>
+	/// <b>Mutant that reddens this arm:</b> delete the <c>is null</c> branch. Its liveness partner is
+	/// <c>AuthorizeEachRequestAsItsOwnCaller</c>, without which a middleware that denied everything would
+	/// satisfy this one.
+	/// </para>
+	/// </remarks>
+	/// <returns>The arm.</returns>
+	[Fact]
+	public async Task DenyRatherThanFaultWhenTheScopeCarriesNoIdentitySource()
+	{
+		// Arrange -- the real registration chain, with no identity source, exactly as a non-HTTP host
+		// that called the A3 registration would have it.
+		var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+		_ = services.AddScoped<IAccessToken, AccessToken>();
+		await using var provider = services.BuildServiceProvider();
+		using var scope = provider.CreateScope();
+
+		var context = A.Fake<IMessageContext>();
+		A.CallTo(() => context.RequestServices).Returns(scope.ServiceProvider);
+		var reached = false;
+
+		// Act -- must not throw.
+		var result = await _sut.InvokeAsync(
+			new ScopeProbeMessage(),
+			context,
+			(_, _, _) =>
+			{
+				reached = true;
+				return ValueTask.FromResult(A.Fake<IMessageResult>());
+			},
+			CancellationToken.None);
+
+		// Assert -- a denial, and the handler never runs.
+		result.Succeeded.ShouldBeFalse(
+			"a caller whose identity cannot be established is not authorized. Faulting instead denies the "
+			+ "message too, but it reports a server error where the honest answer is 'unauthorized' -- and "
+			+ "a fault may be retried by dispatch infrastructure, where a denial is terminal.");
+
+		reached.ShouldBeFalse(
+			"the handler must not run for an unidentified caller. This is the liveness half's mirror: if "
+			+ "this passed while the handler ran, the denial would be cosmetic.");
 	}
 
 	private async Task DispatchInNewScopeAsync()

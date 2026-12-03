@@ -99,4 +99,10 @@ public readonly record struct ErasureClaimResult
 	/// </summary>
 	/// <returns>A refusal carrying no identity.</returns>
 	public static ErasureClaimResult NotFound() => new(ErasureClaimOutcome.NotFound, null);
+
+	/// <summary>
+	/// The request is scheduled and its grace period has not yet elapsed.
+	/// </summary>
+	/// <returns>A refusal carrying no identity.</returns>
+	public static ErasureClaimResult NotDue() => new(ErasureClaimOutcome.NotDue, null);
 }

@@ -22,6 +22,7 @@ namespace PublicApiTodo.Domain;
 /// </list>
 /// </para>
 /// </remarks>
+[MessageName("TodoAggregate")]
 public sealed class TodoAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

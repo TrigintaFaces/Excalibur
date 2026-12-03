@@ -15,10 +15,47 @@ namespace Excalibur.Dispatch.Transport;
 public sealed class TransportReceivedMessage
 {
 	/// <summary>
-	/// Gets or sets the unique identifier of the message.
+	/// Gets or sets an identifier for this received message, for correlation and diagnostics.
 	/// </summary>
-	/// <value>The message identifier.</value>
+	/// <value>
+	/// The producer's own identifier when the message carried one, otherwise a provider-supplied value
+	/// that is distinct per broker record.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// <b>Guarantee:</b> two distinct messages never receive the same value <b>within one receiver
+	/// instance</b>. A provider populates it from the producer's identifier where the wire carries one, and
+	/// otherwise from something distinct per broker record — an append position, a receipt, a delivery tag.
+	/// </para>
+	/// <para>
+	/// <b>It is not unique across receiver instances or processes.</b> A RabbitMQ delivery tag is
+	/// per-channel and starts at 1, so two consumers of one queue in two processes can each report 1 for two
+	/// distinct messages. A value unique only within a process cannot key a store shared across processes.
+	/// </para>
+	/// <para>
+	/// <b>It is not promised to be the same across redeliveries of one message.</b> A provider falling
+	/// back to a per-record value gives a redelivery a different identifier, because the record is
+	/// different. Use it to correlate a log line or a trace with a delivery, not as a deduplication key;
+	/// the deduplication key is <see cref="MessageId"/>.
+	/// </para>
+	/// </remarks>
 	public string Id { get; set; } = string.Empty;
+
+	/// <summary>
+	/// Gets or sets the identity of the message, stable across every redelivery of it: the key an inbox
+	/// deduplicates on.
+	/// </summary>
+	/// <value>
+	/// The producer's identifier when the message carried one; otherwise a broker identifier that names the
+	/// same record on every redelivery (a Kafka <c>topic:partition:offset</c>, an SQS message id); otherwise
+	/// <see langword="null"/>.
+	/// </value>
+	/// <remarks>
+	/// A <see langword="null"/> value means the message has no identity that survives redelivery, so no
+	/// deduplication can apply to it. A delivery-scoped value, such as a RabbitMQ delivery tag, is never
+	/// reported here.
+	/// </remarks>
+	public string? MessageId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the message body content.
@@ -51,10 +88,18 @@ public sealed class TransportReceivedMessage
 	public string? Subject { get; set; }
 
 	/// <summary>
-	/// Gets or sets the number of delivery attempts for this message.
+	/// Gets or sets the number of times the broker has delivered this message, counting this delivery.
 	/// </summary>
-	/// <value>The delivery attempt count.</value>
-	public int DeliveryCount { get; set; }
+	/// <value>
+	/// The broker's delivery count, 1 on the first delivery; or <see langword="null"/> when the broker does
+	/// not report one for this message.
+	/// </value>
+	/// <remarks>
+	/// A <see langword="null"/> count is not zero: it means nobody counted. A retry policy with a terminal
+	/// attempt limit must keep its own durable count for such a message; reading the absence as a low count
+	/// retries a failing message forever.
+	/// </remarks>
+	public int? DeliveryCount { get; set; }
 
 	/// <summary>
 	/// Gets or sets the time when the message was enqueued at the broker.

@@ -5,8 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Excalibur.Cdc;
+using Excalibur.Cdc.InMemory;
 
-namespace Excalibur.Cdc.InMemory;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring in-memory CDC provider on <see cref="ICdcBuilder"/>.

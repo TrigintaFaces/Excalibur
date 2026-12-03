@@ -158,6 +158,9 @@ If commit acknowledgement is lost, the provider closes the uncertain owned trans
 
 For persisted ordinary saga timer journals, apply `05-SagaTimerRecoveryState.sql` to the saga state
 store and `06-SagaTimerRecovery.sql` to the selected timeout backend before starting the new writers.
+Script06 is idempotent. Re-running it on an existing schema adds the columns the receiver uses to prune
+the authority of cancelled or consumed timers. Until it has been re-run, the receiver refuses to mutate,
+with a message naming the script.
 The scripts are packaged under `scripts/`; the framework does not create this schema at runtime.
 Script06 defaults to `dbo.SagaTimeouts`. For a custom direct timeout table, set its explicit `@Target`
 identifier in the script to match `SqlServerSagaTimeoutStoreOptions`. Views and synonyms are not receiver

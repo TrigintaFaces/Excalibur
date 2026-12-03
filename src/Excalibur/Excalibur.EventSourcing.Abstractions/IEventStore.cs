@@ -32,6 +32,29 @@ namespace Excalibur.EventSourcing;
 /// guarantee and how it is verified. A store presenting neither marker is not confined by the framework.
 /// </para>
 /// <para>
+/// <b>A persistent provider requires a provisioned schema, and this contract did not say so.</b> The
+/// exceptions declared on the members below are argument validation and
+/// <see cref="EventBatchTooLargeException"/>. A provider backed by a relational store additionally
+/// requires a backing table carrying every column the statements it emits bind, and when that is absent
+/// — or present but missing a column — it throws a <i>provider-specific</i> exception that this interface
+/// never declared. That is a precondition the implementation strengthens and the abstraction hid, and it
+/// is stated here because only the provider can state it concretely: the predicate lives in the
+/// representation this abstraction exists to hide.
+/// </para>
+/// <para>
+/// <b>What that costs, measured.</b> An application STARTED, reported healthy and served traffic against
+/// a stale event-store schema, because nothing verified the schema before the first append. A health
+/// check cannot close that: the host is already serving by the time the first probe returns. Automatic
+/// migration is opt-in, so a consumer who applies DDL by hand gets neither migration nor verification.
+/// </para>
+/// <para>
+/// <b>Consumer obligation.</b> Apply the provider's schema scripts before the first append, or enable
+/// its automatic migration. A provider that can verify its own schema exposes that capability through
+/// <see cref="IServiceProvider.GetService"/> on this interface; one that cannot answers
+/// <see langword="null"/>, which is the truthful answer rather than a silent success. Probe for it at
+/// startup if you need the deployment to fail loudly instead of serving against a schema it cannot use.
+/// </para>
+/// <para>
 /// <b>Performance Note:</b> Methods return <see cref="ValueTask{TResult}"/> to avoid heap allocations
 /// for synchronous completions (e.g., in-memory stores, cache hits). Callers should await the result
 /// immediately and not store the ValueTask for later use.
@@ -131,7 +154,12 @@ public interface IEventStore : IServiceProvider
 	/// </summary>
 	/// <param name="aggregateId">The aggregate identifier. Must not be <see langword="null"/>, empty, or white space.</param>
 	/// <param name="aggregateType">The aggregate type name. Must not be <see langword="null"/>, empty, or white space.</param>
-	/// <param name="events">The events to append. Must not be <see langword="null"/>.</param>
+	/// <param name="events">
+	/// The serialized events to append, in stream order. Must not be <see langword="null"/>. The store
+	/// persists each event's <see cref="EventData.Data"/> and <see cref="EventData.Metadata"/> bytes exactly as
+	/// given; it never serializes or re-encodes them. <see cref="EventDataEncoder"/> builds them from domain
+	/// events with the host's <see cref="IEventSerializer"/>, the serializer every reader decodes with.
+	/// </param>
 	/// <param name="expectedVersion">
 	/// The version the stream is expected to currently be at, or <c>-1</c> when the stream does not yet
 	/// exist. See the version base stated in the remarks below.
@@ -165,9 +193,8 @@ public interface IEventStore : IServiceProvider
 	/// A version clash could, once the caller reloads, so it is reported as a result carrying
 	/// <see cref="AppendResult.IsConcurrencyConflict"/>; an infrastructure fault may be reported as Failed only when non-commit is established.
 	/// A lost commit acknowledgement with inconclusive recovery is Unknown, even if a later read sees
-	/// a different stream version or no matching rows. Retry classification does not establish commit certainty. An event type the configured resolver does not declare could not — no
-	/// retry, reload or reconfiguration reaches it — so it throws, as do a blank identifier, a batch above
-	/// the provider's atomic limit, and cancellation. Every implementation of this interface answers the
+	/// a different stream version or no matching rows. Retry classification does not establish commit certainty. A blank identifier, a duplicated event
+	/// identifier, a batch above the provider's atomic limit, and cancellation throw. Every implementation of this interface answers the
 	/// same way; a caller may rely on that rather than on which provider is configured.
 	/// </para>
 	/// <para>
@@ -197,15 +224,10 @@ public interface IEventStore : IServiceProvider
 	/// <paramref name="events"/> contains more events than the underlying store can append atomically. The
 	/// exception carries the offending count and the limit, so a caller may split the batch and retry.
 	/// </exception>
-	/// <exception cref="EventTypeNotDeclaredException">
-	/// An event's runtime type is not declared by the type-info resolver the host configured, so it cannot
-	/// be serialized. Nothing is appended. The identical call cannot succeed until the type is declared,
-	/// which is why this is thrown rather than reported as a failed <see cref="AppendResult"/>.
-	/// </exception>
 	ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken);
 

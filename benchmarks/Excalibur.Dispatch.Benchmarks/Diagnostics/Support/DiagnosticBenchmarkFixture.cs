@@ -10,6 +10,8 @@ using Excalibur.Dispatch.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using Excalibur.Dispatch.Features;
+
 namespace Excalibur.Dispatch.Benchmarks.Diagnostics.Support;
 
 internal sealed partial class DiagnosticBenchmarkFixture
@@ -47,43 +49,43 @@ internal sealed record UnregisteredDiagnosticCommand4(int Value) : IDispatchActi
 
 internal sealed class DiagnosticCommandHandler : IActionHandler<DiagnosticCommand>
 {
-	public Task HandleAsync(DiagnosticCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DiagnosticCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = action.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
 internal sealed class DiagnosticQueryHandler : IActionHandler<DiagnosticQuery, int>
 {
-	public Task<int> HandleAsync(DiagnosticQuery action, CancellationToken cancellationToken)
+	public ValueTask<int> HandleAsync(DiagnosticQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return Task.FromResult(action.Value + 1);
+		return ValueTask.FromResult(action.Value + 1);
 	}
 }
 
 internal sealed class DiagnosticEventHandler : IEventHandler<DiagnosticEvent>
 {
-	public Task HandleAsync(DiagnosticEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = eventMessage.Value + eventMessage.Name.Length;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
 internal sealed class FanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>
 	where TMarker : class
 {
-	public Task HandleAsync(DiagnosticEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = eventMessage.Value + eventMessage.Name.Length;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
 internal sealed class FaultingCommandHandler : IActionHandler<FaultingCommand>
 {
-	public Task HandleAsync(FaultingCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(FaultingCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		throw new InvalidOperationException($"Synthetic benchmark failure for {action.Value}");
 	}
@@ -91,7 +93,7 @@ internal sealed class FaultingCommandHandler : IActionHandler<FaultingCommand>
 
 internal sealed class CancelableCommandHandler : IActionHandler<CancelableCommand>
 {
-	public async Task HandleAsync(CancelableCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CancelableCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		await Task.Delay(action.DelayMs, cancellationToken).ConfigureAwait(false);
 	}
@@ -248,8 +250,7 @@ internal sealed partial class DiagnosticBenchmarkFixture : IDisposable
 		var context = ContextFactory.CreateContext();
 		if (cacheHit)
 		{
-			context.Items["Dispatch:CacheHit"] = true;
-			context.Items["Dispatch:Result"] = cachedResult ?? 0;
+			context.SetCacheHit(cachedResult ?? 0);
 		}
 
 		return context;

@@ -32,7 +32,7 @@ public sealed class WorkflowReplayDeterminismShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, instanceId, "acct-1", CancellationToken.None));
         }
 
@@ -44,7 +44,7 @@ public sealed class WorkflowReplayDeterminismShould
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
             var ex = await Should.ThrowAsync<WorkflowNonDeterminismException>(async () =>
-                await executor.StartAsync(WorkflowName, instanceId, "acct-1", CancellationToken.None));
+                await provider.ResumeOneAndRethrowAsync());
             ex.StepOrdinal.ShouldBe(0);
             ex.Expected.ShouldBe("activity:charge");
             ex.Actual.ShouldBe("activity:refund");
@@ -62,13 +62,14 @@ public sealed class WorkflowReplayDeterminismShould
         services.AddSingleton(crash);
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             var result = await context.CallActivityAsync<string>(
                 activitySwitch.ActivityName, input, cancellationToken);
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException("simulated process crash before workflow completion");
+                throw new OperationCanceledException("simulated process crash before workflow completion");
             }
 
             return result;
@@ -91,7 +92,7 @@ public sealed class WorkflowReplayDeterminismShould
 
     private sealed class PassthroughActivity : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken) =>
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             ValueTask.FromResult($"done:{input}");
     }
 }

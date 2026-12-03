@@ -48,13 +48,11 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 	// — the same pattern the sibling AsyncProjectionProcessingHost documents and uses.
 	private readonly IServiceScopeFactory _scopeFactory;
 	private Guid _bindingId;
-	private readonly IEventSerializer _eventSerializer;
 	private readonly IOptions<GlobalStreamProjectionOptions> _options;
 	private readonly ILogger<GlobalStreamProjectionHost<TState>> _logger;
 	private readonly ProjectionObservability? _observability;
 	private readonly ProjectionHealthState? _healthState;
-	private readonly IUpcastingPipeline? _upcastingPipeline;
-	private readonly bool _enableAutoUpcast;
+	private readonly StoredEventResolver _eventResolver;
 
 	private readonly Dictionary<string, long> _pendingCursorUpdates = new(StringComparer.Ordinal);
 	private GlobalStreamPosition _currentPosition = GlobalStreamPosition.Start;
@@ -76,6 +74,31 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 	private long? _durableCheckpoint;
 	private long _eventsSinceCheckpoint;
 
+	/// <summary>Consecutive supersessions, reset by this reader's next durable advance.</summary>
+	/// <remarks>
+	/// A single supersession is ordinary: two readers overlap during a rolling deploy and one adopts the
+	/// other's mark. REPEATED supersession with no advance in between is a standoff, and re-contending
+	/// forever is a LIVELOCK that no log line makes visible -- the reader is running, polling, and never
+	/// processing. Standing down was a silent permanent stall; re-contending without this counter is a
+	/// silent permanent livelock, which is better only in that it recovers if the winner stops.
+	/// </remarks>
+	private int _consecutiveSupersessions;
+
+	// Consecutive polls held at a gap or refused as unordered; bounded the same way as supersessions so a
+	// stall that never clears reaches health rather than only the log.
+	private int _consecutiveHeldPages;
+
+	/// <summary>Consecutive supersessions this reader tolerates before reporting itself unhealthy.</summary>
+	/// <remarks>
+	/// Deliberately a constant and deliberately small. A rolling deploy overlaps two readers for a few
+	/// cycles, so one or two losses are normal and must not raise an alarm; a reader that has lost five
+	/// times without once advancing is not overlapping, it is losing a standoff it cannot win. The value
+	/// is not configurable because a consumer tuning it upward would be silencing the only signal that
+	/// distinguishes a livelock from ordinary contention, and the correct response to a false alarm here
+	/// is to find the second writer rather than to widen the window.
+	/// </remarks>
+	private const int SupersessionsBeforeUnhealthy = 5;
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="GlobalStreamProjectionHost{TState}"/> class.
 	/// </summary>
@@ -96,7 +119,7 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 		IServiceProvider serviceProvider)
 	{
 		_scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
-		_eventSerializer = eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer));
+		ArgumentNullException.ThrowIfNull(eventSerializer);
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -107,25 +130,8 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 		_healthState = serviceProvider.GetService(typeof(ProjectionHealthState))
 			as ProjectionHealthState;
 
-		// Apply the same upcasting the write side uses (EventSourcedRepository) so the read model does not
-		// diverge from the write model when an event schema evolves. Optional: resolved from DI, never fails.
-		_upcastingPipeline = serviceProvider.GetService(typeof(IUpcastingPipeline)) as IUpcastingPipeline;
-		_enableAutoUpcast = (serviceProvider.GetService(typeof(IOptions<UpcastingOptions>)) as IOptions<UpcastingOptions>)
-			?.Value.EnableAutoUpcastOnReplay ?? false;
-	}
-
-	/// <summary>
-	/// Upcasts a deserialized event to its latest registered version when auto-upcast-on-replay is enabled, so the
-	/// projection applies the same (current-schema) event the write-side aggregate would. Mirrors the repository.
-	/// </summary>
-	private IDomainEvent TryUpcastEvent(IDomainEvent domainEvent)
-	{
-		if (!_enableAutoUpcast || _upcastingPipeline is null || domainEvent is not IVersionedMessage)
-		{
-			return domainEvent;
-		}
-
-		return _upcastingPipeline.Upcast(domainEvent) as IDomainEvent ?? domainEvent;
+		// The same resolver every reader uses, so the read model folds the shape the write model does.
+		_eventResolver = StoredEventResolver.Create(eventSerializer, serviceProvider);
 	}
 
 	/// <summary>
@@ -274,13 +280,49 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 		// is what the contract already requires of a consumer in that case.
 		var lastCheckpoint = await RestoreCheckpointAsync(opts, stoppingToken).ConfigureAwait(false);
 
-		if (lastCheckpoint.HasValue)
+		// RESUMING IS ONLY CORRECT IF THE STATE SURVIVED TOO, and a fresh TState was just constructed above.
+		//
+		// This host restores its POSITION from a durable checkpoint while always starting from new TState().
+		// For an ACCUMULATOR -- a counter, a dashboard aggregate, an in-memory view a consumer reads -- that
+		// combination silently discards every event before the resume point, and it does so WORSE the better
+		// the consumer configured their infrastructure: with an in-memory checkpoint the host replays from
+		// zero and is accidentally right, while a durable checkpoint store -- which the projections
+		// documentation recommends registering -- resumes at the stored position holding nothing.
+		// Durability made this host worse, which is the inversion that makes it a defect rather than a
+		// limitation.
+		//
+		// For SCRATCH state the same combination is correct, because the durable effect already landed
+		// inside the apply method and replaying would repeat it. Neither behaviour is safe for both
+		// readings, so the consumer declares which one they built and the host obeys it rather than
+		// SO THE DEFAULT IS THE SAFE ONE AND RESUMING IS THE OPT-IN. An undeclared consumer gets the
+		// rebuild, which is correct for the accumulator reading their own contract documents -- the apply
+		// method is handed 'the current projection state', and a fresh instance at position 500 is not that.
+		//
+		// Replaying is tolerable for the scratch reading precisely because this framework ALREADY requires
+		// it: CheckpointInterval's own remarks state that external handler effects must be idempotent,
+		// since their commit and the checkpoint commit are separate operations. A consumer relying on that
+		// contract survives a replay; one relying on an accumulator does NOT survive a resume. Only one of
+		// the two defaults is safe under both readings, and this is it.
+		//
+		// Refusing an undeclared value at startup was the first design and it was wrong: it would have
+		// broken every existing consumer's boot to fix a defect that a safe default fixes silently and
+		// correctly, and a mandatory startup refusal is the exact shape that has already cost a production
+		// outage in this framework.
+		var resumeFromCheckpoint =
+			opts.StateDurability == GlobalStreamProjectionStateDurability.ProcessLocalScratch;
+
+		if (lastCheckpoint.HasValue && resumeFromCheckpoint)
 		{
 			_currentPosition = new GlobalStreamPosition(lastCheckpoint.Value, DateTimeOffset.MinValue);
 			_checkpointedPosition = _currentPosition;
 		}
 
-		_durableCheckpoint = lastCheckpoint;
+		// AND THE EXPECTED VALUE MUST AGREE WITH WHERE WE ACTUALLY STARTED. _durableCheckpoint is what the
+		// advance presents as the CAS's EXPECTED position. Carrying the stored value while folding from
+		// zero would make this host's first advance a REWIND -- expected 500, writing 10 -- which the store's
+		// rewind guard exists to refuse. Not resuming and still claiming the stored position is incoherent,
+		// and it would have turned a fix into a stall.
+		_durableCheckpoint = resumeFromCheckpoint ? lastCheckpoint : null;
 
 		LogProjectionHostStarted(SubscriptionName);
 
@@ -309,97 +351,48 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 					continue;
 				}
 
-				// Apply each event. On a poison event (deserialize failure, null deserialization, or
-				// apply failure) STOP at that event and do NOT advance the checkpoint past it, so the
-				// read model can never silently drift from the event log. The host marks itself
-				// unhealthy and re-reads from the last good position on the next poll: a transient
-				// failure self-heals on retry; a permanent one stays unhealthy until an operator acts.
-				GlobalStreamPosition? lastGoodPosition = null;
-				var poisonEncountered = false;
+				// Apply each event through the shared page loop. On a poison event (deserialize failure, null
+				// deserialization, or apply failure) the walk STOPS at that event and the checkpoint never
+				// advances past it, so the read model can never silently drift from the event log. The host
+				// marks itself unhealthy and re-reads from the last good position on the next poll: a
+				// transient failure self-heals on retry; a permanent one stays unhealthy until an operator
+				// acts. The checkpoint written below claims every position at or below it was applied, so the
+				// walk also cuts the page at its first missing position, here where the checkpoint is
+				// written, and not only in the contiguity decorator a consumer's earlier IGlobalStreamQuery
+				// registration displaces.
+				//
+				// A category projection receives only its declared aggregate types; the others are passed
+				// over unread and the checkpoint advances through them.
+				var categories = (projection as IGlobalStreamCategoryProjection<TState>)?.AggregateTypes;
+				var walk = await WalkPageAsync(events, globalStreamQuery, categories, projection, state, cursorMapStore is not null,
+					stoppingToken).ConfigureAwait(false);
+				var poisonEncountered = walk.BackOff;
+				var lastGoodPosition = walk.DeliveredThrough is { } through
+					? new GlobalStreamPosition(through.GlobalPosition, through.Event.Timestamp)
+					: null;
+				_eventsSinceCheckpoint += walk.Covered;
 
-				foreach (var storedEvent in events)
+				if (walk.PoisonEvent is { } poisonEvent)
 				{
-					stoppingToken.ThrowIfCancellationRequested();
-
-					// An erased (GDPR-tombstoned) event carries the reserved marker in place of its type and a
-					// nulled payload, so no serializer can resolve it. Recognize it STRUCTURALLY, before any
-					// deserialization attempt, and advance the checkpoint past it: it is a permanent, legitimate
-					// part of the stream, not a poison event. Treating it as poison would halt this host at the
-					// first tombstone forever, so honouring an erasure request would stop the projection. It is
-					// never handed to a projection handler, so it cannot populate state. Only the reserved marker
-					// is skipped: any other unresolvable event is still poison and still halts below.
-					if (ErasedEventMarker.IsErased(storedEvent.EventType))
+					// Poison event: record + mark unhealthy. The walk already halted at it.
+					LogEventProcessingError(SubscriptionName, poisonEvent.Event.EventId, walk.PoisonError!);
+					try
 					{
-						LogErasedEventSkipped(storedEvent.EventId, storedEvent.GlobalPosition);
-
-						// Advance the per-stream cursor alongside the checkpoint. Erasure preserves the event's
-						// stream identity and version, and advancing the checkpoint while leaving the cursor map
-						// behind is the one direction this host treats as unsafe (see the ordering note below):
-						// a multi-stream resume from a checkpoint that is ahead of the cursor map can skip events.
-						if (cursorMapStore is not null)
-						{
-							var erasedStreamKey = $"{storedEvent.AggregateType}:{storedEvent.AggregateId}";
-							_pendingCursorUpdates[erasedStreamKey] = storedEvent.Version;
-						}
-
-						lastGoodPosition = new GlobalStreamPosition(
-							storedEvent.GlobalPosition,
-							storedEvent.Timestamp);
-						_eventsSinceCheckpoint++;
-						continue;
+						_observability?.RecordError(typeof(TState).Name, walk.PoisonError!.GetType().Name);
+					}
+					catch
+					{
+						/* swallow */
 					}
 
 					try
 					{
-						var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-						var domainEvent = _eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType)
-							?? throw new InvalidOperationException(
-								$"Event '{storedEvent.EventId}' (type '{storedEvent.EventType}') deserialized to null; refusing to skip it.");
-
-						domainEvent = TryUpcastEvent(domainEvent);
-
-						await projection.ApplyAsync(domainEvent, state, stoppingToken)
-							.ConfigureAwait(false);
+						_healthState?.RecordInlineError(typeof(TState).Name);
 					}
-					catch (Exception ex) when (ex is not OperationCanceledException)
+					catch
 					{
-						// Poison event: record + mark unhealthy, then HALT this batch at the failed event.
-						// We do NOT advance past it (no silent skip, no checkpoint past an unapplied event).
-						LogEventProcessingError(SubscriptionName, storedEvent.EventId, ex);
-						try
-						{
-							_observability?.RecordError(typeof(TState).Name, ex.GetType().Name);
-						}
-						catch
-						{
-							/* swallow */
-						}
-
-						try
-						{
-							_healthState?.RecordInlineError(typeof(TState).Name);
-						}
-						catch
-						{
-							/* swallow */
-						}
-
-						poisonEncountered = true;
-						break;
+						/* swallow */
 					}
-
-					// Event applied successfully — track per-stream cursor and the last good
-					// global checkpoint position (the GLOBAL ordinal, not the per-aggregate Version).
-					if (cursorMapStore is not null)
-					{
-						var streamKey = $"{storedEvent.AggregateType}:{storedEvent.AggregateId}";
-						_pendingCursorUpdates[streamKey] = storedEvent.Version;
-					}
-
-					lastGoodPosition = new GlobalStreamPosition(
-						storedEvent.GlobalPosition,
-						storedEvent.Timestamp);
-					_eventsSinceCheckpoint++;
 				}
 
 				// Advance ONLY to the last successfully-applied event's global position. On a poison
@@ -450,6 +443,25 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 						// nothing downstream can detect it.
 						LogCheckpointSuperseded(SubscriptionName, _currentPosition.Position);
 
+						// A BOUND ON REPEATED LOSSES, surfaced through health rather than a log line. A warning
+						// is read by whoever goes looking; a health state is read by the orchestrator that
+						// decides whether this instance is doing its job. Swallowed exactly as the poison-event
+						// recording below is, because a health sink must never be able to stop the loop it
+						// describes.
+						_consecutiveSupersessions++;
+
+						if (_consecutiveSupersessions >= SupersessionsBeforeUnhealthy)
+						{
+							try
+							{
+								_healthState?.RecordInlineError(typeof(TState).Name);
+							}
+							catch
+							{
+								/* swallow */
+							}
+						}
+
 						// Adopt the winner's mark so this reader stops re-reading the span already
 						// covered, then keep polling. If the winner stops, this reader takes over.
 						await ReconcileCheckpointAsync(checkpointStore, stoppingToken).ConfigureAwait(false);
@@ -457,6 +469,10 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 						_eventsSinceCheckpoint = 0;
 						continue;
 					}
+
+					// THIS reader advanced, so any standoff is over. Reset before the rollback target is
+					// recorded: a reader that wins once is contending normally, whatever it lost before.
+					_consecutiveSupersessions = 0;
 
 					// The checkpoint is now durable — record it as the rollback target.
 					_durableCheckpoint = _currentPosition.Position;
@@ -597,7 +613,102 @@ public sealed partial class GlobalStreamProjectionHost<TState> : BackgroundServi
 		"Global stream projection host error for {ProjectionName}")]
 	private partial void LogProjectionHostError(string projectionName, Exception ex);
 
+	[LoggerMessage(EventSourcingEventId.ProjectionCheckpointHeldAtGap, LogLevel.Warning,
+		"Projection {ProjectionName} read a page with position {MissingPosition} missing; its checkpoint is held "
+		+ "below it until the position commits. The global stream query must return the contiguous run.")]
+	private partial void LogCheckpointHeldAtGap(string projectionName, long missingPosition);
+
 	#endregion Logging
+
+	/// <summary>
+	/// Walks a page through the shared page loop from the current position, so the checkpoint written for
+	/// it cannot pass a missing position or a poison event, and reports a held page to health once it persists.
+	/// </summary>
+	/// <param name="events">The page as read.</param>
+	/// <param name="query">The query that produced it, named in diagnostics.</param>
+	/// <param name="categories">The aggregate types a category projection declares, or <see langword="null"/>.</param>
+	/// <param name="projection">The projection each applicable event is applied to.</param>
+	/// <param name="state">The projection state.</param>
+	/// <param name="trackCursors">Whether a cursor map store is registered.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>How far the checkpoint may advance; an unordered page is reported as held at the current position.</returns>
+	private async ValueTask<GlobalStreamPageWalk> WalkPageAsync(
+		IReadOnlyList<PositionedEvent> events, IGlobalStreamQuery query, IReadOnlySet<string>? categories,
+		IGlobalStreamProjection<TState> projection, TState state, bool trackCursors, CancellationToken cancellationToken)
+	{
+		GlobalStreamPageWalk walk;
+		try
+		{
+			walk = await GlobalStreamPageLoop.WalkAsync(
+				_currentPosition.Position,
+				events,
+				query.GetType().Name,
+				through: null,
+				categories is null ? null : stored => categories.Contains(stored.Event.AggregateType),
+				stored =>
+				{
+					LogErasedEventSkipped(stored.Event.EventId, stored.GlobalPosition);
+
+					// Advance the per-stream cursor alongside the checkpoint. Erasure preserves the event's
+					// stream identity and version, and advancing the checkpoint while leaving the cursor map
+					// behind is the one direction this host treats as unsafe: a multi-stream resume from a
+					// checkpoint that is ahead of the cursor map can skip events.
+					TrackCursor(stored.Event, trackCursors);
+				},
+				async (stored, token) =>
+				{
+					var domainEvent = _eventResolver.Resolve(stored.Event)!;
+					await projection.ApplyAsync(domainEvent, state, token).ConfigureAwait(false);
+
+					// Applied: track the per-stream cursor (the GLOBAL ordinal is the walk's, not the Version).
+					TrackCursor(stored.Event, trackCursors);
+				},
+				cancellationToken).ConfigureAwait(false);
+
+			if (walk.MissingPosition is { } position)
+			{
+				LogCheckpointHeldAtGap(SubscriptionName, position);
+			}
+		}
+		catch (InvalidOperationException ex)
+		{
+			// An unordered or repeating page is a provider fault, refused by the walk before anything is
+			// applied. Handled here rather than by the outer catch, which rolls the position back and would
+			// re-apply the events already folded since the last checkpoint into the in-memory state on every
+			// retry. Reported to health at once rather than after the held-page bound.
+			LogProjectionHostError(SubscriptionName, ex);
+			walk = new GlobalStreamPageWalk(0, null, _currentPosition.Position + 1, null, null);
+			_consecutiveHeldPages = SupersessionsBeforeUnhealthy - 1;
+		}
+
+		var held = walk.MissingPosition is not null;
+		if (!held)
+		{
+			_consecutiveHeldPages = 0;
+		}
+		else if (++_consecutiveHeldPages >= SupersessionsBeforeUnhealthy)
+		{
+			try
+			{
+				_healthState?.RecordInlineError(typeof(TState).Name);
+			}
+			catch
+			{
+				/* swallow: a health sink must never stop the loop it describes */
+			}
+		}
+
+		return walk;
+	}
+
+	private void TrackCursor(StoredEvent stored, bool trackCursors)
+	{
+		if (trackCursors)
+		{
+			_pendingCursorUpdates[$"{stored.AggregateType}:{stored.AggregateId}"] = stored.Version;
+		}
+	}
+
     private sealed class SubscriptionBindingRetiredException : InvalidOperationException
     {
         public SubscriptionBindingRetiredException()

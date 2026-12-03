@@ -21,6 +21,17 @@ internal sealed class SigningOptionsValidator : IValidateOptions<SigningOptions>
 			failures.Add($"{nameof(options.MaxSignatureAgeMinutes)} must be at least 1.");
 		}
 
+		if (options.ReplayClaimLease <= TimeSpan.Zero ||
+			options.ReplayClaimLease > TimeSpan.FromMinutes(options.MaxSignatureAgeMinutes))
+		{
+			failures.Add($"{nameof(options.ReplayClaimLease)} must be positive and no longer than {nameof(options.MaxSignatureAgeMinutes)}.");
+		}
+
+		if (options.ReplayClockSkew < TimeSpan.FromSeconds(1))
+		{
+			failures.Add($"{nameof(options.ReplayClockSkew)} must be at least one second.");
+		}
+
 		if (options.KeyRotationIntervalDays < 1)
 		{
 			failures.Add($"{nameof(options.KeyRotationIntervalDays)} must be at least 1.");

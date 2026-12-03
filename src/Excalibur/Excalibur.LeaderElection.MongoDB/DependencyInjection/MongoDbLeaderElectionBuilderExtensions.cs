@@ -50,10 +50,6 @@ public static class MongoDbLeaderElectionBuilderExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static ILeaderElectionBuilder UseMongoDB(
 		this ILeaderElectionBuilder builder,
 		string resourceName,
@@ -80,10 +76,6 @@ public static class MongoDbLeaderElectionBuilderExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		ILeaderElectionBuilder builder,
 		MongoDBLeaderElectionBuilder mongoBuilder,
@@ -129,24 +121,23 @@ public static class MongoDbLeaderElectionBuilderExtensions
 			var mongoOptions = sp.GetRequiredService<IOptions<MongoDbLeaderElectionOptions>>();
 			var electionOptions = sp.GetRequiredService<IOptions<LeaderElectionOptions>>();
 			var logger = sp.GetRequiredService<ILogger<MongoDbLeaderElection>>();
-			// Optional: flows through only when the consumer registered a fencing token provider
-			// (AddMongoDbFencingTokenProvider + WithFencingTokens()). Null = fencing not enabled.
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
-			return new MongoDbLeaderElection(client, resourceName, mongoOptions, electionOptions, logger, fencingTokenProvider);
+			return new MongoDbLeaderElection(client, resourceName, mongoOptions, electionOptions, logger);
 		});
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElection>("mongodb", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<MongoDbLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "MongoDB");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "MongoDB");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("mongodb"));
 
 		// Fencing is on by default: a stalled ex-leader's writes landing after a new leader is
 		// elected is silent data corruption, so the safe posture is auto-registering the store's arbitrated
-		// provider rather than requiring a second, easily-forgotten AddMongoDbFencingTokenProvider() +
-		// WithFencingTokens() call. WithoutFencingTokens() opts out.
-		builder.Services.TryAddDefaultFencingTokenIssuer(sp =>
+		// reader rather than requiring a second, easily-forgotten AddMongoDbFencingTokenProvider() call.
+		// The election advances the counter in its own atomic claim, so the default is a reader, not an
+		// issuer. WithoutFencingTokens() opts out.
+		builder.Services.TryAddDefaultFencingTokenProvider(sp =>
 			ActivatorUtilities.CreateInstance<MongoDbFencingTokenProvider>(sp));
 
 		// Matches Consul/Kubernetes/InMemory/Postgres/SqlServer, all of which register this here. Without

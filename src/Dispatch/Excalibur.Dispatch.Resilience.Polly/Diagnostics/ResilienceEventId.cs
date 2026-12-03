@@ -18,7 +18,6 @@ namespace Excalibur.Dispatch.Resilience.Polly;
 /// <item>60600-60699: Graceful Degradation</item>
 /// <item>60700-60799: Default Retry</item>
 /// <item>60800-60899: Hedging</item>
-/// <item>60900-60999: Resilience Telemetry</item>
 /// </list>
 /// </remarks>
 internal static class ResilienceEventId
@@ -290,14 +289,4 @@ internal static class ResilienceEventId
 
 	/// <summary>Hedging exhausted all attempts.</summary>
 	public const int HedgingExhausted = 60802;
-
-	// ========================================
-	// 60900-60999: Resilience Telemetry
-	// ========================================
-
-	/// <summary>Resilience telemetry retry attempt recorded.</summary>
-	public const int TelemetryRetryAttemptRecorded = 60900;
-
-	/// <summary>Resilience telemetry circuit breaker transition recorded.</summary>
-	public const int TelemetryCircuitBreakerTransition = 60901;
 }

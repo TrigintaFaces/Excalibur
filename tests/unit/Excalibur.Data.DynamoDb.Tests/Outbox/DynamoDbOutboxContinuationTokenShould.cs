@@ -95,41 +95,51 @@ public sealed class DynamoDbOutboxContinuationTokenShould
 			new Dictionary<string, AttributeValue> { ["bad-key"] = value! })).Message.ShouldContain("bad-key");
 	}
 
-	[Theory]
-	[InlineData(true)]
-	[InlineData(false)]
-	public async Task ReturnTheSdkCursorEvenWhenTheFilteredPageHasNoItems(bool hasCursor)
+	/// <summary>
+	/// A page that matched nothing is not the end. This arm used to require the opposite: an empty page handed
+	/// its cursor back to a caller that had no way to pass it in again, which is how a partition whose oldest
+	/// entries were all filtered out read as empty forever. The read now follows the cursor itself.
+	/// </summary>
+	[Fact]
+	public async Task FollowTheCursorPastAnEmptyFilteredPageUntilTheIndexIsExhausted()
 	{
 		var client = A.Fake<IAmazonDynamoDB>();
-		var key = hasCursor ? new Dictionary<string, AttributeValue>
+		var cursor = new Dictionary<string, AttributeValue>
 		{
 			["pk"] = new() { S = "partition" }, ["createdAt"] = new() { N = "123.000" },
-		} : null;
-		A.CallTo(() => client.QueryAsync(A<QueryRequest>._, A<CancellationToken>._)).Returns(Task.FromResult(new QueryResponse
+		};
+		var starts = new List<Dictionary<string, AttributeValue>?>();
+		A.CallTo(() => client.QueryAsync(A<QueryRequest>._, A<CancellationToken>._)).ReturnsLazily(call =>
 		{
-			Items = [], LastEvaluatedKey = key, ConsumedCapacity = new ConsumedCapacity { ReadCapacityUnits = 2.5 },
-		}));
+			var request = (QueryRequest)call.Arguments[0]!;
+			starts.Add(request.ExclusiveStartKey);
+			return Task.FromResult(new QueryResponse
+			{
+				// First page: nothing matched, more to read. Second page: nothing matched, the end.
+				Items = [], LastEvaluatedKey = starts.Count == 1 ? cursor : null,
+				ConsumedCapacity = new ConsumedCapacity { ReadCapacityUnits = 2.5 },
+			});
+		});
 		var options = new DynamoDbOutboxOptions { CreateTableIfNotExists = false };
 		options.Connection.Region = "us-east-1";
 		await using var store = new DynamoDbOutboxStore(Options.Create(options), NullLogger<DynamoDbOutboxStore>.Instance);
 		SetField(store, "_client", client);
 		SetField(store, "_initialized", true);
+
 		var result = await store.GetPendingAsync(new PartitionKey("partition"), 5, TestContext.Current.CancellationToken)
 			.ConfigureAwait(false);
+
 		result.Documents.ShouldBeEmpty();
-		result.RequestCharge.ShouldBe(2.5);
-		result.HasMoreResults.ShouldBe(hasCursor);
-		if (hasCursor)
-		{
-			using var parsed = JsonDocument.Parse(result.ContinuationToken!);
-			parsed.RootElement.GetProperty("pk").GetProperty("S").GetString().ShouldBe("partition");
-			parsed.RootElement.GetProperty("createdAt").GetProperty("N").GetString().ShouldBe("123.000");
-		}
-		else { result.ContinuationToken.ShouldBeNull(); }
+		result.RequestCharge.ShouldBe(5.0);
+		result.HasMoreResults.ShouldBeFalse();
+		result.ContinuationToken.ShouldBeNull();
+		starts.Count.ShouldBe(2);
+		starts[0].ShouldBeNull();
+		starts[1].ShouldBeSameAs(cursor);
 		A.CallTo(() => client.QueryAsync(A<QueryRequest>.That.Matches(request =>
-			request.Limit == 5 && request.FilterExpression == "isPublished = :false"
+			request.FilterExpression == "isPublished = :false"
 			&& request.ExpressionAttributeValues[":pk"].S == "partition"), TestContext.Current.CancellationToken))
-			.MustHaveHappenedOnceExactly();
+			.MustHaveHappenedTwiceExactly();
 	}
 
 	private static void SetField(object store, string name, object value) =>

@@ -74,7 +74,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
 		await sut.ReceiveAsync(10, CancellationToken.None);
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesReceived && c.Value == 2);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientConsumedMessages && c.Value == 2);
 	}
 
 	[Fact]
@@ -87,7 +87,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
 		await sut.ReceiveAsync(10, CancellationToken.None);
 
 		_recordedCounters.ShouldNotContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesReceived);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientConsumedMessages);
 	}
 
 	[Fact]
@@ -121,7 +121,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
 		await Should.ThrowAsync<InvalidOperationException>(() => sut.ReceiveAsync(10, CancellationToken.None));
 
 		_recordedCounters.ShouldNotContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesReceived);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientConsumedMessages);
 	}
 
 	[Fact]

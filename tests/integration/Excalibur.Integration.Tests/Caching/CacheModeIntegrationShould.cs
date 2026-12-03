@@ -142,7 +142,7 @@ public sealed class CacheModeIntegrationShould
 		// Act — 5 concurrent dispatches
 		var tasks = Enumerable.Range(0, 5)
 			.Select(_ => dispatcher.DispatchAsync<CachingTestQuery, CachingTestResult>(
-				query, new MessageContext(new TestDispatchAction(), provider), cancellationToken: default));
+				query, new MessageContext(new TestDispatchAction(), provider), cancellationToken: default).AsTask());
 		var results = await Task.WhenAll(tasks);
 
 		// Assert — handler called exactly once despite concurrency

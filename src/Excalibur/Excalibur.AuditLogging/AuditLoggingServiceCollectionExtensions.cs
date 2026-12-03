@@ -347,10 +347,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="configuration"> The configuration section to bind to <see cref="AuditAlertOptions"/>. </param>
 	/// <returns> The service collection for chaining. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddAuditAlerting(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -422,10 +418,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="configuration"> The configuration section to bind to <see cref="AuditRetentionOptions"/>. </param>
 	/// <returns> The service collection for chaining. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddAuditRetention(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -513,10 +505,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="AuditEncryptionOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection UseAuditLogEncryption(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -553,8 +541,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// For production, replace <see cref="IAuditAnnotationStore"/> with a persistent implementation.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddAuditAnnotations(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -615,8 +601,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// <typeparam name="TStore">The annotation store implementation type.</typeparam>
 	/// <param name="services">The service collection.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddAuditAnnotations<
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
 	TStore>(
@@ -688,8 +672,6 @@ public static class AuditLoggingServiceCollectionExtensions
 	/// instead would share one instance across every message in the process.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddAuditContext(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -743,6 +725,10 @@ public static class AuditLoggingServiceCollectionExtensions
 
 		_ = services.Remove(existingDescriptor);
 
+		// The decorator encrypts under the tenant the inner store records a row under, so it takes the same context
+		// the store resolves; a host that registered none gets the framework default, as the stores do.
+		_ = services.AddDefaultTenantContext();
+
 		// Re-add the inner store under a keyed or typed registration.: read implementation
 		// members through the keyed-safe accessors once into locals (preserves null-flow analysis).
 		var implementationType = existingDescriptor.GetImplementationType();
@@ -757,14 +743,16 @@ public static class AuditLoggingServiceCollectionExtensions
 			_ = services.AddSingleton<IAuditStore>(sp => new EncryptingAuditEventStore(
 				(IAuditStore)sp.GetRequiredService(implementationType),
 				sp.GetRequiredService<IEncryptionProvider>(),
-				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>()));
+				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>(),
+				sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>()));
 		}
 		else if (implementationInstance is not null)
 		{
 			_ = services.AddSingleton<IAuditStore>(sp => new EncryptingAuditEventStore(
 				(IAuditStore)implementationInstance,
 				sp.GetRequiredService<IEncryptionProvider>(),
-				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>()));
+				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>(),
+				sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>()));
 		}
 		else if (existingDescriptor.GetImplementationFactory() is not null)
 		{
@@ -772,7 +760,8 @@ public static class AuditLoggingServiceCollectionExtensions
 			_ = services.AddSingleton<IAuditStore>(sp => new EncryptingAuditEventStore(
 				(IAuditStore)factory(sp),
 				sp.GetRequiredService<IEncryptionProvider>(),
-				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>()));
+				sp.GetRequiredService<IOptions<AuditEncryptionOptions>>(),
+				sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>()));
 		}
 	}
 }

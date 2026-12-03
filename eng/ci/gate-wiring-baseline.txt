@@ -14,7 +14,6 @@ premise-triage.sh
 p0-classify.py
 
 # Generates release notes; it has no check mode or enforcement verdict.
-generate-changelog.ps1
 
 # Retained conformance coverage debt: focused suites and complete suites require
 # explicit disposition before this report can become a required check.
@@ -33,7 +32,6 @@ config-binder-completeness-gate.sh
 # The snapshot tool invokes committed-sha-build-gate.sh; that child relationship
 # does not make staged-index validation a required CI check.
 staged-snapshot-coherence.sh
-staged-secret-scan.sh
 
 # Manual pre-release orchestrator; invoking it from its own gates would duplicate
 # the complete battery rather than add a distinct safeguard.

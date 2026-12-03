@@ -39,12 +39,7 @@ public sealed class AwsObservabilityOptions
 	/// Gets or sets the service name used in X-Ray segments and CloudWatch dimensions.
 	/// </summary>
 	[Required]
-	public required string ServiceName { get; set; }
-
-	/// <summary>
-	/// Gets or sets the AWS region for CloudWatch metrics.
-	/// </summary>
-	public string? Region { get; set; }
+	public string? ServiceName { get; set; }
 
 	/// <summary>
 	/// Gets or sets the CloudWatch namespace for custom metrics.

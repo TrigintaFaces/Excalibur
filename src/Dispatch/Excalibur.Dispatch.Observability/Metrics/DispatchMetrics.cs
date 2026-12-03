@@ -12,14 +12,13 @@ namespace Excalibur.Dispatch.Observability.Metrics;
 /// <summary>
 /// Provides centralized metrics collection for Dispatch messaging operations.
 /// </summary>
-public sealed class DispatchMetrics : IDispatchMetrics, IDispatchMetricsAdmin, IDisposable
+public sealed class DispatchMetrics : IDispatchMetrics, IDispatchMetricsAdmin
 {
 	/// <summary>
 	/// The meter name for Dispatch metrics.
 	/// </summary>
 	public const string MeterName = DispatchTelemetryConstants.Meters.Core;
 
-	private readonly bool _ownsMeter;
 	private readonly TagCardinalityGuard _messageTypeGuard = new();
 	private readonly TagCardinalityGuard _handlerTypeGuard = new();
 	private readonly TagCardinalityGuard _errorTypeGuard = new();
@@ -30,34 +29,16 @@ public sealed class DispatchMetrics : IDispatchMetrics, IDispatchMetricsAdmin, I
 	private UpDownCounter<int> _activeSessions = null!;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="DispatchMetrics" /> class.
-	/// </summary>
-	public DispatchMetrics()
-	{
-		Meter = new Meter(MeterName);
-		_ownsMeter = true;
-		InitializeInstruments();
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="DispatchMetrics" /> class using an <see cref="IMeterFactory"/>.
 	/// </summary>
-	/// <param name="meterFactory"> The meter factory for DI-managed meter lifecycle. </param>
+	/// <param name="meterFactory"> The meter factory that creates and owns the meter. </param>
+	/// <remarks>
+	/// The factory owns the meter's lifetime, so instruments are scoped to the container that created them and are disposed with it.
+	/// </remarks>
 	public DispatchMetrics(IMeterFactory meterFactory)
 	{
 		ArgumentNullException.ThrowIfNull(meterFactory);
 		Meter = meterFactory.Create(MeterName);
-		InitializeInstruments();
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="DispatchMetrics" /> class using a shared telemetry provider.
-	/// </summary>
-	/// <param name="telemetryProvider"> The telemetry provider for shared meter management. </param>
-	public DispatchMetrics(IDispatchTelemetryProvider telemetryProvider)
-	{
-		ArgumentNullException.ThrowIfNull(telemetryProvider);
-		Meter = telemetryProvider.GetMeter(MeterName);
 		InitializeInstruments();
 	}
 
@@ -128,16 +109,6 @@ public sealed class DispatchMetrics : IDispatchMetrics, IDispatchMetricsAdmin, I
 	/// </summary>
 	/// <param name="delta"> The change in active session count (positive for connect, negative for disconnect). </param>
 	public void UpdateActiveSessions(int delta) => _activeSessions.Add(delta);
-
-	/// <inheritdoc />
-	public void Dispose()
-	{
-		// Only dispose the meter if this instance created it (not shared via IDispatchTelemetryProvider)
-		if (_ownsMeter)
-		{
-			Meter.Dispose();
-		}
-	}
 
 	private void InitializeInstruments()
 	{

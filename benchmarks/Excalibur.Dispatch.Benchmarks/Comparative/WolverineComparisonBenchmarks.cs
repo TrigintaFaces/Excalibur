@@ -87,7 +87,6 @@ public class WolverineComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -192,7 +191,7 @@ public class WolverineComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch single command handler invocation (standard path).
 	/// </summary>
 	[Benchmark(Baseline = true, Description = "Dispatch: Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand()
 	{
 		var command = new WolverineTestCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(command);
@@ -203,7 +202,7 @@ public class WolverineComparisonBenchmarks
 	/// Measure this configuration separately from the standard path.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Single command (context-less 2-arg)")]
-	public Task<IMessageResult> Dispatch_SingleCommand_UltraLocal()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_UltraLocal()
 	{
 		var command = new WolverineTestCommand { Value = 42 };
 		return _contextLessDispatcher!.DispatchAsync(command, CancellationToken.None);
@@ -244,7 +243,7 @@ public class WolverineComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch event to multiple handlers (1 event → 2 handlers).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Event to 2 handlers")]
-	public Task<IMessageResult> Dispatch_EventMultipleHandlers()
+	public ValueTask<IMessageResult> Dispatch_EventMultipleHandlers()
 	{
 		var @event = new WolverineTestEvent { Message = "test" };
 		return DispatchWithFreshContextAsync(@event);
@@ -295,7 +294,7 @@ public class WolverineComparisonBenchmarks
 		for (int i = 0; i < 10; i++)
 		{
 			var command = new WolverineTestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(command);
+			tasks[i] = DispatchWithFreshContextAsync(command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -325,7 +324,7 @@ public class WolverineComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch query with return value.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query with return value")]
-	public Task<IMessageResult<int>> Dispatch_QueryWithReturnValue()
+	public ValueTask<MessageResult<int>> Dispatch_QueryWithReturnValue()
 	{
 		var query = new WolverineTestQuery { Id = 123 };
 		return DispatchWithFreshContextTypedAsync<WolverineTestQuery, int>(query);
@@ -355,7 +354,7 @@ public class WolverineComparisonBenchmarks
 		for (int i = 0; i < 100; i++)
 		{
 			var command = new WolverineTestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(command);
+			tasks[i] = DispatchWithFreshContextAsync(command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -383,11 +382,11 @@ public class WolverineComparisonBenchmarks
 	[Benchmark(Description = "Dispatch: Batch queries (10)")]
 	public Task Dispatch_BatchQueries10()
 	{
-		var tasks = new Task<IMessageResult<int>>[10];
+		var tasks = new Task<MessageResult<int>>[10];
 		for (int i = 0; i < 10; i++)
 		{
 			var query = new WolverineTestQuery { Id = i };
-			tasks[i] = DispatchWithFreshContextTypedAsync<WolverineTestQuery, int>(query);
+			tasks[i] = DispatchWithFreshContextTypedAsync<WolverineTestQuery, int>(query).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -438,7 +437,7 @@ public class WolverineComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
+	private ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
 		where TMessage : IDispatchMessage
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage>(_dispatcher, _dispatchContextFactory, message);
@@ -450,7 +449,7 @@ public class WolverineComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
+	private ValueTask<MessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
 		where TMessage : IDispatchAction<TResponse>
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage, TResponse>(_dispatcher, _dispatchContextFactory, message);
@@ -477,11 +476,11 @@ public record WolverineTestCommand : IDispatchAction
 /// </summary>
 public class DispatchWolverineCommandHandler : IActionHandler<WolverineTestCommand>
 {
-	public Task HandleAsync(WolverineTestCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(WolverineTestCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -498,10 +497,10 @@ public record WolverineTestEvent : IDispatchEvent
 /// </summary>
 public class DispatchWolverineEventHandler1 : IEventHandler<WolverineTestEvent>
 {
-	public Task HandleAsync(WolverineTestEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(WolverineTestEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -510,10 +509,10 @@ public class DispatchWolverineEventHandler1 : IEventHandler<WolverineTestEvent>
 /// </summary>
 public class DispatchWolverineEventHandler2 : IEventHandler<WolverineTestEvent>
 {
-	public Task HandleAsync(WolverineTestEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(WolverineTestEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -530,11 +529,11 @@ public record WolverineTestQuery : IDispatchAction<int>
 /// </summary>
 public class DispatchWolverineQueryHandler : IActionHandler<WolverineTestQuery, int>
 {
-	public Task<int> HandleAsync(WolverineTestQuery message, CancellationToken cancellationToken)
+	public ValueTask<int> HandleAsync(WolverineTestQuery message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate query processing
 		var result = message.Id * 2;
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }
 

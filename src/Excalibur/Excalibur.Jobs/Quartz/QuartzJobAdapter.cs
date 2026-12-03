@@ -155,6 +155,13 @@ public sealed partial class QuartzJobAdapter(
 	// returns null rather than throwing, so the caller reports an unresolvable job.
 	private static Type? ResolveJobTypeCore(string typeName)
 	{
+		// Tested here as well as at the call site, so the lookups below are removed from a Native AOT
+		// application even when this assembly is kept whole.
+		if (!RuntimeFeature.IsDynamicCodeSupported)
+		{
+			return null;
+		}
+
 		var simpleTypeName = typeName;
 		var assemblyName = string.Empty;
 		var commaIndex = typeName.IndexOf(',', StringComparison.Ordinal);

@@ -36,10 +36,6 @@ public static class OpenSearchServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddOpenSearchAuditExporter(
 		this IServiceCollection services,
 		Action<IAuditLoggingOpenSearchBuilder> configure)
@@ -59,10 +55,6 @@ public static class OpenSearchServiceCollectionExtensions
 		return services;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterExporterOptionsAndServices(
 		IServiceCollection services,
 		AuditLoggingOpenSearchBuilder builder,
@@ -122,7 +114,7 @@ public static class OpenSearchServiceCollectionExtensions
 			var options = sp.GetRequiredService<IOptions<OpenSearchExporterOptions>>().Value;
 			var nodeUrls = options.NodeUrls is { Count: > 0 }
 				? (IReadOnlyList<string>)options.NodeUrls
-				: [options.OpenSearchUrl];
+				: [options.OpenSearchUrl!];
 			return new NodeFailoverHandler(ToNodeUris(nodeUrls));
 		});
 

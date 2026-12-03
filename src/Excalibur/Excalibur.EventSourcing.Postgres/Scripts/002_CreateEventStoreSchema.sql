@@ -5,10 +5,10 @@
 -- 001_CreateSnapshotSchema.sql for the snapshot store; this is the other half, and until now the
 -- core table of the package had no DDL a consumer could obtain.
 --
--- THERE IS NO AUTO-CREATE PATH FOR THIS TABLE. Unlike the SQLite provider, this package never
--- issues CREATE TABLE for the event store at runtime, and PostgresMigrator is not a provisioning
--- path — it executes migrations from a CONSUMER-SUPPLIED assembly and embeds no schema of its own.
--- Without this script the first append fails with `42P01: relation "events" does not exist`.
+-- THE STORE NEVER CREATES THIS TABLE AT RUNTIME. Apply this script with your deployment tooling,
+-- or let AddPostgresMigrator apply it: the script is embedded in this package, and a migrator
+-- configured with no MigrationAssembly/MigrationNamespace runs it.
+-- Without it the first append fails with `42P01: relation "events" does not exist`.
 --
 -- DERIVED FROM the store's own SQL, column for column, rather than from any prior copy of this
 -- schema (see the note on divergence at the end of this header):
@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS public.events (
     -- hides the late-committing event from every projection. The store allocates this value from
     -- the events_position counter row inside the appending transaction instead. See below.
     position        BIGINT PRIMARY KEY,
+    batch_first_position BIGINT NULL,
+    batch_event_count INTEGER NULL,
+    append_kind SMALLINT NULL,
     event_id        VARCHAR(255) NOT NULL,
     aggregate_id    VARCHAR(255) NOT NULL,
     aggregate_type  VARCHAR(255) NOT NULL,
@@ -116,7 +119,7 @@ CREATE TABLE IF NOT EXISTS public.events (
     -- version probe, which IS tenant-scoped (GetCurrentVersionRequest): the probe reports -1 for a
     -- tenant that has never used the aggregate id while the insert collides with another tenant's
     -- row, so the caller sees a retryable conflict whose retry re-probes and gets -1 again. It never
-    -- converges. Deployments created before this line carried the tenant term are converged by 005.
+    -- converges. Provision a fresh table from this matching prerelease schema.
     CONSTRAINT uq_events_aggregate_version_tenant
         UNIQUE (aggregate_id, aggregate_type, version, tenant_id)
 );
@@ -166,3 +169,6 @@ ON CONFLICT (id) DO NOTHING;
 
 CREATE INDEX IF NOT EXISTS idx_events_aggregate
     ON public.events (aggregate_id, aggregate_type, version);
+
+-- Identity ownership is tenant-wide; nullable legacy witnesses cannot certify retries.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_events_tenant_event_id ON public.events (tenant_id, event_id);

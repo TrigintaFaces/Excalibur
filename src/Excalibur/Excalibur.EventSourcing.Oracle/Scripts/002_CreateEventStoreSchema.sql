@@ -60,6 +60,10 @@ CREATE TABLE EVENTSTOREEVENTS (
     -- the event unrecoverable while leaving the stream's shape intact.
     EVENTDATA       BLOB,
     METADATA        BLOB,
+    -- Original operation witness; absent metadata cannot certify an append retry.
+    BATCHFIRSTPOSITION NUMBER(19),
+    BATCHEVENTCOUNT NUMBER(10),
+    APPENDKIND NUMBER(5),
     VERSION         NUMBER(19)                     NOT NULL,
     EVENTTIMESTAMP  TIMESTAMP(7) WITH TIME ZONE    NOT NULL,
     -- TOTAL: every row carries a tenant term, and an untenanted event is the reserved

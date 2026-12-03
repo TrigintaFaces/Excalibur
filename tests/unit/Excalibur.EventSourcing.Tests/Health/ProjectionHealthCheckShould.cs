@@ -40,6 +40,27 @@ public sealed class ProjectionHealthCheckShould
 	private const string ProjectionKey = "Proj.A";
 
 	private readonly ProjectionHealthState _state = new();
+    private GlobalStreamGapTracker? _gapTracker;
+    private void RecordGap()
+    {
+        _gapTracker ??= _state.CreateGlobalStreamGapTracker();
+        _gapTracker.Observe(_gapTracker.CaptureGeneration(), 49, 49, 50);
+    }
+
+    [Fact]
+    public async Task ReportIncompleteInventoryWhenGapTrackingCapacityIsExceeded()
+    {
+        var tracker = _state.CreateGlobalStreamGapTracker();
+        for (var index = 1; index <= GlobalStreamGapTracker.Capacity + 1; index++)
+        {
+            tracker.Observe(tracker.CaptureGeneration(), index * 2 - 1, index * 2 - 1, index * 2);
+        }
+        tracker.Observe(tracker.CaptureGeneration(), 0, 5000, null);
+        var result = await Create(lag: 0, gapWindow: TimeSpan.FromDays(1))
+            .CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
+        result.Status.ShouldBe(HealthStatus.Degraded);
+        result.Description.ShouldContain("inventory is incomplete");
+    }
 
 	[Fact]
 	public async Task ReportHealthyWhenNothingIsBehindAndNothingHasFailed()
@@ -120,6 +141,49 @@ public sealed class ProjectionHealthCheckShould
 
 		result.Status.ShouldBe(HealthStatus.Degraded);
 		result.Description.ShouldContain("OrderSummary");
+	}
+
+	/// <summary>
+	/// The degraded description must name CONTENTION as a cause, not only an apply error.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This signal carries two causes and the state cannot distinguish them: a handler that threw, and a
+	/// reader repeatedly losing the checkpoint race to another instance. The health check's own comment
+	/// has always listed a contested checkpoint among the cases it covers, while its message said only
+	/// "apply error" -- so an operator whose reader was in a standoff was sent to hunt a failing handler
+	/// that does not exist, and would have found nothing wrong with any handler.
+	/// </para>
+	/// <para>
+	/// That wording became actively misleading rather than merely narrow once a repeatedly-superseded
+	/// reader started recording here. This arm pins the operator-facing guidance, which is the part of a
+	/// health message that does the work: it has to say where to look.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task NameContentionAsAPossibleCause_NotOnlyAnApplyError()
+	{
+		_state.RecordInlineError("OrderSummary");
+
+		var check = Create(lag: 0, errorWindow: TimeSpan.FromMinutes(5));
+
+		var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+		result.Status.ShouldBe(HealthStatus.Degraded);
+
+		_ = result.Description.ShouldNotBeNull();
+
+		result.Description.ShouldContain(
+			"checkpoint race",
+			Case.Insensitive,
+			"the message must name contention, because a reader repeatedly superseded records through this "
+			+ "same signal and an operator told only 'apply error' looks for the wrong fault.");
+
+		result.Description.ShouldContain(
+			"second writer",
+			Case.Insensitive,
+			"and it must say where to look. A health message that names a symptom without naming the next "
+			+ "action costs the reader the same investigation every time.");
 	}
 
 	[Fact]
@@ -319,7 +383,7 @@ public sealed class ProjectionHealthCheckShould
 		result.Description.ShouldContain("stalled");
 	}
 
-	private ProjectionHealthCheck Create(long lag, long? head = null, long? checkpoint = null, TimeSpan? errorWindow = null)
+	private ProjectionHealthCheck Create(long lag, long? head = null, long? checkpoint = null, TimeSpan? errorWindow = null, TimeSpan? gapWindow = null)
 	{
 		var headPosition = head ?? lag;
 		var checkpointPosition = checkpoint ?? (headPosition - lag);
@@ -333,6 +397,11 @@ public sealed class ProjectionHealthCheckShould
 		if (errorWindow is { } window)
 		{
 			options.InlineErrorWindow = window;
+		}
+
+		if (gapWindow is { } gap)
+		{
+			options.GlobalStreamGapWindow = gap;
 		}
 
 		return new ProjectionHealthCheck(
@@ -421,5 +490,127 @@ public sealed class ProjectionHealthCheckShould
 		var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
 
 		result.Status.ShouldBe(HealthStatus.Healthy);
+	}
+
+	/// <summary>
+	/// A contiguity gap that has outlasted its window degrades health.
+	/// </summary>
+	/// <remarks>
+	/// The condition the subsystem had none of. A read that stops at a gap returns a shorter list, which
+	/// is indistinguishable from "no new events" to every caller, so a subscriber stalled behind a
+	/// permanently missing position reported IDLE rather than stalled. Lag cannot substitute: a stalled
+	/// reader does not advance, so on a quiet stream it sits near the head with a lag below any
+	/// threshold while never applying anything again.
+	/// RED-detecting mutant: delete the gap branch from CheckHealthAsync, or read the recorded instant
+	/// as recency (elapsed &lt; window) instead of persistence (elapsed &gt; window) -- the inversion
+	/// reports a gap present for days as healthy, which is the exact invisibility this closes.
+	/// </remarks>
+	[Fact]
+	public async Task ReportDegradedWhenAGlobalStreamGapOutlastsItsWindow()
+	{
+		RecordGap();
+
+		// A negative window makes "has it lasted longer than this" true without depending on elapsed wall
+		// time. The arm is about the CHECK's comparison, not about how fast the clock moves.
+		var check = Create(lag: 0, gapWindow: TimeSpan.FromMilliseconds(-1));
+
+		var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+		result.Status.ShouldBe(HealthStatus.Degraded);
+		result.Description.ShouldContain(
+			"contiguity gap",
+			Case.Sensitive,
+			"an operator reading this must learn WHICH condition fired; a bare Degraded sends them to "
+			+ "check lag, which is the one measurement that looks fine on a stalled reader.");
+	}
+
+	/// <summary>
+	/// LIVENESS: a gap inside its window does not degrade.
+	/// </summary>
+	/// <remarks>
+	/// A single gap is the healthy signature of an append that was in flight when the read ran -- the
+	/// position exists, the read stops short of it, the next read passes through. Reporting that would
+	/// degrade every busy deployment and train an operator to ignore the signal, which is the same
+	/// failure as warning on a routine event. Without this arm the arm above is satisfied by a condition
+	/// that fires on the first gap.
+	/// </remarks>
+	[Fact]
+	public async Task NotDegradeOnAGapThatHasNotOutlastedItsWindow()
+	{
+		RecordGap();
+
+		var check = Create(lag: 0, gapWindow: TimeSpan.FromHours(1));
+
+		var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+		(result.Description ?? string.Empty).ShouldNotContain(
+			"contiguity gap",
+			Case.Sensitive,
+			"the gap is seconds old and the window is an hour, so this deployment is behaving normally. "
+			+ "A concurrent append must not look like a fault.");
+	}
+
+	/// <summary>
+	/// LIVENESS: a contiguous read clears the condition.
+	/// </summary>
+	/// <remarks>
+	/// The clear is the half that would be forgotten, and without it the condition latches on the first
+	/// gap and never recovers -- so a deployment that had one in-flight append an hour ago reports
+	/// degraded forever. RED-detecting mutant: prevent GlobalStreamGapTracker.Observe from removing
+	/// an observation covered by the validated contiguous prefix.
+	/// </remarks>
+	[Fact]
+	public async Task NotDegradeOnceAContiguousReadHasClearedTheGap()
+	{
+		RecordGap();
+		_gapTracker!.Observe(_gapTracker.CaptureGeneration(), 49, 50, null);
+
+		var check = Create(lag: 0, gapWindow: TimeSpan.FromMilliseconds(-1));
+
+		var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+		(result.Description ?? string.Empty).ShouldNotContain(
+			"contiguity gap",
+			Case.Sensitive,
+			"the gap cleared, so there is nothing to report however permissive the window. A condition "
+			+ "that survives its own clear reports every healthy host as stalled.");
+	}
+
+	/// <summary>
+	/// The recorded instant is when the gap was FIRST seen, so the window measures persistence.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is what makes the window mean anything. Re-stamping on every poll would keep the instant
+	/// within one polling interval of now, so a gap present for days would never appear to have lasted
+	/// longer than a single poll -- and the condition above could never fire. RED-detecting mutant:
+	/// replace first-seen preservation in GlobalStreamGapTracker.Observe with a fresh timestamp on every poll.
+	/// </para>
+	/// <para>
+	/// The spin is bounded by clock granularity rather than a fixed delay, and it is what makes the
+	/// assertion non-vacuous: without waiting for the clock to advance, two records would produce the
+	/// same instant whether or not first-seen-wins holds.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void KeepTheFirstGapInstantWhenAGapIsObservedAgain()
+	{
+		RecordGap();
+		var firstSeen = _state.GlobalStreamGapSince;
+
+		firstSeen.ShouldNotBeNull("precondition: the first observation must record something.");
+
+		var before = DateTimeOffset.UtcNow;
+		while (DateTimeOffset.UtcNow == before)
+		{
+			// Wait for the clock to tick so a second record COULD store a different instant.
+		}
+
+		RecordGap();
+
+		_state.GlobalStreamGapSince.ShouldBe(
+			firstSeen,
+			"the stored instant must be the start of the run, not its most recent observation. A gap that "
+			+ "re-stamps every poll can never be shown to have persisted.");
 	}
 }

@@ -42,7 +42,7 @@ public sealed class TelemetrySagaStoreDecoratorShould : IDisposable
     public TelemetrySagaStoreDecoratorShould()
     {
         _inner = A.Fake<ISagaStore>();
-        _sut = new TelemetrySagaStoreDecorator(_inner);
+        _sut = new TelemetrySagaStoreDecorator(_inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
         _listener = new MeterListener();
         _listener.InstrumentPublished = (instrument, listener) =>
@@ -132,14 +132,14 @@ public sealed class TelemetrySagaStoreDecoratorShould : IDisposable
     public void Constructor_ThrowOnNullInner()
     {
         Should.Throw<ArgumentNullException>(() =>
-            new TelemetrySagaStoreDecorator(null!));
+            new TelemetrySagaStoreDecorator(null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
     }
 
     [Fact]
-    public void AcceptNullMeterFactory()
+    public void Constructor_ThrowOnNullMeterFactory()
     {
-        using var decorator = new TelemetrySagaStoreDecorator(_inner, null);
-        decorator.ShouldNotBeNull();
+        // A null factory used to fall back to a process-wide meter; the meter must come from the container.
+        Should.Throw<ArgumentNullException>(() => new TelemetrySagaStoreDecorator(_inner, null!));
     }
 
     [Fact]

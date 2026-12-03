@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net.Mime;
 using System.Text;
 using System.Text.Json;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Confluent.Kafka;
 
@@ -23,7 +19,7 @@ namespace Excalibur.Dispatch.Transport.Kafka;
 
 /// <summary>
 /// Default implementation of Kafka CloudEvent adapter that maps <see cref="CloudEvent" /> instances to <see cref="Message{TKey, TValue}" />
-/// payloads and restores them back while preserving Dispatch envelope metadata.
+/// payloads while preserving Dispatch envelope metadata.
 /// </summary>
 internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 {
@@ -89,36 +85,6 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 		: Options.DispatchExtensionPrefix.Replace("-", string.Empty, StringComparison.Ordinal);
 
 	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectModeAsync(
-		Message<string, string> transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		if (DetectBinaryMode(transportMessage))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Binary);
-		}
-
-		if (DetectStructuredMode(transportMessage))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Structured);
-		}
-
-		return ValueTask.FromResult<CloudEventMode?>(null);
-	}
-
-	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectModeAsync(
-		global::Confluent.Kafka.ConsumeResult<string, string> consumeResult,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(consumeResult);
-		return TryDetectModeAsync(consumeResult.Message, cancellationToken);
-	}
-
-	/// <inheritdoc />
 	public async Task<Message<string, string>> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
 		CloudEventMode mode,
@@ -162,77 +128,6 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 		}
 	}
 
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromTransportMessageAsync(
-		Message<string, string> transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		try
-		{
-			var detectedMode = await TryDetectModeAsync(transportMessage, cancellationToken).ConfigureAwait(false)
-							   ?? Options.DefaultMode;
-
-			var cloudEvent = detectedMode switch
-			{
-				CloudEventMode.Structured => DecodeStructuredMessage(transportMessage),
-				CloudEventMode.Binary => DecodeBinaryMessage(transportMessage),
-				_ => throw new NotSupportedException($"CloudEvent mode '{detectedMode}' is not supported for Kafka."),
-			};
-
-			RestoreDispatchEnvelopeProperties(cloudEvent, transportMessage.Headers);
-
-			if (!string.IsNullOrWhiteSpace(transportMessage.Key))
-			{
-				cloudEvent["partitionkey"] ??= transportMessage.Key;
-				cloudEvent[$"{DispatchPrefix}partitionkey"] ??= transportMessage.Key;
-				cloudEvent[$"{DispatchPrefixWithoutSeparator}partitionkey"] ??= transportMessage.Key;
-			}
-
-			return cloudEvent;
-		}
-		catch (Exception ex)
-		{
-			LogFromTransportMessageError(ex);
-			throw;
-		}
-	}
-
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromKafkaMessageAsync(
-		global::Confluent.Kafka.ConsumeResult<string, string> consumeResult,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(consumeResult);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var cloudEvent = await FromTransportMessageAsync(consumeResult.Message, cancellationToken).ConfigureAwait(false);
-
-		RestorePartitionMetadata(cloudEvent, consumeResult);
-
-		return cloudEvent;
-	}
-
-	/// <inheritdoc />
-	public Task<CloudEvent> FromKafkaAsync(
-		global::Confluent.Kafka.ConsumeResult<string, string> consumeResult,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(consumeResult);
-		return FromKafkaMessageAsync(consumeResult, cancellationToken);
-	}
-
-	/// <inheritdoc />
-	public ValueTask<CloudEventMode?> DetectModeAsync(
-		global::Confluent.Kafka.ConsumeResult<string, string> consumeResult,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(consumeResult);
-		return TryDetectModeAsync(consumeResult.Message, cancellationToken);
-	}
-
 	private static bool IsRequiredCloudEventHeader(string attributeName) =>
 		attributeName.Equals("specversion", StringComparison.OrdinalIgnoreCase) ||
 		attributeName.Equals("type", StringComparison.OrdinalIgnoreCase) ||
@@ -247,23 +142,6 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 	{
 		headers.Remove(headerName);
 		headers.Add(headerName, Encoding.UTF8.GetBytes(value));
-	}
-
-	private static bool TryGetHeader(Headers? headers, string headerName, out string value)
-	{
-		value = string.Empty;
-		if (headers is null)
-		{
-			return false;
-		}
-
-		if (!headers.TryGetLastBytes(headerName, out var bytes) || bytes is null)
-		{
-			return false;
-		}
-
-		value = Encoding.UTF8.GetString(bytes);
-		return true;
 	}
 
 	private static string ConvertToString(object value) => value switch
@@ -291,163 +169,6 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 			JsonElement element => element.GetRawText(),
 			_ => _serializer.SerializePayload(cloudEvent.Data),
 		};
-	}
-
-	private static object? DecodeMessageValue(string? value, string? contentType)
-	{
-		if (string.IsNullOrWhiteSpace(value))
-		{
-			return null;
-		}
-
-		if (string.IsNullOrWhiteSpace(contentType))
-		{
-			return value;
-		}
-
-		if (CloudEventContentType.IsJson(contentType))
-		{
-			return JsonDocument.Parse(value).RootElement.Clone();
-		}
-
-		if (CloudEventContentType.Is(contentType, "application/octet-stream") ||
-			CloudEventContentType.Is(contentType, "application/x-base64"))
-		{
-			return Convert.FromBase64String(value);
-		}
-
-		return value;
-	}
-
-	private static bool DetectStructuredMode(Message<string, string> transportMessage)
-	{
-		if (transportMessage.Headers is not null &&
-			transportMessage.Headers.TryGetLastBytes(ContentTypeHeader, out var contentTypeBytes) &&
-			contentTypeBytes is not null)
-		{
-			var contentType = Encoding.UTF8.GetString(contentTypeBytes);
-			if (contentType.Contains(StructuredContentType, StringComparison.OrdinalIgnoreCase))
-			{
-				return true;
-			}
-		}
-
-		if (string.IsNullOrWhiteSpace(transportMessage.Value))
-		{
-			return false;
-		}
-
-		try
-		{
-			using var document = JsonDocument.Parse(transportMessage.Value);
-			var root = document.RootElement;
-			return root.TryGetProperty("specversion", out _) &&
-				   root.TryGetProperty("type", out _) &&
-				   root.TryGetProperty("source", out _) &&
-				   root.TryGetProperty("id", out _);
-		}
-		catch (JsonException)
-		{
-			return false;
-		}
-	}
-
-	private static bool DetectBinaryMode(Message<string, string> transportMessage)
-	{
-		var headers = transportMessage.Headers;
-		if (headers is null)
-		{
-			return false;
-		}
-
-		return headers.Any(static header => header.Key.Equals(CeSpecVersionHeader, StringComparison.OrdinalIgnoreCase)) &&
-			   headers.Any(static header => header.Key.Equals(CeTypeHeader, StringComparison.OrdinalIgnoreCase)) &&
-			   headers.Any(static header => header.Key.Equals(CeSourceHeader, StringComparison.OrdinalIgnoreCase)) &&
-			   headers.Any(static header => header.Key.Equals(CeIdHeader, StringComparison.OrdinalIgnoreCase));
-	}
-
-	private static CloudEvent DecodeBinaryMessage(Message<string, string> transportMessage)
-	{
-		var headers = transportMessage.Headers ?? throw new InvalidOperationException(
-			"Binary CloudEvent transport messages must include headers.");
-
-		if (!TryGetHeader(headers, CeSpecVersionHeader, out var specVersionValue))
-		{
-			throw new InvalidOperationException("Missing CloudEvent specversion header.");
-		}
-
-		// Resolve the actual spec version from the header via the CNCF SDK rather than coercing every value
-		// to V1_0 (the prior ternary returned V1_0 on both branches, silently accepting any/invalid version).
-		var specVersion = CloudEventsSpecVersion.FromVersionId(specVersionValue)
-			?? throw new InvalidOperationException(
-				$"Unsupported CloudEvent specversion '{specVersionValue}'.");
-
-		if (!TryGetHeader(headers, CeTypeHeader, out var typeValue))
-		{
-			throw new InvalidOperationException("Missing CloudEvent type header.");
-		}
-
-		if (!TryGetHeader(headers, CeSourceHeader, out var sourceValue))
-		{
-			throw new InvalidOperationException("Missing CloudEvent source header.");
-		}
-
-		if (!TryGetHeader(headers, CeIdHeader, out var idValue))
-		{
-			throw new InvalidOperationException("Missing CloudEvent id header.");
-		}
-
-		var cloudEvent = new CloudEvent(specVersion)
-		{
-			Type = typeValue,
-			Source = new Uri(sourceValue, UriKind.RelativeOrAbsolute),
-			Id = idValue,
-		};
-
-		if (TryGetHeader(headers, CeTimeHeader, out var timeValue) &&
-			DateTimeOffset.TryParse(timeValue, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time))
-		{
-			cloudEvent.Time = time;
-		}
-
-		if (TryGetHeader(headers, CeDataContentTypeHeader, out var dataContentTypeValue))
-		{
-			cloudEvent.DataContentType = dataContentTypeValue;
-		}
-
-		if (TryGetHeader(headers, CeSubjectHeader, out var subjectValue))
-		{
-			cloudEvent.Subject = subjectValue;
-		}
-
-		if (TryGetHeader(headers, CeDataSchemaHeader, out var schemaValue) &&
-			Uri.TryCreate(schemaValue, UriKind.RelativeOrAbsolute, out var schemaUri))
-		{
-			cloudEvent.DataSchema = schemaUri;
-		}
-
-		foreach (var header in headers)
-		{
-			if (!header.Key.StartsWith(CePrefix, StringComparison.OrdinalIgnoreCase) ||
-				IsRequiredCloudEventHeader(header.Key[CePrefix.Length..]))
-			{
-				continue;
-			}
-
-			// A null-valued header (legal in Kafka) carries no attribute value; decoding it would throw.
-			if (header.GetValueBytes() is not { } bytes)
-			{
-				continue;
-			}
-
-			var value = Encoding.UTF8.GetString(bytes);
-			var attributeName = header.Key[CePrefix.Length..];
-			cloudEvent[attributeName] = value;
-		}
-
-		cloudEvent.Data = DecodeMessageValue(transportMessage.Value, cloudEvent.DataContentType);
-
-		return cloudEvent;
 	}
 
 	private void EncodeStructuredMessage(CloudEvent cloudEvent, Message<string, string> message)
@@ -528,33 +249,6 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 		}
 
 		message.Value = EncodeBinaryBody(cloudEvent);
-	}
-
-	private CloudEvent DecodeStructuredMessage(Message<string, string> transportMessage)
-	{
-		if (string.IsNullOrWhiteSpace(transportMessage.Value))
-		{
-			throw new InvalidOperationException("Structured CloudEvent message body cannot be empty.");
-		}
-
-		var contentTypeHeader =
-			transportMessage.Headers?.FirstOrDefault(static header =>
-				header.Key.Equals(ContentTypeHeader, StringComparison.OrdinalIgnoreCase));
-
-		ContentType contentType;
-		// A content-type header with a null value (legal in Kafka) is treated as absent.
-		if (contentTypeHeader?.GetValueBytes() is not { } contentTypeBytes)
-		{
-			contentType = new ContentType(StructuredContentType);
-		}
-		else
-		{
-			var mediaType = Encoding.UTF8.GetString(contentTypeBytes);
-			contentType = new ContentType(mediaType);
-		}
-
-		var payload = Encoding.UTF8.GetBytes(transportMessage.Value);
-		return _serializer.Formatter.DecodeStructuredModeMessage(payload, contentType, extensionAttributes: null);
 	}
 
 	private void ApplyDispatchEnvelopeHeaders(Headers headers, CloudEvent cloudEvent)
@@ -642,78 +336,8 @@ internal sealed partial class KafkaCloudEventAdapter : IKafkaCloudEventAdapter
 		}
 	}
 
-	private void RestoreDispatchEnvelopeProperties(CloudEvent cloudEvent, Headers? headers)
-	{
-		if (headers is null)
-		{
-			return;
-		}
-
-		foreach (var header in headers)
-		{
-			if (!header.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			var attributeName = header.Key[DispatchPrefix.Length..];
-			var value = header.GetValueBytes() is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
-			if (string.IsNullOrEmpty(value))
-			{
-				continue;
-			}
-
-			cloudEvent[DispatchPrefix + attributeName] = value;
-			cloudEvent[DispatchPrefixWithoutSeparator + attributeName] ??= value;
-			cloudEvent[attributeName] ??= value;
-		}
-
-		if (TryGetHeader(headers, TraceParentHeader, out var traceParent))
-		{
-			cloudEvent["traceparent"] ??= traceParent;
-		}
-
-		if (TryGetHeader(headers, CeTimeoutHeader, out var timeout))
-		{
-			cloudEvent["ce-timeout"] = timeout;
-			cloudEvent[$"{DispatchPrefix}deadlineutc"] ??= timeout;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}deadlineutc"] ??= timeout;
-			cloudEvent["deadlineutc"] ??= timeout;
-		}
-	}
-
-	private void RestorePartitionMetadata(CloudEvent cloudEvent, global::Confluent.Kafka.ConsumeResult<string, string> consumeResult)
-	{
-		var partition = consumeResult.Partition.Value.ToString(CultureInfo.InvariantCulture);
-		var offset = consumeResult.Offset.Value.ToString(CultureInfo.InvariantCulture);
-
-		cloudEvent[$"{DispatchPrefix}partitionid"] ??= partition;
-		cloudEvent[$"{DispatchPrefixWithoutSeparator}partitionid"] ??= partition;
-		cloudEvent["partitionid"] ??= partition;
-
-		cloudEvent[$"{DispatchPrefix}offset"] ??= offset;
-		cloudEvent[$"{DispatchPrefixWithoutSeparator}offset"] ??= offset;
-		cloudEvent["offset"] ??= offset;
-
-		cloudEvent[$"{DispatchPrefix}topic"] ??= consumeResult.Topic;
-		cloudEvent[$"{DispatchPrefixWithoutSeparator}topic"] ??= consumeResult.Topic;
-		cloudEvent["topic"] ??= consumeResult.Topic;
-
-		if (!string.IsNullOrWhiteSpace(consumeResult.Message.Key))
-		{
-			var partitionKey = consumeResult.Message.Key;
-			cloudEvent["partitionkey"] ??= partitionKey;
-			cloudEvent[$"{DispatchPrefix}partitionkey"] ??= partitionKey;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}partitionkey"] ??= partitionKey;
-		}
-	}
-
 	// Source-generated logging methods
 	[LoggerMessage(KafkaEventId.CloudEventToTransportError, LogLevel.Error,
 		"Failed to convert CloudEvent {EventId} to Kafka transport message")]
 	private partial void LogToTransportMessageError(string eventId, Exception ex);
-
-	[LoggerMessage(KafkaEventId.CloudEventFromTransportError, LogLevel.Error,
-		"Failed to parse CloudEvent from Kafka transport message")]
-	private partial void LogFromTransportMessageError(Exception ex);
 }

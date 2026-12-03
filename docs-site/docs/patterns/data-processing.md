@@ -1218,7 +1218,7 @@ When no `IDataAccessPolicyFactory` is registered (e.g., when using a non-SQL Ser
 
 // Resilience is automatic when SqlServer is registered:
 
-builder.Services.AddExcaliburDataSqlServer(options =>
+builder.Services.AddExcaliburSqlServer(options =>
 
 {
 

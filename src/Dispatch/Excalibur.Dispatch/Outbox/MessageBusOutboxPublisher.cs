@@ -40,6 +40,7 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 	private readonly IMessageBusAdapter? _messageBus;
 	private readonly ITransportRegistry? _transportRegistry;
 	private readonly IServiceProvider _serviceProvider;
+	private TimeProvider LeaseClock => _serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
 	private readonly ILogger<MessageBusOutboxPublisher> _logger;
 
 	// Leadership fencing. The store capability is resolved through the store's own service-provider seam
@@ -200,15 +201,52 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 	/// <summary>
 	/// Marks a message sent, presenting the leadership token when both a tenure and a fencing-capable store exist.
 	/// </summary>
-	private ValueTask<OutboxCompletionOutcome> MarkSentFencedAsync(OutboxClaimEvidence claim, long? capturedToken, CancellationToken cancellationToken)
+	/// <remarks>
+	/// The Sent transition carries no claim term: a transport acceptance is true whoever holds the claim now.
+	/// The claim-scoped member is asked first (one statement on the normal path) and only its
+	/// <see cref="OutboxCompletionOutcome.ClaimLost"/> refusal is retried through the member that carries no
+	/// claim term, so a publish that outlasted its lease is recorded rather than republished. The fence still
+	/// applies when fencing is active.
+	/// </remarks>
+	private async ValueTask<OutboxCompletionOutcome> MarkSentFencedAsync(OutboxClaimEvidence claim, long? capturedToken, CancellationToken cancellationToken)
 	{
+		OutboxCompletionOutcome outcome;
 		if (_fencingActive)
 		{
 			if (capturedToken is not { } token) { throw new OutboxFencingTokenUnavailableException(); }
-			return _fencedClaimScopedStore!.MarkSentAsync(claim.MessageId,
-				new OutboxWriteAuthority(token, claim.ClaimIdentity), cancellationToken);
+			outcome = await _fencedClaimScopedStore!.MarkSentAsync(claim.MessageId,
+				new OutboxWriteAuthority(token, claim.ClaimIdentity), cancellationToken).ConfigureAwait(false);
+			return outcome is OutboxCompletionOutcome.ClaimLost && _fencedStore is { } fenced
+				? await fenced.MarkSentAsync(claim.MessageId, token, cancellationToken).ConfigureAwait(false)
+				: outcome;
 		}
-		return _claimScopedStore!.MarkSentAsync(claim.MessageId, claim.ClaimIdentity, cancellationToken);
+
+		outcome = await _claimScopedStore!.MarkSentAsync(claim.MessageId, claim.ClaimIdentity, cancellationToken).ConfigureAwait(false);
+		if (outcome is not OutboxCompletionOutcome.ClaimLost) { return outcome; }
+
+		try
+		{
+			await _outboxStore.MarkSentAsync(claim.MessageId, cancellationToken).ConfigureAwait(false);
+			return OutboxCompletionOutcome.Applied;
+		}
+		catch (InvalidOperationException)
+		{
+			// The unfenced member's documented refusals: the row is missing or already terminal.
+			return OutboxCompletionOutcome.AlreadyTerminal;
+		}
+	}
+
+	/// <summary>
+	/// Gives up a tenure the fence has refused while the gate still reports it as current; renewal keeps the
+	/// token, so only a new acquisition can mint one the fence admits.
+	/// </summary>
+	private async Task RelinquishIfRefusedWhileLeadingAsync(long? capturedToken, CancellationToken cancellationToken)
+	{
+		if (_leaderGate is not null && _tenureAdmission.IsRefusedWhileLeading(capturedToken))
+		{
+			var highWater = await OutboxTenureAdmission.ReadObservedHighWaterAsync(_outboxStore, cancellationToken).ConfigureAwait(false);
+			await _leaderGate.RelinquishAsync(highWater, cancellationToken).ConfigureAwait(false);
+		}
 	}
 
 	private void GuardCapturedToken(long? capturedToken)
@@ -391,10 +429,13 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 		var capturedToken = _tenureAdmission.Capture();
 		if (!_tenureAdmission.TryAdmit(capturedToken))
 		{
+			await RelinquishIfRefusedWhileLeadingAsync(capturedToken, cancellationToken).ConfigureAwait(false);
 			return IncompleteResult(0, 0, 0, [], TimeSpan.Zero);
 		}
 
 		IEnumerable<OutboundMessage> messages;
+		// Started before the claim is sent, so the local clock over-counts rather than under-counts the lease used.
+		var leaseBudget = OutboxClaimLeaseBudget.Start(_outboxStore, LeaseClock);
 		try
 		{
 			messages = await ClaimBatchAsync(100, capturedToken, cancellationToken).ConfigureAwait(false);
@@ -402,10 +443,13 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 		catch (OutboxFenceRefusedException error)
 		{
 			ObserveRefusal(capturedToken, error);
+			await RelinquishIfRefusedWhileLeadingAsync(capturedToken, cancellationToken).ConfigureAwait(false);
 			return IncompleteResult(0, 0, 0, [], TimeSpan.Zero);
 		}
 
-		return await PublishMessagesAsync(AsReadOnlyList(messages), capturedToken, cancellationToken).ConfigureAwait(false);
+		var result = await PublishMessagesAsync(AsReadOnlyList(messages), capturedToken, leaseBudget, cancellationToken).ConfigureAwait(false);
+		await RelinquishIfRefusedWhileLeadingAsync(capturedToken, cancellationToken).ConfigureAwait(false);
+		return result;
 	}
 
 	/// <inheritdoc />
@@ -640,6 +684,10 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 		Message = "Transport accepted outbox message {MessageId}, but its durable completion failed. Stopping this operation without a delivery-failure report; the commit outcome may be unknown.")]
 	private partial void LogCompletionFailedAfterAcceptance(string messageId, Exception exception);
 
+	[LoggerMessage(EventId = 2414, Level = LogLevel.Warning,
+		Message = "Stopped publishing the claimed batch at message {MessageId}: too little of the claim lease remained to publish without risking a concurrent publish by another poller. {Remaining} claimed messages are left for lease recovery.")]
+	private partial void LogClaimLeaseSpent(string messageId, int remaining);
+
 	private async Task<TransportPublishResult> PublishToTransportAsync(
 		OutboundMessage message,
 		OutboundMessageTransport transport,
@@ -760,7 +808,7 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 		identity.TraceParent = traceParent;
 
 		// Restore the staged W3C tracestate symmetric with the traceparent above, into the same context item
-		// slot the consumer reads (W3CTraceContextMiddleware). Only when present so an absent tracestate stays
+		// slot the consumer reads (the tracing middleware). Only when present so an absent tracestate stays
 		// absent (best-effort propagation).
 		if (!string.IsNullOrEmpty(traceState))
 		{
@@ -830,6 +878,7 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 	private async Task<PublishingResult> PublishMessagesAsync(
 		IReadOnlyList<OutboundMessage> messages,
 		long? capturedToken,
+		OutboxClaimLeaseBudget leaseBudget,
 		CancellationToken cancellationToken)
 	{
 		var claims = new (OutboxClaimEvidence Claim, int Attempt)[messages.Count];
@@ -861,6 +910,16 @@ public sealed partial class MessageBusOutboxPublisher : IOutboxPublisher
 				if (!_tenureAdmission.TryAdmit(capturedToken))
 				{
 					tenureRefused = true;
+					skippedCount = messages.Count - index;
+					break;
+				}
+
+				// Too little of the claim lease is left: a publish started now could overlap another poller that
+				// claims the row once the lease lapses. Leave this row and the rest claimed for lease recovery.
+				if (leaseBudget.IsSpent)
+				{
+					LogClaimLeaseSpent(message.Id, messages.Count - index);
+					operationOutcome = PublishingOutcome.Interrupted;
 					skippedCount = messages.Count - index;
 					break;
 				}

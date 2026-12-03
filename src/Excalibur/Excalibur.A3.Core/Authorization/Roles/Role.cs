@@ -20,6 +20,7 @@ namespace Excalibur.A3.Authorization.Roles;
 /// State transitions: <c>Active</c> -> <c>Inactive</c> (reversible) -> <c>Deprecated</c> (one-way).
 /// </para>
 /// </remarks>
+[MessageName("Role")]
 internal sealed class Role : AggregateRoot, IAggregateRoot<Role, string>
 {
 	private readonly List<string> _activityGroupNames = [];

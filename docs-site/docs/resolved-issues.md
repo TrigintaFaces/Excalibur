@@ -88,6 +88,51 @@ dated against publication timestamps.
 
 ## Fixed in a published release
 
+### FluentValidation validators were resolved from the root container, so validation either threw on every dispatch or leaked a validator for the life of the process
+
+**Fixed in `10.0.0-alpha.21`. Affected: `10.0.0-alpha.4` through `10.0.0-alpha.20`.**
+
+Both FluentValidation resolvers were registered as singletons and captured the root service provider,
+then resolved `IValidator<T>` from it on every call. `IValidator<T>` is normally registered scoped — it
+is what `AddValidatorsFromAssembly` does by default — so this is the captive-dependency mistake, and
+which way it hurt you depended on one host setting:
+
+| `ServiceProviderOptions.ValidateScopes` | what you saw |
+|---|---|
+| **on** — the default when the host environment is Development | every validated dispatch threw `InvalidOperationException`, so a validated request failed outright |
+| **off** — the default in Production | the first validator resolved was captured for the lifetime of the process, and every later request reused it |
+
+The second row is the one to check your logs for, because nothing reported it. A scoped validator held by
+a singleton outlives the scope it was built for: anything it depends on — a database context, a tenant
+accessor, a unit of work — was captured with it, so a validator could consult the first request's context
+while validating a later request's message. If your validators are stateless and depend on nothing
+scoped, you were unaffected in Production and would have seen the failure immediately in Development.
+
+**What to do.** Upgrade to `10.0.0-alpha.21` or later. No configuration change is required: the resolver
+now creates a scope per validation call and will use the request scope you pass it instead, when you pass
+one.
+
+**One breaking change came with the fix.** Validation is now asynchronous: `TryValidate` became
+`TryValidateAsync`, returning `ValueTask<IValidationResult?>` and accepting an optional request-scoped
+`IServiceProvider` plus a `CancellationToken`. If you call the resolver directly — most consumers do not,
+since the dispatch pipeline calls it for them — you will need to await it and may pass your request
+services so validation shares the ambient scope rather than creating its own.
+
+**How the versions were established.** Read from the packages themselves rather than from our release
+tags. The documentation bundled inside `Excalibur.Dispatch.Validation.FluentValidation` names both
+resolvers in published `10.0.0-alpha.4` and in every published version after it, so the whole range
+carried the code. The type that performs the fix appears in **no** published version before
+`10.0.0-alpha.21` and appears in `10.0.0-alpha.21`. That bounds both ends of the range from the published
+artifacts; what it cannot show is the behaviour inside any one build, so if you need certainty for a
+specific version, check whether a validator of yours takes a scoped dependency and test it.
+
+**If you are on the `3.0.0-alpha` line, treat yourself as affected.** That line ships the same
+validation package — 76 published versions, `3.0.0-alpha.19` through `3.0.0-alpha.216` — and the
+resolver is present in the documentation bundled inside those packages. No release on that line carries
+the fix, because the fix is later than the whole line. The remedy there is to move to `10.0.0-alpha.21`
+or later; there is no `3.0.0-alpha` version to upgrade to.
+
+
 ### Older outbox certification tests could leave later leaders unable to claim messages
 
 **Affected certification packages: `Excalibur.Testing.Conformance` `10.0.0-alpha.9`,
@@ -190,14 +235,14 @@ scope is every package rather than one.
 
 ### A single-tenant erasure destroyed nothing and reported itself completed
 
-**Fixed in `Excalibur.Compliance` `10.0.0-alpha.16`. Affected: `10.0.0-alpha.14` and `10.0.0-alpha.15`.**
+**Fixed in `Excalibur.Compliance` `10.0.0-alpha.16`. Affected: `10.0.0-alpha.4` through `10.0.0-alpha.15` — stated inclusively; see *How the low end was established* below.**
 
-:::danger If you ran an erasure on either of those two versions, re-run it — the data is still there
+:::danger If you ran an untenanted erasure on a single-tenant host, re-run it — the data is still there
 This one did not destroy anything. The erasure derived its target from a different owner identity than
 the write had used, so it destroyed a key that had never existed, found nothing to object to, and
 recorded the request as completed. **Your personal data was never erased and is not damaged.** Upgrade to
 `10.0.0-alpha.16` or later and re-run the same erasure; it completes properly. Any erasure certificate
-those two versions produced for a single-tenant host should be treated as void.
+produced for a single-tenant host by an affected version should be treated as void.
 :::
 
 **What went wrong.** A per-subject encryption key is named by a value derived from the owning tenant and
@@ -215,13 +260,29 @@ reached `Completed` with a signed certificate.
 
 **Were you affected?** You were affected if **all three** hold:
 
-1. you were running `10.0.0-alpha.14` or `10.0.0-alpha.15`; **and**
+1. you were running `10.0.0-alpha.15` or earlier; **and**
 2. your host is single-tenant — you did not require a tenant, so the framework resolved its default
    identity for you; **and**
 3. you submitted an erasure request without setting a tenant on it, and it completed.
 
 A multi-tenant host that establishes tenant scope and files each erasure for the tenant whose data it
 erases was not affected: both paths then agree on the owner.
+
+**How the low end was established, because it is a bound and not a measurement.** We can show from the
+published packages which versions contained the ingredients this defect needs; we cannot show from them
+how any one version behaved. Both ingredients — the tenant-scope resolution and the reserved untenanted
+identity — are present in published `10.0.0-alpha.11`, three versions before the range this entry
+originally gave. That does not show `alpha.11` through `alpha.13` were affected. It shows we have no basis
+for saying they were not.
+
+So the range is stated inclusively from the earliest published version. **Conditions 2 and 3 are the real
+test, and they do not depend on which version you ran** — a multi-tenant host that scopes its erasures is
+unaffected on every version, and a single-tenant host that filed untenanted erasure requests should
+re-run them whatever version it was on. The remedy is the same either way and it is recoverable: nothing
+was destroyed, so re-running the erasure completes it properly.
+
+*The range read `10.0.0-alpha.14` and `10.0.0-alpha.15` until 2026-11-20. That low end came from our own
+release history rather than from the published packages, and the two cannot be assumed to agree.*
 
 **What to do, and it is recoverable.** This is the one erasure defect on this page where the data is
 intact, because nothing was destroyed:
@@ -596,7 +657,7 @@ who followed the documentation, because every example we published used one.
 **What you see.** Nothing. The attribute applies, the code compiles, and no warning or error is raised at
 any point. The property is stored in plaintext.
 
-**The mechanism, in every released version.** All three paths that act on the attribute selected only
+**The mechanism, up to and including `10.0.0-alpha.11`.** All three paths that act on the attribute selected only
 `byte[]` properties (`EncryptionDecryptionService`, `ReEncryptionService`, and the encrypting
 projection-store decorator). A `string` never matched, so the annotation was read, found not to apply, and
 skipped in silence. The capability was present in the same assembly — the crypto-shredding path selects
@@ -1259,6 +1320,51 @@ the audit evidence a later reader treats as proof the review completed.
 - **You no longer need to filter grant-query results by exact id yourself** when your ids can contain `_`
   or `%`. Matching is ordinal and wildcard-free.
 
+### Every grant operation on the SQL Server store failed, and one PostgreSQL grant insert addressed a table that does not exist
+
+**Fixed in `10.0.0-alpha.12`. Affected: `10.0.0-alpha.4` through `10.0.0-alpha.11`, and every published
+`3.0.0-alpha` version. The `3.0.0-alpha` line was superseded and carries no fix — the remedy there is to
+move to the `10.x` line.**
+
+:::note These failures were loud, not silent — but only if you let the exception surface
+Unlike most entries on this page, nothing here reported success. Every affected call threw a database
+error. If your application logs or propagates store exceptions, you saw this at the time. If it catches
+and discards them around grant administration, the operation did nothing and your application carried on.
+:::
+
+**What went wrong, on SQL Server.** `GRANT` is a T-SQL key word, and the grant store addressed its table
+as `Authz.Grant` without delimiting the object name. An undelimited key word is a syntax error in every
+statement position, so `SELECT`, `INSERT`, `UPDATE` and `DELETE` against the grant table all failed with
+`Incorrect syntax near the keyword 'Grant'`. That is the entire grant surface of the SQL Server provider,
+including the grant reads an authorization decision performs. The table is now addressed as
+`authz.[Grant]` — delimited, with the schema name in the lower case the shipped DDL creates it with, so a
+case-sensitive database collation still resolves it.
+
+**What went wrong, on PostgreSQL.** One statement — the insert that creates an activity-group grant —
+addressed the table as quoted `Authz.Grant`, while every other statement in the same store used the
+unquoted form that folds to `authz.grant`. A quoted identifier is case-sensitive in PostgreSQL, so that
+one insert resolved to a relation that does not exist and failed with `relation "Authz.Grant" does not
+exist`. It could never have written a row. The rest of the PostgreSQL grant store was unaffected.
+
+**Were you affected?** On SQL Server: you were affected if you used `Excalibur.Data.SqlServer` for
+authorization grants at all, on any affected version. On PostgreSQL: you were affected if you created
+activity-group grants through `Excalibur.Data.Postgres`; the other grant operations on that provider
+worked. No other grant store is affected.
+
+**What to do.** Move to `10.0.0-alpha.12` or later, then re-apply any grant administration that failed.
+Nothing was partially written — the statements never executed — so re-running is safe and is the only
+action needed. Also check your own error handling around grant administration for a swallowed exception:
+that is the one way this defect could have passed unnoticed.
+
+**How the versions were established.** The grant store is present in the published `10.0.0-alpha.4`
+package and in every published version after it, read from the documentation file inside the package
+itself. The commits that delimit the SQL Server object name and correct the PostgreSQL insert are not
+ancestors of our `10.0.0-alpha.11` release point and are ancestors of our `10.0.0-alpha.12` one. Nothing
+available to us distinguishes the earlier published versions from the later ones, so every published
+version up to the fix is listed rather than a subset — if you are on any of them, treat yourself as
+affected. The `3.0.0-alpha` line is listed in full for the same reason, and because no release on it
+carries the fix.
+
 ### One tenant's activity-group grant could authorize another tenant's activities
 
 :::danger Upgrading changes an authorization outcome — read this before you upgrade
@@ -1506,6 +1612,10 @@ key-destruction dimension**, and nothing on this release makes it so.
 - **A `Selective` erasure that used to report `Completed` now reports an outstanding obligation.** That is
   the fix. It is a behaviour change for any workflow that branched on the completion status, and the new
   status is the truthful one.
+- **Later releases refuse a `Selective` (or `Tenant`) request at submission and destroy nothing for one
+  already on file**, which closes the key-destruction caveat above. An erasure of either scope that an
+  earlier release had already started and that is recovered mid-run is finished as the whole-subject erasure
+  it began as, because its keys may already be gone.
 - **To erase at category granularity**, do one of the two things the refusal names: annotate those fields
   for per-subject encryption so key destruction reaches them, or register a contributor declaring
   event-store coverage that can honour the category restriction. Expressing the request as `User` scope

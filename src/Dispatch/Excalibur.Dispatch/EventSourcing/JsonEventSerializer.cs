@@ -21,6 +21,9 @@ public sealed class JsonEventSerializer : IEventSerializer
 	private readonly bool _allowAssemblyScan;
 	private readonly IEventTypeRegistry? _registry;
 
+	internal bool RequiresEventTypeRegistration => !_allowAssemblyScan
+		&& _registry is null or EventTypeRegistry { IsEmpty: true };
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="JsonEventSerializer" /> class.
 	/// </summary>

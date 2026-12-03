@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Multi-Bus Sample (RabbitMQ + Kafka)
 // ====================================
@@ -10,7 +10,7 @@
 // 1. Start RabbitMQ and Kafka: docker-compose up -d
 // 2. Run the sample: dotnet run
 //
-// RabbitMQ Management UI: http://localhost:15672 (guest/guest)
+// RabbitMQ Management UI: http://localhost:15672 (dispatch/dispatch)
 
 #pragma warning disable CA1303 // Sample code uses literal strings
 #pragma warning disable CA1506 // Sample has high coupling by design
@@ -19,7 +19,6 @@ using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Messaging;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Transport.Kafka;
@@ -78,7 +77,8 @@ builder.Services.AddDispatch(dispatch =>
 // ============================================================
 // Configure outbox/inbox for reliable messaging
 // ============================================================
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInMemoryInboxStore();
 // The inbox/outbox processors require an EXPLICIT dead-letter decision. There is no default, so
 // that no deployment can ever silently discard a message it failed to deliver. This sample chooses
@@ -88,18 +88,13 @@ builder.Services.AddInMemoryInboxStore();
 // only durable IDeadLetterQueue the framework ships; on any other store, implement the interface.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
-
-// Set default remote bus for outbox processing
-builder.Services.Configure<RoutingOptions>(static opts =>
-	opts.DefaultRemoteBusName = "rabbitmq");
 
 // ============================================================
 // Configure RabbitMQ transport (Single Entry Point)
 // ============================================================
 var rabbitConnectionString = builder.Configuration["RabbitMq:ConnectionString"]
-							?? "amqp://guest:guest@localhost:5672/";
+							?? "amqp://dispatch:dispatch@localhost:5672/";
 
 builder.Services.AddRabbitMQTransport("rabbitmq", rmq =>
 {

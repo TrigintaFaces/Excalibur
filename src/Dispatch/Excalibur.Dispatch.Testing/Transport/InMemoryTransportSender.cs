@@ -54,7 +54,7 @@ public sealed class InMemoryTransportSender : ITransportSender
 	/// <summary>
 	/// Configures a callback to control send behavior. The callback receives each message
 	/// and returns a <see cref="SendResult"/>. If not configured, all sends return
-	/// <see cref="SendResult.Success"/> with the message's <see cref="TransportMessage.Id"/>.
+	/// <see cref="SendResult.Success(string)"/> with the message's <see cref="TransportMessage.Id"/>.
 	/// </summary>
 	/// <param name="handler">The callback to invoke for each sent message.</param>
 	/// <returns>This sender for chaining.</returns>

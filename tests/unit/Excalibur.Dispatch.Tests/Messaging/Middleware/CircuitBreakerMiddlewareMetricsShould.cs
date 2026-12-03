@@ -43,7 +43,10 @@ public sealed class CircuitBreakerMiddlewareMetricsShould
     // A registry per middleware, deliberately. GetOrCreate honours the options it is given only
     // when it FIRST creates a circuit for that key, so a shared registry would hand every test the
     // thresholds of whichever test ran first.
-    private static ITransportCircuitBreakerRegistry NewRegistry() => new TransportCircuitBreakerRegistry();
+    // The instruments come from a meter factory; one shared factory keeps every test's meter alive while it is observed.
+    private static readonly global::Tests.Shared.Helpers.TestMeterFactory MeterFactory = new();
+
+    private static ITransportCircuitBreakerRegistry NewRegistry() => new TransportCircuitBreakerRegistry(meterFactory: MeterFactory);
 
     private const string MeterName = "Excalibur.Dispatch.CircuitBreakerMiddleware";
     private const string TransitionsCounter = "dispatch.circuit_breaker.transitions";
@@ -58,7 +61,8 @@ public sealed class CircuitBreakerMiddlewareMetricsShould
             Microsoft.Extensions.Options.Options.Create(options),
             NewRegistry(),
             Sanitizer,
-            logger ?? new ListLogger<CircuitBreakerMiddleware>());
+            logger ?? new ListLogger<CircuitBreakerMiddleware>(),
+            MeterFactory);
     }
 
     private static CircuitBreakerOptions Options(string key, int failureThreshold = 1, int successThreshold = 1, TimeSpan? openDuration = null) =>

@@ -64,7 +64,7 @@ public sealed class DispatcherAutoChildCausationShould
 	/// </summary>
 	private sealed class OuterHandler(IDispatcher dispatcher, Probe probe) : IActionHandler<OuterAction>
 	{
-		public async Task HandleAsync(OuterAction action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(OuterAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			probe.OuterRan = true;
 			_ = await DispatcherContextExtensions
@@ -78,7 +78,7 @@ public sealed class DispatcherAutoChildCausationShould
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(InnerAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(InnerAction action, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			probe.InnerRan = true;
 
@@ -92,7 +92,7 @@ public sealed class DispatcherAutoChildCausationShould
 				probe.InnerUserId = context.GetUserId();
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -101,6 +101,7 @@ public sealed class DispatcherAutoChildCausationShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
 		_ = services.AddTransient<IActionHandler<OuterAction>, OuterHandler>();
 		_ = services.AddTransient<IActionHandler<InnerAction>, InnerHandler>();

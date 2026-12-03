@@ -84,11 +84,17 @@ A growing DLQ means messages are failing faster than they are being reviewed and
 
 ### 4. Circuit Breaker State
 
-**Metric:** `dispatch.circuitbreaker.state` (gauge: 0=Closed, 1=Open, 2=HalfOpen)
+**Metric:** `dispatch.circuit_breaker.transitions` (counter, tagged `circuit.key`, `from_state`, `to_state`) and `dispatch.circuit_breaker.rejections` (counter, tagged `circuit.key`)
+
+There is no circuit-breaker state gauge, and these counters cannot stand in for one: a circuit that
+has never transitioned emits no `transitions` data point at all, so a panel built on the latest
+`to_state` reads as empty for every healthy circuit and after every restart. Alert on the transition
+event and on rejections instead of trying to derive a current state.
 
 An open circuit breaker means a downstream dependency is unhealthy and messages to that transport are being rejected. This is the circuit breaker doing its job, but you need to know about it.
 
-**Example alert:** Any circuit breaker enters `Open` state.
+**Example alert:** Any `dispatch.circuit_breaker.transitions` data point with `to_state="Open"`, or
+any increase in `dispatch.circuit_breaker.rejections`.
 
 ### 5. Outbox Lag
 
@@ -124,7 +130,7 @@ Each span carries tags that you can filter and group by:
 | `handler` | `ProcessOrderHandler` | Identify slow handlers |
 | `result` | `Success` / `Failure` | Filter for failures |
 | `transport` | `kafka` / `rabbitmq` | Filter by transport |
-| `dispatch.message_id` | `abc-123` | Trace a specific message |
+| `message.id` | `abc-123` | Trace a specific message |
 
 ### Traces Connect Across the Outbox
 
@@ -139,7 +145,7 @@ the async hop:
 2. **Publishing** restores that `traceparent` (and `tracestate`, symmetrically) onto the outgoing transport
    context.
 3. **Dispatch** re-parents the consumer span to the restored context — so the downstream
-   `dispatch.{MessageType}` span is a **child** of the original producer trace (a `Consumer`-kind span)
+   `process {MessageType}` span is a **child** of the original producer trace (a `Consumer`-kind span)
    rather than a new disconnected root.
 
 If an ambient activity is already in scope on the consumer side, the restored context is attached as an
@@ -216,7 +222,7 @@ A single dashboard that answers "is the system healthy?" at a glance:
 | Failure rate | Failed distinct outcomes / attempted distinct outcomes, with verified accounting | Gauge (0-100%) |
 | p99 latency | `dispatch.messages.duration` p99 | Time series |
 | DLQ depth | Configured provider's verified queue-depth gauge | Single stat |
-| Circuit breakers | `dispatch.circuitbreaker.state` per transport | Status map |
+| Circuit breaker trips | `dispatch.circuit_breaker.transitions` with `to_state="Open"` by `circuit.key` | Time series |
 | Outbox lag | Durable pending-row count and oldest-pending age | Single stat |
 
 ### The Debug Dashboard
@@ -227,8 +233,8 @@ When something is wrong, switch to the debug dashboard to drill down:
 |-------|--------|---------|
 | Latency by handler | `dispatch.messages.duration` grouped by `handler` | Find the slow handler |
 | Failures by type | `dispatch.messages.failed` grouped by `message_type` | Find the failing message |
-| DLQ by reason | `dispatch.dlq.enqueued` grouped by `reason` | Understand why messages fail |
-| Circuit breaker timeline | `dispatch.circuitbreaker.state_changes` | Correlate outages with circuit trips |
+| DLQ by detector | `dispatch.poison.dead_lettered` grouped by `poison.detector` | Understand why messages fail |
+| Circuit breaker timeline | `dispatch.circuit_breaker.transitions` by `to_state` | Correlate outages with circuit trips |
 | Retry rate | `dispatch.messages.failed` by `retry_attempt` | Measure transient failure frequency |
 
 ## Alert Thresholds
@@ -251,14 +257,17 @@ Start with these thresholds and tune based on your system's baseline:
 
 1. Check `dispatch.messages.duration` grouped by `handler` to find the slow handler
 2. Check that handler's traces to find the slow operation (database? API call?)
-3. Check `dispatch.circuitbreaker.state` -- is a downstream circuit open, causing retries?
+3. Check `dispatch.circuit_breaker.rejections` -- is a downstream circuit open and rejecting, causing retries?
 
 ### "DLQ is growing"
 
-1. Check `dispatch.dlq.enqueued` grouped by `reason` -- what's failing?
-2. If `MaxRetriesExceeded`: transient failures, check downstream health
-3. If `DeserializationFailed`: schema mismatch, check message publishers
-4. If `ValidationFailed`: bad data, check upstream systems
+1. Check `dispatch.poison.dead_lettered` grouped by `poison.detector` -- which detector is firing?
+2. For the specific cause, read the `poison.reason` tag on the poison-message span, or the reason your
+   dead-letter provider stored. The counter also carries a `poison.reason` tag, but it is a fixed
+   low-cardinality value and will not distinguish causes.
+3. If retries were exhausted: transient failures, check downstream health
+4. If deserialization failed: schema mismatch, check message publishers
+5. If validation failed: bad data, check upstream systems
 
 ### "Messages are processing but nothing happens"
 

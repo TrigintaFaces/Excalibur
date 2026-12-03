@@ -273,6 +273,9 @@ public sealed class OverrideProjectionIdPositionedApplyShould
 	/// </summary>
 	private sealed class SeededPositionedStore : IPositionedProjectionStore<Tally>
 	{
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) { _rows.Clear(); return Task.FromResult(true); }
 		private readonly Dictionary<string, (Tally State, long Position)> _rows = new(StringComparer.Ordinal);
 
 		internal void Seed(string id, int total, long position) =>
@@ -297,6 +300,9 @@ public sealed class OverrideProjectionIdPositionedApplyShould
 			Task.FromResult(_rows.TryGetValue(id, out var r)
 				? (Clone(r.State), ProjectionPosition.FromStored(r.Position))
 				: ((Tally?)null, ProjectionPosition.Unnumbered));
+
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Tally projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+		    UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 			string id, Tally projection, long? expectedPosition, long newPosition,

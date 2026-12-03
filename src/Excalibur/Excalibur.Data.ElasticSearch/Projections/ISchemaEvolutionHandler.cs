@@ -37,6 +37,9 @@ public interface ISchemaEvolutionHandler
 	/// <param name="plan"> The migration plan to execute. </param>
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> The result of the migration execution. </returns>
+	/// <exception cref="InvalidOperationException">
+	/// The plan's steps ran but the result could not be recorded in the migration history. The steps are not undone.
+	/// </exception>
 	Task<SchemaMigrationResult> ExecuteMigrationAsync(
 		SchemaMigrationPlan plan,
 		CancellationToken cancellationToken);
@@ -78,7 +81,8 @@ public interface ISchemaEvolutionHandlerAdmin
 	/// </summary>
 	/// <param name="registration"> The schema version registration details. </param>
 	/// <param name="cancellationToken"> The cancellation token. </param>
-	/// <returns> A task representing the asynchronous registration operation. </returns>
+	/// <returns> A task that completes when the version has been recorded. </returns>
+	/// <exception cref="InvalidOperationException"> The version could not be recorded in the schema history. </exception>
 	Task RegisterSchemaVersionAsync(
 		SchemaVersionRegistration registration,
 		CancellationToken cancellationToken);

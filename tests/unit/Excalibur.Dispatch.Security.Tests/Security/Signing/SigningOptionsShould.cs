@@ -53,16 +53,6 @@ public sealed class SigningOptionsShould
 	}
 
 	[Fact]
-	public void HaveTrueIncludeTimestampByDefault_ByDefault()
-	{
-		// Arrange & Act
-		var options = new SigningOptions();
-
-		// Assert
-		options.IncludeTimestampByDefault.ShouldBeTrue();
-	}
-
-	[Fact]
 	public void Have30KeyRotationIntervalDays_ByDefault()
 	{
 		// Arrange & Act
@@ -129,19 +119,6 @@ public sealed class SigningOptionsShould
 	}
 
 	[Fact]
-	public void AllowSettingIncludeTimestampByDefault()
-	{
-		// Arrange
-		var options = new SigningOptions();
-
-		// Act
-		options.IncludeTimestampByDefault = false;
-
-		// Assert
-		options.IncludeTimestampByDefault.ShouldBeFalse();
-	}
-
-	[Fact]
 	public void AllowSettingKeyRotationIntervalDays()
 	{
 		// Arrange
@@ -164,7 +141,6 @@ public sealed class SigningOptionsShould
 			DefaultAlgorithm = SigningAlgorithm.RSAPSSSHA256,
 			DefaultKeyId = "master-signing-key",
 			MaxSignatureAgeMinutes = 10,
-			IncludeTimestampByDefault = true,
 			KeyRotationIntervalDays = 60,
 		};
 
@@ -173,7 +149,6 @@ public sealed class SigningOptionsShould
 		options.DefaultAlgorithm.ShouldBe(SigningAlgorithm.RSAPSSSHA256);
 		options.DefaultKeyId.ShouldBe("master-signing-key");
 		options.MaxSignatureAgeMinutes.ShouldBe(10);
-		options.IncludeTimestampByDefault.ShouldBeTrue();
 		options.KeyRotationIntervalDays.ShouldBe(60);
 	}
 

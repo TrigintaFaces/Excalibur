@@ -1,17 +1,12 @@
 #nullable enable
 Excalibur.A3.AccessToken
-Excalibur.A3.AccessToken.AccessToken(Excalibur.A3.Authentication.IAuthenticationToken! authenticationToken, Excalibur.A3.Authorization.IAuthorizationPolicy! authorizationPolicy) -> void
+Excalibur.A3.AccessToken.AccessToken(Excalibur.A3.Authentication.IAuthenticationToken! authenticationToken, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.A3.AccessToken.AuthenticationState.get -> Excalibur.A3.Authentication.AuthenticationState
 Excalibur.A3.AccessToken.Claims.get -> System.Collections.Generic.IEnumerable<System.Security.Claims.Claim!>?
 Excalibur.A3.AccessToken.FirstName.get -> string?
 Excalibur.A3.AccessToken.FullName.get -> string!
-Excalibur.A3.AccessToken.HasGrant(string! activityName) -> bool
-Excalibur.A3.AccessToken.HasGrant(string! resourceType, string! resourceId) -> bool
-Excalibur.A3.AccessToken.HasGrant<TActivity>() -> bool
-Excalibur.A3.AccessToken.HasGrant<TResourceType>(string! resourceId) -> bool
 Excalibur.A3.AccessToken.IsAnonymous() -> bool
 Excalibur.A3.AccessToken.IsAuthenticated() -> bool
-Excalibur.A3.AccessToken.IsAuthorized(string! activityName, string? resourceId) -> bool
 Excalibur.A3.AccessToken.Jwt.get -> string?
 Excalibur.A3.AccessToken.Jwt.set -> void
 Excalibur.A3.AccessToken.LastName.get -> string?
@@ -226,12 +221,13 @@ Excalibur.A3.Authorization.Grants.GrantRepository
 Excalibur.A3.Authorization.Grants.GrantRepository.DeleteAsync(Excalibur.A3.Authorization.Grants.Grant! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.A3.Authorization.Grants.GrantRepository.ExistsAsync(string! aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.A3.Authorization.Grants.GrantRepository.GetByIdAsync(string! aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.A3.Authorization.Grants.Grant?>!
-Excalibur.A3.Authorization.Grants.GrantRepository.GrantRepository(Excalibur.A3.Authorization.IGrantStore! grantStore, Microsoft.Extensions.Logging.ILogger<Excalibur.A3.Authorization.Grants.GrantRepository!>! logger) -> void
+Excalibur.A3.Authorization.Grants.GrantRepository.GrantRepository(Excalibur.A3.Authorization.IGrantStore! grantStore, Microsoft.Extensions.Logging.ILogger<Excalibur.A3.Authorization.Grants.GrantRepository!>! logger, System.TimeProvider? timeProvider = null) -> void
 Excalibur.A3.Authorization.Grants.GrantRepository.MatchingAsync(Excalibur.A3.Authorization.Grants.GrantScope! scope, string? userId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.A3.Authorization.Grants.Grant!>!>!
 Excalibur.A3.Authorization.Grants.GrantRepository.ReadAllAsync(string! userId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.A3.Authorization.Grants.Grant!>!>!
 Excalibur.A3.Authorization.Grants.GrantRepository.SaveAsync(Excalibur.A3.Authorization.Grants.Grant! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
 Excalibur.A3.Authorization.Grants.GrantRepository.SaveAsync(Excalibur.A3.Authorization.Grants.Grant! aggregate, string? expectedETag, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
 Excalibur.A3.Authorization.Grants.IGrantRepository
+Excalibur.A3.Authorization.Grants.IGrantRepository.DeleteAsync(Excalibur.A3.Authorization.Grants.Grant! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.A3.Authorization.Grants.IGrantRepository.MatchingAsync(Excalibur.A3.Authorization.Grants.GrantScope! scope, string? userId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.A3.Authorization.Grants.Grant!>!>!
 Excalibur.A3.Authorization.Grants.IGrantRepository.ReadAllAsync(string! userId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.A3.Authorization.Grants.Grant!>!>!
 Excalibur.A3.Authorization.Grants.RevokeAllGrantsCommand
@@ -278,6 +274,8 @@ Excalibur.A3.Authorization.IAuthorizationPolicy.IsAuthorized(string! activityNam
 Excalibur.A3.Authorization.IAuthorizationPolicy.TenantId.get -> string! (forwarded, contained in Excalibur.A3.Abstractions)
 Excalibur.A3.Authorization.IAuthorizationPolicy.UserId.get -> string? (forwarded, contained in Excalibur.A3.Abstractions)
 Excalibur.A3.Authorization.IAuthorizationPolicyProvider (forwarded, contained in Excalibur.A3.Abstractions)
+Excalibur.A3.Authorization.IAuthorizationResource
+Excalibur.A3.Authorization.IAuthorizationResource.ResourceId.get -> string?
 Excalibur.A3.Authorization.IDispatchAuthorizationService
 Excalibur.A3.Authorization.IDispatchAuthorizationService.AuthorizeAsync(System.Security.Claims.ClaimsPrincipal! user, object? resource, params Microsoft.AspNetCore.Authorization.IAuthorizationRequirement![]! requirements) -> System.Threading.Tasks.Task<Excalibur.Dispatch.AuthorizationResult!>!
 Excalibur.A3.Authorization.IDispatchAuthorizationService.AuthorizeAsync(System.Security.Claims.ClaimsPrincipal! user, object? resource, string! policyName) -> System.Threading.Tasks.Task<Excalibur.Dispatch.AuthorizationResult!>!
@@ -343,8 +341,6 @@ Excalibur.A3.Authorization.Requests.ResourceCommandBase<TResourceType, TResponse
 Excalibur.A3.Authorization.RequirePermissionAttribute
 Excalibur.A3.Authorization.RequirePermissionAttribute.Permission.get -> string!
 Excalibur.A3.Authorization.RequirePermissionAttribute.RequirePermissionAttribute(string! permission) -> void
-Excalibur.A3.Authorization.RequirePermissionAttribute.ResourceIdProperty.get -> string?
-Excalibur.A3.Authorization.RequirePermissionAttribute.ResourceIdProperty.init -> void
 Excalibur.A3.Authorization.RequirePermissionAttribute.ResourceTypes.get -> string![]?
 Excalibur.A3.Authorization.RequirePermissionAttribute.ResourceTypes.init -> void
 Excalibur.A3.Authorization.RequirePermissionAttribute.When.get -> string?
@@ -364,6 +360,7 @@ Excalibur.A3.Exceptions.NotAuthorizedException.NotAuthorizedException(string! me
 Excalibur.A3.Exceptions.NotAuthorizedException.UserId.get -> string?
 Excalibur.A3.Exceptions.NotAuthorizedException.UserName.get -> string?
 Excalibur.A3.IAccessToken
+Excalibur.A3.IAccessToken.TenantId.get -> string!
 Excalibur.A3.IAccessToken.UserId.get -> string!
 Microsoft.Extensions.DependencyInjection.A3ServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.AuditExcaliburBuilderExtensions
@@ -372,7 +369,6 @@ Microsoft.Extensions.DependencyInjection.DispatchBuilderExtensions
 Microsoft.Extensions.DependencyInjection.GrantAuthorizationServiceCollectionExtensions
 const Excalibur.A3.Exceptions.NotAuthenticatedException.DefaultMessage = "Authentication failed." -> string!
 const Excalibur.A3.Exceptions.NotAuthenticatedException.DefaultStatusCode = 401 -> int
-virtual Excalibur.A3.Authorization.Requests.ResourceCommandBase<TResourceType, TResponse>.ResourceTypes.get -> string![]!
 override Excalibur.A3.Audit.AuditableResult<TResult>.ToString() -> string!
 override Excalibur.A3.Authorization.PolicyResult.Equals(object? obj) -> bool (forwarded, contained in Excalibur.A3.Core)
 override Excalibur.A3.Authorization.PolicyResult.GetHashCode() -> int (forwarded, contained in Excalibur.A3.Core)
@@ -399,3 +395,4 @@ static readonly Excalibur.A3.Authentication.AuthClaims.GivenName -> string!
 static readonly Excalibur.A3.Authentication.AuthClaims.Name -> string!
 static readonly Excalibur.A3.Authentication.AuthClaims.Upn -> string!
 static readonly Excalibur.A3.Authentication.AuthenticationToken.Anonymous -> Excalibur.A3.Authentication.IAuthenticationToken!
+virtual Excalibur.A3.Authorization.Requests.ResourceCommandBase<TResourceType, TResponse>.ResourceTypes.get -> string![]!

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -50,7 +51,7 @@ static async Task Demo1_OutputStreaming(IServiceProvider provider)
 	                               """);
 
 	var ct = CancellationToken.None;
-	await foreach (var row in handler.HandleAsync(document, ct))
+	await foreach (var row in handler.HandleAsync(document, new MessageContext(), ct))
 	{
 		Console.WriteLine($"  Row: Id={row.Id}, Name={row.Name}, Email={row.Email}");
 	}
@@ -80,7 +81,7 @@ static async Task Demo2_InputStreaming(IServiceProvider provider)
 		}
 	}
 
-	await handler.HandleAsync(GenerateRows(CancellationToken.None), CancellationToken.None);
+	await handler.HandleAsync(GenerateRows(CancellationToken.None), new MessageContext(), CancellationToken.None);
 
 	Console.WriteLine("Input streaming complete!");
 	Console.WriteLine();
@@ -107,7 +108,7 @@ static async Task Demo3_StreamTransform(IServiceProvider provider)
 	}
 
 	var ct = CancellationToken.None;
-	await foreach (var enriched in handler.HandleAsync(GenerateRows(ct), ct))
+	await foreach (var enriched in handler.HandleAsync(GenerateRows(ct), new MessageContext(), ct))
 	{
 		Console.WriteLine($"  Enriched: {enriched.Original.Name} -> Score: {enriched.CreditScore}, Tier: {enriched.Tier}");
 	}
@@ -141,7 +142,7 @@ static async Task Demo4_ProgressReporting(IServiceProvider provider)
 		}
 	});
 
-	await handler.HandleAsync(document, progress, CancellationToken.None);
+	await handler.HandleAsync(document, progress, new MessageContext(), CancellationToken.None);
 
 	Console.WriteLine("Progress reporting complete!");
 	Console.WriteLine();
@@ -176,6 +177,7 @@ internal sealed class CsvStreamingHandler : IStreamingDocumentHandler<CsvDocumen
 {
 	public async IAsyncEnumerable<DataRow> HandleAsync(
 		CsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		var lines = document.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -210,6 +212,7 @@ internal sealed class BatchImportHandler : IStreamConsumerHandler<DataRow>
 
 	public async Task HandleAsync(
 		IAsyncEnumerable<DataRow> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var batch = new List<DataRow>(BatchSize);
@@ -241,6 +244,7 @@ internal sealed class RecordEnricher : IStreamTransformHandler<DataRow, Enriched
 {
 	public async IAsyncEnumerable<EnrichedRow> HandleAsync(
 		IAsyncEnumerable<DataRow> input,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		await foreach (var row in input.WithCancellation(cancellationToken))
@@ -269,6 +273,7 @@ internal sealed class ReportExportHandler : IProgressDocumentHandler<ReportDocum
 	public async Task HandleAsync(
 		ReportDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var totalPages = document.PageCount;

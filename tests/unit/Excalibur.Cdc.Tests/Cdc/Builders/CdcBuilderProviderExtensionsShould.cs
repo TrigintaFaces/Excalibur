@@ -108,7 +108,7 @@ public sealed class CdcBuilderProviderExtensionsShould : UnitTestBase
 	{
 		var builder = new TestCdcBuilder();
 		Should.Throw<ArgumentNullException>(() =>
-			builder.UseMongoDB((Action<IMongoDbCdcBuilder>)null!));
+			builder.UseMongoDB((Action<MongoDbCdcBuilder>)null!));
 	}
 
 	[Fact]

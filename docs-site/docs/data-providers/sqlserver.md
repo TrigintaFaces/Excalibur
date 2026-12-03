@@ -125,9 +125,14 @@ For messages that fail processing:
 services.AddSqlServerDeadLetterStore(options =>
 {
     options.ConnectionString = connectionString;
-    options.TableName = "DeadLetters";
+    options.TableName = "DeadLetterMessages"; // matches the shipped schema
 });
 ```
+
+Provision `scripts/001_CreateDeadLetterSchema.sql` before use. If you change the table or schema name,
+make the same change in the script. Every operation, including count and retention cleanup, is scoped
+to the exact ambient tenant. See [dead-letter storage](../patterns/dead-letter.md#sql-server-provider)
+for tenant isolation and replay requirements.
 
 ## See Also
 

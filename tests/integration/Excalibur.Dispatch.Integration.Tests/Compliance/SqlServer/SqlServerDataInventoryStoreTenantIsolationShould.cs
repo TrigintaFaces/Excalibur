@@ -62,6 +62,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
 [Trait("Category", TestCategories.Integration)]
 [Trait("Component", TestComponents.Compliance)]
 [Trait("Infrastructure", TestInfrastructure.SqlServer)]
+[Trait("Pattern", "STORE")]
 public sealed class SqlServerDataInventoryStoreTenantIsolationShould : IntegrationTestBase
 {
 	private const string SubjectId = "subject-isolation";
@@ -271,6 +272,102 @@ public sealed class SqlServerDataInventoryStoreTenantIsolationShould : Integrati
 	// CallerMemberName rather than a per-arm constant on purpose: uniqueness is then a property of the
 	// helper, not a convention each new arm has to remember. An arm added later cannot reintroduce the
 	// collision by copying the call, which is how this was written in the first place.
+    [Theory]
+    [InlineData("inventory-tenant", "inventory-tenant ")]
+    [InlineData("inventory-tenant ", "inventory-tenant")]
+    [InlineData("__untenanted__ ", "another-tenant")]
+    public async Task PreserveExactRegistrationAndDiscoveryOwnership(string ownerTenant, string foreignTenant)
+    {
+        // Exactly one side of each row is padded. A padded identifier is refused at every door that
+        // authors a tenant identity, so that side cannot be a caller: its registration and its discovered
+        // location are written under a staging tenant and re-stamped with the raw client, and every
+        // operation is made as the other tenant, whose predicates must not match them.
+        var (plainTenant, paddedTenant) = RawTenantRows.IsPadded(ownerTenant)
+            ? (foreignTenant, ownerTenant) : (ownerTenant, foreignTenant);
+        RawTenantRows.IsPadded(paddedTenant).ShouldBeTrue();
+        RawTenantRows.IsPadded(plainTenant).ShouldBeFalse();
+
+        var stagingTenant = RawTenantRows.NewStagingTenant();
+        using var plain = CreateStore(plainTenant);
+        using var staging = CreateStore(stagingTenant);
+        var registration = CreateRegistration($"padding-{Guid.NewGuid():N}");
+        var location = new DataLocation { TableName = registration.TableName, FieldName = registration.FieldName,
+            DataCategory = "Contact", RecordId = "same-record", KeyId = "padded-key" };
+        var subject = $"subject-{Guid.NewGuid():N}";
+        await staging.SaveRegistrationAsync(registration with { Description = "padded" }, TestCancellationToken);
+        await staging.RecordDiscoveredLocationAsync(location, subject, TestCancellationToken);
+        (await RawTenantRows.RestampAsync(_fixture.ConnectionString, RegistrationsTable, stagingTenant, paddedTenant, TestCancellationToken)).ShouldBe(1);
+        (await RawTenantRows.RestampAsync(_fixture.ConnectionString, DiscoveredTable, stagingTenant, paddedTenant, TestCancellationToken)).ShouldBe(1);
+
+        Task<int> PaddedRegistrationsAsync(string description) => RawTenantRows.CountExactAsync(
+            _fixture.ConnectionString, RegistrationsTable, paddedTenant, "TableName = @TableName AND Description = @Description",
+            new { registration.TableName, Description = description }, TestCancellationToken);
+        Task<int> PaddedLocationsAsync(string keyId) => RawTenantRows.CountExactAsync(
+            _fixture.ConnectionString, DiscoveredTable, paddedTenant, "TableName = @TableName AND KeyId = @KeyId",
+            new { registration.TableName, KeyId = keyId }, TestCancellationToken);
+
+        (await plain.GetAllRegistrationsAsync(TestCancellationToken)).ShouldNotContain(row => row.TableName == registration.TableName);
+        (await plain.RemoveRegistrationAsync(registration.TableName, registration.FieldName, TestCancellationToken)).ShouldBeFalse();
+        (await PaddedRegistrationsAsync("padded")).ShouldBe(1);
+        await plain.SaveRegistrationAsync(registration with { Description = "plain" }, TestCancellationToken);
+        (await PaddedRegistrationsAsync("padded")).ShouldBe(1, "the neighbour's save must insert its own row, not overwrite the padded tenant's.");
+        (await plain.GetAllRegistrationsAsync(TestCancellationToken)).Single(row => row.TableName == registration.TableName)
+            .Description.ShouldBe("plain");
+
+        (await plain.GetDiscoveredLocationsAsync(subject, TestCancellationToken)).ShouldBeEmpty();
+        await plain.RecordDiscoveredLocationAsync(location with { KeyId = "plain-key" }, subject, TestCancellationToken);
+        (await PaddedLocationsAsync("padded-key")).ShouldBe(1, "the neighbour's discovery must not overwrite the padded tenant's.");
+        (await plain.GetDiscoveredLocationsAsync(subject, TestCancellationToken)).ShouldHaveSingleItem().KeyId.ShouldBe("plain-key");
+        (await plain.GetDataMapEntriesAsync(null, TestCancellationToken)).Single(row => row.TableName == registration.TableName)
+            .RecordCount.ShouldBe(1);
+        (await plain.RemoveRegistrationAsync(registration.TableName, registration.FieldName, TestCancellationToken)).ShouldBeTrue();
+        (await PaddedRegistrationsAsync("padded")).ShouldBe(1, "removing the neighbour's registration must leave the padded tenant's in place.");
+        // A neighboring registration must not suppress this tenant's unregistered discovery.
+        var discoveredMap = (await plain.GetDataMapEntriesAsync(null, TestCancellationToken))
+            .Single(row => row.TableName == registration.TableName);
+        discoveredMap.IsAutoDiscovered.ShouldBeTrue();
+        discoveredMap.RecordCount.ShouldBe(1);
+        (await PaddedLocationsAsync("padded-key")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task KeepGlobalRegistrationsVisibleWithoutLettingThePaddedNeighborOverwriteThem()
+    {
+        // The neighbour is the untenanted sentinel with a trailing space. It can no longer be a caller, so
+        // its row is planted with the raw client; what remains provable is that the global partition and
+        // the padded one never fold together in either direction.
+        const string paddedSentinel = "__untenanted__ ";
+        using var neighbor = CreateStore(paddedSentinel);
+        await Should.ThrowAsync<ArgumentException>(() => neighbor.GetAllRegistrationsAsync(TestCancellationToken));
+
+        var stagingTenant = RawTenantRows.NewStagingTenant();
+        using var global = CreateStore();
+        using var tenant = CreateStore("another-tenant");
+        using var staging = CreateStore(stagingTenant);
+        var registration = CreateRegistration($"global-padding-{Guid.NewGuid():N}");
+        await global.SaveRegistrationAsync(registration, TestCancellationToken);
+        await staging.SaveRegistrationAsync(registration with { Description = "neighbor" }, TestCancellationToken);
+        (await RawTenantRows.RestampAsync(_fixture.ConnectionString, RegistrationsTable, stagingTenant, paddedSentinel, TestCancellationToken)).ShouldBe(1);
+
+        Task<int> NeighborRowsAsync() => RawTenantRows.CountExactAsync(
+            _fixture.ConnectionString, RegistrationsTable, paddedSentinel, "TableName = @TableName AND Description = 'neighbor'",
+            new { registration.TableName }, TestCancellationToken);
+
+        // Global stays visible to a real tenant, and the padded sentinel's row is global to nobody.
+        (await tenant.GetAllRegistrationsAsync(TestCancellationToken)).Single(row => row.TableName == registration.TableName)
+            .Description.ShouldBe(registration.Description);
+        (await global.GetAllRegistrationsAsync(TestCancellationToken)).Single(row => row.TableName == registration.TableName)
+            .Description.ShouldBe(registration.Description);
+        await global.SaveRegistrationAsync(registration with { Description = "global-updated" }, TestCancellationToken);
+        (await NeighborRowsAsync()).ShouldBe(1, "a global save must update the global row, not the padded sentinel's.");
+        (await global.RemoveRegistrationAsync(registration.TableName, registration.FieldName, TestCancellationToken)).ShouldBeTrue();
+        (await NeighborRowsAsync()).ShouldBe(1, "a global removal must not delete the padded sentinel's row.");
+        (await tenant.GetAllRegistrationsAsync(TestCancellationToken)).ShouldNotContain(row => row.TableName == registration.TableName);
+    }
+
+    private const string RegistrationsTable = "[compliance].[DataInventoryRegistrations]";
+    private const string DiscoveredTable = "[compliance].[DiscoveredDataLocations]";
+
 	private static DataLocationRegistration CreateRegistration([CallerMemberName] string tableName = "") => new()
 	{
 		TableName = tableName,

@@ -45,6 +45,75 @@ public sealed class InMemoryGlobalStreamQueryShould
 {
 	private const string AggregateType = "Order";
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Pattern", "Regression")]
+    public async Task KeepSmallPageAllocationIndependentOfHistoryAndStreamCount(bool separateStreams)
+    {
+        await using var provider = BuildProvider();
+        var store = provider.GetRequiredService<InMemoryEventStore>();
+        var version = await AppendAsync(store, "first", 64);
+        var beforeGrowth = MeasureSmallPageAllocation(store);
+        if (separateStreams)
+        {
+            for (var index = 0; index < 4096; index++)
+            {
+                await AppendAsync(store, "other-" + index, 1);
+            }
+        }
+        else
+        {
+            await AppendAsync(store, "first", 4096, version);
+        }
+
+        var afterGrowth = MeasureSmallPageAllocation(store);
+        afterGrowth.ShouldBeLessThanOrEqualTo(beforeGrowth + 8192,
+            $"an eight-event page must not materialize history or stream snapshots: before={beforeGrowth}, after={afterGrowth}");
+        store.ReadGlobalStream(0, 8, null).Select(e => e.GlobalPosition).ShouldBe(Enumerable.Range(1, 8).Select(i => (long)i));
+        store.ReadGlobalStream(0, 0, null).ShouldBeEmpty();
+    }
+
+    private static long MeasureSmallPageAllocation(InMemoryEventStore store)
+    {
+        // Warm serialization-independent query code before measuring only synchronous page selection.
+        _ = store.ReadGlobalStream(0, 8, null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var page = store.ReadGlobalStream(0, 8, null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        page.Count.ShouldBe(8);
+        return allocated;
+    }
+
+    [Fact]
+    [Trait("Pattern", "Regression")]
+    public async Task FilterBeforeSelectingAndAllocateOnlyForActualMatches()
+    {
+        await using var provider = BuildProvider();
+        var store = provider.GetRequiredService<InMemoryEventStore>();
+        for (var index = 0; index < 6; index++)
+        {
+            IDomainEvent item = index % 2 == 0 ? new OrderPlaced("order") : new OtherEvent();
+            (await store.AppendAsync("stream-" + index, AggregateType, [item], -1, CancellationToken.None)).Success.ShouldBeTrue();
+        }
+        var eventType = store.ReadGlobalStream(0, 1, null)[0].Event.EventType;
+        store.ReadGlobalStream(1, 2, eventType).Select(e => e.GlobalPosition).ShouldBe([3L, 5L]);
+        store.ReadGlobalStream(0, 2, eventType.ToUpperInvariant()).ShouldBeEmpty();
+        Should.Throw<ArgumentOutOfRangeException>(() => store.ReadGlobalStream(0, -1, null));
+        _ = store.ReadGlobalStream(0, 1_000_000, null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var page = store.ReadGlobalStream(0, 1_000_000, null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        allocated.ShouldBeLessThan(65536, "a large limit on a tiny store must not allocate capacity for absent events");
+        page.Count.ShouldBe(6);
+        var originalByte = page[0].Event.EventData![0];
+        page[0].Event.EventData![0] ^= 0xff;
+        store.ReadGlobalStream(0, 1, null)[0].Event.EventData![0].ShouldBe(originalByte);
+    }
+
+    [MessageName("Test.InMemoryGlobalStream.OtherEvent")]
+    private sealed record OtherEvent : DomainEvent;
+
 	[MessageName("Test.InMemoryGlobalStream.OrderPlaced")]
 	private sealed record OrderPlaced(string AggregateId) : IDomainEvent
 	{
@@ -178,7 +247,7 @@ public sealed class InMemoryGlobalStreamQueryShould
 
 			seen.AddRange(batch.Select(static e => e.GlobalPosition));
 			// The cursor IS the last delivered position and the read is exclusive of it -- no arithmetic.
-			cursor = new GlobalStreamPosition(batch[^1].GlobalPosition, batch[^1].Timestamp);
+			cursor = new GlobalStreamPosition(batch[^1].GlobalPosition, batch[^1].Event.Timestamp);
 		}
 
 		// LIVENESS — paging terminates having seen everything. If positions were all 0 the cursor would

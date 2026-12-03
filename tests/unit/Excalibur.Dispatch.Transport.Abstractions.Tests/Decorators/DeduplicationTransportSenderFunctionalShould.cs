@@ -22,7 +22,7 @@ public sealed class DeduplicationTransportSenderFunctionalShould
 		TransportMessage? captured = null;
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Invokes((TransportMessage msg, CancellationToken _) => captured = msg)
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		var sut = new DeduplicationTransportSender(inner, msg => $"dedup-{msg.Id}");
 
@@ -76,7 +76,7 @@ public sealed class DeduplicationTransportSenderFunctionalShould
 		TransportMessage? captured = null;
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Invokes((TransportMessage msg, CancellationToken _) => captured = msg)
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		var sut = new DeduplicationTransportSender(inner, _ => null);
 
@@ -106,7 +106,7 @@ public sealed class DeduplicationTransportSenderFunctionalShould
 	public async Task Delegate_to_inner_sender()
 	{
 		var inner = A.Fake<ITransportSender>();
-		var expectedResult = new SendResult { IsSuccess = true, MessageId = "sent-1" };
+		var expectedResult = SendResult.Success("sent-1");
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Returns(expectedResult);
 

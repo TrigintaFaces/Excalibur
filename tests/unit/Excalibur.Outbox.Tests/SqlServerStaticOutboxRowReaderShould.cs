@@ -17,7 +17,7 @@ public sealed class SqlServerStaticOutboxRowReaderShould
 	{
 		var stamp = new DateTimeOffset(2026, 11, 12, 10, 20, 30, TimeSpan.FromMinutes(330));
 		using var table = CreateTable();
-		_ = table.Rows.Add("id", "type", new byte[] { 0, 255, 128, 1 }, "{\"nested\":{\"n\":3}}", "destination", stamp, stamp.AddMinutes(1), stamp.AddMinutes(2), 3, 7, "last error", stamp.AddSeconds(1), "correlation", "causation", "tenant", 11, "rabbit,kafka", true, "partition", "group", 9007199254740993L, "processor:with:colons:claim");
+		_ = table.Rows.Add("id", "type", new byte[] { 0, 255, 128, 1 }, "{\"nested\":{\"n\":3}}", "destination", stamp, stamp.AddMinutes(1), stamp.AddMinutes(2), 3, 7, "last error", stamp.AddSeconds(1), "correlation", "causation", "tenant", 11, "rabbit,kafka", true, "partition", "group", 9007199254740993L, "processor:with:colons:claim", 4);
 		using var reader = table.CreateDataReader();
 		reader.Read().ShouldBeTrue();
 		var row = SqlServerOutboxRowReader.Read(reader, includeDispatcher: true);
@@ -43,6 +43,7 @@ public sealed class SqlServerStaticOutboxRowReaderShould
 		row.GroupKey.ShouldBe("group");
 		row.SequenceNumber.ShouldBe(9007199254740993L);
 		row.DispatcherId.ShouldBe("processor:with:colons:claim");
+		row.DeliveryCount.ShouldBe(4);
 	}
 
 	[Fact]
@@ -57,6 +58,7 @@ public sealed class SqlServerStaticOutboxRowReaderShould
 		row.ScheduledAt.ShouldBeNull();
 		row.DispatcherId.ShouldBeNull();
 		row.SequenceNumber.ShouldBe(0);
+		row.DeliveryCount.ShouldBe(0);
 		row.IsMultiTransport.ShouldBeFalse();
 		row.CreatedAt.ShouldBe(default);
 	}
@@ -86,6 +88,7 @@ public sealed class SqlServerStaticOutboxRowReaderShould
 		_ = table.Columns.Add("GroupKey", typeof(string));
 		_ = table.Columns.Add("SequenceNumber", typeof(long));
 		_ = table.Columns.Add("DispatcherId", typeof(string));
+		_ = table.Columns.Add("DeliveryCount", typeof(int));
 		return table;
 	}
 }

@@ -32,6 +32,13 @@ internal sealed partial class InboxService : BackgroundService
 	private readonly BackgroundServiceHealthState? _healthState;
 	private readonly ILogger<InboxService> _logger;
 	private readonly TimeSpan _drainTimeout;
+	private readonly TimeProvider _timeProvider;
+
+	/// <summary>
+	/// How long the service waits after a drain that failed before it tries again. It is the period this service
+	/// already uses to look again while it waits for its processing gate.
+	/// </summary>
+	private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
 	private readonly string _dispatcherId = Uuid7Extensions.GenerateString();
 
 	/// <summary>
@@ -42,18 +49,21 @@ internal sealed partial class InboxService : BackgroundService
 	/// <param name="healthState">Optional health state tracker for health check integration.</param>
 	/// <param name="drainTimeoutSeconds">The drain timeout in seconds for graceful shutdown. Default is 30.</param>
 	/// <param name="gate">Optional processing gate (e.g., leader election) that controls whether this instance should process.</param>
+	/// <param name="timeProvider">The clock the wait after a failed drain is measured on. Defaults to <see cref="TimeProvider.System"/>.</param>
 	public InboxService(
 		IInbox inbox,
 		ILogger<InboxService> logger,
 		BackgroundServiceHealthState? healthState = null,
 		int drainTimeoutSeconds = 30,
-		IProcessingGate? gate = null)
+		IProcessingGate? gate = null,
+		TimeProvider? timeProvider = null)
 	{
 		_inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_healthState = healthState;
 		_gate = gate;
 		_drainTimeout = TimeSpan.FromSeconds(drainTimeoutSeconds);
+		_timeProvider = timeProvider ?? TimeProvider.System;
 	}
 
 	/// <summary>
@@ -101,7 +111,7 @@ internal sealed partial class InboxService : BackgroundService
 			{
 				try
 				{
-					await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ConfigureAwait(false);
+					await Task.Delay(RetryInterval, stoppingToken).ConfigureAwait(false);
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 				{
@@ -118,24 +128,49 @@ internal sealed partial class InboxService : BackgroundService
 
 		try
 		{
-			_ = await _inbox.RunInboxDispatchAsync(_dispatcherId, stoppingToken).ConfigureAwait(false);
-		}
-		catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-		{
-			// Normal shutdown
-		}
-		catch (Exception ex)
-		{
-			BackgroundServiceMetrics.RecordProcessingError(
-				BackgroundServiceTypes.Inbox,
-				ex.GetType().Name);
-			throw;
+			// A drain that fails is tried again after a wait; it does not end the service. An exception that
+			// escapes a background service stops the host by default, so a store that is briefly unreachable
+			// would otherwise stop the application. The failure is logged and counted every time, and a failed
+			// drain is not recorded as activity, so the inbox health check degrades while every drain fails.
+			while (!stoppingToken.IsCancellationRequested)
+			{
+				try
+				{
+					_ = await _inbox.RunInboxDispatchAsync(_dispatcherId, stoppingToken).ConfigureAwait(false);
+					return;
+				}
+				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+				{
+					// Normal shutdown
+					return;
+				}
+				catch (Exception ex)
+				{
+					LogDrainFailed(ex, RetryInterval);
+					BackgroundServiceMetrics.RecordProcessingError(
+						BackgroundServiceTypes.Inbox,
+						ex.GetType().Name);
+				}
+
+				try
+				{
+					await Task.Delay(RetryInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
+				}
+				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+				{
+					return;
+				}
+			}
 		}
 		finally
 		{
 			_healthState?.MarkStopped();
 		}
 	}
+
+	[LoggerMessage(OutboxEventId.InboxBackgroundServiceDrainFailed, LogLevel.Error,
+		"Inbox background service drain failed; it is tried again in {RetryInterval}.")]
+	private partial void LogDrainFailed(Exception exception, TimeSpan retryInterval);
 
 	[LoggerMessage(OutboxEventId.InboxBackgroundServiceDrainTimeout, LogLevel.Warning,
 		"Inbox background service drain timeout exceeded ({DrainTimeout}).")]

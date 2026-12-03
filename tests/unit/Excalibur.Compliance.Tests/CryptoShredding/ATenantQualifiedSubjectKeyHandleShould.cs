@@ -434,11 +434,13 @@ public sealed class ATenantQualifiedSubjectKeyHandleShould
         {
             var legalHolds = A.Fake<ILegalHoldService>();
             _ = A.CallTo(() => legalHolds.CheckHoldsAsync(
-                    A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+                    A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
                 .Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
             var options = Options.Create(new ErasureOptions
             {
+                // The request below waives its grace period, which the floor would otherwise raise.
+                MinimumGracePeriod = TimeSpan.Zero,
                 KeyShredOnlyErasure = true,
                 Retention = new ErasureRetentionOptions { SigningKey = new byte[32] },
             });

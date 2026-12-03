@@ -1,4 +1,7 @@
-﻿// Separation of Duties Sample
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Separation of Duties Sample
 // Demonstrates defining SoD policies, evaluating conflicts,
 // and showing how the preventive middleware would block conflicting grants.
 
@@ -124,7 +127,16 @@ Console.WriteLine("--- Step 4: Evaluate Hypothetical Grant (Preventive) ---");
 Console.WriteLine("  Checking: What if we also grant PaymentApprover to user-1?");
 
 var hypotheticalConflicts = await evaluator.EvaluateHypotheticalAsync(
-	"user-1", "PaymentApprover", GrantType.Role, CancellationToken.None);
+	"user-1",
+	"PaymentApprover",
+	GrantType.Role,
+
+	// Name the tenant the proposed grant belongs to. A role name identifies one role WITHIN a tenant, so
+	// supplying it makes the expansion exact. Omit it and the evaluator falls back to a union over the
+	// tenants this user already holds grants in -- which over-approximates on purpose, and cannot work
+	// at all for a user who holds none yet.
+	"tenant-1",
+	CancellationToken.None);
 
 Console.WriteLine($"  Conflicts if granted: {hypotheticalConflicts.Count}");
 foreach (var c in hypotheticalConflicts)
@@ -139,9 +151,25 @@ Console.WriteLine("--- Step 5: Non-conflicting Grant Check ---");
 Console.WriteLine("  Checking: What if we grant 'Viewer' role to user-1?");
 
 var safeConflicts = await evaluator.EvaluateHypotheticalAsync(
-	"user-1", "Viewer", GrantType.Role, CancellationToken.None);
+	"user-1", "Viewer", GrantType.Role, "tenant-1", CancellationToken.None);
 
 Console.WriteLine($"  Conflicts: {safeConflicts.Count} (safe to grant)");
+
+Console.WriteLine();
+
+// 6. Enforcement at the grant write: a conflicting grant is refused, whatever path writes it.
+Console.WriteLine("--- Step 6: Attempt the Conflicting Grant ---");
+try
+{
+	await grantStore.SaveGrantAsync(
+		new Excalibur.A3.Authorization.Grant("user-1", "Jane Doe", "tenant-1", GrantType.Role, "PaymentApprover", null, "admin", now),
+		CancellationToken.None);
+	Console.WriteLine("  Granted PaymentApprover to user-1 (unexpected)");
+}
+catch (SoDViolationException refused)
+{
+	Console.WriteLine($"  Refused: {refused.Conflicts.Count} conflict(s); the grant was not written");
+}
 
 Console.WriteLine();
 Console.WriteLine("=== Sample Complete ===");

@@ -9,6 +9,7 @@ Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.Deserialize<T>(Syst
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.DeserializeObject(System.ReadOnlySpan<byte> data, System.Type! type) -> object!
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.Name.get -> string!
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.ProtobufSerializer() -> void
+Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.ProtobufSerializer(params Google.Protobuf.Reflection.MessageDescriptor![]! messages) -> void
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.Serialize<T>(T value, System.Buffers.IBufferWriter<byte>! bufferWriter) -> void
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.SerializeObject(object! value, System.Type! type) -> byte[]!
 Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializer.Version.get -> string!
@@ -18,3 +19,4 @@ Excalibur.Dispatch.Serialization.Protobuf.ProtobufWireFormat.Json = 1 -> Excalib
 Microsoft.Extensions.DependencyInjection.ProtobufSerializationExtensions
 static Microsoft.Extensions.DependencyInjection.ProtobufSerializationExtensions.AddProtobufSerializer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ProtobufSerializationExtensions.AddProtobufSerializer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializationOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.ProtobufSerializationExtensions.AddProtobufSerializer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Google.Protobuf.Reflection.MessageDescriptor!>! messages, System.Action<Excalibur.Dispatch.Serialization.Protobuf.ProtobufSerializationOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

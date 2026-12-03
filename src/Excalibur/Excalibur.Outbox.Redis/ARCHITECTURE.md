@@ -1,5 +1,22 @@
 # Architecture — Excalibur.Outbox.Redis
 
+## Which event-driven pattern this is
+
+THE PATTERN IS THE PUBLISHER'S CHOICE, NOT THE OUTBOX'S, and stating that is the point rather than a
+dodge. The outbox guarantees that a message committed with a transaction is eventually published; it never
+inspects the body, so whether the message is a notification or state transfer is decided by whoever wrote
+it.
+
+The distinction is not cosmetic and it decides a CONSUMER OBLIGATION. An event NOTIFICATION says
+something happened and carries only enough to identify it, so a consumer may ignore it or call back for
+detail. EVENT-CARRIED STATE TRANSFER carries the state itself, so a consumer may keep a local replica
+and must apply it to stay correct. Reading one as the other is how a consumer either calls back
+needlessly or silently serves stale data.
+
+SO THE OBLIGATION ON A PUBLISHER USING THIS SUBSYSTEM: say which one your message is, in the message's own
+documentation, because this contract cannot and a consumer cannot infer it from the envelope.
+
+
 > **Guarantee contract for the Redis outbox provider.** This document states what this provider adds to
 > and diverges from the shared outbox contract in `Excalibur.Outbox`'s own `ARCHITECTURE.md` — read that
 > document first for the delivery guarantee every provider shares (at-least-once, the claim/fail/mark-sent

@@ -20,6 +20,7 @@ public partial class BulkheadPolicy : IBulkheadPolicy, IDisposable, IAsyncDispos
 	private readonly BulkheadOptions _options;
 	private readonly ILogger _logger;
 	private readonly ResiliencePipeline _pipeline;
+	private readonly TimeProvider _timeProvider;
 	private readonly ConcurrencyLimiter _limiter;
 	private readonly int _queueLimit;
 	private volatile bool _disposed;
@@ -34,10 +35,28 @@ public partial class BulkheadPolicy : IBulkheadPolicy, IDisposable, IAsyncDispos
 	/// <param name="name">The bulkhead identifier.</param>
 	/// <param name="options">The bulkhead configuration options.</param>
 	/// <param name="logger">The logger used for diagnostic output.</param>
+	/// <remarks>
+	/// A bulkhead constructed this way builds its pipeline with Polly's defaults: the system clock and no
+	/// telemetry. The registration extensions build it from Polly's registry instead, so it runs on the
+	/// container's <see cref="TimeProvider"/> and emits Polly's telemetry.
+	/// </remarks>
 	public BulkheadPolicy(string name, BulkheadOptions options, ILogger? logger = null)
+		: this(name, options, logger, ResiliencePipelineBuilders.Standalone)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="BulkheadPolicy" /> class from a pipeline builder source.
+	/// </summary>
+	/// <param name="name">The bulkhead identifier.</param>
+	/// <param name="options">The bulkhead configuration options.</param>
+	/// <param name="logger">The logger used for diagnostic output.</param>
+	/// <param name="createBuilder">The source of the pipeline builder; its clock also times each operation.</param>
+	internal BulkheadPolicy(string name, BulkheadOptions options, ILogger? logger, Func<ResiliencePipelineBuilder> createBuilder)
 	{
 		_name = name ?? throw new ArgumentNullException(nameof(name));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
+		ArgumentNullException.ThrowIfNull(createBuilder);
 		_logger = logger ?? NullLogger.Instance;
 
 		// Queueing is a configured capability, so a bulkhead with it turned off admits no waiters at all.
@@ -55,7 +74,9 @@ public partial class BulkheadPolicy : IBulkheadPolicy, IDisposable, IAsyncDispos
 			QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
 		});
 
-		_pipeline = new ResiliencePipelineBuilder()
+		var builder = ResiliencePipelineBuilders.Create(createBuilder, ResiliencePipelineBuilders.Bulkhead, _name);
+		_timeProvider = builder.TimeProvider ?? TimeProvider.System;
+		_pipeline = builder
 			.AddTimeout(_options.OperationTimeout)
 			.Build();
 	}
@@ -88,7 +109,7 @@ public partial class BulkheadPolicy : IBulkheadPolicy, IDisposable, IAsyncDispos
 
 		_ = Interlocked.Increment(ref _totalExecutions);
 
-		var startTime = DateTimeOffset.UtcNow;
+		var startTimestamp = _timeProvider.GetTimestamp();
 
 		// A lease that completes synchronously never entered the queue; one that does not, did. The
 		// limiter enforces MaxQueueLength itself, so there is no counter to keep in step with it.
@@ -117,7 +138,7 @@ public partial class BulkheadPolicy : IBulkheadPolicy, IDisposable, IAsyncDispos
 				async token => await operation(token).ConfigureAwait(false),
 				cancellationToken).ConfigureAwait(false);
 
-			var duration = (DateTimeOffset.UtcNow - startTime).TotalMilliseconds;
+			var duration = _timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds;
 			LogBulkheadCompleted(_name, duration);
 
 			return result;

@@ -583,6 +583,7 @@ public sealed class InMemoryMasterKeyBackupServiceShould
 			BackupId = "backup-1",
 			KeyId = keyId,
 			KeyVersion = 1,
+			WrappingKeyVersion = 1,
 			EncryptedKeyMaterial = new byte[] { 0x01 },
 			WrappingAlgorithm = EncryptionAlgorithm.Aes256Gcm,
 			KeyAlgorithm = EncryptionAlgorithm.Aes256Gcm,

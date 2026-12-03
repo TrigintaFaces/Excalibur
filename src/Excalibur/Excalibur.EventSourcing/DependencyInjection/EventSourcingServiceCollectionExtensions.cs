@@ -35,6 +35,15 @@ public static class EventSourcingServiceCollectionExtensions
 	/// to configure repositories, snapshot strategies, and other options.
 	/// </para>
 	/// </remarks>
+	// One encoder per host, shared by every repository and every direct appender: it carries the host's
+	// serializer and the type-info resolver registered with the AOT serializer, and building it is the cost of
+	// its serializer options, which must not be paid per save.
+	internal static void AddEventDataEncoder(IServiceCollection services) =>
+		services.TryAddSingleton(static sp => new EventDataEncoder(
+			sp.GetRequiredService<Excalibur.Dispatch.IEventSerializer>(),
+			sp.GetKeyedService<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver>(
+				Excalibur.Dispatch.EventSerializationDefaults.TypeInfoResolverServiceKey)));
+
 	internal static IServiceCollection AddExcaliburEventSourcing(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -51,9 +60,25 @@ public static class EventSourcingServiceCollectionExtensions
 		// Register default snapshot strategy (no snapshots)
 		services.TryAddSingleton<ISnapshotStrategy>(NoSnapshotStrategy.Instance);
 
+		// The one encoder that turns domain events into the serialized form every event store appends.
+		AddEventDataEncoder(services);
+
 		// fail loud at host start if the consumer forgot to pick an event store.
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, EventSourcingPrerequisiteValidator>());
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, EventSourcingPrerequisiteValidator>());
+
+		// THE REVERSE PROJECTION CHECK, and it is registered HERE rather than in the projection
+		// registration on purpose: the defect it catches IS the absence of that registration, so a check
+		// living inside it could never fire. Every other projection validator enumerates probes created
+		// by the registration, which is why a type with a store, a configuration and handlers but no
+		// registration was invisible to all of them -- the read side worked perfectly against an index no
+		// fold ever wrote.
+		//
+		// The factory closes over the COLLECTION, the same way the durable-inbox prerequisite does: the
+		// question is which registrations exist, and a built provider can only be asked to resolve one.
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, UnregisteredProjectionValidator>(
+				_ => new UnregisteredProjectionValidator(services)));
 
 		// Fail host start when GDPR crypto-shredding is configured but the event store is not wired for
 		// at-rest field encryption (consumer configured crypto-shred but omitted AddEventSourcingCryptoShredding()).

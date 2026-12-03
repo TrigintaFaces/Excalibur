@@ -107,7 +107,9 @@ public sealed class CloudEventsReceiveResolutionShould
 
         var receiver = provider.GetRequiredKeyedService<ITransportReceiver>(TransportName);
 
-        _ = receiver.ShouldBeOfType<CloudEventDecodingTransportReceiver>(
+        // The decoder need not be outermost (payload protection wraps it); it must be in the chain every
+        // receive goes through, which a decorator answers through GetService.
+        _ = receiver.GetService(typeof(CloudEventDecodingTransportReceiver)).ShouldNotBeNull(
             $"{transportName}'s registration claims inbound CloudEvents support. The receiver a consumer "
             + "resolves came back undecorated, so every CloudEvent arriving on this transport would pass "
             + "through as an ordinary message — silently, and indistinguishably from one that never "

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.SqlServer;
@@ -61,7 +61,7 @@ internal static class SampleRegistration
 		// that resolves and then cannot find its event types.
 		// The factory creates an EMPTY aggregate for the replay to fold into; the identity arrives
 		// with the first event, which is why it is not assigned here.
-		_ = es.AddRepository<Order>(_ => new Order());
+		_ = es.AddRepository<Order>(id => new Order(id));
 
 		// REQUIRED, and the host refuses to start without it. The default JSON serializer rejects
 		// event types it was not told about, so an unregistered type would fail on every load and

@@ -25,11 +25,12 @@ namespace Excalibur.Dispatch.Delivery.Handlers;
 /// </para>
 /// </remarks>
 internal sealed partial class NoHandlersRegisteredStartupWarning(
-	IHandlerRegistry handlerRegistry,
-	ILogger<NoHandlersRegisteredStartupWarning> logger) : IHostedService
+	ILogger<NoHandlersRegisteredStartupWarning> logger,
+	IHandlerRegistry? handlerRegistry = null) : IHostedService
 {
-	private readonly IHandlerRegistry _handlerRegistry =
-		handlerRegistry ?? throw new ArgumentNullException(nameof(handlerRegistry));
+	// Optional: the pipeline-only entry points register this warning without a handler registry, and a
+	// composition with no registry has no dispatcher to warn about.
+	private readonly IHandlerRegistry? _handlerRegistry = handlerRegistry;
 
 	private readonly ILogger<NoHandlersRegisteredStartupWarning> _logger =
 		logger ?? throw new ArgumentNullException(nameof(logger));
@@ -37,7 +38,7 @@ internal sealed partial class NoHandlersRegisteredStartupWarning(
 	/// <inheritdoc />
 	public Task StartAsync(CancellationToken cancellationToken)
 	{
-		if (_handlerRegistry.GetAll().Count == 0)
+		if (_handlerRegistry is not null && _handlerRegistry.GetAll().Count == 0)
 		{
 			LogNoHandlersRegistered(_logger);
 		}

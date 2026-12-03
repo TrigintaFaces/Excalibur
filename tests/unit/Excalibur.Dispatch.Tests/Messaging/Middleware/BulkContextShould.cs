@@ -29,7 +29,6 @@ public sealed class BulkContextShould
 		sut.MessageId.ShouldBe(primary.MessageId);
 		sut.CorrelationId.ShouldBe(primary.CorrelationId);
 		sut.CausationId.ShouldBe(primary.CausationId);
-		sut.Result.ShouldBeNull(); // BulkContext doesn't copy Result from primary
 		sut.Message.ShouldBeNull(); // BulkContext doesn't copy Message from primary
 		sut.RequestServices.ShouldBe(primary.RequestServices);
 
@@ -165,7 +164,6 @@ public sealed class BulkContextShould
 			MessageId = "msg-1",
 			CorrelationId = "corr-1",
 			CausationId = "cause-1",
-			Result = "ok",
 		};
 
 		// Set identity features

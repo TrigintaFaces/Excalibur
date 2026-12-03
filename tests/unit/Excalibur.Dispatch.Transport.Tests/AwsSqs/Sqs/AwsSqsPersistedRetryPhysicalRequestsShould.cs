@@ -164,7 +164,7 @@ public sealed class AwsSqsPersistedRetryPhysicalRequestsShould
 		using var operation = source.StartActivity("unowned.sqs.publish").ShouldNotBeNull();
 		using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 		var error = await Should.ThrowAsync<AmazonSQSException>(() => provider.GetRequiredService<AwsSqsMessageBus>()
-			.PublishAsync(new PhysicalRequestEvent("unowned-observed-sdk-retries"), context, deadline.Token)).ConfigureAwait(false);
+			.PublishAsync(new PhysicalRequestEvent("unowned-observed-sdk-retries"), context, deadline.Token).AsTask()).ConfigureAwait(false);
 
 		error.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
 		handler.Requests.ShouldBe(2);
@@ -367,6 +367,7 @@ public sealed class AwsSqsPersistedRetryPhysicalRequestsShould
 		services.AddLogging();
 		services.AddSingleton<global::Excalibur.Dispatch.ErrorHandling.IDeadLetterQueue>(new global::Excalibur.Dispatch.Transport.Tests.AwsSqs.AwsEventBridgePersistedAcceptanceShould.RetainingQueue());
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<RetryMiddleware>());
+		_ = services.AddMessageContextAccessor();
 		services.AddPluggableSerializer(SerializerIds.SystemTextJson, new SystemTextJsonSerializer(), setAsCurrent: true);
 		services.Configure<RetryOptions>(options =>
 		{
@@ -410,11 +411,11 @@ public sealed class AwsSqsPersistedRetryPhysicalRequestsShould
 	private sealed class PublishHandler(AwsSqsMessageBus bus, IMessageContextAccessor accessor, PublishState state)
 		: IEventHandler<PhysicalRequestEvent>
 	{
-		public Task HandleAsync(PhysicalRequestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(PhysicalRequestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Interlocked.Increment(ref state.PublishCalls);
-			return bus.PublishAsync(eventMessage, accessor.MessageContext
-				?? throw new InvalidOperationException("The real dispatcher did not establish its message context."), cancellationToken);
+			return new ValueTask(bus.PublishAsync(eventMessage, accessor.MessageContext
+				?? throw new InvalidOperationException("The real dispatcher did not establish its message context."), cancellationToken).AsTask());
 		}
 	}
 

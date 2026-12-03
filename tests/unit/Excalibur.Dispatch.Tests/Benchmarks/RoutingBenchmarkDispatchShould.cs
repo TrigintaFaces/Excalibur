@@ -25,7 +25,7 @@ public sealed class RoutingBenchmarkDispatchShould
 
         var result = await harness.InvokeAsync();
 
-        result.ShouldBeSameAs(typed ? harness.TypedResult : harness.UntypedResult);
+        result.ShouldBe(typed ? (IMessageResult)harness.TypedResult : harness.UntypedResult);
         harness.Context.GetRoutingFeature()!.RoutingDecision.ShouldBeSameAs(Decision);
         harness.AssertReturnedOnce();
         A.CallTo(() => harness.Factory.CreateContext()).MustHaveHappenedOnceExactly();
@@ -138,9 +138,9 @@ public sealed class RoutingBenchmarkDispatchShould
     {
         var harness = new Harness(typed);
         var untypedSource = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var typedSource = new TaskCompletionSource<IMessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        A.CallTo(() => harness.Dispatcher.DispatchAsync(A<Command>._, harness.Context, CancellationToken.None)).Returns(untypedSource.Task);
-        A.CallTo(() => harness.Dispatcher.DispatchAsync<Query, object>(A<Query>._, harness.Context, CancellationToken.None)).Returns(typedSource.Task);
+        var typedSource = new TaskCompletionSource<MessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => harness.Dispatcher.DispatchAsync(A<Command>._, harness.Context, CancellationToken.None)).Returns(new ValueTask<IMessageResult>(untypedSource.Task));
+        A.CallTo(() => harness.Dispatcher.DispatchAsync<Query, object>(A<Query>._, harness.Context, CancellationToken.None)).Returns(new ValueTask<MessageResult<object>>(typedSource.Task));
         var task = harness.InvokeAsync();
 
         task.IsCompleted.ShouldBeFalse();
@@ -159,7 +159,7 @@ public sealed class RoutingBenchmarkDispatchShould
                     untypedSource.SetResult(harness.UntypedResult);
                 }
 
-                (await task).ShouldBeSameAs(typed ? harness.TypedResult : harness.UntypedResult);
+                (await task).ShouldBe(typed ? (IMessageResult)harness.TypedResult : harness.UntypedResult);
                 break;
             case "fault":
                 if (typed)
@@ -200,9 +200,9 @@ public sealed class RoutingBenchmarkDispatchShould
         var harness = new Harness(typed);
         var failure = new InvalidOperationException("completed dispatch failed");
         A.CallTo(() => harness.Dispatcher.DispatchAsync(A<Command>._, harness.Context, CancellationToken.None))
-            .Returns(Task.FromException<IMessageResult>(failure));
+            .Returns(new ValueTask<IMessageResult>(Task.FromException<IMessageResult>(failure)));
         A.CallTo(() => harness.Dispatcher.DispatchAsync<Query, object>(A<Query>._, harness.Context, CancellationToken.None))
-            .Returns(Task.FromException<IMessageResult<object>>(failure));
+            .Returns(new ValueTask<MessageResult<object>>(Task.FromException<MessageResult<object>>(failure)));
 
         (await Should.ThrowAsync<InvalidOperationException>(() => harness.InvokeAsync())).ShouldBeSameAs(failure);
 
@@ -217,9 +217,9 @@ public sealed class RoutingBenchmarkDispatchShould
         var harness = new Harness(typed);
         var token = new CancellationToken(canceled: true);
         A.CallTo(() => harness.Dispatcher.DispatchAsync(A<Command>._, harness.Context, CancellationToken.None))
-            .Returns(Task.FromCanceled<IMessageResult>(token));
+            .Returns(new ValueTask<IMessageResult>(Task.FromCanceled<IMessageResult>(token)));
         A.CallTo(() => harness.Dispatcher.DispatchAsync<Query, object>(A<Query>._, harness.Context, CancellationToken.None))
-            .Returns(Task.FromCanceled<IMessageResult<object>>(token));
+            .Returns(new ValueTask<MessageResult<object>>(Task.FromCanceled<MessageResult<object>>(token)));
 
         (await Should.ThrowAsync<TaskCanceledException>(() => harness.InvokeAsync())).CancellationToken.ShouldBe(token);
 
@@ -289,7 +289,7 @@ public sealed class RoutingBenchmarkDispatchShould
             {
                 configured.ShouldBeTrue();
                 harness.Context.GetRoutingFeature()!.RoutingDecision.ShouldBeSameAs(Decision);
-                return Task.FromResult(harness.UntypedResult);
+                return new ValueTask<IMessageResult>(harness.UntypedResult);
             });
 
         (await harness.InvokeAsync(context =>
@@ -380,7 +380,7 @@ public sealed class RoutingBenchmarkDispatchShould
         var harness = new Harness(typed: false, queued: true);
         var pending = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         A.CallTo(() => harness.Dispatcher.DispatchAsync(A<IDispatchMessage>._, harness.Context, CancellationToken.None))
-            .Returns(pending.Task);
+            .Returns(new ValueTask<IMessageResult>(pending.Task));
         var failure = new InvalidOperationException("queued pending failure");
         var token = new CancellationToken(canceled: true);
 
@@ -434,7 +434,7 @@ public sealed class RoutingBenchmarkDispatchShould
         var harness = new Harness(typed: false, queued: true);
         var pending = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         A.CallTo(() => harness.Dispatcher.DispatchAsync(A<IDispatchMessage>._, harness.Context, CancellationToken.None))
-            .Returns(pending.Task);
+            .Returns(new ValueTask<IMessageResult>(pending.Task));
         var failure = new InvalidOperationException("queued pending cleanup failure");
         A.CallTo(() => harness.Factory.Return(harness.Context)).Throws(failure);
 
@@ -467,11 +467,11 @@ public sealed class RoutingBenchmarkDispatchShould
             _typed = typed;
             _queued = queued;
             Context = context ?? new MessageContext();
-            TypedResult = MessageResult.Success(Response);
+            TypedResult = new MessageResult<object>(MessageResult.Success(Response));
             A.CallTo(() => Factory.CreateContext()).Returns(Context);
-            A.CallTo(() => Dispatcher.DispatchAsync(A<Command>._, Context, CancellationToken.None)).Returns(Task.FromResult(UntypedResult));
-            A.CallTo(() => Dispatcher.DispatchAsync(A<IDispatchMessage>._, Context, CancellationToken.None)).Returns(Task.FromResult(UntypedResult));
-            A.CallTo(() => Dispatcher.DispatchAsync<Query, object>(A<Query>._, Context, CancellationToken.None)).Returns(Task.FromResult(TypedResult));
+            A.CallTo(() => Dispatcher.DispatchAsync(A<Command>._, Context, CancellationToken.None)).Returns(new ValueTask<IMessageResult>(UntypedResult));
+            A.CallTo(() => Dispatcher.DispatchAsync(A<IDispatchMessage>._, Context, CancellationToken.None)).Returns(new ValueTask<IMessageResult>(UntypedResult));
+            A.CallTo(() => Dispatcher.DispatchAsync<Query, object>(A<Query>._, Context, CancellationToken.None)).Returns(new ValueTask<MessageResult<object>>(TypedResult));
         }
 
         public IMessageContext Context { get; }
@@ -479,7 +479,7 @@ public sealed class RoutingBenchmarkDispatchShould
         public IDispatcher Dispatcher { get; } = A.Fake<IDispatcher>();
         public object Response { get; } = new();
         public IMessageResult UntypedResult { get; } = MessageResult.Success();
-        public IMessageResult<object> TypedResult { get; }
+        public MessageResult<object> TypedResult { get; }
 
         public async Task<IMessageResult> InvokeAsync(Action<IMessageContext>? configure = null)
         {

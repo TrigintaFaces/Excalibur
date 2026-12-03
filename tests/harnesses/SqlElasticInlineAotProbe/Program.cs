@@ -144,15 +144,16 @@ internal static class Probe
         var id = Guid.NewGuid().ToString();
         var timestamp = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(5));
         var item = new Added(1) { OccurredAt = timestamp, Metadata = new Dictionary<string, object> { ["native"] = "metadata" } };
-        var committed = await store.AppendAsync(id, "Counter", [item], -1, CancellationToken.None);
-        var repeated = await store.AppendAsync(id, "Counter", [item], -1, CancellationToken.None);
+        var encoder = services.GetRequiredService<EventDataEncoder>();
+        var committed = await store.AppendAsync(id, "Counter", encoder.Encode([item], id, "Counter"), -1, CancellationToken.None);
+        var repeated = await store.AppendAsync(id, "Counter", encoder.Encode([item], id, "Counter"), -1, CancellationToken.None);
         if (!committed.Success || repeated.Outcome != AppendOutcome.AlreadyCommitted
             || repeated.LastEventPosition != committed.LastEventPosition || repeated.NextExpectedVersion != 0)
         { throw new InvalidOperationException("Native committed-append reconciliation failed."); }
         var loaded = await store.LoadAsync(id, "Counter", CancellationToken.None);
         if (loaded.Count != 1 || loaded[0].Metadata is null || loaded[0].Timestamp != timestamp)
         { throw new InvalidOperationException("Native metadata/timestamp mapping failed."); }
-        var rejected = await store.AppendAsync(id, "Counter", [new Added(1) { EventId = new string('X', 300) }], 0, CancellationToken.None);
+        var rejected = await store.AppendAsync(id, "Counter", encoder.Encode([new Added(1) { EventId = new string('X', 300) }], id, "Counter"), 0, CancellationToken.None);
         if (rejected.Success || (await store.LoadAsync(id, "Counter", CancellationToken.None)).Count != 1)
         { throw new InvalidOperationException("Native rollback/zero-match classification failed."); }
         await CheckGenerationReaderAsync(services, checkpoints);
@@ -316,6 +317,7 @@ internal sealed class FailingRequest : Excalibur.Data.DataRequest<List<int>>
 public sealed record Added(int Amount) : DomainEvent;
 public sealed class ReadModel { public int Count { get; set; } }
 public sealed record SnapshotMetadata([property: JsonPropertyName("label")] string Label);
+[MessageName("Counter")]
 public sealed class Counter(Guid id) : AggregateRoot<Guid>(id)
 {
     public int Count { get; private set; }

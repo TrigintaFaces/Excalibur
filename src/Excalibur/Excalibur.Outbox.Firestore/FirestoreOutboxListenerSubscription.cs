@@ -17,8 +17,25 @@ namespace Excalibur.Outbox.Firestore;
 
 /// <summary>
 /// Firestore real-time listener subscription for outbox messages.
-/// Only emits newly added unpublished messages.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Delivers every unpublished message when the listener starts, each unpublished message added afterwards,
+/// and an unpublished message again whenever its document is modified (for example when a failed send is
+/// recorded with <c>IncrementRetryCountAsync</c>). A published message is not delivered.
+/// </para>
+/// <para>
+/// This is a notification feed, not a delivery guarantee. It holds no lease, so two subscriptions over one
+/// collection each deliver every message. A message whose send fails and whose document is not modified
+/// afterwards is not delivered again until a subscription is started; <c>GetPendingAsync</c> finds it.
+/// The subscription takes no options: there is no start position, and no partition filter.
+/// </para>
+/// <para>
+/// If the listener stops after an error, or a document in a snapshot cannot be read,
+/// <see cref="ReadChangesAsync"/> throws that exception once the changes already received have been
+/// returned. Start a new subscription to continue.
+/// </para>
+/// </remarks>
 public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSubscription<CloudOutboxMessage>
 {
 	private readonly FirestoreDb _db;
@@ -26,6 +43,7 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 	private readonly ILogger _logger;
 	private readonly CancellationTokenSource _cts = new();
 	private readonly Channel<IChangeFeedEvent<CloudOutboxMessage>> _channel;
+	private readonly Func<Query, Action<QuerySnapshot>, FirestoreChangeListener> _listen;
 
 	private FirestoreChangeListener? _listener;
 	private bool _isActive;
@@ -43,7 +61,18 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 		FirestoreDb db,
 		FirestoreOutboxOptions options,
 		ILogger logger)
+		: this(db, options, logger, static (query, onSnapshot) => query.Listen(onSnapshot))
 	{
+	}
+
+	// The listener is opened through a delegate so a test can deliver a snapshot at a chosen point.
+	internal FirestoreOutboxListenerSubscription(
+		FirestoreDb db,
+		FirestoreOutboxOptions options,
+		ILogger logger,
+		Func<Query, Action<QuerySnapshot>, FirestoreChangeListener> listen)
+	{
+		_listen = listen ?? throw new ArgumentNullException(nameof(listen));
 		_db = db ?? throw new ArgumentNullException(nameof(db));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -82,7 +111,12 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 			.WhereEqualTo("isPublished", false)
 			.OrderBy("createdAt");
 
-		_listener = query.Listen(snapshot =>
+		// Active BEFORE the listener is opened: the first snapshot, which carries every message stored before
+		// this subscription started, can be delivered before the call below returns, and a snapshot that
+		// arrives while the subscription is inactive is discarded.
+		_isActive = true;
+
+		_listener = _listen(query, snapshot =>
 		{
 			try
 			{
@@ -90,12 +124,52 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 			}
 			catch (Exception ex)
 			{
+				// The messages after the unreadable one in this snapshot were not delivered, so carrying on
+				// would silently skip them. Fault the feed instead.
 				_logger.LogError(ex, "Error processing Firestore snapshot for subscription {SubscriptionId}", SubscriptionId);
+				_ = _channel.Writer.TryComplete(ex);
 			}
 		});
 
-		_isActive = true;
+		_ = ObserveListenerAsync(_listener);
 		return Task.CompletedTask;
+	}
+
+	// A Firestore listener that fails receives no further snapshots and reports it only through its task.
+	// Unobserved, the feed would simply go quiet, which reads to the consumer as an idle outbox.
+	private async Task ObserveListenerAsync(FirestoreChangeListener listener)
+	{
+		try
+		{
+			await listener.ListenerTask.ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			if (_isActive && !_disposed)
+			{
+				_logger.LogError(ex, "Firestore outbox listener for subscription {SubscriptionId} stopped after an error", SubscriptionId);
+			}
+
+			_ = _channel.Writer.TryComplete(ex);
+		}
+	}
+
+	// Stopping a listener that has already failed rethrows its failure; that failure has been reported
+	// through the feed, and stop and dispose must not throw.
+	private async Task StopListenerAsync()
+	{
+		if (_listener is null)
+		{
+			return;
+		}
+
+		try
+		{
+			await _listener.StopAsync().ConfigureAwait(false);
+		}
+		catch (Exception)
+		{
+		}
 	}
 
 	/// <inheritdoc/>
@@ -109,13 +183,10 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 		LogStopping(SubscriptionId);
 		_isActive = false;
 
-		if (_listener != null)
-		{
-			await _listener.StopAsync().ConfigureAwait(false);
-		}
+		await StopListenerAsync().ConfigureAwait(false);
 
 		await _cts.CancelAsync().ConfigureAwait(false);
-		_channel.Writer.Complete();
+		_ = _channel.Writer.TryComplete();
 	}
 
 	/// <inheritdoc/>
@@ -179,14 +250,11 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 		_disposed = true;
 		_isActive = false;
 
-		if (_listener != null)
-		{
-			await _listener.StopAsync().ConfigureAwait(false);
-		}
+		await StopListenerAsync().ConfigureAwait(false);
 
 		await _cts.CancelAsync().ConfigureAwait(false);
 		_cts.Dispose();
-		_channel.Writer.Complete();
+		_ = _channel.Writer.TryComplete();
 	}
 
 	private static CloudOutboxMessage FromFirestoreDocument(DocumentSnapshot doc)
@@ -242,9 +310,11 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 
 		var changes = snapshot.Changes.ToList();
 
-		// Only process Added events for unpublished messages
+		// The query holds unpublished messages only. Added is a message entering it; Modified is a write to a
+		// message still in it, which is how a recorded failed send comes back. Removed is a message leaving
+		// it (published or deleted) and is not delivered.
 		var unpublishedInserts = changes
-			.Where(c => c.ChangeType == DocumentChange.Type.Added)
+			.Where(c => c.ChangeType is DocumentChange.Type.Added or DocumentChange.Type.Modified)
 			.ToList();
 
 		if (changes.Count > 0)
@@ -273,7 +343,7 @@ public sealed partial class FirestoreOutboxListenerSubscription : IChangeFeedSub
 			_continuationToken = $"{documentId}:{timestamp.ToDateTime().Ticks}";
 
 			var feedEvent = new FirestoreOutboxFeedEvent(
-				ChangeFeedEventType.Created,
+				change.ChangeType == DocumentChange.Type.Added ? ChangeFeedEventType.Created : ChangeFeedEventType.Updated,
 				message,
 				documentId,
 				new PartitionKey(message.PartitionKeyValue ?? string.Empty),

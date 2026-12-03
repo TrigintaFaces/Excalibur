@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Azure Service Bus Transport Sample
 // ===================================
@@ -25,7 +25,6 @@ using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Messaging;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.ErrorHandling;
 
@@ -50,6 +49,11 @@ builder.Services.AddLogging(logging =>
 // ============================================================
 // Configure Dispatch with Azure Service Bus routing
 // ============================================================
+// Serialization is the application's choice, so a transport package never registers one, and the
+// transport's message bus cannot be built without it. AddPluggableSerialization seats the built-in
+// System.Text.Json serializer; register your own IPayloadSerializer to choose a different wire format.
+builder.Services.AddPluggableSerialization();
+
 builder.Services.AddDispatch(dispatch =>
 {
 	_ = dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
@@ -66,7 +70,8 @@ builder.Services.AddDispatch(dispatch =>
 // ============================================================
 // The outbox pattern ensures messages are persisted before sending,
 // providing at-least-once delivery guarantees.
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInMemoryInboxStore();
 // The inbox/outbox processors require an EXPLICIT dead-letter decision. There is no default, so
 // that no deployment can ever silently discard a message it failed to deliver. This sample chooses
@@ -76,12 +81,7 @@ builder.Services.AddInMemoryInboxStore();
 // only durable IDeadLetterQueue the framework ships; on any other store, implement the interface.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
-
-// Set default remote bus for outbox processing
-builder.Services.Configure<RoutingOptions>(static opts =>
-	opts.DefaultRemoteBusName = "azureservicebus");
 
 // ============================================================
 // Configure Azure Service Bus transport
@@ -97,9 +97,12 @@ var queueName = builder.Configuration["AzureServiceBus:QueueName"] ?? "dispatch-
 builder.Services.AddAzureServiceBusTransport("azureservicebus", sb =>
 {
 	_ = sb.ConnectionString(connectionString)
+		// The transport requires a default entity to send to; a host without one is refused at start-up.
+		.ConfigureSender(sender => sender.DefaultEntityName = queueName)
 		.MapEntity<OrderPlacedEvent>(queueName)
 		.ConfigureProcessor(processor =>
 		{
+			processor.DefaultEntityName = queueName;
 			processor.MaxConcurrentCalls = int.TryParse(
 				builder.Configuration["AzureServiceBus:MaxConcurrentCalls"],
 				out var concurrent)

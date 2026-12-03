@@ -64,6 +64,8 @@
       "tests\\unit\\Excalibur.Testing.Conformance.Tests\\Excalibur.Testing.Conformance.Tests.csproj",
       "tests\\unit\\Excalibur.EventSourcing.Tests\\Excalibur.EventSourcing.Tests.csproj",
       "tests\\property\\Excalibur.EventSourcing.Properties\\Excalibur.EventSourcing.Properties.csproj",
+      "tests\\property\\Excalibur.Workflows.Properties\\Excalibur.Workflows.Properties.csproj",
+      "tests\\property\\Excalibur.Dispatch.AgentTools.Properties\\Excalibur.Dispatch.AgentTools.Properties.csproj",
       "tests\\unit\\Excalibur.LeaderElection.Tests\\Excalibur.LeaderElection.Tests.csproj",
       "tests\\unit\\Excalibur.MultiTenancy.Tests\\Excalibur.MultiTenancy.Tests.csproj",
       "tests\\unit\\Excalibur.Outbox.Tests\\Excalibur.Outbox.Tests.csproj",

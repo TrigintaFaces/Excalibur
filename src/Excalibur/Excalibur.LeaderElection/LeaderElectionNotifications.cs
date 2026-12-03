@@ -21,8 +21,10 @@ internal sealed class LeaderElectionNotifications
     private int _workers;
     private bool _dispatching;
     private bool _sealed;
-    private Action? _pendingDiagnostic;
-    private bool _diagnosticQueued;
+    // One pending entry per diagnostic KIND (its writer delegate), in arrival order. A repeat of a
+    // kind replaces its own entry; a different kind never displaces it.
+    private readonly List<KeyValuePair<object, Action>> _pendingDiagnostics = [];
+    private static readonly object FailureReportKind = new();
     private Exception? _firstFailure;
     private static readonly AsyncLocal<CallbackScope?> Scope = new();
 
@@ -115,37 +117,44 @@ internal sealed class LeaderElectionNotifications
     internal void EnqueueDiagnostic(Action diagnostic)
     {
         ArgumentNullException.ThrowIfNull(diagnostic);
-        lock (_gate)
-        {
-            if (_sealed) { return; }
-            // Diagnostics can be emitted on every renewal. Retain one pending slot, not one
-            // closure per renewal behind a blocked consumer or logger. Ownership events do not coalesce.
-            _pendingDiagnostic = diagnostic;
-            if (_diagnosticQueued) { return; }
-            _diagnosticQueued = true;
-            _ = EnqueueCore(DispatchDiagnostic, ownership: false);
-        }
+        EnqueueDiagnosticCore(diagnostic, diagnostic);
     }
 
     internal void EnqueueDiagnostic<T1>(Action<T1> write, T1 first) =>
-        EnqueueDiagnostic(() => write(first));
+        EnqueueDiagnosticCore(write, () => write(first));
     internal void EnqueueDiagnostic<T1, T2>(Action<T1, T2> write, T1 first, T2 second) =>
-        EnqueueDiagnostic(() => write(first, second));
+        EnqueueDiagnosticCore(write, () => write(first, second));
     internal void EnqueueDiagnostic<T1, T2, T3>(Action<T1, T2, T3> write, T1 first, T2 second, T3 third) =>
-        EnqueueDiagnostic(() => write(first, second, third));
+        EnqueueDiagnosticCore(write, () => write(first, second, third));
     internal void EnqueueDiagnostic<T1, T2, T3, T4>(Action<T1, T2, T3, T4> write, T1 first, T2 second, T3 third, T4 fourth) =>
-        EnqueueDiagnostic(() => write(first, second, third, fourth));
+        EnqueueDiagnosticCore(write, () => write(first, second, third, fourth));
 
-    private void DispatchDiagnostic()
+    private void EnqueueDiagnosticCore(object kind, Action diagnostic)
     {
-        Action? diagnostic;
         lock (_gate)
         {
-            diagnostic = _pendingDiagnostic;
-            _pendingDiagnostic = null;
-            _diagnosticQueued = false;
+            if (_sealed) { return; }
+            // Diagnostics can be emitted on every renewal. Retain one pending entry per kind, not one
+            // closure per renewal behind a blocked consumer or logger. Ownership events do not coalesce.
+            var wasEmpty = _pendingDiagnostics.Count == 0;
+            var index = _pendingDiagnostics.FindIndex(entry => entry.Key.Equals(kind));
+            if (index >= 0) { _pendingDiagnostics[index] = new(kind, diagnostic); }
+            else { _pendingDiagnostics.Add(new(kind, diagnostic)); }
+            if (!wasEmpty) { return; }
+            try { _ = EnqueueCore(DispatchDiagnostics, ownership: false); }
+            catch { _pendingDiagnostics.Clear(); throw; }
         }
-        diagnostic?.Invoke();
+    }
+
+    private void DispatchDiagnostics()
+    {
+        KeyValuePair<object, Action>[] diagnostics;
+        lock (_gate)
+        {
+            diagnostics = [.. _pendingDiagnostics];
+            _pendingDiagnostics.Clear();
+        }
+        foreach (var diagnostic in diagnostics) { diagnostic.Value(); }
     }
 
     internal void RecordFailure(Exception failure)
@@ -200,7 +209,7 @@ internal sealed class LeaderElectionNotifications
     private void ReportFailure(Exception failure)
     {
         if (_reportFailure is null) { return; }
-        EnqueueDiagnostic(() =>
+        EnqueueDiagnosticCore(FailureReportKind, () =>
         {
             try { _reportFailure(failure); }
             catch (Exception diagnosticFailure) { StoreFailure(diagnosticFailure); }

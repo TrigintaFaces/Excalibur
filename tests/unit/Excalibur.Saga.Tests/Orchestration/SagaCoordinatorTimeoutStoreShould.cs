@@ -41,6 +41,22 @@ public sealed class SagaCoordinatorTimeoutStoreShould
     }
 
     [Fact]
+    public async Task ScheduleTheTimeoutOnTheRegisteredClock()
+    {
+        var now = new DateTimeOffset(2031, 3, 4, 5, 6, 7, TimeSpan.Zero);
+        var timeouts = new RecordingTimeoutStore();
+        using var provider = CreateProvider(timeouts, clock: new Microsoft.Extensions.Time.Testing.FakeTimeProvider(now));
+        using var coordinator = CreateCoordinator(provider, A.Fake<ISagaStore>());
+        var message = new StartEvent(Guid.NewGuid().ToString(), "schedule");
+        await coordinator.HandleEventInternalAsync<TimedSaga, TimeoutState>(
+            new MessageContext(message, provider), message, Info<TimedSaga>(), CancellationToken.None);
+
+        var scheduled = (await timeouts.GetDueTimeoutsAsync(DateTimeOffset.MaxValue, CancellationToken.None)).Single();
+        scheduled.ScheduledAt.ShouldBe(now, "a saga schedules on the host's TimeProvider, not the wall clock");
+        scheduled.DueAt.ShouldBe(now.AddMinutes(1));
+    }
+
+    [Fact]
     public async Task PreserveSubclassSuppliedStore()
     {
         var registered = new RecordingTimeoutStore();
@@ -211,9 +227,11 @@ public sealed class SagaCoordinatorTimeoutStoreShould
             _inner.MarkDeliveredAsync(claim, cancellationToken);
     }
 
-    private static ServiceProvider CreateProvider(ISagaTimeoutStore? registered, ISagaTimeoutStore? supplied = null)
+    private static ServiceProvider CreateProvider(
+        ISagaTimeoutStore? registered, ISagaTimeoutStore? supplied = null, TimeProvider? clock = null)
     {
         var services = new ServiceCollection();
+        if (clock is not null) services.AddSingleton(clock);
         services.AddLogging();
         services.AddDefaultTenantContext();
         services.AddSingleton(A.Fake<IDispatcher>());

@@ -171,6 +171,67 @@ public sealed class SchemaEvolutionHandlerBehaviorShould
 	}
 
 	[Fact]
+	public async Task RegisterSchemaVersionAsync_WhenTheStoreRejectsTheWrite_ThrowsNamingWhatWasNotRecorded()
+	{
+		// Arrange — the store reports that the history document was not written.
+		var (ops, history, migrationHistory, inspection, aliasManager, options, logger) = CreateSeamFakes();
+		A.CallTo(() => history.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
+		A.CallTo(() => migrationHistory.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
+		A.CallTo(() => history.WriteSchemaVersionAsync(
+				A<string>._, A<string>._, A<SchemaHistoryRecord>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(false));
+		using var handler = new SchemaEvolutionHandler(
+			ops, history, migrationHistory, inspection, aliasManager, options, logger);
+		var registration = new SchemaVersionRegistration
+		{
+			ProjectionType = ProjectionType,
+			Version = "2.0.0",
+			Schema = "keyword-only",
+			RegisteredAt = DateTimeOffset.UtcNow,
+		};
+
+		// Act + Assert — the caller is told, with enough to act on.
+		var exception = await Should.ThrowAsync<InvalidOperationException>(
+			() => handler.RegisterSchemaVersionAsync(registration, CancellationToken.None));
+		exception.Message.ShouldContain(ProjectionType);
+		exception.Message.ShouldContain("2.0.0");
+		exception.Message.ShouldContain($"{IndexPrefix}-schema-history");
+	}
+
+	[Fact]
+	public async Task ExecuteMigrationAsync_WhenTheStoreRejectsTheResult_ThrowsNamingWhatWasNotRecorded()
+	{
+		// Arrange — every step succeeds; only the write of the migration result is rejected.
+		var (ops, history, migrationHistory, inspection, aliasManager, options, logger) = CreateSeamFakes();
+		A.CallTo(() => history.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
+		A.CallTo(() => migrationHistory.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
+		A.CallTo(() => migrationHistory.WriteMigrationResultAsync(
+				A<string>._, A<string>._, A<MigrationHistoryRecord>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(false));
+		using var handler = new SchemaEvolutionHandler(
+			ops, history, migrationHistory, inspection, aliasManager, options, logger);
+		var plan = new SchemaMigrationPlan
+		{
+			PlanId = "plan-7",
+			ProjectionType = ProjectionType,
+			Strategy = MigrationStrategy.Reindex,
+			Steps = [],
+		};
+
+		// Act + Assert — the message says the steps already ran, so the caller does not run them again.
+		var exception = await Should.ThrowAsync<InvalidOperationException>(
+			() => handler.ExecuteMigrationAsync(plan, CancellationToken.None));
+		exception.Message.ShouldContain(ProjectionType);
+		exception.Message.ShouldContain("plan-7");
+		exception.Message.ShouldContain($"{IndexPrefix}-schema-migrations");
+		exception.Message.ShouldContain("already ran");
+	}
+
+	[Fact]
 	public async Task GetSchemaHistoryAsync_QueriesBothHistorySeams()
 	{
 		// Arrange

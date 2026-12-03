@@ -62,25 +62,6 @@ public sealed class SecurityMiddlewareExtensionsShould
     }
 
     [Fact]
-    public void RegisterRateLimitingServices()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        services.AddLogging();
-
-        // Act
-        services.AddRateLimiting(opt =>
-        {
-            opt.Enabled = true;
-        });
-
-        // Assert
-        var provider = services.BuildServiceProvider();
-        var middleware = provider.GetService<RateLimitingMiddleware>();
-        middleware.ShouldNotBeNull();
-    }
-
-    [Fact]
     public void RegisterJwtAuthenticationServices()
     {
         // Arrange
@@ -114,13 +95,6 @@ public sealed class SecurityMiddlewareExtensionsShould
     {
         Should.Throw<ArgumentNullException>(() =>
             SecurityMiddlewareExtensions.AddMessageSigning(null!));
-    }
-
-    [Fact]
-    public void ThrowWhenServicesIsNullForRateLimiting()
-    {
-        Should.Throw<ArgumentNullException>(() =>
-            SecurityMiddlewareExtensions.AddRateLimiting(null!));
     }
 
     [Fact]

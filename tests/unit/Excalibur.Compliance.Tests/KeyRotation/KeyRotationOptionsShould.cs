@@ -98,22 +98,6 @@ public sealed class KeyRotationOptionsShould
 	}
 
 	[Fact]
-	public void Skip_locked_keys_by_default()
-	{
-		var options = new KeyRotationOptions();
-
-		options.Lock.SkipLockedKeys.ShouldBeTrue();
-	}
-
-	[Fact]
-	public void Have_default_lock_duration_of_10_minutes()
-	{
-		var options = new KeyRotationOptions();
-
-		options.Lock.LockDuration.ShouldBe(TimeSpan.FromMinutes(10));
-	}
-
-	[Fact]
 	public void Return_default_policy_when_purpose_is_null()
 	{
 		var options = new KeyRotationOptions();

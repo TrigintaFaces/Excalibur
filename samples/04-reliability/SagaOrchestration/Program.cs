@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 using Excalibur.Dispatch;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -37,9 +40,43 @@ Console.WriteLine();
 
 await DemonstrateHappyPathAsync();
 await DemonstratePaymentFailureAsync();
+await DemonstrateDeclaredCompensationAsync();
 
 Console.WriteLine();
 Console.WriteLine("Example complete.");
+
+// ============================================================================
+// Demo 3: Steps and compensations declared by attribute
+// ============================================================================
+
+static async Task DemonstrateDeclaredCompensationAsync()
+{
+    Console.WriteLine("--------------------------------------------------------------------");
+    Console.WriteLine("  DEMO 3: Attribute-Declared Steps and Compensation");
+    Console.WriteLine("--------------------------------------------------------------------");
+    Console.WriteLine();
+
+    using var host = BuildHost();
+    await host.StartAsync().ConfigureAwait(false);
+
+    using var scope = host.Services.CreateScope();
+    var dispatcher = scope.ServiceProvider.GetRequiredService<IDispatcher>();
+
+    Console.WriteLine("[1] Carrier available: three steps run, nothing is undone");
+    await dispatcher.DispatchAsync(
+        new BookShipment(Guid.NewGuid().ToString(), "ORD-2024-003", CarrierAvailable: true),
+        CancellationToken.None).ConfigureAwait(false);
+
+    Console.WriteLine();
+    Console.WriteLine("[2] No carrier: step 3 fails, step 2 is undone, then step 1");
+    await dispatcher.DispatchAsync(
+        new BookShipment(Guid.NewGuid().ToString(), "ORD-2024-004", CarrierAvailable: false),
+        CancellationToken.None).ConfigureAwait(false);
+
+    Console.WriteLine();
+
+    await host.StopAsync().ConfigureAwait(false);
+}
 
 // ============================================================================
 // Demo 1: Happy Path -- all events succeed

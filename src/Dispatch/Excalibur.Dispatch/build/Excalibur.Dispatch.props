@@ -1,11 +1,11 @@
 <Project>
 
-  <PropertyGroup>
-    <!-- The handler/pipeline generator bundled in this package's analyzers/dotnet/cs folder emits
-         [InterceptsLocation] members in Excalibur.Dispatch.Generated. Interceptors require the
-         namespace to be opted in explicitly, so consuming projects get the opt-in here rather than
-         having to know about it. -->
-    <InterceptorsNamespaces>$(InterceptorsNamespaces);Excalibur.Dispatch.Generated</InterceptorsNamespaces>
-  </PropertyGroup>
+  <ItemGroup>
+    <!-- DISP007 reads these to tell a trimmed or ahead-of-time project that assembly-scanning handler
+         registration will lose handlers. Analyzers see only the properties a build exposes. -->
+    <CompilerVisibleProperty Include="PublishAot" />
+    <CompilerVisibleProperty Include="PublishTrimmed" />
+    <CompilerVisibleProperty Include="IsAotCompatible" />
+  </ItemGroup>
 
 </Project>

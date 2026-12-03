@@ -91,6 +91,32 @@ public sealed class SecurityValidateOnStartRegistrationShould
 		validators.ShouldNotBeEmpty("AddMessageSigning should register IValidateOptions<SigningOptions>");
 	}
 
+	[Theory]
+	[InlineData(0, false)]
+	[InlineData(6, false)]
+	[InlineData(1, true)]
+	public void ValidateTheReplayClaimLeaseAgainstTheWindow(int leaseMinutes, bool valid)
+	{
+		var services = new ServiceCollection();
+		_ = services.AddMessageSigning(o =>
+		{
+			o.MaxSignatureAgeMinutes = 5;
+			o.ReplayClaimLease = TimeSpan.FromMinutes(leaseMinutes);
+		});
+		using var provider = services.BuildServiceProvider();
+
+		var resolve = () => provider.GetRequiredService<IOptions<SigningOptions>>().Value;
+
+		if (valid)
+		{
+			resolve().ReplayClaimLease.ShouldBe(TimeSpan.FromMinutes(leaseMinutes));
+		}
+		else
+		{
+			Should.Throw<OptionsValidationException>(resolve).Message.ShouldContain(nameof(SigningOptions.ReplayClaimLease));
+		}
+	}
+
 	[Fact]
 	public void SigningValidOptions_ResolveSuccessfully()
 	{
@@ -154,65 +180,6 @@ public sealed class SecurityValidateOnStartRegistrationShould
 	#endregion
 
 	#region Rate Limiting
-
-	[Fact]
-	public void RegisterRateLimitingOptionsValidator()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		// Act
-		_ = services.AddRateLimiting();
-
-		// Assert
-		using var provider = services.BuildServiceProvider();
-		var validators = provider.GetServices<IValidateOptions<RateLimitingOptions>>();
-		validators.ShouldNotBeEmpty("AddRateLimiting should register IValidateOptions<RateLimitingOptions>");
-	}
-
-	[Fact]
-	public void RateLimitingValidOptions_ResolveSuccessfully()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		_ = services.AddRateLimiting(opts =>
-		{
-			opts.DefaultRetryAfterMilliseconds = 2000;
-		});
-
-		// Act
-		using var provider = services.BuildServiceProvider();
-		var options = provider.GetRequiredService<IOptions<RateLimitingOptions>>();
-		var value = options.Value;
-
-		// Assert
-		value.DefaultRetryAfterMilliseconds.ShouldBe(2000);
-	}
-
-	[Fact]
-	public void RateLimitingInvalidRetryAfter_ThrowsOnResolve()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		_ = services.AddRateLimiting(opts =>
-		{
-			opts.DefaultRetryAfterMilliseconds = 0; // Violates [Range(1, int.MaxValue)]
-		});
-
-		// Act
-		using var provider = services.BuildServiceProvider();
-		var options = provider.GetRequiredService<IOptions<RateLimitingOptions>>();
-
-		// Assert
-		_ = Should.Throw<OptionsValidationException>(() => _ = options.Value);
-	}
-
-
-	#endregion
-
-	#region JWT Authentication
 
 	[Fact]
 	public void RegisterJwtAuthenticationOptionsValidator()
@@ -320,7 +287,6 @@ public sealed class SecurityValidateOnStartRegistrationShould
 		// Act
 		_ = services.AddMessageEncryption();
 		_ = services.AddMessageSigning();
-		_ = services.AddRateLimiting();
 		_ = services.AddJwtAuthentication();
 
 		// Assert
@@ -328,12 +294,10 @@ public sealed class SecurityValidateOnStartRegistrationShould
 
 		var encryptionValidators = provider.GetServices<IValidateOptions<EncryptionOptions>>();
 		var signingValidators = provider.GetServices<IValidateOptions<SigningOptions>>();
-		var rateLimitValidators = provider.GetServices<IValidateOptions<RateLimitingOptions>>();
 		var jwtValidators = provider.GetServices<IValidateOptions<JwtAuthenticationOptions>>();
 
 		encryptionValidators.ShouldNotBeEmpty();
 		signingValidators.ShouldNotBeEmpty();
-		rateLimitValidators.ShouldNotBeEmpty();
 		jwtValidators.ShouldNotBeEmpty();
 	}
 

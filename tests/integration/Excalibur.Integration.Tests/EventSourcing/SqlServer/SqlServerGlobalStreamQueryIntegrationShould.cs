@@ -108,10 +108,10 @@ public sealed class SqlServerGlobalStreamQueryIntegrationShould : IAsyncLifetime
         all.Count.ShouldBe(4);
         all.Select(e => e.GlobalPosition).ShouldBe(all.Select(e => e.GlobalPosition).OrderBy(p => p), "GlobalPosition must be ascending");
         all.Select(e => e.GlobalPosition).Distinct().Count().ShouldBe(4, "no duplicate positions");
-        all[0].AggregateId.ShouldBe(aggA);
-        all[1].AggregateId.ShouldBe(aggA);
-        all[2].AggregateId.ShouldBe(aggA);
-        all[3].AggregateId.ShouldBe(aggB); // RED pre-fix: Version-order would put B.v0 at index 1
+        all[0].Event.AggregateId.ShouldBe(aggA);
+        all[1].Event.AggregateId.ShouldBe(aggA);
+        all[2].Event.AggregateId.ShouldBe(aggA);
+        all[3].Event.AggregateId.ShouldBe(aggB); // RED pre-fix: Version-order would put B.v0 at index 1
 
         // Page boundary — read in pages of 2 from the global position; the two pages must be contiguous,
         // each event exactly once, no skip/dup across the boundary.
@@ -122,9 +122,9 @@ public sealed class SqlServerGlobalStreamQueryIntegrationShould : IAsyncLifetime
         var page2 = await query.ReadAllAsync(nextPos, 2, CancellationToken.None);
         page2.Count.ShouldBe(2);
 
-        var paged = page1.Concat(page2).Select(e => e.EventId).ToList();
+        var paged = page1.Concat(page2).Select(e => e.Event.EventId).ToList();
         paged.Distinct().Count().ShouldBe(4, "no duplicate events across the page boundary");
-        paged.ShouldBe(all.Select(e => e.EventId).ToList(), "paged read must match the global-order full read");
+        paged.ShouldBe(all.Select(e => e.Event.EventId).ToList(), "paged read must match the global-order full read");
     }
 
     [Fact]
@@ -151,11 +151,11 @@ public sealed class SqlServerGlobalStreamQueryIntegrationShould : IAsyncLifetime
 
         var query = CreateGlobalStreamQuery();
         var all = await query.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None);
-        all.Select(e => e.TenantId).ShouldBe(tenants);
-        all.Select(e => e.AggregateId).Distinct().ShouldBe([sharedId]);
-        var filtered = await query.ReadByEventTypeAsync(all[0].EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
-        filtered.Select(e => e.TenantId).ShouldBe(tenants);
-        filtered.Select(e => e.EventId).ShouldBe(all.Select(e => e.EventId));
+        all.Select(e => e.Event.TenantId).ShouldBe(tenants);
+        all.Select(e => e.Event.AggregateId).Distinct().ShouldBe([sharedId]);
+        var filtered = await query.ReadByEventTypeAsync(all[0].Event.EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
+        filtered.Select(e => e.Event.TenantId).ShouldBe(tenants);
+        filtered.Select(e => e.Event.EventId).ShouldBe(all.Select(e => e.Event.EventId));
 
         // Model the previous nullable tenant column separately; keep the shipped table unchanged.
         await using var legacy = new SqlCommand("""
@@ -167,9 +167,9 @@ public sealed class SqlServerGlobalStreamQueryIntegrationShould : IAsyncLifetime
         _ = await legacy.ExecuteNonQueryAsync();
         var legacyQuery = CreateGlobalStreamQuery("LegacyTenantEvents");
         var legacyAll = await legacyQuery.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None);
-        legacyAll.Select(e => e.TenantId).ShouldBe(tenants);
-        var legacyFiltered = await legacyQuery.ReadByEventTypeAsync(all[0].EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
-        legacyFiltered.Select(e => e.TenantId).ShouldBe(tenants);
+        legacyAll.Select(e => e.Event.TenantId).ShouldBe(tenants);
+        var legacyFiltered = await legacyQuery.ReadByEventTypeAsync(all[0].Event.EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
+        legacyFiltered.Select(e => e.Event.TenantId).ShouldBe(tenants);
     }
 
     private IEventStore CreateEventStore() =>

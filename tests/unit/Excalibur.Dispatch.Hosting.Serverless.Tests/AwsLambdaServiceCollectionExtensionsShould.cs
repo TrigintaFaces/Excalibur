@@ -30,7 +30,10 @@ public sealed class AwsLambdaServiceCollectionExtensionsShould : UnitTestBase
 		result.ShouldBeSameAs(services);
 		services.ShouldContain(sd => sd.ServiceType == typeof(IServerlessHostProvider));
 		services.ShouldContain(sd => sd.ServiceType == typeof(IColdStartOptimizer));
-		services.ShouldContain(sd => sd.ServiceType == typeof(DefaultLambdaJsonSerializer));
+		// The reflection-based Lambda serializer is not registered: the Lambda runtime picks its serializer from
+		// the function's LambdaSerializer attribute or bootstrap, never from this container, and the reflection one
+		// fails under Native AOT.
+		services.ShouldNotContain(sd => sd.ServiceType == typeof(DefaultLambdaJsonSerializer));
 	}
 
 	[Fact]

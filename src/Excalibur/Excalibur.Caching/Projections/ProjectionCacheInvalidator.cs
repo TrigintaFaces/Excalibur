@@ -21,6 +21,7 @@ namespace Excalibur.Caching.Projections;
 /// <param name="cache">The cache invalidation service for removing cache entries.</param>
 /// <param name="services">The service provider for resolving tag resolver implementations.</param>
 /// <param name="logger">The logger for recording invalidation operations.</param>
+/// <param name="meterFactory">The container's meter factory; when null, no invalidation metrics are recorded.</param>
 /// <remarks>
 /// <para>
 /// This implementation uses a priority-based resolution strategy:
@@ -34,7 +35,8 @@ namespace Excalibur.Caching.Projections;
 public sealed partial class ProjectionCacheInvalidator(
 	ICacheInvalidationService cache,
 	IServiceProvider services,
-	ILogger<ProjectionCacheInvalidator> logger)
+	ILogger<ProjectionCacheInvalidator> logger,
+	IMeterFactory? meterFactory = null)
 	: IProjectionCacheInvalidator
 {
 	private const int MaxCacheEntries = 1024;
@@ -64,13 +66,8 @@ public sealed partial class ProjectionCacheInvalidator(
 	/// </summary>
 	private const string GetTagsMethodName = "GetTags";
 
-	private static readonly Meter CacheMeter = new(CachingTelemetryConstants.MeterName, CachingTelemetryConstants.Version);
-
-	private static readonly Counter<long> InvalidationCounter =
-		CacheMeter.CreateCounter<long>("caching.projection.invalidations", "{invalidations}", "Number of projection cache invalidation operations");
-
-	private static readonly Counter<long> TagsInvalidatedCounter =
-		CacheMeter.CreateCounter<long>("caching.projection.tags_invalidated", "{tags}", "Number of projection cache tags invalidated");
+	// From the container's meter factory, created once with the singleton; null when no factory was supplied.
+	private readonly (Counter<long> Invalidations, Counter<long> TagsInvalidated)? _instruments = CreateInstruments(meterFactory);
 
 	private static readonly ConcurrentDictionary<Type, (Type ResolverType, MethodInfo? GetTagsMethod)> ResolverTypeCache = new();
 
@@ -95,8 +92,11 @@ public sealed partial class ProjectionCacheInvalidator(
 				LogInvalidatingCacheTags(string.Join(", ", tags));
 			}
 
-			InvalidationCounter.Add(1);
-			TagsInvalidatedCounter.Add(tags.Count);
+			if (_instruments is { } instruments)
+			{
+				instruments.Invalidations.Add(1);
+				instruments.TagsInvalidated.Add(tags.Count);
+			}
 			await cache.InvalidateTagsAsync(tags, cancellationToken).ConfigureAwait(false);
 		}
 		else
@@ -261,4 +261,19 @@ public sealed partial class ProjectionCacheInvalidator(
 	[LoggerMessage(CachingEventId.ConventionPropertyValueEmpty, LogLevel.Debug,
 		"Convention-based tag extraction found property {PropertyName} on message type {MessageType} but its value was null or empty.")]
 	private partial void LogConventionPropertyValueEmpty(string messageType, string propertyName);
+
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+	private static (Counter<long> Invalidations, Counter<long> TagsInvalidated)? CreateInstruments(IMeterFactory? meterFactory)
+	{
+		if (meterFactory is null)
+		{
+			return null;
+		}
+
+		var meter = meterFactory.Create(CachingTelemetryConstants.MeterName, CachingTelemetryConstants.Version);
+		return (
+			meter.CreateCounter<long>("caching.projection.invalidations", "{invalidations}", "Number of projection cache invalidation operations"),
+			meter.CreateCounter<long>("caching.projection.tags_invalidated", "{tags}", "Number of projection cache tags invalidated"));
+	}
 }

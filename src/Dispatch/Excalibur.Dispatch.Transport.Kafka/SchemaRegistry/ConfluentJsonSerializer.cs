@@ -63,8 +63,8 @@ internal sealed partial class ConfluentJsonSerializer : IConfluentFormatSerializ
 	}
 
 	/// <inheritdoc/>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "JSON serialization of message types uses reflection by design")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "JSON serialization of message types uses reflection by design")]
+	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
 	public async Task<byte[]> SerializeAsync<T>(
 		string topic,
 		T message,
@@ -77,8 +77,8 @@ internal sealed partial class ConfluentJsonSerializer : IConfluentFormatSerializ
 	}
 
 	/// <inheritdoc/>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "JSON serialization of message types uses reflection by design")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "JSON serialization of message types uses reflection by design")]
+	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
 	public async Task<byte[]> SerializeAsync(
 		string topic,
 		object message,
@@ -93,8 +93,8 @@ internal sealed partial class ConfluentJsonSerializer : IConfluentFormatSerializ
 	}
 
 	/// <inheritdoc/>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "JSON serialization of message types uses reflection by design")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "JSON serialization of message types uses reflection by design")]
+	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
 	public async ValueTask<int> SerializeToBufferAsync<T>(
 		IBufferWriter<byte> writer,
 		string topic,
@@ -109,8 +109,8 @@ internal sealed partial class ConfluentJsonSerializer : IConfluentFormatSerializ
 	}
 
 	/// <inheritdoc/>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "JSON serialization of message types uses reflection by design")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "JSON serialization of message types uses reflection by design")]
+	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.")]
 	public async ValueTask<int> SerializeToBufferAsync(
 		IBufferWriter<byte> writer,
 		string topic,

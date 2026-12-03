@@ -41,8 +41,12 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate using string key (default AggregateRoot).
 	/// </summary>
+	[MessageName("TestAggregate")]
 	internal sealed class TestAggregate : AggregateRoot
 	{
+		// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
+		public void ApplyEventForTest(IDomainEvent eventData) => ApplyEvent(eventData);
+
 		public TestAggregate()
 		{ }
 
@@ -91,6 +95,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with snapshot support.
 	/// </summary>
+	[MessageName("SnapshottableAggregate")]
 	internal sealed class SnapshottableAggregate : AggregateRoot
 	{
 		public SnapshottableAggregate()
@@ -330,7 +335,7 @@ public sealed class AggregateRootShould
 		var @event = new SomethingHappened { Value = "applied" };
 
 		// Act
-		aggregate.ApplyEvent(@event);
+		aggregate.ApplyEventForTest(@event);
 
 		// Assert
 		aggregate.CurrentValue.ShouldBe("applied");
@@ -482,7 +487,7 @@ public sealed class AggregateRootShould
 		var aggregate = new TestAggregate("test-1");
 
 		// Act & Assert
-		_ = Should.Throw<ArgumentNullException>(() => aggregate.ApplyEvent(null!));
+		_ = Should.Throw<ArgumentNullException>(() => aggregate.ApplyEventForTest(null!));
 	}
 
 	[Fact]

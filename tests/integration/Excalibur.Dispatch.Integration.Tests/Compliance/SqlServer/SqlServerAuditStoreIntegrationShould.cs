@@ -26,6 +26,44 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		_fixture = fixture;
 	}
 
+	/// <summary>
+	/// SAFETY. The chain head is read in the ambient tenant's partition, so an event naming a DIFFERENT tenant is
+	/// refused rather than written into that tenant's trail chained to the wrong head.
+	/// </summary>
+	[Fact]
+	public async Task Refuse_an_event_naming_a_tenant_other_than_the_ambient_one()
+	{
+		await InitializeAuditTableAsync();
+		using var store = CreateStore(tenantId: "tenant-1");
+
+		_ = await Should.ThrowAsync<InvalidOperationException>(() => store.StoreAsync(
+			CreateAuditEvent("evt-foreign-tenant", "tenant-2", DateTimeOffset.UtcNow.AddMinutes(-1)),
+			TestCancellationToken));
+
+		using var tenant2Store = CreateStore(tenantId: "tenant-2");
+		(await tenant2Store.GetByIdAsync("evt-foreign-tenant", TestCancellationToken)).ShouldBeNull(
+			"nothing may have been written into tenant-2's trail from tenant-1's scope");
+	}
+
+	/// <summary>
+	/// LIVENESS. An event that names no tenant is written in the ambient tenant's trail and chains there, so that
+	/// tenant's verification reports the trail intact.
+	/// </summary>
+	[Fact]
+	public async Task Write_an_untenanted_event_into_the_ambient_tenants_trail()
+	{
+		await InitializeAuditTableAsync();
+		using var store = CreateStore(tenantId: "tenant-1");
+
+		_ = await store.StoreAsync(CreateAuditEvent("evt-ambient-1", null, DateTimeOffset.UtcNow.AddMinutes(-2)), TestCancellationToken);
+		_ = await store.StoreAsync(CreateAuditEvent("evt-ambient-2", "tenant-1", DateTimeOffset.UtcNow.AddMinutes(-1)), TestCancellationToken);
+
+		(await store.GetByIdAsync("evt-ambient-1", TestCancellationToken))!.TenantId.ShouldBe("tenant-1");
+		var verification = await store.VerifyChainIntegrityAsync(
+			DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1), TestCancellationToken);
+		verification.Outcome.ShouldBe(AuditIntegrityOutcome.Verified);
+	}
+
 	[Fact]
 	public async Task Store_and_get_by_id_round_trip()
 	{
@@ -53,16 +91,15 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 
 		await store.StoreAsync(CreateAuditEvent("evt-q-1", "tenant-1", DateTimeOffset.UtcNow.AddMinutes(-4), actorId: "actor-a", action: "read"), TestCancellationToken);
 		await store.StoreAsync(CreateAuditEvent("evt-q-2", "tenant-1", DateTimeOffset.UtcNow.AddMinutes(-3), actorId: "actor-a", action: "write"), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-q-3", "tenant-2", DateTimeOffset.UtcNow.AddMinutes(-2), actorId: "actor-b", action: "read"), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-2", CreateAuditEvent("evt-q-3", "tenant-2", DateTimeOffset.UtcNow.AddMinutes(-2), actorId: "actor-b", action: "read"));
 
 		var query = new AuditQuery
 		{
 			ActorId = "actor-a",
-			MaxResults = 10,
-			Skip = 0
+			MaxResults = 10
 		};
 
-		var results = await store.QueryAsync(query, TestCancellationToken);
+		var results = (await store.QueryAsync(query, TestCancellationToken)).Records;
 		var count = await store.CountAsync(query, TestCancellationToken);
 
 		results.Count.ShouldBe(2);
@@ -282,12 +319,22 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 	/// global sequence: on an estate with two tenants that record belongs to a different chain, and pinning
 	/// against it would report tampering on a trail nobody had touched.
 	/// </remarks>
-	[Fact]
-	public async Task Verify_chain_integrity_verifies_an_untouched_two_tenant_range_that_has_successors()
+	[Theory]
+	[InlineData("tenant-2", false, false)]
+	[InlineData("tenant-1 ", false, false)]
+	[InlineData("tenant-1 ", true, false)]
+	[InlineData("__untenanted__ ", true, true)]
+	public async Task Verify_chain_integrity_verifies_an_untouched_two_tenant_range_that_has_successors(string secondTenant, bool includeAnchor, bool untenanted)
 	{
 		await InitializeAuditTableAsync();
-		using var firstTenantStore = CreateStore();
-		using var secondTenantStore = CreateStore(tenantId: "tenant-2");
+		var firstTenant = untenanted ? null : "tenant-1";
+		using var firstTenantStore = CreateStore(tenantId: firstTenant);
+
+		// A padded identifier cannot be a tenant SCOPE any more, so the padded neighbour's partition is written by a
+		// store with no tenant in force, which records the event's own tenant verbatim. It must NOT be re-stamped
+		// with the raw client: TenantId is MAC-covered and verification spans every partition in the window, so a
+		// re-stamped row is a forged row and is (correctly) reported as tampering.
+		using var secondTenantStore = CreateStore(tenantId: IsPadded(secondTenant) ? null : secondTenant);
 
 		var now = DateTimeOffset.UtcNow;
 
@@ -297,16 +344,27 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		{
 			var timestamp = now.AddMinutes(-40 + (i * 10));
 			_ = await firstTenantStore.StoreAsync(
-				CreateAuditEvent($"evt-two-t1-{i}", "tenant-1", timestamp), TestCancellationToken);
+				CreateAuditEvent($"evt-two-t1-{i}", firstTenant, timestamp), TestCancellationToken);
 			_ = await secondTenantStore.StoreAsync(
-				CreateAuditEvent($"evt-two-t2-{i}", "tenant-2", timestamp), TestCancellationToken);
+				CreateAuditEvent($"evt-two-t2-{i}", secondTenant, timestamp), TestCancellationToken);
 		}
 
+		(await CountRowsOwnedExactlyByAsync(secondTenant)).ShouldBe(4, "the neighbouring partition must exist, or this arm proves nothing about it.");
+
+		if (untenanted)
+		{
+			await ExecuteSqlAsync("UPDATE [audit].[AuditEvents] SET TenantId = NULL WHERE EventId IN ('evt-two-t1-0', 'evt-two-t1-2')");
+		}
 		var result = await firstTenantStore.VerifyChainIntegrityAsync(
-			now.AddMinutes(-45), now.AddMinutes(-15), TestCancellationToken);
+			now.AddMinutes(includeAnchor ? -35 : -45), now.AddMinutes(-15), TestCancellationToken);
 
 		result.Outcome.ShouldBe(AuditIntegrityOutcome.Verified);
-		result.EventsVerified.ShouldBe(6);
+		result.EventsVerified.ShouldBe(includeAnchor ? 4 : 6);
+		await ExecuteSqlAsync("DELETE FROM [audit].[AuditEvents] WHERE EventId = @Id", new { Id = "evt-two-t1-2" });
+		var damaged = await firstTenantStore.VerifyChainIntegrityAsync(
+			now.AddMinutes(includeAnchor ? -35 : -45), now.AddMinutes(-15), TestCancellationToken);
+		damaged.Outcome.ShouldBe(AuditIntegrityOutcome.ViolationsDetected);
+		(await CountRowsOwnedExactlyByAsync(secondTenant)).ShouldBe(4, "the neighbouring partition is untouched.");
 	}
 
 	/// <summary>
@@ -390,7 +448,7 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 
 		await store.StoreAsync(CreateAuditEvent("evt-last-1", "tenant-1", DateTimeOffset.UtcNow.AddMinutes(-3)), TestCancellationToken);
 		await store.StoreAsync(CreateAuditEvent("evt-last-2", "tenant-1", DateTimeOffset.UtcNow.AddMinutes(-2)), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-last-3", "tenant-2", DateTimeOffset.UtcNow.AddMinutes(-1)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-2", CreateAuditEvent("evt-last-3", "tenant-2", DateTimeOffset.UtcNow.AddMinutes(-1)));
 
 		// The store is scoped to tenant-1 by construction, so this returns tenant-1's latest and NOT
 		// evt-last-3 (tenant-2's), even though evt-last-3 is the newest row in the table. The tenant
@@ -528,8 +586,8 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-estate-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-estate-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-estate-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)));
+		await StoreAsTenantAsync("tenant-b", CreateAuditEvent("evt-estate-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)));
 		await InsertLegacyNullTenantEventAsync("evt-estate-null", DateTimeOffset.UtcNow.AddDays(-40));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -551,7 +609,7 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-fresh-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-fresh-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)));
 		await InsertLegacyNullTenantEventAsync("evt-fresh-null", DateTimeOffset.UtcNow.AddDays(-1));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -582,8 +640,8 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-scoped-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-scoped-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-scoped-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)));
+		await StoreAsTenantAsync("tenant-b", CreateAuditEvent("evt-scoped-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)));
 		await InsertLegacyNullTenantEventAsync("evt-scoped-null", DateTimeOffset.UtcNow.AddDays(-40));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -632,10 +690,10 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 		using var store = CreateStore();
 
 		// One expired event and one that is still inside the retention window, each carrying an annotation.
-		await store.StoreAsync(
-			CreateAuditEvent("evt-cascade-old", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
-		await store.StoreAsync(
-			CreateAuditEvent("evt-cascade-new", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)), TestCancellationToken);
+		await StoreAsTenantAsync(
+			"tenant-a", CreateAuditEvent("evt-cascade-old", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)));
+		await StoreAsTenantAsync(
+			"tenant-a", CreateAuditEvent("evt-cascade-new", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)));
 		await InsertAnnotationAsync("ann-cascade-old", "evt-cascade-old");
 		await InsertAnnotationAsync("ann-cascade-new", "evt-cascade-new");
 
@@ -657,6 +715,81 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 			1,
 			"a surviving event KEEPS its annotation — without this, a purge that simply emptied the annotation "
 			+ "table would satisfy the cascade assertion above while destroying live annotation history.");
+	}
+
+	[Theory]
+	[InlineData("tenant", "tenant ")]
+	[InlineData("tenant ", "tenant")]
+	[InlineData(null, "__untenanted__ ")]
+	[InlineData("__untenanted__ ", null)]
+	public async Task IsolateTrailingSpaceTenantReadsAndScopedPurge(string? firstTenant, string? secondTenant)
+	{
+		await InitializeAuditTableAsync();
+		await InitializeAnnotationTableAsync();
+
+		// Exactly one side of each row is padded. That side can no longer be a caller — a padded identifier
+		// is refused at every door that authors a tenant identity — so its row is planted with the raw
+		// client, and every read is made as the unpadded neighbour, whose predicate must not match it.
+		var firstIsPadded = IsPadded(firstTenant);
+		IsPadded(secondTenant).ShouldBe(!firstIsPadded);
+		var (plainTenant, plainEvent, paddedTenant, paddedEvent) = firstIsPadded
+			? (secondTenant, "padding-second", firstTenant!, "padding-first")
+			: (firstTenant, "padding-first", secondTenant!, "padding-second");
+
+		using var plain = CreateStore(tenantId: plainTenant);
+		var old = DateTimeOffset.UtcNow.AddDays(-40);
+		await StoreAsTenantAsync(
+			firstIsPadded ? PaddingStagingTenant : firstTenant,
+			CreateAuditEvent("padding-first", firstIsPadded ? PaddingStagingTenant : firstTenant, old));
+		await StoreAsTenantAsync(
+			firstIsPadded ? secondTenant : PaddingStagingTenant,
+			CreateAuditEvent("padding-second", firstIsPadded ? secondTenant : PaddingStagingTenant, old.AddMinutes(1)));
+		await RestampTenantAsync(PaddingStagingTenant, paddedTenant);
+		(await CountRowsOwnedExactlyByAsync(paddedTenant)).ShouldBe(1, "the padded row must be planted, or this arm proves nothing about it.");
+		if (plainTenant is null)
+		{
+			await ExecuteSqlAsync("UPDATE [audit].[AuditEvents] SET TenantId = NULL WHERE EventId = @Id", new { Id = plainEvent });
+		}
+		await InsertAnnotationAsync("padding-ann-first", "padding-first");
+		await InsertAnnotationAsync("padding-ann-second", "padding-second");
+
+		(await plain.GetByIdAsync(paddedEvent, TestCancellationToken)).ShouldBeNull();
+		(await plain.CountAsync(new AuditQuery(), TestCancellationToken)).ShouldBe(1);
+		(await plain.QueryAsync(new AuditQuery(), TestCancellationToken)).Records.ShouldHaveSingleItem().EventId.ShouldBe(plainEvent);
+		(await plain.GetLastEventAsync(TestCancellationToken)).ShouldNotBeNull().EventId.ShouldBe(plainEvent);
+
+		// The scoped purge names a STORED partition, which stays total over padded values, so both
+		// directions of the purge remain expressible through the framework.
+		var purge = (IAuditPurgeCapability)((IAuditStore)plain).GetService(typeof(IAuditPurgeCapability))!;
+		(await purge.PurgeTenantAsync(DateTimeOffset.UtcNow.AddDays(-30), KeyedTenantPartition.FromStoredValue(firstTenant), TestCancellationToken)).ShouldBe(1);
+		(await CountEventsAsync("padding-first")).ShouldBe(0);
+		(await CountAnnotationsAsync("padding-ann-first")).ShouldBe(0);
+		(await CountEventsAsync("padding-second")).ShouldBe(1);
+		(await CountAnnotationsAsync("padding-ann-second")).ShouldBe(1);
+		(await CountRowsOwnedExactlyByAsync(paddedTenant)).ShouldBe(firstIsPadded ? 0 : 1);
+		(await purge.PurgeExpiredAsync(DateTimeOffset.UtcNow.AddDays(-30), TestCancellationToken)).ShouldBe(1);
+		(await CountAnnotationsAsync("padding-ann-second")).ShouldBe(0);
+	}
+
+	private const string PaddingStagingTenant = "padding-staging-tenant";
+
+	private static bool IsPadded(string? tenantId) => tenantId is not null && tenantId != tenantId.Trim();
+
+	private Task RestampTenantAsync(string from, string to) =>
+		ExecuteSqlAsync("UPDATE [audit].[AuditEvents] SET TenantId = @To WHERE TenantId = @From", new { From = from, To = to });
+
+	/// <summary>
+	/// Counts by byte length as well as by value: SQL Server pads on comparison, so <c>TenantId = 'T '</c>
+	/// alone would also count rows owned by <c>'T'</c>.
+	/// </summary>
+	private async Task<int> CountRowsOwnedExactlyByAsync(string tenantId)
+	{
+		await using var connection = new SqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(TestCancellationToken);
+
+		return await connection.ExecuteScalarAsync<int>(
+			"SELECT COUNT(*) FROM [audit].[AuditEvents] WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId)",
+			new { TenantId = tenantId });
 	}
 
 	private async Task ExecuteSqlAsync(string sql, object? parameters = null)
@@ -753,6 +886,14 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 	/// parameter are deliberately not consulted, so that a caller naming someone else's tenant cannot read
 	/// it. Per-tenant arms therefore build a store per tenant rather than passing a tenant argument.
 	/// </param>
+	// Seeds a row the way its own tenant writes it: under a tenant scope a store writes that tenant's trail and
+	// refuses an event naming another.
+	private async Task StoreAsTenantAsync(string? tenantId, AuditEvent auditEvent)
+	{
+		using var tenantStore = CreateStore(tenantId: tenantId);
+		_ = await tenantStore.StoreAsync(auditEvent, TestCancellationToken);
+	}
+
 	private SqlServerAuditStore CreateStore(Action<SqlServerAuditOptions>? configure = null, string? tenantId = "tenant-1")
 	{
 		var options = new SqlServerAuditOptions
@@ -777,7 +918,7 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 				SchemaName = "audit",
 				TableName = "AuditAnnotations",
 			}),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			tenantContext: tenantId is null
 				? new TestTenantContext(TenantScope.UntenantedSentinel)
 				: (ITenantContext)new FixedTenantContext(tenantId),
@@ -802,6 +943,8 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 			        [Outcome] INT NOT NULL,
 			        [Timestamp] DATETIMEOFFSET(7) NOT NULL,
 			        [ActorId] NVARCHAR(256) NOT NULL,
+			        [ActorIdHash] VARBINARY(32) NULL,
+			        [ActorIdHashKeyId] NVARCHAR(256) NULL,
 			        [ActorType] NVARCHAR(50) NULL,
 			        [ResourceId] NVARCHAR(256) NULL,
 			        [ResourceType] NVARCHAR(100) NULL,
@@ -831,7 +974,7 @@ public sealed class SqlServerAuditStoreIntegrationShould : IntegrationTestBase
 
 	private static AuditEvent CreateAuditEvent(
 		string id,
-		string tenantId,
+		string? tenantId,
 		DateTimeOffset timestamp,
 		string actorId = "actor-1",
 		string action = "read")

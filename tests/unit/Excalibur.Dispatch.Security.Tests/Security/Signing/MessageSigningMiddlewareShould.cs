@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Globalization;
+
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Routing;
 using Excalibur.Security;
 
 using FakeItEasy;
@@ -23,27 +28,27 @@ public sealed class MessageSigningMiddlewareShould
     private readonly IMessageSigningService _signingService;
     private readonly ILogger<MessageSigningMiddleware> _logger;
     private readonly IDispatchMessage _message;
-    private readonly IMessageContext _context;
+    private readonly MessageContext _context;
     private readonly DispatchRequestDelegate _nextDelegate;
     private readonly IMessageResult _successResult;
-    private readonly Dictionary<string, object> _contextItems;
+    private readonly IDictionary<string, object> _contextItems;
 
     public MessageSigningMiddlewareShould()
     {
         _signingService = A.Fake<IMessageSigningService>();
         _logger = new NullLogger<MessageSigningMiddleware>();
         _message = A.Fake<IDispatchMessage>();
-        _context = A.Fake<IMessageContext>();
+        _context = new MessageContext();
         _nextDelegate = A.Fake<DispatchRequestDelegate>();
         _successResult = A.Fake<IMessageResult>();
-        _contextItems = new Dictionary<string, object>(StringComparer.Ordinal);
+        _contextItems = _context.Items;
 
         A.CallTo(() => _successResult.Succeeded).Returns(true);
         A.CallTo(() => _nextDelegate(_message, _context, A<CancellationToken>._))
             .Returns(new ValueTask<IMessageResult>(_successResult));
 
-        // Wire up Items so extension method TryGetValue works via context.Items
-        A.CallTo(() => _context.Items).Returns(_contextItems);
+        // Routed to a transport, so a dispatch that is not marked inbound is one that leaves the process.
+        _context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("rabbitmq", ["rabbitmq"]);
     }
 
     [Fact]
@@ -141,7 +146,7 @@ public sealed class MessageSigningMiddlewareShould
     [Fact]
     public async Task ProcessOutgoingMessageAndSign()
     {
-        // Arrange — no "MessageDirection" in Items means outgoing
+        // Arrange — not received, and routed to a transport: outgoing
         var sut = CreateMiddleware();
 
         A.CallTo(() => _signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -163,7 +168,7 @@ public sealed class MessageSigningMiddlewareShould
         var options = new SigningOptions { Enabled = true, RequireValidSignature = true };
         var sut = new MessageSigningMiddleware(_signingService, Microsoft.Extensions.Options.Options.Create(options), _logger);
 
-        _contextItems["MessageDirection"] = "Incoming";
+        MarkInbound();
         _contextItems["MessageSignature"] = "valid-signature";
 
         A.CallTo(() => _signingService.VerifySignatureAsync(A<string>._, A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -185,7 +190,7 @@ public sealed class MessageSigningMiddlewareShould
         var options = new SigningOptions { Enabled = true, RequireValidSignature = true };
         var sut = new MessageSigningMiddleware(_signingService, Microsoft.Extensions.Options.Options.Create(options), _logger);
 
-        _contextItems["MessageDirection"] = "Incoming";
+        MarkInbound();
         _contextItems["MessageSignature"] = "invalid-signature";
 
         A.CallTo(() => _signingService.VerifySignatureAsync(A<string>._, A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -228,7 +233,7 @@ public sealed class MessageSigningMiddlewareShould
         var options = new SigningOptions { Enabled = true, RequireValidSignature = true };
         var sut = new MessageSigningMiddleware(_signingService, Microsoft.Extensions.Options.Options.Create(options), _logger);
 
-        _contextItems["MessageDirection"] = "Incoming";
+        MarkInbound();
         _contextItems["MessageSignature"] = "crafted-signature";
 
         A.CallTo(() => _signingService.VerifySignatureAsync(A<string>._, A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -238,6 +243,13 @@ public sealed class MessageSigningMiddlewareShould
         // outcome is a failed result (fail-safe authorization), not an unhandled pipeline exception.
         var result = await sut.InvokeAsync(_message, _context, _nextDelegate, CancellationToken.None);
         result.Succeeded.ShouldBeFalse("a VerificationException must be converted to a failed authorization result, never escape the pipeline");
+    }
+
+    private void MarkInbound()
+    {
+        _context.SetMessageDirection(MessageDirection.Inbound);
+        _contextItems["SignedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        _contextItems["SignatureNonce"] = "nonce";
     }
 
     private MessageSigningMiddleware CreateMiddleware()

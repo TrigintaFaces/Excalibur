@@ -9,8 +9,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using Excalibur.Dispatch;
+using Excalibur.Data.OpenSearch;
+using Excalibur.Data;
+using Excalibur.Data.OpenSearch.MaterializedViews;
 
-namespace Excalibur.Data.OpenSearch.MaterializedViews;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for registering OpenSearch materialized view store.

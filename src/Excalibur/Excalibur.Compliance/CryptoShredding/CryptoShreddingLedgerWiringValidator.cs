@@ -183,6 +183,8 @@ internal sealed partial class CryptoShreddingLedgerWiringValidator : IHostedServ
 			// point of it being on the implementation rather than a separately registrable token.
 			var mintLedger = _services.GetService<IKeyMintLedger>();
 
+			WarnWhenTheSubjectSealIsNotInUse(mintLedger);
+
 			if (mintLedger is not null && !mintLedger.IsDurable && isService.IsService(typeof(IErasureStore)))
 			{
 				// LOGGED EVEN WHEN ACKNOWLEDGED, AND AT Critical, which is the half that does the work.
@@ -313,6 +315,54 @@ internal sealed partial class CryptoShreddingLedgerWiringValidator : IHostedServ
  + "and certify a completion over whatever it could not derive. Startup is refused; register a durable "
  + "erasure store, or state the choice with AcknowledgeNonDurableErasureLedger()")]
 	private partial void LogMintLedgerNotDurable(string ledgerType);
+
+	/// <summary>
+	/// Says so, by name, when a durable store in this host can seal a data subject and erasures here will
+	/// not use the seal.
+	/// </summary>
+	/// <remarks>
+	/// The erasure service seals only when the seal store its erasure store hands back IS the registered mint
+	/// ledger. Two compositions fall outside that and are otherwise silent: a mint ledger registered apart
+	/// from the erasure store, and an erasure store reached through a decorator that does not hand the seal
+	/// through. Both still erase; they detect a write made during an erasure instead of excluding it.
+	/// </remarks>
+	private void WarnWhenTheSubjectSealIsNotInUse(IKeyMintLedger? mintLedger)
+	{
+		if (mintLedger is null || _services.GetService<IErasureStore>() is not { } erasureStore)
+		{
+			return;
+		}
+
+		var presented = erasureStore.GetService(typeof(IErasureSubjectSealStore)) as IErasureSubjectSealStore;
+		var capable = presented ?? mintLedger as IErasureSubjectSealStore;
+
+		if (capable is null || ReferenceEquals(presented, mintLedger))
+		{
+			return;
+		}
+
+		// Only where erasures are relied upon: a store that loses its rows on restart is already named.
+		if (capable is IKeyMintLedger { IsDurable: false })
+		{
+			return;
+		}
+
+		LogSubjectSealNotInUse(
+			capable.GetType().Name,
+			presented is null
+				? "the registered erasure store does not hand the seal through GetService, as a decorator around it would not"
+				: "the registered key-mint ledger is a different object from the store that holds the seal");
+	}
+
+	[LoggerMessage(
+		ComplianceEventId.ErasureSubjectSealNotInUse,
+		LogLevel.Warning,
+		"{SealStoreType} can seal a data subject while an erasure destroys the subject's keys, and erasures in "
+		+ "this host will not use the seal: {Reason}. Erasures still run. A write for a data subject during its "
+		+ "erasure is detected and reported instead of refused, so that erasure ends as completed except for "
+		+ "concurrent writes and the subject must be erased again. Register the erasure store itself as the "
+		+ "key-mint ledger, and have any decorator answer GetService for the seal contract")]
+	private partial void LogSubjectSealNotInUse(string sealStoreType, string reason);
 }
 
 /// <summary>

@@ -108,6 +108,10 @@ See [LICENSE](https://github.com/TrigintaFaces/Excalibur/blob/main/LICENSE) for 
 
 ## Persisted ordinary timer recovery
 
+Script03 is idempotent. Re-running it on an existing schema adds the scope columns the receiver uses to
+prune the authority of cancelled or consumed timers. Until it has been re-run, the receiver refuses to
+mutate, with a message naming the script.
+
 The ordinary saga coordinator retains its original timer IDs and intent journal with state/dedup, then conditionally applies it through the selected timeout store. For this profile apply the shipped STATE migration `02-SagaTimerRecoveryState.sql` and TIMEOUT migration `03-SagaTimerRecovery.sql` after the base state/timeout scripts, before deploying nonce-aware state/coordinator binaries. Fresh `01-SagaSchema.sql` already includes the state fields. There is no automatic schema migration. Quiesce old writers during rollout; concurrent binaries that omit lifetime/receiver metadata are not certified.
 
 Script03 defaults to `DISPATCH.SAGATIMEOUTS`. Adapt its owner, payload-table and index names for a configured direct table; register that actual table incarnation. Views/synonyms are not recovery participants. A dropped/recreated or unregistered target is not silently adopted by an old journal. All metadata and physical mutations share one Oracle transaction and one exact tenant+saga GUID domain; state type does not create a separate cancellation namespace.

@@ -41,7 +41,7 @@ namespace Excalibur.EventSourcing.AzureBlob;
 /// using version-range blobs (future enhancement).
 /// </para>
 /// </remarks>
-internal sealed class AzureBlobColdEventStore : IColdEventStore, IColdEventStoreMigration
+internal sealed class AzureBlobColdEventStore : IColdEventStore, IColdEventStoreMigration, IColdEventStoreRangeReader
 {
 	private const int MaxConcurrencyRetries = 5;
 
@@ -237,6 +237,31 @@ internal sealed class AzureBlobColdEventStore : IColdEventStore, IColdEventStore
 		var allEvents = await ReadAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 		return allEvents.Where(e => e.Version > fromVersion).ToList();
 	}
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<StoredEvent>> ReadRangeAsync(KeyedTenantPartition tenant, string aggregateId,
+        string aggregateType, long afterVersion, long throughVersion, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+        ColdArchiveRangeDecoder.ValidateRange(afterVersion, throughVersion, maxCount);
+        cancellationToken.ThrowIfCancellationRequested();
+        var eventTypeInfo = (JsonTypeInfo<StoredEvent>)ArchiveTypeInfo.Options.GetTypeInfo(typeof(StoredEvent));
+        if (_layout == ColdArchiveLayout.TypedV2)
+        {
+            var validated = await _migration.ReadValidatedTypedAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return validated is null ? [] : validated.Document.ReadRange(afterVersion, throughVersion, maxCount, eventTypeInfo, cancellationToken);
+        }
+        await _migration.EnsureLegacyAllowedAsync(tenant, aggregateId, cancellationToken).ConfigureAwait(false);
+        var archive = await _migrationStorage.ReadAsync(_migrationStorage.GetLegacyKey(tenant, aggregateId), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (archive is null) { return []; }
+        var json = await _migrationStorage.DecodeJsonAsync(archive, cancellationToken).ConfigureAwait(false);
+        return ColdArchiveRangeDecoder.Decode(json, tenant, aggregateId, aggregateType, afterVersion, throughVersion,
+            maxCount, eventTypeInfo, cancellationToken);
+    }
 
 	/// <inheritdoc />
 	public async Task<bool> HasArchivedEventsAsync(

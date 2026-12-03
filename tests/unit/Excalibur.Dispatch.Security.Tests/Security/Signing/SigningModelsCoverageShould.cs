@@ -86,7 +86,6 @@ public sealed class SigningModelsCoverageShould
         options.DefaultAlgorithm.ShouldBe(SigningAlgorithm.HMACSHA256);
         options.DefaultKeyId.ShouldBeNull();
         options.MaxSignatureAgeMinutes.ShouldBe(5);
-        options.IncludeTimestampByDefault.ShouldBeTrue();
         options.KeyRotationIntervalDays.ShouldBe(30);
         options.TenantAlgorithms.ShouldNotBeNull();
         options.TenantAlgorithms.Count.ShouldBe(0);
@@ -102,7 +101,6 @@ public sealed class SigningModelsCoverageShould
             DefaultAlgorithm = SigningAlgorithm.HMACSHA512,
             DefaultKeyId = "custom-key",
             MaxSignatureAgeMinutes = 10,
-            IncludeTimestampByDefault = false,
             KeyRotationIntervalDays = 60,
         };
         options.TenantAlgorithms["tenant-a"] = SigningAlgorithm.HMACSHA512;
@@ -112,7 +110,6 @@ public sealed class SigningModelsCoverageShould
         options.DefaultAlgorithm.ShouldBe(SigningAlgorithm.HMACSHA512);
         options.DefaultKeyId.ShouldBe("custom-key");
         options.MaxSignatureAgeMinutes.ShouldBe(10);
-        options.IncludeTimestampByDefault.ShouldBeFalse();
         options.KeyRotationIntervalDays.ShouldBe(60);
         options.TenantAlgorithms["tenant-a"].ShouldBe(SigningAlgorithm.HMACSHA512);
     }

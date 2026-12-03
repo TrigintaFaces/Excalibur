@@ -40,7 +40,7 @@ internal static class MessagingProducerInstrumentation
 	private static readonly ActivitySource Source = new(ActivitySourceName);
 
 	/// <summary>
-	/// Starts a producer span for a publish operation, tagged with the OpenTelemetry messaging
+	/// Starts a producer span for a send operation, tagged with the OpenTelemetry messaging
 	/// semantic conventions. Returns <see langword="null"/> when no listener is interested or when
 	/// instrumentation fails (fail-open).
 	/// </summary>
@@ -54,20 +54,34 @@ internal static class MessagingProducerInstrumentation
 	{
 		try
 		{
-			var activity = Source.StartActivity("publish", ActivityKind.Producer);
-			if (activity is null)
+			if (!Source.HasListeners())
 			{
 				return null;
 			}
 
-			_ = activity.SetTag(TransportTelemetryConstants.MessagingConventions.System, messagingSystem);
-			_ = activity.SetTag(
-				TransportTelemetryConstants.MessagingConventions.Operation,
-				TransportTelemetryConstants.MessagingConventions.OperationPublish);
-
-			if (!string.IsNullOrEmpty(destination))
+			// Named "{messaging.operation.name} {destination}" and tagged at creation so a sampler sees the
+			// sampling-relevant attributes.
+			const string Send = TransportTelemetryConstants.MessagingConventions.OperationSend;
+			var hasDestination = !string.IsNullOrEmpty(destination);
+			TagList tags = new()
 			{
-				_ = activity.SetTag(TransportTelemetryConstants.MessagingConventions.DestinationName, destination);
+				{ TransportTelemetryConstants.MessagingConventions.System, messagingSystem },
+				{ TransportTelemetryConstants.MessagingConventions.OperationName, Send },
+				{ TransportTelemetryConstants.MessagingConventions.Operation, Send },
+			};
+
+			if (hasDestination)
+			{
+				tags.Add(TransportTelemetryConstants.MessagingConventions.DestinationName, destination);
+			}
+
+			var activity = Source.StartActivity(
+				ActivityKind.Producer,
+				tags: tags,
+				name: hasDestination ? string.Concat(Send, " ", destination) : Send);
+			if (activity is null)
+			{
+				return null;
 			}
 
 			if (!string.IsNullOrEmpty(messageId))

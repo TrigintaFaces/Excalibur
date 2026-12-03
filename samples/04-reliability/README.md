@@ -15,6 +15,7 @@ Reliability patterns for distributed systems: guaranteed delivery, resilience, a
 | Sample | What It Demonstrates | Local Dev Ready |
 |--------|---------------------|-----------------|
 | [OutboxPattern](OutboxPattern/) | Transactional outbox, inbox deduplication, at-least-once delivery | Yes - in-memory |
+| [PreparedOutbox](PreparedOutbox/) | Immutable submissions, exact receipt retries, generated metadata and native execution | In-memory default; SQL Server optional |
 | [RetryAndCircuitBreaker](RetryAndCircuitBreaker/) | Retry policies, circuit breaker, timeout, bulkhead | Yes - no dependencies |
 | [SagaOrchestration](SagaOrchestration/) | Multi-step workflows, compensation, saga state | Yes - in-memory |
 

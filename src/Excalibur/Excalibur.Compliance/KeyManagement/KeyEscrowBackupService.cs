@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using Excalibur.Compliance.Diagnostics;
 
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Excalibur.Compliance.KeyManagement;
 
@@ -16,23 +17,42 @@ namespace Excalibur.Compliance.KeyManagement;
 public sealed class KeyEscrowBackupOptions
 {
 	/// <summary>
-	/// Gets or sets the escrow provider name.
-	/// Default: "InMemory".
+	/// Gets or sets the number of custodian shares that must be combined to recover a key, used when
+	/// <see cref="IKeyEscrowService.GenerateRecoveryTokensAsync"/> is called without a threshold.
 	/// </summary>
-	public string EscrowProvider { get; set; } = "InMemory";
-
-	/// <summary>
-	/// Gets or sets the minimum number of shares required for key recovery
-	/// (Shamir's Secret Sharing threshold).
-	/// Default: 3.
-	/// </summary>
+	/// <value>
+	/// 3 by default. Must be at least 2 and no greater than <see cref="TotalShares"/>.
+	/// </value>
+	/// <remarks>
+	/// This is a default, not a minimum: a caller that passes an explicit threshold gets that threshold.
+	/// It applies to <see cref="KeyEscrowBackupService"/> only; a durable escrow registered in its place
+	/// carries its own defaults.
+	/// </remarks>
 	public int SplitThreshold { get; set; } = 3;
 
 	/// <summary>
-	/// Gets or sets the total number of shares to generate.
-	/// Default: 5.
+	/// Gets or sets the number of custodian shares generated, used when
+	/// <see cref="IKeyEscrowService.GenerateRecoveryTokensAsync"/> is called without a custodian count.
 	/// </summary>
+	/// <value>
+	/// 5 by default. Must be at least <see cref="SplitThreshold"/> and no greater than 255.
+	/// </value>
+	/// <remarks>
+	/// It applies to <see cref="KeyEscrowBackupService"/> only; a durable escrow registered in its place
+	/// carries its own defaults.
+	/// </remarks>
 	public int TotalShares { get; set; } = 5;
+
+	/// <summary>
+	/// Gets or sets a value indicating whether the host accepts the in-memory escrow, which loses every
+	/// escrowed key when the process exits.
+	/// </summary>
+	/// <value>
+	/// <see langword="false"/> by default: startup fails when <see cref="KeyEscrowBackupService"/> is the
+	/// registered <see cref="IKeyEscrowService"/>. Set it only for development and test hosts; production
+	/// hosts register a durable escrow such as <c>AddSqlServerKeyEscrow</c>.
+	/// </value>
+	public bool AllowVolatileEscrow { get; set; }
 }
 
 /// <summary>
@@ -51,19 +71,36 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 	// same context so DecryptAsync resolves the identical key.
 	private const string EscrowMasterKeyId = "escrow-master-key";
 
+	// The quorum used when the service is constructed without options.
+	private static readonly KeyEscrowBackupOptions DefaultQuorum = new();
+
 	private readonly ConcurrentDictionary<string, EscrowEntry> _escrowStore = new(StringComparer.OrdinalIgnoreCase);
+	private readonly TimeProvider _timeProvider;
 	private readonly IEncryptionProvider _encryptionProvider;
 	private readonly ILogger<KeyEscrowBackupService> _logger;
+
+	// Held unresolved on purpose. The start-up validator for these options resolves this service to see
+	// which escrow is registered, so reading the options while this service is being constructed would
+	// re-enter that validator from inside its own resolution.
+	private readonly IOptions<KeyEscrowBackupOptions>? _options;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="KeyEscrowBackupService"/> class.
 	/// </summary>
 	/// <param name="encryptionProvider">The encryption provider for encrypting escrowed keys.</param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
+	/// <param name="options">
+	/// The escrow options, which supply the quorum used when a caller names none. Defaults to 3 of 5.
+	/// </param>
 	public KeyEscrowBackupService(
 		IEncryptionProvider encryptionProvider,
-		ILogger<KeyEscrowBackupService> logger)
+		ILogger<KeyEscrowBackupService> logger,
+		TimeProvider? timeProvider = null,
+		IOptions<KeyEscrowBackupOptions>? options = null)
 	{
+		_options = options;
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_encryptionProvider = encryptionProvider ?? throw new ArgumentNullException(nameof(encryptionProvider));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
@@ -105,7 +142,7 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 				transientKeyMaterial, context, cancellationToken).ConfigureAwait(false);
 
 			var escrowId = Guid.NewGuid().ToString("N");
-			var now = DateTimeOffset.UtcNow;
+			var now = _timeProvider.GetUtcNow();
 
 			var entry = new EscrowEntry
 			{
@@ -132,7 +169,7 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 				ExpiresAt = entry.ExpiresAt,
 				KeyHash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(keyMaterial.Span)),
 				Algorithm = EncryptionAlgorithm.Aes256Gcm,
-				MasterKeyVersion = 1
+				MasterKeyVersion = encrypted.KeyVersion
 			};
 
 			LogKeyEscrowBackupCompleted(keyId, escrowId);
@@ -180,7 +217,7 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 			{ KeyId = keyId, EscrowId = entry.EscrowId, ErrorCode = stateErrorCode };
 		}
 
-		if (entry.ExpiresAt.HasValue && DateTimeOffset.UtcNow > entry.ExpiresAt)
+		if (entry.ExpiresAt.HasValue && _timeProvider.GetUtcNow() > entry.ExpiresAt)
 		{
 			throw new KeyEscrowException($"Escrow for key '{keyId}' has expired.")
 			{ KeyId = keyId, EscrowId = entry.EscrowId, ErrorCode = KeyEscrowErrorCode.EscrowExpired };
@@ -236,22 +273,19 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 	/// <inheritdoc />
 	public async Task<RecoveryToken[]> GenerateRecoveryTokensAsync(
 		string keyId,
-		int custodianCount,
-		int threshold,
+		int? custodianCount,
+		int? threshold,
 		TimeSpan? expiresIn,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(keyId);
 
-		if (threshold < 2)
-		{
-			throw new ArgumentOutOfRangeException(nameof(threshold), "Threshold must be at least 2.");
-		}
-
-		if (custodianCount < threshold)
-		{
-			throw new ArgumentOutOfRangeException(nameof(custodianCount), "Custodian count must be greater than or equal to threshold.");
-		}
+		// Each value resolves on its own and the PAIR is then checked, so an explicit count that cannot
+		// hold the configured threshold is refused rather than quietly lowering the threshold to fit.
+		var configured = _options?.Value ?? DefaultQuorum;
+		var shares = custodianCount ?? configured.TotalShares;
+		var required = threshold ?? configured.SplitThreshold;
+		QuorumRecoverySeam.ValidateQuorum(shares, required);
 
 		if (!_escrowStore.TryGetValue(keyId, out var entry))
 		{
@@ -267,11 +301,11 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 		}
 
 		var expiration = expiresIn ?? TimeSpan.FromHours(24);
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 		var batchId = Guid.NewGuid().ToString("N");
 
 		// Fresh quorum secret S for THIS batch; ownership transfers here (zeroed after wrapping).
-		var quorum = QuorumRecoverySeam.GenerateQuorumSharesWithSecret(custodianCount, threshold);
+		var quorum = QuorumRecoverySeam.GenerateQuorumSharesWithSecret(shares, required);
 		var batchWrap = await WrapKeyForBatchAsync(keyId, batchId, entry.EncryptedKeyMaterial, quorum, cancellationToken)
 			.ConfigureAwait(false);
 
@@ -299,8 +333,8 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 			throw AlreadySealed(keyId, entry.EscrowId);
 		}
 
-		var tokens = new RecoveryToken[custodianCount];
-		for (var i = 0; i < custodianCount; i++)
+		var tokens = new RecoveryToken[shares];
+		for (var i = 0; i < shares; i++)
 		{
 			tokens[i] = new RecoveryToken
 			{
@@ -313,8 +347,8 @@ public sealed partial class KeyEscrowBackupService : IKeyEscrowService
 				ShareData = quorum.Shares[i],
 				CreatedAt = now,
 				ExpiresAt = now.Add(expiration),
-				Threshold = threshold,
-				TotalShares = custodianCount
+				Threshold = required,
+				TotalShares = shares
 			};
 		}
 

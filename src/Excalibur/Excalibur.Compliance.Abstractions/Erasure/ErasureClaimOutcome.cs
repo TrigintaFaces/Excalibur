@@ -68,4 +68,15 @@ public enum ErasureClaimOutcome
 	/// No such request exists in the ambient tenant. Permanent: drop it and report it.
 	/// </summary>
 	NotFound = 4,
+
+	/// <summary>
+	/// The request is scheduled but its grace period has not yet elapsed, so it may not be executed yet.
+	/// Leave it scheduled; it becomes claimable when its scheduled execution time is reached.
+	/// </summary>
+	/// <remarks>
+	/// The grace period is what lets a data subject or controller cancel an erasure before any key is
+	/// destroyed. A store that granted the claim here would let a caller destroy keys inside that window,
+	/// after which a cancellation can no longer succeed.
+	/// </remarks>
+	NotDue = 5,
 }

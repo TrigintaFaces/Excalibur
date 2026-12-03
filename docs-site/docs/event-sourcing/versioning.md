@@ -155,6 +155,12 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 }));
 ```
 
+`EnableAutoUpcastOnReplay()` is the only switch, and it applies to every reader of the event store: the
+repository, the async and global-stream projection hosts, projection rebuild and recovery, ephemeral
+projections, materialized views and live subscriptions. Each hands you the latest registered shape, so a
+read model never folds a version the aggregate no longer sees. An upcaster that returns something other
+than a domain event fails the read rather than letting the old shape through.
+
 Each stored shape is a distinct type, and each type declares its own `[MessageName]` — the name its
 data was written under. Nothing is derived from the CLR type, so the upcaster knows which shape it
 read from the name alone:
@@ -383,6 +389,7 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 Update aggregate to handle all versions:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 using Elastic.Clients.Elasticsearch;
@@ -420,10 +421,10 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 
 		if (!success)
 		{
-			_logger.LogWarning(
-				"Failed to register schema version {ProjectionType}/{Version}",
-				registration.ProjectionType,
-				registration.Version);
+			throw new InvalidOperationException(
+				$"Schema version '{registration.Version}' of projection '{registration.ProjectionType}' was not recorded: " +
+				$"Elasticsearch did not accept the write to index '{_historyIndexName}'. " +
+				"Check that the cluster is reachable and the index accepts writes, then register the version again.");
 		}
 	}
 
@@ -613,12 +614,34 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		return step.Parameters.TryGetValue(key, out var value) ? value?.ToString() : null;
 	}
 
-	private static string SerializeSchema(object schema)
+	// A schema that is already JSON needs no reflection on any host. Any other object is the caller's type,
+	// which the framework cannot generate metadata for.
+	internal static string SerializeSchema(object schema) => schema switch
 	{
-#pragma warning disable IL2026, IL3050 // Serialization/reflection inherently not AOT-safe
-		return JsonSerializer.Serialize(schema);
+		JsonElement element => JsonSerializer.Serialize(element, ElasticSearchInternalJsonContext.Default.JsonElement),
+		JsonDocument document => JsonSerializer.Serialize(document.RootElement, ElasticSearchInternalJsonContext.Default.JsonElement),
+		string text => JsonSerializer.Serialize(text, ElasticSearchInternalJsonContext.Default.String),
+		_ => SerializeOtherSchema(schema),
+	};
+
+	// The two switches are tested inline, not passed in: the trimmer and the native compiler recognise this
+	// form and drop the reflective call from a host where it cannot run. A value handed in as a parameter
+	// hides that from them and the call is compiled in.
+	private static string SerializeOtherSchema(object schema)
+	{
+		if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)
+		{
+#pragma warning disable IL2026, IL3050 // Reached only where the reflection serializer is available; other hosts are refused below.
+			return JsonSerializer.Serialize(schema);
 #pragma warning restore IL2026, IL3050
+		}
+
+		throw SchemaNeedsReflection(schema);
 	}
+
+	internal static NotSupportedException SchemaNeedsReflection(object schema) =>
+		new($"A schema of type '{schema.GetType().FullName}' cannot be registered on a host without reflection-based JSON serialization. " +
+			"Pass the schema as a JsonElement, a JsonDocument or a string.");
 
 	private static SchemaVersionRegistration ToRegistration(SchemaHistoryRecord record)
 	{
@@ -807,9 +830,7 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 	{
 		await EnsureIndicesAsync(cancellationToken).ConfigureAwait(false);
 
-#pragma warning disable IL2026, IL3050 // JSON serialization uses reflection
-		var resultJson = JsonSerializer.Serialize(result);
-#pragma warning restore IL2026, IL3050
+		var resultJson = JsonSerializer.Serialize(result, ElasticSearchInternalJsonContext.Default.SchemaMigrationResult);
 
 		var record = new MigrationHistoryRecord
 		{
@@ -826,10 +847,12 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 
 		if (!success)
 		{
-			_logger.LogWarning(
-				"Failed to store schema migration result {ProjectionType}/{PlanId}",
-				projectionType,
-				result.PlanId);
+			// The message says the steps ran, so the caller does not repeat them.
+			throw new InvalidOperationException(
+				$"The result of migration plan '{result.PlanId}' for projection '{projectionType}' was not recorded: " +
+				$"Elasticsearch did not accept the write to index '{_migrationIndexName}'. " +
+				$"The plan's steps already ran and {(result.Success ? "succeeded" : "did not all succeed")}; " +
+				"do not run the plan again on the strength of this error alone.");
 		}
 	}
 

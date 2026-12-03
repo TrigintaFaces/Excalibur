@@ -3,8 +3,10 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Excalibur.Dispatch.Delivery.Pipeline;
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Configuration;
 
-namespace Excalibur.Dispatch.Configuration;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers middleware with explicit metadata without activating a composition-time probe.</summary>
 public static class PipelineBuilderDeferredExtensions

@@ -16,7 +16,6 @@ using Excalibur.EventSourcing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-#pragma warning disable IL2026, IL3050 // JSON serialization fallback path uses reflection when consumer does not provide source-gen JsonSerializerOptions
 
 namespace Excalibur.Data.DynamoDb.Projections;
 
@@ -150,6 +149,7 @@ public sealed partial class DynamoDbProjectionStore<
 	/// from <c>_projection.origPk</c>.
 	/// </summary>
 	[RequiresDynamicCode("Deserializes the projection type with the reflection-based System.Text.Json serializer, which generates converters at run time.")]
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	private TProjection? DeserializeItem(Dictionary<string, AttributeValue> item)
 	{
 		if (ReadPosition(item).Kind == ProjectionPositionKind.Retired) { return null; }
@@ -848,6 +848,27 @@ public sealed partial class DynamoDbProjectionStore<
 		return $"{char.ToLowerInvariant(propertyName[0])}{propertyName[1..]}";
 	}
 
+	/// <inheritdoc/>
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		await EnsureTableAsync(cancellationToken).ConfigureAwait(false);
+		return await DynamoDbLiveItemClearer.ReadFenceAsync(_client, RequestTableName, _options.PartitionKeyName,
+			CreateKey(DynamoDbLiveItemClearer.FenceKey)[_options.PartitionKeyName], MetadataKey, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// Scans this projection type's live items and removes each one on the condition that it is still not
+	/// retired, so a retirement marker written after the scan is never removed.
+	/// </remarks>
+	public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		var (filterExpression, names, values) = BuildScanFilter(null);
+		return DynamoDbLiveItemClearer.ClearAsync(EnsureTableAsync, _client, RequestTableName, _options.PartitionKeyName,
+			CreateKey(DynamoDbLiveItemClearer.FenceKey)[_options.PartitionKeyName], _projectionType, filterExpression, names, values,
+			MetadataKey, MetaFieldId, MetaFieldType, MetaFieldPosition, RetiredAttribute(), fencingToken, cancellationToken);
+	}
+
 	private Dictionary<string, AttributeValue> CreateKey(string id)
 	{
 		return new Dictionary<string, AttributeValue>
@@ -944,11 +965,38 @@ public sealed partial class DynamoDbProjectionStore<
 	/// </remarks>
 	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
-	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 		string id,
 		TProjection projection,
 		long? expectedPosition,
 		long newPosition,
+		CancellationToken cancellationToken) =>
+		AdvanceAsync(id, projection, expectedPosition, newPosition, null, cancellationToken);
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// The put goes in a transaction with a condition check on the fence item, so it is refused if a clear has recorded a
+	/// higher token, and it conflicts with a clear advancing the fence concurrently.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		AdvanceAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	private async Task<ProjectionAdvanceResult> AdvanceAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long? fencingToken,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -1018,6 +1066,19 @@ public sealed partial class DynamoDbProjectionStore<
 			condition = "attribute_not_exists(#pk)";
 		}
 
+		if (fencingToken is { } token)
+		{
+			var refused = await DynamoDbLiveItemClearer.PutFencedAsync(_client, RequestTableName, _options.PartitionKeyName,
+				CreateKey(DynamoDbLiveItemClearer.FenceKey)[_options.PartitionKeyName], MetadataKey, item, condition, names,
+				values.Count == 0 ? null : values, token, cancellationToken).ConfigureAwait(false);
+			return refused switch
+			{
+				null => new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Applied, newPosition),
+				{ Fenced: true } => new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null),
+				{ Rejected: var old } => ClassifyRejected(old),
+			};
+		}
+
 		try
 		{
 			_ = await _client.PutItemAsync(new PutItemRequest
@@ -1042,31 +1103,37 @@ public sealed partial class DynamoDbProjectionStore<
 			// Caught rather than allowed to escape: a new exception type is something no existing client
 			// of this interface learned to handle, and the contract says a refusal is an ORDINARY
 			// outcome reported as a value.
-			if (ex.Item is null || ex.Item.Count == 0)
-			{
-				// The row is gone -- deleted, which is how erasure removes personal data. It must NOT be
-				// recreated from the event stream.
-				return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
-			}
-
-			// Terminal, not a supersede: there is no number to advance from, and re-reading yields the
-			// same value and the same refusal, so Superseded here is an unbounded redelivery loop. That is the
-			// arm a careless edit reintroduces, and a numberless row landing in it retries forever.
-			//
-			// BOTH no-number states report the SAME outcome, deliberately. This result describes what the WRITE
-			// did; it carries no state, and the position was read at a different instant from the one the write
-			// was refused at, so an outcome characterising the stored STATE would attribute a property of the
-			// row-at-read-time to a write refused earlier. A caller that needs to know what the row holds reads
-			// its position, where ProjectionPositionKind reports it as a measured fact.
-			var held = ReadPosition(ex.Item);
-			if (held.Kind == ProjectionPositionKind.Retired)
-			{
-				return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
-			}
-			return held.Kind == ProjectionPositionKind.Positioned
-				? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Superseded, held.Value)
-				: new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Unplaceable, null);
+			return ClassifyRejected(ex.Item);
 		}
+	}
+
+	/// <summary>Classifies an advance refused by its own condition from the item the condition rejected.</summary>
+	private static ProjectionAdvanceResult ClassifyRejected(Dictionary<string, AttributeValue>? rejected)
+	{
+		if (rejected is null || rejected.Count == 0)
+		{
+			// The row is gone -- deleted, which is how erasure removes personal data. It must NOT be
+			// recreated from the event stream.
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
+		}
+
+		// Terminal, not a supersede: there is no number to advance from, and re-reading yields the
+		// same value and the same refusal, so Superseded here is an unbounded redelivery loop. That is the
+		// arm a careless edit reintroduces, and a numberless row landing in it retries forever.
+		//
+		// BOTH no-number states report the SAME outcome, deliberately. This result describes what the WRITE
+		// did; it carries no state, and the position was read at a different instant from the one the write
+		// was refused at, so an outcome characterising the stored STATE would attribute a property of the
+		// row-at-read-time to a write refused earlier. A caller that needs to know what the row holds reads
+		// its position, where ProjectionPositionKind reports it as a measured fact.
+		var held = ReadPosition(rejected);
+		if (held.Kind == ProjectionPositionKind.Retired)
+		{
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
+		}
+		return held.Kind == ProjectionPositionKind.Positioned
+			? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Superseded, held.Value)
+			: new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Unplaceable, null);
 	}
 
 	/// <inheritdoc />

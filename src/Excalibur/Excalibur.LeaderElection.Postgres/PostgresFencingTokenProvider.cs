@@ -9,6 +9,8 @@ using System.Text;
 
 using Excalibur.Dispatch.LeaderElection.Fencing;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using Npgsql;
 
 namespace Excalibur.LeaderElection.Postgres;
@@ -35,7 +37,9 @@ namespace Excalibur.LeaderElection.Postgres;
 /// immune to SQL injection. <c>GetTokenAsync</c> reads <c>pg_sequences.last_value</c> via a parameterized
 /// query (NULL until the first <c>nextval</c> — the idiomatic "no token issued yet" signal). The provider
 /// opens its own short-lived pooled connections (separate from the election's dedicated, pooling-disabled lock
-/// connection).
+/// connection). The leader election does not mint through those connections: it draws its tenure's token in
+/// the same statement that takes the advisory lock, on its own lock session, so a candidate whose lock was
+/// lost cannot draw a token above the candidate that took the lock after it.
 /// </para>
 /// </remarks>
 internal sealed class PostgresFencingTokenProvider : IFencingTokenIssuer
@@ -123,6 +127,63 @@ internal sealed class PostgresFencingTokenProvider : IFencingTokenIssuer
 		}
 	}
 
+	/// <summary>
+	/// Selects the issuer an election mints with: the built-in provider itself when it is the selected reader,
+	/// so the election can draw the token in its claim statement; an independently registered issuer is refused.
+	/// </summary>
+	internal static IFencingTokenIssuer? SelectIssuer(IServiceProvider services) =>
+		services.SelectClaimMintingIssuer<PostgresFencingTokenProvider>("PostgreSQL");
+
+	/// <summary>
+	/// Claims the advisory lock and draws the resource's next token in ONE statement on the lock-holding
+	/// session, so the draw happens only while this backend holds the lock: token order equals tenure order.
+	/// </summary>
+	/// <returns>The token when the lock was granted; <see langword="null"/> when another session holds it.</returns>
+	/// <remarks>
+	/// Only the sequence creation precedes the claim, and it is harmless: a created, never-drawn sequence
+	/// reads back as no token. A draw that fails after the lock was granted (exhaustion) still holds the
+	/// lock; the caller must treat the claim as unanswered so its retirement unlocks.
+	/// </remarks>
+	[SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities",
+		Justification = "The only interpolated token is the hash-derived lowercase-hex sequence name from SequenceName(); the lock key is a bound parameter.")]
+	internal static async Task<long?> ClaimAndDrawOnSessionAsync(System.Data.Common.DbConnection session, long lockKey,
+		string resourceId, int commandTimeoutSeconds, Action beforeClaim, CancellationToken cancellationToken)
+	{
+		var sequenceName = SequenceName(resourceId);
+		await using (var create = session.CreateCommand())
+		{
+			create.CommandText = $"CREATE SEQUENCE IF NOT EXISTS {sequenceName};";
+			create.CommandTimeout = commandTimeoutSeconds;
+			try { _ = await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false); }
+			catch (PostgresException ex) when (IsLostCreateRace(ex.SqlState)) { /* a concurrent creator won; it exists */ }
+		}
+
+		await using var claim = session.CreateCommand();
+		// CASE evaluates nextval only when the lock was granted (nextval is volatile, never folded).
+		claim.CommandText = $"SELECT CASE WHEN pg_catalog.pg_try_advisory_lock(@lockKey) THEN nextval('{sequenceName}') END";
+		claim.CommandTimeout = commandTimeoutSeconds;
+		var parameter = claim.CreateParameter();
+		parameter.ParameterName = "lockKey";
+		parameter.DbType = System.Data.DbType.Int64;
+		parameter.Value = lockKey;
+		claim.Parameters.Add(parameter);
+		beforeClaim();
+		try
+		{
+			var result = await claim.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+			return result is null or DBNull ? null : Convert.ToInt64(result, CultureInfo.InvariantCulture);
+		}
+		catch (PostgresException ex) when (ex.SqlState == SequenceLimitExceededSqlState)
+		{
+			throw new FencingTokenExhaustedException(
+				string.Format(CultureInfo.InvariantCulture, "Postgres fencing token domain is exhausted for resource '{0}'.", resourceId),
+				ex)
+			{
+				ResourceId = resourceId,
+			};
+		}
+	}
+
 	/// <summary>PostgreSQL SQLSTATE raised when a NO CYCLE sequence reaches its ceiling (sequence_generator_limit_exceeded).</summary>
 	private const string SequenceLimitExceededSqlState = "2200H";
 	/// <summary> 23505: another session won the CREATE SEQUENCE race; the sequence now exists. </summary>
@@ -142,6 +203,48 @@ internal sealed class PostgresFencingTokenProvider : IFencingTokenIssuer
 	// it was a constant in this filter. So this is what gets locked, deterministically.
 	internal static bool IsLostCreateRace(string? sqlState) =>
 		sqlState is UniqueViolationSqlState or DuplicateTableSqlState;
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// <c>setval</c> is not atomic with a concurrent <c>nextval</c>: a raise that reads the counter while another
+	/// session mints, then sets it, writes the older value back and a later mint re-issues a token. So the raise runs
+	/// in a transaction that first takes the sequence's own lock (<c>ALTER SEQUENCE</c> holds a lock that blocks
+	/// <c>nextval</c> until commit), and reads and sets the counter under it. Every mint, the election's claim
+	/// statement included, waits for the raise rather than interleaving with it, whichever session holds the
+	/// election's advisory lock. Returns <see langword="false"/> when the resource has never minted or the role
+	/// may not alter the sequence.
+	/// </remarks>
+	[SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities",
+		Justification = "The only interpolated token is the hash-derived lowercase-hex sequence name from SequenceName(); the floor is a parameter.")]
+	public async ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+		cancellationToken.ThrowIfCancellationRequested();
+
+		var sequenceName = SequenceName(resourceId);
+		await using var connection = new NpgsqlConnection(_connectionString);
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		// NO CYCLE restates how the sequence was created; the statement exists for the lock it takes.
+		await using var command = new NpgsqlCommand(
+			$"ALTER SEQUENCE {sequenceName} NO CYCLE; " +
+			$"SELECT setval('{sequenceName}', GREATEST(s.last_value, @floor), s.is_called OR s.last_value < @floor) FROM {sequenceName} s;",
+			connection, transaction);
+		_ = command.Parameters.AddWithValue("floor", floor);
+		try
+		{
+			_ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+			return true;
+		}
+		catch (PostgresException ex) when (ex.SqlState is "42P01" or "42501")
+		{
+			// 42P01: no sequence, so this election has never minted for the resource and there is no counter to
+			// raise. 42501: the role does not own the sequence and cannot take its lock; refuse rather than raise
+			// unlocked.
+			return false;
+		}
+	}
 
 	/// <inheritdoc />
 	public async ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)

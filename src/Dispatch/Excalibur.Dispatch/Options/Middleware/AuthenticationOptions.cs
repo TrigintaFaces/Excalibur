@@ -40,14 +40,23 @@ public sealed class AuthenticationOptions
 	public bool EnableCaching { get; set; } = true;
 
 	/// <summary>
-	/// Gets or sets the duration to cache authentication results.
+	/// Gets or sets the longest time an authentication result is served from cache.
 	/// </summary>
+	/// <remarks>
+	/// An entry never outlives the token it was built from: when the authenticated principal carries an
+	/// <c>exp</c> claim, the entry expires at that instant if it comes first. A token revoked at its issuer is
+	/// still accepted until its entry expires, so this value is also the revocation latency.
+	/// </remarks>
 	/// <value> Default is 5 minutes. </value>
 	public TimeSpan CacheDuration { get; set; } = TimeSpan.FromMinutes(5);
 
 	/// <summary>
 	/// Gets or sets the maximum number of cached authentications.
 	/// </summary>
+	/// <remarks>
+	/// When the cache is full, expired entries are dropped first and otherwise the entry closest to expiry
+	/// makes room. A value of zero or less stores nothing.
+	/// </remarks>
 	/// <value> Default is 1000. </value>
 	public int MaxCacheSize { get; set; } = 1000;
 

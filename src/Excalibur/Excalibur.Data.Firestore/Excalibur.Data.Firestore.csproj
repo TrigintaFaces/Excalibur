@@ -8,6 +8,7 @@
     <!-- AOT: NOT compatible. Google.Cloud.Firestore uses reflection-based attribute mapping for document conversion. -->
     <IsAotCompatible>false</IsAotCompatible>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Google.Cloud.Firestore" />

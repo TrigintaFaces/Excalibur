@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
+
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Data.CosmosDb.Projections;
@@ -53,7 +55,8 @@ public sealed class CosmosDbProjectionRegistrar
 	/// <typeparam name="TProjection">The projection type to store.</typeparam>
 	/// <param name="configureOptions">Optional action to override per-projection options (e.g., container name).</param>
 	/// <returns>This registrar for fluent chaining.</returns>
-	public CosmosDbProjectionRegistrar Add<TProjection>(
+	public CosmosDbProjectionRegistrar Add<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] TProjection>(
 		Action<CosmosDbProjectionStoreOptions>? configureOptions = null)
 		where TProjection : class
 	{

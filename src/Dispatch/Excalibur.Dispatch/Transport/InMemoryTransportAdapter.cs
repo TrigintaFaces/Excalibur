@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Messaging;
 
 using Microsoft.Extensions.Logging;
@@ -39,6 +40,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 
 	private readonly ILogger<InMemoryTransportAdapter> _logger;
 	private readonly InMemoryTransportOptions _options;
+	private readonly TransportMeter? _meter;
 	private readonly Channel<PendingMessage> _messageChannel;
 	private readonly ChannelWriter<PendingMessage> _writer;
 	private readonly ChannelReader<PendingMessage> _reader;
@@ -67,7 +69,16 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 	public InMemoryTransportAdapter(
 		ILogger<InMemoryTransportAdapter> logger,
 		InMemoryTransportOptions? options = null)
+		: this(logger, options, meter: null)
 	{
+	}
+
+	internal InMemoryTransportAdapter(
+		ILogger<InMemoryTransportAdapter> logger,
+		InMemoryTransportOptions? options,
+		TransportMeter? meter)
+	{
+		_meter = meter;
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options ?? new InMemoryTransportOptions();
 
@@ -100,9 +111,46 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 	public IReadOnlyDictionary<string, IDispatchMessage> SentMessages => _sentMessages;
 
 	/// <inheritdoc />
+	public Task<IMessageResult> ReceiveAsync(
+		object transportMessage,
+		IDispatcher dispatcher,
+		CancellationToken cancellationToken) =>
+		ReceiveAsync(transportMessage, dispatcher, messageId: null, cancellationToken);
+
+	/// <summary>
+	/// Receives a message under an identity YOU supply, so a redelivery is recognisable as one.
+	/// </summary>
+	/// <param name="transportMessage">The message to receive. Must be an <see cref="IDispatchMessage"/>.</param>
+	/// <param name="dispatcher">The dispatcher to hand the message to.</param>
+	/// <param name="messageId">
+	/// The transport identity of this delivery. Pass the SAME value to deliver the same message twice.
+	/// When <see langword="null"/>, a fresh identity is generated -- see the remarks before relying on that.
+	/// </param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>The result of message processing.</returns>
+	/// <remarks>
+	/// <para>
+	/// This overload exists because the three-argument <see cref="ITransportAdapter.ReceiveAsync"/> cannot
+	/// express a redelivery. It generates a new identity on every call, so delivering one message twice
+	/// produces two different <see cref="IMessageContext.MessageId"/> values, and anything keyed on that
+	/// identity -- idempotency middleware, an inbox, your own deduplication -- sees two unrelated messages.
+	/// </para>
+	/// <para>
+	/// <b>That matters most in exactly the place this adapter is used.</b> A consumer reaches for an
+	/// in-memory transport to verify that THEIR OWN handler is idempotent. Written against the
+	/// three-argument call, that test delivers the same message twice, observes the handler run twice, and
+	/// passes -- because nothing deduplicated anything. The test cannot fail, and it was written to prove
+	/// the one property it is structurally unable to observe.
+	/// </para>
+	/// <para>
+	/// So: to test deduplication, pass an explicit <paramref name="messageId"/> and pass the same value
+	/// twice. To test that two distinct messages are both processed, pass two different values, or omit it.
+	/// </para>
+	/// </remarks>
 	public async Task<IMessageResult> ReceiveAsync(
 		object transportMessage,
 		IDispatcher dispatcher,
+		string? messageId,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(transportMessage);
@@ -112,7 +160,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 
 		if (!IsRunning)
 		{
-			TransportMeter.RecordError(Name, TransportType, "not_running");
+			_meter?.RecordError(Name, TransportType, "not_running");
 			_ = Interlocked.Increment(ref _failedMessages);
 			return MR.Failed(new MessageProblemDetails
 			{
@@ -127,7 +175,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 
 		if (transportMessage is not IDispatchMessage message)
 		{
-			TransportMeter.RecordError(Name, TransportType, "invalid_message_type");
+			_meter?.RecordError(Name, TransportType, "invalid_message_type");
 			_ = Interlocked.Increment(ref _failedMessages);
 			return MR.Failed(new MessageProblemDetails
 			{
@@ -140,34 +188,37 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 			});
 		}
 
-		var messageId = Guid.NewGuid().ToString();
+		// SUPPLIED IDENTITY WINS, matching the CloudEvents adapters' `cloudEvent.Id ?? NewGuid()` shape.
+		// Minting unconditionally made a redelivery indistinguishable from a new message, which is the one
+		// thing a consumer uses an in-memory transport to check.
+		var deliveryId = messageId ?? Guid.NewGuid().ToString();
 		var messageType = message.GetType().Name;
-		LogReceivingMessage(messageId, messageType);
+		LogReceivingMessage(deliveryId, messageType);
 
 		_ = Interlocked.Increment(ref _totalMessages);
 
 		try
 		{
-			var context = new MessageContext(message, dispatcher is IServiceProvider sp ? sp : new EmptyServiceProvider())
+			var context = new MessageContext(message, dispatcher is IServiceProvider sp ? sp : MessageContext.SharedEmptyServiceProvider)
 			{
-				MessageId = messageId,
+				MessageId = deliveryId,
 			};
 			context.SetMessageType(MessageNameHelper.GetDeclaredName(message.GetType()));
 			context.SetReceivedTimestampUtc(DateTimeOffset.UtcNow);
+			context.SetMessageDirection(MessageDirection.Inbound);
 
 			var result = await dispatcher.DispatchAsync(message, context, cancellationToken).ConfigureAwait(false);
 
-			TransportMeter.RecordMessageReceived(Name, TransportType, messageType);
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed);
 			_ = Interlocked.Increment(ref _successfulMessages);
 
 			return result;
 		}
 		catch (Exception ex)
 		{
-			LogMessageProcessingFailed(messageId, ex);
-			TransportMeter.RecordError(Name, TransportType, "processing_failed");
-			TransportMeter.RecordReceiveDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+			LogMessageProcessingFailed(deliveryId, ex);
+			_meter?.RecordError(Name, TransportType, "processing_failed");
+			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed, "processing_failed");
 			_ = Interlocked.Increment(ref _failedMessages);
 
 			return MR.Failed(new MessageProblemDetails
@@ -197,7 +248,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 
 		if (!IsRunning)
 		{
-			TransportMeter.RecordError(Name, TransportType, "not_running");
+			_meter?.RecordError(Name, TransportType, "not_running");
 			throw new InvalidOperationException(
 				Resources.InMemoryTransportAdapter_NotRunning);
 		}
@@ -209,8 +260,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 		// Store the message for testing verification
 		_sentMessages[messageId] = message;
 
-		TransportMeter.RecordMessageSent(Name, TransportType, messageType);
-		TransportMeter.RecordSendDuration(Name, TransportType, stopwatch.Elapsed.TotalMilliseconds);
+		_meter?.RecordOperationDuration(TransportType, TransportMeter.Send, stopwatch.Elapsed);
 
 		return Task.CompletedTask;
 	}
@@ -231,8 +281,8 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 		_processingTask = ProcessMessagesAsync(_processingCts.Token);
 
 		// Record transport start metrics
-		TransportMeter.RecordTransportStarted(Name, TransportType);
-		TransportMeter.UpdateTransportState(Name, TransportType, isConnected: true);
+		_meter?.RecordTransportStarted(Name, TransportType);
+		_meter?.UpdateTransportState(Name, TransportType, isConnected: true);
 
 		await Task.CompletedTask.ConfigureAwait(false);
 	}
@@ -249,8 +299,8 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 		IsRunning = false;
 
 		// Record transport stop metrics
-		TransportMeter.RecordTransportStopped(Name, TransportType);
-		TransportMeter.UpdateTransportState(Name, TransportType, isConnected: false);
+		_meter?.RecordTransportStopped(Name, TransportType);
+		_meter?.UpdateTransportState(Name, TransportType, isConnected: false);
 
 		await (_processingCts?.CancelAsync() ?? Task.CompletedTask).ConfigureAwait(false);
 		_ = _writer.TryComplete();
@@ -423,7 +473,7 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 		}
 
 		// Clean up metrics tracking
-		TransportMeter.RemoveTransport(Name);
+		_meter?.RemoveTransport(Name);
 
 		GC.SuppressFinalize(this);
 	}
@@ -468,15 +518,6 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 	[LoggerMessage(DeliveryEventId.InMemoryProcessingFailed, LogLevel.Error,
 		"Failed to process message {MessageId}")]
 	private partial void LogMessageProcessingFailed(string messageId, Exception ex);
-
-	/// <summary>
-	/// Minimal service provider implementation for when no service provider is available.
-	/// </summary>
-	private sealed class EmptyServiceProvider : IServiceProvider
-	{
-		/// <inheritdoc />
-		public object? GetService(Type serviceType) => null;
-	}
 }
 
 /// <summary>

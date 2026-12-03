@@ -27,10 +27,11 @@ internal sealed class TelemetryIdentityMapStoreDecorator : IIdentityMapStore, ID
 	/// </summary>
 	/// <param name="inner">The inner identity map store to decorate.</param>
 	/// <param name="meterFactory">The meter factory for creating instruments.</param>
-	public TelemetryIdentityMapStoreDecorator(IIdentityMapStore inner, IMeterFactory? meterFactory = null)
+	public TelemetryIdentityMapStoreDecorator(IIdentityMapStore inner, IMeterFactory meterFactory)
 	{
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
-		_meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		_meter = meterFactory.Create(MeterName);
 
 		_operationsCounter = _meter.CreateCounter<long>(
 			"excalibur.identitymap.operations",

@@ -44,6 +44,7 @@
     <PackageReference Include="AWSSDK.SQS" />
     <!-- Azure Service Bus for fixture -->
     <PackageReference Include="Azure.Messaging.ServiceBus" />
+    <PackageReference Include="Microsoft.Azure.Cosmos" />
     <!-- Database Drivers for Test Fixtures (Required by SqlServerContainerFixture, PostgresContainerFixture) -->
     <!-- NOTE: These are NOT in core Dispatch anymore (Sprint 306 T3.X-2). Tests need them directly. -->
     <PackageReference Include="Microsoft.Data.SqlClient" />

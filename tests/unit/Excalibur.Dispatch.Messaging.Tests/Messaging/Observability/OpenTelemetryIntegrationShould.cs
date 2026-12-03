@@ -54,7 +54,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 		// Arrange
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(100) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -106,7 +106,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -159,7 +159,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(100) });
 
 		_disposables.Add(processor);
@@ -206,7 +206,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(500) }))
 		{
 			await processor.AddAsync("item1", CancellationToken.None).ConfigureAwait(false);
@@ -233,7 +233,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 		// Arrange
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -299,7 +299,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 		// Arrange
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -355,7 +355,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(100) });
 
 		_disposables.Add(processor);
@@ -411,7 +411,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 			BatchKeySelector = _ => "test-batch-key",
 		};
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -475,7 +475,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 				_ = batchProcessed.TrySetResult();
 				return ValueTask.CompletedTask;
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromSeconds(10) });
 
 		_disposables.Add(processor);
@@ -521,7 +521,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage
 		{
@@ -641,7 +641,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		foreach (var scenario in testScenarios)
 		{
@@ -709,7 +709,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 				await Task.Yield();
 				_ = completionSignal.TrySetResult(true);
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 3, MaxBatchDelay = TimeSpan.FromMilliseconds(200) });
 
 		_disposables.Add(processor);
@@ -764,7 +764,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage
 		{
@@ -827,7 +827,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 		// Arrange
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) };
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext
@@ -934,7 +934,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 				_ = completionSignal.TrySetResult(true);
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromMilliseconds(50) });
 
 		_disposables.Add(processor);
@@ -1012,7 +1012,7 @@ public sealed class OpenTelemetryIntegrationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_processorLogger,
+			_processorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromSeconds(5) });
 
 		_disposables.Add(processor);

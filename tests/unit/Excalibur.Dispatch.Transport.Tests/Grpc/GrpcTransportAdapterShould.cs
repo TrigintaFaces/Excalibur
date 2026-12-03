@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Transport.Grpc;
 
@@ -19,6 +21,8 @@ namespace Excalibur.Dispatch.Transport.Tests.Grpc;
 [Trait(TraitNames.Component, TestComponents.Transport)]
 public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 {
+	private static readonly DispatchJsonSerializer Serializer = new();
+
 	private readonly GrpcChannel _channel;
 	private readonly ITransportSender _fakeSender;
 	private readonly GrpcTransportAdapter _sut;
@@ -30,6 +34,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 		_sut = new GrpcTransportAdapter(
 			_channel,
 			_fakeSender,
+			Serializer,
 			NullLogger<GrpcTransportAdapter>.Instance);
 	}
 
@@ -47,7 +52,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 	{
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		Should.Throw<ArgumentNullException>(() =>
-			new GrpcTransportAdapter(null!, _fakeSender, NullLogger<GrpcTransportAdapter>.Instance));
+			new GrpcTransportAdapter(null!, _fakeSender, Serializer, NullLogger<GrpcTransportAdapter>.Instance));
 	}
 
 	[Fact]
@@ -55,7 +60,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 	{
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		Should.Throw<ArgumentNullException>(() =>
-			new GrpcTransportAdapter(channel, null!, NullLogger<GrpcTransportAdapter>.Instance));
+			new GrpcTransportAdapter(channel, null!, Serializer, NullLogger<GrpcTransportAdapter>.Instance));
 	}
 
 	[Fact]
@@ -64,7 +69,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		var sender = A.Fake<ITransportSender>();
 		Should.Throw<ArgumentNullException>(() =>
-			new GrpcTransportAdapter(channel, sender, null!));
+			new GrpcTransportAdapter(channel, sender, Serializer, null!));
 	}
 
 	#endregion
@@ -230,6 +235,24 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 			_sut.ReceiveAsync("not-a-message", dispatcher, CancellationToken.None));
 	}
 
+	[Fact]
+	public async Task ReceiveAsync_DispatchesWithAContextMarkedAsReceived()
+	{
+		// Arrange
+		var dispatcher = A.Fake<IDispatcher>();
+		IMessageContext? dispatchedWith = null;
+		_ = A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Invokes((IDispatchMessage _, IMessageContext context, CancellationToken _) => dispatchedWith = context)
+			.Returns(new ValueTask<IMessageResult>(A.Fake<IMessageResult>()));
+
+		// Act
+		_ = await _sut.ReceiveAsync(A.Fake<IDispatchMessage>(), dispatcher, CancellationToken.None);
+
+		// Assert -- security middleware verifies only what a receive path marked as received
+		dispatchedWith.ShouldNotBeNull();
+		dispatchedWith.GetMessageDirection().ShouldBe(MessageDirection.Inbound);
+	}
+
 	#endregion
 
 	#region SendAsync Validation
@@ -344,7 +367,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		var sender = A.Fake<ITransportSender>();
 		var adapter = new GrpcTransportAdapter(
-			channel, sender, NullLogger<GrpcTransportAdapter>.Instance);
+			channel, sender, Serializer, NullLogger<GrpcTransportAdapter>.Instance);
 
 		await adapter.StartAsync(CancellationToken.None);
 		adapter.IsRunning.ShouldBeTrue();
@@ -363,7 +386,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		var sender = A.Fake<ITransportSender>();
 		var adapter = new GrpcTransportAdapter(
-			channel, sender, NullLogger<GrpcTransportAdapter>.Instance);
+			channel, sender, Serializer, NullLogger<GrpcTransportAdapter>.Instance);
 
 		// Act -- double dispose should not throw
 		await adapter.DisposeAsync();
@@ -378,7 +401,7 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 		var sender = A.Fake<ITransportSender>(o =>
 			o.Implements<IAsyncDisposable>());
 		var adapter = new GrpcTransportAdapter(
-			channel, sender, NullLogger<GrpcTransportAdapter>.Instance);
+			channel, sender, Serializer, NullLogger<GrpcTransportAdapter>.Instance);
 
 		// Act
 		await adapter.DisposeAsync();
@@ -420,14 +443,46 @@ public sealed class GrpcTransportAdapterShould : IAsyncDisposable
 
 		var body = System.Text.Json.JsonDocument.Parse(sent!.Body);
 
-		body.RootElement.TryGetProperty(nameof(PayloadBearingMessage.Amount), out var amount)
+		body.RootElement.TryGetProperty("amount", out var amount)
 			.ShouldBeTrue(
 				$"the body carried no Amount. Serializing the declared interface emits an empty object, so "
 				+ $"the payload never reaches the far side. Body was: {System.Text.Encoding.UTF8.GetString(sent.Body.Span)}");
 
 		amount.GetInt32().ShouldBe(42);
 
-		body.RootElement.GetProperty(nameof(PayloadBearingMessage.Label)).GetString().ShouldBe("hunt-order");
+		body.RootElement.GetProperty("label").GetString().ShouldBe("hunt-order");
+	}
+
+	/// <summary>
+	/// The body is written by the registered message serializer, the one a Native AOT application gives its
+	/// generated JSON metadata, and not by reflection-based JsonSerializer defaults.
+	/// </summary>
+	[Fact]
+	public async Task SendAsync_SerializeThroughTheRegisteredMessageSerializer()
+	{
+		TransportMessage? sent = null;
+		_ = A.CallTo(() => _fakeSender.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
+			.Invokes((TransportMessage m, CancellationToken _) => sent = m)
+			.Returns(Task.FromResult(SendResult.Success("accepted-1")));
+		using var upper = new DispatchJsonSerializer(
+			options => options.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseUpper);
+		await using var adapter = new GrpcTransportAdapter(
+			_channel, _fakeSender, upper, NullLogger<GrpcTransportAdapter>.Instance);
+
+		await adapter.SendAsync(
+			new PayloadBearingMessage { Amount = 7, Label = "x" }, "destination", A.Fake<IMessageContext>(), CancellationToken.None);
+
+		_ = sent.ShouldNotBeNull();
+		System.Text.Json.JsonDocument.Parse(sent.Body).RootElement.GetProperty("AMOUNT").GetInt32().ShouldBe(7);
+	}
+
+	[Fact]
+	public void SendAsync_CarryNoTrimWarningSuppression()
+	{
+		var send = typeof(GrpcTransportAdapter).GetMethod(nameof(GrpcTransportAdapter.SendAsync))!;
+
+		send.GetCustomAttributes(typeof(System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute), inherit: false)
+			.ShouldBeEmpty();
 	}
 
 	/// <summary>

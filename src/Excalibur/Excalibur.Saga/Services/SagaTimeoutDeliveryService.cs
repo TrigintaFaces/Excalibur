@@ -48,6 +48,7 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 	private readonly SagaTimeoutOptions _options;
 	private readonly ISagaTypeRegistry _typeRegistry;
 	private readonly SagaTimeoutFailureDelivery _failures;
+	private readonly TimeProvider _clock;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SagaTimeoutDeliveryService"/> class.
@@ -71,8 +72,9 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_typeRegistry = typeRegistry ?? throw new ArgumentNullException(nameof(typeRegistry));
+		_clock = _serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
 		_failures = new SagaTimeoutFailureDelivery(_timeoutStore,
-			_serviceProvider.GetService<IMessageFailureClassifier>() ?? new DefaultMessageFailureClassifier(), _logger, _options.BatchSize);
+			_serviceProvider.GetService<IMessageFailureClassifier>() ?? new DefaultMessageFailureClassifier(), _logger, _options.BatchSize, _clock);
 	}
 
     /// <inheritdoc />
@@ -111,7 +113,7 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 
 			try
 			{
-				await Task.Delay(_options.PollInterval, stoppingToken).ConfigureAwait(false);
+				await Task.Delay(_options.PollInterval, _clock, stoppingToken).ConfigureAwait(false);
 			}
 			catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 			{
@@ -134,7 +136,7 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 		// multi-instance deployment two SagaTimeoutDeliveryService instances polling concurrently
 		// never claim (and therefore never deliver) the same due timeout.
 		var claimedTimeouts = await _timeoutStore
-			.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, _options.BatchSize, cancellationToken)
+			.ClaimDueTimeoutsAsync(_clock.GetUtcNow(), _options.BatchSize, cancellationToken)
 			.ConfigureAwait(false);
 
 		if (claimedTimeouts.Count == 0)
@@ -149,20 +151,33 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 			LogProcessingTimeouts(claimedTimeouts.Count);
 		}
 
-		foreach (var claim in claimedTimeouts)
+		// The batch shares one lease but is delivered one timeout at a time. Every timeout after the first has
+		// its lease restarted just before its own delivery, so the lease bounds one delivery rather than the
+		// whole batch, and a timeout another processor re-claimed in the meantime is skipped, not delivered twice.
+		var renewal = _timeoutStore.GetService(typeof(ISagaTimeoutClaimRenewal)) as ISagaTimeoutClaimRenewal;
+		for (var index = 0; index < claimedTimeouts.Count; index++)
 		{
 			if (cancellationToken.IsCancellationRequested)
 			{
 				break;
 			}
 
-			await DeliverTimeoutAsync(claim, cancellationToken).ConfigureAwait(false);
+			await DeliverTimeoutAsync(claimedTimeouts[index], index == 0 ? null : renewal, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
+	// Kept out of DeliverTimeoutAsync so the dispatcher's ValueTask awaiter types do not count against its coupling budget.
+	private static Task<IMessageResult> DispatchTimeoutAsync(
+		IDispatcher dispatcher,
+		IDispatchMessage message,
+		IMessageContext context,
+		CancellationToken cancellationToken) =>
+		dispatcher.DispatchAsync(message, context, cancellationToken).AsTask();
+
 	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("JSON deserialization may require types that cannot be statically analyzed")]
 	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("JSON deserialization may require runtime code generation")]
-	private async Task DeliverTimeoutAsync(ClaimedSagaTimeout claim, CancellationToken cancellationToken)
+	private async Task DeliverTimeoutAsync(
+		ClaimedSagaTimeout claim, ISagaTimeoutClaimRenewal? renewal, CancellationToken cancellationToken)
 	{
 		var timeout = claim.Timeout;
 		using var activity = SagaActivitySource.StartActivity("DeliverTimeout");
@@ -191,12 +206,18 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 		// from caller input (Scoped); read back off a stored row it is the legitimate term for the partition,
 		// which is exactly what FromStoredValue returns here.
 		var partition = KeyedTenantPartition.FromStoredValue(timeout.TenantId);
-		using var tenantScope = TenantContextHolder.BeginScope(partition.TenantId);
+		using var tenantScope = TenantContextHolder.BeginStoredScope(partition.TenantId);
 		_ = (activity?.SetTag("tenant.id", partition.TenantId));
 
 		var dispatchSucceeded = false;
 		try
 		{
+            // Renewed inside the tenant scope, which the store's ownership test addresses, like retirement.
+            if (renewal is not null && !await renewal.TryRenewClaimAsync(claim, cancellationToken).ConfigureAwait(false))
+            {
+                LogTimeoutClaimSuperseded(timeout.TimeoutId, timeout.SagaId);
+                return;
+            }
             if (await _failures.SuppressPendingAsync(claim, cancellationToken).ConfigureAwait(false)) { return; }
             // Keep polling/rebinding existing pending work at capacity, but do not dispatch another
             // new source whose failure could retain an unbounded payload backlog. No ack/delete:
@@ -254,7 +275,7 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 				SagaTimeoutDeliveryMetadata.Write(context, originalDelivery);
 			}
 			context.SetMessageType(timeout.TimeoutType);
-			context.SetReceivedTimestampUtc(DateTimeOffset.UtcNow);
+			context.SetReceivedTimestampUtc(_clock.GetUtcNow());
 
 			// The TenantContextHolder.BeginScope(...) above establishes the timeout's own tenant --
 			// partition.TenantId, which for an estate-wide timeout is the partition's own reserved
@@ -267,7 +288,7 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 			// tenant or deliberately absent -- never converting the untenanted case into a false owner.
 			context.ApplyAmbientTenantFallback();
 
-			var result = await dispatcher.DispatchAsync(dispatchMessage, context, cancellationToken).ConfigureAwait(false);
+			var result = await DispatchTimeoutAsync(dispatcher, dispatchMessage, context, cancellationToken).ConfigureAwait(false);
 
             // An untyped failed result carries no canonical retry evidence. Preserve it as Unknown,
             // with diagnostic text only; do not infer a kind from strings or fabricate an exception.
@@ -341,9 +362,13 @@ internal sealed partial class SagaTimeoutDeliveryService : BackgroundService
 		"Delivered timeout {TimeoutId} to saga {SagaId}")]
 	private partial void LogTimeoutDelivered(string timeoutId, string sagaId);
 
-	[LoggerMessage(SagaEventId.TimeoutRetirementSuperseded, LogLevel.Information,
-		"Timeout {TimeoutId} for saga {SagaId} was delivered but could not be retired: this processor's claim was superseded, so a live claimant now owns it")]
+	[LoggerMessage(SagaEventId.TimeoutRetirementSuperseded, LogLevel.Debug,
+		"Timeout {TimeoutId} for saga {SagaId} was delivered and its row was already gone, so this processor retired nothing: the saga consumed or cancelled it, or another processor re-claimed it")]
 	private partial void LogTimeoutRetirementSuperseded(string timeoutId, string sagaId);
+
+	[LoggerMessage(SagaEventId.TimeoutClaimSuperseded, LogLevel.Information,
+		"Timeout {TimeoutId} for saga {SagaId} was not delivered: another processor took over its claim while earlier timeouts in the batch were delivered")]
+	private partial void LogTimeoutClaimSuperseded(string timeoutId, string sagaId);
 
 	[LoggerMessage(SagaEventId.TimeoutDeliveryFailed, LogLevel.Error,
 		"Failed to deliver timeout {TimeoutId} to saga {SagaId}")]

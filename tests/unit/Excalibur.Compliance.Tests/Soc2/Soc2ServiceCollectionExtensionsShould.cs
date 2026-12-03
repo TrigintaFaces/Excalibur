@@ -12,8 +12,34 @@ namespace Excalibur.Compliance.Tests.Soc2;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Compliance")]
+[Trait("Pattern", "Contract")]
 public sealed class Soc2ServiceCollectionExtensionsShould
 {
+    [Fact]
+    public async Task ResolveBothScopedServicesAndReportUnassessedControlsHonestly()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSoc2Compliance();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        var controls = scope.ServiceProvider.GetRequiredService<IControlValidationService>();
+        var compliance = scope.ServiceProvider.GetRequiredService<ISoc2ComplianceService>();
+        var result = await controls.ValidateControlAsync("unregistered-control", CancellationToken.None);
+        result.ControlId.ShouldBe("unregistered-control");
+        result.IsConfigured.ShouldBeFalse();
+        result.EffectivenessScore.ShouldBe(ControlEffectiveness.Unverified);
+        var status = await compliance.GetComplianceStatusAsync("consumer-tenant", CancellationToken.None);
+        status.TenantId.ShouldBe("consumer-tenant");
+        status.OverallLevel.ShouldBe(ComplianceLevel.Unknown);
+        scope.ServiceProvider.GetRequiredService<IControlValidationService>().ShouldBeSameAs(controls);
+        scope.ServiceProvider.GetRequiredService<ISoc2ComplianceService>().ShouldBeSameAs(compliance);
+        await using var other = provider.CreateAsyncScope();
+        other.ServiceProvider.GetRequiredService<IControlValidationService>().ShouldNotBeSameAs(controls);
+        other.ServiceProvider.GetRequiredService<ISoc2ComplianceService>().ShouldNotBeSameAs(compliance);
+    }
+
 	[Fact]
 	public void RegisterSoc2ComplianceServices()
 	{

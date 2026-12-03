@@ -64,10 +64,12 @@ GoogleCloudFunctions/
 ### Run Locally with Functions Framework
 
 ```bash
-# From sample directory
-dotnet run
+# From sample directory. The project contains three functions, so name the one to host:
+# a bare `dotnet run` stops with "Multiple Cloud Function types found".
+dotnet run -- --target GoogleCloudFunctionsSample.Functions.HttpFunction
 
 # The function will be available at http://localhost:8080
+# Host PubSubFunction or ScheduledFunction the same way, or set the FUNCTION_TARGET environment variable.
 ```
 
 ### Test HTTP Function

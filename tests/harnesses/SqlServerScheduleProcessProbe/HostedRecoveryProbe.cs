@@ -46,7 +46,7 @@ internal static class HostedRecoveryProbe
                 jsonContext: HostedProbeJsonContext.Default,
                 bufferManager: services.GetService<IPooledBufferService>()));
             builder.Services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
-            builder.Services.AddTimeAwareScheduling(options => options.PollInterval = TimeSpan.FromMilliseconds(100));
+            builder.Services.AddTimeAwareScheduling();
             builder.Services.Configure<SchedulerOptions>(options =>
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(100);
@@ -251,23 +251,23 @@ public sealed class HostedRecoveryDocumentHandler(HostedProbeState state, Hosted
 {
     private IMessageContext? _context;
     public void SetContext(IMessageContext context) => _context = context;
-    public async Task HandleAsync(HostedRecoveryDocument document, CancellationToken cancellationToken)
+    public async Task HandleAsync(HostedRecoveryDocument document, IMessageContext context, CancellationToken cancellationToken)
     {
         var invocation = state.RecordInvocation();
         try
         {
-            var context = _context ?? throw new InvalidOperationException("Missing handler context.");
+            var injectedContext = _context ?? throw new InvalidOperationException("Missing handler injectedContext.");
             if (document.RunId != state.RunId || document.Payload != HostedProbeState.Payload
                 || document.TenantId != state.Tenant || document.CorrelationId != state.RunId
-                || context.GetTenantId() != state.Tenant || TenantContextHolder.Current != state.Tenant
-                || context.CorrelationId != state.RunId.ToString() || scope.Id == Guid.Empty || scope.IsDisposed)
+                || injectedContext.GetTenantId() != state.Tenant || TenantContextHolder.Current != state.Tenant
+                || injectedContext.CorrelationId != state.RunId.ToString() || scope.Id == Guid.Empty || scope.IsDisposed)
             {
                 throw new InvalidOperationException("Hosted payload/context/scope mismatch.");
             }
             await state.Ready.Task.WaitAsync(cancellationToken);
             if (invocation == 1)
             {
-                state.Write("handler-entered", scope.Id, context.GetTenantId(), TenantContextHolder.Current, context.CorrelationId);
+                state.Write("handler-entered", scope.Id, injectedContext.GetTenantId(), TenantContextHolder.Current, injectedContext.CorrelationId);
                 state.Entered.TrySetResult();
             }
             // Duplicate delivery remains permitted; each invocation validates and faults independently.

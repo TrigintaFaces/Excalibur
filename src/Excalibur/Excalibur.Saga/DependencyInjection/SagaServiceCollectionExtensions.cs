@@ -269,8 +269,9 @@ public static class SagaServiceCollectionExtensions
 		// Ensure core saga services are registered
 		_ = services.AddExcaliburSaga();
 
-		// Register the saga as scoped
-		services.TryAddScoped<TSaga>();
+		// The saga type itself is not registered as a service. A saga is constructed over the state loaded
+		// for one event, so nothing can resolve it from the container, and a descriptor for it could not be
+		// constructed by a container that validates its registrations.
 
 		// Retrieve the instance-scoped registration accumulator from the service collection.
 		var pending = GetPendingRegistrations(services);

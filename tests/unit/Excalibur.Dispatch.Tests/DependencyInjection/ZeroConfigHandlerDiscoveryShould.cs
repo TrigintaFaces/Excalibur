@@ -177,11 +177,11 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 
 	internal sealed class ZeroConfigProbeHandler : IActionHandler<ZeroConfigProbeAction>
 	{
-		public Task HandleAsync(ZeroConfigProbeAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ZeroConfigProbeAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(message);
 			message.Handled = true;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -193,11 +193,11 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 	/// <summary>The handler the consumer registers by hand.</summary>
 	internal sealed class ExplicitOverrideHandler : IActionHandler<ZeroConfigOverriddenAction>
 	{
-		public Task HandleAsync(ZeroConfigOverriddenAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ZeroConfigOverriddenAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(message);
 			message.HandledBy = nameof(ExplicitOverrideHandler);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -207,11 +207,11 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 	/// </summary>
 	internal sealed class ScannedLoserHandler : IActionHandler<ZeroConfigOverriddenAction>
 	{
-		public Task HandleAsync(ZeroConfigOverriddenAction message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ZeroConfigOverriddenAction message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(message);
 			message.HandledBy = nameof(ScannedLoserHandler);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

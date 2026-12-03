@@ -26,12 +26,12 @@ internal sealed class DispatchPipeline(
 	/// Strategy for determining middleware applicability.
 	/// </summary>
 	private readonly IMiddlewareApplicabilityStrategy _applicabilityStrategy = applicabilityStrategy ?? new DefaultMiddlewareApplicabilityStrategy();
-	private readonly ConcurrentDictionary<MessageKinds, IDispatchMiddleware[]> _customFilteredMiddlewareCache = new();
+	private readonly ConcurrentDictionary<MessageKinds, ChainExecutor> _customFilteredMiddlewareCache = new();
 
 	/// <summary>
-	/// Cache filtered middleware arrays per message type to avoid repeated filtering.
+	/// Cache immutable executors per message type to avoid repeated filtering and continuation binding.
 	/// </summary>
-	private readonly ConcurrentDictionary<Type, IDispatchMiddleware[]> _filteredMiddlewareCache = new();
+	private readonly ConcurrentDictionary<Type, ChainExecutor> _filteredMiddlewareCache = new();
 
 	/// <summary>
 	/// Executes the middleware pipeline for the provided message.
@@ -58,30 +58,22 @@ internal sealed class DispatchPipeline(
 			return nextDelegate(message, context, cancellationToken);
 		}
 
-		// Get filtered middleware for this message type (cached for performance)
+		// Get the filtered executor using the existing applicability cache key.
 		var applicableMiddleware = _applicabilityStrategy is DefaultMiddlewareApplicabilityStrategy
 			? GetApplicableMiddleware(message.GetType())
 			: _customFilteredMiddlewareCache.GetOrAdd(_applicabilityStrategy.DetermineMessageKinds(message),
-				static (kinds, self) => FilterMiddlewareByApplicability(self._ordered, self._applicabilityStrategy, kinds), this);
+				static (kinds, self) => new ChainExecutor(
+                    FilterMiddlewareByApplicability(self._ordered, self._applicabilityStrategy, kinds), captureSynchronousExceptions: true), this);
 
 		// Optimize for no applicable middleware
-		if (applicableMiddleware.Length == 0)
+		if (!applicableMiddleware.HasMiddleware)
 		{
 			return nextDelegate(message, context, cancellationToken);
 		}
 
-		// Each continuation receives its own state copy, including retry branches.
-		var state = new PipelineState
-		{
-			Middlewares = applicableMiddleware,
-			Message = message,
-			Context = context,
-			FinalDelegate = nextDelegate,
-			CancellationToken = cancellationToken,
-			Index = 0,
-		};
-
-		return ExecuteNextAsync(state);
+        // Reuse the existing immutable executor. Stable terminal identity reuses its bound
+        // continuations without sharing mutable request state between retries or dispatches.
+        return applicableMiddleware.InvokeAsync(message, context, nextDelegate, cancellationToken);
 	}
 
 	/// <summary>
@@ -95,36 +87,6 @@ internal sealed class DispatchPipeline(
 	{
 		_filteredMiddlewareCache.Clear();
 		_customFilteredMiddlewareCache.Clear();
-	}
-
-	/// <summary>
-	/// Executes the next middleware in the pipeline using a state machine approach.
-	/// </summary>
-	private static async ValueTask<IMessageResult> ExecuteNextAsync(PipelineState state)
-	{
-		// Check if we've reached the end of the pipeline
-		if (state.Index >= state.Middlewares.Length)
-		{
-			return await state.FinalDelegate(state.Message, state.Context, state.CancellationToken).ConfigureAwait(false);
-		}
-
-		// Get current middleware and increment index for next call
-		var currentMiddleware = state.Middlewares[state.Index];
-		state.Index++;
-
-		// Execute current middleware with continuation to next
-		return await currentMiddleware.InvokeAsync(
-			state.Message,
-			state.Context,
-			(msg, ctx, ct) =>
-			{
-				var nextState = state;
-				nextState.Message = msg;
-				nextState.Context = ctx;
-				nextState.CancellationToken = ct;
-				return ExecuteNextAsync(nextState);
-			},
-			state.CancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -157,7 +119,7 @@ internal sealed class DispatchPipeline(
 		"IL2067:Target method's parameter does not satisfy 'DynamicallyAccessedMembersAttribute' in call to target method. The source value does not have matching annotations.",
 		Justification =
 			"The message type is used as a dictionary key and for determining message kinds. No dynamic member access or reflection is performed on the type itself.")]
-	private IDispatchMiddleware[] GetApplicableMiddleware(Type messageType) =>
+	private ChainExecutor GetApplicableMiddleware(Type messageType) =>
 
 		// Use cache to avoid repeated filtering per message type
 		_filteredMiddlewareCache.GetOrAdd(
@@ -166,24 +128,13 @@ internal sealed class DispatchPipeline(
 			{
 				if (self._ordered.All(static middleware => middleware.ApplicableMessageKinds == MessageKinds.All))
 				{
-					return self._ordered;
+					return new ChainExecutor(self._ordered, captureSynchronousExceptions: true);
 				}
 
 				var messageKinds = DefaultMiddlewareApplicabilityStrategy.DetermineMessageKinds(key);
-				return FilterMiddlewareByApplicability(self._ordered, self._applicabilityStrategy, messageKinds);
+				return new ChainExecutor(FilterMiddlewareByApplicability(self._ordered, self._applicabilityStrategy, messageKinds),
+                    captureSynchronousExceptions: true);
 			},
 			this);
 
-	/// <summary>
-	/// Per-continuation state. The continuation captures this value; it is not allocation-free.
-	/// </summary>
-	private struct PipelineState
-	{
-		public IDispatchMiddleware[] Middlewares;
-		public IDispatchMessage Message;
-		public IMessageContext Context;
-		public DispatchRequestDelegate FinalDelegate;
-		public CancellationToken CancellationToken;
-		public int Index;
-	}
 }

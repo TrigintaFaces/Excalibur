@@ -187,7 +187,7 @@ public sealed class ADeferredErasureIsReturnedToTheQueueShould
 
 	private static void Hold_is(ErasureLifecycleHarness harness, LegalHoldCheckResult result) =>
 		A.CallTo(() => harness.LegalHolds.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(result));
 
 	private static InMemoryErasureStore NewStore() =>
@@ -241,7 +241,7 @@ public sealed class ADeferredErasureIsReturnedToTheQueueShould
 	{
 		var holds = A.Fake<ILegalHoldService>();
 		_ = A.CallTo(() => holds.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(check));
 
 		return new ErasureHoldReevaluationProcessor(

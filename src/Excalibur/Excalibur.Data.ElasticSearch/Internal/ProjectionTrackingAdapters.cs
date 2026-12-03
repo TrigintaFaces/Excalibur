@@ -4,15 +4,14 @@
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
-using Elastic.Clients.Elasticsearch.QueryDsl;
 
 #pragma warning disable CS8604 // Possible null reference argument -- Elastic client API nullability annotations are overly strict for query builder lambdas
 
 namespace Excalibur.Data.ElasticSearch.Internal;
 
 /// <summary>
-/// Default <see cref="IProjectionEventIngest"/> implementation forwarding to
-/// <c>ElasticsearchClient.IndexAsync</c>.
+/// Default <see cref="IProjectionEventIngest"/> implementation. Stores each document through
+/// <see cref="ManagementDocumentTransport"/>, as JSON this package serializes itself.
 /// </summary>
 internal sealed class ProjectionEventIngestAdapter : IProjectionEventIngest
 {
@@ -36,20 +35,23 @@ internal sealed class ProjectionEventIngestAdapter : IProjectionEventIngest
 
 	public async Task<bool> IndexWriteEventAsync(WriteEventDocument document, string id, CancellationToken cancellationToken)
 	{
-		var response = await _inner.IndexAsync(document, idx => idx.Index(_writeIndexName).Id(id), cancellationToken).ConfigureAwait(false);
-		return response.IsValidResponse;
+		return await ManagementDocumentTransport
+			.IndexAsync(_inner, _writeIndexName, id, document, ProjectionManagementJsonContext.Default.WriteEventDocument, cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	public async Task<bool> IndexReadEventAsync(ReadEventDocument document, string id, CancellationToken cancellationToken)
 	{
-		var response = await _inner.IndexAsync(document, idx => idx.Index(_readIndexName).Id(id), cancellationToken).ConfigureAwait(false);
-		return response.IsValidResponse;
+		return await ManagementDocumentTransport
+			.IndexAsync(_inner, _readIndexName, id, document, ProjectionManagementJsonContext.Default.ReadEventDocument, cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	public async Task<bool> IndexCheckpointAsync(ProjectionCheckpointDocument document, string projectionType, CancellationToken cancellationToken)
 	{
-		var response = await _inner.IndexAsync(document, idx => idx.Index(_checkpointIndexName).Id(projectionType), cancellationToken).ConfigureAwait(false);
-		return response.IsValidResponse;
+		return await ManagementDocumentTransport
+			.IndexAsync(_inner, _checkpointIndexName, projectionType, document, ProjectionManagementJsonContext.Default.ProjectionCheckpointDocument, cancellationToken)
+			.ConfigureAwait(false);
 	}
 }
 
@@ -78,35 +80,48 @@ internal sealed class ProjectionEventLookupAdapter : IProjectionEventLookup
 
 	public async Task<WriteEventDocument?> GetWriteEventByIdAsync(string eventId, CancellationToken cancellationToken)
 	{
-		var response = await _inner.GetAsync<WriteEventDocument>(_writeIndexName, eventId, cancellationToken).ConfigureAwait(false);
-		return response is { IsValidResponse: true, Found: true } ? response.Source : null;
+		return await ManagementDocumentTransport
+			.GetAsync(_inner, _writeIndexName, eventId, ProjectionManagementJsonContext.Default.WriteEventDocument, cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	public async Task<ReadEventDocument?> GetLatestReadForProjectionAsync(string projectionType, CancellationToken cancellationToken)
 	{
-		var response = await _inner.SearchAsync<ReadEventDocument>(s => s
-				.Index(_readIndexName)
-				.Size(1)
-				.Query(q => q.Term(t => t.Field("projectionType").Value(projectionType)))
-				.Sort(ss => ss.Field(f => f.Field("readTimestamp").Order(SortOrder.Desc))),
-			cancellationToken).ConfigureAwait(false);
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				_readIndexName,
+				writer =>
+				{
+					writer.WriteNumber("size", 1);
+					writer.WritePropertyName("query");
+					ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", projectionType);
+					ManagementDocumentTransport.WriteSort(writer, "readTimestamp", descending: true);
+				},
+				ProjectionManagementJsonContext.Default.ReadEventDocument,
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		return response.Documents?.FirstOrDefault();
+		return documents is { Count: > 0 } ? documents[0] : null;
 	}
 
 	public async Task<IReadOnlyList<string>> GetProjectionTypesAsync(CancellationToken cancellationToken)
 	{
-		var response = await _inner.SearchAsync<ProjectionCheckpointDocument>(s => s
-				.Index(_checkpointIndexName)
-				.Size(1000),
-			cancellationToken).ConfigureAwait(false);
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				_checkpointIndexName,
+				static writer => writer.WriteNumber("size", 1000),
+				ProjectionManagementJsonContext.Default.ProjectionCheckpointDocument,
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		if (!response.IsValidResponse || response.Documents is null)
+		if (documents is null)
 		{
 			return [];
 		}
 
-		return response.Documents
+		return documents
 			.Select(d => d.ProjectionType)
 			.Where(p => !string.IsNullOrWhiteSpace(p))
 			.Distinct(StringComparer.Ordinal)
@@ -136,84 +151,102 @@ internal sealed class ProjectionEventScanAdapter : IProjectionEventScan
 
 	public async Task<DateTimeOffset?> GetLatestWriteTimestampAsync(CancellationToken cancellationToken)
 	{
-		var response = await _inner.SearchAsync<WriteEventDocument>(s => s
-				.Index(_writeIndexName)
-				.Size(1)
-				.Sort(ss => ss.Field(f => f.Field("writeTimestamp").Order(SortOrder.Desc))),
-			cancellationToken).ConfigureAwait(false);
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				_writeIndexName,
+				static writer =>
+				{
+					writer.WriteNumber("size", 1);
+					ManagementDocumentTransport.WriteSort(writer, "writeTimestamp", descending: true);
+				},
+				ProjectionManagementJsonContext.Default.WriteEventDocument,
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		return response.Documents?.FirstOrDefault()?.WriteTimestamp;
+		return documents is { Count: > 0 } ? documents[0].WriteTimestamp : null;
 	}
 
 	public async Task<IReadOnlyList<ReadEventDocument>> SearchReadsAsync(ReadEventSearch search, CancellationToken cancellationToken)
 	{
 		var maxResults = search.MaxResults ?? 1000;
-		var response = await _inner.SearchAsync<ReadEventDocument>(s =>
-		{
-			_ = s.Index(_readIndexName).Size(maxResults);
-
-			_ = s.Query(q => q.Bool(b =>
-			{
-				var filters = new List<Action<QueryDescriptor<ReadEventDocument>>>();
-
-				if (!string.IsNullOrEmpty(search.EventId))
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				_readIndexName,
+				writer =>
 				{
-					filters.Add(qd => qd.Term(t => t.Field("eventId").Value(search.EventId)));
-				}
+					writer.WriteNumber("size", maxResults);
 
-				if (search.EventIds is { Count: > 0 })
-				{
-					var terms = new TermsQueryField(search.EventIds.Select(id => (FieldValue)id).ToList());
-					filters.Add(qd => qd.Terms(t => t.Field("eventId").Terms(terms)));
-				}
+					// An empty filter list matches every document.
+					writer.WriteStartObject("query");
+					writer.WriteStartObject("bool");
+					writer.WriteStartArray("filter");
 
-				if (!string.IsNullOrEmpty(search.ProjectionType))
-				{
-					filters.Add(qd => qd.Term(t => t.Field("projectionType").Value(search.ProjectionType)));
-				}
-
-				if (search.FromTimestamp.HasValue || search.ToTimestamp.HasValue)
-				{
-					filters.Add(qd => qd.Range(r => r.DateRange(dr =>
+					if (!string.IsNullOrEmpty(search.EventId))
 					{
-						_ = dr.Field("readTimestamp");
-						if (search.FromTimestamp.HasValue)
+						ManagementDocumentTransport.WriteTermQuery(writer, "eventId", search.EventId);
+					}
+
+					if (search.EventIds is { Count: > 0 })
+					{
+						writer.WriteStartObject();
+						writer.WriteStartObject("terms");
+						writer.WriteStartArray("eventId");
+						foreach (var id in search.EventIds)
 						{
-							_ = dr.Gte(search.FromTimestamp.Value);
+							writer.WriteStringValue(id);
 						}
 
-						if (search.ToTimestamp.HasValue)
-						{
-							_ = dr.Lte(search.ToTimestamp.Value);
-						}
-					})));
-				}
+						writer.WriteEndArray();
+						writer.WriteEndObject();
+						writer.WriteEndObject();
+					}
 
-				if (filters.Count > 0)
-				{
-					_ = b.Filter(filters.ToArray());
-				}
-			}));
+					if (!string.IsNullOrEmpty(search.ProjectionType))
+					{
+						ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", search.ProjectionType);
+					}
 
-			if (search.SortByReadTimestampDesc)
-			{
-				_ = s.Sort(ss => ss.Field(f => f.Field("readTimestamp").Order(SortOrder.Desc)));
-			}
-		}, cancellationToken).ConfigureAwait(false);
+					if (search.FromTimestamp.HasValue || search.ToTimestamp.HasValue)
+					{
+						ManagementDocumentTransport.WriteDateRangeQuery(writer, "readTimestamp", search.FromTimestamp, search.ToTimestamp);
+					}
 
-		return response.Documents?.ToArray() ?? [];
+					writer.WriteEndArray();
+					writer.WriteEndObject();
+					writer.WriteEndObject();
+
+					if (search.SortByReadTimestampDesc)
+					{
+						ManagementDocumentTransport.WriteSort(writer, "readTimestamp", descending: true);
+					}
+				},
+				ProjectionManagementJsonContext.Default.ReadEventDocument,
+				cancellationToken)
+			.ConfigureAwait(false);
+
+		return documents ?? [];
 	}
 
 	public async Task<IReadOnlyList<WriteEventDocument>> SearchWritesOlderThanAsync(DateTime cutoff, int maxResults, CancellationToken cancellationToken)
 	{
-		var response = await _inner.SearchAsync<WriteEventDocument>(s => s
-				.Index(_writeIndexName)
-				.Size(maxResults)
-				.Query(q => q.Range(r => r.DateRange(dr => dr.Field("writeTimestamp").Lte(cutoff))))
-				.Sort(ss => ss.Field(f => f.Field("writeTimestamp").Order(SortOrder.Asc))),
-			cancellationToken).ConfigureAwait(false);
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				_writeIndexName,
+				writer =>
+				{
+					writer.WriteNumber("size", maxResults);
+					writer.WritePropertyName("query");
+					ManagementDocumentTransport.WriteDateRangeQuery(writer, "writeTimestamp", from: null, to: cutoff);
+					ManagementDocumentTransport.WriteSort(writer, "writeTimestamp", descending: false);
+				},
+				ProjectionManagementJsonContext.Default.WriteEventDocument,
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		return response.Documents?.ToArray() ?? [];
+		return documents ?? [];
 	}
 
 	public async Task<long> GetDocumentCountAsync(string indexName, ProjectionCountFilter filter, string? filterValue, CancellationToken cancellationToken)

@@ -48,7 +48,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 	{
 		// Arrange
 		var action = A.Fake<IDispatchAction>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		// Act
 		await _bus.PublishAsync(action, context, CancellationToken.None);
@@ -63,7 +63,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 	{
 		// Arrange
 		var evt = A.Fake<IDispatchEvent>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		// Act
 		await _bus.PublishAsync(evt, context, CancellationToken.None);
@@ -78,7 +78,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 	{
 		// Arrange
 		var doc = A.Fake<IDispatchDocument>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		// Act
 		await _bus.PublishAsync(doc, context, CancellationToken.None);
@@ -91,25 +91,25 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 	[Fact]
 	public async Task ThrowWhenActionIsNull()
 	{
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => _bus.PublishAsync((IDispatchAction)null!, context, CancellationToken.None));
+			() => _bus.PublishAsync((IDispatchAction)null!, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
 	public async Task ThrowWhenEventIsNull()
 	{
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => _bus.PublishAsync((IDispatchEvent)null!, context, CancellationToken.None));
+			() => _bus.PublishAsync((IDispatchEvent)null!, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
 	public async Task ThrowWhenDocumentIsNull()
 	{
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => _bus.PublishAsync((IDispatchDocument)null!, context, CancellationToken.None));
+			() => _bus.PublishAsync((IDispatchDocument)null!, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -117,7 +117,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 	{
 		var action = A.Fake<IDispatchAction>();
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => _bus.PublishAsync(action, null!, CancellationToken.None));
+			() => _bus.PublishAsync(action, null!, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -175,7 +175,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 			.Returns(Task.FromResult(new PublishResponse()));
 
 		var evt = new TestCloudEventBusEvent();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
 
@@ -204,7 +204,7 @@ public sealed class AwsSnsMessageBusShould : IAsyncDisposable
 			.Invokes((PublishRequest r, CancellationToken _) => captured = r)
 			.Returns(Task.FromResult(new PublishResponse()));
 
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
 

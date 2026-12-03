@@ -1,4 +1,5 @@
 ﻿using Company.DispatchWorker.Handlers;
+using Excalibur.Dispatch.Messaging;
 using FakeItEasy;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -16,7 +17,7 @@ public class OrderCreatedEventHandlerShould
         var @event = new OrderCreatedEvent(Guid.NewGuid(), "PROD-001", 3);
 
         // Act
-        await handler.HandleAsync(@event, CancellationToken.None);
+        await handler.HandleAsync(@event, new MessageContext(), CancellationToken.None);
 
         // Assert — handler should complete without throwing
     }

@@ -236,13 +236,13 @@ using Xunit;
 // A simple command and handler
 public record PlaceOrderAction(string CustomerId, decimal Total) : IDispatchAction;
 
-public class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
+public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 {
     private readonly IOrderRepository _repository;
 
     public PlaceOrderHandler(IOrderRepository repository) => _repository = repository;
 
-    public async Task HandleAsync(PlaceOrderAction action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = new Order(action.CustomerId, action.Total);
         await _repository.SaveAsync(order, cancellationToken);

@@ -37,8 +37,7 @@ public sealed partial class PostgresMigrator : IMigrator
 	private const long AdvisoryLockId = 0x45584D4947524154; // "EXMIGRAT" in hex
 
 	private readonly NpgsqlDataSource _dataSource;
-	private readonly Assembly _migrationAssembly;
-	private readonly string _migrationNamespace;
+	private readonly IReadOnlyList<(Assembly Assembly, string Namespace)> _sources;
 	private readonly ILogger<PostgresMigrator> _logger;
 
 	/// <summary>
@@ -69,10 +68,25 @@ public sealed partial class PostgresMigrator : IMigrator
 		Assembly migrationAssembly,
 		string migrationNamespace,
 		ILogger<PostgresMigrator> logger)
+		: this(
+			dataSource,
+			[(migrationAssembly ?? throw new ArgumentNullException(nameof(migrationAssembly)),
+				migrationNamespace ?? throw new ArgumentNullException(nameof(migrationNamespace)))],
+			logger)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a migrator that applies the scripts of several (assembly, resource namespace) sources as
+	/// one ordered history, as the framework-schema registration does.
+	/// </summary>
+	internal PostgresMigrator(
+		NpgsqlDataSource dataSource,
+		IReadOnlyList<(Assembly Assembly, string Namespace)> sources,
+		ILogger<PostgresMigrator> logger)
 	{
 		_dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
-		_migrationAssembly = migrationAssembly ?? throw new ArgumentNullException(nameof(migrationAssembly));
-		_migrationNamespace = migrationNamespace ?? throw new ArgumentNullException(nameof(migrationNamespace));
+		_sources = sources ?? throw new ArgumentNullException(nameof(sources));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
 		LogMigratorCreated();
@@ -308,26 +322,37 @@ public sealed partial class PostgresMigrator : IMigrator
 
 	private List<PendingMigration> GetMigrationScriptsFromAssembly()
 	{
-		var prefix = _migrationNamespace + ".";
-		var suffix = ".sql";
+		const string suffix = ".sql";
+		var migrations = new List<PendingMigration>();
 
-		return _migrationAssembly
-			.GetManifestResourceNames()
-			.Where(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-						   name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-			.Select(name =>
-			{
-				var migrationId = name[prefix.Length..^suffix.Length];
-				return new PendingMigration(migrationId, name);
-			})
-			.OrderBy(m => m.Id)
-			.ToList();
+		foreach (var (assembly, migrationNamespace) in _sources)
+		{
+			var prefix = migrationNamespace + ".";
+			migrations.AddRange(assembly
+				.GetManifestResourceNames()
+				.Where(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+							   name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+				.Select(name => new PendingMigration(name[prefix.Length..^suffix.Length], name, assembly)));
+		}
+
+		// Ids share one history table, so two sources naming the same id would silently skip one script.
+		var duplicate = migrations
+			.GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+			.FirstOrDefault(g => g.Count() > 1);
+		if (duplicate is not null)
+		{
+			throw new InvalidOperationException(
+				$"Migration id '{duplicate.Key}' is supplied by more than one script " +
+				$"({string.Join(", ", duplicate.Select(m => m.ResourceName))}); migration ids must be unique.");
+		}
+
+		return migrations.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
 	}
 
 	private async Task<AppliedMigration> ApplyMigrationAsync(NpgsqlConnection connection, PendingMigration migration, CancellationToken cancellationToken)
 	{
 		// Read the migration script
-		var script = await ReadScriptAsync(migration.ResourceName, cancellationToken).ConfigureAwait(false);
+		var script = await ReadScriptAsync(migration.Assembly, migration.ResourceName, cancellationToken).ConfigureAwait(false);
 
 		// Calculate checksum
 		var checksum = MigrationScriptChecksum.Compute(script);
@@ -381,9 +406,9 @@ public sealed partial class PostgresMigrator : IMigrator
 		}
 	}
 
-	private async Task<string> ReadScriptAsync(string resourceName, CancellationToken cancellationToken)
+	private static async Task<string> ReadScriptAsync(Assembly assembly, string resourceName, CancellationToken cancellationToken)
 	{
-		using var stream = _migrationAssembly.GetManifestResourceStream(resourceName)
+		using var stream = assembly.GetManifestResourceStream(resourceName)
 			?? throw new InvalidOperationException($"Migration resource not found: {resourceName}");
 
 		using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -411,7 +436,7 @@ public sealed partial class PostgresMigrator : IMigrator
 		}
 
 		var scripts = GetMigrationScriptsFromAssembly()
-			.ToDictionary(m => m.Id, m => m.ResourceName, StringComparer.OrdinalIgnoreCase);
+			.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
 
 		var drifted = new List<string>();
 
@@ -423,13 +448,13 @@ public sealed partial class PostgresMigrator : IMigrator
 				continue;
 			}
 
-			if (!scripts.TryGetValue(applied.MigrationId, out var resourceName))
+			if (!scripts.TryGetValue(applied.MigrationId, out var source))
 			{
 				LogMigrationScriptNotFound(applied.MigrationId);
 				continue;
 			}
 
-			var script = await ReadScriptAsync(resourceName, cancellationToken).ConfigureAwait(false);
+			var script = await ReadScriptAsync(source.Assembly, source.ResourceName, cancellationToken).ConfigureAwait(false);
 			if (!MigrationScriptChecksum.Matches(applied.Checksum, script))
 			{
 				drifted.Add(applied.MigrationId);
@@ -512,7 +537,7 @@ public sealed partial class PostgresMigrator : IMigrator
 		"its script cannot be verified")]
 	private partial void LogMigrationScriptNotFound(string migrationId);
 
-	private sealed record PendingMigration(string Id, string ResourceName);
+	private sealed record PendingMigration(string Id, string ResourceName, Assembly Assembly);
 
 	private sealed class MigrationHistoryRow
 	{

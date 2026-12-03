@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -47,9 +48,9 @@ namespace Excalibur.Dispatch.Middleware.Inbox;
 /// <c>IClaimableDeduplicator</c>; full mode claims through the store's lease-based
 /// <see cref="ILeasedInboxStore.TryAcquireLeaseAsync(string, string, System.TimeSpan, System.Threading.CancellationToken)"/>
 /// (a self-expiring lease that also reclaims a dead processor's stuck claim). A full-mode store that does
-/// not implement lease claiming falls back to a durable-status check whose at-most-once guarantee holds
-/// across process restarts but is not race-free across concurrent processors — the registration guard
-/// surfaces that weaker configuration.
+/// not implement lease claiming is admitted through its atomic first-writer-wins claim
+/// (<see cref="IClaimableInboxStore"/>), which never expires on its own; a store offering none of the atomic
+/// admission protocols is refused rather than run with a non-atomic check.
 /// </para>
 /// </remarks>
 [AppliesTo(MessageKinds.All)]
@@ -58,23 +59,9 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private const int MaxCacheEntries = 1024;
 	private static readonly ActivitySource InboxActivitySource = new(DispatchTelemetryConstants.ActivitySources.Inbox, "1.0.0");
 
-	// L5: inbox processing metrics. Static library Meter mirroring the
-	// ActivitySource name (source+meter pairing). Counts processed messages tagged by result + mode.
-	private static readonly Meter InboxMeter = new(DispatchTelemetryConstants.Meters.Inbox, "1.0.0");
-	private static readonly Counter<long> ProcessedCounter = InboxMeter.CreateCounter<long>(
-		"dispatch.inbox.processed",
-		unit: "{messages}",
-		description: "Number of inbox messages processed, tagged with inbox.result (success/failure/error) and inbox.mode (full/light).");
-
-	// Distinct dedup-disposition counter so dedup-rate is observable/alertable.
-	// dispatch.inbox.processed folds a duplicate skip into inbox.result=success (total throughput);
-	// this counter separately records the dedup dispositions (duplicate / timeout-reset) emitted by
-	// the inbox at-most-once guards, so dedup-rate = deduplicated{duplicate} / processed is computable.
-	// inbox.disposition is bounded by construction (the two literals below); inbox.mode is full/light.
-	private static readonly Counter<long> DeduplicatedCounter = InboxMeter.CreateCounter<long>(
-		"dispatch.inbox.deduplicated",
-		unit: "{messages}",
-		description: "Number of inbox messages skipped or reset by deduplication, tagged with inbox.disposition (duplicate/timeout-reset) and inbox.mode (full/light).");
+	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
+	// so its instruments are created once per factory (a startup cost), never once per message.
+	private static readonly ConditionalWeakTable<IMeterFactory, Instruments> InstrumentsByFactory = new();
 
 	// A message the inbox cannot key BYPASSES deduplication, so the delivery guarantee for that message
 	// type degrades from effectively-once to at-least-once. That was previously recorded only as a log
@@ -86,16 +73,11 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	//
 	// inbox.message_type is bounded by the number of message types a deployment declares, which is finite
 	// and known at build time -- it is not user data and carries no cardinality risk.
-	private static readonly Counter<long> UnkeyedCounter = InboxMeter.CreateCounter<long>(
-		"dispatch.inbox.unkeyed",
-		unit: "{messages}",
-		description: "Number of messages that passed through the inbox WITHOUT deduplication because no "
-			+ "identity could be resolved, tagged with inbox.message_type. A non-zero value means that "
-			+ "message type is receiving at-least-once rather than effectively-once delivery.");
+	// (The counter is dispatch.inbox.unkeyed; see Instruments.)
 
 	// Bounded inbox.disposition / inbox.mode tag values (cardinality safety — bounded by construction).
 	private const string DispositionDuplicate = "duplicate";
-	private const string DispositionTimeoutReset = "timeout-reset";
+	private const string DispositionInFlight = "in-flight";
 	private const string ModeFull = "full";
 	private const string ModeLight = "light";
 
@@ -105,10 +87,22 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private static readonly IMessageResult DuplicateSuppressed =
 		new BasicMessageResult(succeeded: true, disposition: MessageDisposition.SuppressedAsDuplicate);
 
+	// A redelivery that finds the entry held by ANOTHER processor is not a duplicate yet: the holder may still
+	// fail or crash. Success here lets a transport acknowledge, and so delete, a message no handler has
+	// completed; a failure keeps it on the broker until the holder settles the entry one way or the other.
+	private static readonly IMessageResult InFlightElsewhere =
+		new BasicMessageResult(
+			succeeded: false,
+			errorMessage: "The message is being processed by another consumer and has not completed; retry the delivery later.",
+			disposition: MessageDisposition.InFlightElsewhere);
+
 	// Per-layer claim-key namespace: the inbox at-most-once layer claims under "inbox:" so it cannot
 	// spuriously collide with the business-effect idempotency layer ("idem:") on the shared in-memory
 	// dedup engine. Distinct layers structurally cannot steal each other's claim.
 	private const string ClaimKeyPrefix = "inbox:";
+
+	// CancelAfter accepts at most int.MaxValue milliseconds; a longer processing timeout bounds finalization here.
+	private static readonly TimeSpan MaxFinalizationBound = TimeSpan.FromDays(24);
 
 
 	private static readonly ConcurrentDictionary<Type, PropertyInfo?> MessageIdPropertyCache = new();
@@ -119,8 +113,26 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private readonly InboxOptions _options;
 	private readonly IInboxStore? _inboxStore;
 	private readonly IInMemoryDeduplicator? _deduplicator;
-	private readonly DispatchJsonSerializer _serializer;
 	private readonly ILogger<InboxMiddleware> _logger;
+	private readonly Instruments? _instruments;
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="InboxMiddleware"/> class in light mode, deduplicating with
+	/// the in-memory deduplicator. The container chooses this constructor when no <see cref="IInboxStore"/> is
+	/// registered.
+	/// </summary>
+	/// <param name="options"> Configuration options for inbox behavior. </param>
+	/// <param name="deduplicator"> The in-memory deduplicator. </param>
+	/// <param name="logger"> Logger for diagnostic information. </param>
+	/// <param name="meterFactory"> The container's meter factory; when null, no inbox metrics are recorded. </param>
+	public InboxMiddleware(
+		IOptions<InboxOptions> options,
+		IInMemoryDeduplicator deduplicator,
+		ILogger<InboxMiddleware> logger,
+		IMeterFactory? meterFactory = null)
+		: this(options, inboxStore: null, deduplicator ?? throw new ArgumentNullException(nameof(deduplicator)), logger, meterFactory)
+	{
+	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="InboxMiddleware"/> class.
@@ -129,24 +141,23 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <param name="options"> Configuration options for inbox behavior. </param>
 	/// <param name="inboxStore"> Optional persistent inbox store for full inbox mode. </param>
 	/// <param name="deduplicator"> Optional in-memory deduplicator for light mode. </param>
-	/// <param name="serializer"> The configured serializer used to write payloads symmetrically with the read path. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
+	/// <param name="meterFactory"> The container's meter factory; when null, no inbox metrics are recorded. </param>
 	public InboxMiddleware(
 		IOptions<InboxOptions> options,
 		IInboxStore? inboxStore,
 		IInMemoryDeduplicator? deduplicator,
-		DispatchJsonSerializer serializer,
-		ILogger<InboxMiddleware> logger)
+		ILogger<InboxMiddleware> logger,
+		IMeterFactory? meterFactory = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
-		ArgumentNullException.ThrowIfNull(serializer);
 		ArgumentNullException.ThrowIfNull(logger);
 
 		_options = options.Value;
 		_inboxStore = inboxStore;
 		_deduplicator = deduplicator;
-		_serializer = serializer;
 		_logger = logger;
+		_instruments = meterFactory is null ? null : InstrumentsByFactory.GetValue(meterFactory, static factory => new Instruments(factory));
 
 		// Validate configuration
 		if (_options.Enabled && _inboxStore == null && _deduplicator == null)
@@ -163,14 +174,6 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	public MessageKinds ApplicableMessageKinds => MessageKinds.All;
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Inbox payload serialization is only used for known message types registered at startup.")]
-	[UnconditionalSuppressMessage(
-		"AotAnalysis",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Inbox payload serialization relies on JSON serialization and is not supported in AOT scenarios.")]
 	public async ValueTask<IMessageResult> InvokeAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -253,7 +256,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 
 			var inboxMode = _inboxStore != null ? "full" : "light";
 			_ = (inboxActivity?.SetTag("inbox.result", result.Succeeded ? "success" : "failure"));
-			ProcessedCounter.Add(
+			_instruments?.Processed.Add(
 				1,
 				new KeyValuePair<string, object?>("inbox.result", result.Succeeded ? "success" : "failure"),
 				new KeyValuePair<string, object?>("inbox.mode", inboxMode));
@@ -262,7 +265,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		catch (Exception ex)
 		{
 			_ = (inboxActivity?.SetStatus(ActivityStatusCode.Error, ex.Message));
-			ProcessedCounter.Add(
+			_instruments?.Processed.Add(
 				1,
 				new KeyValuePair<string, object?>("inbox.result", "error"),
 				new KeyValuePair<string, object?>("inbox.mode", _inboxStore != null ? "full" : "light"));
@@ -286,7 +289,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	{
 		var messageTypeName = message.GetType().Name;
 
-		UnkeyedCounter.Add(
+		_instruments?.Unkeyed.Add(
 			1,
 			new KeyValuePair<string, object?>("inbox.message_type", messageTypeName));
 
@@ -302,8 +305,8 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// Records a deduplication disposition (a duplicate skip or a stuck-Processing timeout reset)
 	/// on the <c>dispatch.inbox.deduplicated</c> counter so dedup-rate is independently observable.
 	/// </summary>
-	private static void RecordDeduplicated(string disposition, string mode) =>
-		DeduplicatedCounter.Add(
+	private void RecordDeduplicated(string disposition, string mode) =>
+		_instruments?.Deduplicated.Add(
 			1,
 			new KeyValuePair<string, object?>("inbox.disposition", disposition),
 			new KeyValuePair<string, object?>("inbox.mode", mode));
@@ -332,20 +335,25 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <strong>And an assigned value is not automatically a message identity either.</strong> "Somebody
 	/// set this" is a property of the WRITE; what a deduplication key needs is a property of the VALUE —
 	/// that it is invariant across deliveries of one message. Those are different predicates, and three
-	/// reachable public paths satisfy the first with a per-delivery value: <c>InMemoryTransportAdapter</c>
-	/// and <c>CronTimerTransportAdapter</c> each assign a fresh per-receive GUID, and
-	/// <c>MessageMetadata.CreateDefault()</c> mints one that <c>IMessageMetadata.ApplyToContext()</c> then
-	/// assigns. That is why a payload-borne identity outranks the context entirely rather than merely
-	/// outranking a minted one.
+	/// reachable public paths USED TO satisfy the first with a per-delivery value: <c>InMemoryTransportAdapter</c>
+	/// and <c>CronTimerTransportAdapter</c> each assigned a fresh per-receive GUID, and
+	/// <c>MessageMetadata.CreateDefault()</c> minted one that <c>IMessageMetadata.ApplyToContext()</c> then
+	/// assigned. <b>All three now take or derive a stable identity instead</b> -- the adapters accept the
+	/// delivery's own id, and the factory requires the caller to supply one. That is still why a
+	/// payload-borne identity outranks the context entirely rather than merely outranking a minted one:
+	/// the ordering does not depend on those three being fixed, and a consumer can always assign a
+	/// per-delivery value by hand.
 	/// </para>
 	/// <para>
 	/// <strong>RESIDUAL GAP, stated because an overstated guard is read as a closed one.</strong> The
 	/// minted-value check below is NECESSARY AND NOT SUFFICIENT: it rejects a value the context invented
-	/// and nobody assigned, and it cannot reject one that was invented and then assigned. So a message
-	/// that carries no identity of its own, received through one of those three paths, still resolves a
-	/// per-delivery key. Closing that needs a refusal at the bottom of this order rather than a better
-	/// guess in the middle of it — there is no stable identity to find for such a message, and
-	/// manufacturing one is what produced the defect in the first place.
+	/// and nobody assigned, and it cannot reject one that was invented and then assigned. <b>The three
+	/// framework paths that did that are fixed, so the remaining exposure is a CONSUMER who assigns a
+	/// per-delivery value of their own</b> -- narrower than before, and not closed. No bit on the context
+	/// can separate "assigned" from "invariant", so closing it entirely still needs a refusal at the
+	/// bottom of this order rather than a better guess in the middle of it: there is no stable identity to
+	/// find for a message that has none, and manufacturing one is what produced the defect in the first
+	/// place.
 	/// </para>
 	/// <para>
 	/// <strong>What is NOT a substitute, and the reason is sharper than "it is a correlation key".</strong>
@@ -472,39 +480,6 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private static string? ToNullableString(object? value) => value as string ?? value?.ToString();
 
 	/// <summary>
-	/// Extracts metadata from the message and context for storage.
-	/// </summary>
-	private static Dictionary<string, object> ExtractMetadata(
-		IDispatchMessage message,
-		IMessageContext context)
-	{
-		var metadata = new Dictionary<string, object>(capacity: 5, comparer: StringComparer.Ordinal)
-		{
-			["MessageType"] = message.GetType().AssemblyQualifiedName ?? message.GetType().Name,
-			["ReceivedAt"] = DateTimeOffset.UtcNow,
-		};
-
-		// Add common context values to metadata
-		if (context.CorrelationId != null)
-		{
-			metadata["CorrelationId"] = context.CorrelationId;
-		}
-
-		if (context.CausationId != null)
-		{
-			metadata["CausationId"] = context.CausationId;
-		}
-
-		var tenantId = context.GetTenantId();
-		if (tenantId != null)
-		{
-			metadata["TenantId"] = tenantId;
-		}
-
-		return metadata;
-	}
-
-	/// <summary>
 	/// Sets OpenTelemetry activity tags for inbox tracing.
 	/// </summary>
 	private static void SetInboxActivityTags(string messageId, IDispatchMessage message)
@@ -542,13 +517,6 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		string messageId,
 		Exception ex);
 
-	[LoggerMessage(MiddlewareEventId.InboxDuplicateDetected + 33, LogLevel.Error,
-		"Failed to serialize message {MessageTypeName}")]
-	private static partial void LogFailedToSerializeMessage(
-		ILogger<InboxMiddleware> logger,
-		string messageTypeName,
-		Exception ex);
-
 	// Source-generated logging methods
 	[LoggerMessage(MiddlewareEventId.InboxMiddlewareExecuting, LogLevel.Warning,
 		"No identity could be resolved for {MessageTypeName}, so it passed through the inbox WITHOUT "
@@ -573,36 +541,24 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private partial void LogMessageAlreadyProcessed(string messageId);
 
 	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 20, LogLevel.Warning,
-		"Message {MessageId} is already being processed, skipping")]
+		"Message {MessageId} is held by another processor and has not completed; returning a retryable failure so the delivery is not acknowledged")]
 	private partial void LogMessageBeingProcessed(string messageId);
 
 	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 27, LogLevel.Warning,
 		"Deduplication claim term lost before releasing message {MessageId}; the claim expired mid-handler and another caller re-claimed the id, so nothing was released. The re-claiming caller owns the message now.")]
 	private partial void LogDedupClaimTermLostOnRelease(string messageId);
 
+	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 28, LogLevel.Warning,
+		"Deduplication entry for message {MessageId} no longer existed when its handler completed (it outlived the deduplication window), so the completion was not recorded.")]
+	private partial void LogDedupClaimTermLostOnComplete(string messageId);
+
 	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 26, LogLevel.Warning,
 		"Lease term lost before finalizing message {MessageId} for handler {HandlerType}; the lease expired mid-handler and another processor reclaimed the entry. The reclaiming processor owns the outcome. Increase the inbox ProcessingTimeout if this recurs.")]
 	private partial void LogLeaseTermLostOnFinalize(string messageId, string handlerType);
 
-	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 25, LogLevel.Warning,
-		"Message {MessageId} has been stuck in Processing state beyond timeout, resetting for reprocessing")]
-	private partial void LogMessageProcessingTimedOut(string messageId);
-
-	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 21, LogLevel.Information,
-		"Message {MessageId} previously failed, will retry")]
-	private partial void LogMessagePreviouslyFailed(string messageId);
-
-	[LoggerMessage(MiddlewareEventId.MessageReceivedInInbox, LogLevel.Debug,
-		"Message {MessageId} is ready for processing")]
-	private partial void LogMessageReadyForProcessing(string messageId);
-
-	[LoggerMessage(MiddlewareEventId.MessageReceivedInInbox + 20, LogLevel.Debug,
-		"Unknown inbox status {Status} for message {MessageId}, treating as ready for processing")]
-	private partial void LogUnknownInboxStatus(InboxStatus status, string messageId);
-
-	[LoggerMessage(MiddlewareEventId.MessageReceivedInInbox + 30, LogLevel.Debug,
-		"Created inbox entry for message {MessageId}")]
-	private partial void LogCreatedInboxEntry(string messageId);
+	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 29, LogLevel.Warning,
+		"The outcome of message {MessageId} for handler {HandlerType} could not be recorded after the handler returned; the handler's own result or exception is what the caller sees, and the entry is left for its lease or claim to settle. A redelivery after the lease expires can run the handler again.")]
+	private partial void LogOutcomeNotRecorded(string messageId, string handlerType, Exception ex);
 
 	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 22, LogLevel.Debug,
 		"Marked message {MessageId} as processed")]
@@ -612,10 +568,6 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		"Marked message {MessageId} as failed with error: {ErrorMessage}")]
 	private partial void LogMarkedMessageAsFailed(string messageId, string errorMessage);
 
-	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 38, LogLevel.Warning,
-		"Inbox entry {MessageId} could not be marked failed: the store reported {Outcome}. The failure \"{ErrorMessage}\" was NOT recorded against the entry -- it is either already finalized by another worker or absent from the caller's tenant scope.")]
-	private partial void LogMarkFailedNotApplied(string messageId, string outcome, string errorMessage);
-
 	[LoggerMessage(MiddlewareEventId.InboxMessageProcessed + 24, LogLevel.Error,
 		"Marked message {MessageId} as failed due to exception")]
 	private partial void LogMarkedMessageAsFailedDueToException(string messageId, Exception ex);
@@ -623,8 +575,6 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <summary>
 	/// Processes message using full inbox semantics with persistent storage.
 	/// </summary>
-	[RequiresUnreferencedCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
-	[RequiresDynamicCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
 	private async Task<IMessageResult> ProcessWithFullInboxAsync(
 		string messageId,
 		IDispatchMessage message,
@@ -652,10 +602,26 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		var messageType = message.GetType();
 		var handlerType = messageType.FullName ?? messageType.Name;
 
-		// Highest-precedence atomic path: IScopedTransactionalInboxStore — a document-store native transaction
-		// (a MongoDB session / a Cosmos DB TransactionalBatch) that commits the handler's enlisted writes and
-		// the processed-mark together (exactly-once). Everything else — including relational stores — falls
-		// through UNCHANGED to the idempotent claim protocol below. The SCOPED capability is probed, not the
+		// Highest-precedence atomic path: IScopedTransactionalInboxStore — a native transaction that commits
+		// the handler's enlisted writes and the processed-mark together, giving an exactly-once STATE
+		// TRANSITION over at-least-once delivery.
+		//
+		// Two families reach it, and the second is easy to miss. A document store brings its own scope (a
+		// MongoDB session, a Cosmos DB TransactionalBatch). A RELATIONAL store reaches it too: SQL Server,
+		// Postgres and Oracle each hold a row lock — UPDLOCK/HOLDLOCK or FOR UPDATE — from the claim-read,
+		// through the handler, to the processed-mark commit, on one connection in one local transaction.
+		// That lock is strictly stronger than the claim protocol's lease, so a second processor blocks,
+		// unblocks, reads Processed and declines. Only a store that declares NEITHER the scoped capability
+		// nor a decorator bridging onto one falls through to the idempotent claim protocol below.
+		//
+		// (This comment previously read "Everything else — including relational stores — falls through
+		// UNCHANGED to the idempotent claim protocol below." That was superseded by the bridge and is the
+		// opposite of what the three relational stores now do; OracleInboxStore states the bridge's intent
+		// in prose and OracleInboxScopedSeamShould.SatisfyTheMiddlewareAtomicPathPredicate_WhenUndecorated
+		// locks it. Removing the capability to match the old comment would demote three shipped stores from
+		// an exactly-once state transition to at-least-once.)
+		//
+		// The SCOPED capability is probed, not the
 		// union SupportsTransactional: the union is also satisfied by a plain relational store, which offers
 		// no scope to hand the handler, so the union does not decide this branch. A decorated relational
 		// store is a different case and still qualifies — the decorators bridge the scoped seam onto a
@@ -711,10 +677,11 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 					return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 				}
 
-				LogMessageBeingProcessed(messageId);
-				RecordDeduplicated(DispositionDuplicate, ModeFull);
+				// The refusal does not say whether the entry is terminal or held by a live lease, and only the
+				// first is a settled duplicate. Read it to find out: this is the refusal path, not the hot path.
 				MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
-				return DuplicateSuppressed;
+				var refusedEntry = await _inboxStore!.GetEntryAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+				return RefuseUnlessProcessed(messageId, refusedEntry?.Status);
 			}
 
 			MarkInboxDisposition(context, InboxLeaseDisposition.Admitted);
@@ -727,92 +694,57 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 				.ConfigureAwait(false);
 		}
 
-		// Single-read status lookup avoids an extra storage round-trip on the hot path.
-		var existingEntry = await _inboxStore!.GetEntryAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+		// Remaining path: the claim protocol (IClaimableInboxStore). The claim is one atomic first-writer-wins
+		// write in the store, so exactly one of N concurrent deliveries is admitted. This path used to read the
+		// entry and decide on THIS host's clock whether a Processing entry had timed out, then re-admit it by a
+		// separate write: two redeliveries after the timeout both read the expired entry and both ran the
+		// handler. A claim never expires on its own, so a holder that crashes leaves the entry Processing and
+		// every redelivery is refused as in flight -- loud, and settled by the broker's own redelivery limit --
+		// rather than admitted twice. A store that needs a bounded stall declares the lease protocol.
+		var supportsClaim = _inboxStore is IInboxStoreCapabilities claimCapabilities
+			? claimCapabilities.SupportsClaim
+			: _inboxStore is IClaimableInboxStore;
 
-		if (existingEntry != null)
+		if (!supportsClaim || _inboxStore is not IClaimableInboxStore claimableStore)
 		{
-			switch (existingEntry.Status)
-			{
-				case InboxStatus.Processing:
-					if (existingEntry.LastAttemptAt.HasValue &&
-						existingEntry.LastAttemptAt.Value + _options.ProcessingTimeout < DateTimeOffset.UtcNow)
-					{
-						LogMessageProcessingTimedOut(messageId);
-						existingEntry.Status = InboxStatus.Received;
-						RecordDeduplicated(DispositionTimeoutReset, ModeFull);
-						break; // Fall through to reprocess
-					}
-
-					LogMessageBeingProcessed(messageId);
-					RecordDeduplicated(DispositionDuplicate, ModeFull);
-					MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
-					return DuplicateSuppressed;
-
-				case InboxStatus.Processed:
-					LogMessageAlreadyProcessed(messageId);
-					RecordDeduplicated(DispositionDuplicate, ModeFull);
-					MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
-					return DuplicateSuppressed;
-
-				case InboxStatus.Failed:
-					LogMessagePreviouslyFailed(messageId);
-					break;
-
-				case InboxStatus.Received:
-					LogMessageReadyForProcessing(messageId);
-					break;
-
-				default:
-					// Unknown status, treat as ready for processing
-					LogUnknownInboxStatus(existingEntry.Status, messageId);
-					break;
-			}
-		}
-		else
-		{
-			// Create new inbox entry.
-			//
-			// Concurrency contract: the check-then-act window between the GetEntryAsync read above
-			// and this create is made safe by CreateEntryAsync being an ATOMIC insert on the (messageId,
-			// handlerType) primary key. If two concurrent redeliveries both observe "no entry" and both
-			// create, exactly one insert wins; every other store throws InvalidOperationException on the
-			// duplicate key (SqlServer 2627/2601, Postgres unique_violation, MongoDB dup-key 11000, Redis
-			// exists-guard, InMemory ConcurrentDictionary.TryAdd), so the loser's delivery fails and retries
-			// — observing the winner's entry on the next attempt rather than double-admitting. (The preferred
-			// path is the single-round-trip IClaimableInboxStore lease claim above, which removes this window
-			// entirely; this fallback holds only because the create is PK-atomic.)
-			// Store the same name form the outbox stages and the explicit inbox API writes, so one registry
-			// lookup resolves a row from any of them. The simple name alone is not unique: two message types
-			// sharing it across namespaces are indistinguishable once written, and the registry refuses an
-			// ambiguous name rather than guessing -- so a short name here costs the entry its drain.
-			var messageTypeName = handlerType;
-			var payload = SerializeMessage(message);
-			var metadata = ExtractMetadata(message, context);
-
-			existingEntry = await _inboxStore
-				.CreateEntryAsync(messageId, handlerType, messageTypeName, payload, metadata, cancellationToken)
-				.ConfigureAwait(false);
-
-			LogCreatedInboxEntry(messageId);
+			throw new InvalidOperationException(
+				$"The registered inbox store '{_inboxStore!.GetType().FullName}' supports none of the atomic admission "
+				+ $"protocols ({nameof(IScopedTransactionalInboxStore)}, {nameof(ILeasedInboxStore)}, "
+				+ $"{nameof(IClaimableInboxStore)}). Without one, concurrent duplicate deliveries could both run the "
+				+ "handler, so the inbox refuses to deduplicate with it. Implement one of them on the store.");
 		}
 
-		// Mark as processing. Persist the Processing status durably BEFORE handler execution so the
-		// at-most-once concurrency guard and the stuck-processing timeout (above) read durable state —
-		// a concurrent delivery of the same (messageId, handlerType) then observes Processing and is
-		// skipped. Stores that lack the capability fall back to in-memory-only marking (degraded, but
-		// the registration guard surfaces that case when the inbox guard is enabled).
-		if (_inboxStore is IProcessingTrackingInboxStore processingTracker)
+		if (!await claimableStore.TryClaimAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false))
 		{
-			await processingTracker.MarkProcessingAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+			MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
+			var refusedEntry = await _inboxStore.GetEntryAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+			return RefuseUnlessProcessed(messageId, refusedEntry?.Status);
 		}
-
-		existingEntry.MarkProcessing();
 
 		MarkInboxDisposition(context, InboxLeaseDisposition.Admitted);
 
-		return await ExecuteHandlerAndFinalizeAsync(messageId, handlerType, message, context, nextDelegate, cancellationToken)
+		return await ExecuteHandlerAndFinalizeUnderClaimAsync(
+				claimableStore, messageId, handlerType, message, context, nextDelegate, cancellationToken)
 			.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Builds the result for a delivery whose entry this caller could not claim: a settled duplicate when the
+	/// entry is <see cref="InboxStatus.Processed"/>, otherwise a retryable failure, because an entry held by
+	/// another processor has not been handled yet.
+	/// </summary>
+	private IMessageResult RefuseUnlessProcessed(string messageId, InboxStatus? status)
+	{
+		if (status == InboxStatus.Processed)
+		{
+			LogMessageAlreadyProcessed(messageId);
+			RecordDeduplicated(DispositionDuplicate, ModeFull);
+			return DuplicateSuppressed;
+		}
+
+		LogMessageBeingProcessed(messageId);
+		RecordDeduplicated(DispositionInFlight, ModeFull);
+		return InFlightElsewhere;
 	}
 
 	/// <summary>
@@ -859,14 +791,20 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <see cref="InboxStatus.Failed"/> on failure or exception.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// A <see langword="false"/> result from either fenced write means this caller lost its term: its lease
 	/// lapsed and another processor reclaimed the entry mid-handler. The message is NOT re-run and NOT
 	/// failed here — the live holder owns the outcome now. The handler having already run is the documented
 	/// at-least-once behaviour, so this is logged rather than raised, but it is logged as a warning because
 	/// it means the configured processing timeout is shorter than real handler duration.
+	/// </para>
+	/// <para>
+	/// The finalizing write runs under <see cref="CreateFinalizationCancellation"/>, never the caller's token:
+	/// once the handler has returned its effect exists, and a cancellation that stopped the write would leave
+	/// the entry to its lease and let a redelivery run the handler again. A write that fails or times out is
+	/// logged and the handler's own result or exception is what the caller sees.
+	/// </para>
 	/// </remarks>
-	[RequiresUnreferencedCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
-	[RequiresDynamicCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
 	private async Task<IMessageResult> ExecuteHandlerAndFinalizeUnderLeaseAsync(
 		ILeasedInboxStore leasedStore,
 		LeaseToken lease,
@@ -877,13 +815,40 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		DispatchRequestDelegate nextDelegate,
 		CancellationToken cancellationToken)
 	{
+		IMessageResult result;
 		try
 		{
-			var result = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+			result = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			// The handler's exception is what the caller must see; recording the failure only keeps the entry retryable.
+			using var failure = CreateFinalizationCancellation();
+			try
+			{
+				if (!await leasedStore.FailAsync(messageId, handlerType, lease, ex.Message, failure.Token).ConfigureAwait(false))
+				{
+					LogLeaseTermLostOnFinalize(messageId, handlerType);
+				}
+				else
+				{
+					LogMarkedMessageAsFailedDueToException(messageId, ex);
+				}
+			}
+			catch (Exception finalizeException)
+			{
+				LogOutcomeNotRecorded(messageId, handlerType, finalizeException);
+			}
 
+			throw;
+		}
+
+		using var finalization = CreateFinalizationCancellation();
+		try
+		{
 			if (result.Succeeded)
 			{
-				if (await leasedStore.CompleteAsync(messageId, handlerType, lease, cancellationToken).ConfigureAwait(false))
+				if (await leasedStore.CompleteAsync(messageId, handlerType, lease, finalization.Token).ConfigureAwait(false))
 				{
 					LogMarkedMessageAsProcessed(messageId);
 				}
@@ -896,7 +861,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 			{
 				var errorMessage = result.ErrorMessage ?? "Message processing failed";
 
-				if (await leasedStore.FailAsync(messageId, handlerType, lease, errorMessage, cancellationToken).ConfigureAwait(false))
+				if (await leasedStore.FailAsync(messageId, handlerType, lease, errorMessage, finalization.Token).ConfigureAwait(false))
 				{
 					LogMarkedMessageAsFailed(messageId, errorMessage);
 				}
@@ -905,27 +870,49 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 					LogLeaseTermLostOnFinalize(messageId, handlerType);
 				}
 			}
-
-			return result;
 		}
-		catch (Exception ex)
+		catch (Exception finalizeException)
 		{
-			if (!await leasedStore.FailAsync(messageId, handlerType, lease, ex.Message, cancellationToken).ConfigureAwait(false))
-			{
-				LogLeaseTermLostOnFinalize(messageId, handlerType);
-			}
-			else
-			{
-				LogMarkedMessageAsFailedDueToException(messageId, ex);
-			}
+			LogOutcomeNotRecorded(messageId, handlerType, finalizeException);
+		}
 
-			throw;
+		return result;
+	}
+
+	/// <summary>
+	/// Creates the cancellation for a write that records the outcome of a handler that has already returned.
+	/// </summary>
+	/// <remarks>
+	/// It is deliberately not linked to the caller's token. A caller cancels for its own reasons -- a client
+	/// disconnect, a transport's handler timeout, a host stopping -- and by this point none of them can undo the
+	/// handler's effect; all a cancellation can still do is stop the inbox from recording it, which turns one
+	/// execution into two on the next delivery. The write is bounded instead by the processing timeout, the
+	/// same span the lease runs for, so a store that never answers cannot hold the dispatch longer than the
+	/// lease would have held the entry.
+	/// </remarks>
+	private CancellationTokenSource CreateFinalizationCancellation()
+	{
+		var source = new CancellationTokenSource();
+		BoundFinalization(source);
+		return source;
+	}
+
+	private void BoundFinalization(CancellationTokenSource source)
+	{
+		var bound = _options.ProcessingTimeout;
+		if (bound > TimeSpan.Zero)
+		{
+			source.CancelAfter(bound < MaxFinalizationBound ? bound : MaxFinalizationBound);
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
-	[RequiresDynamicCode("Calls Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.SerializeMessage(IDispatchMessage)")]
-	private async Task<IMessageResult> ExecuteHandlerAndFinalizeAsync(
+	/// <summary>
+	/// Runs the handler for a message admitted through the claim protocol, then finalizes the claim:
+	/// <see cref="IInboxStore.MarkProcessedAsync"/> on success, <see cref="IClaimableInboxStore.ReleaseAsync"/>
+	/// on failure or exception, so a redelivery can claim the message again.
+	/// </summary>
+	private async Task<IMessageResult> ExecuteHandlerAndFinalizeUnderClaimAsync(
+		IClaimableInboxStore claimableStore,
 		string messageId,
 		string handlerType,
 		IDispatchMessage message,
@@ -933,64 +920,55 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		DispatchRequestDelegate nextDelegate,
 		CancellationToken cancellationToken)
 	{
+		IMessageResult result;
 		try
 		{
-			// Execute the message handler
-			var result = await nextDelegate(message, context, cancellationToken)
-				.ConfigureAwait(false);
+			result = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			// The handler's exception is what the caller must see; the release only keeps the message retryable.
+			using var release = CreateFinalizationCancellation();
+			try
+			{
+				await claimableStore.ReleaseAsync(messageId, handlerType, release.Token).ConfigureAwait(false);
+				LogMarkedMessageAsFailedDueToException(messageId, ex);
+			}
+			catch (Exception finalizeException)
+			{
+				LogOutcomeNotRecorded(messageId, handlerType, finalizeException);
+			}
 
+			throw;
+		}
+
+		// Not the caller's token, for the reason given on CreateFinalizationCancellation.
+		using var finalization = CreateFinalizationCancellation();
+		try
+		{
 			if (result.Succeeded)
 			{
-				// Mark as processed on success
-				await _inboxStore!.MarkProcessedAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+				await _inboxStore!.MarkProcessedAsync(messageId, handlerType, finalization.Token).ConfigureAwait(false);
 				LogMarkedMessageAsProcessed(messageId);
 			}
 			else
 			{
-				// Mark as failed with error details
-				var errorMessage = result.ErrorMessage ?? "Message processing failed";
-				var failedOutcome = await _inboxStore!.MarkFailedAsync(messageId, handlerType, errorMessage, cancellationToken)
-					.ConfigureAwait(false);
-
-				// Tested BY NAME rather than by excluding the refusals: a member added to the outcome later
-				// would otherwise start life reading as a success here, which is how this check fails open.
-				if (failedOutcome == InboxMarkFailedOutcome.Applied)
-				{
-					LogMarkedMessageAsFailed(messageId, errorMessage);
-				}
-				else
-				{
-					LogMarkFailedNotApplied(messageId, failedOutcome.ToString(), errorMessage);
-				}
+				await claimableStore.ReleaseAsync(messageId, handlerType, finalization.Token).ConfigureAwait(false);
+				LogMarkedMessageAsFailed(messageId, result.ErrorMessage ?? "Message processing failed");
 			}
-
-			return result;
 		}
-		catch (Exception ex)
+		catch (Exception finalizeException)
 		{
-			// Mark as failed on exception. The outcome is observed but never allowed to change the control
-			// flow: the handler's exception is what the caller must see, and swallowing it to report a
-			// store refusal would lose the original fault.
-			var faultOutcome = await _inboxStore!.MarkFailedAsync(messageId, handlerType, ex.Message, cancellationToken)
-				.ConfigureAwait(false);
-
-			if (faultOutcome != InboxMarkFailedOutcome.Applied)
-			{
-				LogMarkFailedNotApplied(messageId, faultOutcome.ToString(), ex.Message);
-			}
-
-			LogMarkedMessageAsFailedDueToException(messageId, ex);
-			throw;
+			LogOutcomeNotRecorded(messageId, handlerType, finalizeException);
 		}
-	}
 
+		return result;
+	}
 	/// <summary>
 	/// Processes an admitted full-inbox message through a document-store native transaction
 	/// (<see cref="IScopedTransactionalInboxStore"/>): the handler runs and the processed-mark commits inside a
 	/// single provider-native transaction that rolls back together on failure (exactly-once).
 	/// </summary>
-	[RequiresUnreferencedCode("Calls the message handler pipeline")]
-	[RequiresDynamicCode("Calls the message handler pipeline")]
 	private async Task<IMessageResult> ProcessWithScopedTransactionAsync(
 		IScopedTransactionalInboxStore store,
 		string messageId,
@@ -1002,19 +980,43 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	{
 		IMessageResult? capturedResult = null;
 
+		// The store runs its own statements -- the claim read, the processed-mark, the commit or rollback --
+		// under storeCancellation. Until the handler starts it follows the caller, so a caller that gives up
+		// while waiting on another processor's lock stops waiting. Once the handler starts it stops following
+		// the caller, and once the handler returns it is bounded by the processing timeout instead: the
+		// handler's effect exists by then, and a caller cancellation could only stop the inbox from recording
+		// it (see CreateFinalizationCancellation).
+		using var storeCancellation = new CancellationTokenSource();
+		var followCaller = cancellationToken.UnsafeRegister(
+			static source => ((CancellationTokenSource)source!).Cancel(), storeCancellation);
+
 		try
 		{
 			var processed = await store.TryProcessTransactionallyAsync(
 				messageId,
 				handlerType,
-				async (scope, ct) =>
+				async (scope, _) =>
 				{
+					// Waits for a cancellation already in flight, so after this line the store's token can no
+					// longer be cancelled by the caller; one that landed first means the handler never starts.
+					await followCaller.DisposeAsync().ConfigureAwait(false);
+					storeCancellation.Token.ThrowIfCancellationRequested();
+
 					// Expose the opaque provider-native scope (under the shared key that
 					// MessageContextExtensions.GetInboxTransactionScope reads) so a consumer handler can enlist
 					// its own writes (scope.AsMongoSession() / scope.AsCosmosBatch()) atomically with the mark.
 					context.SetItem(MessageContextExtensions.InboxTransactionScopeKey, scope);
 
-					var result = await nextDelegate(message, context, ct).ConfigureAwait(false);
+					IMessageResult result;
+					try
+					{
+						result = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+					}
+					finally
+					{
+						BoundFinalization(storeCancellation);
+					}
+
 					capturedResult = result;
 
 					// The handler ran on THIS dispatch, so the caller may finalize the entry. Marked after
@@ -1031,7 +1033,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 						throw new InboxTransactionAbortException();
 					}
 				},
-				cancellationToken).ConfigureAwait(false);
+				storeCancellation.Token).ConfigureAwait(false);
 
 			if (!processed)
 			{
@@ -1049,6 +1051,11 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 			var errorMessage = capturedResult?.ErrorMessage ?? "Message processing failed";
 			LogMarkedMessageAsFailed(messageId, errorMessage);
 			return capturedResult!;
+		}
+		finally
+		{
+			// A no-op once the handler has started; covers the store returning without ever invoking it.
+			await followCaller.DisposeAsync().ConfigureAwait(false);
 		}
 	}
 
@@ -1104,9 +1111,18 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		var claimToken = await claim.TryClaimAsync(claimKey, expiry, cancellationToken).ConfigureAwait(false);
 		if (claimToken is not { } heldClaim)
 		{
-			LogMessageIsDuplicate(_logger, messageId);
-			RecordDeduplicated(DispositionDuplicate, ModeLight);
-			return DuplicateSuppressed;
+			// Only a completed claim is a settled duplicate. A claim still running may yet fail and release,
+			// so acknowledging this delivery would let the transport delete a message nothing has finished.
+			if (await claim.IsCompletedAsync(claimKey, cancellationToken).ConfigureAwait(false))
+			{
+				LogMessageIsDuplicate(_logger, messageId);
+				RecordDeduplicated(DispositionDuplicate, ModeLight);
+				return DuplicateSuppressed;
+			}
+
+			LogMessageBeingProcessed(messageId);
+			RecordDeduplicated(DispositionInFlight, ModeLight);
+			return InFlightElsewhere;
 		}
 
 		try
@@ -1121,7 +1137,13 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 
 			if (result.Succeeded)
 			{
-				// The successful claim IS the dedup marker -- nothing further to persist.
+				// Settle the claim so a redelivery reads as a duplicate rather than as still in flight. Recorded
+				// whoever holds the id now; false only when the entry has expired away.
+				if (!await claim.CompleteAsync(claimKey, heldClaim, cancellationToken).ConfigureAwait(false))
+				{
+					LogDedupClaimTermLostOnComplete(messageId);
+				}
+
 				LogMarkedMessageAsProcessedInLightMode(_logger, messageId);
 			}
 			else
@@ -1155,33 +1177,44 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	}
 
 	/// <summary>
-	/// Serializes the message for storage in the inbox.
-	/// </summary>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize(Object, Type, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeMessage(IDispatchMessage message)
-	{
-		try
-		{
-			// Route the WRITE through the configured DispatchJsonSerializer so it shares the consumer's
-			// naming policy, string-enum representation, custom converters, and AOT TypeInfoResolver with the
-			// READ path (InboxProcessor) — symmetric wire contract, no custom-converter drop, no AOT hole.
-			using var result = _serializer.SerializeToPooledBuffer(message, message.GetType());
-			return result.WrittenSpan.ToArray();
-		}
-		catch (Exception ex)
-		{
-			LogFailedToSerializeMessage(_logger, message.GetType().Name, ex);
-			return Encoding.UTF8.GetBytes($"{{\"error\":\"Serialization failed: {ex.Message}\"}}");
-		}
-	}
-
-	/// <summary>
 	/// Creates a logging scope with inbox context.
 	/// </summary>
 	private IDisposable? CreateInboxLoggingScope(string messageId, IDispatchMessage message)
 	{
 		var inboxMode = _inboxStore != null ? "Full" : "Light";
 		return InboxLogScope(_logger, messageId, message.GetType().Name, true, inboxMode);
+	}
+
+	private sealed class Instruments
+	{
+		[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+			Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+		internal Instruments(IMeterFactory meterFactory)
+		{
+			var meter = meterFactory.Create(DispatchTelemetryConstants.Meters.Inbox, "1.0.0");
+			Processed = meter.CreateCounter<long>(
+				"dispatch.inbox.processed",
+				unit: "{messages}",
+				description: "Number of inbox messages processed, tagged with inbox.result (success/failure/error) and inbox.mode (full/light).");
+
+			// dispatch.inbox.processed folds a duplicate skip into inbox.result=success (total throughput);
+			// this counter records the dedup dispositions separately, so dedup-rate is computable.
+			Deduplicated = meter.CreateCounter<long>(
+				"dispatch.inbox.deduplicated",
+				unit: "{messages}",
+				description: "Number of inbox messages skipped by deduplication, tagged with inbox.disposition (duplicate/in-flight) and inbox.mode (full/light).");
+			Unkeyed = meter.CreateCounter<long>(
+				"dispatch.inbox.unkeyed",
+				unit: "{messages}",
+				description: "Number of messages that passed through the inbox WITHOUT deduplication because no "
+					+ "identity could be resolved, tagged with inbox.message_type. A non-zero value means that "
+					+ "message type is receiving at-least-once rather than effectively-once delivery.");
+		}
+
+		internal Counter<long> Processed { get; }
+
+		internal Counter<long> Deduplicated { get; }
+
+		internal Counter<long> Unkeyed { get; }
 	}
 }

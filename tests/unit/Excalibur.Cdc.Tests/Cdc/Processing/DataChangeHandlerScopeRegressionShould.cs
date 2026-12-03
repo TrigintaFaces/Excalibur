@@ -6,11 +6,15 @@ using Excalibur.Cdc.SqlServer;
 namespace Excalibur.Cdc.Tests.Cdc.Processing;
 
 /// <summary>
-/// Regression tests for Sprint 673 T.8: DataChangeEventProcessor handler caching per scope.
-/// The processor caches handler TYPES (FrozenDictionary&lt;string, Type&gt;) but resolves
-/// fresh handler INSTANCES from each scoped ServiceProvider. This prevents references
-/// to disposed services from previous scopes.
+/// Characterizes the DI container contract DataChangeEventProcessor relies on: scoped handler
+/// registrations yield fresh instances per scope.
 /// </summary>
+/// <remarks>
+/// These arms exercise the container only, never the processor. An earlier version of this summary said the
+/// processor cached handler types and resolved instances per scope; it did not -- it resolved instances once
+/// from the root provider and kept them, which these arms could not detect. The processor's per-call scope is
+/// locked against a real SQL Server by SqlServerDataChangeHandlerLifetimeIntegrationShould.
+/// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
 public sealed class DataChangeHandlerScopeRegressionShould
@@ -49,8 +53,7 @@ public sealed class DataChangeHandlerScopeRegressionShould
 
 	/// <summary>
 	/// Validates that handler TYPE is stable across scopes (can be cached safely).
-	/// DataChangeEventProcessor caches Type objects in a FrozenDictionary, which is
-	/// safe because types are immutable metadata -- only instances can hold scope state.
+	/// Types are immutable metadata -- only instances can hold scope state.
 	/// </summary>
 	[Fact]
 	public void CacheHandlerType_StableAcrossScopes()

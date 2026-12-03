@@ -28,6 +28,10 @@ Run it against your target database:
 psql -h host -U user -d database -f 001_CreateOutboxSchema.sql
 ```
 
+The script is also embedded in the assembly. If you use `AddPostgresMigrator` from
+`Excalibur.EventSourcing.Postgres` with only a connection string, it applies this script along with the
+other registered Excalibur Postgres stores' schemas (default schema and table names).
+
 It creates three tables, using the default names:
 
 | Table | Purpose |

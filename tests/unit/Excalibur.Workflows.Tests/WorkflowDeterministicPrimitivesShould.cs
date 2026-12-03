@@ -37,7 +37,7 @@ public sealed class WorkflowDeterministicPrimitivesShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, instanceId, "input", CancellationToken.None));
         }
 
@@ -53,7 +53,7 @@ public sealed class WorkflowDeterministicPrimitivesShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await executor.StartAsync(WorkflowName, instanceId, "input", CancellationToken.None);
+            await provider.ResumeOneAndRethrowAsync();
         }
 
         // The resume replayed the body: the second observed time+guid are the journaled values, NOT the
@@ -98,7 +98,8 @@ public sealed class WorkflowDeterministicPrimitivesShould
         services.AddSingleton(crash);
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             var now = await context.UtcNowAsync(cancellationToken);
             var ids = new List<Guid>(guidCalls);
@@ -116,7 +117,7 @@ public sealed class WorkflowDeterministicPrimitivesShould
 
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException("simulated process crash before workflow completion");
+                throw new OperationCanceledException("simulated process crash before workflow completion");
             }
 
             return (string)input;

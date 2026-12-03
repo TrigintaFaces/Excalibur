@@ -63,6 +63,53 @@ public sealed class AwsSchedulerJobProviderShould
 	}
 
 	[Fact]
+	public async Task CreateTheScheduleInTheConfiguredGroupWithTheConfiguredRetryPolicy()
+	{
+		var options = CreateOptions();
+		options.ScheduleGroup = "nightly";
+		options.MaximumEventAgeInSeconds = 900;
+		options.RetryPolicyMaximumRetryAttempts = 7;
+		var client = new TestAmazonSchedulerClient();
+		var provider = new AwsSchedulerJobProvider(client, Opt(options), A.Fake<ILogger<AwsSchedulerJobProvider>>());
+
+		await provider.ScheduleJobAsync<TestBackgroundJob>("sync-orders", "0/5 * * * ? *", CancellationToken.None);
+
+		client.LastCreateRequest.ShouldNotBeNull();
+		client.LastCreateRequest.GroupName.ShouldBe("nightly");
+		client.LastCreateRequest.Target.RetryPolicy.ShouldNotBeNull();
+		client.LastCreateRequest.Target.RetryPolicy.MaximumEventAgeInSeconds.ShouldBe(900);
+		client.LastCreateRequest.Target.RetryPolicy.MaximumRetryAttempts.ShouldBe(7);
+	}
+
+	[Fact]
+	public async Task SendTheDocumentedDefaultsWhenNothingIsConfigured()
+	{
+		var client = new TestAmazonSchedulerClient();
+		var provider = new AwsSchedulerJobProvider(client, Opt(CreateOptions()), A.Fake<ILogger<AwsSchedulerJobProvider>>());
+
+		await provider.ScheduleJobAsync<TestBackgroundJob>("sync-orders", "0/5 * * * ? *", CancellationToken.None);
+
+		client.LastCreateRequest.ShouldNotBeNull();
+		client.LastCreateRequest.GroupName.ShouldBe("default");
+		client.LastCreateRequest.Target.RetryPolicy.MaximumEventAgeInSeconds.ShouldBe(86400);
+		client.LastCreateRequest.Target.RetryPolicy.MaximumRetryAttempts.ShouldBe(3);
+	}
+
+	[Fact]
+	public async Task DeleteTheScheduleFromTheConfiguredGroup()
+	{
+		var options = CreateOptions();
+		options.ScheduleGroup = "nightly";
+		var client = new TestAmazonSchedulerClient();
+		var provider = new AwsSchedulerJobProvider(client, Opt(options), A.Fake<ILogger<AwsSchedulerJobProvider>>());
+
+		await provider.DeleteJobAsync("sync-orders", CancellationToken.None);
+
+		client.LastDeleteRequest.ShouldNotBeNull();
+		client.LastDeleteRequest.GroupName.ShouldBe("nightly");
+	}
+
+	[Fact]
 	public async Task RethrowWhenCreateScheduleFails()
 	{
 		var client = new TestAmazonSchedulerClient

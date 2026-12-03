@@ -27,6 +27,34 @@ public sealed class RabbitMQTransportOptions
 	public string Name { get; set; } = "rabbitmq";
 
 	/// <summary>
+	/// Gets or sets the name of a connection string to take the broker URI from, instead of setting
+	/// <see cref="RabbitMQConnectionOptions.ConnectionString"/> or the individual host properties.
+	/// </summary>
+	/// <value>
+	/// The connection name to resolve from the <c>ConnectionStrings</c> configuration section, or
+	/// <see langword="null"/> to use the connection options as given.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// Set this when the broker is provisioned by a host that injects its URI under a name -- a .NET Aspire
+	/// app host that adds a RabbitMQ resource and references this project writes
+	/// <c>ConnectionStrings__{name}</c> into it. Without this, that injected value is never read.
+	/// </para>
+	/// <para>
+	/// It lives HERE rather than on <see cref="Connection"/> deliberately. The connection options say what
+	/// the connection IS -- a URI, or a host and port; this says where to FETCH one, which is a different
+	/// kind of statement. Keeping it out of <see cref="RabbitMQConnectionOptions"/> also keeps that type
+	/// inside its property budget and keeps the name out of the connection's serialized form.
+	/// </para>
+	/// <para>
+	/// The resolved URI is subject to the SAME checks as one set directly: it must be a well-formed amqp://
+	/// or amqps:// URI, and it is refused if it carries the default guest credentials. Resolution happens
+	/// before that validation, so an injected URI cannot bypass it.
+	/// </para>
+	/// </remarks>
+	public string? ConnectionStringName { get; set; }
+
+	/// <summary>
 	/// Gets the connection configuration options.
 	/// </summary>
 	/// <value>The connection options including host, port, credentials, and SSL.</value>
@@ -110,6 +138,7 @@ public sealed class RabbitMQConnectionOptions
 	/// <value>The AMQP connection string, or null to use individual properties.</value>
 	[JsonIgnore]
 	public string? ConnectionString { get; set; }
+
 
 	/// <summary>
 	/// Gets or sets a value indicating whether SSL/TLS is enabled.

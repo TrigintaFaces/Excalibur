@@ -185,4 +185,71 @@ public sealed class ConsulLeaderElectionOptionsExtendedShould
 			"an unconfigured identity must be distinguishable from a chosen one");
 		options.RenewInterval.ShouldBeGreaterThan(TimeSpan.Zero);
 	}
+
+	/// <summary>
+	/// The follower poll interval used to be a hard-coded two seconds, so a consumer who set a long
+	/// RenewInterval still issued a KV read every two seconds and could not change it. It is now an
+	/// option, and this arm pins the default to the previously hard-coded value: an unset
+	/// MonitorInterval must behave exactly as before, or making it tunable becomes a silent behaviour
+	/// change for every existing consumer.
+	/// </summary>
+	[Fact]
+	public void DefaultTheMonitorIntervalToThePreviouslyHardCodedTwoSeconds()
+	{
+		var options = new ConsulLeaderElectionOptions();
+
+		options.MonitorInterval.ShouldBe(TimeSpan.FromSeconds(2));
+	}
+
+	/// <summary>
+	/// LIVENESS: the point of the option is that a consumer can actually change it, and that it is
+	/// independent of RenewInterval -- the two answer different questions (how fast a FOLLOWER notices
+	/// a change, versus how often the LEADER renews), so setting one must not move the other.
+	/// </summary>
+	[Fact]
+	public void CarryAConsumerSuppliedMonitorIntervalIndependentlyOfRenewInterval()
+	{
+		var options = new ConsulLeaderElectionOptions
+		{
+			MonitorInterval = TimeSpan.FromSeconds(30)
+		};
+
+		options.MonitorInterval.ShouldBe(TimeSpan.FromSeconds(30));
+		options.RenewInterval.ShouldNotBe(TimeSpan.FromSeconds(30),
+			"the monitor interval must not be derived from, or move, the renew interval");
+	}
+
+	/// <summary>
+	/// SAFETY: a non-positive monitor interval would spin the follower poll loop against Consul with no
+	/// delay, so the validator must refuse it rather than let it reach the loop.
+	/// </summary>
+	[Theory]
+	[InlineData(0)]
+	[InlineData(-1)]
+	public void RefuseANonPositiveMonitorInterval(int seconds)
+	{
+		var options = new ConsulLeaderElectionOptions
+		{
+			MonitorInterval = TimeSpan.FromSeconds(seconds)
+		};
+
+		var result = new ConsulLeaderElectionOptionsValidator().Validate(name: null, options);
+
+		result.Failed.ShouldBeTrue();
+		result.FailureMessage.ShouldContain("MonitorInterval");
+	}
+
+	/// <summary>
+	/// CONTROL for the arm above: the validator must ACCEPT the default, or "it refuses" would be
+	/// satisfied by a validator that refuses everything and the arm would prove nothing.
+	/// </summary>
+	[Fact]
+	public void AcceptTheDefaultMonitorInterval()
+	{
+		var options = new ConsulLeaderElectionOptions();
+
+		var result = new ConsulLeaderElectionOptionsValidator().Validate(name: null, options);
+
+		result.Failed.ShouldBeFalse(result.FailureMessage);
+	}
 }

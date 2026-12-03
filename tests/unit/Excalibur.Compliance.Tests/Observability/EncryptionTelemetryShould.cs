@@ -7,7 +7,7 @@ namespace Excalibur.Compliance.Tests.Observability;
 [Trait("Component", "Compliance")]
 public sealed class EncryptionTelemetryShould : IDisposable
 {
-	private readonly EncryptionTelemetry _sut = new();
+	private readonly EncryptionTelemetry _sut = new(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 	[Fact]
 	public void Expose_non_null_meter()
@@ -239,7 +239,7 @@ public sealed class EncryptionTelemetryShould : IDisposable
 	[Fact]
 	public void Dispose_without_throwing()
 	{
-		var telemetry = new EncryptionTelemetry();
+		var telemetry = new EncryptionTelemetry(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		Should.NotThrow(() => telemetry.Dispose());
 	}
@@ -247,7 +247,7 @@ public sealed class EncryptionTelemetryShould : IDisposable
 	[Fact]
 	public void Handle_double_dispose_safely()
 	{
-		var telemetry = new EncryptionTelemetry();
+		var telemetry = new EncryptionTelemetry(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		telemetry.Dispose();
 

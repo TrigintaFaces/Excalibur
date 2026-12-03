@@ -97,10 +97,11 @@ public sealed class ElasticsearchInboxStoreConformanceShould : InboxStoreConform
 	/// <inheritdoc/>
 	protected override async Task InjectPersistenceFaultAsync()
 	{
-		// The store auto-creates the index lazily on first write, so this fault-injection test may run
-		// before any other operation has touched it -- create it now (best effort; the store's own create
-		// wins the race harmlessly if it gets there first) before blocking writes to it.
-		_ = await _fixture.Client.Indices.CreateAsync(_fixture.IndexName).ConfigureAwait(false);
+		// The store creates its own index on first use and refuses one it did not create, so this
+		// fault-injection test, which may run before any other operation has touched the index, has a store
+		// create it (its first read does) before blocking writes to it.
+		var store = (ElasticsearchInboxStore)await CreateStoreAsync().ConfigureAwait(false);
+		_ = await store.GetAllTenantsEntriesAsync(CancellationToken.None).ConfigureAwait(false);
 
 		await PutIndexWriteBlockAsync(_fixture.Url, _fixture.IndexName, blocked: true).ConfigureAwait(false);
 	}

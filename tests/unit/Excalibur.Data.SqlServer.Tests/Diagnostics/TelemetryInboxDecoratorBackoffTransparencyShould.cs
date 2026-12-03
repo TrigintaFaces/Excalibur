@@ -28,7 +28,7 @@ public sealed class TelemetryInboxDecoratorBackoffTransparencyShould
 	public async Task ThrowRatherThanSilentlyDegrade_WhenTheInnerStoreCannotSchedule()
 	{
 		var inner = A.Fake<IInboxStore>();
-		var decorator = (IBackoffSchedulableInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (IBackoffSchedulableInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var thrown = await Should.ThrowAsync<NotSupportedException>(
 			async () => await decorator.MarkFailedWithBackoffAsync(
@@ -52,7 +52,7 @@ public sealed class TelemetryInboxDecoratorBackoffTransparencyShould
 				"msg-1", "TestHandler", "boom", 1, NextAttemptAt, A<CancellationToken>._))
 			.Returns(new ValueTask<InboxMarkFailedOutcome>(InboxMarkFailedOutcome.AlreadyProcessed));
 
-		var decorator = (IBackoffSchedulableInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (IBackoffSchedulableInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var outcome = await decorator.MarkFailedWithBackoffAsync(
 			"msg-1", "TestHandler", "boom", 1, NextAttemptAt, CancellationToken.None);
@@ -69,9 +69,9 @@ public sealed class TelemetryInboxDecoratorBackoffTransparencyShould
 	[Fact]
 	public void ReportTheEffectiveBackoffCapability_InBothDirections()
 	{
-		var incapable = (IInboxStoreCapabilities)new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>());
+		var incapable = (IInboxStoreCapabilities)new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>(), new global::Tests.Shared.Helpers.TestMeterFactory());
 		var capable = (IInboxStoreCapabilities)new TelemetryInboxStoreDecorator(
-			A.Fake<IInboxStore>(b => b.Implements<IBackoffSchedulableInboxStore>()));
+			A.Fake<IInboxStore>(b => b.Implements<IBackoffSchedulableInboxStore>()), new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		incapable.SupportsBackoffScheduling.ShouldBeFalse();
 		capable.SupportsBackoffScheduling.ShouldBeTrue();
@@ -82,7 +82,7 @@ public sealed class TelemetryInboxDecoratorBackoffTransparencyShould
 	[Fact]
 	public void RemainTypeAssignable_EvenWhenTheInnerStoreCannotSchedule()
 	{
-		var decorator = new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>());
+		var decorator = new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>(), new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_ = decorator.ShouldBeAssignableTo<IBackoffSchedulableInboxStore>();
 	}

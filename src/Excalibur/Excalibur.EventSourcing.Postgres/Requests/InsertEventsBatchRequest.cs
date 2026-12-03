@@ -41,13 +41,17 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 	/// </param>
 	/// <param name="schema">The schema name for the event store table. Default: "public".</param>
 	/// <param name="table">The event store table name. Default: "events".</param>
+    /// <param name="batchFirstPosition">The original append anchor, shared by all chunks.</param>
+    /// <param name="batchEventCount">The total original append size.</param>
+    /// <param name="appendKind">The original append operation kind.</param>
 	public InsertEventsBatchRequest(
 		IReadOnlyList<EventInsertRow> rows,
 		IDbTransaction? transaction,
 		TenantScope scope,
 		CancellationToken cancellationToken,
 		string schema = "public",
-		string table = "events")
+		string table = "events",
+        long? batchFirstPosition = null, int? batchEventCount = null, int? appendKind = null)
 	{
 		ArgumentNullException.ThrowIfNull(rows);
 		if (rows.Count is 0 or > MaxEventsPerStatement)
@@ -62,6 +66,9 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 
 		var valuesBuilder = new StringBuilder();
 		var parameters = new DynamicParameters();
+        parameters.Add("@BatchFirstPosition", batchFirstPosition, DbType.Int64);
+        parameters.Add("@BatchEventCount", batchEventCount, DbType.Int32);
+        parameters.Add("@AppendKind", appendKind, DbType.Int32);
 
 		// The event store is a KEYED tenant table: every row carries a non-null tenant term, so the tenant
 		// column and parameter are ALWAYS emitted — routing through KeyedTenantPartition makes an unscoped
@@ -88,7 +95,7 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 			}
 
 			_ = valuesBuilder
-				.Append("(@Position").Append(p)
+				.Append("(@BatchFirstPosition,@BatchEventCount,@AppendKind,@Position").Append(p)
 				.Append(",@EventId").Append(p)
 				.Append(",@AggregateId").Append(p)
 				.Append(",@AggregateType").Append(p)
@@ -113,7 +120,7 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in PgTableName.Format
 		var sql = $"""
-			INSERT INTO {qualifiedTable} (position, event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp{tenantColumn})
+			INSERT INTO {qualifiedTable} (batch_first_position, batch_event_count, append_kind, position, event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp{tenantColumn})
 			VALUES {valuesBuilder}
 			""";
 #pragma warning restore CA2100

@@ -40,6 +40,14 @@ internal static class HandlerLifetimeAnalyzer
 
 		var promoted = 0;
 
+		// Under Native AOT a field carries reflection metadata only when something roots it, and nothing roots
+		// a handler's fields, so a handler with state can read as having none. Proving statelessness needs
+		// complete metadata, so the proof is not attempted where it cannot be complete.
+		if (!RuntimeFeature.IsDynamicCodeSupported)
+		{
+			return promoted;
+		}
+
 		// Build a snapshot of current registrations for lifetime lookup
 		var lifetimeMap = BuildLifetimeMap(services);
 
@@ -103,22 +111,29 @@ internal static class HandlerLifetimeAnalyzer
 
 	/// <summary>
 	/// Determines if a handler type can be safely promoted to singleton.
-	/// A handler is eligible only if BOTH of the following hold:
+	/// A handler is eligible only if ALL of the following hold:
+	/// - It does not receive the message context per dispatch (IMessageContextAware or a context setter); AND
 	/// - It has a parameterless constructor, OR all constructor parameters are registered as singletons; AND
-	/// - It has no mutable instance fields (heuristic: no non-readonly fields, auto-property backing fields
-	///   included). This second condition applies to EVERY branch — a parameterless constructor means
-	///   nothing is injected, not that the type is stateless.
+	/// - It holds no instance state anywhere in its type hierarchy (see <see cref="HasInstanceState"/>). This
+	///   applies to EVERY branch: a parameterless constructor means nothing is injected, not that the type is
+	///   stateless.
 	/// </summary>
 	private static bool CanBePromotedToSingleton(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type handlerType,
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.AllFields)] Type handlerType,
 		Dictionary<Type, ServiceLifetime> lifetimeMap)
 	{
+		// A context written into the instance per dispatch is per-message state by definition.
+		if (HandlerActivator.ReceivesContextPerDispatch(handlerType))
+		{
+			return false;
+		}
+
 		var constructors = handlerType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
 		if (constructors.Length == 0)
 		{
 			// No public constructor, so nothing can be injected — but the type can still carry mutable
 			// instance state, which a shared instance would leak between dispatches.
-			return !HasMutableInstanceFields(handlerType);
+			return !HasInstanceState(handlerType, lifetimeMap);
 		}
 
 		// Use the constructor with the most parameters (DI convention)
@@ -132,7 +147,7 @@ internal static class HandlerLifetimeAnalyzer
 			// shared instance would then leak that state across every dispatch and race under concurrency.
 			// This branch previously returned true unconditionally, skipping the mutable-state gate below
 			// that the method's own summary promises. The gate has to apply here too.
-			return !HasMutableInstanceFields(handlerType);
+			return !HasInstanceState(handlerType, lifetimeMap);
 		}
 
 		// Check all constructor parameters are registered as singletons
@@ -170,38 +185,64 @@ internal static class HandlerLifetimeAnalyzer
 			return false;
 		}
 
-		// Conservative safety gate: do not promote handlers with mutable instance state.
-		if (HasMutableInstanceFields(handlerType))
+		// Conservative safety gate: do not promote handlers with instance state.
+		return !HasInstanceState(handlerType, lifetimeMap);
+	}
+
+	/// <summary>
+	/// Whether any instance field declared anywhere in <paramref name="handlerType"/>'s hierarchy could hold
+	/// per-message state. The proof is conservative: a field is admitted only when it is <c>readonly</c> AND its
+	/// type cannot carry state of its own -- an immutable scalar or <see cref="string"/>, or a service
+	/// registered Singleton, which is shared by the container anyway. Anything else, including a readonly
+	/// reference to a mutable collection, refuses promotion.
+	/// </summary>
+	/// <remarks>
+	/// The base chain is walked because <see cref="Type.GetFields(BindingFlags)"/> never returns a private
+	/// field declared on a base class, and an auto-property's backing field is private.
+	/// </remarks>
+	private static bool HasInstanceState(
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.AllFields)] Type handlerType,
+		Dictionary<Type, ServiceLifetime>? lifetimeMap)
+	{
+		for (var type = (Type?)handlerType; type is not null && type != typeof(object); type = type.BaseType)
+		{
+			var fields = type.GetFields(
+				BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+			for (var i = 0; i < fields.Length; i++)
+			{
+				var field = fields[i];
+				if (!field.IsInitOnly || !CannotHoldState(field.FieldType, lifetimeMap))
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	private static bool CannotHoldState(Type fieldType, Dictionary<Type, ServiceLifetime>? lifetimeMap)
+	{
+		if (fieldType.IsPrimitive || fieldType.IsEnum || fieldType == typeof(string) || fieldType == typeof(decimal)
+			|| fieldType == typeof(Guid) || fieldType == typeof(DateTime) || fieldType == typeof(DateTimeOffset)
+			|| fieldType == typeof(TimeSpan))
+		{
+			return true;
+		}
+
+		if (lifetimeMap is null)
 		{
 			return false;
 		}
 
-		return true;
-	}
-
-	private static bool HasMutableInstanceFields(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type handlerType)
-	{
-		var fields = handlerType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-		for (var i = 0; i < fields.Length; i++)
+		if (lifetimeMap.TryGetValue(fieldType, out var lifetime))
 		{
-			var field = fields[i];
-			if (field.IsStatic || field.IsInitOnly || field.IsLiteral)
-			{
-				continue;
-			}
-
-			// Treat auto-property backing fields as mutable instance state.
-			if (field.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) &&
-				field.Name.Contains("k__BackingField", StringComparison.Ordinal))
-			{
-				return true;
-			}
-
-			return true;
+			return lifetime == ServiceLifetime.Singleton;
 		}
 
-		return false;
+		return fieldType.IsGenericType
+			&& lifetimeMap.TryGetValue(fieldType.GetGenericTypeDefinition(), out var genericLifetime)
+			&& genericLifetime == ServiceLifetime.Singleton;
 	}
 
 	private static bool IsHandlerInterface(Type serviceType)
@@ -229,10 +270,11 @@ internal static class HandlerLifetimeAnalyzer
 
 		foreach (var descriptor in services)
 		{
-			// Use the shortest lifetime if multiple registrations exist (conservative)
+			// Use the shortest lifetime if multiple registrations exist (conservative). The enum orders
+			// Singleton = 0 < Scoped = 1 < Transient = 2, so the shorter-lived registration is the GREATER value.
 			if (map.TryGetValue(descriptor.ServiceType, out var existing))
 			{
-				if (descriptor.Lifetime < existing) // Transient < Scoped < Singleton
+				if (descriptor.Lifetime > existing)
 				{
 					map[descriptor.ServiceType] = descriptor.Lifetime;
 				}

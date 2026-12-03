@@ -113,13 +113,15 @@ public static class DispatchBuilderResilienceExtensions
 		var options = new PollyResilienceAdapterOptions();
 		configureOptions?.Invoke(options);
 
-		// Replace all default implementations with Polly adapters
+		// Replace all default implementations with Polly adapters. Each builds its pipeline from Polly's
+		// registry builder, which carries the container's TimeProvider and Polly's telemetry.
+		_ = services.AddResiliencePipelineRegistry<string>();
 		_ = services.RemoveAll<IRetryPolicy>();
 		_ = services.AddSingleton<IRetryPolicy>(sp =>
 		{
 			var retryOpts = options.RetryOptions ?? new PollyRetryOptions();
 			var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<PollyRetryPolicyAdapter>>();
-			return new PollyRetryPolicyAdapter(Microsoft.Extensions.Options.Options.Create(retryOpts), logger);
+			return new PollyRetryPolicyAdapter(retryOpts, "default", logger, ResiliencePipelineBuilders.From(sp));
 		});
 
 		_ = services.RemoveAll<ICircuitBreakerPolicy>();
@@ -127,7 +129,7 @@ public static class DispatchBuilderResilienceExtensions
 		{
 			var cbOpts = options.CircuitBreakerOptions ?? new CircuitBreakerOptions();
 			var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<PollyCircuitBreakerPolicyAdapter>>();
-			return new PollyCircuitBreakerPolicyAdapter(cbOpts, "default", logger);
+			return new PollyCircuitBreakerPolicyAdapter(cbOpts, "default", logger, ResiliencePipelineBuilders.From(sp));
 		});
 
 		_ = services.RemoveAll<IBackoffCalculator>();
@@ -158,7 +160,10 @@ public static class DispatchBuilderResilienceExtensions
 		});
 
 		_ = services.RemoveAll<ITransportCircuitBreakerRegistry>();
-		_ = services.AddSingleton<ITransportCircuitBreakerRegistry, PollyTransportCircuitBreakerRegistry>();
+		_ = services.AddSingleton<ITransportCircuitBreakerRegistry>(static sp => new PollyTransportCircuitBreakerRegistry(
+			sp.GetService<Microsoft.Extensions.Options.IOptions<CircuitBreakerOptions>>()?.Value ?? new CircuitBreakerOptions(),
+			sp.GetService<Microsoft.Extensions.Logging.ILogger<PollyTransportCircuitBreakerRegistry>>(),
+			ResiliencePipelineBuilders.From(sp)));
 
 		return services;
 	}

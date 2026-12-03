@@ -17,17 +17,6 @@ namespace Excalibur.Dispatch.Observability.Tests.Metrics;
 public sealed class DispatchMetricsDepthCoverageShould
 {
 	[Fact]
-	public void CreateWithDefaultConstructor_OwnsMeter()
-	{
-		// Act
-		using var metrics = new DispatchMetrics();
-
-		// Assert
-		metrics.Meter.ShouldNotBeNull();
-		metrics.Meter.Name.ShouldBe(DispatchTelemetryConstants.Meters.Core);
-	}
-
-	[Fact]
 	public void CreateWithMeterFactory_DoesNotOwnMeter()
 	{
 		// Arrange
@@ -36,22 +25,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 		A.CallTo(() => factory.Create(A<MeterOptions>._)).Returns(meter);
 
 		// Act
-		using var metrics = new DispatchMetrics(factory);
-
-		// Assert
-		metrics.Meter.ShouldNotBeNull();
-	}
-
-	[Fact]
-	public void CreateWithTelemetryProvider()
-	{
-		// Arrange
-		var provider = A.Fake<IDispatchTelemetryProvider>();
-		var meter = new Meter("test-dispatch-provider");
-		A.CallTo(() => provider.GetMeter(A<string>._)).Returns(meter);
-
-		// Act
-		using var metrics = new DispatchMetrics(provider);
+		var metrics = new DispatchMetrics(factory);
 
 		// Assert
 		metrics.Meter.ShouldNotBeNull();
@@ -64,16 +38,10 @@ public sealed class DispatchMetricsDepthCoverageShould
 	}
 
 	[Fact]
-	public void ThrowOnNullTelemetryProvider()
-	{
-		Should.Throw<ArgumentNullException>(() => new DispatchMetrics((IDispatchTelemetryProvider)null!));
-	}
-
-	[Fact]
 	public void RecordMessageProcessed_WithTags()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.RecordMessageProcessed("OrderCommand", "OrderHandler");
@@ -83,7 +51,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void RecordMessageProcessed_WithAdditionalTags()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.RecordMessageProcessed("OrderCommand", "OrderHandler",
@@ -94,7 +62,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void RecordMessageProcessed_ThrowsOnNullTags()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() =>
@@ -105,7 +73,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void RecordProcessingDuration_WithSuccessAndFailure()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.RecordProcessingDuration(42.5, "TestMessage", success: true);
@@ -116,7 +84,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void RecordMessagePublished_WithDestination()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.RecordMessagePublished("OrderCreated", "orders-topic");
@@ -126,7 +94,7 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void RecordMessageFailed_WithRetryAttempt()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.RecordMessageFailed("OrderCommand", "TimeoutException", retryAttempt: 3);
@@ -136,36 +104,11 @@ public sealed class DispatchMetricsDepthCoverageShould
 	public void UpdateActiveSessions_IncrementAndDecrement()
 	{
 		// Arrange
-		using var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.UpdateActiveSessions(1);  // connect
 		metrics.UpdateActiveSessions(-1); // disconnect
-	}
-
-	[Fact]
-	public void Dispose_Idempotent()
-	{
-		// Arrange
-		var metrics = new DispatchMetrics();
-
-		// Act & Assert — double dispose should not throw
-		metrics.Dispose();
-		metrics.Dispose();
-	}
-
-	[Fact]
-	public void Dispose_OwnedMeter_DisposesIt()
-	{
-		// Arrange
-		var metrics = new DispatchMetrics();
-		var meter = metrics.Meter;
-
-		// Act
-		metrics.Dispose();
-
-		// Assert — meter should still be an object (Meter.Dispose doesn't set to null)
-		meter.ShouldNotBeNull();
 	}
 
 	[Fact]

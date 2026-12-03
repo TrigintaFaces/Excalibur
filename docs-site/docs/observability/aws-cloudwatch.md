@@ -101,11 +101,8 @@ builder.Services.AddOpenTelemetry()
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `dispatch.transport.messages_sent_total` | Counter | Messages sent |
-| `dispatch.transport.messages_received_total` | Counter | Messages received |
 | `dispatch.transport.errors_total` | Counter | Transport errors |
-| `dispatch.transport.send.duration` | Histogram | Send duration |
-| `dispatch.transport.receive.duration` | Histogram | Receive duration |
+| `messaging.client.operation.duration` | Histogram | Send and receive duration in seconds (`messaging.operation.name` = `send` or `receive`) |
 | `dispatch.transport.starts_total` | Counter | Transport starts |
 | `dispatch.transport.stops_total` | Counter | Transport stops |
 | `dispatch.transport.connection_status` | Gauge | Connection status |

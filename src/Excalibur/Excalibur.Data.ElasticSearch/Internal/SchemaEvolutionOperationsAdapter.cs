@@ -194,9 +194,7 @@ internal sealed class SchemaEvolutionOperationsAdapter : ISchemaEvolutionOperati
 			fieldTypes[kvp.Key.ToString()] = GetPropertyTypeName(kvp.Value);
 		}
 
-#pragma warning disable IL2026, IL3050 // JSON serialization of internal dictionary; type-safe shape
-		var mappingJson = JsonSerializer.Serialize(fieldTypes);
-#pragma warning restore IL2026, IL3050
+		var mappingJson = JsonSerializer.Serialize(fieldTypes, ElasticSearchInternalJsonContext.Default.DictionaryStringString);
 
 		// Today no SchemaEvolutionHandler call site stamps a version into the
 		// mapping. Return the legacy default so consumers behave identically.

@@ -16,6 +16,13 @@ services.AddVaultKeyManagement(vault => vault
     .TransitMountPath("transit"));
 ```
 
+### FIPS 140
+
+Vault's API does not report whether the server is a FIPS 140 validated build, so this provider reports
+every key as not FIPS-compliant unless you set `VaultOptions.FipsMode = true` (through
+`services.Configure<VaultOptions>(...)` or a bound `FipsMode` configuration value). Set it only for a
+Vault server you know to be a FIPS build: an encryption that requires FIPS compliance trusts it.
+
 ## Documentation
 
 See the [main documentation](https://github.com/TrigintaFaces/Excalibur) for detailed guides and API reference.

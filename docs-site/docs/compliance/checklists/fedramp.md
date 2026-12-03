@@ -273,7 +273,7 @@ The information system generates audit records containing information that estab
 - [ ] Review audit schema documentation
 - [ ] Ensure all required fields are populated
 
-**Audit Schema.** Audit records are `Excalibur.Compliance.Abstractions.Audit.AuditEvent`. The fields
+**Audit Schema.** Audit records are `Excalibur.Compliance.AuditEvent` (in the `Excalibur.Compliance.Abstractions` package). The fields
 below are the shipped surface; this page describes them rather than restating the declaration, so it
 cannot drift away from the type you actually receive.
 
@@ -402,7 +402,7 @@ services.AddPasswordHasher(options =>
 - Unit tests for password hashing
 
 **SSP Statement:**
-> "IA-5 is partly addressed by the framework's Argon2id password hashing implementation, which is registered in this deployment; authenticator issuance, distribution, revocation on compromise and multi-factor authentication are provided by [your identity provider / process]. Passwords are stored as cryptographic hashes with per-user salts. The framework enforces configurable complexity requirements and screens candidate values against a prohibited-value list. Routine password expiration is deliberately not enforced, in line with NIST SP 800-63B Rev. 4, which directs that passwords be rotated only on suspected compromise. NIST SP 800-53 Rev. 5 carries no password-lifetime requirement in IA-5(1); confirm which revision your own authorization is assessed against."
+> "IA-5 is partly addressed by the framework's Argon2id password hashing implementation, which is registered in this deployment; authenticator issuance, distribution, revocation on compromise and multi-factor authentication are provided by [your identity provider / process]. Passwords are stored as cryptographic hashes with per-user salts. Complexity requirements and prohibited-value screening are enforced by [your application / identity provider]: the framework supplies the hashing primitive and does not implement authenticator policy. Routine password expiration is deliberately not enforced, in line with NIST SP 800-63B Rev. 4, which directs that passwords be rotated only on suspected compromise. NIST SP 800-53 Rev. 5 carries no password-lifetime requirement in IA-5(1); confirm which revision your own authorization is assessed against."
 
 :::caution Password hashing is opt-in — register it before adopting this statement
 
@@ -481,6 +481,11 @@ The information system implements cryptographic mechanisms to prevent unauthoriz
 ```csharp
 using Excalibur.Compliance;
 
+// The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed over
+// it. A host that registers none does NOT START -- the key-durability gate runs under
+// ValidateOnStart and refuses. Register one of the three durable providers
+// (AddAwsKmsKeyManagement, AddAzureKeyVaultKeyManagement, AddVaultKeyManagement), or
+// UseInMemoryKeyManagement for development, which sets the explicit volatile opt-in.
 services.AddEncryption(encryption => encryption
     .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
@@ -571,7 +576,8 @@ Encryption is keyed on the data subject, so the framework encrypts a field only 
 **both** `[PersonalData]` on the field **and** `[DataSubjectId]` on the identifying property. A record
 annotated with `[PersonalData]` alone names no subject key and is not encrypted by this path.
 
-**`[Sensitive]` — check the version you hold.** In every published version it classifies and masks only;
+**`[Sensitive]` encrypts at rest as of `10.0.0-alpha.21`**, as well as masking in logs. Up to and
+including `alpha.11` it classified and masked only;
 it does not encrypt. On the main branch it also selects a property for encryption at rest. Until a
 release names that change, do not assert encryption on the strength of `[Sensitive]` alone.
 

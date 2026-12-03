@@ -22,4 +22,10 @@ internal sealed class ElasticsearchInboxDocument
 	public string? CorrelationId { get; set; }
 	public string? TenantId { get; set; }
 	public string? Source { get; set; }
+
+	// The lease end in epoch milliseconds, stamped by the node's clock inside the acquiring script.
+	public long? LeaseExpiresAt { get; set; }
+
+	// The holder's term: a random token the fenced finalize compares for equality.
+	public string? LeaseToken { get; set; }
 }

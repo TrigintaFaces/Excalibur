@@ -38,15 +38,6 @@
         "resolved": "10.0.15",
         "contentHash": "8EBB814RXFnm/Klsuil8A6r+n6zvz4L/rQ1ROamxDZDt8lIjUl0tbSGlsYzea1jr/4V3Q6TNQbWfU/C8tjwPDQ=="
       },
-      "AWSSDK.Extensions.CborProtocol": {
-        "type": "Transitive",
-        "resolved": "4.0.0.36",
-        "contentHash": "iI9Sxkzb0UW8PspXwwjXT7Ex83fYWytQkgCH+7aFF46Z6vnQeqheCHe8gL7GWBBwF0/UTLAxh+aVJi4nGa4CUQ==",
-        "dependencies": {
-          "AWSSDK.Core": "4.0.3.29",
-          "System.Formats.Cbor": "9.0.5"
-        }
-      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.52.0",
@@ -71,16 +62,6 @@
         "type": "Transitive",
         "resolved": "10.0.3",
         "contentHash": "TV62UsrJZPX6gbt3c4WrtXh7bmaDIcMqf9uft1cc4L6gJXOU07hDGEh+bFQh/L2Az0R1WVOkiT66lFqS6G2NmA=="
-      },
-      "Microsoft.Extensions.Diagnostics": {
-        "type": "Transitive",
-        "resolved": "10.0.13",
-        "contentHash": "J9ODOrffj1mK3Et69elNsLGRguesPxvThTdVpFmQX7fLNPhIOgqHQfLdGnTBEwNAV3yf8yiyVlpDZNw2qN87Nw==",
-        "dependencies": {
-          "Microsoft.Extensions.Configuration": "10.0.13",
-          "Microsoft.Extensions.Diagnostics.Abstractions": "10.0.13",
-          "Microsoft.Extensions.Options.ConfigurationExtensions": "10.0.13"
-        }
       },
       "Microsoft.Extensions.Diagnostics.Abstractions": {
         "type": "Transitive",
@@ -150,11 +131,6 @@
         "dependencies": {
           "OpenTelemetry.PersistentStorage.Abstractions": "1.0.2"
         }
-      },
-      "Pipelines.Sockets.Unofficial": {
-        "type": "Transitive",
-        "resolved": "2.2.8",
-        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
       },
       "Polly.Core": {
         "type": "Transitive",
@@ -242,6 +218,7 @@
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.13, )",
           "Microsoft.Extensions.Options.DataAnnotations": "[10.0.13, )",
           "Polly": "[8.6.6, )",
+          "Polly.Extensions": "[8.6.6, )",
           "System.Threading.RateLimiting": "[10.0.13, )"
         }
       },
@@ -250,6 +227,7 @@
         "dependencies": {
           "Excalibur.Dispatch": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Microsoft.Extensions.Configuration.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.13, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.13, )",
@@ -260,10 +238,7 @@
       "excalibur.dispatch.transport.awssqs": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.CloudWatch": "[4.0.9.4, )",
-          "AWSSDK.DynamoDBv2": "[4.0.17.9, )",
           "AWSSDK.EventBridge": "[4.0.5.26, )",
-          "AWSSDK.S3": "[4.0.21.2, )",
           "AWSSDK.SQS": "[4.0.2.25, )",
           "AWSSDK.Scheduler": "[4.0.2.24, )",
           "AWSSDK.SimpleNotificationService": "[4.0.2.27, )",
@@ -277,19 +252,7 @@
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.13, )",
-          "Microsoft.Extensions.Options.DataAnnotations": "[10.0.13, )",
-          "Polly": "[8.6.6, )",
-          "StackExchange.Redis": "[2.12.14, )"
-        }
-      },
-      "AWSSDK.CloudWatch": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.9.4, )",
-        "resolved": "4.0.9.4",
-        "contentHash": "GJrUTWU0BabdJt06ymuy+ls1cFOkANMA+fioPvuwEE2JQt9eGC4a99tvcAZ78y63eg8TwUc0AdkeNDYqC6e3PA==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.3.29, 5.0.0)",
-          "AWSSDK.Extensions.CborProtocol": "[4.0.0.36, 5.0.0)"
+          "Polly": "[8.6.6, )"
         }
       },
       "AWSSDK.Core": {
@@ -298,29 +261,11 @@
         "resolved": "4.0.3.29",
         "contentHash": "y07n9BHBVRDe3fDAjitnOBPwDwJ5NZ4oOh6ZvOizYWEsJnYcs34FQtTJ70Gt17qTCH86ma5kJdyMZ2lixm/dqg=="
       },
-      "AWSSDK.DynamoDBv2": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.17.9, )",
-        "resolved": "4.0.17.9",
-        "contentHash": "8tXVxABIqLnUcAENhGXRlvGJKvPX4vbbft/8KfEtT+Q23L33t/M7dNLPz5PZbxlihWrdZlVsGBw9tolr5/n8IQ==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.3.29, 5.0.0)"
-        }
-      },
       "AWSSDK.EventBridge": {
         "type": "CentralTransitive",
         "requested": "[4.0.5.26, )",
         "resolved": "4.0.5.26",
         "contentHash": "bo4NSCqLPKtCnmZKtCLhTM35kw4Bgq4R1sj7I53Pk7aD/fr9g7GWLqWasDxYYFX7Tq4gMR6mbFbIrVBh2DDHEg==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.3.29, 5.0.0)"
-        }
-      },
-      "AWSSDK.S3": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.21.2, )",
-        "resolved": "4.0.21.2",
-        "contentHash": "3Yeh5DjpfnmKKW8z1684LxUWBVau1ozmLY9vpLhwv9uqCa2S3wk6xK7KCBSlM2i6RQ14Wabyqfqo1Y27etE00Q==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.3.29, 5.0.0)"
         }
@@ -459,6 +404,17 @@
         "contentHash": "4tnWU9vrU/A8NwYe9Z6wvieZ0EBb/uM82LAT+edNhdepOBWREZ7M7mzb941EIDPJaeOFdbVrDd5+7s9e89U6bQ==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13"
+        }
+      },
+      "Microsoft.Extensions.Diagnostics": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.13, )",
+        "resolved": "10.0.13",
+        "contentHash": "J9ODOrffj1mK3Et69elNsLGRguesPxvThTdVpFmQX7fLNPhIOgqHQfLdGnTBEwNAV3yf8yiyVlpDZNw2qN87Nw==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.13",
+          "Microsoft.Extensions.Diagnostics.Abstractions": "10.0.13",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "10.0.13"
         }
       },
       "Microsoft.Extensions.Diagnostics.HealthChecks": {
@@ -675,22 +631,16 @@
           "Polly.Core": "8.6.6"
         }
       },
-      "StackExchange.Redis": {
+      "Polly.Extensions": {
         "type": "CentralTransitive",
-        "requested": "[2.12.14, )",
-        "resolved": "2.12.14",
-        "contentHash": "QiAQg40OP4Owem6/PjIbjEKq2+uIeQYeZ1TCMUnx/QvKugOPxOfC96wjlnBjWHi4Wq9pv9+fDlXGT06XkRZ6Ig==",
+        "requested": "[8.6.6, )",
+        "resolved": "8.6.6",
+        "contentHash": "hUhiTVtJud5PhVmt6bnns164wn5BPLzdzXIu09aZOHf/1NiHYgL+wzpQpvj00Fhcp0OYnFaVMcolMYQjxtVKrg==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "8.0.0",
-          "Pipelines.Sockets.Unofficial": "2.2.8",
-          "System.IO.Hashing": "10.0.2"
+          "Microsoft.Extensions.Options": "8.0.0",
+          "Polly.Core": "8.6.6"
         }
-      },
-      "System.IO.Hashing": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.13, )",
-        "resolved": "10.0.2",
-        "contentHash": "AKJknIFi9O3+rGExxTry188JPvUoZAPcCtS2qdqyFhIzsxQ1Ap94BeGDG0VzVEHakhmRxmJtVih6TsHoghIt/g=="
       },
       "System.Threading.RateLimiting": {
         "type": "CentralTransitive",

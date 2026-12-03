@@ -46,7 +46,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging());
 
 		// Act
-		logger.LogRequest(OperationType, new { ssn = "123-45-6789" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { ssn = "123-45-6789" }));
 
 		// Assert
 		sink.RequestBody().ShouldNotContain("123-45-6789");
@@ -59,7 +59,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging(["index"]));
 
 		// Act
-		logger.LogRequest(OperationType, new { index = "orders", clientSecret = "top-secret" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { index = "orders", clientSecret = "top-secret" }));
 
 		// Assert
 		sink.RequestBody().ShouldNotContain("top-secret");
@@ -72,7 +72,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(new RequestLoggingOptions { Enabled = true, LogRequestBody = false });
 
 		// Act
-		logger.LogRequest(OperationType, new { ssn = "123-45-6789" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { ssn = "123-45-6789" }));
 
 		// Assert
 		sink.LogData().ShouldNotContainKey("RequestBody");
@@ -86,7 +86,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging(maxBodySizeBytes: 0));
 
 		// Act
-		logger.LogRequest(OperationType, new { ssn = "123-45-6789" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { ssn = "123-45-6789" }));
 
 		// Assert
 		sink.LogData().ShouldNotContainKey("RequestBody");
@@ -103,7 +103,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging(["index"]));
 
 		// Act
-		logger.LogRequest(OperationType, new { index = "orders", clientSecret = "top-secret" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { index = "orders", clientSecret = "top-secret" }));
 
 		// Assert
 		sink.RequestBody().ShouldContain("orders");
@@ -116,7 +116,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging());
 
 		// Act
-		logger.LogRequest(OperationType, new { index = "orders", ssn = "123-45-6789" });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { index = "orders", ssn = "123-45-6789" }));
 
 		// Assert
 		sink.Entries.ShouldNotBeEmpty();
@@ -133,7 +133,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging());
 
 		// Act
-		logger.LogRequest(OperationType, new { ssn = "123-45-6789" }, indexName: "orders");
+		logger.LogRequest(OperationType, "IndexRequest", indexName: "orders", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { ssn = "123-45-6789" }));
 
 		// Assert
 		var logData = sink.LogData();
@@ -152,7 +152,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging(maxBodySizeBytes: 40));
 
 		// Act
-		logger.LogRequest(OperationType, new { first = new string('a', 500), second = new string('b', 500) });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { first = new string('a', 500), second = new string('b', 500) }));
 
 		// Assert
 		sink.RequestBody().Length.ShouldBeLessThanOrEqualTo(40);
@@ -165,7 +165,7 @@ public sealed class ElasticsearchRequestLoggerShould
 		var (logger, sink) = CreateLogger(BodyLogging(maxBodySizeBytes: 5));
 
 		// Act
-		logger.LogRequest(OperationType, new { first = new string('a', 500) });
+		logger.LogRequest(OperationType, "IndexRequest", requestBody: () => System.Text.Json.JsonSerializer.Serialize(new { first = new string('a', 500) }));
 
 		// Assert - the operation is still logged, and nothing was swallowed as a logging failure
 		sink.Entries.ShouldNotBeEmpty();

@@ -139,9 +139,39 @@ await bus.PublishAsync(new OrderPlaced(orderId), context, cancellationToken);
 
 `PublishAsync` has overloads for `IDispatchAction`, `IDispatchEvent`, and `IDispatchDocument`. The message is serialized with the configured `IEventSerializer` and produced to the configured topic.
 
+## CloudEvents by default
+
+With no CloudEvents registration, every message the message bus publishes is a binary-mode CloudEvent under the house convention: `ce-` properties, with the data content type in the `content-type` property. The receiver decodes both binary and structured mode.
+The serialized payload is the body; the message id is the event id, the message name is the type and the
+destination is the source. Any CloudEvents-aware consumer can type and deduplicate it. To publish the plain
+message instead, opt out:
+
+```csharp
+services.Configure<PulsarOptions>("pulsar", options => options.PublishCloudEventAttributes = false);
+```
+
+See [CloudEvents on transports](./index.md#transport-interfaces) for every transport.
+
 ## Payload-size guard
 
 The receiver enforces a payload-size limit measured before deserialization. It defaults to the standard transport-ingress bound and is tuned via `PulsarOptions.Receive.MaxPayloadBytes` — set it to `null` to opt out. A non-positive value is rejected at startup.
+
+## Dead-letter topic
+
+The Pulsar client has no dead-letter policy, so the receiver produces a rejected message to a topic you
+name, and only then acknowledges the original:
+
+```csharp
+services.AddPulsarTransport("pulsar", pulsar => pulsar
+    .ServiceUrl("pulsar+ssl://broker:6651")
+    .Topic("persistent://public/default/orders")
+    .ConfigureReceive(receive => receive.DeadLetterTopic = "persistent://public/default/orders-dlq"));
+```
+
+The copy carries the original properties plus `dead-letter-reason` and `dead-letter-source-message-id`.
+Without a dead-letter topic, `RejectAsync(message, reason, requeue: false, ...)` throws
+`TransportSettlementException` and leaves the message unacknowledged; acknowledge or requeue it instead.
+`TransportReceivedMessage.DeliveryCount` is Pulsar's redelivery count plus one.
 
 ## What's Next
 

@@ -40,12 +40,16 @@ only `002` is optional, and only if you never register key escrow.
 | `006_AddKeyMintLedger.sql` | the erasure store | `ErasureMintedKeys` |
 | `007_AddDataSubjectTokenFingerprint.sql` | the erasure store | `ErasureTokenFingerprint` |
 | `008_AddRetentionDeclarationLedger.sql` | the erasure store | `ErasureRetentionDeclarations` |
+| `009_AddErasureClaimLease.sql` | the erasure store | column changes only: who holds an erasure request, and until when |
+| `010_AddCertificatePayloadColumns.sql` | the erasure store | column changes only |
+| `011_AddErasureHandleOutcomes.sql` | the erasure store | column changes only: what the erasure established about each key handle |
+| `012_AddErasureSubjectSeal.sql` | the erasure store | `ErasureSubjectSeals`, and the `AbandonedAt` column on `ErasureMintedKeys`: the seal an erasure holds on a data subject while it destroys the subject's keys |
 
 They make the `compliance` schema if it is absent, and every statement in every script is guarded, so
 the set is safe to re-run and safe to apply to a database that already holds some of the tables.
 
 ```sh
-for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql 008_*.sql; do
+for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql 008_*.sql 009_*.sql 010_*.sql 011_*.sql; do
   sqlcmd -S server -d database -i "$f"
 done
 ```
@@ -87,6 +91,47 @@ is a convenience for development: it requires the application's own credentials 
 rights, which production deployments usually withhold deliberately, and it puts schema changes
 outside whatever change control governs the database. On the erasure and legal-hold surfaces that
 is rarely the right trade — prefer the script.
+
+### Ordering legal holds against key destruction
+
+When the legal-hold store and the erasure store are in one database, a hold that commits before a key's
+destruction decision always blocks that key. Placing a hold and updating one are both ordered. **Both
+connection strings must name the database** (`Initial Catalog=`) and spell the server the same way: a connection string
+with no database orders nothing, and the server is compared as written. When the ordering is not in force
+the host logs one Warning at start-up giving the reason. A hold write that had to wait for an open key
+decision logs a Warning naming the hold.
+
+### Tenant identity in legal holds and data inventory
+
+Tenant IDs are exact values: `tenant-a` and `tenant-a ` address different partitions.
+Legal-hold reads include global holds, but a scoped caller can update only its own holds.
+Global data-inventory registrations remain visible to scoped readers; visibility does not
+allow a tenant to overwrite or remove the global registration. The named tenant
+`__untenanted__ ` is distinct from the reserved `__untenanted__` partition.
+
+Both the shipped create script and `AutoCreateSchema` include the computed `TenantIdLength`
+column in the registration natural key. This allows otherwise identical registrations for
+tenant IDs that differ by trailing spaces. Discovery records retain their length-prefixed
+natural-key hash. Data-map counts and registration matching use exact tenant identity too.
+
+Provision fresh databases with the shipped scripts. Existing tables are not upgraded by
+`AutoCreateSchema` or by rerunning the guarded create script. A registration table missing
+`TenantIdLength` is rejected on initialization; the presence check does not certify a manually
+modified key or computed-column definition. Use the shipped schema for this alpha.
+
+### Retention declarations
+
+The retention ledger records exact `(TenantId, AggregateType)` pairs, including case and trailing
+spaces. Repeated declarations preserve existing withdrawal tombstones. Recording succeeds only
+when the exact row is present; a duplicate error for another unique key is reported as an incomplete
+advance while later declarations are still attempted. Withdrawal holds a serializable transaction
+through the update and outcome classification, preserving the first withdrawal's actor and reason.
+
+Script `008_AddRetentionDeclarationLedger.sql` and automatic creation use a narrow surrogate
+primary key and a unique nonclustered natural key with both byte lengths. This supports the full
+64-character tenant and 512-character aggregate-type columns. Startup verifies the natural key
+and the persisted length expressions. Existing tables are not upgraded; provision a fresh schema
+from the current scripts for this alpha.
 
 ### Key escrow
 

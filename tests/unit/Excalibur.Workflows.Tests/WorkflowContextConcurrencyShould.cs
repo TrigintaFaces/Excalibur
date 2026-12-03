@@ -24,10 +24,15 @@ public sealed class WorkflowContextConcurrencyShould
         await using var scope = provider.CreateAsyncScope();
         var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(async () =>
-            await executor.StartAsync(WorkflowName, "inst-parallel", "in", CancellationToken.None));
+        // The refusal reaches the body as an exception it does not handle, so the workflow fails with it:
+        // a body bug is a business outcome, not an engine condition to retry forever.
+        await executor.StartAsync(WorkflowName, "inst-parallel", "in", CancellationToken.None);
 
-        ex.Message.ShouldContain("sequentially");
+        var state = await executor.GetStateAsync("inst-parallel", CancellationToken.None);
+        state.ShouldNotBeNull();
+        state.Status.ShouldBe(WorkflowStatus.Faulted);
+        state.FailureReason.ShouldNotBeNull();
+        state.FailureReason.ShouldContain("sequentially");
     }
 
     private static ServiceProvider BuildProvider()
@@ -39,7 +44,8 @@ public sealed class WorkflowContextConcurrencyShould
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             // Two activity calls started without awaiting the first: the first acquires the context and
             // suspends inside the (yielding) activity while still holding it; the second is re-entrant and
@@ -56,7 +62,7 @@ public sealed class WorkflowContextConcurrencyShould
 
     private sealed class YieldingActivity : IActivity<string, string>
     {
-        public async ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken)
+        public async ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken)
         {
             await Task.Yield();
             return $"done:{input}";

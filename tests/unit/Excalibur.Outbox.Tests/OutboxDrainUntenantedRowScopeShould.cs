@@ -97,7 +97,7 @@ public sealed class OutboxDrainUntenantedRowScopeShould
 			options,
 			store,
 			new DispatchJsonSerializer(),
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			NullLogger<OutboxProcessor>.Instance,
 			envelopeDeserializer: null,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

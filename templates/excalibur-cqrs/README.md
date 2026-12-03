@@ -14,6 +14,8 @@ For production, run this same schema generation during deployment with migration
 The durable database variants persist both projection rows and checkpoints in the selected database.
 Multiple application instances use the same read model. The in-memory variant is for development:
 its events, projections, and checkpoints all disappear when the process stops.
+In-memory event reads return detached payload and metadata buffers. Compare persisted event
+identifiers and values across reads; modifying a returned buffer does not update the event store.
 Keep these three stores together: pairing an in-memory read model with durable checkpoints is
 refused after its instance is replaced, because an empty dictionary cannot inherit completed progress.
 
@@ -27,6 +29,27 @@ Keep `orders-read-models` stable when adding projections. Increment `ProjectionV
 changing existing persisted semantics and use a new physical generation. Do not rename the
 subscription to force a replay. Aggregate snapshots are optional and do not replace projection
 checkpoints or the retained events needed to populate a new projection.
+
+If you enable automatic snapshots, keep custom policy event counts as `long`.
+Snapshot policy or storage failures after commit preserve the successful save receipt;
+monitor snapshot warnings and retry derived work, not the already committed command.
+
+If you select Redis, use Redis 7.0 or newer and grant the event-store script its required command/key
+permissions. Append preflight rejects insufficient permissions before writing events or retry metadata.
+Pass cancellation tokens through the repository calls. Redis rejects cancellation
+observed before dispatch, including during event preparation. After dispatch it awaits the response;
+an acknowledged commit remains successful even when the request token is cancelled. An unknown
+append outcome needs reconciliation and must not be treated as proof that nothing was written.
+
+For NativeAOT, pair `AddAotEventSerializer` and a generated JSON context with explicit
+`RegisterEventTypes<TEvent>()` registrations for every persisted event name. Startup checks the
+built-in serializer's actual registry; a generated context alone does not register stored names.
+
+Enable `WithProjectionHealthChecks()` for gap and lag monitoring. A persistent observed global-stream
+gap clears only after a read covers that missing position. An incomplete gap-inventory warning means
+unresolved-position capacity was exceeded or a delayed read outlived retained recovery evidence;
+investigate and repair the store before resetting monitoring by
+restarting the host. A restart alone does not repair event history.
 
 The sample exposes `POST /api/orders` with `{ "productId": "widget", "quantity": 2 }`,
 `POST /api/orders/{id}/ship`, and `GET /api/orders/{id}`. Carry the write response's
@@ -62,3 +85,40 @@ Follow the [consumer repository guide](https://docs.excalibur-dispatch.dev/docs/
 and [relational provider setup](https://docs.excalibur-dispatch.dev/docs/event-sourcing/transactional-inline).
 The complete runnable consumer sample is `samples/02-event-sourcing/TransactionalInline` in the repository;
 it covers SQL Server, PostgreSQL, SQLite and Oracle, scoped services, ETags, audit metadata and rollback.
+
+## Aggregate decisions with commit receipts
+
+The shipping command uses `AddAggregateHandlerWithResult<Order, Guid, ShipOrderCommand>`.
+Its decision only calls `Order.Ship()`; the registered handler loads the aggregate, captures its ETag,
+and persists the decision with optimistic concurrency. The endpoint returns the exact `SaveResult`,
+whose session token can be supplied as `after` on a read that must observe the write. Missing orders
+raise `ResourceNotFoundException`, mapped to HTTP 404 by the configured exception handler.
+
+Do not also register a handwritten shipping handler or the void aggregate-handler form for this
+command. Event creation still uses the existing creation handler because aggregate decisions require
+an existing aggregate. A commit receipt does not itself stage an outbox message or prove projection
+freshness. The generated test suite verifies the shipping receipt and load-time concurrency token.
+
+## Retrying in-memory event appends
+
+When using the in-memory development provider, preserve the complete ordered event batch on a retry.
+It recognizes the original batch even after later writes; partial overlaps, reordered identities and
+cross-stream identity reuse are rejected before the batch is written. Do not regenerate events or
+rebase the expected version after an uncertain acknowledgement. Identity recognition does not verify
+changed payloads, and in-memory receipts do not survive process restart. Persistent providers require
+their own documented retry and transaction guarantees.
+
+When enabling automatic snapshots, metric measurement callback exceptions do not prevent snapshot policy evaluation
+or persistence and do not turn a successful snapshot into a reported failure. Snapshot failures remain
+best-effort after the event commit. The generated application does not enable snapshots by default;
+configure them explicitly for aggregates that support snapshot creation and restoration.
+
+Global `UseAutoSnapshots` settings apply to all aggregate names; `UseAutoSnapshots<TAggregate>` overrides
+inherit untouched settings and take precedence in either registration order. Both registration forms
+validate thresholds at startup. Configuration-based registration uses generated binding.
+
+To copy an event stream into another, add a `MigrationPlan` (aggregate type, source identifier, target
+identifier) to `MigrationRunnerOptions.Plans` through `AddEventSourcingMigration` and call
+`IMigrationRunner.RunAsync`. `DryRun`, `ContinueOnError`, `ParallelStreams`, `BatchSize` and `MaxEvents` can
+be bound from configuration; plans are added in code. Stop writers to the source first, and expect the
+copied events to carry new identifiers. Running the same plan again completes an interrupted copy.

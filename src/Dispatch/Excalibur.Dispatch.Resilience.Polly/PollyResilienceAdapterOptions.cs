@@ -65,13 +65,4 @@ public sealed class PollyResilienceAdapterOptions
 	/// regardless of the calculated exponential delay.
 	/// </remarks>
 	public TimeSpan MaxBackoffDelay { get; set; } = TimeSpan.FromSeconds(30);
-
-	/// <summary>
-	/// Gets or sets whether to enable Polly telemetry integration.
-	/// </summary>
-	/// <remarks>
-	/// When enabled, Polly will emit telemetry events that can be collected
-	/// by OpenTelemetry or other monitoring systems.
-	/// </remarks>
-	public bool EnableTelemetry { get; set; }
 }

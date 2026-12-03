@@ -247,10 +247,10 @@ builder.Services.AddOpenTelemetry()
 
         // Drop high-cardinality tags from transport metrics
         metrics.AddView(
-            instrumentName: "dispatch.transport.send.duration",
+            instrumentName: "messaging.client.operation.duration",
             new MetricStreamConfiguration
             {
-                TagKeys = ["dispatch.transport.name"]
+                TagKeys = ["messaging.system.name", "messaging.operation.name"]
             });
 
         // Set histogram boundaries for processing duration
@@ -273,14 +273,55 @@ builder.Services.AddOpenTelemetry()
 
         // Drop a specific metric instrument entirely
         metrics.AddView(
-            instrumentName: "dispatch.circuitbreaker.state",
+            instrumentName: "dispatch.circuit_breaker.transitions",
             MetricStreamConfiguration.Drop);
     });
 ```
 
 ## Telemetry Constants Reference
 
-Each package exposes its telemetry names through constants classes. Use these when building custom instrumentation or filtering rules.
+**The classes in the table below are `internal`.** They are listed so a contributor reading the source can
+find where each name is defined; a consumer cannot reference them, and code that tries will not compile.
+
+**Meter and activity-source names ARE published as constants, and those are the ones to prefer** — a
+rename then reaches you as a compile error instead of an empty dashboard.
+
+Pass these to `AddMeter(...)`:
+
+| Constant | Meter name |
+|----------|------------|
+| `DispatchMetrics.MeterName` | `Excalibur.Dispatch.Core` |
+| `TransportMeter.MeterName` | `Excalibur.Dispatch.Transport` |
+| `SagaMetrics.MeterName` | `Excalibur.Dispatch.Sagas` |
+| `BackgroundServiceMetrics.MeterName` | `Excalibur.Dispatch.BackgroundServices` |
+| `EncryptionTelemetry.MeterName` | `Excalibur.Dispatch.Encryption` |
+| `WriteStoreTelemetry.MeterName` | `Excalibur.Dispatch.WriteStores` |
+| `EventSourcingMeters.EventStore` | `Excalibur.EventSourcing.EventStore` |
+| `EventSourcingMeters.SnapshotStore` | `Excalibur.EventSourcing.SnapshotStore` |
+| `MaterializedViewMetrics.MeterName` | `Excalibur.EventSourcing.MaterializedViews` |
+| `ComplianceMetrics.MeterName` | `Excalibur.Compliance` |
+
+And these to `AddSource(...)` for tracing:
+
+| Constant | Activity source name |
+|----------|----------------------|
+| `DispatchActivitySource.Name` | `Excalibur.Dispatch` |
+| `EventSourcingActivitySource.Name` | `Excalibur.EventSourcing` |
+| `EventSourcingActivitySources.EventStore` | `Excalibur.EventSourcing.EventStore` |
+| `EventSourcingActivitySources.SnapshotStore` | `Excalibur.EventSourcing.SnapshotStore` |
+| `SagaActivitySource.SourceName` | `Excalibur.Dispatch.Sagas` |
+| `BackgroundServiceActivitySource.SourceName` | `Excalibur.Dispatch.BackgroundServices` |
+| `CdcActivitySource.Name` | `Excalibur.Cdc` |
+| `InboxActivitySource.Name` | `Excalibur.Inbox` |
+| `WorkflowDiagnostics.ActivitySourceName` | `Excalibur.Workflows` |
+| `GooglePubSubTelemetry.ActivitySourceName` | `Excalibur.Dispatch.Transport.GooglePubSub` |
+
+Note that a meter and an activity source can share a name — `Excalibur.EventSourcing.EventStore` is both —
+so registering one does not register the other.
+
+For a meter or source with no published constant, pass the name as a string literal and take the
+authoritative list from [the metrics reference](./metrics-reference.md). Instrument and tag names are part
+of the contract either way: they change only under a documented breaking change.
 
 | Constants Class | Namespace | Contains |
 |----------------|-----------|----------|

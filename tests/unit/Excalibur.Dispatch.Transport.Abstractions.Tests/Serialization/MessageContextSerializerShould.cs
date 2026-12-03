@@ -82,6 +82,22 @@ public sealed class MessageContextSerializerShould
     }
 
     [Fact]
+    public void DeserializeFromDictionary_MarksTheContextAsReceived_WhateverTheAttributesSay()
+    {
+        // A sender can write any attribute; direction is recorded by the receive path, never read from them.
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["X-MessageId"] = "m-1",
+            ["X-MessageType"] = "OrderCreated",
+            ["MessageDirection"] = "Outgoing",
+        };
+
+        var context = MessageContextSerializer.DeserializeFromDictionary(attributes, NullServiceProvider);
+
+        context.GetMessageDirection().ShouldBe(MessageDirection.Inbound);
+    }
+
+    [Fact]
     public void DeserializeFromDictionary_Throws_WhenMessageIdIsMissing()
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal)

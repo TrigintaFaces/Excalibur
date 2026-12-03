@@ -5,7 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Reflection;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 
 using Excalibur.Dispatch.Delivery;
@@ -26,8 +26,15 @@ namespace Excalibur.Dispatch.Middleware.Auth;
 /// <remarks>
 /// This middleware operates early in the pipeline to ensure tenant context is available to all subsequent middleware and handlers. It:
 /// <list type="bullet">
-/// <item> Extracts tenant identifiers from message headers or context </item>
-/// <item> Validates tenant access and permissions </item>
+/// <item> Extracts tenant identifiers from the configured header item, from <see cref="ITenantAware"/> on the message, or from the
+/// <c>tenant_id</c> / <c>tid</c> claim of an authenticated principal already in the context </item>
+/// <item> Refuses an asserted tenant that contradicts the authenticated principal's tenant claim, including a principal that
+/// <see cref="AuthenticationMiddleware"/> establishes later in the pipeline, which also replaces a merely defaulted tenant </item>
+/// <item> Refuses a tenant identifier carrying leading or trailing whitespace, from any source, with the same
+/// <see cref="UnauthorizedAccessException"/> an identifier failing <see cref="TenantIdentityOptions.TenantIdPattern"/>
+/// receives; it is never trimmed and never replaced by the default tenant </item>
+/// <item> Fails with <see cref="TenantRequiredException"/> when <see cref="TenantContextOptions.RequireTenant"/> is set and no tenant
+/// resolves, instead of substituting the default tenant </item>
 /// <item> Establishes tenant isolation boundaries </item>
 /// <item> Propagates tenant context through the message flow </item>
 /// <item> Integrates with structured logging and tracing </item>
@@ -37,13 +44,13 @@ namespace Excalibur.Dispatch.Middleware.Auth;
 public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEstablishesTenantContext
 {
 	private const int MaxCacheEntries = 1024;
-	private static readonly ConcurrentDictionary<Type, PropertyInfo?> TenantIdPropertyCache = new();
 	private static readonly ConcurrentDictionary<string, Lazy<Regex>> TenantIdPatternRegexCache = new(StringComparer.Ordinal);
 	private static readonly Func<ILogger, string, string, string, IDisposable?> TenantLogScope =
 		LoggerMessage.DefineScope<string, string, string>(
 			"TenantId:{TenantId} TenantName:{TenantName} TenantRegion:{TenantRegion}");
 
 	private readonly TenantIdentityOptions _options;
+	private readonly bool _tenantRequired;
 	private readonly Lazy<Regex>? _tenantIdPatternRegex;
 	private readonly ITelemetrySanitizer _sanitizer;
 	private readonly ILogger<TenantIdentityMiddleware> _logger;
@@ -52,18 +59,22 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 	/// Initializes a new instance of the <see cref="TenantIdentityMiddleware" /> class. Creates a new tenant identity middleware instance.
 	/// </summary>
 	/// <param name="options"> Configuration options for tenant identity processing. </param>
+	/// <param name="tenantContextOptions"> The tenancy mode; when a tenant is required, an unresolved tenant fails instead of defaulting. </param>
 	/// <param name="sanitizer"> The telemetry sanitizer for PII protection. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
 	public TenantIdentityMiddleware(
 		IOptions<TenantIdentityOptions> options,
+		IOptions<TenantContextOptions> tenantContextOptions,
 		ITelemetrySanitizer sanitizer,
 		ILogger<TenantIdentityMiddleware> logger)
 	{
 		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(tenantContextOptions);
 		ArgumentNullException.ThrowIfNull(sanitizer);
 		ArgumentNullException.ThrowIfNull(logger);
 
 		_options = options.Value;
+		_tenantRequired = tenantContextOptions.Value.RequireTenant;
 		_tenantIdPatternRegex = ResolveTenantIdPatternRegex(_options.TenantIdPattern);
 		_sanitizer = sanitizer;
 		_logger = logger;
@@ -139,40 +150,17 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 	}
 
 	/// <summary>
-	/// Extracts tenant ID from message properties or attributes.
+	/// Reads the tenant a message declares through <see cref="ITenantAware"/>. No reflection: a message that carries a tenant opts in by
+	/// implementing the interface, which survives trimming and Native AOT.
 	/// </summary>
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2075:'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicProperties' in call to target method",
-		Justification = "Message types are preserved through source generation and DI registration")]
-	private static string? ExtractTenantFromMessage(IDispatchMessage message)
-	{
-		// Check if message has a TenantId property
-		var messageType = message.GetType();
+	private static string? ExtractTenantFromMessage(IDispatchMessage message) =>
+		message is ITenantAware tenantAware ? tenantAware.TenantId : null;
 
-		if (TenantIdPropertyCache.TryGetValue(messageType, out var tenantProperty))
-		{
-			// Cache hit
-		}
-		else
-		{
-			tenantProperty = messageType.GetProperty("TenantId") is { CanRead: true } prop ? prop : null;
-
-			// Bounded cache: skip caching when full to prevent unbounded memory growth
-			if (TenantIdPropertyCache.Count < MaxCacheEntries)
-			{
-				TenantIdPropertyCache.TryAdd(messageType, tenantProperty);
-			}
-		}
-
-		if (tenantProperty != null)
-		{
-			var tenantId = tenantProperty.GetValue(message);
-			return tenantId?.ToString();
-		}
-
-		return null;
-	}
+	/// <summary>
+	/// Reads the tenant claim of an authenticated principal that an earlier step stored in the context, if there is one.
+	/// </summary>
+	private static string? ExtractAuthenticatedTenant(IMessageContext context) =>
+		TenantClaimBinding.ClaimedTenant(context.GetItem<ClaimsPrincipal>("Principal"));
 
 	/// <summary>
 	/// Extracts a header value from the message context.
@@ -267,20 +255,69 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
-		// Try to extract tenant ID from configured header
+		// The configured header item, then the tenant the message itself declares.
 		var tenantId = ExtractHeaderValue(context, _options.TenantIdHeader);
 
-		// Fall back to extracting from message properties
 		if (string.IsNullOrEmpty(tenantId))
 		{
 			tenantId = ExtractTenantFromMessage(message);
 		}
 
-		// Fall back to default tenant if configured
-		if (string.IsNullOrEmpty(tenantId) && !string.IsNullOrEmpty(_options.DefaultTenantId))
+		// A header or message tenant is caller-asserted. When an authenticated principal carries a tenant claim, that claim is the
+		// tenant: an assertion that contradicts it is refused, and its absence is filled from it.
+		// A caller stated by the entry point that received this invocation carries the tenant it resolved.
+		// That tenant wins, and an asserted tenant that disagrees with it is refused, never silently
+		// replaced. The claim check below is then bound to the caller's principal, not to a principal in
+		// the items bag.
+		var caller = context.GetCallerFeature();
+		if (caller is { TenantId: { Length: > 0 } callerTenant })
 		{
-			tenantId = _options.DefaultTenantId;
-			LogUsingDefaultTenant(tenantId);
+			if (!string.IsNullOrEmpty(tenantId) && !string.Equals(tenantId, callerTenant, StringComparison.Ordinal))
+			{
+				var disagreement = TenantClaimBinding.Mismatch();
+				LogTenantAccessValidationFailed(tenantId, disagreement);
+				throw disagreement;
+			}
+
+			tenantId = callerTenant;
+		}
+
+		var authenticatedTenant = caller is not null
+			? TenantClaimBinding.ClaimedTenant(caller.Principal)
+			: ExtractAuthenticatedTenant(context);
+		if (authenticatedTenant is not null)
+		{
+			if (!string.IsNullOrEmpty(tenantId) && !string.Equals(tenantId, authenticatedTenant, StringComparison.Ordinal))
+			{
+				var mismatch = TenantClaimBinding.Mismatch();
+				LogTenantAccessValidationFailed(tenantId, mismatch);
+				throw mismatch;
+			}
+
+			tenantId = authenticatedTenant;
+		}
+
+		// Only resolution says whether the tenant was merely defaulted; an inbound item of that name is not trusted.
+		context.RemoveItem(TenantClaimBinding.DefaultedTenantItem);
+
+		if (string.IsNullOrEmpty(tenantId))
+		{
+			// A required tenant that does not resolve must not silently become the default tenant.
+			if (_tenantRequired)
+			{
+				var required = new TenantRequiredException();
+				LogTenantIdentificationFailed(message.GetType().Name, required);
+				throw required;
+			}
+
+			if (!string.IsNullOrEmpty(_options.DefaultTenantId))
+			{
+				tenantId = _options.DefaultTenantId;
+				LogUsingDefaultTenant(tenantId);
+
+				// Authentication later in the pipeline may replace a defaulted tenant with the principal's claim.
+				context.SetItem(TenantClaimBinding.DefaultedTenantItem, _options.TenantIdHeader ?? string.Empty);
+			}
 		}
 
 		// Validate that we have a tenant ID
@@ -290,6 +327,16 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 				Resources.TenantIdentityMiddleware_NoTenantIdentifierFound);
 			LogTenantIdentificationFailed(message.GetType().Name, exception);
 			throw exception;
+		}
+
+		// A padded identifier is refused whatever supplied it -- header, message, claim or default -- and
+		// whether or not format validation is enabled: it is answered exactly as an identifier that fails
+		// the configured pattern is, never trimmed and never replaced by the default tenant.
+		if (TenantId.HasSurroundingWhitespace(tenantId))
+		{
+			var malformed = TenantClaimBinding.InvalidFormat(tenantId);
+			LogTenantAccessValidationFailed(tenantId, malformed);
+			throw malformed;
 		}
 
 		LogTenantResolved(tenantId);
@@ -304,7 +351,8 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 	}
 
 	/// <summary>
-	/// Validates tenant access permissions (extensibility hook for custom validation).
+	/// Checks the FORMAT of the resolved tenant identifier (length and the optional pattern). It is not an access check: access is
+	/// established only by binding to an authenticated tenant claim during resolution.
 	/// </summary>
 	/// <exception cref="UnauthorizedAccessException"> </exception>
 	[SuppressMessage("Style", "RCS1163:Unused parameter",
@@ -319,17 +367,11 @@ public sealed partial class TenantIdentityMiddleware : IDispatchMiddleware, IEst
 		// Basic validation - ensure tenant ID is valid format
 		if (!IsValidTenantId(tenantContext.TenantId))
 		{
-			var exception = new UnauthorizedAccessException(
-				string.Format(
-					CultureInfo.CurrentCulture,
-					Resources.TenantIdentityMiddleware_InvalidTenantIdentifierFormat,
-					tenantContext.TenantId));
+			var exception = TenantClaimBinding.InvalidFormat(tenantContext.TenantId);
 			LogTenantAccessValidationFailed(tenantContext.TenantId, exception);
 			throw exception;
 		}
 
-		// Future extensibility: This is where custom tenant validation logic would be plugged in For example, checking against a tenant
-		// registry, validating subscription status, etc.
 		LogTenantAccessValidationPassed(tenantContext.TenantId);
 
 		return Task.CompletedTask;

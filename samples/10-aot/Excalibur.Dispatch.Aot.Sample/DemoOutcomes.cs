@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
 using System.Text.Json;
@@ -36,7 +36,8 @@ internal static class DemoOutcomes
             && first.OrderId == orderId && second.OrderId == orderId
             && first.CustomerId == command.CustomerId && second.CustomerId == command.CustomerId
             && first.TotalAmount == command.Items.Sum(item => item.Quantity * item.UnitPrice)
-            && second.TotalAmount == first.TotalAmount);
+            && second.TotalAmount == first.TotalAmount
+            && OrderLineage.EventIsAChildOfTheCommand);
     }
 
     internal static void VerifyQuery(bool succeeded, OrderDto? order, Guid orderId, CreateOrderCommand command)

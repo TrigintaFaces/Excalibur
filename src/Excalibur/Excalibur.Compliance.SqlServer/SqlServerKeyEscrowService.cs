@@ -327,29 +327,18 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 	/// <inheritdoc />
 	public async Task<RecoveryToken[]> GenerateRecoveryTokensAsync(
 		string keyId,
-		int custodianCount,
-		int threshold,
+		int? custodianCount,
+		int? threshold,
 		TimeSpan? expiresIn,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(keyId);
 
-		if (custodianCount < 2)
-		{
-			throw new ArgumentOutOfRangeException(
-				nameof(custodianCount),
-				Resources.SqlServerKeyEscrowService_CustodianCountTooLow);
-		}
-
-		if (threshold < 2)
-		{
-			throw new ArgumentOutOfRangeException(nameof(threshold), Resources.SqlServerKeyEscrowService_ThresholdTooLow);
-		}
-
-		if (threshold > custodianCount)
-		{
-			throw new ArgumentOutOfRangeException(nameof(threshold), Resources.SqlServerKeyEscrowService_ThresholdTooHigh);
-		}
+		// Each value resolves on its own and the PAIR is then checked, so an explicit count that cannot
+		// hold the configured threshold is refused rather than quietly lowering the threshold to fit.
+		var shareCount = custodianCount ?? _options.DefaultCustodianCount;
+		var required = threshold ?? _options.DefaultThreshold;
+		QuorumRecoverySeam.ValidateQuorum(shareCount, required);
 
 		var status = await GetEscrowStatusAsync(keyId, cancellationToken).ConfigureAwait(false)
 					 ?? throw new KeyEscrowException(string.Format(
@@ -375,7 +364,7 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		// Multi-recipient envelope: generate a fresh quorum secret S for THIS batch and bind the
 		// escrowed DEK under KEK = HKDF(S). Ownership of S transfers here; it is zeroed immediately after
 		// wrapping (finally). Recovery verifies the reconstructed secret against the SERVER-side commitment.
-		var quorum = QuorumRecoverySeam.GenerateQuorumSharesWithSecret(custodianCount, threshold);
+		var quorum = QuorumRecoverySeam.GenerateQuorumSharesWithSecret(shareCount, required);
 		var shares = quorum.Shares;
 		var secretCommitment = quorum.SecretCommitment;
 
@@ -401,12 +390,12 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 
 				// Persist the tokens for this batch (share data stays with the custodian).
 				var tokens = await InsertBatchTokensAsync(connection, transaction, keyId, status.EscrowId, batchId,
-						shares, secretCommitment, custodianCount, threshold, createdAt, expiresAt, cancellationToken)
+						shares, secretCommitment, shareCount, required, createdAt, expiresAt, cancellationToken)
 					.ConfigureAwait(false);
 
 				await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-				LogGeneratedTokens(custodianCount, keyId, threshold);
+				LogGeneratedTokens(shareCount, keyId, required);
 				return tokens;
 			}
 			catch

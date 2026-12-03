@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.Projections;
 
 namespace Excalibur.EventSourcing.Tests.Projections;
 
@@ -255,4 +256,17 @@ internal sealed class InventoryEventHandler : IProjectionEventHandler<InventoryV
 		projection.Quantity++;
 		return Task.CompletedTask;
 	}
+}
+
+/// <summary>
+/// The typed dispatchers a real registration supplies for the fixture events; a broker built by hand needs them,
+/// because it delivers no event by reflection.
+/// </summary>
+internal static class TestNotificationDispatchers
+{
+	public static readonly IEventNotificationDispatch[] All =
+	[
+		new EventNotificationDispatch<TestOrderPlaced>(),
+		new EventNotificationDispatch<TestOrderShipped>(),
+	];
 }

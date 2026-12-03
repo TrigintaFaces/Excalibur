@@ -31,7 +31,7 @@ public sealed class TelemetryInboxStoreDecoratorShould : IDisposable
     public TelemetryInboxStoreDecoratorShould()
     {
         _inner = A.Fake<IInboxStore>();
-        _sut = new TelemetryInboxStoreDecorator(_inner);
+        _sut = new TelemetryInboxStoreDecorator(_inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
         _listener = new MeterListener();
         _listener.InstrumentPublished = (instrument, listener) =>
@@ -138,15 +138,14 @@ public sealed class TelemetryInboxStoreDecoratorShould : IDisposable
     public void Constructor_ThrowOnNullInner()
     {
         Should.Throw<ArgumentNullException>(() =>
-            new TelemetryInboxStoreDecorator(null!));
+            new TelemetryInboxStoreDecorator(null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
     }
 
     [Fact]
-    public void AcceptNullMeterFactory()
+    public void Constructor_ThrowOnNullMeterFactory()
     {
-        // Should not throw — creates default Meter
-        using var decorator = new TelemetryInboxStoreDecorator(_inner, null);
-        decorator.ShouldNotBeNull();
+        // A null factory used to fall back to a process-wide meter; the meter must come from the container.
+        Should.Throw<ArgumentNullException>(() => new TelemetryInboxStoreDecorator(_inner, null!));
     }
 
     [Fact]

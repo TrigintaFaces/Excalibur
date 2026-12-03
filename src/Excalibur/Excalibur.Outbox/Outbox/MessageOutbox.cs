@@ -180,17 +180,13 @@ public sealed partial class MessageOutbox : IOutboxDispatcher, IDisposable
 		}
 
 		var created = DateTimeOffset.UtcNow;
-		var expires = _options.DefaultMessageTimeToLive.HasValue
-			? created.Add(_options.DefaultMessageTimeToLive.Value)
-			: null as DateTimeOffset?;
 
 		var outboxMessages = integrationEvents.Select(evt => new OutboxMessage(
 			messageId: Uuid7Extensions.GenerateString(),
 			messageType: evt.GetType().FullName ?? evt.GetType().Name,
 			messageMetadata: _serializer.Serialize(metadata),
 			messageBody: _serializer.SerializeToUtf8Bytes(evt, evt.GetType()),
-			createdAt: created,
-			expiresAt: expires)).ToArray();
+			createdAt: created)).ToArray();
 
 		foreach (var outboxMessage in outboxMessages)
 		{
@@ -214,12 +210,18 @@ public sealed partial class MessageOutbox : IOutboxDispatcher, IDisposable
 		}
 
 		var now = DateTimeOffset.UtcNow;
-		var ttl = _options.DefaultMessageTimeToLive;
 
-		foreach (var message in outboxMessages.Where(m => m.ExpiresAt is null && ttl.HasValue))
-		{
-			message.ExpiresAt = DateTimeOffset.UtcNow.Add(ttl!.Value);
-		}
+		// NO EXPIRY IS STAMPED HERE, and the option that used to supply one is gone rather than refused.
+		// It stamped OutboxMessage.ExpiresAt from OutboxDeliveryOptions.DefaultMessageTimeToLive, and the
+		// value was then dropped at the persistence boundary -- no outbox provider has a column for it, so
+		// nothing durable recorded it and the drain compared nothing against it. A consumer who set it to
+		// bound a retention window had no bound at all and no way to find out.
+		//
+		// Removed rather than documented-as-unenforced or refused at validation: a setting whose only
+		// observable behaviour is to break your host is a landmine dressed as a feature, and a member that
+		// does not exist reaches a consumer at COMPILE time instead of at deploy time. When the expiry is
+		// actually persisted and compared in each provider's claim predicate, re-adding the option is a pure
+		// addition.
 
 		var count = 0;
 		foreach (var message in outboxMessages)

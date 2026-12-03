@@ -263,6 +263,13 @@ at all.
 | `StartDate` | DateTimeOffset | Start of the verification range |
 | `EndDate` | DateTimeOffset | End of the verification range |
 | `VerifiedAt` | DateTimeOffset | When verification was performed |
+| `FirstSequenceNumber` | long? | Write position of the earliest record examined |
+| `LastSequenceNumber` | long? | Write position of the latest record examined. Records at later positions were not examined. |
+| `CoveredAsOf` | DateTimeOffset? | When the verification began reading the store. Records committed after it are not attested. |
+
+A window ending at the present instant is examined up to the records that had been committed when the
+verification began. Report the last three values, not `EndDate`, as the extent of what was verified.
+See [what a verification covers while the log is being written](../compliance/audit-logging.md#what-a-verification-covers-while-the-log-is-being-written).
 
 ---
 
@@ -479,13 +486,13 @@ var events = await auditStore.QueryAsync(query, cancellationToken);
 var count = await auditStore.CountAsync(query, cancellationToken);
 ```
 
-:::warning `ActorId` and `IpAddress` filters do not survive field encryption
+:::warning Field encryption and the `ActorId` and `IpAddress` filters
 If you enable `UseAuditLogEncryption()`, those two fields are encrypted by default, and the cipher is
-randomized — two records holding the same actor id hold different ciphertext, so no server-side
-comparison can match either. **`QueryAsync` and `CountAsync` throw `NotSupportedException`** naming the
-field and the option, rather than returning an empty list or a zero that reads as *"this actor did
-nothing"*. Set `AuditEncryptionOptions.EncryptActorId = false` to keep the field searchable, at the cost
-of storing it in the clear. See [encryption costs you the ability to query by that
+randomized — two records holding the same value hold different ciphertext, so no server-side comparison
+on the stored value can match either. The SQL Server and Postgres stores keep a keyed actor index, so an
+`ActorId` filter still works there. Otherwise **`QueryAsync` and `CountAsync` throw
+`NotSupportedException`** naming the field and the option, rather than returning an empty list or a zero
+that reads as *"this actor did nothing"*. See [encryption costs you the ability to query by that
 field](../compliance/audit-logging.md#encryption-costs-you-the-ability-to-query-by-that-field).
 :::
 

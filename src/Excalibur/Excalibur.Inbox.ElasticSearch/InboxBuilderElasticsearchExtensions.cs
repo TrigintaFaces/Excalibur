@@ -52,11 +52,10 @@ public static class InboxBuilderElasticsearchExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
 
-		var options = new ElasticsearchInboxOptions();
-		var esBuilder = new ElasticSearchInboxBuilder(options);
+		var esBuilder = new ElasticSearchInboxBuilder(new ElasticsearchInboxOptions());
 		configure(esBuilder);
 
-		RegisterOptionsAndServices(builder, esBuilder, options);
+		RegisterOptionsAndServices(builder, esBuilder);
 
 		return builder;
 	}
@@ -67,15 +66,16 @@ public static class InboxBuilderElasticsearchExtensions
 		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IInboxBuilder builder,
-		ElasticSearchInboxBuilder esBuilder,
-		ElasticsearchInboxOptions options)
+		ElasticSearchInboxBuilder esBuilder)
 	{
-		// Register store-specific options from builder state
+		// Apply only what was set through the builder. Writing the builder's defaults here would overwrite
+		// configuration the application registered before this call, with nothing to say it had happened.
 		_ = builder.Services.Configure<ElasticsearchInboxOptions>(opt =>
 		{
-			opt.IndexName = options.IndexName;
-			opt.RefreshPolicy = options.RefreshPolicy;
-			opt.RetentionDays = options.RetentionDays;
+			if (esBuilder.IndexNameValue is { } indexName)
+			{
+				opt.IndexName = indexName;
+			}
 		});
 
 		// Register BindConfiguration if set
@@ -95,6 +95,9 @@ public static class InboxBuilderElasticsearchExtensions
 
 		// Register ElasticsearchClient based on connection path
 		RegisterClientFromBuilder(builder.Services, esBuilder);
+
+		// Creates or checks the index when the host starts; the store makes the same check before first use.
+		_ = builder.Services.AddHostedService<InboxIndexInitializer>();
 
 		// Register store services
 		// AddTenantAwareStore injects ITenantContext (since this store's constructor declares one) AND

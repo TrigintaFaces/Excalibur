@@ -137,6 +137,9 @@ Consumer event types do **not** need `[MemoryPackable]` or any serializer-specif
 
 - .NET-only -- cannot be deserialized by non-.NET consumers
 - Ideal for internal event store serialization where all consumers are .NET
+- `AddMemoryPackSerializer` carries no trimming or AOT annotation: both the generic and type-keyed paths
+  resolve the formatter MemoryPack registered for the type. A type with no registered formatter fails at
+  run time, so verify Native AOT with your concrete payload types.
 
 ---
 
@@ -169,6 +172,7 @@ services.AddMessagePackSerializer(
 
 - Cross-language compatible (C#, Java, Python, Go, JavaScript)
 - LZ4 compression option for further size reduction
+- **Not trim- or Native-AOT-compatible.** MessagePack resolves formatters with runtime code generation, so `AddMessagePackSerializer` carries `RequiresUnreferencedCode` and `RequiresDynamicCode` and a trimmed or Native AOT publish warns where you call it. Passing options built only from the resolver that MessagePack-CSharp's source generator emits (`new MessagePackSerializerOptions(CompositeResolver.Create(BuiltinResolver.Instance, GeneratedMessagePackResolver.Instance))`) keeps your `[MessagePackObject]` types off the runtime-generated formatters, but it does not make the package AOT-clean: MessagePack-CSharp 3.x itself raises trim and AOT warnings from code the trimmer cannot remove, whichever resolver you pass. For a compact format under Native AOT, use MemoryPack or System.Text.Json with generated metadata.
 - Key-based format enables schema evolution (add new fields with new keys)
 - **Secure by default:** when registered without explicit options, the provider deserializes in `MessagePackSecurity.UntrustedData` mode — MessagePack-CSharp's guidance for off-process input (transport/inbox payloads), which guards against hostile data (e.g. deep-nesting / hash-collision attacks). A caller that supplies explicit `MessagePackSerializerOptions` owns its own security profile, so include `.WithSecurity(MessagePackSecurity.UntrustedData)` if you build options by hand for untrusted input.
 
@@ -199,6 +203,17 @@ services.AddProtobufSerializer(opts =>
     opts.WireFormat = ProtobufWireFormat.Json; // default: Binary
 });
 ```
+
+For a trimmed or Native AOT host, register the descriptors of the generated message types you serialize.
+Each parser is then taken from its descriptor, so no generated type is inspected by reflection, and the
+registration carries no trimming annotation. A type you did not list is refused:
+
+```csharp
+services.AddProtobufSerializer([OrderCreatedEvent.Descriptor, OrderShippedEvent.Descriptor]);
+```
+
+The overloads without descriptors read each type's static `Parser` and `Descriptor` properties by
+reflection, so they carry `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`.
 
 ### Schema Definition
 
@@ -263,6 +278,7 @@ services.AddAvroSerializer(opts =>
 - Reader and writer must share the same schema -- this serializer does not perform Avro writer-schema resolution (schema evolution). Every payload is framed with the Avro single-object-encoding header (writer-schema fingerprint); on a writer/reader schema skew, or a payload missing the header, deserialization **fails closed** with `SchemaMismatchException` rather than positionally mis-decoding against the wrong schema
 - Well suited to Kafka and Hadoop pipelines; for Confluent Schema Registry integration (schema IDs, compatibility modes) use the Kafka transport's `UseConfluentSchemaRegistry()` -- see [Kafka Schema Registry](../transports/kafka-schema-registry.md)
 - Configurable buffer size for encoding operations (default: 4096 bytes)
+- **Not trim- or Native-AOT-compatible.** Apache.Avro parses schemas with Newtonsoft.Json and its `SpecificDatumReader` resolves record types by name and creates them by reflection, even for records generated with `avrogen`, so `AddAvroSerializer` carries `RequiresUnreferencedCode` and `RequiresDynamicCode` and a trimmed or Native AOT publish warns where you call it.
 
 ---
 

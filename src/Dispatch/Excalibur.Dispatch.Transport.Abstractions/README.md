@@ -10,14 +10,20 @@ dotnet add package Excalibur.Dispatch.Transport.Abstractions
 
 ## Key Types
 
-- `IMessageTransport` - Transport interface for sending/receiving messages
-- `IMessageConsumer` - Consumer interface for processing incoming messages
-- `IMessageProducer` - Producer interface for publishing messages
-- `TransportOptions` - Base configuration options
+- `ITransportSender` - Sends a `TransportMessage` or a batch to a destination
+- `ITransportReceiver` - Pulls `TransportReceivedMessage` batches and settles them (`AcknowledgeAsync`, `RejectAsync`)
+- `ITransportSubscriber` - Push-based subscription; the handler returns a `MessageAction` (`Acknowledge`, `Reject`, `Requeue`)
+- `TransportMessage` / `TransportReceivedMessage` - The transport-neutral outbound and inbound message shapes
+- `DelegatingTransportSender` / `DelegatingTransportReceiver` / `DelegatingTransportSubscriber` - Base classes for decorators
+- `TransportSettlementException` - Raised when settlement fails or its outcome is unknown
+- `CloudEventBinding` - The CloudEvents attribute spelling a transport speaks; `WithCloudEvent` / `TryGetCloudEvent` attach and read an event
 
 ## Usage
 
 This package is used when implementing custom transport providers or when you need transport-agnostic code.
+`RejectAsync(requeue: false)` is the dead-letter outcome: a configured dead-letter destination receives the
+message, and without one it is discarded with a warning. See `src/Dispatch/Excalibur.Dispatch.Transport.Abstractions/ARCHITECTURE.md` in the source repository for the
+settlement, dead-letter and CloudEvents guarantees.
 
 ## Available Transports
 

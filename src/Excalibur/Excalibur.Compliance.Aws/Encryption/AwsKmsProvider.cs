@@ -146,11 +146,18 @@ public sealed partial class AwsKmsProvider : IKeyManagementProvider, IDurableKey
 		}
 		catch (NotFoundException)
 		{
-			// A key created before per-version aliases existed has only its unversioned alias, and that is
-			// version 1 by definition. Fall back so an upgrade does not lose sight of an existing key.
+			// A key created before per-version aliases existed has only its unversioned alias, and while it
+			// has never been rotated that key is version 1 by definition. Once it has been rotated the
+			// current key is a later version, and answering a request for version 1 with it would describe
+			// a version the caller did not ask about. So the fallback answers only when the current key
+			// itself reports version 1.
 			if (version == 1)
 			{
-				return await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
+				var current = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
+				if (current?.Version == 1)
+				{
+					return current;
+				}
 			}
 
 			LogVersionsNotAvailable(version, keyId);

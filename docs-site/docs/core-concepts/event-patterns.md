@@ -64,11 +64,11 @@ public sealed record OrderPlaced(string OrderId) : IIntegrationEvent;
 The consumer reads what it needs when it needs it:
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 public sealed class SendOrderConfirmation(IOrderApi orders) : IEventHandler<OrderPlaced>
 {
-    public async Task HandleAsync(OrderPlaced eventMessage, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(OrderPlaced eventMessage, IMessageContext context, CancellationToken cancellationToken)
     {
         // The event said WHAT happened. Read the detail from the owner.
         var order = await orders.GetAsync(eventMessage.OrderId, cancellationToken);
@@ -107,11 +107,11 @@ obligation:
    so you must put a version or a timestamp on the event for it to compare.
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 public sealed class CustomerOrderCache(IOrderReadStore store) : IEventHandler<OrderPlaced>
 {
-    public async Task HandleAsync(OrderPlaced eventMessage, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(OrderPlaced eventMessage, IMessageContext context, CancellationToken cancellationToken)
     {
         var existing = await store.FindAsync(eventMessage.OrderId, cancellationToken);
 

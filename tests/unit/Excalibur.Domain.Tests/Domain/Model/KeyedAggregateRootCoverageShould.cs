@@ -71,6 +71,7 @@ public sealed class KeyedAggregateRootCoverageShould
         aggregate.GetUncommittedEvents().Count.ShouldBe(1);
     }
 
+    [MessageName("TestKeyedAggregate")]
     private sealed class TestKeyedAggregate : KeyedAggregateRoot<Guid, string>
     {
         private string _orderNumber = string.Empty;

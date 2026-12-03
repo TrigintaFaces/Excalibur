@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -98,7 +98,7 @@ internal static class SchedulingSampleHost
 			jsonContext: SchedulingJsonContext.Default,
 			bufferManager: services.GetService<IPooledBufferService>()));
 		builder.Services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
-		builder.Services.AddTimeAwareScheduling(options => options.PollInterval = TimeSpan.FromMilliseconds(50));
+		builder.Services.AddTimeAwareScheduling();
 		builder.Services.Configure<SchedulerOptions>(options => options.PollInterval = TimeSpan.FromMilliseconds(50));
 		// This bounded local sample accepts loss on exit. Production hosts must use a durable store.
 		builder.Services.Configure<ScheduleDurabilityOptions>(options => options.AllowVolatileScheduleStore = true);

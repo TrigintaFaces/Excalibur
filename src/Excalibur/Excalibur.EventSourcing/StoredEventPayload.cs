@@ -12,10 +12,14 @@ internal static class StoredEventPayload
 {
 	internal static IDomainEvent RequireDecoded(IDomainEvent? domainEvent, StoredEvent storedEvent) =>
 		domainEvent ?? throw new InvalidOperationException(
-			$"Event '{storedEvent.EventId}' at global position {storedEvent.GlobalPosition} deserialized to null; refusing to skip it.");
+			$"Event '{storedEvent.EventId}'{At(storedEvent)} deserialized to null; refusing to skip it.");
 
 	internal static byte[] Require(StoredEvent storedEvent) =>
 		storedEvent.EventData ?? throw new InvalidOperationException(
-			$"Event '{storedEvent.EventId}' at global position {storedEvent.GlobalPosition} has no payload "
+			$"Event '{storedEvent.EventId}'{At(storedEvent)} has no payload "
 			+ "and is not an explicit erasure. Restore its archived payload or repair the store before advancing.");
+
+	// A store with no global order reports no position; the message then names the event alone.
+	private static string At(StoredEvent storedEvent) =>
+		storedEvent.GlobalPosition is { } position ? $" at global position {position}" : string.Empty;
 }

@@ -17,6 +17,9 @@ This package is included in the following metapackages:
 The store never creates its table at runtime. Provision it before the first message is
 processed using the canonical DDL shipped in the package under `scripts/001_CreateInboxSchema.sql`.
 Defaults: schema `public`, table `inbox_messages` (both configurable via `PostgresInboxOptions`).
+The single-tenant script is also embedded in the assembly, and `AddPostgresMigrator` from
+`Excalibur.EventSourcing.Postgres`, configured with only a connection string, applies it. A multi-tenant
+deployment applies `scripts/001_CreateInboxSchema.MultiTenant.sql` itself.
 
 ### Tenant-isolation key
 

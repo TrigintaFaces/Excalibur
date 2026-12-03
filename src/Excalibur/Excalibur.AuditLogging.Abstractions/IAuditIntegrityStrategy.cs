@@ -184,7 +184,9 @@ public enum AuditChainBreak
 /// <param name="FirstBrokenIndex">
 /// The zero-based index of the first link that failed verification, or <c>-1</c> when the chain is valid. When
 /// <see cref="Break"/> is <see cref="AuditChainBreak.SuccessorLinkBroken"/> the break is at the successor, one
-/// past the last in-range link, so this is the number of links examined.
+/// past the last in-range link, so this is the number of links examined. A 64-bit count, like every other
+/// count of the records of a chain: a chain is not bounded at two thousand million links, and an index that
+/// wrapped there would name the wrong record.
 /// </param>
 /// <param name="Break">What kind of break was found, or <see cref="AuditChainBreak.None"/>.</param>
-public readonly record struct AuditChainVerificationResult(bool IsValid, int FirstBrokenIndex, AuditChainBreak Break);
+public readonly record struct AuditChainVerificationResult(bool IsValid, long FirstBrokenIndex, AuditChainBreak Break);

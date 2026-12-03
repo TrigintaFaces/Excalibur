@@ -1,6 +1,7 @@
 #nullable enable
 Excalibur.Dispatch.IEventTypeRegistry (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.IEventTypeRegistry.GetTypeName(System.Type! eventType) -> string? (forwarded, contained in Excalibur.Dispatch.Abstractions)
+Excalibur.Dispatch.IEventTypeRegistry.RegisteredEventTypes.get -> System.Collections.Generic.IReadOnlyCollection<System.Type!>? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.IEventTypeRegistry.ResolveType(string! eventTypeName) -> System.Type? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.EventSourcing.Bulk.AggregateBulkOperations<TAggregate, TKey>
 Excalibur.EventSourcing.Bulk.AggregateBulkOperations<TAggregate, TKey>.AggregateBulkOperations(Excalibur.EventSourcing.IEventSourcedRepository<TAggregate!, TKey>! repository) -> void
@@ -31,7 +32,7 @@ Excalibur.EventSourcing.Decorators.DelegatingSnapshotStore
 Excalibur.EventSourcing.Decorators.DelegatingSnapshotStore.DelegatingSnapshotStore(Excalibur.EventSourcing.ISnapshotStore! inner) -> void
 Excalibur.EventSourcing.Decorators.DelegatingSnapshotStore.Inner.get -> Excalibur.EventSourcing.ISnapshotStore!
 Excalibur.EventSourcing.Decorators.EventStoreCapabilityView
-Excalibur.EventSourcing.Decorators.EventStoreCapabilityView.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.Decorators.EventStoreCapabilityView.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 Excalibur.EventSourcing.Decorators.EventStoreCapabilityView.EventStoreCapabilityView(Excalibur.EventSourcing.IEventStore! outer) -> void
 Excalibur.EventSourcing.Decorators.EventStoreCapabilityView.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.Decorators.EventStoreCapabilityView.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
@@ -85,6 +86,7 @@ Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder.UseProcess
 Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder.UseStore(System.Func<System.IServiceProvider!, Excalibur.EventSourcing.IMaterializedViewStore!>! storeFactory) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder.UseStore<TStore>() -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 Excalibur.EventSourcing.DependencyInjection.MaterializedViewsBuilderExtensions
+Excalibur.EventSourcing.DependencyInjection.OutboxReconciliationServiceCollectionExtensions
 Excalibur.EventSourcing.DependencyInjection.SnapshotUpgradingBuilder
 Excalibur.EventSourcing.DependencyInjection.SnapshotUpgradingBuilder.EnableAutoUpgradeOnLoad(bool enable = true) -> Excalibur.EventSourcing.DependencyInjection.SnapshotUpgradingBuilder!
 Excalibur.EventSourcing.DependencyInjection.SnapshotUpgradingBuilder.RegisterUpgrader(Excalibur.EventSourcing.ISnapshotUpgrader! upgrader) -> Excalibur.EventSourcing.DependencyInjection.SnapshotUpgradingBuilder!
@@ -95,8 +97,8 @@ Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.Dispose() -> void
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.GetFailureRatePercent() -> double
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.GetMaxStalenessSeconds() -> double
-Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.MaterializedViewMetrics() -> void
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.MaterializedViewMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
+Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.MaterializedViewMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, System.TimeProvider! timeProvider) -> void
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.RecordRefreshFailure(string! viewName, System.TimeSpan duration, string? errorType = null) -> void
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.RecordRefreshSuccess(string! viewName, System.TimeSpan duration, int eventsProcessed) -> void
 Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.ResetFailureTracking() -> void
@@ -122,6 +124,8 @@ Excalibur.EventSourcing.Erasure.EventStoreErasureContributor.EventStoreErasureCo
 Excalibur.EventSourcing.Erasure.EventStoreErasureContributor.Name.get -> string!
 Excalibur.EventSourcing.Erasure.IAggregateDataSubjectMapping
 Excalibur.EventSourcing.Erasure.IAggregateDataSubjectMapping.GetAggregatesForDataSubjectAsync(string! dataSubjectIdHash, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Erasure.AggregateReference!>!>!
+Excalibur.EventSourcing.Erasure.IErasureCoveragePreflight
+Excalibur.EventSourcing.Erasure.IErasureCoveragePreflight.GetUncoveredProjections(Excalibur.Compliance.ErasureScope scope) -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions
 Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions.FailureRateThresholdPercent.get -> double
 Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions.FailureRateThresholdPercent.set -> void
@@ -136,7 +140,9 @@ Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions.Tags.get -> Sy
 Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions.Tags.set -> void
 Excalibur.EventSourcing.IdentityMappedAggregateExtensions
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>
-Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.EventSourcedRepository(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, System.Func<TKey, TAggregate!>! aggregateFactory, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions!>! options, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.EventSourcing.AutoSnapshotOptions!>? autoSnapshotOptions = null, Excalibur.Dispatch.IUpcastingPipeline? upcastingPipeline = null, Excalibur.EventSourcing.ISnapshotManager? snapshotManager = null, Excalibur.EventSourcing.ISnapshotStrategy? snapshotStrategy = null, Excalibur.Dispatch.ITransactionalOutboxWriter? transactionalOutboxWriter = null, Excalibur.Dispatch.IOutboxStore? outboxStore = null, Excalibur.EventSourcing.Snapshots.SnapshotVersionManager? snapshotVersionManager = null, Excalibur.EventSourcing.IEventNotificationBroker? eventNotificationBroker = null, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate!, TKey>!>? logger = null) -> void
+Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.EventDataEncoder.get -> Excalibur.EventSourcing.EventDataEncoder!
+Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.EventDataEncoder.init -> void
+Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.EventSourcedRepository(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, System.Func<TKey, TAggregate!>! aggregateFactory, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions!>! options, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.EventSourcing.AutoSnapshotOptions!>? autoSnapshotOptions = null, Excalibur.Dispatch.IUpcastingPipeline? upcastingPipeline = null, Excalibur.EventSourcing.ISnapshotManager? snapshotManager = null, Excalibur.EventSourcing.ISnapshotStrategy? snapshotStrategy = null, Excalibur.Dispatch.ITransactionalOutboxWriter? transactionalOutboxWriter = null, Excalibur.Dispatch.IOutboxStore? outboxStore = null, Excalibur.EventSourcing.Snapshots.SnapshotVersionManager? snapshotVersionManager = null, Excalibur.EventSourcing.IEventNotificationBroker? eventNotificationBroker = null, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate!, TKey>!>? logger = null, Excalibur.Dispatch.Serialization.IPayloadSerializer? outboxPayloadSerializer = null) -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.ExistsAsync(TKey aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.GetByIdAsync(TKey aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TAggregate?>!
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.SaveAsync(TAggregate! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
@@ -144,13 +150,13 @@ Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.TransactionalProjections.get -> Excalibur.EventSourcing.ITransactionalProjectionCoordinator?
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.TransactionalProjections.init -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate>
-Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate>.EventSourcedRepository(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, System.Func<string!, TAggregate!>! aggregateFactory, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions!>! options, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.EventSourcing.AutoSnapshotOptions!>? autoSnapshotOptions = null, Excalibur.Dispatch.IUpcastingPipeline? upcastingPipeline = null, Excalibur.EventSourcing.ISnapshotManager? snapshotManager = null, Excalibur.EventSourcing.ISnapshotStrategy? snapshotStrategy = null, Excalibur.Dispatch.ITransactionalOutboxWriter? transactionalOutboxWriter = null, Excalibur.Dispatch.IOutboxStore? outboxStore = null, Excalibur.EventSourcing.Snapshots.SnapshotVersionManager? snapshotVersionManager = null, Excalibur.EventSourcing.IEventNotificationBroker? eventNotificationBroker = null, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate!, string!>!>? logger = null) -> void
+Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate>.EventSourcedRepository(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, System.Func<string!, TAggregate!>! aggregateFactory, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions!>! options, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.EventSourcing.AutoSnapshotOptions!>? autoSnapshotOptions = null, Excalibur.Dispatch.IUpcastingPipeline? upcastingPipeline = null, Excalibur.EventSourcing.ISnapshotManager? snapshotManager = null, Excalibur.EventSourcing.ISnapshotStrategy? snapshotStrategy = null, Excalibur.Dispatch.ITransactionalOutboxWriter? transactionalOutboxWriter = null, Excalibur.Dispatch.IOutboxStore? outboxStore = null, Excalibur.EventSourcing.Snapshots.SnapshotVersionManager? snapshotVersionManager = null, Excalibur.EventSourcing.IEventNotificationBroker? eventNotificationBroker = null, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate!, string!>!>? logger = null, Excalibur.Dispatch.Serialization.IPayloadSerializer? outboxPayloadSerializer = null) -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.EnableAutoSnapshotUpgrade.get -> bool
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.EnableAutoSnapshotUpgrade.set -> void
-Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.EnableAutoUpcast.get -> bool
-Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.EnableAutoUpcast.set -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.EventSourcedRepositoryOptions() -> void
+Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.OutboxAdmissionWindow.get -> System.TimeSpan
+Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.OutboxAdmissionWindow.set -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.OutboxStagingStrategy.get -> Excalibur.Dispatch.OutboxStagingStrategy
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.OutboxStagingStrategy.set -> void
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.TargetSnapshotVersion.get -> int
@@ -158,55 +164,73 @@ Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.TargetSnaps
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.VerifyStreamReachesSnapshot.get -> bool
 Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions.VerifyStreamReachesSnapshot.set -> void
 Excalibur.EventSourcing.Migration.EventBatchMigrator
-Excalibur.EventSourcing.Migration.EventBatchMigrator.CreatePlanAsync(Excalibur.EventSourcing.Migration.MigrationOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Migration.MigrationPlan!>!>!
-Excalibur.EventSourcing.Migration.EventBatchMigrator.EventBatchMigrator(Excalibur.EventSourcing.IEventStore! eventStore, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Migration.MigrationOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Migration.EventBatchMigrator!>! logger) -> void
-Excalibur.EventSourcing.Migration.EventBatchMigrator.MigrateAsync(Excalibur.EventSourcing.Migration.MigrationPlan! plan, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.EventMigrationResult!>!
+Excalibur.EventSourcing.Migration.EventBatchMigrator.EventBatchMigrator(Excalibur.EventSourcing.IEventStore! eventStore, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Migration.EventBatchMigrator!>! logger) -> void
+Excalibur.EventSourcing.Migration.EventBatchMigrator.MigrateAsync(Excalibur.EventSourcing.Migration.MigrationPlan! plan, Excalibur.EventSourcing.Migration.MigrationOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.MigrationPlanResult!>!
 Excalibur.EventSourcing.Migration.EventMigrationResult
-Excalibur.EventSourcing.Migration.EventMigrationResult.Errors.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Excalibur.EventSourcing.Migration.EventMigrationResult.Errors.init -> void
-Excalibur.EventSourcing.Migration.EventMigrationResult.EventMigrationResult(long EventsMigrated, long EventsSkipped, int StreamsMigrated, bool IsDryRun, System.Collections.Generic.IReadOnlyList<string!>! Errors) -> void
-Excalibur.EventSourcing.Migration.EventMigrationResult.EventsMigrated.get -> long
-Excalibur.EventSourcing.Migration.EventMigrationResult.EventsMigrated.init -> void
+Excalibur.EventSourcing.Migration.EventMigrationResult.EventMigrationResult(System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Migration.MigrationPlanResult!>! Plans, bool IsDryRun) -> void
+Excalibur.EventSourcing.Migration.EventMigrationResult.EventsAlreadyInTarget.get -> long
+Excalibur.EventSourcing.Migration.EventMigrationResult.EventsAppended.get -> long
+Excalibur.EventSourcing.Migration.EventMigrationResult.EventsRemaining.get -> long
 Excalibur.EventSourcing.Migration.EventMigrationResult.EventsSkipped.get -> long
-Excalibur.EventSourcing.Migration.EventMigrationResult.EventsSkipped.init -> void
 Excalibur.EventSourcing.Migration.EventMigrationResult.IsDryRun.get -> bool
 Excalibur.EventSourcing.Migration.EventMigrationResult.IsDryRun.init -> void
-Excalibur.EventSourcing.Migration.EventMigrationResult.StreamsMigrated.get -> int
-Excalibur.EventSourcing.Migration.EventMigrationResult.StreamsMigrated.init -> void
+Excalibur.EventSourcing.Migration.EventMigrationResult.Plans.get -> System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Migration.MigrationPlanResult!>!
+Excalibur.EventSourcing.Migration.EventMigrationResult.Plans.init -> void
 Excalibur.EventSourcing.Migration.IEventBatchMigrator
-Excalibur.EventSourcing.Migration.IEventBatchMigrator.CreatePlanAsync(Excalibur.EventSourcing.Migration.MigrationOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Migration.MigrationPlan!>!>!
-Excalibur.EventSourcing.Migration.IEventBatchMigrator.MigrateAsync(Excalibur.EventSourcing.Migration.MigrationPlan! plan, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.EventMigrationResult!>!
+Excalibur.EventSourcing.Migration.IEventBatchMigrator.MigrateAsync(Excalibur.EventSourcing.Migration.MigrationPlan! plan, Excalibur.EventSourcing.Migration.MigrationOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.MigrationPlanResult!>!
 Excalibur.EventSourcing.Migration.IMigrationRunner
 Excalibur.EventSourcing.Migration.IMigrationRunner.RunAsync(Excalibur.EventSourcing.Migration.MigrationRunnerOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.EventMigrationResult!>!
-Excalibur.EventSourcing.Migration.IMigrationRunner.ValidateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.Migration.MigrationOptions
 Excalibur.EventSourcing.Migration.MigrationOptions.BatchSize.get -> int
 Excalibur.EventSourcing.Migration.MigrationOptions.BatchSize.set -> void
-Excalibur.EventSourcing.Migration.MigrationOptions.ContinueOnError.get -> bool
-Excalibur.EventSourcing.Migration.MigrationOptions.ContinueOnError.set -> void
 Excalibur.EventSourcing.Migration.MigrationOptions.DryRun.get -> bool
 Excalibur.EventSourcing.Migration.MigrationOptions.DryRun.set -> void
 Excalibur.EventSourcing.Migration.MigrationOptions.MaxEvents.get -> int
 Excalibur.EventSourcing.Migration.MigrationOptions.MaxEvents.set -> void
 Excalibur.EventSourcing.Migration.MigrationOptions.MigrationOptions() -> void
-Excalibur.EventSourcing.Migration.MigrationOptions.SourceStreamPattern.get -> string?
-Excalibur.EventSourcing.Migration.MigrationOptions.SourceStreamPattern.set -> void
-Excalibur.EventSourcing.Migration.MigrationOptions.TargetStreamPrefix.get -> string?
-Excalibur.EventSourcing.Migration.MigrationOptions.TargetStreamPrefix.set -> void
 Excalibur.EventSourcing.Migration.MigrationPlan
+Excalibur.EventSourcing.Migration.MigrationPlan.AggregateType.get -> string!
+Excalibur.EventSourcing.Migration.MigrationPlan.AggregateType.init -> void
 Excalibur.EventSourcing.Migration.MigrationPlan.EventFilter.get -> System.Func<Excalibur.EventSourcing.StoredEvent!, bool>?
 Excalibur.EventSourcing.Migration.MigrationPlan.EventFilter.init -> void
-Excalibur.EventSourcing.Migration.MigrationPlan.MigrationPlan(string! SourceStream, string! TargetStream, System.Func<Excalibur.EventSourcing.StoredEvent!, bool>? EventFilter = null, System.Func<Excalibur.EventSourcing.StoredEvent!, Excalibur.EventSourcing.StoredEvent!>? TransformFunc = null) -> void
-Excalibur.EventSourcing.Migration.MigrationPlan.SourceStream.get -> string!
-Excalibur.EventSourcing.Migration.MigrationPlan.SourceStream.init -> void
-Excalibur.EventSourcing.Migration.MigrationPlan.TargetStream.get -> string!
-Excalibur.EventSourcing.Migration.MigrationPlan.TargetStream.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlan.MigrationPlan(string! AggregateType, string! SourceAggregateId, string! TargetAggregateId, string? TargetAggregateType = null, System.Func<Excalibur.EventSourcing.StoredEvent!, bool>? EventFilter = null, System.Func<Excalibur.EventSourcing.StoredEvent!, Excalibur.EventSourcing.StoredEvent!>? TransformFunc = null) -> void
+Excalibur.EventSourcing.Migration.MigrationPlan.SourceAggregateId.get -> string!
+Excalibur.EventSourcing.Migration.MigrationPlan.SourceAggregateId.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlan.TargetAggregateId.get -> string!
+Excalibur.EventSourcing.Migration.MigrationPlan.TargetAggregateId.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlan.TargetAggregateType.get -> string?
+Excalibur.EventSourcing.Migration.MigrationPlan.TargetAggregateType.init -> void
 Excalibur.EventSourcing.Migration.MigrationPlan.TransformFunc.get -> System.Func<Excalibur.EventSourcing.StoredEvent!, Excalibur.EventSourcing.StoredEvent!>?
 Excalibur.EventSourcing.Migration.MigrationPlan.TransformFunc.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome.Completed = 1 -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome.Failed = 3 -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome.NotRun = 0 -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome.Truncated = 2 -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanOutcome.Unknown = 4 -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanResult
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Error.get -> string?
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Error.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsAlreadyInTarget.get -> long
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsAlreadyInTarget.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsAppended.get -> long
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsAppended.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsRemaining.get -> long?
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsRemaining.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsSkipped.get -> long
+Excalibur.EventSourcing.Migration.MigrationPlanResult.EventsSkipped.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.LastSourceVersionRead.get -> long
+Excalibur.EventSourcing.Migration.MigrationPlanResult.LastSourceVersionRead.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.MigrationPlanResult(Excalibur.EventSourcing.Migration.MigrationPlan! Plan, Excalibur.EventSourcing.Migration.MigrationPlanOutcome Outcome, long EventsAppended, long EventsAlreadyInTarget, long EventsSkipped, long LastSourceVersionRead, long TargetVersion, string? Error) -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Outcome.get -> Excalibur.EventSourcing.Migration.MigrationPlanOutcome
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Outcome.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Plan.get -> Excalibur.EventSourcing.Migration.MigrationPlan!
+Excalibur.EventSourcing.Migration.MigrationPlanResult.Plan.init -> void
+Excalibur.EventSourcing.Migration.MigrationPlanResult.TargetVersion.get -> long
+Excalibur.EventSourcing.Migration.MigrationPlanResult.TargetVersion.init -> void
 Excalibur.EventSourcing.Migration.MigrationRunner
 Excalibur.EventSourcing.Migration.MigrationRunner.MigrationRunner(Excalibur.EventSourcing.Migration.IEventBatchMigrator! migrator, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Migration.MigrationRunner!>! logger) -> void
 Excalibur.EventSourcing.Migration.MigrationRunner.RunAsync(Excalibur.EventSourcing.Migration.MigrationRunnerOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Migration.EventMigrationResult!>!
-Excalibur.EventSourcing.Migration.MigrationRunner.ValidateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.BatchSize.get -> int
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.BatchSize.set -> void
@@ -214,11 +238,12 @@ Excalibur.EventSourcing.Migration.MigrationRunnerOptions.ContinueOnError.get -> 
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.ContinueOnError.set -> void
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.DryRun.get -> bool
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.DryRun.set -> void
-Excalibur.EventSourcing.Migration.MigrationRunnerOptions.MigrationAssembly.get -> System.Reflection.Assembly?
-Excalibur.EventSourcing.Migration.MigrationRunnerOptions.MigrationAssembly.set -> void
+Excalibur.EventSourcing.Migration.MigrationRunnerOptions.MaxEvents.get -> int
+Excalibur.EventSourcing.Migration.MigrationRunnerOptions.MaxEvents.set -> void
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.MigrationRunnerOptions() -> void
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.ParallelStreams.get -> int
 Excalibur.EventSourcing.Migration.MigrationRunnerOptions.ParallelStreams.set -> void
+Excalibur.EventSourcing.Migration.MigrationRunnerOptions.Plans.get -> System.Collections.Generic.IList<Excalibur.EventSourcing.Migration.MigrationPlan!>!
 Excalibur.EventSourcing.Observability.EventSourcingActivities
 Excalibur.EventSourcing.Observability.EventSourcingActivitySource
 Excalibur.EventSourcing.Observability.EventSourcingActivitySources
@@ -226,6 +251,16 @@ Excalibur.EventSourcing.Observability.EventSourcingMeters
 Excalibur.EventSourcing.Observability.EventSourcingMetricNames
 Excalibur.EventSourcing.Observability.EventSourcingTagValues
 Excalibur.EventSourcing.Observability.EventSourcingTags
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.AdmissionWindow.get -> System.TimeSpan
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.AdmissionWindow.set -> void
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.BatchSize.get -> int
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.BatchSize.set -> void
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.IdleDelay.get -> System.TimeSpan
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.IdleDelay.set -> void
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.OutboxReconciliationOptions() -> void
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.SubscriptionName.get -> string!
+Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions.SubscriptionName.set -> void
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionHost<TState>
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionHost<TState>.GlobalStreamProjectionHost(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Excalibur.Dispatch.IEventSerializer! eventSerializer, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Projections.GlobalStreamProjectionHost<TState!>!>! logger, System.IServiceProvider! serviceProvider) -> void
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions
@@ -238,10 +273,18 @@ Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.IdlePollingInt
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.IdlePollingInterval.set -> void
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.ProjectionName.get -> string!
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.ProjectionName.set -> void
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.StateDurability.get -> Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.StateDurability.set -> void
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.SubscriptionRevision.get -> string!
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.SubscriptionRevision.set -> void
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.SubscriptionScope.get -> string!
 Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.SubscriptionScope.set -> void
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability.NotDeclared = 0 -> Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability.ProcessLocalScratch = 1 -> Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability
+Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability.RebuiltFromStartOnEveryRun = 2 -> Excalibur.EventSourcing.Projections.GlobalStreamProjectionStateDurability
+Excalibur.EventSourcing.Projections.IGlobalStreamCategoryProjection<TState>
+Excalibur.EventSourcing.Projections.IGlobalStreamCategoryProjection<TState>.AggregateTypes.get -> System.Collections.Generic.IReadOnlySet<string!>!
 Excalibur.EventSourcing.Projections.IGlobalStreamProjection<TState>
 Excalibur.EventSourcing.Projections.IGlobalStreamProjection<TState>.ApplyAsync(Excalibur.Dispatch.IDomainEvent! domainEvent, TState! state, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Projections.IImmutableProjectionBuilder<TProjection>.Inline() -> Excalibur.EventSourcing.Projections.IImmutableProjectionBuilder<TProjection!>!
@@ -263,9 +306,11 @@ Excalibur.EventSourcing.Projections.IProjectionRebuildService.GetAllStatusesAsyn
 Excalibur.EventSourcing.Projections.IProjectionRebuildService.GetStatusAsync<TProjection>(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Projections.ProjectionRebuildStatus!>!
 Excalibur.EventSourcing.Projections.IProjectionRebuildService.RebuildAsync<TProjection>(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>
+Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.DeleteAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
+Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.InMemoryProjectionStore() -> void
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
@@ -273,6 +318,7 @@ Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.Rebuild
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.EventSourcing.Projections.InMemoryProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Projections.ProjectionCapacityOptions
 Excalibur.EventSourcing.Projections.ProjectionCapacityOptions.MaxConcurrentOperations.get -> int
@@ -368,6 +414,8 @@ Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.OfflineRebuildAckno
 Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.ProjectionRebuildOptions() -> void
 Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.RebuildOnStartup.get -> bool
 Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.RebuildOnStartup.set -> void
+Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.SingleHost.get -> bool
+Excalibur.EventSourcing.Projections.ProjectionRebuildOptions.SingleHost.set -> void
 Excalibur.EventSourcing.Projections.ProjectionRebuildState
 Excalibur.EventSourcing.Projections.ProjectionRebuildState.Completed = 2 -> Excalibur.EventSourcing.Projections.ProjectionRebuildState
 Excalibur.EventSourcing.Projections.ProjectionRebuildState.Failed = 3 -> Excalibur.EventSourcing.Projections.ProjectionRebuildState
@@ -396,8 +444,8 @@ Excalibur.EventSourcing.Queries.GlobalStreamPosition.Timestamp.get -> System.Dat
 Excalibur.EventSourcing.Queries.GlobalStreamPosition.Timestamp.init -> void
 Excalibur.EventSourcing.Queries.IGlobalStreamQuery
 Excalibur.EventSourcing.Queries.IGlobalStreamQuery.GetHeadPositionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
-Excalibur.EventSourcing.Queries.IGlobalStreamQuery.ReadAllAsync(Excalibur.EventSourcing.Queries.GlobalStreamPosition! position, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
-Excalibur.EventSourcing.Queries.IGlobalStreamQuery.ReadByEventTypeAsync(string! eventType, Excalibur.EventSourcing.Queries.GlobalStreamPosition! position, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
+Excalibur.EventSourcing.Queries.IGlobalStreamQuery.ReadAllAsync(Excalibur.EventSourcing.Queries.GlobalStreamPosition! position, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.PositionedEvent!>!>
+Excalibur.EventSourcing.Queries.IGlobalStreamQuery.ReadByEventTypeAsync(string! eventType, Excalibur.EventSourcing.Queries.GlobalStreamPosition! position, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.PositionedEvent!>!>
 Excalibur.EventSourcing.Queries.ITimeTravelQuery
 Excalibur.EventSourcing.Queries.ITimeTravelQuery.GetEventsAtPointInTimeAsync(string! aggregateId, string! aggregateType, System.DateTimeOffset pointInTime, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.Queries.ITimeTravelQuery.GetEventsAtVersionAsync(string! aggregateId, string! aggregateType, long version, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
@@ -538,8 +586,8 @@ Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome.Advanced = 0 -> E
 Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome.Superseded = 1 -> Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome
 Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription
 Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.EventStoreLiveSubscription(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription!>! logger) -> void
-Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.SubscribeAsync(string! streamId, System.Func<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>!, System.Threading.Tasks.Task!>! handler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.EventStoreLiveSubscription(Excalibur.EventSourcing.IEventStore! eventStore, Excalibur.Dispatch.IEventSerializer! eventSerializer, Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Excalibur.Dispatch.IUpcastingPipeline? upcastingPipeline = null) -> void
+Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.SubscribeAsync(string! streamId, string! aggregateType, System.Func<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>!, System.Threading.Tasks.Task!>! handler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Subscriptions.EventStoreLiveSubscription.UnsubscribeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions
 Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions.BufferSize.get -> int
@@ -554,7 +602,7 @@ Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions.StartPosition.set
 Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions.StartPositionValue.get -> long
 Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions.StartPositionValue.set -> void
 Excalibur.EventSourcing.Subscriptions.IEventSubscription
-Excalibur.EventSourcing.Subscriptions.IEventSubscription.SubscribeAsync(string! streamId, System.Func<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>!, System.Threading.Tasks.Task!>! handler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.EventSourcing.Subscriptions.IEventSubscription.SubscribeAsync(string! streamId, string! aggregateType, System.Func<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>!, System.Threading.Tasks.Task!>! handler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Subscriptions.IEventSubscription.UnsubscribeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.Subscriptions.IEventSubscriptionManager
 Excalibur.EventSourcing.Subscriptions.IEventSubscriptionManager.CreateSubscription(string! name, Excalibur.EventSourcing.Subscriptions.EventSubscriptionOptions! options) -> Excalibur.EventSourcing.Subscriptions.IEventSubscription!
@@ -612,45 +660,6 @@ Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition
 Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition.Beginning = 0 -> Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition
 Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition.End = 1 -> Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition
 Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition.Position = 2 -> Excalibur.EventSourcing.Subscriptions.SubscriptionStartPosition
-Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>
-Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.CanUpgrade(string! eventType, int fromVersion) -> bool
-Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.EventUpgrader() -> void
-Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.Upgrade(object! oldEvent) -> object!
-Excalibur.EventSourcing.Upcasting.EventVersionManager
-Excalibur.EventSourcing.Upcasting.EventVersionManager.EventVersionManager(Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Upcasting.EventVersionManager!>! logger) -> void
-Excalibur.EventSourcing.Upcasting.EventVersionManager.GetRegisteredEventTypes() -> System.Collections.Generic.IEnumerable<string!>!
-Excalibur.EventSourcing.Upcasting.EventVersionManager.GetUpgradersForEventType(string! eventType) -> System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.IEventUpgrader!>!
-Excalibur.EventSourcing.Upcasting.EventVersionManager.RegisterUpgrader(Excalibur.EventSourcing.IEventUpgrader! upgrader) -> void
-Excalibur.EventSourcing.Upcasting.EventVersionManager.UpgradeEvent(string! eventType, object! eventData, int fromVersion, int toVersion) -> object!
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.CanUpgrade(string! eventType, int fromVersion) -> bool
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.EventType.get -> string!
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.FromVersion.get -> int
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.JsonEventTransformer(string! eventType, int fromVersion, int toVersion, System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Upcasting.JsonTransformRule!>! rules) -> void
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.ToVersion.get -> int
-Excalibur.EventSourcing.Upcasting.JsonEventTransformer.Upgrade(object! oldEvent) -> object!
-Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformOperation.AddDefault = 2 -> Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformOperation.Move = 3 -> Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformOperation.Remove = 1 -> Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformOperation.Rename = 0 -> Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformRule
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.DefaultValue.get -> object?
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.DefaultValue.init -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.JsonTransformRule(Excalibur.EventSourcing.Upcasting.JsonTransformOperation Operation, string! Path, string? TargetPath = null, object? DefaultValue = null) -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.Operation.get -> Excalibur.EventSourcing.Upcasting.JsonTransformOperation
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.Operation.init -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.Path.get -> string!
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.Path.init -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.TargetPath.get -> string?
-Excalibur.EventSourcing.Upcasting.JsonTransformRule.TargetPath.init -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.AddDefault(string! path, object? defaultValue) -> Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder!
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.Build() -> System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.Upcasting.JsonTransformRule!>!
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.JsonTransformRuleBuilder() -> void
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.Move(string! sourcePath, string! targetPath) -> Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder!
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.Remove(string! path) -> Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder!
-Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder.Rename(string! sourcePath, string! targetPath) -> Excalibur.EventSourcing.Upcasting.JsonTransformRuleBuilder!
 Excalibur.EventSourcing.Views.MaterializedViewOptions
 Excalibur.EventSourcing.Views.MaterializedViewOptions.BatchDelay.get -> System.TimeSpan
 Excalibur.EventSourcing.Views.MaterializedViewOptions.BatchDelay.set -> void
@@ -670,6 +679,7 @@ Microsoft.Extensions.DependencyInjection.EventSourcingHealthChecksBuilderExtensi
 Microsoft.Extensions.DependencyInjection.EventSourcingOpenTelemetryExtensions
 Microsoft.Extensions.DependencyInjection.EventSourcingServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.EventSourcingUtilitiesServiceCollectionExtensions
+Microsoft.Extensions.DependencyInjection.EventSubscriptionServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.ImmutableProjectionServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.InMemoryProjectionStoreServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.MaterializedViewsServiceCollectionExtensions
@@ -689,10 +699,6 @@ abstract Excalibur.EventSourcing.Snapshots.SnapshotUpgrader<TFrom, TTo>.Aggregat
 abstract Excalibur.EventSourcing.Snapshots.SnapshotUpgrader<TFrom, TTo>.FromVersion.get -> int
 abstract Excalibur.EventSourcing.Snapshots.SnapshotUpgrader<TFrom, TTo>.ToVersion.get -> int
 abstract Excalibur.EventSourcing.Snapshots.SnapshotUpgrader<TFrom, TTo>.UpgradeSnapshot(TFrom! oldSnapshot) -> TTo!
-abstract Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.EventType.get -> string!
-abstract Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.FromVersion.get -> int
-abstract Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.ToVersion.get -> int
-abstract Excalibur.EventSourcing.Upcasting.EventUpgrader<TFrom, TTo>.UpgradeEvent(TFrom! oldEvent) -> TTo!
 const Excalibur.EventSourcing.Diagnostics.MaterializedViewMetrics.MeterName = "Excalibur.EventSourcing.MaterializedViews" -> string!
 const Excalibur.EventSourcing.Observability.EventSourcingActivities.Append = "EventStore.Append" -> string!
 const Excalibur.EventSourcing.Observability.EventSourcingActivities.DeleteSnapshots = "SnapshotStore.Delete" -> string!
@@ -732,17 +738,19 @@ const Excalibur.EventSourcing.Observability.EventSourcingTags.OperationResult = 
 const Excalibur.EventSourcing.Observability.EventSourcingTags.Provider = "store.provider" -> string!
 const Excalibur.EventSourcing.Observability.EventSourcingTags.Version = "event.version" -> string!
 const Excalibur.EventSourcing.Projections.GlobalStreamProjectionOptions.DefaultProjectionName = "AsyncProjectionProcessingHost" -> string!
-override Excalibur.EventSourcing.Diagnostics.EventStoreThroughputMetrics.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Diagnostics.EventStoreThroughputMetrics.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Diagnostics.EventStoreThroughputMetrics.GetService(System.Type! serviceType) -> object?
 override Excalibur.EventSourcing.Diagnostics.EventStoreThroughputMetrics.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 override Excalibur.EventSourcing.Diagnostics.EventStoreThroughputMetrics.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
-override Excalibur.EventSourcing.Diagnostics.TelemetryEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Diagnostics.TelemetryEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Diagnostics.TelemetryEventStore.GetService(System.Type! serviceType) -> object?
 override Excalibur.EventSourcing.Diagnostics.TelemetryEventStore.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 override Excalibur.EventSourcing.Diagnostics.TelemetryEventStore.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 override Excalibur.EventSourcing.Diagnostics.TelemetrySnapshotStore.DeleteSnapshotsAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 override Excalibur.EventSourcing.Diagnostics.TelemetrySnapshotStore.DeleteSnapshotsOlderThanAsync(string! aggregateId, string! aggregateType, long olderThanVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 override Excalibur.EventSourcing.Diagnostics.TelemetrySnapshotStore.GetLatestSnapshotAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Domain.Model.ISnapshot?>
 override Excalibur.EventSourcing.Diagnostics.TelemetrySnapshotStore.SaveSnapshotAsync(Excalibur.Domain.Model.ISnapshot! snapshot, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
-override Excalibur.EventSourcing.Encryption.Decorators.EncryptingEventStoreDecorator.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Encryption.Decorators.EncryptingEventStoreDecorator.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingEventStoreDecorator.EraseEventsAsync(string! aggregateId, string! aggregateType, System.Guid erasureRequestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingEventStoreDecorator.IsErasedAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingEventStoreDecorator.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
@@ -752,7 +760,7 @@ override Excalibur.EventSourcing.Encryption.Decorators.EncryptingProjectionStore
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingProjectionStoreDecorator<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingProjectionStoreDecorator<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
 override Excalibur.EventSourcing.Encryption.Decorators.EncryptingProjectionStoreDecorator<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-override Excalibur.EventSourcing.Sharding.TenantScopedEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+override Excalibur.EventSourcing.Sharding.TenantScopedEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 override Excalibur.EventSourcing.Sharding.TenantScopedEventStore.EraseEventsAsync(string! aggregateId, string! aggregateType, System.Guid erasureRequestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 override Excalibur.EventSourcing.Sharding.TenantScopedEventStore.IsErasedAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 override Excalibur.EventSourcing.Sharding.TenantScopedEventStore.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
@@ -775,6 +783,7 @@ static Excalibur.EventSourcing.DependencyInjection.MaterializedViewsBuilderExten
 static Excalibur.EventSourcing.DependencyInjection.MaterializedViewsBuilderExtensions.WithHealthChecks(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Excalibur.EventSourcing.DependencyInjection.MaterializedViewsBuilderExtensions.WithHealthChecks(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, System.Action<Excalibur.EventSourcing.Health.MaterializedViewHealthCheckOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Excalibur.EventSourcing.DependencyInjection.MaterializedViewsBuilderExtensions.WithMetrics(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
+static Excalibur.EventSourcing.DependencyInjection.OutboxReconciliationServiceCollectionExtensions.AddOutboxReconciliation(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.Outbox.OutboxReconciliationOptions!>? configure = null) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Excalibur.EventSourcing.IdentityMappedAggregateExtensions.CreateOrUpdateAsync<TAggregate, TKey>(this Excalibur.Data.IdentityMap.IIdentityMapStore! store, Excalibur.EventSourcing.IEventSourcedRepository<TAggregate!, TKey>! repository, string! externalSystem, string! externalId, string! aggregateType, TKey candidateId, System.Func<TKey, TAggregate!>! create, System.Action<TAggregate!>! update, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
 static Excalibur.EventSourcing.Observability.EventSourcingActivitySource.Instance.get -> System.Diagnostics.ActivitySource!
 static Excalibur.EventSourcing.Observability.EventSourcingActivitySource.RecordException(this System.Diagnostics.Activity? activity, System.Exception! exception) -> void
@@ -796,6 +805,7 @@ static Excalibur.EventSourcing.Subscriptions.SubscriptionKeys.ProjectionKey(Syst
 static Excalibur.EventSourcing.Subscriptions.SubscriptionKeys.ProjectionKey(System.Type! projectionType, int version) -> string!
 static Microsoft.Extensions.DependencyInjection.AutoSnapshotServiceCollectionExtensions.UseAutoSnapshots(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.AutoSnapshotServiceCollectionExtensions.UseAutoSnapshots(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.AutoSnapshotOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
+static Microsoft.Extensions.DependencyInjection.EventNotificationServiceCollectionExtensions.AddEventNotificationHandler<TEvent, THandler>(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, Microsoft.Extensions.DependencyInjection.ServiceLifetime lifetime = Microsoft.Extensions.DependencyInjection.ServiceLifetime.Transient) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.EventNotificationServiceCollectionExtensions.AddEventNotificationHandlersFromAssembly(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Reflection.Assembly! assembly) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.EventNotificationServiceCollectionExtensions.AddProjection<TProjection, TConfig>(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.EventNotificationServiceCollectionExtensions.AddProjection<TProjection>(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.Projections.IProjectionBuilder<TProjection!>!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
@@ -841,6 +851,7 @@ static Microsoft.Extensions.DependencyInjection.EventSourcingUtilitiesServiceCol
 static Microsoft.Extensions.DependencyInjection.EventSourcingUtilitiesServiceCollectionExtensions.AddSnapshotSchemaVersioning(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.EventSourcingUtilitiesServiceCollectionExtensions.AddSnapshotUpgraderRegistry(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.EventSourcingUtilitiesServiceCollectionExtensions.AddTimeTravelQuery(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.EventSubscriptionServiceCollectionExtensions.AddSubscriptions(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.InMemoryProjectionStoreServiceCollectionExtensions.AddInMemoryProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.MaterializedViewsServiceCollectionExtensions.AddMaterializedViews(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.MaterializedViewsServiceCollectionExtensions.AddMaterializedViews(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -851,12 +862,13 @@ static Microsoft.Extensions.DependencyInjection.ProjectionCheckpointAcknowledgem
 static Microsoft.Extensions.DependencyInjection.ProjectionGenerationServiceCollectionExtensions.AddInlineProjectionGenerationReader<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! readerName, System.Collections.Generic.IReadOnlyCollection<string!>? compatibleProjectionKeys = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ProjectionGenerationServiceCollectionExtensions.AddProjectionGenerationReader<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! subscriptionName, string! readerName, System.Collections.Generic.IReadOnlyCollection<string!>? compatibleProjectionKeys = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ProjectionRebuildServiceCollectionExtensions.AddProjectionRebuild(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.TenantShardingServiceCollectionExtensions.AddInMemoryTenantShardMap(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IReadOnlyDictionary<string!, Excalibur.Data.Sharding.ShardInfo!>! shards, System.Collections.Generic.IReadOnlyDictionary<string!, string!>! tenantMappings, System.Action<Excalibur.Data.Sharding.ShardMapOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.TenantShardingServiceCollectionExtensions.EnableTenantSharding(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.TenantShardingServiceCollectionExtensions.EnableTenantSharding(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.Data.Sharding.ShardMapOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.TieredStorageServiceCollectionExtensions.UseTieredStorage(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.TieredStorageServiceCollectionExtensions.UseTieredStorage(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.ArchivePolicy!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
 static Microsoft.Extensions.DependencyInjection.UnpositionedProjectionRebuildServiceCollectionExtensions.AllowUnpositionedProjectionRebuild(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-virtual Excalibur.EventSourcing.Decorators.DelegatingEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+virtual Excalibur.EventSourcing.Decorators.DelegatingEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 virtual Excalibur.EventSourcing.Decorators.DelegatingEventStore.EraseEventsAsync(string! aggregateId, string! aggregateType, System.Guid erasureRequestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 virtual Excalibur.EventSourcing.Decorators.DelegatingEventStore.GetService(System.Type! serviceType) -> object?
 virtual Excalibur.EventSourcing.Decorators.DelegatingEventStore.IsErasedAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -869,4 +881,3 @@ virtual Excalibur.EventSourcing.Decorators.DelegatingSnapshotStore.SaveSnapshotA
 virtual Excalibur.EventSourcing.Decorators.IsolatingEventStoreDecorator.ForwardableCapabilities.get -> System.Collections.Generic.IReadOnlySet<System.Type!>!
 virtual Excalibur.EventSourcing.Decorators.IsolatingEventStoreDecorator.WrapCapability(System.Type! serviceType) -> object?
 virtual Excalibur.EventSourcing.Decorators.IsolatingProjectionStoreDecorator<TProjection>.WrapCapability(System.Type! serviceType) -> object?
-virtual Excalibur.EventSourcing.Implementation.EventSourcedRepository<TAggregate, TKey>.DeleteAsync(TAggregate! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

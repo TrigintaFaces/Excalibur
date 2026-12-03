@@ -80,7 +80,12 @@ internal static class KeyDestructionFakes
 				{
 					KeyId = keyId,
 					Version = 1,
-					Status = KeyStatus.Active,
+					// A key whose deletion has been asked for is no longer reported as live: a lookup that went on
+					// answering Active for it would say the destruction had been cancelled at the provider.
+					Status = Fake.GetCalls(admin).Any(call =>
+						call.Method.Name == nameof(IKeyManagementAdmin.DeleteKeyAsync) && Equals(call.Arguments[0], keyId))
+						? KeyStatus.PendingDestruction
+						: KeyStatus.Active,
 					Algorithm = EncryptionAlgorithm.Aes256Gcm,
 					CreatedAt = DateTimeOffset.UtcNow,
 					Generation = generations.GetOrAdd(keyId, static _ => KeyGeneration.Mint()),

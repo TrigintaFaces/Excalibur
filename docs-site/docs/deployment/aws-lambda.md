@@ -82,7 +82,7 @@ public class Function
             options.AddHandlersFromAssembly(typeof(CreateOrderCommandHandler).Assembly);
         });
 
-        services.AddScoped<Excalibur.Dispatch.Delivery.IActionHandler<CreateOrderCommand>, CreateOrderCommandHandler>();
+        services.AddScoped<Excalibur.Dispatch.IActionHandler<CreateOrderCommand>, CreateOrderCommandHandler>();
     }
 
     public async Task<APIGatewayProxyResponse> FunctionHandler(
@@ -683,8 +683,10 @@ aws lambda update-function-configuration \
 #### The framework side of SnapStart
 
 The AWS CLI call above enables SnapStart on the function. It does not put anything of this framework's
-into the snapshot. Two steps do that, and without them a restored environment still pays dependency
-injection, JIT and SDK initialization on its first invocation — the cost SnapStart exists to remove.
+into the snapshot. Two steps do that, and without them a restored environment still composes the
+dispatcher and its middleware pipelines on its first invocation — the cost SnapStart exists to remove.
+The optimizer's warmup resolves the dispatcher, which builds every configured pipeline and constructs its
+middleware. It dispatches no message and creates no AWS SDK clients.
 
 Register the Lambda hosting services, which seat the Lambda host provider and the cold-start optimizer:
 

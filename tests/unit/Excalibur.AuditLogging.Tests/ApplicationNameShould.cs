@@ -36,7 +36,7 @@ public sealed class ApplicationNameShould
 		await store.StoreAsync(CreateEvent("app-a"), CancellationToken.None);
 
 		var query = new AuditQuery { ApplicationName = "app-a" };
-		var results = await store.QueryAsync(query, CancellationToken.None);
+		var results = (await store.QueryAsync(query, CancellationToken.None)).Records;
 
 		results.Count.ShouldBe(2);
 		results.ShouldAllBe(e => e.ApplicationName == "app-a");
@@ -50,7 +50,7 @@ public sealed class ApplicationNameShould
 		await store.StoreAsync(CreateEvent("app-y"), CancellationToken.None);
 
 		var query = new AuditQuery { ApplicationName = null };
-		var results = await store.QueryAsync(query, CancellationToken.None);
+		var results = (await store.QueryAsync(query, CancellationToken.None)).Records;
 
 		results.Count.ShouldBe(2);
 	}

@@ -63,6 +63,7 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
+	[MessageName("StagingAggregate")]
 	internal sealed class StagingAggregate : AggregateRoot
 	{
 		public StagingAggregate() { }
@@ -80,6 +81,58 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 		}
 	}
 
+	/// <summary>
+	/// A save cancelled after its events were appended reports that the outcome is unknown, rather than
+	/// a bare cancellation that reads as "nothing happened".
+	/// </summary>
+	/// <remarks>
+	/// This is the one staging failure a caller cannot recover from on its own. A timeout or a
+	/// connection fault conventionally means retry, and retrying is correct here because the retained
+	/// breadcrumb re-stages the same prepared handles. A cancelling caller, by definition, will not
+	/// retry -- so if it is handed an <see cref="OperationCanceledException"/> it concludes nothing was
+	/// written, while the events are durable and the integration message stays owed with nobody left
+	/// intending to act on it.
+	/// MEASURED SCOPE: this asserts what the CALLER IS TOLD. It does not establish that anything
+	/// recovers the owed message; nothing in the shipped system does, which is the open hole on this
+	/// seam rather than a gap in this arm.
+	/// </remarks>
+	[Fact]
+	public async Task ReportAnUnknownOutcomeWhenTheSaveIsCancelledAfterTheAppend()
+	{
+		var aggregate = new StagingAggregate("agg-staging-cancelled");
+		aggregate.DoWork("order-placed");
+
+		var eventStore = A.Fake<IEventStore>();
+		_ = A.CallTo(() => eventStore.AppendAsync(
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
+			.Returns(AppendResult.CreateSuccess(1, 0, 0));
+
+		// The append has committed; the caller then stops. Staging never happens.
+		var outboxStore = A.Fake<IOutboxStore>();
+		_ = A.CallTo(() => outboxStore.StageMessageAsync(A<OutboundMessage>._, A<CancellationToken>._))
+			.Throws(new OperationCanceledException("the caller gave up"));
+
+		var repository = new EventSourcedRepository<StagingAggregate>(
+			eventStore,
+			A.Fake<IEventSerializer>(),
+			id => new StagingAggregate(id),
+			Options.Create(new EventSourcedRepositoryOptions { OutboxStagingStrategy = OutboxStagingStrategy.EventuallyConsistent }),
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore),
+			outboxPayloadSerializer: A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>(),
+			tenantContext: TestTenantContext.SingleTenantDefault);
+
+		var unknown = await Should.ThrowAsync<AppendOutcomeUnknownException>(
+			() => repository.SaveAsync(aggregate, CancellationToken.None)).ConfigureAwait(false);
+
+		// The cause survives for diagnosis; the OUTER type is what tells the caller what to do.
+		_ = unknown.InnerException.ShouldBeOfType<OperationCanceledException>(
+			"the cancellation must remain visible underneath the unknown-outcome contract");
+
+		// LIVENESS half: the events must remain uncommitted so the operation is still reconcilable.
+		// A repository that cleared them would satisfy the assertion above and lose the obligation.
+		aggregate.GetUncommittedEvents().Count.ShouldBe(1, "a cancelled save must leave the operation recoverable");
+	}
+
 	[Fact]
 	public async Task NotReAppendOnRetryAfterPostAppendStagingFailure()
 	{
@@ -93,7 +146,7 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 		// conflict — proving the pre-fix retry would throw and strand the events.
 		var eventStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0)).Once()
 			.Then.Returns(AppendResult.CreateConcurrencyConflict(0, 1));
 
@@ -108,10 +161,17 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 			A.Fake<IEventSerializer>(),
 			id => new StagingAggregate(id),
 			Options.Create(new EventSourcedRepositoryOptions { OutboxStagingStrategy = OutboxStagingStrategy.EventuallyConsistent }),
-			outboxStore: outboxStore);
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore),
+			outboxPayloadSerializer: A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>(),
+			tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act 1 — first SaveAsync: append succeeds, staging fails => failure propagates, breadcrumb left,
 		// events remain uncommitted for the retry.
+		//
+		// A transient staging fault propagates its own type: retrying SaveAsync is the correct response
+		// and the retained breadcrumb re-stages the same prepared handles, so the cause is diagnostic
+		// and the preserved operation is the remedy. Only CANCELLATION is converted to
+		// AppendOutcomeUnknownException, because a cancelling caller will not retry.
 		_ = await Should.ThrowAsync<TimeoutException>(
 			() => repository.SaveAsync(aggregate, CancellationToken.None)).ConfigureAwait(false);
 		aggregate.GetUncommittedEvents().Count.ShouldBe(1, "events must remain uncommitted after staging failure");
@@ -124,7 +184,7 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 		// Assert — core regression: AppendAsync happened exactly ONCE across both attempts (the retry
 		// skipped the re-append). Pre-fix this would be twice → the 2nd a concurrency conflict.
 		A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 
 		// Staging was retried (1 failed + 1 succeeded) — the stranded integration event was recovered.

@@ -113,17 +113,8 @@ internal sealed partial class DefaultContextValidator(
 		var severity = DetermineSeverity(missingFields, corruptedFields);
 		var reason = BuildFailureReason(missingFields, corruptedFields);
 
-		var result = new ContextValidationResult
-		{
-			IsValid = false,
-			FailureReason = reason,
-			MissingFields = missingFields,
-			CorruptedFields = corruptedFields,
-			Details = details,
-			Severity = severity,
-		};
-
-		return ValueTask.FromResult(result);
+		return ValueTask.FromResult(
+			ContextValidationResult.FailureWithDetails(reason, missingFields, corruptedFields, details, severity));
 	}
 
 	/// <summary>

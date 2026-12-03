@@ -84,6 +84,7 @@ internal sealed class DeadLetterTransportReceiver : DelegatingTransportReceiver
 				{ TransportTelemetryConstants.Tags.Source, _sourceGuard.Guard(Source) },
 			};
 			_deadLetteredCounter?.Add(1, tags);
+			DeadLetterCopyMarker.Mark(message);
 		}
 
 		await base.RejectAsync(message, reason, requeue, cancellationToken).ConfigureAwait(false);

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Data.ElasticSearch;
 using Excalibur.Data.ElasticSearch.Resilience;
@@ -48,10 +48,11 @@ var builder = Host.CreateApplicationBuilder(args);
 // Tier 3: Monitored + Resilient (metrics + tracing + retry + circuit breaker)
 // The full package -- resilience plus observability.
 // ---------------------------------------------------------------------------
-builder.Services.AddMonitoredResilientElasticsearchServices(
-    builder.Configuration.GetSection("ElasticSearch"));
-builder.Services.AddElasticsearchMonitoring(
-    builder.Configuration.GetSection("ElasticSearch"));
+// Pass the root configuration: these methods read the "ElasticSearch" section themselves, so handing
+// them that section makes them look for "ElasticSearch:ElasticSearch" and the host is refused at
+// start-up for having no connection target.
+builder.Services.AddMonitoredResilientElasticsearchServices(builder.Configuration);
+builder.Services.AddElasticsearchMonitoring(builder.Configuration);
 
 // Register the Order repository (scoped lifetime + singleton index initializer)
 builder.Services.AddRepository<IOrderRepository, OrderRepository>();

@@ -53,6 +53,7 @@ public sealed class EventSourcedRepositoryOutboxPartitionKeyShould
 		public string? Tenant { get; init; }
 	}
 
+	[MessageName("PartitionKeyAggregate")]
 	internal sealed class PartitionKeyAggregate : AggregateRoot
 	{
 		public PartitionKeyAggregate() { }
@@ -87,9 +88,11 @@ public sealed class EventSourcedRepositoryOutboxPartitionKeyShould
 
 		var eventStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
+		var context = A.Fake<ITenantContext>();
+		A.CallTo(() => context.TenantId).Returns(tenant ?? TenantScope.UntenantedSentinel);
 		var repository = new EventSourcedRepository<PartitionKeyAggregate>(
 			eventStore,
 			A.Fake<IEventSerializer>(),
@@ -98,7 +101,8 @@ public sealed class EventSourcedRepositoryOutboxPartitionKeyShould
 			{
 				OutboxStagingStrategy = OutboxStagingStrategy.EventuallyConsistent
 			}),
-			outboxStore: outboxStore);
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore),
+			outboxPayloadSerializer: A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>(), tenantContext: context);
 
 		await repository.SaveAsync(aggregate, CancellationToken.None).ConfigureAwait(false);
 

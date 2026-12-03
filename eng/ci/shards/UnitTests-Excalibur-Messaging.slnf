@@ -11,6 +11,8 @@
       "tests\\unit\\Excalibur.EventSourcing.Handlers.Tests\\Excalibur.EventSourcing.Handlers.Tests.csproj",
       "tests\\unit\\Excalibur.EventSourcing.Tests\\Excalibur.EventSourcing.Tests.csproj",
       "tests\\property\\Excalibur.EventSourcing.Properties\\Excalibur.EventSourcing.Properties.csproj",
+      "tests\\property\\Excalibur.Workflows.Properties\\Excalibur.Workflows.Properties.csproj",
+      "tests\\property\\Excalibur.Dispatch.AgentTools.Properties\\Excalibur.Dispatch.AgentTools.Properties.csproj",
       "tests\\unit\\Excalibur.Inbox.Oracle.Tests\\Excalibur.Inbox.Oracle.Tests.csproj",
       "tests\\unit\\Excalibur.Outbox.Oracle.Tests\\Excalibur.Outbox.Oracle.Tests.csproj",
       "tests\\unit\\Excalibur.Outbox.Tests\\Excalibur.Outbox.Tests.csproj",

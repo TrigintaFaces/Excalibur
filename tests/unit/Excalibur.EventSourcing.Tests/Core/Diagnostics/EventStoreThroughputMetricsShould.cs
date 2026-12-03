@@ -69,10 +69,10 @@ public sealed class EventStoreThroughputMetricsShould : IDisposable
 	public async Task AppendAsync_DelegateToInner()
 	{
 		// Arrange
-		var events = new[] { A.Fake<IDomainEvent>() };
+		var events = new[] { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		var expected = AppendResult.CreateSuccess(1, 0, 0);
 #pragma warning disable CA2012
-		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<IDomainEvent>>._, 0L, A<CancellationToken>._))
+		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<EventData>>._, 0L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(expected));
 #pragma warning restore CA2012
 
@@ -102,9 +102,9 @@ public sealed class EventStoreThroughputMetricsShould : IDisposable
 	public async Task AppendAsync_PropagateException()
 	{
 		// Arrange
-		var events = Array.Empty<IDomainEvent>();
+		var events = Array.Empty<Excalibur.EventSourcing.EventData>();
 #pragma warning disable CA2012
-		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<IDomainEvent>>._, 0L, A<CancellationToken>._))
+		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<EventData>>._, 0L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(
 				Task.FromException<AppendResult>(new InvalidOperationException("concurrency"))));
 #pragma warning restore CA2012

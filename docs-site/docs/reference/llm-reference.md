@@ -57,9 +57,9 @@ All message types are in namespace `Excalibur.Dispatch`. Handler types are in `E
 | `DomainEvent` | Base record | Abstract record implementing `IDomainEvent` with auto-generated `EventId` (UUID v7). Namespace: `Excalibur.Dispatch`. |
 | `MessageNameAttribute` | Stable name | `[MessageName("Contoso.Orders.OrderCreated")]`. Required on every registered event type; it is the name used by the event store, the outbox `MessageType`, and the CloudEvents `type`. Namespace: `Excalibur.Dispatch`. |
 | `MessageNameAliasAttribute` | Retired name | `[MessageNameAlias("Contoso.Crm.CustomerCreated")]`. Repeatable, read-side only — lets data written under an old name stay readable. |
-| `IActionHandler<TAction>` | Command handler | 1 method: `Task HandleAsync(TAction action, CancellationToken cancellationToken)` |
-| `IActionHandler<TAction, TResult>` | Query handler | 1 method: `Task<TResult> HandleAsync(TAction action, CancellationToken cancellationToken)` |
-| `IEventHandler<TEvent>` | Event handler | 1 method: `Task HandleAsync(TEvent eventMessage, CancellationToken cancellationToken)` |
+| `IActionHandler<TAction>` | Command handler | 1 method: `ValueTask HandleAsync(TAction action, CancellationToken cancellationToken)` |
+| `IActionHandler<TAction, TResult>` | Query handler | 1 method: `ValueTask<TResult> HandleAsync(TAction action, CancellationToken cancellationToken)` |
+| `IEventHandler<TEvent>` | Event handler | 1 method: `ValueTask HandleAsync(TEvent eventMessage, CancellationToken cancellationToken)` |
 | `IDispatcher` | Central dispatcher | 6 dispatch methods + `ServiceProvider` property |
 | `IMessageResult` | Result wrapper | `Succeeded`, `ErrorMessage`, `ProblemDetails` |
 | `IMessageResult<T>` | Typed result | Adds `ReturnValue` property |
@@ -179,14 +179,13 @@ Data-access primitives (`IDataRequest`, `IDb`) are registered as part of the uni
 
 ```csharp
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 
 // 1. Command (no return value)
 public record CreateOrder(string CustomerId, List<string> Items) : IDispatchAction;
 
-public class CreateOrderHandler : IActionHandler<CreateOrder>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrder>
 {
-    public async Task HandleAsync(CreateOrder action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         // Process command...
     }
@@ -195,9 +194,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrder>
 // 2. Query (with return value)
 public record GetOrder(Guid OrderId) : IDispatchAction<Order>;
 
-public class GetOrderHandler : IActionHandler<GetOrder, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrder, Order>
 {
-    public async Task<Order> HandleAsync(GetOrder action, CancellationToken cancellationToken)
+    public async ValueTask<Order> HandleAsync(GetOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken);
     }
@@ -207,12 +206,12 @@ public class GetOrderHandler : IActionHandler<GetOrder, Order>
 [MessageName("Contoso.Orders.OrderPlaced")]
 public record OrderPlaced(string OrderId) : IDispatchEvent;
 
-public class OrderPlacedHandler : IEventHandler<OrderPlaced>
+public sealed class OrderPlacedHandler : IEventHandler<OrderPlaced>
 {
-    public Task HandleAsync(OrderPlaced eventMessage, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderPlaced eventMessage, IMessageContext context, CancellationToken cancellationToken)
     {
         // React to event...
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -234,7 +233,7 @@ public class PlaceOrder : CommandBase
 
 public class PlaceOrderHandler : ICommandHandler<PlaceOrder>
 {
-    public async Task HandleAsync(PlaceOrder action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         // ICommandHandler<T> extends IActionHandler<T> — same signature
     }
@@ -251,7 +250,7 @@ public class GetOrderById : QueryBase<Order>
 
 public class GetOrderByIdHandler : IQueryHandler<GetOrderById, Order>
 {
-    public async Task<Order> HandleAsync(GetOrderById action, CancellationToken cancellationToken)
+    public async ValueTask<Order> HandleAsync(GetOrderById action, IMessageContext context, CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken);
     }
@@ -293,17 +292,27 @@ arrives as **500**. When no status was determined, `ProblemDetails` is `null` an
 falls back to 500 — the safe direction, and never the caller's fault by accident.
 :::
 
-The 2-parameter `DispatchAsync(message, cancellationToken)` extension methods reuse the current
-message context when one is available, and otherwise create a fresh root context. These are the
-recommended dispatch methods for most use cases.
+The 2-parameter `DispatchAsync(message, cancellationToken)` extension methods create a fresh root
+context. Use them outside a handler.
 
-A context is available inside a handler **only when that handler declared it wants one** — by
-taking `IMessageContext` as a settable property, or by injecting `IMessageContextAccessor`. A
-handler that declares neither runs on a faster path with no context established, so a nested
-`DispatchAsync(message, cancellationToken)` from inside it starts a new root rather than a child.
-When generating a handler that dispatches follow-up messages and needs the causal chain, inject
-`IMessageContextAccessor` — or pass the parent explicitly with
-`DispatchAsync(message, context, cancellationToken)`.
+Every handler receives its context as the `IMessageContext context` parameter of `HandleAsync`. To
+dispatch a follow-up message from inside a handler, ALWAYS write
+`DispatchAsync(message, context.CreateChildContext(), cancellationToken)` (`CreateChildContext` is an
+extension in namespace `Excalibur.Dispatch.Features`): the follow-up is a child with the same correlation,
+tenant and user, and causation set to the parent's message id. A `DispatchAsync(message, cancellationToken)`
+inside a handler is a NEW ROOT on a default host and loses all of those; analyzer DISP009 reports it. It is
+a child only when the host called `services.AddMessageContextAccessor()`.
+
+`IMessageContextAccessor` is opt-in: `AddDispatch()` does not register it, and resolving it on a host that
+has not called `services.AddMessageContextAccessor()` fails. Do not inject it into a handler; use the
+`context` parameter. A service beneath a handler should be passed the context as an argument.
+
+The three-argument overload dispatches ON the context it is given, and a context carries one dispatch at
+a time. Never pass the context the handler is currently running with. On a host with the accessor
+registered that throws `InvalidOperationException`; on a default host nothing refuses it.
+
+`IOutboxWriter.WriteAsync(message, destination, context, cancellationToken)` takes the context as a
+required parameter: inside a handler, pass the `context` parameter of `HandleAsync`.
 
 ## Aggregate + Event Sourcing Pattern
 
@@ -319,6 +328,7 @@ public record OrderCreated(string OrderId, string CustomerId) : DomainEvent;
 public record ItemAdded(string OrderId, string ItemId) : DomainEvent;
 
 // 2. Define the aggregate
+[MessageName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -362,14 +372,14 @@ public class OrderAggregate : AggregateRoot
 public record PlaceOrder(string CustomerId) : IDispatchAction;
 
 // 4. Use in a handler
-public class PlaceOrderHandler : IActionHandler<PlaceOrder>
+public sealed class PlaceOrderHandler : IActionHandler<PlaceOrder>
 {
     private readonly IEventSourcedRepository<OrderAggregate> _repository;
 
     public PlaceOrderHandler(IEventSourcedRepository<OrderAggregate> repository)
         => _repository = repository;
 
-    public async Task HandleAsync(PlaceOrder action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = new OrderAggregate(Guid.NewGuid().ToString());
         order.Create(action.CustomerId);

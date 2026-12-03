@@ -31,7 +31,8 @@ public static class MongoDbStalePositionReasonCodes
 	/// <remarks>
 	/// <para>
 	/// This occurs when the oplog has rolled over and the position corresponding to the
-	/// resume token has been overwritten. MongoDB error code 136 (ChangeStreamHistoryLost).
+	/// resume token has been overwritten. MongoDB error codes 286 (ChangeStreamHistoryLost), 280
+	/// (ChangeStreamFatalError, before 4.4) and 136 (CappedPositionLost).
 	/// </para>
 	/// <para>
 	/// Common causes:
@@ -50,7 +51,7 @@ public static class MongoDbStalePositionReasonCodes
 	/// <remarks>
 	/// <para>
 	/// This occurs when the resume token cannot be parsed or is corrupted.
-	/// MongoDB error code 286 (ChangeStreamFatalError).
+	/// MongoDB error code 260 (InvalidResumeToken).
 	/// </para>
 	/// <para>
 	/// Common causes:
@@ -106,7 +107,7 @@ public static class MongoDbStalePositionReasonCodes
 	/// <remarks>
 	/// <para>
 	/// This occurs in sharded clusters when the chunk containing the resume position
-	/// has been migrated. MongoDB error code 133 (StaleShardVersion).
+	/// has been migrated. Not mapped from an error code.
 	/// </para>
 	/// <para>
 	/// Common causes:
@@ -156,27 +157,26 @@ public static class MongoDbStalePositionReasonCodes
 	/// <para>
 	/// MongoDB error codes relevant to change streams:
 	/// <list type="bullet">
-	/// <item><description>136 - ChangeStreamHistoryLost (resume token not in oplog)</description></item>
-	/// <item><description>286 - ChangeStreamFatalError (invalid resume token)</description></item>
+	/// <item><description>286 - ChangeStreamHistoryLost (resume token not in oplog)</description></item>
+	/// <item><description>280 - ChangeStreamFatalError (resume token not found, before 4.4)</description></item>
+	/// <item><description>136 - CappedPositionLost (oplog position overwritten)</description></item>
+	/// <item><description>260 - InvalidResumeToken (invalid resume token)</description></item>
 	/// <item><description>26 - NamespaceNotFound (collection dropped)</description></item>
 	/// <item><description>73 - InvalidNamespace (collection renamed)</description></item>
-	/// <item><description>133 - StaleShardVersion (shard migration)</description></item>
 	/// </list>
 	/// </para>
 	/// </remarks>
 	public static string FromErrorCode(int errorCode) =>
 		errorCode switch
 		{
-			// ChangeStreamHistoryLost - resume token not in oplog
-			136 => ResumeTokenNotFound,
-			// ChangeStreamFatalError - invalid resume token
-			286 => InvalidResumeToken,
+			// ChangeStreamHistoryLost, ChangeStreamFatalError, CappedPositionLost - resume point gone
+			286 or 280 or 136 => ResumeTokenNotFound,
+			// InvalidResumeToken
+			260 => InvalidResumeToken,
 			// NamespaceNotFound - collection dropped
 			26 => CollectionDropped,
 			// InvalidNamespace - collection renamed
 			73 => CollectionRenamed,
-			// StaleShardVersion - shard migration
-			133 => ShardMigration,
 			_ => Unknown
 		};
 

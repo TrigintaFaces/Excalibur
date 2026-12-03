@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Appointments.Events;
@@ -20,7 +21,7 @@ public sealed class AppointmentScheduledNotificationHandler : IEventHandler<Appo
 		_notifications = notifications;
 	}
 
-	public async Task HandleAsync(AppointmentScheduled eventMessage, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(AppointmentScheduled eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		await _notifications.SendAsync(
 			$"patient-{eventMessage.PatientId}",

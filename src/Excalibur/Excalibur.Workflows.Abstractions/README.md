@@ -11,13 +11,18 @@ recording every non-deterministic decision to an append-only journal and determi
   non-deterministic operation (time, identifiers, activity calls, timers, external signals). Every call is
   recorded to the journal and its result replayed deterministically.
 - **`IActivity<TInput, TOutput>`** — the at-least-once unit of side-effecting work. Activities must be
-  idempotent because a crash between execution and journaling can replay them.
+  idempotent because a crash, a lost lease or a retry between execution and journaling runs them again;
+  `WorkflowActivityContext.IdempotencyKey` (tenant, instance, step) is the key to make them so.
 - **Workflow journal event schema** — `WorkflowJournalEvent` and its discriminators
-  (`WorkflowStarted`, `ActivityScheduled`, `ActivityCompleted`, `ActivityFailed`, `TimerCreated`,
-  `TimerFired`, `SignalReceived`, `WorkflowCompleted`) — the append-only history replayed to reconstruct
-  workflow state.
-- **`IWorkflowExecutor`** — the replay-engine seam that starts workflows, delivers signals, and reports
-  status.
+  (`WorkflowStarted`, `ActivityScheduled`, `ActivityAttemptStarted`, `ActivityAttemptFailed`, `ActivityCompleted`,
+  `ActivityFailed`, `TimerCreated`, `TimerFired`, `SignalAwaited`, `SignalReceived`, `WorkflowCompleted`,
+  `WorkflowFailed`, `WorkflowTerminated`, `WorkflowContinuedAsNew`) — the append-only history replayed to
+  reconstruct workflow state.
+- **`IWorkflowExecutor`** — the replay-engine seam that starts workflows, delivers signals, terminates
+  instances, and reports status.
+- **`IWorkflowInstanceIndex`** and **`IWorkflowResumer`** — the durable schedule of unfinished instances
+  (lease, fencing token, next wake time, wake sequence, all compared against the store's clock) and the loop
+  that resumes due instances, from the hosted pump or a serverless timer.
 - **`WorkflowAttribute`**, **`WorkflowStatus`**, **`WorkflowOptions`** — the marker, status enum, and
   options.
 

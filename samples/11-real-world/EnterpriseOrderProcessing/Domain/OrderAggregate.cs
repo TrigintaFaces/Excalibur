@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
@@ -24,11 +24,10 @@ public sealed class OrderLine
 	public decimal Total => Quantity * UnitPrice;
 }
 
+[MessageName("Order")]
 public sealed class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<OrderLine> _lines = [];
-
-	public override string AggregateType => "Order";
 
 	public Guid CustomerId { get; private set; }
 	public string CustomerName { get; private set; } = string.Empty;

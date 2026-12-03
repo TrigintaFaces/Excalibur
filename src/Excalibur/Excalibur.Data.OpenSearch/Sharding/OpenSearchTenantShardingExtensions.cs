@@ -20,8 +20,8 @@ public static class OpenSearchTenantShardingExtensions
 {
 	/// <summary>
 	/// Registers the OpenSearch <see cref="ITenantStoreResolver{TStore}"/> for
-	/// <see cref="IProjectionStore{TProjection}"/>, enabling tenant-aware projection
-	/// store routing using index-per-tenant isolation.
+	/// <see cref="IProjectionStore{TProjection}"/>, which builds an index-per-tenant projection store for a
+	/// shard. No routing projection store consumes this resolver yet, so registering it alone routes nothing.
 	/// </summary>
 	/// <typeparam name="TProjection">The projection type.</typeparam>
 	public static IEventSourcingBuilder UseOpenSearchTenantProjectionStore<TProjection>(

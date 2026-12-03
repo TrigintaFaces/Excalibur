@@ -59,6 +59,20 @@ public static class EventSerializationDefaults
 	/// <value>The frozen canonical serializer options for event payloads and metadata.</value>
 	public static JsonSerializerOptions Canonical => LegacyCanonicalHolder.Value;
 
+	/// <summary>
+	/// The service key under which the application's source-generated event type-info resolver is registered.
+	/// </summary>
+	/// <remarks>
+	/// <c>AddAotEventSerializer</c> registers its <see cref="JsonSerializerContext"/> under this key, and an
+	/// event store whose own resolver option is unset serializes through it.
+	/// </remarks>
+	public const string TypeInfoResolverServiceKey = "Excalibur.Dispatch.EventTypeInfoResolver";
+
+	// Without a resolver a store falls back to reflection, which works only where reflection is enabled.
+	internal static bool HasUsableTypeInfoResolver(
+		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? resolver,
+		bool reflectionEnabled) => resolver is not null || reflectionEnabled;
+
 
 	/// <summary>
 	/// Attaches a host-supplied source-generated type-info resolver to canonical event serializer options
@@ -111,8 +125,8 @@ public static class EventSerializationDefaults
 					"Reflection-based serialization is unavailable in this application (Native AOT, or " +
 					"the System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault feature switch is " +
 					"off), so event payloads cannot be serialized without a source-generated type-info " +
-					"resolver. Set the store's EventTypeInfoResolver option to a source-generated " +
-					"JsonSerializerContext -- for example EventTypeInfoResolver = AppEventContext.Default.");
+					"resolver. Register the application's source-generated JsonSerializerContext with " +
+					"AddAotEventSerializer(context), or pass it to this component's type-info resolver option.");
 			}
 
 			return false;

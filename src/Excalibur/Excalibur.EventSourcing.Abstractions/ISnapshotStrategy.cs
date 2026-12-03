@@ -18,7 +18,5 @@ public interface ISnapshotStrategy
 	/// </summary>
 	/// <param name="aggregate">The aggregate to check.</param>
 	/// <returns>True if a snapshot should be created, otherwise false.</returns>
-	[RequiresUnreferencedCode("Snapshot strategy evaluation may require types that cannot be statically analyzed. Consider using source generation.")]
-	[RequiresDynamicCode("Snapshot strategy evaluation may require dynamic code generation which is not compatible with AOT compilation.")]
 	bool ShouldCreateSnapshot(IAggregateRoot aggregate);
 }

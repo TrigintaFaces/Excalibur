@@ -7,7 +7,9 @@
 //
 // This sample demonstrates Excalibur's GDPR compliance primitives end-to-end:
 //
-//   1. [PersonalData] attributes on domain entities for auto-discovery
+//   1. [PersonalData] attributes on domain entities, which declare that a field holds personal data
+//      and drive the COVERAGE GATE -- they do not by themselves make a store discoverable (see the
+//      RegisterDataLocationAsync call further down, which is what does)
 //   2. IErasureService — the Data Subject Right-to-Erasure (Article 17) API
 //   3. AddGdprErasure(options => ...) registration + in-memory store for demos
 //   4. REST endpoints showing Erase-in-place and Tombstone patterns
@@ -88,7 +90,10 @@ builder.Services.AddGdprErasure(options =>
 	// before the data is actually deleted. Production default: 72h.
 	options.DefaultGracePeriod = TimeSpan.FromHours(72);
 
-	// Automatically discover PII via reflection on [PersonalData]-annotated types.
+	// Run the data-inventory step during an erasure. The name says discovery, and what it gates is
+	// whether IDataInventoryService.DiscoverAsync is CALLED -- not a reflection scan. Discovery reports
+	// the locations REGISTERED below; a store that was never registered is invisible to it, which is why
+	// that registration is not optional decoration.
 	options.EnableAutoDiscovery = true;
 
 	// DEMO ONLY. The floor a request may lower the grace period to, which defaults to one hour. The
@@ -146,8 +151,8 @@ builder.Services.AddEncryption(encryption => encryption
 
 // Erasure consults legal holds before it destroys anything, and refuses to start when no
 // ILegalHoldService is registered — a hold that is never checked is a hold that does not exist, and an
-// erasure cannot be undone. A deployment that genuinely operates no holds says so instead, by setting
-// ErasureOptions.OperatesNoLegalHolds; the absence has to be a decision rather than an oversight.
+// erasure cannot be undone. A deployment that genuinely operates no holds says so instead, by calling
+// AddNoLegalHolds(); the absence has to be a decision rather than an oversight.
 builder.Services.AddInMemoryLegalHoldStore();
 builder.Services.AddLegalHoldService();
 
@@ -491,7 +496,20 @@ app.MapPost("/retention/walkthrough", async (
 		.ConfigureAwait(false);
 
 	// --- Read both aggregates back -------------------------------------------------------------
-	var profileAfter = await profiles.GetByIdAsync(buyerId, ct).ConfigureAwait(false);
+	// Loading an aggregate whose stream was erased is REFUSED: the repository never hands back an empty
+	// aggregate that would read as a live one. The exception names no aggregate, so nothing here logs
+	// buyerId beside it.
+	CustomerProfile? profileAfter = null;
+	var profileErased = false;
+	try
+	{
+		profileAfter = await profiles.GetByIdAsync(buyerId, ct).ConfigureAwait(false);
+	}
+	catch (Excalibur.EventSourcing.ErasedStreamException)
+	{
+		profileErased = true;
+	}
+
 	var saleAfter = await sales.GetByIdAsync(saleId, ct).ConfigureAwait(false);
 
 	// --- What the certificate says about the survivor -------------------------------------------
@@ -537,6 +555,7 @@ app.MapPost("/retention/walkthrough", async (
 		Erasable = new
 		{
 			AggregateType = nameof(CustomerProfile),
+			Erased = profileErased,
 			Survived = profileAfter is not null && !string.IsNullOrEmpty(profileAfter.FullName),
 			FullName = profileAfter?.FullName,
 			EmailAddress = profileAfter?.EmailAddress,

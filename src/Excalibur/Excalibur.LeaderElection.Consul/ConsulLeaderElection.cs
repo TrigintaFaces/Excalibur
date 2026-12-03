@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 using System.Collections.Concurrent;
 using Consul;
@@ -14,9 +14,8 @@ using Polly;
 namespace Excalibur.LeaderElection.Consul;
 
 /// <summary>Consul session/KV election with owned RPC lifetimes and an independent local deadline.</summary>
-public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, IDisposable, IAsyncDisposable
+public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, IFencingTokenFloor, IDisposable, IAsyncDisposable
 {
-    private static readonly TimeSpan MonitorInterval = TimeSpan.FromSeconds(2);
     private readonly Lock _runGate = new();
     private readonly LeaderElectionNotifications _notifications;
     // No lifecycle-gate path may acquire this gate. It serializes only local proof
@@ -70,6 +69,7 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
         _logger = ConsulElectionConfiguration.LoggerOrDefault(logger);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _fencingTokenProvider = fencingTokenProvider;
+        NativeFencing = fencingTokenProvider;
         _failureClassifier = failureClassifier;
         _ownsClient = consulClient is null;
         _consulClient = consulClient ?? ConsulElectionConfiguration.CreateClient(_options);
@@ -78,6 +78,13 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
         _retryPolicy = ConsulElectionConfiguration.CreateRetryPolicy(_options,
             (error, attempt, delay) => _notifications.EnqueueDiagnostic(LogRetryAttempt, error, attempt, delay, _resourceName));
     }
+
+    // The built-in counter this election's fencing readers validate against. When set, the claim and
+    // the mint are one Consul transaction; an independently composed issuer is minted after the claim.
+    internal IFencingTokenIssuer? NativeFencing { get; init; }
+
+    // Test seam: runs once the claim is established, so a test can stall a candidate at that point.
+    internal Func<CancellationToken, Task>? AfterClaimForTesting { get; set; }
 
     /// <inheritdoc/>
     public string CandidateId { get; }
@@ -143,6 +150,11 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
         catch (OperationCanceledException) when (slot.StopRequested) { slot.Initial.TrySetCanceled(slot.Stop.Token); }
         catch (Exception error) { slot.Initial.TrySetException(error); throw; }
     }
+
+    /// <inheritdoc />
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+        // Raised while this tenure still holds the lock, so no competing acquisition mints meanwhile.
+        _fencingTokenProvider?.AdvanceTokenAsync(_resourceName, observedHighWater, cancellationToken) ?? ValueTask.FromResult(false);
 
     /// <inheritdoc/>
     public Task StopAsync(CancellationToken cancellationToken)
@@ -323,8 +335,7 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
                     }
                 }
                 run.Kernel.Retire(generation, run.Stop.IsCancellationRequested ? "stopped" : "tenure ended");
-                await run.Kernel.RetirementTask.ConfigureAwait(false);
-                run.Kernel.CompleteRetirement(generation);
+                await run.Kernel.SettleRetirementAsync(generation, run.StopRequested || run.Stop.IsCancellationRequested).ConfigureAwait(false);
                 await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
                 await LeaderElectionDelay.WaitAsync(_options.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);
             }
@@ -349,17 +360,18 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
             AcquiredAt = _timeProvider.GetUtcNow(), Metadata = new Dictionary<string, string>(_options.CandidateMetadata, StringComparer.Ordinal)
         };
         attempt.Payload = ConsulElectionPayloads.EncodeLeader(information);
-        var acquired = await _retryPolicy.ExecuteAsync(async ct =>
-            await _consulClient.KV.Acquire(new KVPair(GetLeaderKeyPath()) { Session = attempt.SessionId, Value = attempt.Payload }, ConsulElectionConfiguration.WriteOptions(_options), ct).ConfigureAwait(false), run.Stop.Token).ConfigureAwait(false);
-        attempt.Acquired = acquired.Response;
+        (attempt.Acquired, attempt.Fence) = await ConsulElectionSessions.AcquireAsync(_consulClient, _options, _retryPolicy,
+            _fencingTokenProvider is null ? null : NativeFencing, GetLeaderKeyPath(), attempt.SessionId, attempt.Payload,
+            _resourceName, run.Stop.Token).ConfigureAwait(false);
         var current = await ReadLeaderAsync(run.Stop.Token).ConfigureAwait(false);
         attempt.OtherLeader = Display(current);
         if (!attempt.Acquired || !Owns(current, attempt)) { attempt.Acquired = false; return; }
-        if (_fencingTokenProvider is not null)
+        if (AfterClaimForTesting is { } afterClaim) { await afterClaim(run.Stop.Token).ConfigureAwait(false); }
+        if (_fencingTokenProvider is not null && attempt.Fence is null)
         {
             attempt.Fence = await FencingTokenMinting.MintWithRetryAsync(_fencingTokenProvider, _resourceName, run.Stop.Token, 3).ConfigureAwait(false);
-            _notifications.EnqueueDiagnostic(LogFencingTokenIssued, CandidateId, attempt.Fence.Value, _resourceName);
         }
+        if (attempt.Fence is { } fence) { _notifications.EnqueueDiagnostic(LogFencingTokenIssued, CandidateId, fence, _resourceName); }
     }
 
     private async Task MonitorAsync(Run run, Attempt attempt)
@@ -369,7 +381,7 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
             var previousStart = _timeProvider.GetTimestamp();
             while (!attempt.MonitorStop.IsCancellationRequested)
             {
-                await LeaderElectionDelay.WaitFromAsync(previousStart, MonitorInterval, _timeProvider, attempt.MonitorStop.Token).ConfigureAwait(false);
+                await LeaderElectionDelay.WaitFromAsync(previousStart, _options.MonitorInterval, _timeProvider, attempt.MonitorStop.Token).ConfigureAwait(false);
                 var expected = run.Kernel.Current;
                 if (expected is null) { return; }
                 previousStart = _timeProvider.GetTimestamp();

@@ -60,17 +60,17 @@ public sealed class TerminalHandlerExceptionPropagationShould
 	/// <summary>Records that it ran, so the fan-out's liveness arm can assert the sibling was not abandoned.</summary>
 	private sealed class QuietEventHandler(InvocationCounter counter) : IEventHandler<ProbeEvent>
 	{
-		public Task HandleAsync(ProbeEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			counter.Increment();
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	/// <summary>Throws a DIFFERENT fault, so a two-fault fan-out has no single exception to surface.</summary>
 	private sealed class OtherFailingEventHandler : IEventHandler<ProbeEvent>
 	{
-		public Task HandleAsync(ProbeEvent eventMessage, CancellationToken cancellationToken) =>
+		public ValueTask HandleAsync(ProbeEvent eventMessage, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new TimeoutException("the second handler also rejected this input");
 	}
 
@@ -91,7 +91,7 @@ public sealed class TerminalHandlerExceptionPropagationShould
 	/// </summary>
 	private sealed class PermanentlyFailingHandler(InvocationCounter counter) : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			counter.Increment();
 			throw new ArgumentException(FaultMessage);
@@ -327,7 +327,7 @@ public sealed class TerminalHandlerExceptionPropagationShould
 	/// <summary>Throws from the in-process bus so a fan-out has one failing leg.</summary>
 	private sealed class ThrowingEventHandler : IEventHandler<ProbeEvent>
 	{
-		public Task HandleAsync(ProbeEvent domainEvent, CancellationToken cancellationToken) =>
+		public ValueTask HandleAsync(ProbeEvent domainEvent, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new ArgumentException(FaultMessage);
 	}
 
@@ -338,14 +338,23 @@ public sealed class TerminalHandlerExceptionPropagationShould
 
 		public int Received => Volatile.Read(ref _received);
 
-		public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
-			Record();
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await Record().ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
-		public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken) =>
-			Record();
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await Record().ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
-		public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
-			Record();
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await Record().ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
 		private Task Record()
 		{
@@ -357,13 +366,13 @@ public sealed class TerminalHandlerExceptionPropagationShould
 	/// <summary>Throws, and is NOT a LocalMessageBus -- what a consumer gets by claiming the local name first.</summary>
 	private sealed class ThrowingTransportBus : IMessageBus
 	{
-		public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
+		public ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new ArgumentException(FaultMessage);
 
-		public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken) =>
+		public ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new ArgumentException(FaultMessage);
 
-		public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
+		public ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new ArgumentException(FaultMessage);
 	}
 

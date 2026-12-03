@@ -201,7 +201,7 @@ public sealed class OutboxFencingDefaultFlipShould
 			options,
 			outboxStore,
 			new DispatchJsonSerializer(),
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			logger,
 			envelopeDeserializer: null,
 			deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance,

@@ -163,21 +163,28 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 	/// A real <see cref="MessageContext" /> is load-bearing: a faked <see cref="IMessageContext" /> has no
 	/// minting behaviour, so a suite built on fakes cannot reach the defect these arms exist for.
 	/// </remarks>
-	private static async Task<string?> ResolveKeyAsync(IDispatchMessage message, string? assignContextMessageId)
+	private static async Task<string?> ResolveKeyAsync(
+		IDispatchMessage message,
+		string? assignContextMessageId,
+		System.Diagnostics.Metrics.IMeterFactory? meterFactory = null)
 	{
 		string? askedAbout = null;
 
-		var store = A.Fake<IInboxStore>();
-		_ = A.CallTo(() => store.GetEntryAsync(A<string>._, A<string>._, A<CancellationToken>._))
+		// A claim-protocol store: the first thing the middleware asks it is to claim the key it resolved.
+		var store = A.Fake<IInboxStore>(o => o.Implements<IClaimableInboxStore>());
+		_ = A.CallTo(() => ((IClaimableInboxStore)store).TryClaimAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.Invokes((string id, string _, CancellationToken _) => askedAbout = id)
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
+			.Returns(new ValueTask<bool>(true));
 
+		// The meter factory is what decides whether this middleware has instruments at all:
+		// _instruments = meterFactory is null ? null : ... So an arm that asserts a COUNTER must supply
+		// one, or every Add is a no-op through the null-conditional and the arm measures nothing.
 		var middleware = new InboxMiddleware(
 			Options.Create(new InboxConfigurationOptions { Enabled = true }),
 			store,
 			deduplicator: null,
-			new DispatchJsonSerializer(),
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			meterFactory);
 
 		var context = new MessageContext();
 		if (assignContextMessageId is not null)
@@ -266,9 +273,36 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 			measurements.Add((value, tags.ToArray())));
 		listener.Start();
 
-		_ = await ResolveKeyAsync(message, assignContextMessageId: null).ConfigureAwait(false);
+		using var meterFactory = new CollectingMeterFactory();
+		_ = await ResolveKeyAsync(message, assignContextMessageId: null, meterFactory).ConfigureAwait(false);
 
 		listener.RecordObservableInstruments();
 		return measurements;
+	}
+
+	// A minimal IMeterFactory. The BCL supplies the interface but no in-box test double, and this project
+	// does not reference Microsoft.Extensions.Diagnostics, so AddMetrics() is not available here. Each
+	// instance is its own factory, which matters: the middleware caches Instruments per factory in a
+	// ConditionalWeakTable, so a fresh factory per arm publishes a fresh instrument the listener can see.
+	private sealed class CollectingMeterFactory : System.Diagnostics.Metrics.IMeterFactory
+	{
+		private readonly List<System.Diagnostics.Metrics.Meter> _meters = [];
+
+		public System.Diagnostics.Metrics.Meter Create(System.Diagnostics.Metrics.MeterOptions options)
+		{
+			var meter = new System.Diagnostics.Metrics.Meter(options);
+			_meters.Add(meter);
+			return meter;
+		}
+
+		public void Dispose()
+		{
+			foreach (var meter in _meters)
+			{
+				meter.Dispose();
+			}
+
+			_meters.Clear();
+		}
 	}
 }

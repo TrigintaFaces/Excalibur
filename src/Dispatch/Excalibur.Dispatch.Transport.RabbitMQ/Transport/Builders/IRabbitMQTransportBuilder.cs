@@ -75,6 +75,11 @@ internal sealed class RabbitMQTransportBuilder : IRabbitMQTransportBuilder
 	internal Action<RabbitMqCloudEventOptions>? CloudEventsConfigure { get; private set; }
 
 	/// <summary>
+	/// The first-connection retry settings, handed to the named options registration for this transport.
+	/// </summary>
+	internal Action<RabbitMQConnectRetryOptions>? ConnectRetryConfigure { get; private set; }
+
+	/// <summary>
 	/// Initializes a new instance of the <see cref="RabbitMQTransportBuilder"/> class.
 	/// </summary>
 	/// <param name="options">The transport options to configure.</param>
@@ -135,6 +140,23 @@ internal sealed class RabbitMQTransportBuilder : IRabbitMQTransportBuilder
 			_options.Connection.NetworkRecoveryInterval = interval;
 		}
 
+		return this;
+	}
+
+	/// <inheritdoc/>
+	public IRabbitMQTransportBuilder ConnectRetry(int maxRetryCount, TimeSpan? initialDelay = null)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(maxRetryCount);
+		if (initialDelay is { } delay)
+		{
+			ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(delay, TimeSpan.Zero);
+		}
+
+		ConnectRetryConfigure = options =>
+		{
+			options.MaxRetryCount = maxRetryCount;
+			options.Delay = initialDelay ?? options.Delay;
+		};
 		return this;
 	}
 

@@ -20,7 +20,7 @@ namespace Excalibur.Workflows.SqlServer.Tests;
 /// Starts a real SQL Server container and creates <c>[dbo].[workflow_signal_inbox]</c> whose columns and
 /// constraints mirror EXACTLY what <see cref="SqlServerWorkflowSignalInbox"/>'s Dapper INSERT/SELECT
 /// reference (per the package README schema): the <c>Sequence BIGINT IDENTITY</c> arrival column backs
-/// deterministic drain ordering, and the <c>UNIQUE (TenantId, InstanceId, SignalId)</c> constraint backs
+/// deterministic drain ordering, and the <c>UNIQUE (TenantId, TenantIdLength, InstanceId, SignalId)</c> constraint backs
 /// the conditional-insert dedup that survives a "restart" (a fresh inbox instance over the same DB) while
 /// keeping two tenants' identically-named signals distinct rather than treating the second as a duplicate.
 /// Never skipped: when Docker is unavailable the base fixture fails fast.
@@ -78,26 +78,12 @@ public sealed class SqlServerWorkflowSignalInboxContainerFixture : ContainerFixt
         await using var connection = CreateConnection();
         await connection.OpenAsync().ConfigureAwait(false);
 
-        // Mirrors the package README DDL exactly: IDENTITY arrival sequence + UNIQUE (TenantId, InstanceId, SignalId).
-        var createTableSql = $"""
-            IF NOT EXISTS (SELECT * FROM sys.tables t
-                JOIN sys.schemas s ON t.schema_id = s.schema_id
-                WHERE s.name = '{SchemaName}' AND t.name = '{TableName}')
-            BEGIN
-                CREATE TABLE [{SchemaName}].[{TableName}] (
-                    Sequence    BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                    TenantId    NVARCHAR(255) COLLATE Latin1_General_BIN2 NOT NULL,
-                    InstanceId  NVARCHAR(200)        NOT NULL,
-                    SignalId    NVARCHAR(200)        NOT NULL,
-                    SignalName  NVARCHAR(200)        NOT NULL,
-                    PayloadJson NVARCHAR(MAX)        NULL,
-                    CONSTRAINT UQ_{TableName} UNIQUE (TenantId, InstanceId, SignalId)
-                );
-            END
-            """;
-
-        await using var command = new SqlCommand(createTableSql, connection);
-        _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        foreach (var batch in ShippedSchemaScript.ReadSqlCmdBatches(
+            "src/Excalibur/Excalibur.Workflows.SqlServer/Scripts/001_CreateWorkflowSignalInboxSchema.sql"))
+        {
+            await using var command = new SqlCommand(batch, connection);
+            _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>

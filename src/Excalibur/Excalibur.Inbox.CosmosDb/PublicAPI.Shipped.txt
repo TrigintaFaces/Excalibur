@@ -54,6 +54,6 @@ Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder.ConnectionString(string! connecti
 Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder.ContainerName(string! containerName) -> Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder!
 Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder.DatabaseName(string! databaseName) -> Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder!
 Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder.Endpoint(string! endpoint, string! authKey) -> Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder!
-Excalibur.Inbox.CosmosDb.InboxBuilderCosmosDbExtensions
+Microsoft.Extensions.DependencyInjection.InboxBuilderCosmosDbExtensions
 static Excalibur.Dispatch.CosmosInboxTransactionScopeExtensions.AsCosmosBatch(this Excalibur.Dispatch.IInboxTransactionScope! scope) -> Microsoft.Azure.Cosmos.TransactionalBatch!
-static Excalibur.Inbox.CosmosDb.InboxBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Inbox.DependencyInjection.IInboxBuilder! builder, System.Action<Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder!>! configure) -> Excalibur.Inbox.DependencyInjection.IInboxBuilder!
+static Microsoft.Extensions.DependencyInjection.InboxBuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.Inbox.DependencyInjection.IInboxBuilder! builder, System.Action<Excalibur.Inbox.CosmosDb.ICosmosDbInboxBuilder!>! configure) -> Excalibur.Inbox.DependencyInjection.IInboxBuilder!

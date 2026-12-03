@@ -37,8 +37,8 @@ public sealed class UltraLocalScopeAllocationShould
 	/// <summary>A handler with no constructor dependencies: nothing scoped is reachable from it.</summary>
 	private sealed class ScopeProbeCommandHandler : IActionHandler<ScopeProbeCommand>
 	{
-		public Task HandleAsync(ScopeProbeCommand message, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(ScopeProbeCommand message, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private static ServiceProvider Build()
@@ -56,7 +56,6 @@ public sealed class UltraLocalScopeAllocationShould
 			_ = dispatch.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -76,10 +75,10 @@ public sealed class UltraLocalScopeAllocationShould
 	private sealed class ScopedDependencyCommandHandler(IScopedDependency dependency)
 		: IActionHandler<ScopeProbeCommand>
 	{
-		public Task HandleAsync(ScopeProbeCommand message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScopeProbeCommand message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = dependency.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

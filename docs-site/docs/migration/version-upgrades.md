@@ -10,6 +10,22 @@ description: Versioning policy, release stages, deprecation rules, and how to st
 
 Excalibur is in **pre-release**, targeting a first stable release of **10.0.0**. APIs may change between pre-release builds. Use pre-release versions for evaluation, early adoption, and feedback.
 
+:::danger Check these two pages against the version you have installed
+This page is the release-notes pointer carried in every published package, so it is where a
+consumer arrives — and the defects that affect a version you may be running are recorded
+elsewhere. Read both:
+
+- **[Known issues](../known-issues.md)** — defects present in the current release, with the
+  behaviour you would observe and the remedy or workaround for each.
+- **[Resolved issues](../resolved-issues.md)** — defects fixed in a later release, each naming the
+  **affected versions** and the **version that fixes it**. Some entries require action from you
+  beyond upgrading, because upgrading does not undo what the defect already did: where that is so,
+  the entry says exactly what to re-run.
+
+A pre-release version you installed weeks ago may be affected by something fixed since. Neither
+page requires you to read a changelog diff to find out.
+:::
+
 ## Version Scheme
 
 **The package major version matches the targeted .NET major version.** Because Excalibur single-targets `net10.0`, the first stable release is **10.0.0**. When the framework's development line moves to a newer runtime — for example `net11.0` — that line ships as `11.x`.
@@ -44,16 +60,23 @@ Each Excalibur package single-targets one .NET major. There is no multi-targetin
 
 These changes describe the development line after `10.0.0-alpha.21`; they do not announce a published release. Rebuild consumers against the next package set and review its release notes before upgrading.
 
+- **Handlers receive the message context:** `HandleAsync` on every dispatch handler gains an `IMessageContext context` parameter immediately before the cancellation token, for example `HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)`. This covers `IActionHandler`, `IEventHandler`, the document and streaming handler interfaces, `ICommandHandler`, `IQueryHandler` and `JobHandlerBase`. Add the parameter to each handler and to any test that calls a handler directly; a handler that does not need the context can ignore it. The context belongs to that one dispatch, so do not keep it beyond the handler's awaited work. Sagas, projection handlers, change-data-capture handlers and pipeline behaviors keep their signatures.
 - **Leader identity configuration:** `LeaderElectionOptions.InstanceId` is nullable and unset by default. Providers resolve the configured value, an environment identity, or a generated identifier. Read the election's `CandidateId` for the resolved identity. Replace assignments to `KubernetesLeaderElectionOptions.CandidateId` with inherited `InstanceId`; the election's `CandidateId` property remains available. A generated identifier is not stable across process restarts.
 - **Erasure construction:** direct `ErasureService` callers must supply the required `IKeyMintLedger` representing their key mint history. The required `IErasureRetentionRegistry` remains required; the optional trailing retention declaration ledger does not replace either dependency. Null is refused. Use the framework's DI registration with the appropriate durable stores and ledgers.
 - **Telemetry constructors:** `TelemetryLeaderElection` and `TelemetryLeaderElectionFactory` now accept an optional trailing `TimeProvider`. Existing four-argument source calls remain valid after recompilation, but the CLR constructor signatures changed, so existing binaries must be rebuilt. Preserve borrowed logging and instrumentation through notification completion; resource disposal and notification delivery have separate lifetimes. See [leader-election lifecycle guidance](../leader-election/index.md#notification-lifetime-and-shutdown).
 - **Custom election implementations:** implement the stable `NotificationsCompleted` task required by `ILeaderElection`. Stop/restart leaves it pending; permanent disposal seals new publication. The terminal task also joins admitted synchronous invocations; queued callbacks may still run after resource disposal. Observe resource and notification failures separately during final teardown.
 - **Erasure conformance overrides:** rename `UpdateStatusAsync_SecondClaimOfTheSameRequest_ShouldBeRefused` to `ClaimForExecutionAsync_SecondClaimOfTheSameRequest_ShouldBeRefused`, and `UpdateStatusAsync_ToInProgress_ShouldSetExecutedAt` to `ClaimForExecutionAsync_ShouldSetExecutedAt`. These controls exercise explicit execution claims rather than a status-update shortcut.
 - **Custom dead-letter and outbox stores:** implement `IDeadLetterStore.ReleaseReplayClaimAsync` and return the typed replay outcome from `MarkAsReplayedAsync`. Replay only after `DeadLetterReplayOutcome.Claimed`; release an unsuccessful replay's claim. Fenced outbox completion now returns `OutboxCompletionOutcome`: only `Applied` means the row was mutated. Preserve atomic claims, exact owner/fence checks and tenant scope; a completed task or a default enum value is not success.
+- **Message context accessor:** `AddDispatch()` no longer registers `IMessageContextAccessor`, and resolving it on a host that has not registered it fails. Inside a handler, replace reads of the accessor with the `context` parameter of `HandleAsync`. Where code that cannot be handed the context reads it, call `services.AddMessageContextAccessor()`; the dispatcher then publishes the ambient context, at one `AsyncLocal` write per dispatch. `UseContextEnrichment()` and `UseAllFeatures()` do not register it.
+- **Follow-up dispatch from a handler:** change `DispatchAsync(message, cancellationToken)` inside a handler to `DispatchAsync(message, context.CreateChildContext(), cancellationToken)` and add `using Excalibur.Dispatch.Features;`, or apply the `DISP009` code fix across the solution. On a host without the accessor the context-free form starts a new root that carries none of the parent's correlation, causation, tenant or user, and nothing fails. `DISP009` does not see a dispatch made by a service the handler calls: pass the context down to such a service. Do not pass the handler's own `context` to `DispatchAsync`; without the accessor nothing refuses a second dispatch on a context that is in use.
+- **Outbox writer:** pass the message context to `IOutboxWriter.WriteAsync(message, destination, context, cancellationToken)` and `WriteScheduledAsync(message, destination, scheduledAt, context, cancellationToken)`; inside a handler it is the `context` parameter of `HandleAsync`. Custom `IOutboxWriter` and `IScheduledOutboxWriter` implementations add the parameter and buffer on the supplied context.
 - **Message context collections:** replace removed `IMessageContext.GetHeaders` and `IMessageContext.GetAttributes` shortcuts with the intended data path. Use `Items` for request-local scratch data and `SetPropagatedItem` for explicitly bounded cross-process propagation. The separate `IMessageMetadata.GetAttributes` extension remains a read-only metadata view.
 - **CloudEvents payload metadata:** replace `CloudEventOptions.PayloadTypeInfoResolver` configuration with registration-time `AddCloudEvents(PayloadJsonContext.Default)`. Direct serializer consumers can use `CloudEventSerializer.CreateWithMetadata(CloudEventPayloadSerialization.CreateOptions(PayloadJsonContext.Default))`. The legacy `CloudEventSerializer` constructor retains the SDK formatter; options carrying a resolver do not select the metadata-aware formatter. Supply generated metadata for every payload type. The parameterless registration overload selects the reflective path and carries trimming/NativeAOT warnings; it is not the generated-metadata alternative.
 - **Custom scheduler and sharding implementations:** preserve the required `ScheduleExecutionLease.AdmissionAttempt` history across claims and implement `ITenantShardMap.GetShardById`. These members carry execution-budget and physical-shard identity semantics; do not synthesize a success result or reset admission history to satisfy the new signatures.
-- **Custom erasure stores:** implement explicit execution claims and identity-bearing fenced writes returning `ErasureWriteOutcome`. Only `Applied` reports a durable mutation. Background-query stores must provide `GetHoldDeferredRequestsAsync`, and legal-hold query implementations must honor the supplied `asOf` boundary. Update provider conformance tests and retain tenant, claim, hold-history and durable-ledger guarantees.
+- **Custom erasure stores:** implement explicit execution claims and identity-bearing fenced writes returning `ErasureWriteOutcome`. Only `Applied` reports a durable mutation. The three key-journal writes (stage, record destroyed, record handle outcome) return `ErasureJournalWriteOutcome` instead, which is `Applied` or `ClaimLost`; a missing request throws `KeyNotFoundException`. The record-destroyed write must also be written when the caller no longer holds the claim but this request staged that handle and generation, and still answer `ClaimLost`. Background-query stores must provide `GetHoldDeferredRequestsAsync`, and legal-hold query implementations must honor the supplied `asOf` boundary. Update provider conformance tests and retain tenant, claim, hold-history and durable-ledger guarantees.
+- **Hypothetical separation-of-duties checks:** `ISoDEvaluator.EvaluateHypotheticalAsync` takes the proposed grant's tenant before the cancellation token. Pass it wherever you have one — without it a proposed role cannot be expanded for a user who holds no grants yet, which is exactly the first-grant case the control exists to catch. Pass `null` only when you genuinely have no tenant, and note that with no tenant AND no existing grants the evaluator now throws rather than returning an empty conflict list, because an empty list means "no conflicts" by contract. See [A hypothetical SoD evaluation names its tenant](sod-hypothetical-names-its-tenant.md).
+- **Explicit handler registration:** replace `services.AddHandler<TMessage, THandler>()` with the registration that names the message kind — `services.AddActionHandler<TAction, THandler>()`, `AddActionHandler<TAction, TResponse, THandler>()`, `AddEventHandler<TEvent, THandler>()` or `AddDocumentHandler<TDocument, THandler>()`. All four keep the optional trailing `ServiceLifetime` with the same `Transient` default, so a call that relied on the default needs only the new name. The split mirrors the handler interfaces, so the right one is whichever interface your handler already implements. Assembly scanning (`AddHandlersFromAssembly`, `AddHandlersFromEntryAssembly`) is unchanged and remains available, but it is not the migration path for an explicit registration: scanning resolves handlers by reflection, so a host that was registering explicitly to stay trim- and Native-AOT-friendly should name each handler rather than switch to a scan.
+- **Pipeline synthesis reports instead of throwing:** `PipelineSynthesisException` is removed. Synthesis returns a `SynthesisResult` carrying `ValidationIssues`, `Errors` and `Warnings`, so a `catch (PipelineSynthesisException)` becomes an inspection of that result — check `Errors` before using the synthesized profiles. `ValidationIssue` is unchanged and is still the payload type, including its `Severity` and `Message`. Startup wiring validation (authorization features, durable-inbox prerequisites) throws `InvalidOperationException` rather than a dedicated type. The reason for the change is that a configuration problem is a result the caller can enumerate and report, not a control-flow event, and an exception made the partial-success case — profiles synthesized with warnings — impossible to observe.
 - **Saga compensation:** recording a pending compensation changes in-memory state; durability starts at the state save. It does not atomically record an external effect or supply automatic durable retries for failed compensations. Use idempotent actions and explicit host recovery for crash windows; the saga's buffered command/event helpers do not make direct external calls atomic.
 
 ## SQL schema script paths in earlier alpha packages
@@ -212,7 +235,9 @@ Concretely, this applies to the CloudEvents attribute naming on **AMQP 1.0** tra
 Bus and Azure Event Hubs. **Every released version writes the `ce-` prefix on those transports, and that
 is the spelling sitting on your broker now.** A later `10.x` release will switch the write to the
 `cloudEvents_` prefix that the AMQP 1.0 protocol binding assigns, and will go on reading `ce-` for the
-remainder of the `10.x` line. `11.0.0` writes and reads the binding's spelling only.
+remainder of the `10.x` line. `11.0.0` writes and reads the binding's spelling only. The read half of
+this applies to Azure Service Bus only. Azure Event Hubs is publish-only in this framework today: it
+produces conformant CloudEvents and has no receive path, so there is no Event Hubs read to keep compatible.
 
 **RabbitMQ is not affected and needs no drain for this.** The CloudEvents specification assigns no prefix
 to AMQP 0-9-1, so that transport keeps the `ce-` spelling it uses today, on both the write and the read,
@@ -351,7 +376,14 @@ package, so the folder listing finds them either way.
 
 **The inbox scripts are a choice, not a sequence.** Apply `001_CreateInboxSchema.sql` for a
 single-tenant deployment or `001_CreateInboxSchema.MultiTenant.sql` for a multi-tenant one. Applying the
-wrong one is caught at startup rather than at the first message.
+wrong one is rejected during schema verification before inbox writes.
+
+SQL Server multi-tenant inbox schemas require `TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL`,
+the persisted computed column `TenantIdLength AS DATALENGTH(TenantId)`, and a nonclustered primary key on
+`(MessageId, HandlerType, TenantId, TenantIdLength)`. Earlier three-column tenant keys are rejected by both
+inbox writes and atomic outbox completion. Re-running the guarded create script does not alter an existing
+table: provision the required physical schema before starting the application. Preserve exact column names
+and the computed expression when customizing table names. See the [inbox schema](../patterns/inbox.md#database-schema).
 
 **Every script uses the default schema, table, and index names.** Each carries a header naming the
 options that control them — for example `SqlServerInboxOptions.SchemaName` and `.TableName`. If you
@@ -585,15 +617,18 @@ The legacy options/default constructors retain trimming/dynamic-code annotations
 metadata fails; custom contexts and converters retain their own AOT obligations. See
 [serializer configuration](../middleware/serialization-providers.md).
 
-For framework-owned Elasticsearch clients, `IElasticSearchOutboxBuilder.SourceSerializer` supplies application
-metadata alongside the framework's persisted-document metadata. For a borrowed client, configure its serializer
-at original construction with `ElasticsearchOutboxSerializer.Create(settings, additionalTypes)`; the store does
-not replace that serializer or own its transport. Null `additionalTypes` intentionally supplies only the
-framework's built-in metadata. Supply generated metadata for custom header values and other shared-client
-documents; framework metadata takes precedence. An explicitly selected reflection resolver remains a managed
-alternative with its own trimming/dynamic-code requirements. Missing metadata is an error, not permission to
-drop values or stringify them. See the [Elasticsearch provider reference](../data-providers/elasticsearch.md)
-and [AOT migration guidance](../advanced/aot-migration-guide.md).
+The Elasticsearch outbox store serializes its own document with generated metadata and uses the
+`ElasticsearchClient` only for the connection, so a client needs no outbox-specific source serializer, whether
+the package builds it or you supply it. `ElasticsearchOutboxSerializer` is removed: delete the
+`sourceSerializer:` argument that called `ElasticsearchOutboxSerializer.Create` from your client settings. If
+you passed it generated metadata for your own header types, pass the same metadata to
+`IElasticSearchOutboxBuilder.SourceSerializer` or set `ElasticsearchOutboxOptions.HeaderTypeInfoResolver`; it
+is consulted only where reflection-based serialization is unavailable. There, a header value of a type the
+metadata does not cover is refused with `NotSupportedException` and nothing is stored; values are never dropped
+or converted to strings. Where reflection is available, a header value of your own type is serialized by
+reflection, including through a client the package builds, which used to refuse it. See the
+[Elasticsearch provider reference](../data-providers/elasticsearch.md) and
+[AOT migration guidance](../advanced/aot-migration-guide.md).
 
 
 ### Next alpha (unreleased): workflow payload registration boundary

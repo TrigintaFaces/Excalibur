@@ -80,6 +80,33 @@ public sealed class AuditIntegrityEvidenceVocabularyShould
 		evidence.ShouldContain("2 audit chain(s) compromised");
 	}
 
+	// THE RANGE IS IN THE EVIDENCE. The validator asks for a window ending at the present instant, and on a
+	// log that is being written the records examined stop short of it. The line an auditor reads says where:
+	// the positions examined and the instant as of which they were complete. RED when the range is dropped
+	// from the evidence line, which then reads as a verdict over the whole requested window.
+	[Fact]
+	public async Task StateWhichRecordsWereExamined_WhenTheStoreReportedIt()
+	{
+		var asOf = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+		var evidence = await EvidenceForAsync(
+			AuditIntegrityResult.Verified(3, Start, End, isHashChained: true).WithCoverage(41, 57, asOf));
+
+		evidence.ShouldContain("write positions 41 through 57");
+		evidence.ShouldContain("2026-01-02T03:04:05.0000000+00:00");
+		evidence.ShouldContain("were not examined by this verification");
+	}
+
+	// The paired arm: a result that states no range gets no invented one.
+	[Fact]
+	public async Task SayNothingAboutARange_WhenTheStoreReportedNone()
+	{
+		var evidence = await EvidenceForAsync(
+			AuditIntegrityResult.Verified(3, Start, End, isHashChained: true));
+
+		evidence.ShouldNotContain("write positions");
+	}
+
 	private static async Task<string> EvidenceForAsync(AuditIntegrityResult integrityResult)
 	{
 		var auditLogger = A.Fake<IAuditLogger>();

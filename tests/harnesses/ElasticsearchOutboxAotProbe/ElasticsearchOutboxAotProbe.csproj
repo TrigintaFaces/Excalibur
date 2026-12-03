@@ -17,6 +17,9 @@
     <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <UseSharedCompilation>false</UseSharedCompilation>
+    <!-- The driver redirects the intermediate and output folders. An ordinary build of this project leaves obj and bin
+         beside it, and without this their generated sources are compiled a second time. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     <PublishDir Condition="'$(ElasticsearchOutboxProbePublishDir)' != ''">$(ElasticsearchOutboxProbePublishDir)</PublishDir>
   </PropertyGroup>
   <ItemGroup>

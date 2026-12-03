@@ -27,6 +27,7 @@ public sealed class IAggregateQueryShould
 	internal enum UserRole
 	{ User, Admin, SuperAdmin }
 
+	[MessageName("UserAggregate")]
 	internal sealed class UserAggregate : AggregateRoot
 	{
 		public UserAggregate()

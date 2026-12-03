@@ -321,6 +321,161 @@ public sealed partial class MongoDbProjectionStore<TProjection> : IProjectionSto
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The collection is shared by projection type, so only this type's live documents are removed. With a
+	/// fencing token the read of the fence, the delete and the write of the new fence run in one multi-document
+	/// transaction, which requires a replica set or sharded cluster; a concurrent clear that changed the fence
+	/// makes this transaction conflict and retry, and the retry then reads the newer fence.
+	/// </remarks>
+	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		if (fencingToken is not { } token)
+		{
+			_ = await _collection!.DeleteManyAsync(BuildFilter(null), cancellationToken).ConfigureAwait(false);
+			return true;
+		}
+
+		var fenceFilter = Builders<BsonDocument>.Filter.Eq("_id", CreateDocumentId(RebuildFenceId));
+		using var session = await _client!.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+		return await session.WithTransactionAsync(
+			async (s, ct) =>
+			{
+				var fence = await _collection!.Find(s, fenceFilter).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+				if (fence?.GetValue(MetadataKey, null) is BsonDocument meta
+					&& meta.GetValue(MetaFieldFence, null) is { IsNumeric: true } recorded
+					&& token < recorded.ToInt64())
+				{
+					return false;
+				}
+
+				_ = await _collection.DeleteManyAsync(s, BuildFilter(null), cancellationToken: ct).ConfigureAwait(false);
+				_ = await _collection.ReplaceOneAsync(s, fenceFilter, new BsonDocument
+				{
+					["_id"] = CreateDocumentId(RebuildFenceId),
+					[MetadataKey] = new BsonDocument
+					{
+						[MetaFieldId] = RebuildFenceId,
+						[MetaFieldType] = _projectionType,
+						[MetaFieldPosition] = ProjectionPosition.RetiredSentinel,
+						[MetaFieldFence] = token,
+					},
+				}, new ReplaceOptions { IsUpsert = true }, ct).ConfigureAwait(false);
+				return true;
+			},
+			cancellationToken: cancellationToken).ConfigureAwait(false);
+	}
+
+	private const string RebuildFenceId = "_excalibur_rebuild_fence";
+	private const string MetaFieldFence = "rebuildFence";
+	private const string MetaFieldFenceWrites = "rebuildFenceWrites";
+
+	/// <inheritdoc />
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		// Linearizable from the primary: a secondary, or a majority snapshot behind it, could miss a clear that returned.
+		var fence = await _collection!.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Linearizable)
+			.Find(Builders<BsonDocument>.Filter.Eq("_id", CreateDocumentId(RebuildFenceId)))
+			.FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+		return fence?.GetValue(MetadataKey, null) is BsonDocument meta && meta.GetValue(MetaFieldFence, null) is { IsNumeric: true } recorded
+			? recorded.ToInt64()
+			: null;
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// One multi-document transaction: the fence document is read and, when present, written (a counter is
+	/// incremented) before the projection document, so a concurrent clear's transaction, which also writes the fence
+	/// document, conflicts with this one and one of them retries against the other's result. Without the write a
+	/// clear and this write could both commit from snapshots taken before each other.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(id);
+		ArgumentOutOfRangeException.ThrowIfNegative(newPosition);
+		ArgumentNullException.ThrowIfNull(projection);
+		if (expectedPosition is { } claimed)
+		{
+			ArgumentOutOfRangeException.ThrowIfNegative(claimed, nameof(expectedPosition));
+		}
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var documentId = CreateDocumentId(id);
+		var document = BuildDocument(id, projection, ProjectionPosition.At(newPosition));
+		var positionField = $"{MetadataKey}.{MetaFieldPosition}";
+		var fenceFilter = Builders<BsonDocument>.Filter.Eq("_id", CreateDocumentId(RebuildFenceId));
+		using var session = await _client!.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+		var outcome = await session.WithTransactionAsync(
+			async (s, ct) =>
+			{
+				var fence = await _collection!.Find(s, fenceFilter).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+				// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that
+				// recorded one, so a missing record means it was removed and the write is refused.
+				if (fence?.GetValue(MetadataKey, null) is not BsonDocument meta
+					|| meta.GetValue(MetaFieldFence, null) is not { IsNumeric: true } recorded
+					|| fencingToken < recorded.ToInt64())
+				{
+					return (bool?)null;
+				}
+
+				_ = await _collection.UpdateOneAsync(s, fenceFilter,
+					Builders<BsonDocument>.Update.Inc($"{MetadataKey}.{MetaFieldFenceWrites}", 1), cancellationToken: ct)
+					.ConfigureAwait(false);
+
+				if (expectedPosition is { } expected)
+				{
+					var replaced = await _collection.ReplaceOneAsync(s, Builders<BsonDocument>.Filter.And(
+							Builders<BsonDocument>.Filter.Eq("_id", documentId),
+							Builders<BsonDocument>.Filter.Eq(positionField, expected),
+							Builders<BsonDocument>.Filter.Lt(positionField, newPosition)),
+						document, new ReplaceOptions { IsUpsert = false }, ct).ConfigureAwait(false);
+					return replaced.MatchedCount > 0;
+				}
+
+				// Insert-if-absent without a duplicate-key error, which would abort the transaction: an existing
+				// document matches and $setOnInsert leaves it unchanged.
+				var onInsert = new BsonDocument(document);
+				onInsert.Remove("_id");
+				var inserted = await _collection.UpdateOneAsync(s, Builders<BsonDocument>.Filter.Eq("_id", documentId),
+					new BsonDocument("$setOnInsert", onInsert), new UpdateOptions { IsUpsert = true }, ct).ConfigureAwait(false);
+				return inserted.UpsertedId is not null;
+			},
+			cancellationToken: cancellationToken).ConfigureAwait(false);
+
+		if (outcome is not { } wrote)
+		{
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+		}
+
+		if (wrote)
+		{
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Applied, newPosition);
+		}
+
+		var current = await ReadCurrentPositionAsync(documentId, cancellationToken).ConfigureAwait(false);
+		if (!current.Exists || current.Position.Kind == ProjectionPositionKind.Retired)
+		{
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
+		}
+
+		return current.Position.Kind == ProjectionPositionKind.Positioned
+			? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Superseded, current.Position.Value)
+			: new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Unplaceable, null);
+	}
+
+	/// <inheritdoc/>
 	public async Task DeleteAsync(
 		string id,
 		CancellationToken cancellationToken)

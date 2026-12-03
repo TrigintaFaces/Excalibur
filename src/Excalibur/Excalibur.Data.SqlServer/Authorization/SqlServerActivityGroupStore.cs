@@ -77,7 +77,7 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		                   (
 		                     SELECT 1
 		                     FROM {_table}
-		                     WHERE TenantId=@tenantId AND Name=@activityGroupName
+		                     WHERE (TenantId = @tenantId AND DATALENGTH(TenantId) = DATALENGTH(@tenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @tenantId)) AND Name=@activityGroupName
 		                   ) THEN 1 ELSE 0 END;
 		                   """;
 
@@ -100,7 +100,7 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		var sql = $"""
 		                        SELECT Name, TenantId, ActivityName
 		                        FROM {_table}
-		                        WHERE TenantId=@tenantId
+		                        WHERE (TenantId = @tenantId AND DATALENGTH(TenantId) = DATALENGTH(@tenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @tenantId))
 		                   """;
 
 		var activityGroups = await _connection
@@ -132,7 +132,7 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		// The tenant term here is doing real work, unlike a tenant predicate bolted onto a statement already
 		// addressed by a primary key: this DELETE is addressed by tenant and by nothing else, so the
 		// predicate IS the operation's scope rather than a redundant guard on it.
-		var sql = $"DELETE FROM {_table} WHERE TenantId=@tenantId";
+		var sql = $"DELETE FROM {_table} WHERE (TenantId = @tenantId AND DATALENGTH(TenantId) = DATALENGTH(@tenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @tenantId))";
 
 		return await _connection.ExecuteAsync(
 			new CommandDefinition(sql,
@@ -167,7 +167,7 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		//   checked, and a replace that did not get the lock changes nothing.
 		//   TABLOCKX holds the table exclusively until commit, so a reader under READ COMMITTED without row
 		//   versioning cannot see the table between the delete and the insert.
-		//   DISTINCT leaves duplicate detection to the database's own key comparison.
+		//   The validated catalogue already deduplicates triples ordinally; SQL collation must not merge them.
 		// XACT_ABORT is deliberately not set: it is a session setting and would outlive this call on the
 		// caller's shared connection. Any error reaches the client as an exception before the commit below, and
 		// the uncommitted transaction is rolled back when it is disposed.
@@ -184,11 +184,11 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		           OUTPUT deleted.TenantId INTO @previous;
 
 		           INSERT INTO {_table} (TenantId, Name, ActivityName)
-		           SELECT DISTINCT Tenant, Name, ActivityName
+		           SELECT Tenant, Name, ActivityName
 		           FROM OPENJSON(@Catalogue)
 		           WITH (Tenant NVARCHAR(64) '$.t', Name NVARCHAR(128) '$.n', ActivityName NVARCHAR(256) '$.a');
 
-		           SELECT DISTINCT TenantId FROM @previous;
+		           SELECT TenantId FROM @previous;
 		           """;
 
 		var openedHere = connection.State != ConnectionState.Open;
@@ -216,7 +216,7 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 					commandTimeout: DbTimeouts.LongRunningTimeoutSeconds,
 					cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-			var tenants = previous.ToArray();
+			var tenants = previous.Distinct(StringComparer.Ordinal).ToArray();
 
 			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -243,15 +243,28 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		ThrowIfLongerThan(name, MaxNameLength, nameof(name));
 		ThrowIfLongerThan(activityName, MaxActivityNameLength, nameof(activityName));
 
+		// ADD-IF-ABSENT, NOT INSERT-OR-THROW. An existing triple returns 0 rather than raising, which is
+		// what the contract now states and what the in-memory store always did. Before this, the shipped
+		// primary key made the second insert raise a provider DbException while the in-memory store
+		// returned 0 -- so store-agnostic code got a silent 0 in development and an unhandled provider
+		// exception in production, from the same call, with the interface promising neither.
+		//
+		// NOT EXISTS rather than catching the key violation: a catch cannot distinguish THIS key's
+		// violation from any other constraint the table might later carry, so it would swallow a real
+		// defect. The key still exists and still protects the table -- it is simply no longer the thing
+		// that reports an expected outcome.
 		var sql = $"""
 		                      INSERT INTO {_table} (
 		                       TenantId,
 		                       Name,
 		                       ActivityName
-		                      ) VALUES (
-		                       @TenantId,
-		                       @ActivityGroupName,
-		                       @ActivityName
+		                      )
+		                      SELECT @TenantId, @ActivityGroupName, @ActivityName
+		                      WHERE NOT EXISTS (
+		                       SELECT 1 FROM {_table} WITH (UPDLOCK, HOLDLOCK)
+		                       WHERE (TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId))
+		                         AND Name = @ActivityGroupName
+		                         AND ActivityName = @ActivityName
 		                      );
 		                   """;
 

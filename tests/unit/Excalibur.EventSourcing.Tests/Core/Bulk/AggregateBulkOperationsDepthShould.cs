@@ -66,6 +66,22 @@ public sealed class AggregateBulkOperationsDepthShould
 		result.ShouldContainKey("agg-1");
 	}
 
+	/// <summary>
+	/// An erased stream is omitted like a missing one, and the load of the others completes. RED input: letting
+	/// the refusal propagate, which aborts the whole load with an exception that cannot say which id it was.
+	/// </summary>
+	[Fact]
+	public async Task LoadManyAsync_OmitsAnErasedStreamAndLoadsTheRest()
+	{
+		A.CallTo(() => _repository.GetByIdAsync("erased", A<CancellationToken>._)).Throws(new ErasedStreamException());
+		A.CallTo(() => _repository.GetByIdAsync("agg-1", A<CancellationToken>._)).Returns(new TestBulkAggregate("agg-1"));
+		var bulk = new AggregateBulkOperations<TestBulkAggregate, string>(_repository);
+
+		var result = await bulk.LoadManyAsync(["erased", "agg-1"], CancellationToken.None);
+
+		result.Keys.ShouldBe(["agg-1"]);
+	}
+
 	[Fact]
 	public async Task LoadManyAsync_RespectsCancel()
 	{

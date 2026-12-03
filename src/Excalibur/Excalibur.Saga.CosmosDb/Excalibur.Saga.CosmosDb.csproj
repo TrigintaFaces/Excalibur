@@ -8,6 +8,7 @@
     <!-- AOT: NOT compatible. Microsoft.Azure.Cosmos uses reflection for saga state deserialization. -->
     <IsAotCompatible>false</IsAotCompatible>
     <AzureCosmosDisableNewtonsoftJsonCheck>true</AzureCosmosDisableNewtonsoftJsonCheck>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.CosmosDb.Tests" />

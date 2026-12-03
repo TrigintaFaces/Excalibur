@@ -17,7 +17,7 @@ public sealed class ProjectionCapacityShould
     [Fact]
     public async Task RejectLagAndCursorMapIoWhenTheSharedBudgetIsFull()
     {
-        using var capacity = new ProjectionCapacity(Options.Create(new ProjectionCapacityOptions
+        using var capacity = new ProjectionCapacity(new global::Tests.Shared.Helpers.TestMeterFactory(), Options.Create(new ProjectionCapacityOptions
         {
             MaxConcurrentOperations = 1, QueueLimit = 0,
         }));
@@ -122,7 +122,7 @@ public sealed class ProjectionCapacityShould
     [Fact]
     public async Task ReleaseResourcePermitAfterApplicationBudgetRejection()
     {
-        using var capacity = new ProjectionCapacity(Options.Create(new ProjectionCapacityOptions
+        using var capacity = new ProjectionCapacity(new global::Tests.Shared.Helpers.TestMeterFactory(), Options.Create(new ProjectionCapacityOptions
         {
             MaxConcurrentOperations = 1, MaxConcurrentWrites = 1, QueueLimit = 0,
         }));
@@ -269,7 +269,7 @@ public sealed class ProjectionCapacityShould
     [Fact]
     public async Task BoundCombinedReadsAndWritesAcrossDifferentResources()
     {
-        using var capacity = new ProjectionCapacity(Options.Create(new ProjectionCapacityOptions { MaxConcurrentOperations = 1 }));
+        using var capacity = new ProjectionCapacity(new global::Tests.Shared.Helpers.TestMeterFactory(), Options.Create(new ProjectionCapacityOptions { MaxConcurrentOperations = 1 }));
         var release = Signal();
         var first = capacity.ExecuteAsync<int>("first", ProjectionCapacityKind.Read, async _ =>
         {
@@ -487,7 +487,7 @@ public sealed class ProjectionCapacityShould
     public async Task FreezeOptionsAndRefuseResourceEviction()
     {
         var options = new ProjectionCapacityOptions { MaxResources = 1 };
-        using var capacity = new ProjectionCapacity(Options.Create(options));
+        using var capacity = new ProjectionCapacity(new global::Tests.Shared.Helpers.TestMeterFactory(), Options.Create(options));
         options.MaxResources = 2;
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -499,7 +499,7 @@ public sealed class ProjectionCapacityShould
         (await capacity.ExecuteAsync("first", ProjectionCapacityKind.Read, _ => ValueTask.FromResult(3), CancellationToken.None)).ShouldBe(3);
     }
 
-    private static ProjectionCapacity Create(int queueLimit = 8) => new(Options.Create(new ProjectionCapacityOptions
+    private static ProjectionCapacity Create(int queueLimit = 8) => new(new global::Tests.Shared.Helpers.TestMeterFactory(), Options.Create(new ProjectionCapacityOptions
     {
         MaxConcurrentReads = 1, MaxConcurrentWrites = 1, MaxConcurrentRebuilds = 1, QueueLimit = queueLimit,
     }));

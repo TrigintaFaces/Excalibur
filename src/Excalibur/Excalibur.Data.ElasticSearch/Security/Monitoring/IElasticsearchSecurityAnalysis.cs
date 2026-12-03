@@ -38,6 +38,7 @@ public interface IElasticsearchSecurityAnalysis
 	/// </returns>
 	/// <exception cref="SecurityException"> Thrown when security analysis fails due to security constraints. </exception>
 	/// <exception cref="ArgumentNullException"> Thrown when the authentication event is null. </exception>
+	/// <exception cref="InvalidOperationException"> Thrown when a threat was detected and could not be stored. </exception>
 	Task<SecurityAnalysisResult> AnalyzeAuthenticationEventAsync(
 		AuthenticationEvent authenticationEvent,
 		CancellationToken cancellationToken);

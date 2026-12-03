@@ -54,7 +54,30 @@ public interface IKeyManagementProvider : IServiceProvider
 	/// </summary>
 	/// <param name="keyId"> The unique identifier of the key. </param>
 	/// <param name="cancellationToken"> A token to cancel the operation. </param>
-	/// <returns> The key metadata, or null if the key does not exist. </returns>
+	/// <returns> The key metadata, or null when the handle is not addressable by lookup. </returns>
+	/// <remarks>
+	/// <para>
+	/// <strong>A null return asserts that the LOOKUP found nothing. It is NOT an assertion that no
+	/// recoverable material exists.</strong> A backend with a recovery window may answer null for a handle
+	/// it can still restore, and that is conformant: Azure Key Vault reports a soft-deleted key as not
+	/// found for the whole retention window, and a scheduled-but-not-yet-irreversible deletion behaves the
+	/// same way. Every implementation answers the same question here, and that question is addressability.
+	/// </para>
+	/// <para>
+	/// <strong>Where the answer cannot be established, THROW; never return null for a question you could
+	/// not ask.</strong> Null is an assertion about the world, not a way to report that the backend was
+	/// unreachable, refused the read, or timed out. A caller that must not act on an unknown treats a
+	/// thrown lookup as "unknown" and declines; it cannot distinguish that from "nothing here" if a
+	/// failure is flattened into null.
+	/// </para>
+	/// <para>
+	/// <strong>For recoverability, ask <see cref="IKeyDestructionStatusProvider"/>.</strong> It exists
+	/// because this lookup cannot answer that question: on a soft-delete backend the answer lives in a
+	/// separate deleted-keys collection this method never reads. A caller that infers "no recoverable
+	/// material" from a null here has made the backend's own deletion semantics part of its correctness
+	/// argument, and will be wrong on at least one shipped provider.
+	/// </para>
+	/// </remarks>
 	/// <exception cref="ArgumentNullException"> Thrown when <paramref name="keyId" /> is null or empty. </exception>
 	Task<KeyMetadata?> GetKeyAsync(string keyId, CancellationToken cancellationToken);
 
@@ -62,9 +85,19 @@ public interface IKeyManagementProvider : IServiceProvider
 	/// Retrieves metadata for a specific version of an encryption key.
 	/// </summary>
 	/// <param name="keyId"> The unique identifier of the key. </param>
-	/// <param name="version"> The key version to retrieve. </param>
+	/// <param name="version"> The number the wanted version reports as <see cref="KeyMetadata.Version"/>. </param>
 	/// <param name="cancellationToken"> A token to cancel the operation. </param>
-	/// <returns> The key metadata for the specified version, or null if not found. </returns>
+	/// <returns>
+	/// The metadata of the one version reporting <paramref name="version"/>, whose
+	/// <see cref="KeyMetadata.Version"/> equals it; or null when no version of the key reports that number.
+	/// </returns>
+	/// <remarks>
+	/// A version number is an identity, not a position: the answer is about the version that reported the
+	/// number and never about another. A key's versions report distinct numbers within one generation, or a
+	/// lookup by the shared number throws: an implementation that cannot establish which version a number
+	/// names throws rather than choosing one, and must never return a different version. Numbers are not promised to start at 1, to be consecutive or to be
+	/// ordered, so callers pass a number a provider reported and do not compute one.
+	/// </remarks>
 	Task<KeyMetadata?> GetKeyVersionAsync(string keyId, int version, CancellationToken cancellationToken);
 
 	/// <summary>
@@ -85,7 +118,13 @@ public interface IKeyManagementProvider : IServiceProvider
 	/// <param name="purpose"> Optional purpose or scope for the key. </param>
 	/// <param name="expiresAt"> Optional expiration date for the key. </param>
 	/// <param name="cancellationToken"> A token to cancel the operation. </param>
-	/// <returns> The result of the rotation/creation operation. </returns>
+	/// <returns>
+	/// The result of the rotation/creation operation. After a successful rotation the new key reports a
+	/// <see cref="KeyMetadata.Version"/> different from every earlier version of the key,
+	/// <see cref="GetKeyAsync"/> returns that version, and the previous version still resolves through
+	/// <see cref="GetKeyVersionAsync"/> under the number it reported before. The new number is not promised to
+	/// be greater than the previous one.
+	/// </returns>
 	Task<KeyRotationResult> RotateKeyAsync(
 		string keyId,
 		EncryptionAlgorithm algorithm,
@@ -105,22 +144,41 @@ public interface IKeyManagementProvider : IServiceProvider
 	/// <remarks>
 	/// <para>
 	/// <b>This is not a rotation and must never behave like one.</b> If a key already exists at
-	/// <paramref name="keyId"/>, this call adds no version, changes no version's status, and alters no
-	/// attribute of the key: it returns what <see cref="GetKeyAsync"/> returns for it. A caller that wanted a
-	/// key to exist has no reason to retire the one that already does, and <see cref="RotateKeyAsync"/> is
-	/// create-OR-rotate, so using it to mean "create" demotes a live key whenever two callers race.
+	/// <paramref name="keyId"/> when the call begins, it adds no version, changes no version's status, and
+	/// alters no attribute of the key: it returns what <see cref="GetKeyAsync"/> returns for it. A caller that
+	/// wanted a key to exist has no reason to retire the one that already does, and
+	/// <see cref="RotateKeyAsync"/> is create-OR-rotate, so using it to mean "create" demotes a live key
+	/// whenever two callers race.
 	/// </para>
 	/// <para>
-	/// <b>A lost creation race is a no-op that yields the winner's key, never an error.</b> Two callers that
-	/// both find the key absent must both come away with the same key.
+	/// <b>Every provider.</b> Two calls that do not overlap never produce a second version: the later one
+	/// returns what <see cref="GetKeyAsync"/> returns and changes nothing.
 	/// </para>
 	/// <para>
-	/// <b>What atomicity a backend can offer is the backend's to state, and it varies.</b> A store with a
-	/// conditional insert creates at most one key. A store whose only create operation also adds a version --
-	/// Azure Key Vault's key-create endpoint is the same request either way, with no conditional form -- may,
-	/// under a genuinely concurrent lost race, leave more than one version behind. That is permitted. What is
-	/// NOT permitted, on any backend, is demoting or retiring a version that was already there, because that
-	/// is the harm this operation exists to avoid.
+	/// Calls that overlap while the key is absent may each create a version. Every
+	/// <see cref="KeyMetadata.Version"/> returned resolves through <see cref="GetKeyVersionAsync"/>,
+	/// unambiguously, for the life of the key, and material wrapped under it still unwraps. Once every
+	/// overlapping call has returned, a provider holding no cached metadata reports exactly one of those
+	/// versions <see cref="KeyStatus.Active"/>, <see cref="GetKeyAsync"/> returns it, and each other returned
+	/// version is <see cref="KeyStatus.DecryptOnly"/>: never absent, ambiguous or
+	/// <see cref="KeyStatus.Suspended"/>. This is the one case in which a version's status changes without a
+	/// call to <see cref="RotateKeyAsync"/>.
+	/// </para>
+	/// <para>
+	/// The returned <see cref="KeyMetadata.Version"/> and <see cref="KeyMetadata.Status"/> describe the key at
+	/// the moment of return and are not a lease on it. Encrypt under what <see cref="GetKeyAsync"/> returns at
+	/// encryption time.
+	/// </para>
+	/// <para>
+	/// Versions created by overlapping first provisionings may carry different generations. An erasure of the
+	/// key must record every generation present among its versions.
+	/// </para>
+	/// <para>
+	/// <b>Providers with an atomic create, additionally.</b> All overlapping calls return the same
+	/// <see cref="KeyMetadata.Version"/> and the same <see cref="KeyMetadata.Generation"/>, so none is demoted
+	/// and no second version exists. Which of the two a provider offers is the backend's to state: a store
+	/// with a conditional insert offers this, and a store whose only create operation also adds a version
+	/// cannot.
 	/// </para>
 	/// <para>
 	/// <b>The returned metadata may differ from the arguments.</b> An existing key keeps the algorithm and

@@ -34,6 +34,5 @@ global using IMessageBus = Excalibur.Dispatch.Transport.IMessageBus;
 global using DispatchIMessageBus = Excalibur.Dispatch.Transport.IMessageBus;
 global using MessageProblemDetails = Excalibur.Dispatch.MessageProblemDetails;
 global using PubSubContainer = Testcontainers.PubSub.PubSubContainer;
-global using RoutingOptions = Excalibur.Dispatch.Options.Routing.RoutingOptions;
 global using TestTimeouts = Tests.Shared.Infrastructure.TestTimeouts;
 

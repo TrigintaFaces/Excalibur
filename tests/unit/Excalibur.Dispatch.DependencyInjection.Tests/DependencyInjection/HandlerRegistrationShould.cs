@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Reflection;
+
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Delivery.Handlers;
@@ -244,6 +246,53 @@ public sealed class HandlerRegistrationShould : UnitTestBase
 		// Assert
 		var all = registry.GetAll();
 		all.Count.ShouldBeGreaterThan(0);
+	}
+
+	/// <summary>
+	/// The SAFETY half of the arm directly above, and the only thing that binds the published claim that
+	/// <c>AddDispatchHandlers</c> performs no implicit discovery.
+	/// </summary>
+	/// <remarks>
+	/// The pairing is what makes either arm meaningful. This assembly is loaded, so it appears in
+	/// <c>AppDomain.CurrentDomain.GetAssemblies()</c>, and the arm above proves it carries handlers that
+	/// discovery finds when the assembly is PASSED. So an ambient scan inside the parameterless overload
+	/// would register them here, and a non-empty registry is exactly that defect. Asserting only the
+	/// positive arm would be satisfied by a method that scans everything.
+	/// </remarks>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AutoDiscoverHandlers_NoAssembliesPassed_RegistersNothingFromLoadedAssemblies(bool nullRatherThanEmpty)
+	{
+		// Both cases go through the `params Assembly[]?` overload, which is where the documented
+		// no-implicit-discovery claim lives. Calling AddDispatchHandlers() with NO argument binds the
+		// parameterless overload instead -- a different method that scans nothing by construction -- so an
+		// arm written that way asserts nothing about this claim.
+		var thisAssembly = typeof(TestCommand).Assembly;
+
+		// CONTROL, in the arm rather than beside it: passing this assembly must discover handlers in it.
+		// Without this half the arm below is satisfied by discovery being broken outright, and by any
+		// future state where this assembly stops carrying discoverable handlers -- at which point
+		// "registry is empty" stops being evidence of anything and nothing would tell us.
+		var withAssembly = new ServiceCollection();
+		_ = withAssembly.AddDispatchHandlers(thisAssembly);
+		withAssembly.BuildServiceProvider().GetRequiredService<IHandlerRegistry>().GetAll()
+			.ShouldNotBeEmpty(
+				"control: this assembly must contain handlers that explicit discovery finds, or the "
+				+ "emptiness asserted below is not evidence that implicit discovery was skipped.");
+
+		// Act -- same overload, same loaded assembly, but nothing passed.
+		var services = new ServiceCollection();
+		_ = services.AddDispatchHandlers(nullRatherThanEmpty ? null : Array.Empty<Assembly>());
+
+		// Assert
+		services.BuildServiceProvider().GetRequiredService<IHandlerRegistry>().GetAll()
+			.ShouldBeEmpty(
+				"AddDispatchHandlers must register only what it was given -- the service collection plus "
+				+ "any assemblies passed explicitly. The control above proves this loaded assembly carries "
+				+ "handlers discovery can find, so anything in the registry here arrived by implicit "
+				+ "AppDomain discovery: what the method documents it does not do, and what a trimmed or "
+				+ "serverless consumer is told they do not pay for at startup.");
 	}
 
 	[Fact]
@@ -513,37 +562,37 @@ public sealed class HandlerRegistrationShould : UnitTestBase
 	// Test handler implementations
 	private sealed class TestCommandHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private sealed class AlternateCommandHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private sealed class AnotherCommandHandler : IActionHandler<AnotherCommand>
 	{
-		public Task HandleAsync(AnotherCommand action, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(AnotherCommand action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private sealed class TestQueryHandler : IActionHandler<TestQuery, TestQueryResult>
 	{
-		public Task<TestQueryResult> HandleAsync(TestQuery action, CancellationToken cancellationToken) =>
-			Task.FromResult(new TestQueryResult());
+		public ValueTask<TestQueryResult> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.FromResult(new TestQueryResult());
 	}
 
 	private sealed class TestEventHandler : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent @event, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(TestEvent @event, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private abstract class AbstractTestHandler : IActionHandler<TestCommand>
 	{
-		public abstract Task HandleAsync(TestCommand action, CancellationToken cancellationToken);
+		public abstract ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken);
 	}
 
 	#endregion Test Fixtures

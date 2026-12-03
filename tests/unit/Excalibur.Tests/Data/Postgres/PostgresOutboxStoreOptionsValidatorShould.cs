@@ -473,4 +473,32 @@ public sealed class PostgresOutboxStoreOptionsValidatorShould
 		// Assert
 		result.ShouldBe(ValidateOptionsResult.Success);
 	}
+
+	// LISTEN interpolates the channel as an identifier, so anything outside the identifier allowlist or over
+	// PostgreSQL's 63-byte limit is refused at startup.
+	[Theory]
+	[InlineData("bad\"channel")]
+	[InlineData("has space")]
+	[InlineData("1leading_digit")]
+	[InlineData("a_channel_name_that_is_sixty_four_characters_long_xxxxxxxxxxxxxx")]
+	public void FailWhenNotificationChannelIsNotAPlainIdentifier(string channel)
+	{
+		var options = ValidOptions();
+		options.NotificationChannel = channel;
+
+		_validator.Validate(null, options).Failed.ShouldBeTrue();
+	}
+
+	// Liveness partner: a plain identifier at the 63-character limit, and no channel at all, are admitted.
+	[Theory]
+	[InlineData("excalibur_outbox")]
+	[InlineData("a_channel_name_that_is_sixty_three_characters_long_xxxxxxxxxxxx")]
+	[InlineData(null)]
+	public void SucceedWhenNotificationChannelIsAPlainIdentifierOrUnset(string? channel)
+	{
+		var options = ValidOptions();
+		options.NotificationChannel = channel;
+
+		_validator.Validate(null, options).ShouldBe(ValidateOptionsResult.Success);
+	}
 }

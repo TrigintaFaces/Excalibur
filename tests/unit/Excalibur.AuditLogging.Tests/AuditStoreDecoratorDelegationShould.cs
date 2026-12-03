@@ -142,7 +142,8 @@ public sealed class AuditStoreDecoratorDelegationShould
 				EncryptIpAddress = false,
 				EncryptReason = false,
 				EncryptUserAgent = false,
-			}));
+			}),
+			TestTenantHosts.UntenantedAuditHost());
 
 	/// <summary>
 	/// NON-VACUITY: the safety predicate above must FAIL against a decorator that answers a read itself.
@@ -185,7 +186,7 @@ public sealed class AuditStoreDecoratorDelegationShould
 		public Task<AuditEventId> StoreAsync(AuditEvent auditEvent, CancellationToken cancellationToken) =>
 			inner.StoreAsync(auditEvent, cancellationToken);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken) =>
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken) =>
 			inner.QueryAsync(query, cancellationToken);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken) =>
@@ -257,8 +258,8 @@ public sealed class AuditStoreDecoratorDelegationShould
 			});
 		}
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken) =>
-			Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken) =>
+			Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken) =>
 			Task.FromResult(0L);

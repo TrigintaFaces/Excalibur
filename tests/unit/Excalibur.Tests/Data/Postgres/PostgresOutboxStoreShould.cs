@@ -46,7 +46,7 @@ public sealed class PostgresOutboxStoreShould : IDisposable
 	public void ThrowArgumentNullExceptionForNullDb() =>
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new PostgresOutboxStore(null!, _options, _logger, _metrics));
+			new PostgresOutboxStore((IDb)null!, _options, _logger, _metrics));
 
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullOptions() =>

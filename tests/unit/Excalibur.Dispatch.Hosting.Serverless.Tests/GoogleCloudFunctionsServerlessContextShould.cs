@@ -58,12 +58,49 @@ public sealed class GoogleCloudFunctionsServerlessContextShould : UnitTestBase
 	}
 
 	[Fact]
-	public void RequestId_UseEnvironmentExecutionIdWhenPresent()
+	public void RequestId_IsTheRequestsOwnIdentifier_NotAProcessWideVariable()
 	{
+		// An environment variable is process-wide, so every invocation the instance serves would share it.
 		Environment.SetEnvironmentVariable("FUNCTION_EXECUTION_ID", "exec-abc");
+		try
+		{
+			var first = new Microsoft.AspNetCore.Http.DefaultHttpContext { TraceIdentifier = "req-1" };
+			var second = new Microsoft.AspNetCore.Http.DefaultHttpContext { TraceIdentifier = "req-2" };
+
+			using var a = new GoogleCloudFunctionsServerlessContext(first, NullLogger.Instance);
+			using var b = new GoogleCloudFunctionsServerlessContext(second, NullLogger.Instance);
+
+			a.RequestId.ShouldBe("req-1");
+			b.RequestId.ShouldBe("req-2");
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable("FUNCTION_EXECUTION_ID", null);
+		}
+	}
+
+	[Fact]
+	public void RequestId_IsStableAcrossReads_AndDistinctPerInvocation_WithoutAnHttpRequest()
+	{
+		using var a = new GoogleCloudFunctionsServerlessContext(new object(), NullLogger.Instance);
+		using var b = new GoogleCloudFunctionsServerlessContext(new object(), NullLogger.Instance);
+
+		a.RequestId.ShouldBe(a.RequestId);
+		a.RequestId.ShouldNotBe(b.RequestId);
+	}
+
+	[Fact]
+	public async Task RemainingTime_Decreases_BecauseTheDeadlineIsCapturedOnce()
+	{
 		using var sut = new GoogleCloudFunctionsServerlessContext(new object(), NullLogger.Instance);
 
-		sut.RequestId.ShouldBe("exec-abc");
+		var deadline = sut.ExecutionDeadline;
+		var before = sut.RemainingTime;
+		await Task.Delay(250);
+		var after = sut.RemainingTime;
+
+		sut.ExecutionDeadline.ShouldBe(deadline);
+		(before - after).ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(200));
 	}
 
 	[Fact]

@@ -74,7 +74,7 @@ public sealed class VaultTenantCryptoShreddingShould(VaultContainerFixture fixtu
                         RecordId = storedEvent.EventId,
                         KeyId = envelope.KeyId,
                         StoreKind = DataStoreKind.EventStore,
-                    }, subjectHash, CancellationToken.None);
+                    }, "same-subject-42", CancellationToken.None);
                 var discovered = await inventoryScope.ServiceProvider.GetRequiredService<IDataInventoryService>()
                     .DiscoverAsync(subjectHash, DataSubjectIdType.Hash, tenantId, CancellationToken.None);
                 discovered.Locations.Count.ShouldBe(1);

@@ -347,15 +347,15 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     {
         // Arrange
         var eventStore = _services.GetRequiredService<IEventStore>();
+        var encoder = _services.GetRequiredService<EventDataEncoder>();
         var aggregateId = Guid.NewGuid().ToString();
-        var events = new[]
-        {
-            new OrderCreatedEvent { OrderId = aggregateId }
-        };
+        IDomainEvent[] events = [new OrderCreatedEvent { OrderId = aggregateId }];
 
-        // Act
-        await eventStore.AppendAsync(aggregateId, events, 0, CancellationToken.None);
-        var loaded = await eventStore.LoadAsync(aggregateId, CancellationToken.None);
+        // Act -- the store appends serialized events; the registered encoder serializes them
+        // with the host's IEventSerializer, exactly as the repository does.
+        await eventStore.AppendAsync(aggregateId, "Order",
+            encoder.Encode(events, aggregateId, "Order"), expectedVersion: -1, CancellationToken.None);
+        var loaded = await eventStore.LoadAsync(aggregateId, "Order", CancellationToken.None);
 
         // Assert
         // LoadAsync returns StoredEvent records -- the envelope the store wrote, not the
@@ -363,7 +363,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // stored name, which comes from the event's [MessageName] attribute.
         loaded.ShouldHaveSingleItem();
         loaded[0].AggregateId.ShouldBe(aggregateId);
-        loaded[0].Version.ShouldBe(1);
+        loaded[0].Version.ShouldBe(0);
     }
 }
 ```

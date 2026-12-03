@@ -24,7 +24,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 		var message = A.Fake<IDispatchMessage>();
 		var scheduledAt = new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero);
 
-		await writer.WriteScheduledAsync(message, "dest", scheduledAt, CancellationToken.None);
+		await writer.WriteScheduledAsync(message, "dest", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		writer.Recorded.ShouldBe(scheduledAt);
 	}
@@ -39,7 +39,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => writer!.WriteScheduledAsync(message, "dest", scheduledAt, CancellationToken.None).AsTask());
+			() => writer!.WriteScheduledAsync(message, "dest", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -51,7 +51,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => writer.WriteScheduledAsync(null!, "dest", scheduledAt, CancellationToken.None).AsTask());
+			() => writer.WriteScheduledAsync(null!, "dest", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -67,10 +67,10 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 		var scheduledAt = DateTimeOffset.UtcNow.AddHours(1);
 
 		var thrown = await Should.ThrowAsync<NotSupportedException>(
-			async () => await writer.WriteScheduledAsync(message, null, scheduledAt, CancellationToken.None));
+			async () => await writer.WriteScheduledAsync(message, null, scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 
 		thrown.Message.ShouldContain("cannot schedule");
-		A.CallTo(() => writer.WriteAsync(A<IDispatchMessage>._, A<string?>._, A<CancellationToken>._))
+		A.CallTo(() => writer.WriteAsync(A<IDispatchMessage>._, A<string?>._, A<IMessageContext>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -81,7 +81,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 		var message = A.Fake<IDispatchMessage>();
 		var scheduledAt = DateTimeOffset.UtcNow.AddHours(1);
 
-		await writer.WriteScheduledAsync(message, null, scheduledAt, CancellationToken.None);
+		await writer.WriteScheduledAsync(message, null, scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		writer.Recorded.ShouldBe(scheduledAt);
 	}
@@ -96,7 +96,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 		using var cts = new CancellationTokenSource();
 
 		// Act
-		await writer.WriteScheduledAsync(message, "dest", scheduledAt, cts.Token);
+		await writer.WriteScheduledAsync(message, "dest", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), cts.Token);
 
 		// Assert
 		writer.Recorded.ShouldBe(scheduledAt);
@@ -113,7 +113,7 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 		var message = A.Fake<IDispatchMessage>();
 		var scheduledAt = new DateTimeOffset(2026, 8, 3, 9, 30, 0, TimeSpan.Zero);
 
-		await writer.WriteScheduledAsync(message, "dest", scheduledAt, CancellationToken.None);
+		await writer.WriteScheduledAsync(message, "dest", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		writer.Recorded.ShouldBe(
 			scheduledAt,
@@ -128,13 +128,14 @@ public sealed class OutboxWriterExtensionsShould : UnitTestBase
 	{
 		public DateTimeOffset? Recorded { get; private set; }
 
-		public ValueTask WriteAsync(IDispatchMessage message, string? destination, CancellationToken cancellationToken)
+		public ValueTask WriteAsync(IDispatchMessage message, string? destination, IMessageContext context, CancellationToken cancellationToken)
 			=> ValueTask.CompletedTask;
 
 		public async ValueTask WriteScheduledAsync(
 			IDispatchMessage message,
 			string? destination,
 			DateTimeOffset scheduledAt,
+			IMessageContext context,
 			CancellationToken cancellationToken)
 		{
 			await Task.Yield();

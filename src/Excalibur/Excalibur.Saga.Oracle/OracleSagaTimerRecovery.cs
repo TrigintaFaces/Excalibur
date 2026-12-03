@@ -87,6 +87,10 @@ internal sealed partial class OracleSagaTimerRecovery : ISagaTimerRecoveryStore
             else if (journal.Sequence != 1)
             { throw new InvalidOperationException("A fresh state incarnation starts with its first original timer batch."); }
             if (journal.ObservedRevision > scope.Revision) { throw new InvalidDataException("A journal cannot claim a future receiver observation."); }
+            // Every journal a saga can produce observed the receiver after the batch it follows was applied. Pruning
+            // relies on that floor, so a journal below it is refused rather than admitted past a pruned cancellation.
+            if (journal.ObservedRevision < (scope.ObservedRevision ?? 0))
+            { throw new InvalidDataException("A journal cannot observe the receiver before the batch it follows was applied."); }
 
             // Freeze external cutoffs before the first in-batch mutation. Otherwise CancelAll,Schedule(U)
             // would mistake this batch's own cancellation for a later external cancellation.
@@ -117,26 +121,35 @@ internal sealed partial class OracleSagaTimerRecovery : ISagaTimerRecoveryStore
                 };
                 results.Add(new(ordinal, action, intent.TimeoutId, actual.Outcome, actual.Revision));
             }
-            var nextToken = scope.Token;
-            if (scope.Incarnation != journal.IncarnationId)
-            {
-                do
-                {
-                    nextToken = Guid.NewGuid();
-                }
-                while (nextToken == Guid.Empty || nextToken == scope.Token
-                    || (await ReadRetiredRecoveryTokenAsync(connection, transaction, target, scope.Id, nextToken, cancellationToken).ConfigureAwait(false)).Any());
-                await RetireRecoveryTokenAsync(connection, transaction, target, scope.Id, scope.Token, cancellationToken).ConfigureAwait(false);
-            }
-            var nextFence = new SagaTimerRecoveryFence(nextToken, journal.IncarnationId, journal.Sequence, revision);
-            var applied = new SagaTimerRecoveryApplyResult(SagaTimerRecoveryApplyOutcome.Applied, nextFence, results);
-            await WriteRecoveryReceiptAsync(connection, transaction, target, scope.Id, nextToken, journal, digest, revision, cancellationToken).ConfigureAwait(false);
-            foreach (var result in results)
-            { await WriteRecoveryResultAsync(connection, transaction, target, scope.Id, result, cancellationToken).ConfigureAwait(false); }
-            // Any failed/uncertain acknowledgement throws and leaves the original caller journal intact.
-            // No provider exception is turned into an Applied/AlreadyApplied certificate.
-            return applied;
+            return await PersistRecoveryReceiptAsync(connection, transaction, target, scope, journal, digest, revision, results, cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<SagaTimerRecoveryApplyResult> PersistRecoveryReceiptAsync(OracleConnection connection, OracleTransaction transaction,
+        RecoveryTargetBinding target, RecoveryScopeRow scope, SagaTimerRecoveryJournal journal, byte[] digest, long revision,
+        List<SagaTimerRecoveryIntentResult> results, CancellationToken cancellationToken)
+    {
+        var nextToken = scope.Token;
+        if (scope.Incarnation != journal.IncarnationId)
+        {
+            do
+            {
+                nextToken = Guid.NewGuid();
+            }
+            while (nextToken == Guid.Empty || nextToken == scope.Token
+                || (await ReadRetiredRecoveryTokenAsync(connection, transaction, target, scope.Id, nextToken, cancellationToken).ConfigureAwait(false)).Any());
+            await RetireRecoveryTokenAsync(connection, transaction, target, scope.Id, scope.Token, cancellationToken).ConfigureAwait(false);
+            await RotateRecoveryRetirementAsync(connection, transaction, target, scope, cancellationToken).ConfigureAwait(false);
+        }
+        var nextFence = new SagaTimerRecoveryFence(nextToken, journal.IncarnationId, journal.Sequence, revision);
+        var applied = new SagaTimerRecoveryApplyResult(SagaTimerRecoveryApplyOutcome.Applied, nextFence, results);
+        await WriteRecoveryReceiptAsync(connection, transaction, target, scope.Id, nextToken, journal, digest, revision, cancellationToken).ConfigureAwait(false);
+        foreach (var result in results)
+        { await WriteRecoveryResultAsync(connection, transaction, target, scope.Id, result, cancellationToken).ConfigureAwait(false); }
+        await PruneRecoveryAuthorityAsync(connection, transaction, target, scope.Id, journal, cancellationToken).ConfigureAwait(false);
+        // Any failed/uncertain acknowledgement throws and leaves the original caller journal intact.
+        // No provider exception is turned into an Applied/AlreadyApplied certificate.
+        return applied;
     }
 
     /// <inheritdoc />
@@ -151,7 +164,15 @@ internal sealed partial class OracleSagaTimerRecovery : ISagaTimerRecoveryStore
             var scope = await LockRecoveryScopeAsync(connection, transaction,
                 new(delivery.Scope.TenantId, delivery.Scope.SagaId), target, create: false, cancellationToken).ConfigureAwait(false);
             var timer = await ReadRecoveryTimerAsync(connection, transaction, target, scope.Id, delivery.TimeoutId, cancellationToken).ConfigureAwait(false);
-            if (timer is null || !timer.Tracked) { throw new InvalidOperationException("Original tracked timer authority is missing."); }
+            if (timer is null || !timer.Tracked)
+            {
+                // Pruning removes only authority that answered obsolete forever, and records where it pruned. Inside
+                // that record an absent entry is a positively cancelled or superseded delivery; outside it, authority is missing.
+                if (timer is null && ((delivery.IncarnationId == scope.Incarnation && delivery.Generation <= scope.PrunedThrough)
+                    || (scope.RetiredIncarnation is { } retired && delivery.IncarnationId == retired)))
+                { return false; }
+                throw new InvalidOperationException("Original tracked timer authority is missing.");
+            }
             var through = Math.Max(scope.CancelAllThrough, timer.CancelThrough);
             var current = scope.Incarnation == delivery.IncarnationId && timer.Incarnation == delivery.IncarnationId
                 && timer.Sequence == delivery.Generation && string.Equals(timer.StateType, delivery.Scope.StateType, StringComparison.Ordinal)
@@ -283,7 +304,8 @@ internal sealed partial class OracleSagaTimerRecovery : ISagaTimerRecoveryStore
     private sealed record RecoveryIntentDisposition(SagaTimerRecoveryIntentOutcome Outcome, long Revision);
     internal sealed record RecoveryScopeRow(Guid Id, Guid Target, string Tenant, Guid SagaId, Guid Token,
         Guid Incarnation, long Sequence, long Revision, string? StateType, Guid? BatchId, Guid? ExpectedFence,
-        long? ObservedRevision, byte[] Digest, long CancelAllThrough, long CancelAllRevision)
+        long? ObservedRevision, byte[] Digest, long CancelAllThrough, long CancelAllRevision,
+        long PrunedThrough = 0, Guid? RetiredIncarnation = null, Guid? RetiredToken = null)
     {
         internal SagaTimerRecoveryFence Fence() => new(Token, Incarnation, Sequence, Revision);
     }

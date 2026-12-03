@@ -42,7 +42,7 @@ public class DispatchPathDecompositionBenchmarks
 	private LocalMessageBus _bus = null!;
 	private IActionHandler<TestCommand> _handler = null!;
 	private MessageContext _pinnedContext = null!;
-	private Task<IMessageResult> _cachedResultTask = null!;
+	private ValueTask<IMessageResult> _cachedResultTask;
 
 	[GlobalSetup]
 	public void Setup()
@@ -50,6 +50,9 @@ public class DispatchPathDecompositionBenchmarks
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
+		// These arms decompose the cost of publishing the ambient context, which the dispatcher does only on a
+		// host that registered the accessor. Without this line the arms named for the publication measure nothing.
+		_ = services.AddMessageContextAccessor();
 		_ = services.AddTransient<DispatchTestCommandHandler>();
 		_ = services.AddTransient<IActionHandler<TestCommand>, DispatchTestCommandHandler>();
 
@@ -65,8 +68,8 @@ public class DispatchPathDecompositionBenchmarks
 		// Non-vacuity: prove every arm below actually reaches the handler before publishing numbers.
 		var warmResult = _dispatcher.DispatchAsync(_command, (IMessageContext)_pinnedContext, CancellationToken.None)
 			.GetAwaiter().GetResult();
-		_cachedResultTask = Task.FromResult(warmResult);
-		if (!_bus.TryInvokeUltraLocalNoResponse(_command, CancellationToken.None, out _, out _))
+		_cachedResultTask = new ValueTask<IMessageResult>(warmResult);
+		if (!_bus.TryInvokeUltraLocalNoResponse(_command, _pinnedContext, CancellationToken.None, out _, out _))
 		{
 			throw new InvalidOperationException(
 				"Ultra-local bus arm declined the command; the decomposition would measure a fallback path.");
@@ -78,7 +81,7 @@ public class DispatchPathDecompositionBenchmarks
 
 	/// <summary>Replica of the published "Dispatch: Single command handler" arm.</summary>
 	[Benchmark(Baseline = true, Description = "A. STANDARD published (rent + DispatchAsync + return)")]
-	public Task<IMessageResult> A_Standard_Published()
+	public ValueTask<IMessageResult> A_Standard_Published()
 	{
 		var context = _factory.CreateContext();
 		var task = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -92,44 +95,44 @@ public class DispatchPathDecompositionBenchmarks
 
 	/// <summary>A minus the context rent/return the CALLER (not the dispatcher) performs.</summary>
 	[Benchmark(Description = "C. standard, pinned context (no rent/return)")]
-	public Task<IMessageResult> C_Standard_PinnedContext()
+	public ValueTask<IMessageResult> C_Standard_PinnedContext()
 		=> _dispatcher.DispatchAsync(_command, (IMessageContext)_pinnedContext, CancellationToken.None);
 
 	/// <summary>C minus the IMessageContext to MessageContext type test and the extra interface frame.</summary>
 	[Benchmark(Description = "D. standard, concrete-context overload")]
-	public Task<IMessageResult> D_Standard_ConcreteOverload()
+	public ValueTask<IMessageResult> D_Standard_ConcreteOverload()
 		=> _dispatcher.DispatchAsync(_command, _pinnedContext, CancellationToken.None);
 
 	/// <summary>D through IDispatcher. H minus C is the standard path's interface toll.</summary>
 	[Benchmark(Description = "H. standard via IDispatcher interface (concrete context)")]
-	public Task<IMessageResult> H_Standard_ViaInterface()
+	public ValueTask<IMessageResult> H_Standard_ViaInterface()
 		=> ((IDispatcher)_dispatcher).DispatchAsync(_command, _pinnedContext, CancellationToken.None);
 
 	/// <summary>The bus call the standard path's ultra-local fast arm terminates in.</summary>
 	[Benchmark(Description = "E. ultra-local bus only (TryInvokeUltraLocalNoResponse)")]
 	public ValueTask E_UltraLocal_BusOnly()
 	{
-		_ = _bus.TryInvokeUltraLocalNoResponse(_command, CancellationToken.None, out var invocation, out _);
+		_ = _bus.TryInvokeUltraLocalNoResponse(_command, _pinnedContext, CancellationToken.None, out var invocation, out _);
 		return invocation;
 	}
 
 	/// <summary>The handler itself, called directly. Everything above this is framework cost.</summary>
 	[Benchmark(Description = "F. handler direct call (floor)")]
-	public Task F_HandlerDirect() => _handler.HandleAsync(_command, CancellationToken.None);
+	public Task F_HandlerDirect() => _handler.HandleAsync(_command, _pinnedContext, CancellationToken.None).AsTask();
 
 	/// <summary>
 	/// The standard fast path's SHAPE, hand-built: ambient push, context init, handler, pop, cached Task.
 	/// D minus this is the dispatch-info lookup + routing-fast check + invoker indirection + try/catch.
 	/// </summary>
 	[Benchmark(Description = "I. hand-built standard shape (push + ctx + handler + pop)")]
-	public Task<IMessageResult> I_HandBuiltStandardShape()
+	public ValueTask<IMessageResult> I_HandBuiltStandardShape()
 	{
 		var previous = MessageContextHolder.Current;
 		MessageContextHolder.Current = _pinnedContext;
 		try
 		{
 			((IMessageContext)_pinnedContext).Message = _command;
-			var t = _handler.HandleAsync(_command, CancellationToken.None);
+			var t = _handler.HandleAsync(_command, _pinnedContext, CancellationToken.None);
 			if (t.IsCompletedSuccessfully)
 			{
 				MessageContextHolder.Current = previous;
@@ -148,10 +151,10 @@ public class DispatchPathDecompositionBenchmarks
 
 	/// <summary>I minus the ambient push/pop — prices the ambient write pair inside the real shape.</summary>
 	[Benchmark(Description = "J. hand-built shape WITHOUT ambient push/pop")]
-	public Task<IMessageResult> J_HandBuiltNoAmbient()
+	public ValueTask<IMessageResult> J_HandBuiltNoAmbient()
 	{
 		((IMessageContext)_pinnedContext).Message = _command;
-		var t = _handler.HandleAsync(_command, CancellationToken.None);
+		var t = _handler.HandleAsync(_command, _pinnedContext, CancellationToken.None);
 
 		// Mirrors I's shape exactly, minus the two ambient writes -- that difference IS what this arm
 		// prices, so the completion branch has to stay even though both sides return the same task.
@@ -168,14 +171,14 @@ public class DispatchPathDecompositionBenchmarks
 	/// second AsyncLocal write. Tests whether the pop's copy-on-write transition is avoidable.
 	/// </summary>
 	[Benchmark(Description = "K. hand-built shape, pop via ExecutionContext.Restore")]
-	public Task<IMessageResult> K_HandBuiltRestorePop()
+	public ValueTask<IMessageResult> K_HandBuiltRestorePop()
 	{
 		var ec = System.Threading.ExecutionContext.Capture();
 		MessageContextHolder.Current = _pinnedContext;
 		try
 		{
 			((IMessageContext)_pinnedContext).Message = _command;
-			_ = _handler.HandleAsync(_command, CancellationToken.None);
+			_ = _handler.HandleAsync(_command, _pinnedContext, CancellationToken.None);
 			return _cachedResultTask;
 		}
 		finally

@@ -140,27 +140,19 @@ Checkpoints enable:
 
 ### 4. Projection Rebuild
 
-Reset and replay all events:
+Rebuild a projection through the framework's rebuild service rather than replaying the store by hand.
+It clears the projection, replays every event in global order, records durable progress so a restarted
+host resumes, and fences the rebuild so two hosts never rebuild the same projection at once. The fence needs a
+registered leader election; on a host that is the only one that ever rebuilds the projection, set
+`ProjectionRebuildOptions.SingleHost` instead, or the rebuild is refused:
 
 ```csharp
-// 1. Reset checkpoint
-checkpointStore.ResetCheckpoint(projectionName);
-
-// 2. Clear projection store (optional)
-await projectionStore.DeleteAllAsync(ct);
-
-// 3. Replay events from position 0
-await foreach (var @event in eventStore.ReadAllAsync(fromPosition: 0, ct))
-{
-    await projectionHandler.HandleAsync(@event, ct);
-
-    // 4. Update checkpoint periodically (not every event!)
-    if (processed % batchSize == 0)
-    {
-        checkpointStore.SaveCheckpoint(new ProjectionCheckpoint { ... });
-    }
-}
+var rebuild = services.GetRequiredService<IProjectionRebuildService>();
+await rebuild.RebuildAsync<CategorySummaryProjection>(ct);
 ```
+
+`Program.cs` simulates the steps with the sample's own checkpoint store so you can see them in the console
+output; a real host calls `RebuildAsync` as shown above.
 
 ## Querying Projections
 

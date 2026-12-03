@@ -74,18 +74,21 @@ public static class InMemoryTransportServiceCollectionExtensions
 		var options = new InMemoryTransportOptions { Name = name };
 		configure?.Invoke(options);
 
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
+
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
 		{
 			var logger = sp.GetRequiredService<ILogger<InMemoryTransportAdapter>>();
-			return new InMemoryTransportAdapter(logger, options);
+			return new InMemoryTransportAdapter(logger, options, sp.GetService<TransportMeter>());
 		});
 
 		// Register as a keyed service for multi-transport scenarios
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
 			var logger = sp.GetRequiredService<ILogger<InMemoryTransportAdapter>>();
-			return new InMemoryTransportAdapter(logger, options);
+			return new InMemoryTransportAdapter(logger, options, sp.GetService<TransportMeter>());
 		});
 
 		// Register factory in TransportRegistry for lifecycle management
@@ -128,18 +131,21 @@ public static class InMemoryTransportServiceCollectionExtensions
 		var options = new InMemoryTransportOptions { Name = name };
 		configuration.Bind(options);
 
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
+
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
 		{
 			var logger = sp.GetRequiredService<ILogger<InMemoryTransportAdapter>>();
-			return new InMemoryTransportAdapter(logger, options);
+			return new InMemoryTransportAdapter(logger, options, sp.GetService<TransportMeter>());
 		});
 
 		// Register as a keyed service for multi-transport scenarios
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
 			var logger = sp.GetRequiredService<ILogger<InMemoryTransportAdapter>>();
-			return new InMemoryTransportAdapter(logger, options);
+			return new InMemoryTransportAdapter(logger, options, sp.GetService<TransportMeter>());
 		});
 
 		// Register factory in TransportRegistry for lifecycle management

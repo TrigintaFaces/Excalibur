@@ -214,7 +214,7 @@ public sealed partial class GoogleCloudLoggingAuditExporter : IAuditLogExporter
 				Diagnostics = new Dictionary<string, string>
 				{
 					["StatusCode"] = ((int)response.StatusCode).ToString(),
-					["ProjectId"] = _options.ProjectId,
+					["ProjectId"] = _options.ProjectId!,
 					["LogName"] = _options.LogName,
 					["ResourceType"] = _options.ResourceType
 				}

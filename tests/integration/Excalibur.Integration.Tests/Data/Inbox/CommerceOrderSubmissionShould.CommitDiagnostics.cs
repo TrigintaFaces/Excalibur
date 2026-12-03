@@ -9,9 +9,12 @@ namespace Excalibur.Integration.Tests.Data.Inbox;
 
 public sealed partial class CommerceOrderSubmissionShould
 {
-    private sealed class CommitDiagnostics : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
+    internal sealed class CommitDiagnostics : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
     {
         private readonly object _gate = new();
+        private readonly Action? _afterCommit;
+        private readonly Action? _afterClose;
+        private Guid _closeOperation;
         private readonly List<IDisposable> _subscriptions = [];
         private readonly IDisposable _all;
         private readonly TaskCompletionSource<SqlClientTransactionCommitBefore> _before = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -25,7 +28,12 @@ public sealed partial class CommerceOrderSubmissionShould
         private bool _invalid;
         private Exception? _observerFailure;
 
-        internal CommitDiagnostics() => _all = DiagnosticListener.AllListeners.Subscribe(this);
+        internal CommitDiagnostics(Action? afterCommit = null, Action? afterClose = null)
+        {
+            _afterCommit = afterCommit;
+            _afterClose = afterClose;
+            _all = DiagnosticListener.AllListeners.Subscribe(this);
+        }
         internal Task<SqlClientTransactionCommitBefore> Before => _before.Task;
         internal Task<SqlClientTransactionCommitError> Error => _error.Task;
 
@@ -49,7 +57,8 @@ public sealed partial class CommerceOrderSubmissionShould
                 lock (_gate)
                 {
                     _subscriptions.Add(value.Subscribe(this, static name => name is SqlClientTransactionCommitBefore.Name
-                        or SqlClientTransactionCommitAfter.Name or SqlClientTransactionCommitError.Name));
+                        or SqlClientTransactionCommitAfter.Name or SqlClientTransactionCommitError.Name
+                        or SqlClientConnectionCloseBefore.Name or SqlClientConnectionCloseAfter.Name));
                 }
             }
         }
@@ -60,7 +69,20 @@ public sealed partial class CommerceOrderSubmissionShould
             {
                 switch (value.Value)
                 {
-                    case SqlClientTransactionCommitBefore before when _connection is not null && ReferenceEquals(before.Connection, _connection):
+                    case SqlClientConnectionCloseBefore closeBefore when _afterClose is not null
+                        && _successCount == 1 && ReferenceEquals(closeBefore.Connection, _connection):
+                        _closeOperation = closeBefore.OperationId;
+                        _invalid |= _closeOperation == Guid.Empty;
+                        break;
+                    case SqlClientConnectionCloseAfter closeAfter when _afterClose is not null
+                        && _successCount == 1 && ReferenceEquals(closeAfter.Connection, _connection):
+                        _invalid |= _closeOperation == Guid.Empty || closeAfter.OperationId != _closeOperation;
+                        _afterClose.Invoke();
+                        break;
+                    // SqlClient uses these diagnostic event types for Rollback too. Only the
+                    // actual Commit operation with a correlated nonempty operation ID can acknowledge acceptance.
+                    case SqlClientTransactionCommitBefore before when _connection is not null && ReferenceEquals(before.Connection, _connection)
+                        && string.Equals(before.Operation, nameof(SqlTransaction.Commit), StringComparison.Ordinal):
                         _beforeCount++;
                         _invalid |= before.OperationId == Guid.Empty || _beforeCount != 1
                             || !string.Equals(before.Operation, nameof(SqlTransaction.Commit), StringComparison.Ordinal);
@@ -69,17 +91,18 @@ public sealed partial class CommerceOrderSubmissionShould
                         _before.TrySetResult(before);
                         break;
                     case SqlClientTransactionCommitError error when _connection is not null && ReferenceEquals(error.Connection, _connection)
-                        && error.OperationId == _operation:
+                        && _operation != Guid.Empty && error.OperationId == _operation:
                         _errorCount++;
                         _invalid |= _operation == Guid.Empty || _errorCount != 1
                             || !string.Equals(error.Operation, _operationName, StringComparison.Ordinal);
                         _error.TrySetResult(error);
                         break;
                     case SqlClientTransactionCommitAfter after when _connection is not null && ReferenceEquals(after.Connection, _connection)
-                        && after.OperationId == _operation:
+                        && _operation != Guid.Empty && after.OperationId == _operation:
                         _successCount++;
                         _invalid |= _operation == Guid.Empty
                             || !string.Equals(after.Operation, _operationName, StringComparison.Ordinal);
+                        _afterCommit?.Invoke();
                         break;
                 }
             }

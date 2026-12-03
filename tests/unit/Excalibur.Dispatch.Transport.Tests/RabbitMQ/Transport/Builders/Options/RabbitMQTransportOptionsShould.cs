@@ -275,13 +275,25 @@ public sealed class RabbitMQTransportOptionsShould : UnitTestBase
 	#region Property Count Validation (ISP Gate)
 
 	[Fact]
-	public void RootOptions_HaveAtMostSevenProperties()
+	public void RootOptions_HaveAtMostEightProperties()
 	{
-		// Verify the ISP split keeps root options at the documented 7 properties.
-		// Properties: Name, Connection, Topology, DeadLetter, EnableDeadLetter, CloudEvents, AdditionalConfig
+		// Verify the ISP split keeps root options at the documented 8 properties.
+		// Properties: Name, Connection, Topology, DeadLetter, EnableDeadLetter, CloudEvents,
+		// AdditionalConfig, ConnectionStringName.
+		//
+		// RAISED FROM 7 TO 8, deliberately and as a stated trade. ConnectionStringName lets this transport
+		// take its broker URI from a named connection string, which is how an orchestrating host injects a
+		// provisioned broker's address. Every other transport whose broker such a host can provision has
+		// that option, and a capability present on three of four providers of one abstraction is worse for a
+		// consumer than a type with one more property: they reasonably assume RabbitMQ has it, and get
+		// silence. The alternative placements were both worse -- RabbitMQConnectionOptions is itself at its
+		// 10-property gate, and a name there collides with the guard that keeps "ConnectionString" out of
+		// the connection's serialized form.
+		//
+		// This is a ratchet, not a ceiling to drift through: the next property owes the same argument.
 		var properties = typeof(RabbitMQTransportOptions).GetProperties();
-		properties.Length.ShouldBeLessThanOrEqualTo(7,
-			$"RabbitMQTransportOptions has {properties.Length} properties; ISP gate is 7 (Name, Connection, Topology, DeadLetter, EnableDeadLetter, CloudEvents, AdditionalConfig)");
+		properties.Length.ShouldBeLessThanOrEqualTo(8,
+			$"RabbitMQTransportOptions has {properties.Length} properties; ISP gate is 8 (Name, Connection, Topology, DeadLetter, EnableDeadLetter, CloudEvents, AdditionalConfig, ConnectionStringName)");
 	}
 
 	[Fact]

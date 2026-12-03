@@ -44,7 +44,21 @@ public sealed class InMemoryDataInventoryStoreConformanceTests : DataInventorySt
 	protected override IDataInventoryStore CreateStore() =>
 		new InMemoryDataInventoryStore(
 			new ConformanceAmbientTenantContext(),
-			Microsoft.Extensions.Options.Options.Create(new TenantContextOptions { RequireTenant = true }));
+			Microsoft.Extensions.Options.Options.Create(new TenantContextOptions { RequireTenant = true }),
+			Sha256Hasher.Instance);
+
+	/// <inheritdoc />
+	protected override IDataSubjectHasher DataSubjectHasher => Sha256Hasher.Instance;
+
+	/// <summary>A deterministic hasher; what is under test is the store, not the hash.</summary>
+	private sealed class Sha256Hasher : IDataSubjectHasher
+	{
+		public static readonly Sha256Hasher Instance = new();
+
+		public string HashDataSubjectId(string dataSubjectId) =>
+			Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+				System.Text.Encoding.UTF8.GetBytes(dataSubjectId)));
+	}
 
 	/// <inheritdoc />
 	protected override IDisposable EnterTenant(string tenantId) =>
@@ -115,6 +129,10 @@ public sealed class InMemoryDataInventoryStoreConformanceTests : DataInventorySt
 	[Fact]
 	public Task GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations_Test() =>
 		GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations();
+
+	[Fact]
+	public Task GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId_Test() =>
+		GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId();
 
 	[Fact]
 	public Task GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList_Test() =>

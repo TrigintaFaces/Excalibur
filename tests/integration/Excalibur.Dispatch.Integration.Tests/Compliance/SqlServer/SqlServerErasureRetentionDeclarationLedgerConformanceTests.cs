@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Dapper;
+using Microsoft.Data.SqlClient;
+
 using Excalibur.Compliance;
 using Excalibur.Compliance.SqlServer.Erasure;
 using Excalibur.Testing.Conformance;
@@ -31,7 +34,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
 /// </para>
 /// </remarks>
 [Collection(ContainerCollections.SqlServer)]
-[Trait("Component", TestComponents.Compliance)]
+[Trait(TraitNames.Pattern, "STORE")]
 [Trait("Infrastructure", TestInfrastructure.SqlServer)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait(TraitNames.Component, TestComponents.Compliance)]
@@ -91,6 +94,165 @@ public sealed class SqlServerErasureRetentionDeclarationLedgerConformanceTests
 			CommandTimeoutSeconds = 30,
 			AutoCreateSchema = autoCreateSchema
 		};
+
+	[Theory]
+	[InlineData("retention-tenant", "retention-tenant ")]
+	[InlineData("retention-tenant ", "retention-tenant")]
+	[InlineData("__untenanted__", "__untenanted__ ")]
+	[InlineData("__untenanted__ ", "__untenanted__")]
+	public async Task PreserveExactTenantDeclarationAndWithdrawal(string owner, string neighbor)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var ledger = CreateLedger();
+		var authority = CreateWithdrawalAuthority();
+		var ownKey = new DeclaredRetentionKey(owner, "Invoice");
+		var neighborKey = new DeclaredRetentionKey(neighbor, "Invoice");
+		await ledger.RecordDeclaredRetentionsAsync([ownKey], cancellationToken);
+		(await ledger.ListDeclaredRetentionsAsync(neighbor, cancellationToken)).ShouldBeEmpty();
+		(await authority.WithdrawDeclaredRetentionAsync(neighborKey, "foreign", "must not withdraw", cancellationToken))
+			.ShouldBe(RetentionWithdrawalOutcome.NotDeclared);
+		await ledger.RecordDeclaredRetentionsAsync([neighborKey], cancellationToken);
+		(await authority.WithdrawDeclaredRetentionAsync(neighborKey, "neighbor-admin", "approved", cancellationToken))
+			.ShouldBe(RetentionWithdrawalOutcome.Withdrawn);
+		(await ledger.ListDeclaredRetentionsAsync(owner, cancellationToken)).ShouldHaveSingleItem().IsWithdrawn.ShouldBeFalse();
+		await ledger.RecordDeclaredRetentionsAsync([ownKey, neighborKey], cancellationToken);
+		(await ledger.ListDeclaredRetentionsAsync(neighbor, cancellationToken)).ShouldHaveSingleItem().IsWithdrawn.ShouldBeTrue();
+		(await authority.WithdrawDeclaredRetentionAsync(ownKey, "owner-admin", "approved", cancellationToken))
+			.ShouldBe(RetentionWithdrawalOutcome.Withdrawn);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task PreserveMaximumLengthAndExactTypeIdentity(bool shippedSchema)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var options = StoreOptions(autoCreateSchema: false);
+		if (shippedSchema)
+		{
+			await ShippedComplianceSchema.EnsureCreatedAsync(_fixture.ConnectionString, cancellationToken);
+			options.RetentionDeclarationsTableName = "ErasureRetentionDeclarations";
+		}
+
+		var ledger = new SqlServerErasureRetentionDeclarationLedger(Microsoft.Extensions.Options.Options.Create(options));
+		var authority = new SqlServerErasureRetentionWithdrawalAuthority(Microsoft.Extensions.Options.Options.Create(options));
+		var tenant = Guid.NewGuid().ToString("N") + new string('t', 32);
+		var type = new string('a', 511);
+		var key = new DeclaredRetentionKey(tenant, type);
+		var padded = new DeclaredRetentionKey(tenant, type + " ");
+		await ledger.RecordDeclaredRetentionsAsync([key, padded], cancellationToken);
+		(await ledger.ListDeclaredRetentionsAsync(tenant, cancellationToken)).Count.ShouldBe(2);
+		(await authority.WithdrawDeclaredRetentionAsync(padded, "admin", "approved", cancellationToken))
+			.ShouldBe(RetentionWithdrawalOutcome.Withdrawn);
+		var rows = await ledger.ListDeclaredRetentionsAsync(tenant, cancellationToken);
+		rows.Single(row => row.Declaration == key).IsWithdrawn.ShouldBeFalse();
+		rows.Single(row => row.Declaration == padded).IsWithdrawn.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task RejectAnUnrelatedUniqueCollisionAndStillRecordLaterDeclarations()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var options = StoreOptions(autoCreateSchema: false);
+		var ledger = CreateLedger();
+		await ledger.RecordDeclaredRetentionsAsync([new DeclaredRetentionKey("owner", "Invoice")], cancellationToken);
+		await using var connection = new SqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(cancellationToken);
+		await connection.ExecuteAsync(new CommandDefinition(
+			$"CREATE UNIQUE INDEX [UnrelatedTypeIdentity] ON {options.FullRetentionDeclarationsTableName} ([AggregateType])",
+			cancellationToken: cancellationToken));
+		await Should.ThrowAsync<InvalidOperationException>(() => ledger.RecordDeclaredRetentionsAsync(
+			[new DeclaredRetentionKey("neighbor", "Invoice"), new DeclaredRetentionKey("neighbor", "Receipt")], cancellationToken));
+		var rows = await ledger.ListDeclaredRetentionsAsync("neighbor", cancellationToken);
+		rows.ShouldHaveSingleItem().Declaration.AggregateType.ShouldBe("Receipt");
+	}
+
+	[Fact]
+	public async Task PreserveTheFirstWithdrawalActorUnderConcurrentWithdrawals()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var key = new DeclaredRetentionKey("concurrent", "Invoice");
+		await CreateLedger().RecordDeclaredRetentionsAsync([key], cancellationToken);
+		var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async index =>
+			(index, outcome: await CreateWithdrawalAuthority().WithdrawDeclaredRetentionAsync(
+				key, $"actor-{index}", $"reason-{index}", cancellationToken))));
+		var winner = results.Single(result => result.outcome == RetentionWithdrawalOutcome.Withdrawn).index;
+		results.Count(result => result.outcome == RetentionWithdrawalOutcome.AlreadyWithdrawn).ShouldBe(7);
+		await using var connection = new SqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(cancellationToken);
+		var options = StoreOptions(autoCreateSchema: false);
+		var actor = await connection.QuerySingleAsync<string>(new CommandDefinition(
+			$"SELECT [WithdrawnBy] FROM {options.FullRetentionDeclarationsTableName} WHERE [TenantId] = @TenantId",
+			new { key.TenantId }, cancellationToken: cancellationToken));
+		actor.ShouldBe($"actor-{winner}");
+		await CreateLedger().RecordDeclaredRetentionsAsync([key], cancellationToken);
+		(await CreateLedger().ListDeclaredRetentionsAsync(key.TenantId, cancellationToken)).ShouldHaveSingleItem().IsWithdrawn.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task ClassifyConcurrentFirstAdmissionAndWithdrawalConsistently()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		for (var index = 0; index < 16; index++)
+		{
+			var key = new DeclaredRetentionKey($"admission-{index}", "Invoice");
+			var admission = CreateLedger().RecordDeclaredRetentionsAsync([key], cancellationToken);
+			var withdrawal = CreateWithdrawalAuthority().WithdrawDeclaredRetentionAsync(key, "admin", "approved", cancellationToken);
+			await Task.WhenAll(admission, withdrawal);
+			var outcome = await withdrawal;
+			outcome.ShouldNotBe(RetentionWithdrawalOutcome.AlreadyWithdrawn);
+			var row = (await CreateLedger().ListDeclaredRetentionsAsync(key.TenantId, cancellationToken)).ShouldHaveSingleItem();
+			row.IsWithdrawn.ShouldBe(outcome == RetentionWithdrawalOutcome.Withdrawn);
+		}
+	}
+
+	[Theory]
+	[InlineData("missing-key")]
+	[InlineData("ignore-duplicates")]
+	[InlineData("fake-length")]
+	[InlineData("spoofed-function-name")]
+	public async Task RejectMalformedRetentionIdentityAtInitialization(string defect)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var options = StoreOptions(autoCreateSchema: false);
+		await using var connection = new SqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(cancellationToken);
+		await connection.ExecuteAsync(new CommandDefinition(
+			$"ALTER TABLE {options.FullRetentionDeclarationsTableName} DROP CONSTRAINT [UQ_{options.RetentionDeclarationsTableName}_Identity]",
+			cancellationToken: cancellationToken));
+		if (defect == "fake-length")
+		{
+			await connection.ExecuteAsync(new CommandDefinition(
+				$"ALTER TABLE {options.FullRetentionDeclarationsTableName} DROP COLUMN [TenantIdLength]; "
+				+ $"ALTER TABLE {options.FullRetentionDeclarationsTableName} ADD [TenantIdLength] AS CONVERT(INT, 1) PERSISTED NOT NULL",
+				cancellationToken: cancellationToken));
+		}
+
+		if (defect == "spoofed-function-name")
+		{
+			await connection.ExecuteAsync(new CommandDefinition(
+				$"ALTER TABLE {options.FullRetentionDeclarationsTableName} DROP COLUMN [TenantIdLength]; "
+				+ $"ALTER TABLE {options.FullRetentionDeclarationsTableName} ADD [datalengthTenantId] INT NOT NULL DEFAULT 0; "
+				+ $"ALTER TABLE {options.FullRetentionDeclarationsTableName} ADD [TenantIdLength] AS ([datalengthTenantId]) PERSISTED NOT NULL",
+				cancellationToken: cancellationToken));
+		}
+
+		if (defect != "missing-key")
+		{
+			var ignoreDuplicates = defect == "ignore-duplicates" ? " WITH (IGNORE_DUP_KEY = ON)" : string.Empty;
+			await connection.ExecuteAsync(new CommandDefinition(
+				$"CREATE UNIQUE NONCLUSTERED INDEX [MalformedIdentity] ON {options.FullRetentionDeclarationsTableName} "
+				+ $"([TenantId], [TenantIdLength], [AggregateType], [AggregateTypeLength]){ignoreDuplicates}",
+				cancellationToken: cancellationToken));
+		}
+
+		using var store = new SqlServerErasureStore(
+			Microsoft.Extensions.Options.Options.Create(options), ConformanceDataSubjectHasher.Instance,
+			EnabledTestLogger.Create<SqlServerErasureStore>(), TenantContextHolder.AmbientContext,
+			tenantContextOptions: Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()));
+		await Should.ThrowAsync<ErasureStoreNotProvisionedException>(
+			() => store.GetStatusAsync(Guid.NewGuid(), cancellationToken));
+	}
 
 	#region Advance
 

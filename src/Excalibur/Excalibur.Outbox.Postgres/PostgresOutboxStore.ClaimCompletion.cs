@@ -52,6 +52,6 @@ public sealed partial class PostgresOutboxStore
             _options.QualifiedFenceTableName,DbTimeouts.RegularTimeoutSeconds,cancellationToken);
         // One statement participates in the borrowed connection's transaction. Applied is provisional
         // when its caller owns an explicit transaction; this store never commits or disposes that owner.
-        return await _db.Connection.ResolveAsync(request).ConfigureAwait(false);
+        return await ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
     }
 }

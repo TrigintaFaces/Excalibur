@@ -85,25 +85,5 @@ public sealed class DispatchBuilderObservabilityExtensionsShould : UnitTestBase
 
 	#region UseW3CTraceContext Tests
 
-	[Fact]
-	public void UseW3CTraceContext_ThrowsArgumentNullException_WhenBuilderIsNull()
-	{
-		IDispatchBuilder builder = null!;
-
-		Should.Throw<ArgumentNullException>(() => builder.UseW3CTraceContext());
-	}
-
-	#endregion
-
-	#region UseTraceSampling Tests
-
-	[Fact]
-	public void UseTraceSampling_ThrowsArgumentNullException_WhenBuilderIsNull()
-	{
-		IDispatchBuilder builder = null!;
-
-		Should.Throw<ArgumentNullException>(() => builder.UseTraceSampling());
-	}
-
 	#endregion
 }

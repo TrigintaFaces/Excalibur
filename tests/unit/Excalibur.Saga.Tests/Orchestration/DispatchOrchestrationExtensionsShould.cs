@@ -73,10 +73,11 @@ public sealed class DispatchOrchestrationExtensionsShould
 		// Act
 		services.AddExcaliburOrchestration();
 
-		// Assert - verify registration exists
-		var descriptor = services.FirstOrDefault(d => d.ServiceType == typeof(ISagaCoordinator));
-		descriptor.ShouldNotBeNull();
-		descriptor.ImplementationType.ShouldBe(typeof(SagaCoordinator));
+		// Assert - the coordinator is the one a host resolves once a store has been chosen
+		services.AddLogging();
+		services.AddInMemorySagaStore();
+		using var provider = services.BuildServiceProvider();
+		provider.GetRequiredService<ISagaCoordinator>().ShouldBeOfType<SagaCoordinator>();
 	}
 
 	[Fact]

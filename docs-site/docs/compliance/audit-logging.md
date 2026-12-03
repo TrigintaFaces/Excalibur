@@ -48,7 +48,7 @@ flowchart LR
     end
 ```
 
-Each audit event includes a hash of the previous event, creating an immutable chain that detects tampering.
+Each audit event includes a keyed hash of the previous event, creating a TAMPER-EVIDENT chain: a record that is modified, inserted or removed is detectable afterwards. The chain does not make the rows immutable and does not prevent the write -- preventing it is a database permission decision you make, and the shipped provisioning scripts grant nothing and issue no DENY. See [What the framework provides is detection, not prevention](#) below.
 
 ## Quick Start
 
@@ -211,7 +211,7 @@ var query = new AuditQuery
     MaxResults = 100
 };
 
-var events = await _auditStore.QueryAsync(query, ct);
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
 ### Filter by User
@@ -224,14 +224,15 @@ var query = new AuditQuery
     EndDate = DateTimeOffset.UtcNow
 };
 
-var userActivity = await _auditStore.QueryAsync(query, ct);
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
-:::warning This query is refused if you encrypt `ActorId`
-`UseAuditLogEncryption()` encrypts `ActorId` by default, and an encrypted `ActorId` cannot be filtered
-on — the call throws `NotSupportedException` rather than returning an empty list. The same applies to
-`IpAddress`. See [Encryption costs you the ability to query by that
-field](#encryption-costs-you-the-ability-to-query-by-that-field).
+:::warning An encrypted `ActorId` is searchable only on the SQL Server and Postgres stores
+`UseAuditLogEncryption()` encrypts `ActorId` by default. The SQL Server and Postgres stores keep a keyed
+actor index beside it, so this query still works there. Over any other store an encrypted `ActorId`
+cannot be filtered on — the call throws `NotSupportedException` rather than returning an empty list. An
+encrypted `IpAddress` cannot be filtered on with any store. See [Encryption costs you the ability to
+query by that field](#encryption-costs-you-the-ability-to-query-by-that-field).
 :::
 
 ### Filter by Application
@@ -246,7 +247,7 @@ var query = new AuditQuery
     EndDate = DateTimeOffset.UtcNow
 };
 
-var appEvents = await _auditStore.QueryAsync(query, ct);
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
 :::tip
@@ -265,7 +266,7 @@ var query = new AuditQuery
     ResourceType = "Order"
 };
 
-var resourceHistory = await _auditStore.QueryAsync(query, ct);
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
 ### Filter by Event Type
@@ -277,7 +278,7 @@ var query = new AuditQuery
     Outcomes = [AuditOutcome.Success]
 };
 
-var modifications = await _auditStore.QueryAsync(query, ct);
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
 ### Pagination
@@ -287,10 +288,42 @@ var query = new AuditQuery
 {
     StartDate = startDate,
     EndDate = endDate,
-    MaxResults = 50,
-    Skip = 100,  // Skip first 100 results
-    OrderByDescending = true  // Newest first
+    MaxResults = 50,            // page size; a store may return fewer
+    OrderByDescending = true    // newest first
 };
+```
+
+There is no skip count. Pages are reached by presenting the token the previous page returned:
+
+```csharp
+string? pageToken = null;
+do
+{
+    var page = await auditStore.QueryAsync(query with { PageToken = pageToken }, ct);
+
+    foreach (var auditEvent in page.Records)
+    {
+        // ...
+    }
+
+    pageToken = page.NextPageToken;
+}
+while (pageToken is not null);
+```
+
+:::warning A short page is not the end
+Stop when `NextPageToken` is `null`, never when a page holds fewer records than you asked for. A page
+can be empty and still carry a token, and a loop that stops early truncates its own export silently.
+:::
+
+:::info Why there is no skip count
+An offset is a number of rows to step over, so a record written or purged below your cursor between
+pages shifts every later row: the same record comes back twice, or never, with nothing to tell you it
+happened. A token names a position instead, which nothing else can move. A full enumeration — from no
+token to no token — returns every record that matched and was committed before your first page, each
+exactly once. Records written after that first page are not in the set; re-run the enumeration later to
+pick them up as an explicit delta.
+:::
 ```
 
 ### Count Results
@@ -306,7 +339,7 @@ Audit queries are optimized for indexed fields:
 | Field | Indexed | Recommended Use |
 |-------|---------|-----------------|
 | StartDate/EndDate | Yes | Always include time range |
-| ActorId | Yes | User activity reports — **unavailable if you encrypt it**, see below |
+| ActorId | Yes, through the actor index | User activity reports — with encryption on, only on SQL Server and Postgres, see below |
 | TenantId | Yes | Backs the ambient tenant predicate applied to every search |
 | ApplicationName | Yes | Multi-app shared backends |
 | ResourceId | Yes | Resource history |
@@ -329,15 +362,16 @@ var query = new AuditQuery
     MaxResults = 1000
 };
 
-// Uses index on (ActorId, Timestamp DESC)
-var events = await _auditStore.QueryAsync(query, ct);
+// Uses the actor index (ActorIdHash, Timestamp DESC) on SQL Server, (actor_id_hash, timestamp DESC) on Postgres
+var page = await _auditStore.QueryAsync(query, ct);   // AuditPage -- the events are on page.Records
 ```
 
 ## Encryption costs you the ability to query by that field
 
 `UseAuditLogEncryption()` decorates your audit store so chosen fields are encrypted before they reach it.
-**Encrypting a field costs you the ability to filter on it, and the framework tells you so rather than
-answering nothing.**
+**Encrypting a field costs you the ability to filter on it, unless the store keeps an index for it, and
+the framework tells you so rather than answering nothing.** The SQL Server and Postgres stores keep one
+index, for the actor id.
 
 ```csharp
 services.AddAuditLogging()
@@ -354,13 +388,35 @@ services.AddAuditLogging()
 
 The cipher is **randomized** authenticated encryption. Two records holding the same actor id hold
 *different* ciphertext, so a server-side `=` against the plaintext you supplied matches neither of them.
-There is no index that fixes this and no query rewrite that recovers it — the property that makes the
-value unreadable to someone holding your database is the same property that makes it unmatchable.
+No query rewrite recovers it — the property that makes the value unreadable to someone holding your
+database is the same property that makes it unmatchable.
+
+### The actor index (SQL Server and Postgres)
+
+The SQL Server and Postgres stores write, with every record, an **actor index**: an HMAC-SHA256 of the
+plaintext actor id under a key derived for the record's tenant from the audit signing key
+(`AuditIntegrityOptions.SigningKey`, or your `IAuditSigningKeyProvider`). It lives in its own indexed
+column (`ActorIdHash` / `actor_id_hash`), and an `AuditQuery.ActorId` filter is matched against it, so
+*"what did this user do?"* works with the actor id encrypted. What it reveals: a reader of the database
+can see that two records in one tenant share an actor, never which actor, and cannot recompute it without
+the signing key.
+
+Apply the store's shipped `001_CreateAuditSchema.sql` before running this version against an existing
+table. It adds the index column and widens `ActorId` and `IpAddress` to hold ciphertext, and it is safe to
+re-run. Records written before the index existed are still read, and still found by actor while their
+actor id is plaintext. Records whose actor id was encrypted before the index existed are indexed by
+`IAuditActorIndexMaintenance.ReindexActorsAsync` (obtain it with
+`auditStore.GetService(typeof(IAuditActorIndexMaintenance))`); until you run it, an actor lookup with
+`ActorId` encrypted throws `InvalidOperationException` rather than omitting them. Each record also stores
+the id of the signing key its index used, so rotating the audit signing key does not hide older records. If
+your key provider no longer returns a key that indexed stored records, an actor lookup throws, naming the
+key — keep retired keys available through `IAuditSigningKeyProvider.GetSigningKeyAsync`.
 
 ### What happens instead of an empty result
 
-`QueryAsync` and `CountAsync` throw `NotSupportedException`, naming the field and the option that governs
-it, **before** the query reaches the store:
+For a filter the store cannot serve — an encrypted `IpAddress` on any store, or an encrypted `ActorId`
+on a store with no actor index — `QueryAsync` and `CountAsync` throw `NotSupportedException`, naming the
+field and the option that governs it, **before** the query reaches the store:
 
 ```
 The audit store cannot filter by 'ActorId' because that field is encrypted at rest.
@@ -380,17 +436,17 @@ You may be told no; you may not be told a falsehood.
 
 | Option | Default | Matching query filter | What you lose while it is on |
 | --- | --- | --- | --- |
-| `EncryptActorId` | `true` | `AuditQuery.ActorId` | **Actor-scoped query** — *"what did this user do?"* |
+| `EncryptActorId` | `true` | `AuditQuery.ActorId` | Nothing on SQL Server and Postgres (served by the actor index). Elsewhere, **actor-scoped query** — *"what did this user do?"* |
 | `EncryptIpAddress` | `true` | `AuditQuery.IpAddress` | **Address-scoped query** — *"what came from this address?"* |
 | `EncryptReason` | `false` | none | Nothing. There is no filter over it to lose. |
 | `EncryptUserAgent` | `false` | none | Nothing. There is no filter over it to lose. |
 
 **Read the first two rows carefully before you enable encryption.** On the shipped defaults, turning
-encryption on removes actor-scoped and address-scoped audit query outright — it does not degrade them.
-If *"what did this actor do"* is a question your trail has to answer — and for most access-review,
-incident-response, and regulator-facing workflows it is — set `EncryptActorId = false`. That field is
-then stored in the clear and readable by anyone with database access. Both halves of that trade are
-real; pick per field, with the question you will actually be asked in mind.
+encryption on removes address-scoped audit query outright, and removes actor-scoped query on any store
+other than SQL Server and Postgres — it does not degrade them. If you need either on a store that cannot
+serve it, set that option to `false`; the field is then stored in the clear and readable by anyone with
+database access. Both halves of that trade are real; pick per field, with the question you will actually
+be asked in mind.
 
 Encrypted values are still **decrypted on read**, so events you retrieve by any other filter come back
 with readable `ActorId` and `IpAddress`. It is only the *server-side comparison* that is impossible.
@@ -398,7 +454,8 @@ with readable `ActorId` and `IpAddress`. It is only the *server-side comparison*
 :::tip This mirrors what your database engine already offers
 It is the same distinction an engine draws between a deterministically-encrypted column — searchable,
 and equal values are visibly equal to anyone holding the ciphertext — and a randomized one, which is not
-searchable and whose queries fail. Nothing here is unusual; it is just made explicit rather than silent.
+searchable and whose queries fail. The actor index is the first kind kept beside the second: equality is
+visible, the value is not.
 :::
 
 ## Integrity Verification
@@ -414,9 +471,15 @@ var result = await _auditStore.VerifyChainIntegrityAsync(
 switch (result.Outcome)
 {
     case AuditIntegrityOutcome.Verified:
+        // Report the range that was examined, not the window that was asked for. The window ends
+        // "now"; the records examined stop at what had been committed when verification began.
         _logger.LogInformation(
-            "Audit chain verified: {EventsVerified} events, no tampering detected",
-            result.EventsVerified);
+            "Audit chain verified: {EventsVerified} events at positions {First} to {Last}, "
+            + "as committed before {CoveredAsOf:O}; no tampering detected",
+            result.EventsVerified,
+            result.FirstSequenceNumber,
+            result.LastSequenceNumber,
+            result.CoveredAsOf);
         break;
 
     case AuditIntegrityOutcome.ViolationsDetected:
@@ -456,6 +519,12 @@ public sealed record AuditIntegrityResult
     public DateTimeOffset EndDate { get; }
     public DateTimeOffset VerifiedAt { get; }
 
+    // What was examined. Null when nothing was (NoEventsInScope), or when a custom store does not
+    // report it. Positions are the SequenceNumber values StoreAsync returns.
+    public long? FirstSequenceNumber { get; }
+    public long? LastSequenceNumber { get; }
+    public DateTimeOffset? CoveredAsOf { get; }
+
     // Populated only when Outcome is ViolationsDetected.
     public string? FirstViolationEventId { get; }
     public string? ViolationDescription { get; }
@@ -470,6 +539,85 @@ public sealed record AuditIntegrityResult
     public bool IsHashChained { get; }
 }
 ```
+
+### What a verification covers while the log is being written
+
+`StartDate` and `EndDate` are what you asked for. On a system that is writing audit events while the
+verification runs, they are not what was examined, and a window that ends at `DateTimeOffset.UtcNow` is
+the ordinary case. Three values on the result say what was:
+
+| Property | Meaning |
+|---|---|
+| `FirstSequenceNumber` | The write position of the earliest record examined. |
+| `LastSequenceNumber` | The write position of the latest record examined. A record at a later position was not examined, whatever its timestamp. |
+| `CoveredAsOf` | The instant the verification began reading the store. Every record committed before it, at a position from the first to the last, was examined. |
+
+A clean result attests that no record in that range, as committed before that instant, was altered,
+removed, inserted or reordered. Carry those three values into anything you hand to an auditor; the
+SOC 2 audit-log control does so in its evidence line.
+
+It does **not** attest to:
+
+- **Records appended after the verification began.** They take later positions, or commit after
+  `CoveredAsOf`. They belong to your next verification.
+- **That `LastSequenceNumber` is still the end of the log.** If the newest records of a chain are removed
+  together and nothing has been written after them, nothing remains that names them, and no verification
+  of the store can tell that from records never written. Comparing the last position of two successive
+  results does not detect it either: writes that resume afterwards take higher positions. Detecting it
+  takes a copy of the trail kept where its writer cannot reach — [durable export](#durable-export-to-your-siem-sql-server) to
+  an external system is the one this package provides.
+- **Records removed by retention.** See the note under [Retention](#retention).
+
+Appends from several application instances to one audit table are safe: an append is committed only
+while it names the record committed immediately before it in its chain, whichever instance wrote that
+record. Every application writing to the table must be on a build that does this — see below.
+
+### If a verification reported tampering you cannot explain
+
+Builds before this change could report `ViolationsDetected` on a log nobody had altered, on the SQL
+Server and PostgreSQL stores. If you hold such a report:
+
+1. **Upgrade every application that writes to the audit table**, then run the verification again over the
+   same window. A report produced by a verification that ran while a record was being committed will not
+   recur.
+2. **If the same record is named again, look for a fork.** Two application instances on an earlier build
+   could both append to the same chain at the same moment, each naming the same predecessor. That stays
+   in the stored trail and is reported every time a verification's range contains it. It is recognisable:
+
+   ```sql
+   -- SQL Server
+   SELECT PreviousEventHash COLLATE Latin1_General_BIN2 AS PreviousEventHash, COUNT(*) AS Records,
+          MIN(SequenceNumber) AS FirstPosition, MAX(SequenceNumber) AS LastPosition
+   FROM [audit].[AuditEvents]
+   WHERE PreviousEventHash IS NOT NULL
+   GROUP BY PreviousEventHash COLLATE Latin1_General_BIN2
+   HAVING COUNT(*) > 1;
+
+   -- PostgreSQL
+   SELECT previous_event_hash, COUNT(*) AS records,
+          MIN(sequence_number) AS first_position, MAX(sequence_number) AS last_position
+   FROM audit.audit_events
+   WHERE previous_event_hash IS NOT NULL
+   GROUP BY previous_event_hash
+   HAVING COUNT(*) > 1;
+   ```
+
+   A row returned means two records were written to follow the same record. If the record your report
+   names is the later of such a pair, the report describes two instances writing at once, not a removal.
+   Do not delete or rewrite either record — that *would* be tampering. Keep the explanation with the
+   report, and verify windows that begin after the pair as usual.
+3. **On SQL Server, check for application names that differ only by letter case or a trailing space.**
+   Earlier builds appended those to one chain and verified them as two. Records written that way before
+   the upgrade keep reporting; records written after it do not.
+4. **If the record named is the oldest surviving record of its tenant and application, and retention
+   runs,** see the note under [Retention](#retention): that report is not by itself evidence of
+   tampering.
+5. **Otherwise treat the report as genuine.** Nothing in this change makes verification more lenient:
+   an altered record, a removed record, two records exchanged, and records removed from the end of a
+   window are all still reported, naming the record.
+
+If a report of the first three kinds was passed to an auditor, tell them which it was and attach the
+re-run.
 
 ## Duplicate event IDs
 
@@ -494,6 +642,17 @@ than letting it escape, so catching `InvalidOperationException` is sufficient �
 also reference either database driver's exception types.
 
 ## Retention
+
+:::warning Retention and integrity verification
+
+After retention has removed a chain's oldest records, a verification whose window reaches back to the
+oldest **surviving** record of a tenant and application reports a violation there. That record was signed
+over the record retention removed, and nothing stored distinguishes retention from somebody deleting the
+front of the chain. Until retention leaves evidence of what it removed, verify windows that begin after
+your retention cutoff, and before treating a violation that names a partition's oldest surviving record
+as an incident, compare that record's timestamp with the cutoff.
+
+:::
 
 ### What deletes, and when
 
@@ -795,11 +954,11 @@ public async Task Should_Query_Events_By_Date_Range()
         StartDate = now.AddDays(-1),
         EndDate = now.AddDays(1)
     };
-    var results = await store.QueryAsync(query, CancellationToken.None);
+    var page = await store.QueryAsync(query, CancellationToken.None);
 
-    // Assert
-    results.ShouldHaveSingleItem();
-    results[0].Action.ShouldBe("Test.New");
+    // Assert -- QueryAsync returns an AuditPage; the events are on .Records
+    page.Records.ShouldHaveSingleItem();
+    page.Records[0].Action.ShouldBe("Test.New");
 }
 
 [Fact]
@@ -849,7 +1008,7 @@ public async Task Should_Detect_Tampering()
 Elasticsearch and OpenSearch are **audit sinks** -- write-only, search-optimized projections. They do **not** implement `IAuditStore` and cannot provide tamper-evident hash chain verification.
 :::
 
-Only backends that can guarantee monotonic sequencing, document immutability, and transactional atomicity qualify as `IAuditStore` implementations:
+Only backends that can guarantee monotonic sequencing, DETECTION OF MODIFICATION, and transactional atomicity qualify as `IAuditStore` implementations:
 
 **What the framework provides is detection, not prevention.** Both SQL stores chain each record to its
 predecessor with a keyed HMAC over a database-generated sequence, so a modified, inserted or removed record
@@ -877,15 +1036,65 @@ nothing; neither issues a `DENY` or `REVOKE`.
 ```mermaid
 flowchart LR
     AE[Audit Events] --> SQL["SqlServerAuditStore<br/>(compliance, hash-chained)"]
-    AE --> ES["ElasticsearchAuditExporter<br/>(search, dashboards)"]
-    AE --> OS["OpenSearchAuditExporter<br/>(search, dashboards)"]
+    SQL --> J["AddSqlServerAuditExport<br/>(outbox + background forwarder)"]
+    J --> ES["ElasticsearchAuditExporter<br/>(search, dashboards)"]
+    J --> OS["OpenSearchAuditExporter<br/>(search, dashboards)"]
 
     SQL --> V[Verify Chain Integrity]
     ES --> K[Kibana / Dashboards]
     OS --> OSD[OpenSearch Dashboards]
 ```
 
-Consumers who need both compliance **and** search should register SQL as their `IAuditStore` and ES/OS as an `IAuditLogExporter`. The exporter receives copies for fast full-text search, dashboards, and alerting. SQL is the source of truth for chain verification and regulatory compliance.
+Consumers who need both compliance **and** search should register SQL as their `IAuditStore` and ES/OS as an `IAuditLogExporter`. SQL is the source of truth for chain verification and regulatory compliance.
+
+### Durable export to your SIEM (SQL Server)
+
+Registering an exporter (`AddSplunkAuditExporter`, `AddDatadogAuditExporter`, `AddSentinelAuditExporter`,
+`AddAwsAuditExporter`, `AddGoogleCloudAuditExporter`, `AddElasticsearchAuditExporter`,
+`AddOpenSearchAuditExporter`) only makes an `IAuditLogExporter` resolvable. With the SQL Server store, add
+`AddSqlServerAuditExport`, and with the Postgres store `AddPostgresAuditExport`; every stored event is then
+delivered to every registered exporter:
+
+```csharp
+services.AddSqlServerAuditStore(o => o.ConnectionString = connectionString);
+services.AddSplunkAuditExporter(o => { /* ... */ });
+services.AddSqlServerAuditExport(o =>
+{
+    o.MaxAttempts = 10;                          // default; then the intent is dead-lettered
+    o.RetryBaseDelay = TimeSpan.FromSeconds(5);  // doubles per attempt, capped at one hour
+});
+```
+
+Postgres is the same with `AddPostgresAuditStore` and `AddPostgresAuditExport`; both take `AuditExportOptions`.
+Apply `scripts/002_CreateAuditExportOutbox.sql` from the provider package first; the host refuses to start
+without the outbox table.
+
+| Property | Behavior |
+|---|---|
+| Atomic | The audit row and one export intent per registered exporter commit in one transaction. A row is never stored without its intents, and an intent is never written for a row that was not stored. |
+| Isolated | An exporter's failure never fails or rolls back the audit write. Each exporter is delivered on its own sequence, so a slow or hung exporter delays only itself. |
+| At-least-once | An intent is removed only after its exporter reports success, so a crash or a lapsed lease can deliver an event twice. Treat `AuditEvent.EventId` as the idempotency key in your SIEM. |
+| Unordered | Retries reorder events. Do not rely on an exporter receiving events in the order they were written. |
+| Dead-letter | After `MaxAttempts` attempts the intent stays in the table with its dead-letter time and last error set and is not retried. Clear the dead-letter time and set attempts to 0 to replay it (`DeadLetteredAt`/`Attempts` on SQL Server, `dead_lettered_at`/`attempts` on Postgres). |
+| Retention | Purging an event deletes its export intents with it. |
+
+The exporter set is read once at startup: an event is queued for the exporters registered when it was
+written, and a host only delivers to exporters it has, so during a rolling deploy an intent for a newly added
+exporter waits for a host that has it. Each exporter call is abandoned after `LeaseDuration` (default five
+minutes), which must exceed your slowest exporter call. Exporter names must be 1 to 200 characters.
+
+:::warning Other stores do not forward
+Only the SQL Server and Postgres stores forward. With the in-memory store or your own `IAuditStore`, the
+framework does not call your exporters: drive them from a job you own that reads the store from a persisted
+cursor and advances it only after each exporter acknowledges.
+:::
+
+:::note Exporters receive what the store holds
+With the encrypting audit store decorator in front of the store, the encrypted fields (actor id and IP address
+by default) reach your exporters as ciphertext. This is by design: a SIEM is a third-party sink, and sending it
+decrypted personal data would undo the minimisation the encryption provides. There is no option to export
+plaintext.
+:::
 
 ## Audit Event Annotations
 
@@ -981,6 +1190,12 @@ var annotationId = await _annotations.AnnotateAsync(
     "Verified with finance team -- legitimate transaction",
     ct);
 ```
+
+A successful return identifies the note created by the store. On SQL Server, the event must exist
+in the caller's tenant scope; missing and out-of-scope events both throw `InvalidOperationException`
+with the same message. No annotation ID or successful annotation meta-audit entry is produced for
+that refusal. SQL execution errors and cancellation propagate. The in-memory provider stores its
+own annotations and does not acquire a dependency on an external parent-event lookup.
 
 ### Querying by Annotation
 
@@ -1118,11 +1333,11 @@ services.AddAuditContext(options =>
 `AssertAsync` records an audit event only when the condition is `true`. When `false`, it returns `null` with zero I/O overhead.
 
 ```csharp
-public sealed class ProcessOrderHandler : IDispatchHandler<ProcessOrder>
+public sealed class ProcessOrderHandler : IActionHandler<ProcessOrder>
 {
     private readonly IAuditContext _audit;
 
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask HandleAsync(
         ProcessOrder message,
         IMessageContext context,
         CancellationToken ct)

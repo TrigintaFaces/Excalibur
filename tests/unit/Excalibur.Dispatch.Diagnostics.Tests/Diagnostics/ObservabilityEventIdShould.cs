@@ -188,7 +188,6 @@ public sealed class ObservabilityEventIdShould : UnitTestBase
 		ObservabilityEventId.SpanStarted.ShouldBeInRange(80400, 80499);
 		ObservabilityEventId.SpanCompleted.ShouldBeInRange(80400, 80499);
 		ObservabilityEventId.TraceExported.ShouldBeInRange(80400, 80499);
-		ObservabilityEventId.TraceSampled.ShouldBeInRange(80400, 80499);
 		ObservabilityEventId.TraceDropped.ShouldBeInRange(80400, 80499);
 	}
 
@@ -344,7 +343,6 @@ public sealed class ObservabilityEventIdShould : UnitTestBase
 			ObservabilityEventId.SpanStarted,
 			ObservabilityEventId.SpanCompleted,
 			ObservabilityEventId.TraceExported,
-			ObservabilityEventId.TraceSampled,
 			ObservabilityEventId.TraceDropped,
 
 			// Health Checks (80500-80599)

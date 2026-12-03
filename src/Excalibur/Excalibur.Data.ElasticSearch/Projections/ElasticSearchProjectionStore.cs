@@ -436,6 +436,92 @@ public sealed partial class ElasticSearchProjectionStore<
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// One delete-by-query over this projection's index that spares retirement markers. A version conflict
+	/// (a document written while the delete ran) fails the call rather than being skipped. With a fencing
+	/// token, the fence document is advanced by compare-and-set first and a higher recorded token refuses the
+	/// clear. Elasticsearch has no transaction spanning two documents, so the delete-by-query itself is not
+	/// conditional on the fence: a clear that advanced the fence and then stalled before its delete is not
+	/// stopped by a newer clear.
+	/// </remarks>
+	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		var query = BuildQuery(null);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		if (fencingToken is { } token && !await AdvanceRebuildFenceAsync(token, cancellationToken).ConfigureAwait(false))
+		{
+			return false;
+		}
+
+		var response = await _client!
+			.DeleteByQueryAsync<TProjection>(d => d.Indices(_indexName).Query(query).Refresh(true), cancellationToken)
+			.ConfigureAwait(false);
+		if (!response.IsValidResponse || response.Failures is { Count: > 0 })
+		{
+			throw new ElasticsearchSearchException(
+				_indexName,
+				typeof(TProjection),
+				response.ApiCallDetails?.ToString() ?? "Clearing the projection index failed.",
+				response.ApiCallDetails?.OriginalException);
+		}
+
+		return true;
+	}
+
+	private async Task<bool> AdvanceRebuildFenceAsync(long token, CancellationToken cancellationToken)
+	{
+		for (var attempt = 0; attempt < ConditionalWriteAttempts; attempt++)
+		{
+			var current = await _client!.GetAsync<JsonNode>(new GetRequest(_indexName, RebuildFenceId), cancellationToken)
+				.ConfigureAwait(false);
+			if (current.Found && current.Source is JsonObject source && source[RebuildFenceField] is { } recorded
+				&& token < recorded.GetValue<long>())
+			{
+				return false;
+			}
+
+			var fence = new JsonObject { [PositionField] = ProjectionPosition.RetiredSentinel, [RebuildFenceField] = token };
+			var written = await _client.IndexAsync(fence, r =>
+			{
+				r.Index(_indexName).Id(RebuildFenceId).Refresh(WriteRefresh);
+				if (current.Found && current.SeqNo is { } sequence && current.PrimaryTerm is { } term)
+				{
+					r.IfSeqNo(sequence).IfPrimaryTerm(term);
+				}
+				else
+				{
+					r.OpType(OpType.Create);
+				}
+			}, cancellationToken).ConfigureAwait(false);
+			if (written.IsValidResponse) { return true; }
+			if (!IsVersionConflict(written)) { throw IndexingFailure(written); }
+		}
+
+		throw new InvalidOperationException("The rebuild fence kept changing while this clear tried to advance it.");
+	}
+
+	/// <summary>Whether a write presenting <paramref name="token"/> is refused: the index records a higher token, or records none. Read in real time.</summary>
+	private async Task<bool> IsFencedAsync(long token, CancellationToken cancellationToken) =>
+		// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
+		await GetRebuildFenceAsync(cancellationToken).ConfigureAwait(false) is not { } recorded || token < recorded;
+
+	/// <inheritdoc />
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		var current = await _client!.GetAsync<JsonNode>(new GetRequest(_indexName, RebuildFenceId), cancellationToken)
+			.ConfigureAwait(false);
+		return current.Found && current.Source is JsonObject source && source[RebuildFenceField] is { } recorded
+			? recorded.GetValue<long>()
+			: null;
+	}
+
+	private const string RebuildFenceId = "_excalibur_rebuild_fence";
+	private const string RebuildFenceField = "excaliburRebuildFence";
+
+	/// <inheritdoc/>
 	public ValueTask DisposeAsync()
 	{
 		if (_disposed)
@@ -963,6 +1049,10 @@ public sealed partial class ElasticSearchProjectionStore<
         public Task<TProjection?> GetByIdAsync(string id, CancellationToken token) => store.GetByIdAsyncCore(id, token, effectiveTypeInfo);
         public Task<(TProjection? Projection, ProjectionPosition Position)> GetWithPositionAsync(string id, CancellationToken token) => store.GetWithPositionAsyncCore(id, token, effectiveTypeInfo);
         public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection state, long? expected, long next, CancellationToken token) => store.UpsertAtPositionAsyncCore(id, state, expected, next, token, effectiveTypeInfo);
+        public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection state, long? expected, long next, long fencingToken, CancellationToken token) =>
+            await store.IsFencedAsync(fencingToken, token).ConfigureAwait(false)
+                ? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null)
+                : await store.UpsertAtPositionAsyncCore(id, state, expected, next, token, effectiveTypeInfo).ConfigureAwait(false);
         public Task<ProjectionRefoldResult> RefoldAtPositionAsync(string id, TProjection state, long position, CancellationToken token) => store.RefoldAtPositionAsyncCore(id, state, position, token, effectiveTypeInfo);
         public Task UpsertUnnumberedAsync(string id, TProjection state, CancellationToken token) => store.UpsertUnnumberedAsyncCore(id, state, token, effectiveTypeInfo);
     }
@@ -1158,6 +1248,25 @@ public sealed partial class ElasticSearchProjectionStore<
 		long newPosition,
 		CancellationToken cancellationToken) =>
         UpsertAtPositionAsyncCore(id, projection, expectedPosition, newPosition, cancellationToken);
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// <b>The fence is checked before the write and not atomically with it</b>, because a document store without
+	/// multi-document transactions cannot condition one document's write on another's. A clear that commits between the
+	/// check and the write is not detected; the write lands after the clear.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		await IsFencedAsync(fencingToken, cancellationToken).ConfigureAwait(false)
+			? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null)
+			: await UpsertAtPositionAsyncCore(id, projection, expectedPosition, newPosition, cancellationToken).ConfigureAwait(false);
 
 	private async Task<ProjectionAdvanceResult> UpsertAtPositionAsyncCore(
 		string id,

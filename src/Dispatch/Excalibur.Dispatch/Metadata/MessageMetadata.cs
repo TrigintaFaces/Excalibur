@@ -377,16 +377,57 @@ public sealed record MessageMetadata : IMessageMetadata
 	}
 
 	/// <summary>
-	/// Creates a new metadata instance with default values.
+	/// Creates a new metadata instance with default values, for the message identity the caller supplies.
 	/// </summary>
-	/// <returns> A new <see cref="MessageMetadata" /> instance with default values. </returns>
-	public static MessageMetadata CreateDefault()
+	/// <param name="messageId">
+	/// The message's own identity. It MUST be invariant across deliveries of the same message -- the same
+	/// message redelivered must present the same value -- because deduplication keys on it.
+	/// </param>
+	/// <param name="correlationId">
+	/// The correlation scope this message belongs to, or <see langword="null" /> to start a new scope
+	/// rooted at this message, which is the common case for a message that originates work.
+	/// </param>
+	/// <returns> A new <see cref="MessageMetadata" /> instance carrying that identity and default values. </returns>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="messageId" /> is <see langword="null" />, empty or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// <b>This method takes the identity rather than minting one, and that is the whole point of the
+	/// parameter.</b> It previously generated a GUID and assigned it to both the message id and the
+	/// correlation id. Every other field here is a defensible default -- a content type, a serializer
+	/// version -- because it describes how the message is ENCODED, which a factory can know. An identity
+	/// is different in kind: it describes WHICH message this is, which a factory cannot know.
+	/// </para>
+	/// <para>
+	/// <b>Why that mattered rather than merely being untidy.</b> Deduplication keys on the message
+	/// identity, and what it needs is a property of the VALUE -- invariance across deliveries -- not a
+	/// property of the write. A minted value satisfies "somebody set this" and fails "the same message
+	/// presents the same value", so a redelivery arrived under a fresh key, no duplicate was ever
+	/// recognised, the handler ran a second time, and the dispatch reported success. Nothing downstream
+	/// could learn otherwise, which is this framework's worst failure class. A default that cannot be
+	/// right is worse than a parameter the caller must think about.
+	/// </para>
+	/// <para>
+	/// <b>Where to get a value.</b> Use the identity the message already carries -- a broker's own message
+	/// id, a business key such as an order number, or a deterministic digest of the payload. If the
+	/// message genuinely has no stable identity, it cannot be deduplicated by any means, and minting a
+	/// value here would hide that rather than fix it.
+	/// </para>
+	/// </remarks>
+	public static MessageMetadata CreateDefault(string messageId, string? correlationId = null)
 	{
-		var messageId = Guid.NewGuid().ToString();
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
 		return new MessageMetadata
 		{
 			MessageId = messageId,
-			CorrelationId = messageId,
+
+			// Defaulting the correlation scope to the message's own identity is correct and is NOT the
+			// defect that was here: a message originating work is the root of its own trace. What was wrong
+			// is that the value being shared was INVENTED, so the two fields were indistinguishable from
+			// each other AND from a single delivery. Rooted at a real identity, the aliasing is meaningful.
+			CorrelationId = correlationId ?? messageId,
 			MessageType = "Unknown",
 			ContentType = "application/json",
 			CreatedTimestampUtc = DateTimeOffset.UtcNow,

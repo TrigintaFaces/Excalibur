@@ -13,6 +13,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
+using Polly;
+
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -30,16 +32,18 @@ public static class PollyResilienceServiceCollectionExtensions
 		"Configuration binding may reference types not preserved during trimming. Ensure options types are annotated with DynamicallyAccessedMembers.")]
 	[RequiresDynamicCode(
 		"Configuration binding for resilience settings requires dynamic code generation for property reflection and value conversion.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddPollyResilience(
 		this IServiceCollection services,
 		IConfiguration? configuration = null)
 	{
-		// Core resilience services
-		services.TryAddTransient<PollyRetryPolicyAdapter>();
+		// Core resilience services. Every adapter builds its pipeline from Polly's registry builder, which
+		// carries the container's TimeProvider and Polly's telemetry.
+		_ = services.AddResiliencePipelineRegistry<string>();
+		services.TryAddTransient(static sp => new PollyRetryPolicyAdapter(
+			sp.GetRequiredService<IOptions<PollyRetryOptions>>().Value,
+			"default",
+			sp.GetService<ILogger<PollyRetryPolicyAdapter>>(),
+			ResiliencePipelineBuilders.From(sp)));
 		_ = services.AddOptions<PollyRetryOptions>().ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<PollyRetryOptions>, RetryOptionsValidator>());
@@ -116,7 +120,8 @@ public static class PollyResilienceServiceCollectionExtensions
 			new PollyCircuitBreakerPolicyAdapter(
 				sp.GetRequiredService<IOptionsMonitor<CircuitBreakerOptions>>().Get((string)key!),
 				(string)key!,
-				sp.GetService<ILogger<PollyCircuitBreakerPolicyAdapter>>()));
+				sp.GetService<ILogger<PollyCircuitBreakerPolicyAdapter>>(),
+				ResiliencePipelineBuilders.From(sp)));
 
 		return services;
 	}
@@ -157,8 +162,10 @@ public static class PollyResilienceServiceCollectionExtensions
 			var monitor = sp.GetRequiredService<IOptionsMonitor<PollyRetryOptions>>();
 			var logger = sp.GetService<ILogger<PollyRetryPolicyAdapter>>();
 			return new PollyRetryPolicyAdapter(
-				Microsoft.Extensions.Options.Options.Create(monitor.Get((string)key!)),
-				logger);
+				monitor.Get((string)key!),
+				(string)key!,
+				logger,
+				ResiliencePipelineBuilders.From(sp));
 		}});
 
 
@@ -207,8 +214,10 @@ public static class PollyResilienceServiceCollectionExtensions
 			var monitor = sp.GetRequiredService<IOptionsMonitor<PollyRetryOptions>>();
 			var logger = sp.GetService<ILogger<PollyRetryPolicyAdapter>>();
 			return new PollyRetryPolicyAdapter(
-				Microsoft.Extensions.Options.Options.Create(monitor.Get((string)key!)),
-				logger);
+				monitor.Get((string)key!),
+				(string)key!,
+				logger,
+				ResiliencePipelineBuilders.From(sp));
 		}});
 
 
@@ -242,7 +251,8 @@ public static class PollyResilienceServiceCollectionExtensions
 			new BulkheadPolicy(
 				(string)key!,
 				sp.GetRequiredService<IOptionsMonitor<BulkheadOptions>>().Get((string)key!),
-				sp.GetService<ILogger<BulkheadPolicy>>()));
+				sp.GetService<ILogger<BulkheadPolicy>>(),
+				ResiliencePipelineBuilders.From(sp)));
 
 		return services;
 	}

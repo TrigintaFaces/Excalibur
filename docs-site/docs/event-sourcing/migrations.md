@@ -219,6 +219,10 @@ CREATE TABLE [dbo].[Events] (
     -- Assigned by the STORE, not the database: allocated from the [dbo].[EventsPosition] counter
     -- row inside the appending transaction. See that table below for why.
     [Position] BIGINT NOT NULL,
+    -- Original append ownership survives payload archival and erasure.
+    [BatchFirstPosition] BIGINT NOT NULL,
+    [BatchEventCount] INT NOT NULL,
+    [AppendKind] TINYINT NOT NULL,
     [EventId] NVARCHAR(256) NOT NULL,
     [AggregateId] NVARCHAR(256) NOT NULL,
     [AggregateType] NVARCHAR(256) NOT NULL,
@@ -279,6 +283,10 @@ CREATE TABLE events (
     -- sequence non-transactionally, so an aborted append would burn a value and leave a permanent
     -- hole that a tailing subscriber cannot distinguish from an append still in flight.
     position BIGINT PRIMARY KEY,
+    -- NULL denotes historical rows with no proven append boundary. New appends stamp all three.
+    batch_first_position BIGINT NULL,
+    batch_event_count INTEGER NULL,
+    append_kind SMALLINT NULL,
     event_id VARCHAR(256) NOT NULL,
     aggregate_id VARCHAR(256) NOT NULL,
     aggregate_type VARCHAR(256) NOT NULL,
@@ -448,12 +456,15 @@ services.Configure<SqlServerMigratorOptions>(options =>
 ```csharp
 services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
     es.UsePostgres(pg => pg.ConnectionString(connectionString))));
-services.AddHostedService<PostgresMigrationHostedService>();
 
-services.Configure<PostgresMigratorOptions>(options =>
+// With no MigrationAssembly/MigrationNamespace, the migrator applies the package's own embedded schema,
+// plus the embedded schema of every Excalibur Postgres outbox, inbox and saga store registered in the
+// same container (default schema and table names; the single-tenant inbox script). Set both to run your
+// own scripts instead.
+services.AddPostgresMigrator(options =>
 {
+    options.ConnectionString = connectionString;
     options.AutoMigrateOnStartup = true;
-    options.MigrationNamespace = "MyApp.Migrations";
 });
 ```
 

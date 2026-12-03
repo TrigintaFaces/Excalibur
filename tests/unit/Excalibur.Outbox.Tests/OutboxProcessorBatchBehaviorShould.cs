@@ -217,7 +217,7 @@ public sealed class OutboxProcessorBatchBehaviorShould : UnitTestBase
 			options ?? CreateParallelOptions(maxAttempts: 3),
 			outboxStore ?? CapabilityHonouringFakes.OutboxStore(fake => fake.Implements<IDeadLetterableOutboxStore>().Implements<IClaimScopedOutboxStore>().Implements<IClaimScopedDeadLetterableOutboxStore>()),
 			serializer ?? new DispatchJsonSerializer(),
-			serviceProvider ?? A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(serviceProvider ?? A.Fake<IServiceProvider>()),
 			logger ?? NullLogger<OutboxProcessor>.Instance,
 
 			envelopeDeserializer: null,

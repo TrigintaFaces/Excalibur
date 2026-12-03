@@ -53,4 +53,31 @@ public sealed class WorkflowOptions
 	/// never downgrades an explicit resolver supplied to the metadata registration overload.
 	/// </value>
 	public IJsonTypeInfoResolver? PayloadTypeInfoResolver { get; set; }
+
+	/// <summary>
+	/// Gets or sets the lease an episode holds on its instance. The lease is renewed at half its period, and
+	/// an episode whose renewal fails is cancelled.
+	/// </summary>
+	/// <value>One minute by default.</value>
+	public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(1);
+
+	/// <summary>
+	/// Gets or sets how often the hosted pump looks for due instances.
+	/// </summary>
+	/// <value>One second by default.</value>
+	public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+	/// <summary>
+	/// Gets or sets how many episodes the hosted pump runs at once.
+	/// </summary>
+	/// <value>Sixteen by default.</value>
+	public int MaxConcurrentEpisodes { get; set; } = 16;
+
+	/// <summary>
+	/// Gets or sets how long an instance waits before it is retried after an engine condition: a journal
+	/// conflict, a store fault, a missing definition version, non-determinism after a deploy, or shutdown.
+	/// Engine conditions never terminate an instance.
+	/// </summary>
+	/// <value>Thirty seconds by default.</value>
+	public TimeSpan EngineErrorRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
 }

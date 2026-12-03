@@ -146,25 +146,10 @@ internal sealed class MongoDbSnapshotDocument
 			CreatedAt = new DateTimeOffset(CreatedAt, TimeSpan.Zero)
 		};
 
-#pragma warning disable IL2026, IL3050 // AOT: metadata serialization uses reflection-based JSON for Dictionary<string, object>
-	private static byte[]? SerializeMetadata(IDictionary<string, object>? metadata)
-	{
-		if (metadata == null || metadata.Count == 0)
-		{
-			return null;
-		}
+	// An empty dictionary is stored as no metadata at all, so it reads back as null.
+	private static byte[]? SerializeMetadata(IDictionary<string, object>? metadata) =>
+		metadata is null || metadata.Count == 0 ? null : MongoDbSnapshotMetadataJson.Serialize(metadata);
 
-		return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(metadata);
-	}
-
-	private static IDictionary<string, object>? DeserializeMetadata(byte[]? data)
-	{
-		if (data == null || data.Length == 0)
-		{
-			return null;
-		}
-
-		return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(data);
-	}
-#pragma warning restore IL2026, IL3050
+	private static IDictionary<string, object>? DeserializeMetadata(byte[]? data) =>
+		data is null || data.Length == 0 ? null : MongoDbSnapshotMetadataJson.Deserialize(data);
 }

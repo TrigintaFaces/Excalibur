@@ -16,6 +16,32 @@ namespace Excalibur.Outbox.Tests.SqlServer;
 public sealed class SqlServerTransactionalPreparationShould
 {
     [Fact]
+    public async Task SeparateOrdinaryCommitAuthorityAndFreezeItsAdmissionAndMetadata()
+    {
+        var store = Create(new SqlServerOutboxOptions());
+        var message = new OutboundMessage("type", [1, 2], "destination") { Id = "ordinary-freeze" };
+        var header = new PreparationHeader { Text = "original" };
+        message.Headers["nested"] = header;
+        var expiry = new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)).AddTicks(1234567);
+        var ordinary = await Facet<IOutboxPreparer>(store).PrepareMessageAsync(message, expiry, CancellationToken.None);
+        var transactionOnly = await Facet<ITransactionalOutboxPreparer>(store).PrepareMessageAsync(message, CancellationToken.None);
+        (ordinary is IPreparedTransactionalOutboxWrite).ShouldBeFalse();
+        (transactionOnly is IPreparedOutboxStage).ShouldBeFalse();
+        ordinary.AdmissionExpiresAt.ShouldBe(expiry.ToUniversalTime());
+        var expected = ordinary.GetCanonicalWireBytes();
+        header.Text = "changed";
+        message.Payload[0] = 99;
+        message.Id = "changed-id";
+        ordinary.MessageId.ShouldBe("ordinary-freeze");
+        ordinary.GetCanonicalWireBytes().ShouldBe(expected);
+        var returned = ordinary.GetCanonicalWireBytes();
+        returned[0] ^= 255;
+        ordinary.GetCanonicalWireBytes().ShouldBe(expected);
+        var unknown = new UnknownPayloadDecoration(store);
+        unknown.GetService(typeof(IOutboxPreparer)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task FreezeActualHeadersBodyTransportTenantAndTablesBeforeTransformWaitWithoutOpeningConnection()
     {
         var options = new SqlServerOutboxOptions();
@@ -25,7 +51,7 @@ public sealed class SqlServerTransactionalPreparationShould
         var header = new PreparationHeader { Text = "before-\u03bb" };
         var message = new OutboundMessage("type", [1, 2, 3], "destination")
         {
-            Id = "stable-prepared-id", TenantId = "tenantA ", CorrelationId = "before-correlation", CausationId = "before-cause",
+            Id = "stable-prepared-id", TenantId = "tenantA", CorrelationId = "before-correlation", CausationId = "before-cause",
             PartitionKey = "partition", GroupKey = "group", SequenceNumber = 7, IsMultiTransport = true, TargetTransports = "one"
         };
         message.Headers["custom"] = header;
@@ -40,7 +66,7 @@ public sealed class SqlServerTransactionalPreparationShould
         var pending = transform.PrepareMessageWithPayloadTransformAsync(message, async (bytes, tenant, token) =>
         {
             calls++; entered.TrySetResult();
-            bytes.ToArray().ShouldBe(new byte[] { 1, 2, 3 }); tenant.ShouldBe("tenantA "); await release.Task.WaitAsync(token); return returned;
+            bytes.ToArray().ShouldBe(new byte[] { 1, 2, 3 }); tenant.ShouldBe("tenantA"); await release.Task.WaitAsync(token); return returned;
         }, deadline.Token).AsTask();
         try
         {
@@ -50,7 +76,7 @@ public sealed class SqlServerTransactionalPreparationShould
         }
         finally { release.TrySetResult(); }
         var prepared = await pending.WaitAsync(deadline.Token);
-        prepared.TenantId.ShouldBe("tenantA "); prepared.MessageId.ShouldBe("stable-prepared-id");
+        prepared.TenantId.ShouldBe("tenantA"); prepared.MessageId.ShouldBe("stable-prepared-id");
         returned[0] = 77; prepared.GetCanonicalWireBytes().ShouldBe(expected); calls.ShouldBe(1);
         var borrowedResult = prepared.GetCanonicalWireBytes(); borrowedResult[0] ^= 255;
         prepared.GetCanonicalWireBytes().ShouldBe(expected);

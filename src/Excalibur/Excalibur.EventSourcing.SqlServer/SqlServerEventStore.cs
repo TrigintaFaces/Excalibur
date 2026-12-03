@@ -11,7 +11,6 @@ using Excalibur.Data.Observability;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Serialization;
-using Excalibur.Dispatch.Serialization.MemoryPack;
 using Excalibur.EventSourcing.Observability;
 using Excalibur.EventSourcing.Sharding;
 using Excalibur.EventSourcing.SqlServer.Requests;
@@ -37,28 +36,16 @@ namespace Excalibur.EventSourcing.SqlServer;
 /// </list>
 /// </para>
 /// <para>
-/// Supports pluggable serialization via <see cref="IPayloadSerializer"/> for event payloads,
-/// with backward compatibility for existing JSON-serialized events.
+/// Events arrive already serialized as <see cref="EventData"/>, and their payload and metadata bytes are
+/// stored exactly as given.
 /// </para>
 /// </remarks>
 [SuppressMessage("Maintainability", "CA1506", Justification = "The SQL provider integrates its single-append operation context at both atomic commit paths; splitting the commit boundary would obscure the invariant.")]
 public sealed partial class SqlServerEventStore : ITransactionalProjectionEventStore, IEventStore, IEventStoreErasure, ITransactionalEventStore, IEventStoreArchive, IEventStoreVersionProbe
 {
-	// Format markers for envelope detection
-	private const byte EnvelopeFormatMarker = 0x01;
-
 	private readonly Func<SqlConnection> _connectionFactory;
 	private readonly SqlServerEventStoreCapabilities _capabilities;
 	private readonly ILogger<SqlServerEventStore> _logger;
-	private readonly JsonSerializerOptions _jsonOptions;
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
-	private readonly ISerializer? _internalSerializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly string _schema;
 	private readonly string _table;
 
@@ -97,55 +84,11 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
 	/// <remarks>
 	/// This is the simple constructor for most users.
-	/// Use <see cref="SqlServerEventStore(Func{SqlConnection}, ILogger{SqlServerEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
+	/// Use <see cref="SqlServerEventStore(Func{SqlConnection}, ILogger{SqlServerEventStore}, ITenantContext, string, string)"/>
 	/// for advanced scenarios like multi-database setups or custom connection pooling.
 	/// </remarks>
 	public SqlServerEventStore(string connectionString, ILogger<SqlServerEventStore> logger, ITenantContext tenantContext)
-		: this(CreateConnectionFactory(connectionString), logger, tenantContext, null, null, "dbo", "EventStoreEvents", null, true)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="SqlServerEventStore"/> class with optional internal serializer.
-	/// </summary>
-	/// <param name="connectionString">The SQL Server connection string.</param>
-	/// <param name="logger">The logger instance.</param>
-	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <remarks>
-	/// This is the simple constructor for most users.
-	/// Use <see cref="SqlServerEventStore(Func{SqlConnection}, ILogger{SqlServerEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
-	/// for advanced scenarios like multi-database setups or custom connection pooling.
-	/// </remarks>
-	public SqlServerEventStore(
-		string connectionString,
-		ILogger<SqlServerEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer)
-		: this(CreateConnectionFactory(connectionString), logger, tenantContext, internalSerializer, null, "dbo", "EventStoreEvents", null, true)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="SqlServerEventStore"/> class with optional serializers.
-	/// </summary>
-	/// <param name="connectionString">The SQL Server connection string.</param>
-	/// <param name="logger">The logger instance.</param>
-	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	/// <remarks>
-	/// This is the simple constructor for most users.
-	/// Use <see cref="SqlServerEventStore(Func{SqlConnection}, ILogger{SqlServerEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
-	/// for advanced scenarios like multi-database setups or custom connection pooling.
-	/// </remarks>
-	public SqlServerEventStore(
-		string connectionString,
-		ILogger<SqlServerEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer)
-		: this(CreateConnectionFactory(connectionString), logger, tenantContext, internalSerializer, payloadSerializer, "dbo", "EventStoreEvents", null, true)
+		: this(CreateConnectionFactory(connectionString), logger, tenantContext, "dbo", "EventStoreEvents", true)
 	{
 	}
 
@@ -157,23 +100,13 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// The caller is responsible for ensuring the factory returns properly configured connections.
 	/// </param>
 	/// <param name="logger">The logger instance.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	/// <param name="schema">The schema name for the event store table. Default: "dbo".</param>
-	/// <param name="table">The event store table name. Default: "EventStoreEvents".</param>
 	/// <param name="tenantContext">
 	/// The ambient tenant context. Required: this store partitions rows by tenant, and it resolves that
 	/// partition from here, so there is no state in which the partition is undecided. A single-tenant host
 	/// receives the framework default context and operates as the one canonical tenant.
 	/// </param>
-	/// <param name="eventTypeInfoResolver">
-	/// An optional source-generated JSON type-info resolver covering the application's domain event types
-	/// and the runtime types of the values it places in
-	/// <see cref="Excalibur.Dispatch.IDomainEvent.Metadata"/>. Supplied, the store serializes without
-	/// reflection, which is what a native-AOT host published with reflection-based serialization disabled
-	/// requires. Omitted, the store serializes through the reflection-based serializer exactly as before, so
-	/// an existing caller is unaffected. The stored wire format is byte-identical either way.
-	/// </param>
+	/// <param name="schema">The schema name for the event store table. Default: "dbo".</param>
+	/// <param name="table">The event store table name. Default: "EventStoreEvents".</param>
 	/// <remarks>
 	/// <para>
 	/// This is the advanced constructor for scenarios that need custom connection management:
@@ -192,9 +125,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// new SqlServerEventStore(
 	///     () => (SqlConnection)domainDb.Connection,
 	///     logger,
-	///     tenantContext,
-	///     internalSerializer,
-	///     payloadSerializer);
+	///     tenantContext);
 	/// </code>
 	/// </para>
 	/// </remarks>
@@ -202,12 +133,9 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		Func<SqlConnection> connectionFactory,
 		ILogger<SqlServerEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer = null,
-		IPayloadSerializer? payloadSerializer = null,
 		string schema = "dbo",
-		string table = "EventStoreEvents",
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null)
-		: this(connectionFactory, logger, tenantContext, internalSerializer, payloadSerializer, schema, table, eventTypeInfoResolver, false)
+		string table = "EventStoreEvents")
+		: this(connectionFactory, logger, tenantContext, schema, table, false)
 	{
 	}
 
@@ -215,14 +143,11 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		Func<SqlConnection> connectionFactory,
 		ILogger<SqlServerEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer,
 		string schema,
 		string table,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver,
 		bool ownedPrimaryConnection)
-		: this(connectionFactory, logger, tenantContext, internalSerializer, payloadSerializer, schema, table,
-			eventTypeInfoResolver, new SqlServerEventStoreCapabilities(connectionFactory, schema, table, tenantContext, ownedPrimaryConnection))
+		: this(connectionFactory, logger, tenantContext, schema, table,
+			new SqlServerEventStoreCapabilities(connectionFactory, schema, table, tenantContext, ownedPrimaryConnection))
 	{
 	}
 
@@ -230,20 +155,13 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		Func<SqlConnection> connectionFactory,
 		ILogger<SqlServerEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer,
 		string schema,
 		string table,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver,
 		SqlServerEventStoreCapabilities capabilities)
 	{
 		_connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
 		_capabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_jsonOptions = Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions();
-		_hasEventTypeInfoResolver = Excalibur.Dispatch.EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, eventTypeInfoResolver);
-		_internalSerializer = internalSerializer;
-		_payloadSerializer = payloadSerializer;
 		_schema = schema;
 		_table = table;
 		_positionTable = table + "Position";
@@ -255,11 +173,8 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// <param name="connectionFactory">Factory returning a new closed connection on every invocation, owned and disposed by the store.</param>
 	/// <param name="logger">The logger instance.</param>
 	/// <param name="tenantContext">The tenant scope, checked again on each authoritative read.</param>
-	/// <param name="internalSerializer">Optional internal serializer.</param>
-	/// <param name="payloadSerializer">Optional payload serializer.</param>
 	/// <param name="schema">The event store schema.</param>
 	/// <param name="table">The event store table.</param>
-	/// <param name="eventTypeInfoResolver">Optional source-generated event type resolver.</param>
 	/// <returns>The configured event store.</returns>
 	/// <remarks>
 	/// Every connection must route to the same logical primary database as appends, without cached query
@@ -271,12 +186,9 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		Func<SqlConnection> connectionFactory,
 		ILogger<SqlServerEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer = null,
-		IPayloadSerializer? payloadSerializer = null,
 		string schema = "dbo",
-		string table = "EventStoreEvents",
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null) =>
-		new(connectionFactory, logger, tenantContext, internalSerializer, payloadSerializer, schema, table, eventTypeInfoResolver, true);
+		string table = "EventStoreEvents") =>
+		new(connectionFactory, logger, tenantContext, schema, table, true);
 
 	/// <summary>Resolves an optional capability supported by this configured store.</summary>
 	/// <param name="serviceType">The requested capability type.</param>
@@ -368,11 +280,36 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		}
 	}
 
+
+    private sealed record AppendBatch(IReadOnlyList<EventData> Events, IReadOnlyList<string> EventIds,
+        TenantScope Scope, byte Kind);
+
+    private AppendBatch CaptureAppend(IEnumerable<EventData> events, byte kind)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var scope = CurrentTenantScope;
+        var snapshot = events.ToArray();
+        var ids = new string[snapshot.Length];
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot[i]);
+            var id = snapshot[i].EventId;
+            ArgumentException.ThrowIfNullOrWhiteSpace(id);
+            if (!unique.Add(id))
+            {
+                throw new ArgumentException("An append must contain distinct event identifiers.", nameof(events));
+            }
+            ids[i] = id;
+        }
+        return new AppendBatch(snapshot, ids, scope, kind);
+    }
+
 	/// <inheritdoc/>
 	public async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -381,9 +318,8 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		// Performance optimization: - avoid ToList() when possible
-		// If already a collection with Count, use directly; otherwise materialize once
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		var batch = CaptureAppend(events, 0);
+		var eventList = batch.Events;
 
 		if (eventList.Count == 0)
 		{
@@ -394,7 +330,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		// The boundary must ENCLOSE the catch below, not sit inside it: the Unknown arm only fires for a
 		// fault that ESCAPES, and what lets a post-dispatch fault escape is the !state.Dispatched filter.
 		return await AppendCommitBoundary.ExecuteAsync(
-				state => AppendCoreAsync(state, aggregateId, aggregateType, eventList, expectedVersion, cancellationToken))
+				state => AppendCoreAsync(state, aggregateId, aggregateType, batch, expectedVersion, cancellationToken))
 			.ConfigureAwait(false);
 	}
 
@@ -403,10 +339,11 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		AppendBatch batch,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
+		var eventList = batch.Events;
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
 		SqlServerOperationContext.Current?.EnterAppend();
@@ -417,7 +354,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		try
 		{
 			var appendResult = await ExecuteAppendTransactionAsync(
-					state, aggregateId, aggregateType, eventList, expectedVersion, activity, cancellationToken)
+					state, aggregateId, aggregateType, batch, expectedVersion, activity, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (appendResult.IsConcurrencyConflict)
@@ -460,7 +397,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	public async ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		CancellationToken cancellationToken)
@@ -469,7 +406,10 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		var batch = CaptureAppend(events, 1);
+		var eventList = batch.Events;
 
 		if (eventList.Count == 0)
 		{
@@ -486,7 +426,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		try
 		{
 			var appendResult = await AppendCommitBoundary.ExecuteAsync(state => ExecuteAppendWithOutboxTransactionAsync(
-					aggregateId, aggregateType, eventList, expectedVersion, stageOutbox, activity, state, cancellationToken))
+					aggregateId, aggregateType, batch, expectedVersion, stageOutbox, activity, state, cancellationToken))
 				.ConfigureAwait(false);
 
 			if (appendResult.IsConcurrencyConflict)
@@ -515,19 +455,20 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	private async ValueTask<AppendResult> ExecuteAppendWithOutboxTransactionAsync(
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		AppendBatch batch,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		System.Diagnostics.Activity? activity,
         AppendCommitBoundary state,
 		CancellationToken cancellationToken)
 	{
+		var eventList = batch.Events;
 		// The store owns ONE connection and ONE transaction for the whole unit of work. The append and
 		// the outbox staging both run on this same SqlConnection/SqlTransaction, so a two-connection or
 		// two-transaction split (the atomicity bug this seam closes) is structurally impossible.
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-		SqlServerOperationContext.Current?.ValidateDestination(connection, _schema, _table, CurrentTenantScope.TenantId);
+		SqlServerOperationContext.Current?.ValidateDestination(connection, _schema, _table, batch.Scope.TenantId);
 
 		// READ COMMITTED, deliberately. The UNIQUE constraint is the concurrency control.
 		//
@@ -580,10 +521,11 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			// claim the same version between this SELECT and the INSERT below. That is expected, not a hole
 			// -- the INSERT then violates the unique constraint and is translated to a conflict below.
 			var currentVersion = await connection.ResolveAsync(
-					GetCurrentVersionRequest.CreateTyped(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					GetCurrentVersionRequest.CreateTyped(aggregateId, aggregateType, transaction, batch.Scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 
-			if (currentVersion != expectedVersion)
+			if (currentVersion != expectedVersion
+				|| await HasOwnedEventsAsync(connection, transaction, batch, cancellationToken).ConfigureAwait(false))
 			{
 				// Roll back immediately. Do NOT invoke stageOutbox on a conflict — nothing must be staged
 				// when the append is rejected (EC-K.2).
@@ -601,7 +543,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 				// Sound outside the transaction: the store is append-only, so once a row carrying event id e
 				// exists it exists in every later state. A stale read can only miss it, which yields the
 				// conflict we would have reported anyway.
-				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, batch, cancellationToken)
 					.ConfigureAwait(false);
 
 				if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
@@ -615,7 +557,9 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 				}
 
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-				return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
+				return currentVersion != expectedVersion
+                    ? AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion)
+                    : AppendResult.CreateFailure("One or more event identifiers belong to a different append; nothing was written.");
 			}
 
 			// Stage outbox messages on the SAME connection + SAME transaction. A throw here rolls the
@@ -639,12 +583,12 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			await stageOutbox(transaction, cancellationToken).ConfigureAwait(false);
 
 			var appended = await InsertEventsAsync(
-					connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+					connection, transaction, aggregateId, aggregateType, batch, currentVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (SqlServerOperationContext.Current is { } operation)
 			{
-				await operation.WriteReceiptAsync(connection, transaction, _schema, _table, CurrentTenantScope.TenantId,
+				await operation.WriteReceiptAsync(connection, transaction, _schema, _table, batch.Scope.TenantId,
 					aggregateId, aggregateType, appended, cancellationToken).ConfigureAwait(false);
 			}
 			state.MarkDispatched();
@@ -676,7 +620,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			// documented response to a conflict is reload-and-retry, which writes the same business event
 			// again at the NEXT version. The stream uniqueness key cannot stop that, because the version
 			// differs. The duplicate is then permanent, and every replay applies it twice.
-			var committed = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+			var committed = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, batch, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (committed is { CommittedCount: > 0 } landed && landed.LastVersion is { } committedVersion)
@@ -693,13 +637,16 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			}
 
 			var currentVersion = await ReadCurrentVersionAfterConflictAsync(
-				connection, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				connection, aggregateId, aggregateType, batch, cancellationToken).ConfigureAwait(false);
 
-			if (IsLostRace(ex, currentVersion, expectedVersion))
+			if (IsLostRace(ex, currentVersion, expectedVersion)
+				|| await IsOwnershipConflictAsync(ex, connection, batch, cancellationToken).ConfigureAwait(false))
 			{
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
 
-				return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
+				return currentVersion != expectedVersion
+                    ? AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion)
+                    : AppendResult.CreateFailure("One or more event identifiers belong to a different append; nothing was written.");
 			}
 
 			throw;
@@ -828,44 +775,33 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// must never replace the original fault with a new one.
 	/// </para>
 	/// <para>
-	/// <b>Its accuracy depends on the caller supplying event identifiers.</b> An event with no id
-	/// contributes nothing to the lookup, so an append made entirely of unidentified events falls back to
-	/// the ambiguous comparison. That is precisely why an identity constraint on (tenant, event id)
-	/// belongs beside this: the read-back makes the REPORT correct, and the constraint makes the
-	/// duplicate unwritable.
+	/// Recognition requires the complete original batch in its captured tenant and stream, including
+	/// its append kind. Entry validation rejects missing or duplicate identities. The database identity
+	/// constraint prevents overlapping batches from committing; an absent witness after commit dispatch
+	/// still cannot establish rollback.
 	/// </para>
 	/// </remarks>
 	/// <param name="connection">The open connection, whose transaction has already ended.</param>
-	/// <param name="eventList">The events this append attempted to write.</param>
+	/// <param name="batch">The captured append and tenant.</param>
+	/// <param name="aggregateId">The stream identifier.</param>
+	/// <param name="aggregateType">The stream type.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>What was observed, or <see langword="null"/> when the question could not be asked.</returns>
 	private async Task<CommittedAppendOutcome?> ReadCommittedAppendOutcomeAsync(
-		SqlConnection connection,
-		IReadOnlyCollection<IDomainEvent> eventList,
-		CancellationToken cancellationToken)
-	{
-		var eventIds = eventList
-			.Select(static e => e.EventId)
-			.Where(static id => !string.IsNullOrWhiteSpace(id))
-			.ToList();
-
-		if (eventIds.Count == 0)
-		{
-			return null;
-		}
-
-		try
-		{
-			return await connection.ResolveAsync(
-					new GetCommittedAppendOutcomeRequest(
-						eventIds, CurrentTenantScope, cancellationToken, _schema, _table))
-				.ConfigureAwait(false);
-		}
-		catch (Exception ex) when (ex is SqlException or OperationFailedException)
-		{
-			return null;
-		}
-	}
+        SqlConnection connection, string aggregateId, string aggregateType, AppendBatch batch,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connection.ResolveAsync(new GetCommittedAppendOutcomeRequest(
+                batch.EventIds, aggregateId, aggregateType, batch.Kind, batch.Scope, cancellationToken, _schema, _table))
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqlException or OperationFailedException)
+        {
+            return null;
+        }
+    }
 
 	/// <summary>
 	/// Re-reads the persisted version after a constraint conflict so the caller is told what it lost to.
@@ -873,6 +809,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 	/// <param name="connection"> The open connection, whose transaction has already been rolled back. </param>
 	/// <param name="aggregateId"> The aggregate whose stream conflicted. </param>
 	/// <param name="aggregateType"> The aggregate type whose stream conflicted. </param>
+	/// <param name="batch">The captured append and tenant.</param>
 	/// <param name="cancellationToken"> Cancellation token. </param>
 	/// <returns> The current persisted version, or <see langword="null"/> if it cannot be read. </returns>
 	/// <remarks>
@@ -898,6 +835,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		SqlConnection connection,
 		string aggregateId,
 		string aggregateType,
+		AppendBatch batch,
 		CancellationToken cancellationToken)
 	{
 		try
@@ -907,7 +845,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 						aggregateId,
 						aggregateType,
 						transaction: null,
-						CurrentTenantScope,
+						batch.Scope,
 						cancellationToken,
 						_schema,
 						_table))
@@ -929,14 +867,15 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		AppendBatch batch,
 		long expectedVersion,
 		System.Diagnostics.Activity? activity,
 		CancellationToken cancellationToken)
 	{
+		var eventList = batch.Events;
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-		SqlServerOperationContext.Current?.ValidateDestination(connection, _schema, _table, CurrentTenantScope.TenantId);
+		SqlServerOperationContext.Current?.ValidateDestination(connection, _schema, _table, batch.Scope.TenantId);
 
 		// READ COMMITTED for the same reason as the outbox-staging path above: the unique constraint on
 		// (AggregateId, AggregateType, Version, TenantId) already makes a duplicate unwritable, so
@@ -949,10 +888,11 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		{
 			// Advisory read — see the sibling path. A racing writer is caught by the constraint, not here.
 			var currentVersion = await connection.ResolveAsync(
-					GetCurrentVersionRequest.CreateTyped(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					GetCurrentVersionRequest.CreateTyped(aggregateId, aggregateType, transaction, batch.Scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 
-			if (currentVersion != expectedVersion)
+			if (currentVersion != expectedVersion
+				|| await HasOwnedEventsAsync(connection, transaction, batch, cancellationToken).ConfigureAwait(false))
 			{
 				// Explicit rollback rather than waiting for DisposeAsync.
 				await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -969,7 +909,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 				// Sound outside the transaction: the store is append-only, so once a row carrying event id e
 				// exists it exists in every later state. A stale read can only miss it, which yields the
 				// conflict we would have reported anyway.
-				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, batch, cancellationToken)
 					.ConfigureAwait(false);
 
 				if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
@@ -983,16 +923,18 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 				}
 
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-				return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
+				return currentVersion != expectedVersion
+                    ? AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion)
+                    : AppendResult.CreateFailure("One or more event identifiers belong to a different append; nothing was written.");
 			}
 
 			var appended = await InsertEventsAsync(
-					connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+					connection, transaction, aggregateId, aggregateType, batch, currentVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (SqlServerOperationContext.Current is { } operation)
 			{
-				await operation.WriteReceiptAsync(connection, transaction, _schema, _table, CurrentTenantScope.TenantId,
+				await operation.WriteReceiptAsync(connection, transaction, _schema, _table, batch.Scope.TenantId,
 					aggregateId, aggregateType, appended, cancellationToken).ConfigureAwait(false);
 			}
 			// Marked BEFORE the commit is sent, because from here on no fault can establish non-commit.
@@ -1024,7 +966,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			// documented response to a conflict is reload-and-retry, which writes the same business event
 			// again at the NEXT version. The stream uniqueness key cannot stop that, because the version
 			// differs. The duplicate is then permanent, and every replay applies it twice.
-			var committed = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+			var committed = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, batch, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (committed is { CommittedCount: > 0 } landed && landed.LastVersion is { } committedVersion)
@@ -1040,14 +982,24 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 				return AppendResult.CreateAlreadyCommitted(committedVersion, landed.FirstPosition, landed.LastPosition);
 			}
 
-			var currentVersion = await ReadCurrentVersionAfterConflictAsync(
-				connection, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+            // After dispatch, another writer's version is not evidence that our commit rolled back.
+            // Only the complete batch witness above may reconcile success; otherwise preserve Unknown.
+            if (state.Dispatched)
+            {
+                throw;
+            }
 
-			if (IsLostRace(ex, currentVersion, expectedVersion))
+			var currentVersion = await ReadCurrentVersionAfterConflictAsync(
+				connection, aggregateId, aggregateType, batch, cancellationToken).ConfigureAwait(false);
+
+			if (IsLostRace(ex, currentVersion, expectedVersion)
+				|| await IsOwnershipConflictAsync(ex, connection, batch, cancellationToken).ConfigureAwait(false))
 			{
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
 
-				return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
+				return currentVersion != expectedVersion
+                    ? AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion)
+                    : AppendResult.CreateFailure("One or more event identifiers belong to a different append; nothing was written.");
 			}
 
 			throw;
@@ -1060,15 +1012,65 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		}
 	}
 
+
+
+    private async Task<bool> IsOwnershipConflictAsync(Exception fault, SqlConnection connection,
+        AppendBatch batch, CancellationToken cancellationToken)
+    {
+        if (!IsStreamUniqueViolation(fault))
+        {
+            return false;
+        }
+        try
+        {
+            return await HasOwnedEventsAsync(connection, null, batch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqlException or OperationFailedException)
+        {
+            // An unavailable ownership read must not replace the original fault or prove conflict.
+            return false;
+        }
+    }
+
+    private async Task<bool> HasOwnedEventsAsync(SqlConnection connection, SqlTransaction? transaction,
+        AppendBatch batch, CancellationToken cancellationToken)
+    {
+        // Bound each command independently of the caller's total batch size. The unique key closes
+        // races after this advisory read; callbacks may only write inside the supplied transaction.
+        var table = SqlTableName.Format(_schema, _table);
+        foreach (var ids in batch.EventIds.Chunk(InsertEventsBatchRequest.MaxEventsPerStatement))
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            _ = command.Parameters.Add("@TenantId", SqlDbType.NVarChar, 64).Value = batch.Scope.TenantId;
+            var predicates = new string[ids.Length];
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var name = "@EventId" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                _ = command.Parameters.Add(name, SqlDbType.NVarChar, 255).Value = ids[i];
+                predicates[i] = $"(EventId = {name} AND DATALENGTH(EventId) = DATALENGTH({name}))";
+            }
+#pragma warning disable CA2100 // SqlTableName validates identifiers; generated parameter names contain only integer indices.
+            command.CommandText = $"SELECT TOP (1) 1 FROM {table} WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ({string.Join(" OR ", predicates)});";
+#pragma warning restore CA2100
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
 	private async ValueTask<AppendResult> InsertEventsAsync(
 		SqlConnection connection,
 		SqlTransaction transaction,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		AppendBatch batch,
 		long currentVersion,
 		CancellationToken cancellationToken)
 	{
+		var eventList = batch.Events;
 		var version = currentVersion;
 
 		// Build all event rows up front (assigning sequential versions), then insert them with one
@@ -1076,20 +1078,16 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		// per-event round-trip loop. The whole append remains atomic (single transaction), now with far
 		// fewer round-trips.
 		var rows = new List<EventInsertRow>(eventList.Count);
-		foreach (var named in eventList.AsNamedEvents())
+		foreach (var @event in eventList)
 		{
-			var (@event, eventTypeName) = named;
 			version++;
-			var eventData = SerializeEventWithEnvelopeSupport(named, aggregateId, aggregateType, version);
-			var metadata = @event.Metadata != null ? SerializeMetadata(@event.Metadata) : null;
-
 			rows.Add(new EventInsertRow(
-				@event.EventId,
+				batch.EventIds[rows.Count],
 				aggregateId,
 				aggregateType,
-				eventTypeName,
-				eventData,
-				metadata,
+				@event.EventType,
+				EventDataBytes.Of(@event.Data),
+				EventDataBytes.Of(@event.Metadata),
 				version,
 				@event.OccurredAt));
 		}
@@ -1117,11 +1115,12 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 					rows.GetRange(0, firstChunkSize),
 					rows.Count,
 					transaction,
-					CurrentTenantScope,
+					batch.Scope,
 					cancellationToken,
 					_schema,
 					_table,
-					_positionTable))
+					_positionTable,
+					batch.Kind))
 			.ConfigureAwait(false);
 
 		// Any REMAINING chunks — only for an append larger than one statement — are written with positions
@@ -1143,7 +1142,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			}
 
 			_ = await connection.ResolveAsync(
-					new InsertEventsBatchRequest(chunk, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					new InsertEventsBatchRequest(chunk, firstPosition, rows.Count, batch.Kind, transaction, batch.Scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 		}
 
@@ -1168,10 +1167,9 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		Exception ex,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList)
+		IReadOnlyCollection<EventData> eventList)
 	{
-		var correlationId = ExtractCorrelationId(eventList);
-		var messageId = ExtractEventId(eventList);
+		var messageId = eventList.Count == 0 ? null : eventList.First().EventId;
 
 		using var scope = WriteStoreTelemetry.BeginLogScope(
 			_logger,
@@ -1179,7 +1177,7 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 			WriteStoreTelemetry.Providers.SqlServer,
 			"append",
 			messageId,
-			correlationId);
+			correlationId: null);
 		_logger.LogError(ex, "Failed to append events to {AggregateType}/{AggregateId}", aggregateType, aggregateId);
 	}
 
@@ -1212,115 +1210,6 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		}
 
 		return sb.ToString();
-	}
-
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
-	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
-		{
-			if (@event.CorrelationId is { } correlationId)
-			{
-				return correlationId;
-			}
-		}
-
-		return null;
-	}
-
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
-	{
-		foreach (var @event in events)
-		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
-			{
-				return @event.EventId;
-			}
-		}
-
-		return null;
-	}
-
-	/// <summary>
-	/// Serializes a domain event using the configured serializer.
-	/// Uses <see cref="IPayloadSerializer"/> when available,
-	/// otherwise falls back to System.Text.Json.
-	/// </summary>
-	private byte[] SerializeEvent(IDomainEvent @event, string? aggregateId, string? aggregateType)
-	{
-		if (_payloadSerializer != null)
-		{
-			return _payloadSerializer.Serialize(@event);
-		}
-
-		// Fallback to System.Text.Json for backward compatibility
-		if (_hasEventTypeInfoResolver) { return ResolvedEventPayload.Serialize(@event, _jsonOptions, aggregateId, aggregateType); }
-		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
-		{
-			throw new InvalidOperationException("Reflection-disabled serialization requires SqlServerEventSourcingOptions.EventTypeInfoResolver.");
-		}
-		// The guarded JIT fallback shares the frozen canonical metadata cache. Native callers
-		// must use the host-supplied resolver above; arbitrary reflection is not made AOT-safe here.
-		return JsonSerializer.SerializeToUtf8Bytes(@event,
-			Excalibur.Dispatch.EventSerializationDefaults.Canonical.GetTypeInfo(@event.GetType()));
-	}
-
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata)
-	{
-		if (_hasEventTypeInfoResolver) { return Excalibur.Dispatch.EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions); }
-		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
-		{
-			throw new InvalidOperationException("Reflection-disabled serialization requires SqlServerEventSourcingOptions.EventTypeInfoResolver.");
-		}
-		return JsonSerializer.SerializeToUtf8Bytes(metadata,
-			Excalibur.Dispatch.EventSerializationDefaults.Canonical.GetTypeInfo(typeof(IDictionary<string, object>)));
-	}
-
-	/// <summary>
-	/// Serializes an event with envelope support if internal serializer is available.
-	/// Falls back to JSON serialization if serializer is not configured.
-	/// </summary>
-	private byte[] SerializeEventWithEnvelopeSupport(
-		NamedEvent named,
-		string aggregateId,
-		string aggregateType,
-		long version)
-	{
-		var (@event, eventTypeName) = named;
-
-		if (_internalSerializer is null)
-		{
-			return SerializeEvent(@event, aggregateId, aggregateType);
-		}
-
-		// Create envelope with event data
-		var eventBytes = SerializeEvent(@event, aggregateId, aggregateType);
-
-		var envelope = new EventEnvelope
-		{
-			EventId = Guid.TryParse(@event.EventId, out var guid) ? guid : Guid.NewGuid(),
-			AggregateId = Guid.TryParse(aggregateId, out var aggGuid) ? aggGuid : Guid.NewGuid(),
-			AggregateType = aggregateType,
-			EventType = eventTypeName,
-			Version = version,
-			Payload = eventBytes,
-			OccurredAt = @event.OccurredAt,
-			Metadata = @event.Metadata?.ToDictionary(
-				kvp => kvp.Key,
-				kvp => kvp.Value?.ToString() ?? string.Empty,
-				StringComparer.OrdinalIgnoreCase),
-			SchemaVersion = 1,
-		};
-
-		var envelopeData = _internalSerializer.SerializeToBytes(envelope);
-
-		// Prepend format marker
-		var result = new byte[envelopeData.Length + 1];
-		result[0] = EnvelopeFormatMarker;
-		envelopeData.CopyTo(result, 1);
-		return result;
 	}
 
 	/// <inheritdoc/>

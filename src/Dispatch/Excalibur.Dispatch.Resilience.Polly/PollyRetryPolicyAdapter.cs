@@ -39,14 +39,35 @@ public sealed partial class PollyRetryPolicyAdapter : IRetryPolicy
 	/// </summary>
 	/// <param name="options"> Retry configuration options. </param>
 	/// <param name="logger"> Optional logger instance. </param>
+	/// <remarks>
+	/// An adapter constructed this way builds its pipeline with Polly's defaults: the system clock and no
+	/// telemetry. The registration extensions build it from Polly's registry instead, so it runs on the
+	/// container's <see cref="TimeProvider"/> and emits Polly's telemetry.
+	/// </remarks>
 	public PollyRetryPolicyAdapter(IOptions<PollyRetryOptions> options, ILogger? logger = null)
+		: this(options?.Value ?? throw new ArgumentNullException(nameof(options)), "default", logger, ResiliencePipelineBuilders.Standalone)
 	{
-		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PollyRetryPolicyAdapter" /> class from a pipeline builder source.
+	/// </summary>
+	/// <param name="options"> Retry configuration options. </param>
+	/// <param name="name"> The instance name reported in Polly telemetry. </param>
+	/// <param name="logger"> Optional logger instance. </param>
+	/// <param name="createBuilder"> The source of the pipeline builder. </param>
+	internal PollyRetryPolicyAdapter(
+		PollyRetryOptions options,
+		string name,
+		ILogger? logger,
+		Func<ResiliencePipelineBuilder> createBuilder)
+	{
+		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? NullLogger.Instance;
 
 		// Zero is a supported framework setting: execute once without a retry strategy.
 		// Polly's retry strategy itself requires at least one retry.
-		_pipeline = _options.MaxRetryAttempts == 0 ? ResiliencePipeline.Empty : new ResiliencePipelineBuilder()
+		_pipeline = _options.MaxRetryAttempts == 0 ? ResiliencePipeline.Empty : ResiliencePipelineBuilders.Create(createBuilder, ResiliencePipelineBuilders.Retry, name)
 			.AddRetry(new RetryStrategyOptions
 			{
 				MaxRetryAttempts = _options.MaxRetryAttempts,

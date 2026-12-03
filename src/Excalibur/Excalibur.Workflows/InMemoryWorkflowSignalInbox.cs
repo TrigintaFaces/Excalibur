@@ -25,8 +25,8 @@ namespace Excalibur.Workflows;
 /// workflow that treats a signal as an effect will therefore apply it twice across a restart.
 /// </para>
 /// <para>
-/// No durable implementation ships. A deployment that requires signals to survive a restart, or to cross
-/// processes, must supply its own <see cref="IWorkflowSignalInbox"/>; the registration uses
+/// A deployment that requires signals to survive a restart, or to cross processes, registers a durable
+/// <see cref="IWorkflowSignalInbox"/> (the SQL Server one, or its own); the registration uses
 /// <c>TryAddSingleton</c> so a consumer registration takes precedence over this one.
 /// </para>
 /// </remarks>
@@ -125,6 +125,18 @@ internal sealed class InMemoryWorkflowSignalInbox : IWorkflowSignalInbox
             : ValueTask.FromResult<IReadOnlyList<WorkflowSignalEntry>>([]);
     }
 
+    /// <inheritdoc/>
+    public ValueTask<int> RemoveAsync(
+        string instanceId,
+        IReadOnlyCollection<string>? signalIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
+
+        return ValueTask.FromResult(
+            _byInstance.TryGetValue(GetKey(instanceId), out var inbox) ? inbox.Remove(signalIds) : 0);
+    }
+
     private sealed class InstanceInbox
     {
         private readonly System.Threading.Lock _gate = new();
@@ -149,6 +161,25 @@ internal sealed class InMemoryWorkflowSignalInbox : IWorkflowSignalInbox
                     PayloadJson = payloadJson,
                 });
                 return true;
+            }
+        }
+
+        public int Remove(IReadOnlyCollection<string>? signalIds)
+        {
+            lock (_gate)
+            {
+                // A deleted signal no longer deduplicates here; the journal does from now on.
+                var removed = _entries.RemoveAll(e => signalIds is null || signalIds.Contains(e.SignalId));
+                if (signalIds is null)
+                {
+                    _seenIds.Clear();
+                }
+                else
+                {
+                    _seenIds.ExceptWith(signalIds);
+                }
+
+                return removed;
             }
         }
 

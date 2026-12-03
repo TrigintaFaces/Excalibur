@@ -91,6 +91,8 @@ Excalibur.Security.EncryptionMigrationService.MigrateAsync(Excalibur.Compliance.
 Excalibur.Security.EncryptionMigrationService.MigrateBatchAsync(System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.EncryptionMigrationItem!>! items, Excalibur.Compliance.EncryptionContext! targetContext, Excalibur.Compliance.BatchMigrationOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EncryptionBatchMigrationResult!>!
 Excalibur.Security.EncryptionMigrationService.RequiresMigrationAsync(Excalibur.Compliance.EncryptedData! encryptedData, Excalibur.Compliance.MigrationPolicy! policy, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Security.EncryptionOptions
+Excalibur.Security.EncryptionOptions.AllowPlaintextSensitiveInbound.get -> bool
+Excalibur.Security.EncryptionOptions.AllowPlaintextSensitiveInbound.set -> void
 Excalibur.Security.EncryptionOptions.AwsKmsKeyArn.get -> string?
 Excalibur.Security.EncryptionOptions.AwsKmsKeyArn.set -> void
 Excalibur.Security.EncryptionOptions.AzureKeyVaultUrl.get -> System.Uri?
@@ -107,7 +109,7 @@ Excalibur.Security.EncryptionOptions.EncryptByDefault.get -> bool
 Excalibur.Security.EncryptionOptions.EncryptByDefault.set -> void
 Excalibur.Security.EncryptionOptions.EncryptionOptions() -> void
 Excalibur.Security.EncryptionOptions.ExcludedMessageTypes.get -> System.Collections.Generic.ISet<string!>?
-Excalibur.Security.EncryptionOptions.ExcludedMessageTypes.init -> void
+Excalibur.Security.EncryptionOptions.ExcludedMessageTypes.set -> void
 Excalibur.Security.EncryptionOptions.IncludeMetadataHeader.get -> bool
 Excalibur.Security.EncryptionOptions.IncludeMetadataHeader.set -> void
 Excalibur.Security.EncryptionOptions.KeyRotationIntervalDays.get -> int
@@ -167,6 +169,10 @@ Excalibur.Security.ISignatureAlgorithmProvider
 Excalibur.Security.ISignatureAlgorithmProvider.SignAsync(byte[]! data, byte[]! keyMaterial, Excalibur.Security.SigningAlgorithm algorithm, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<byte[]!>!
 Excalibur.Security.ISignatureAlgorithmProvider.SupportsAlgorithm(Excalibur.Security.SigningAlgorithm algorithm) -> bool
 Excalibur.Security.ISignatureAlgorithmProvider.VerifyAsync(byte[]! data, byte[]! signature, byte[]! keyMaterial, Excalibur.Security.SigningAlgorithm algorithm, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Security.ISignatureReplayStore
+Excalibur.Security.ISignatureReplayStore.CompleteAsync(string! key, string! claimToken, System.TimeSpan retainFor, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Security.ISignatureReplayStore.ReleaseAsync(string! key, string! claimToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Security.ISignatureReplayStore.TryClaimAsync(string! key, System.TimeSpan lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Security.SignatureReplayClaim>
 Excalibur.Security.IWritableCredentialStore
 Excalibur.Security.IWritableCredentialStore.StoreCredentialAsync(string! key, System.Security.SecureString! credential, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Security.InputInjectionPreventionOptions
@@ -300,72 +306,8 @@ Excalibur.Security.MessageEncryptionMiddleware.Stage.get -> Excalibur.Dispatch.D
 Excalibur.Security.MessageSigningMiddleware
 Excalibur.Security.MessageSigningMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
 Excalibur.Security.MessageSigningMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
-Excalibur.Security.MessageSigningMiddleware.MessageSigningMiddleware(Excalibur.Security.IMessageSigningService! signingService, Microsoft.Extensions.Options.IOptions<Excalibur.Security.SigningOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Security.MessageSigningMiddleware!>! logger) -> void
+Excalibur.Security.MessageSigningMiddleware.MessageSigningMiddleware(Excalibur.Security.IMessageSigningService! signingService, Microsoft.Extensions.Options.IOptions<Excalibur.Security.SigningOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Security.MessageSigningMiddleware!>! logger, System.TimeProvider? timeProvider = null, Excalibur.Dispatch.Serialization.DispatchJsonSerializer? serializer = null, Excalibur.Security.ISignatureReplayStore? replayStore = null) -> void
 Excalibur.Security.MessageSigningMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
-Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitAlgorithm.Concurrency = 4 -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitAlgorithm.FixedWindow = 3 -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitAlgorithm.SlidingWindow = 2 -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitAlgorithm.TokenBucket = 1 -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitAlgorithm.Unknown = 0 -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitExceededResult
-Excalibur.Security.RateLimitExceededResult.AuthorizationResult.get -> object?
-Excalibur.Security.RateLimitExceededResult.AuthorizationResult.set -> void
-Excalibur.Security.RateLimitExceededResult.ErrorMessage.get -> string?
-Excalibur.Security.RateLimitExceededResult.ErrorMessage.set -> void
-Excalibur.Security.RateLimitExceededResult.ProblemDetails.get -> Excalibur.Dispatch.IMessageProblemDetails?
-Excalibur.Security.RateLimitExceededResult.ProblemDetails.set -> void
-Excalibur.Security.RateLimitExceededResult.RateLimitExceededResult() -> void
-Excalibur.Security.RateLimitExceededResult.RateLimitKey.get -> string?
-Excalibur.Security.RateLimitExceededResult.RateLimitKey.set -> void
-Excalibur.Security.RateLimitExceededResult.RetryAfterMilliseconds.get -> int
-Excalibur.Security.RateLimitExceededResult.RetryAfterMilliseconds.set -> void
-Excalibur.Security.RateLimitExceededResult.RoutingDecision.get -> Excalibur.Dispatch.Routing.RoutingDecision?
-Excalibur.Security.RateLimitExceededResult.RoutingDecision.set -> void
-Excalibur.Security.RateLimitExceededResult.Succeeded.get -> bool
-Excalibur.Security.RateLimitExceededResult.Succeeded.set -> void
-Excalibur.Security.RateLimitExceededResult.ValidationResult.get -> object?
-Excalibur.Security.RateLimitExceededResult.ValidationResult.set -> void
-Excalibur.Security.RateLimitKeyPrefixes
-Excalibur.Security.RateLimitingMiddleware
-Excalibur.Security.RateLimitingMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
-Excalibur.Security.RateLimitingMiddleware.Dispose() -> void
-Excalibur.Security.RateLimitingMiddleware.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Excalibur.Security.RateLimitingMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
-Excalibur.Security.RateLimitingMiddleware.RateLimitingMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Security.RateLimitingOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Security.RateLimitingMiddleware!>! logger) -> void
-Excalibur.Security.RateLimitingMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
-Excalibur.Security.RateLimitingOptions
-Excalibur.Security.RateLimitingOptions.Algorithm.get -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.RateLimitingOptions.Algorithm.set -> void
-Excalibur.Security.RateLimitingOptions.DefaultLimits.get -> Excalibur.Security.RateLimits!
-Excalibur.Security.RateLimitingOptions.DefaultLimits.set -> void
-Excalibur.Security.RateLimitingOptions.DefaultRetryAfterMilliseconds.get -> int
-Excalibur.Security.RateLimitingOptions.DefaultRetryAfterMilliseconds.set -> void
-Excalibur.Security.RateLimitingOptions.Enabled.get -> bool
-Excalibur.Security.RateLimitingOptions.Enabled.set -> void
-Excalibur.Security.RateLimitingOptions.RateLimitingOptions() -> void
-Excalibur.Security.RateLimitingOptions.TenantLimits.get -> System.Collections.Generic.IDictionary<string!, Excalibur.Security.RateLimits!>!
-Excalibur.Security.RateLimitingOptions.TenantLimits.init -> void
-Excalibur.Security.RateLimitingOptions.TierLimits.get -> System.Collections.Generic.IDictionary<string!, Excalibur.Security.RateLimits!>!
-Excalibur.Security.RateLimitingOptions.TierLimits.init -> void
-Excalibur.Security.RateLimits
-Excalibur.Security.RateLimits.ConcurrencyLimit.get -> int
-Excalibur.Security.RateLimits.ConcurrencyLimit.set -> void
-Excalibur.Security.RateLimits.PermitLimit.get -> int
-Excalibur.Security.RateLimits.PermitLimit.set -> void
-Excalibur.Security.RateLimits.QueueLimit.get -> int
-Excalibur.Security.RateLimits.QueueLimit.set -> void
-Excalibur.Security.RateLimits.RateLimits() -> void
-Excalibur.Security.RateLimits.ReplenishmentPeriodSeconds.get -> int
-Excalibur.Security.RateLimits.ReplenishmentPeriodSeconds.set -> void
-Excalibur.Security.RateLimits.SegmentsPerWindow.get -> int
-Excalibur.Security.RateLimits.SegmentsPerWindow.set -> void
-Excalibur.Security.RateLimits.TokenLimit.get -> int
-Excalibur.Security.RateLimits.TokenLimit.set -> void
-Excalibur.Security.RateLimits.TokensPerPeriod.get -> int
-Excalibur.Security.RateLimits.TokensPerPeriod.set -> void
-Excalibur.Security.RateLimits.WindowSeconds.get -> int
-Excalibur.Security.RateLimits.WindowSeconds.set -> void
 Excalibur.Security.RsaSignatureAlgorithmProvider
 Excalibur.Security.RsaSignatureAlgorithmProvider.RsaSignatureAlgorithmProvider() -> void
 Excalibur.Security.RsaSignatureAlgorithmProvider.SignAsync(byte[]! data, byte[]! keyMaterial, Excalibur.Security.SigningAlgorithm algorithm, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<byte[]!>!
@@ -375,7 +317,7 @@ Excalibur.Security.SecureCredentialProvider
 Excalibur.Security.SecureCredentialProvider.Dispose() -> void
 Excalibur.Security.SecureCredentialProvider.GetCredentialAsync(string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Security.SecureString?>!
 Excalibur.Security.SecureCredentialProvider.RotateCredentialAsync(string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Security.SecureCredentialProvider.SecureCredentialProvider(Microsoft.Extensions.Logging.ILogger<Excalibur.Security.SecureCredentialProvider!>! logger, System.Collections.Generic.IEnumerable<Excalibur.Security.ICredentialStore!>! credentialStores) -> void
+Excalibur.Security.SecureCredentialProvider.SecureCredentialProvider(Microsoft.Extensions.Logging.ILogger<Excalibur.Security.SecureCredentialProvider!>! logger, System.Collections.Generic.IEnumerable<Excalibur.Security.ICredentialStore!>! credentialStores, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Security.SecureCredentialProvider.ValidateCredentialAsync(string! key, Excalibur.Security.CredentialRequirements! requirements, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Security.CredentialValidationResult!>!
 Excalibur.Security.SecurityAuthenticationOptions
 Excalibur.Security.SecurityAuthenticationOptions.EnableAuthentication.get -> bool
@@ -463,19 +405,9 @@ Excalibur.Security.SecurityOptions.Authentication.get -> Excalibur.Security.Secu
 Excalibur.Security.SecurityOptions.Authentication.set -> void
 Excalibur.Security.SecurityOptions.Encryption.get -> Excalibur.Security.SecurityEncryptionOptions!
 Excalibur.Security.SecurityOptions.Encryption.set -> void
-Excalibur.Security.SecurityOptions.RateLimiting.get -> Excalibur.Security.SecurityRateLimitOptions!
-Excalibur.Security.SecurityOptions.RateLimiting.set -> void
 Excalibur.Security.SecurityOptions.SecurityOptions() -> void
 Excalibur.Security.SecurityOptions.Signing.get -> Excalibur.Security.SecuritySigningOptions!
 Excalibur.Security.SecurityOptions.Signing.set -> void
-Excalibur.Security.SecurityRateLimitOptions
-Excalibur.Security.SecurityRateLimitOptions.DefaultRateLimits.get -> Excalibur.Security.RateLimits!
-Excalibur.Security.SecurityRateLimitOptions.DefaultRateLimits.set -> void
-Excalibur.Security.SecurityRateLimitOptions.EnableRateLimiting.get -> bool
-Excalibur.Security.SecurityRateLimitOptions.EnableRateLimiting.set -> void
-Excalibur.Security.SecurityRateLimitOptions.RateLimitAlgorithm.get -> Excalibur.Security.RateLimitAlgorithm
-Excalibur.Security.SecurityRateLimitOptions.RateLimitAlgorithm.set -> void
-Excalibur.Security.SecurityRateLimitOptions.SecurityRateLimitOptions() -> void
 Excalibur.Security.SecuritySeverity
 Excalibur.Security.SecuritySeverity.Critical = 3 -> Excalibur.Security.SecuritySeverity
 Excalibur.Security.SecuritySeverity.High = 2 -> Excalibur.Security.SecuritySeverity
@@ -491,6 +423,17 @@ Excalibur.Security.SignatureFormat
 Excalibur.Security.SignatureFormat.Base64 = 0 -> Excalibur.Security.SignatureFormat
 Excalibur.Security.SignatureFormat.Binary = 2 -> Excalibur.Security.SignatureFormat
 Excalibur.Security.SignatureFormat.Hex = 1 -> Excalibur.Security.SignatureFormat
+Excalibur.Security.SignatureReplayClaim
+Excalibur.Security.SignatureReplayClaim.Outcome.get -> Excalibur.Security.SignatureReplayOutcome
+Excalibur.Security.SignatureReplayClaim.Outcome.init -> void
+Excalibur.Security.SignatureReplayClaim.SignatureReplayClaim() -> void
+Excalibur.Security.SignatureReplayClaim.SignatureReplayClaim(Excalibur.Security.SignatureReplayOutcome Outcome, string? Token) -> void
+Excalibur.Security.SignatureReplayClaim.Token.get -> string?
+Excalibur.Security.SignatureReplayClaim.Token.init -> void
+Excalibur.Security.SignatureReplayOutcome
+Excalibur.Security.SignatureReplayOutcome.Claimed = 0 -> Excalibur.Security.SignatureReplayOutcome
+Excalibur.Security.SignatureReplayOutcome.Consumed = 2 -> Excalibur.Security.SignatureReplayOutcome
+Excalibur.Security.SignatureReplayOutcome.InFlight = 1 -> Excalibur.Security.SignatureReplayOutcome
 Excalibur.Security.SignedMessage
 Excalibur.Security.SignedMessage.Algorithm.get -> Excalibur.Security.SigningAlgorithm
 Excalibur.Security.SignedMessage.Algorithm.set -> void
@@ -541,12 +484,14 @@ Excalibur.Security.SigningOptions.DefaultKeyId.get -> string?
 Excalibur.Security.SigningOptions.DefaultKeyId.set -> void
 Excalibur.Security.SigningOptions.Enabled.get -> bool
 Excalibur.Security.SigningOptions.Enabled.set -> void
-Excalibur.Security.SigningOptions.IncludeTimestampByDefault.get -> bool
-Excalibur.Security.SigningOptions.IncludeTimestampByDefault.set -> void
 Excalibur.Security.SigningOptions.KeyRotationIntervalDays.get -> int
 Excalibur.Security.SigningOptions.KeyRotationIntervalDays.set -> void
 Excalibur.Security.SigningOptions.MaxSignatureAgeMinutes.get -> int
 Excalibur.Security.SigningOptions.MaxSignatureAgeMinutes.set -> void
+Excalibur.Security.SigningOptions.ReplayClaimLease.get -> System.TimeSpan
+Excalibur.Security.SigningOptions.ReplayClaimLease.set -> void
+Excalibur.Security.SigningOptions.ReplayClockSkew.get -> System.TimeSpan
+Excalibur.Security.SigningOptions.ReplayClockSkew.set -> void
 Excalibur.Security.SigningOptions.RequireValidSignature.get -> bool
 Excalibur.Security.SigningOptions.RequireValidSignature.set -> void
 Excalibur.Security.SigningOptions.SigningOptions() -> void
@@ -561,13 +506,6 @@ Microsoft.Extensions.DependencyInjection.SecurityHealthChecksBuilderExtensions
 Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions
 Microsoft.Extensions.DependencyInjection.SecurityServiceCollectionExtensions
 const Excalibur.Security.Argon2Options.SectionName = "Argon2" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.ApiKey = "api:" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.Global = "global" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.Ip = "ip:" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.MessageType = "type:" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.Tenant = "tenant:" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.Tier = "tier:" -> string!
-const Excalibur.Security.RateLimitKeyPrefixes.User = "user:" -> string!
 static Excalibur.Security.CredentialValidationResult.Failure(params string![]! errors) -> Excalibur.Security.CredentialValidationResult!
 static Excalibur.Security.CredentialValidationResult.Success() -> Excalibur.Security.CredentialValidationResult!
 static Excalibur.Security.InputValidationResult.Failure(params string![]! errors) -> Excalibur.Security.InputValidationResult!
@@ -586,8 +524,6 @@ static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.Add
 static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.AddMessageEncryption(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Security.EncryptionOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.AddMessageSigning(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.AddMessageSigning(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Security.SigningOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.AddRateLimiting(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.SecurityMiddlewareExtensions.AddRateLimiting(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Security.RateLimitingOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SecurityServiceCollectionExtensions.AddDispatchSecurity(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SecurityServiceCollectionExtensions.AddEncryptionMigration(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SecurityServiceCollectionExtensions.AddInputValidation(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

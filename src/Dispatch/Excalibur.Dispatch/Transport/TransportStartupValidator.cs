@@ -37,7 +37,7 @@ internal sealed partial class TransportStartupValidator : IHostedService
 	/// <param name="transportRegistry">The transport registry to validate.</param>
 	/// <param name="options">The validation options.</param>
 	/// <param name="logger">The logger.</param>
-	internal TransportStartupValidator(
+	public TransportStartupValidator(
 		ITransportRegistry transportRegistry,
 		TransportValidationOptions options,
 		ILogger<TransportStartupValidator> logger)

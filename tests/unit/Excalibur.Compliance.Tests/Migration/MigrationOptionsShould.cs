@@ -32,14 +32,6 @@ public sealed class MigrationOptionsShould
 	}
 
 	[Fact]
-	public void Have_default_batch_size_of_100()
-	{
-		var options = new MigrationOptions();
-
-		options.BatchSize.ShouldBe(100);
-	}
-
-	[Fact]
 	public void Track_progress_by_default()
 	{
 		var options = new MigrationOptions();
@@ -71,7 +63,6 @@ public sealed class MigrationOptionsShould
 			TargetVersion = EncryptionVersion.Version10,
 			EnableLazyReEncryption = false,
 			MaxConcurrentMigrations = 8,
-			BatchSize = 500,
 			TrackProgress = false,
 			FailFast = true,
 			MigrationTimeout = TimeSpan.FromMinutes(2)
@@ -80,7 +71,6 @@ public sealed class MigrationOptionsShould
 		options.TargetVersion.ShouldBe(EncryptionVersion.Version10);
 		options.EnableLazyReEncryption.ShouldBeFalse();
 		options.MaxConcurrentMigrations.ShouldBe(8);
-		options.BatchSize.ShouldBe(500);
 		options.TrackProgress.ShouldBeFalse();
 		options.FailFast.ShouldBeTrue();
 		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(2));

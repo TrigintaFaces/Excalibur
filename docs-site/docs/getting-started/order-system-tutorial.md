@@ -115,15 +115,15 @@ public record OrderDto(Guid Id, string CustomerId, decimal Total, string Status,
 
 ```csharp title="Handlers/CreateOrderHandler.cs" ignore
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class CreateOrderHandler(OrderStore store, IDispatcher dispatcher) : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler(OrderStore store, IDispatcher dispatcher) : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = new Order
         {
@@ -138,7 +138,7 @@ public class CreateOrderHandler(OrderStore store, IDispatcher dispatcher) : IAct
 
         // Dispatch a domain event to notify other parts of the system
         await dispatcher.DispatchAsync(
-            new OrderCreatedEvent(order.Id, order.CustomerId, order.Total),
+            new OrderCreatedEvent(order.Id, order.CustomerId, order.Total), context.CreateChildContext(),
             cancellationToken);
     }
 }
@@ -146,15 +146,15 @@ public class CreateOrderHandler(OrderStore store, IDispatcher dispatcher) : IAct
 
 ```csharp title="Handlers/CancelOrderHandler.cs" ignore
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class CancelOrderHandler(OrderStore store, IDispatcher dispatcher) : IActionHandler<CancelOrderAction>
+public sealed class CancelOrderHandler(OrderStore store, IDispatcher dispatcher) : IActionHandler<CancelOrderAction>
 {
-    public async Task HandleAsync(CancelOrderAction action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CancelOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = store.Get(action.OrderId)
             ?? throw new InvalidOperationException($"Order {action.OrderId} not found.");
@@ -162,7 +162,7 @@ public class CancelOrderHandler(OrderStore store, IDispatcher dispatcher) : IAct
         order.Status = OrderStatus.Cancelled;
 
         await dispatcher.DispatchAsync(
-            new OrderCancelledEvent(order.Id, action.Reason),
+            new OrderCancelledEvent(order.Id, action.Reason), context.CreateChildContext(),
             cancellationToken);
     }
 }
@@ -171,34 +171,35 @@ public class CancelOrderHandler(OrderStore store, IDispatcher dispatcher) : IAct
 ### Query Handlers
 
 ```csharp title="Handlers/GetOrderHandler.cs" ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class GetOrderHandler(OrderStore store) : IActionHandler<GetOrderQuery, OrderDto?>
+public sealed class GetOrderHandler(OrderStore store) : IActionHandler<GetOrderQuery, OrderDto?>
 {
-    public Task<OrderDto?> HandleAsync(GetOrderQuery action, CancellationToken cancellationToken)
+    public ValueTask<OrderDto?> HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = store.Get(action.OrderId);
-        return Task.FromResult(order is null ? null : ToDto(order));
+        return ValueTask.FromResult(order is null ? null : ToDto(order));
     }
 
     private static OrderDto ToDto(Order o) =>
         new(o.Id, o.CustomerId, o.Total, o.Status.ToString(), o.CreatedAt);
 }
 
-public class GetCustomerOrdersHandler(OrderStore store)
+public sealed class GetCustomerOrdersHandler(OrderStore store)
     : IActionHandler<GetCustomerOrdersQuery, IReadOnlyList<OrderDto>>
 {
-    public Task<IReadOnlyList<OrderDto>> HandleAsync(
+    public ValueTask<IReadOnlyList<OrderDto>> HandleAsync(
+        IMessageContext context,
         GetCustomerOrdersQuery action, CancellationToken cancellationToken)
     {
         var orders = store.GetByCustomer(action.CustomerId)
             .Select(o => new OrderDto(o.Id, o.CustomerId, o.Total, o.Status.ToString(), o.CreatedAt))
             .ToList();
-        return Task.FromResult<IReadOnlyList<OrderDto>>(orders);
+        return ValueTask.FromResult<IReadOnlyList<OrderDto>>(orders);
     }
 }
 ```
@@ -206,25 +207,25 @@ public class GetCustomerOrdersHandler(OrderStore store)
 ### Event Handler
 
 ```csharp title="Handlers/OrderEventHandlers.cs" ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using OrderSystem.Messages;
 
 namespace OrderSystem.Handlers;
 
-public class OrderEventHandlers :
+public sealed class OrderEventHandlers :
     IEventHandler<OrderCreatedEvent>,
     IEventHandler<OrderCancelledEvent>
 {
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         Console.WriteLine($"[Event] Order {@event.OrderId} created for customer {@event.CustomerId} — total: {@event.Total:C}");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public Task HandleAsync(OrderCancelledEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCancelledEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         Console.WriteLine($"[Event] Order {@event.OrderId} cancelled — reason: {@event.Reason}");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -233,7 +234,6 @@ public class OrderEventHandlers :
 
 ```csharp title="Program.cs" ignore
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 using OrderSystem.Domain;
 using OrderSystem.Messages;

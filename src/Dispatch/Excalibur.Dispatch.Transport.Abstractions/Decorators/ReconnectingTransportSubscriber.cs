@@ -10,7 +10,7 @@ namespace Excalibur.Dispatch.Transport.Decorators;
 /// <summary>
 /// Decorates an <see cref="ITransportSubscriber"/> to make the receive/stream loop self-healing: when the
 /// inner subscription faults with a non-cancellation error, this decorator backs off and re-subscribes,
-/// so transient receive/stream faults no longer silently kill the subscriber. Cooperative cancellation
+/// so a transient receive/stream fault does not end the subscription. Cooperative cancellation
 /// (an <see cref="OperationCanceledException"/> on the supplied token) propagates and is never retried.
 /// </summary>
 /// <remarks>

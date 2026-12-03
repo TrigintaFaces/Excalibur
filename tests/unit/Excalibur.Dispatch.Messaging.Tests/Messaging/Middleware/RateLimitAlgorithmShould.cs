@@ -1,210 +1,218 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using Excalibur.Dispatch.Middleware;
-using Excalibur.Dispatch.Middleware.Resilience;
+using System.Reflection;
+
+using Excalibur.Dispatch.Resilience;
 
 namespace Excalibur.Dispatch.Tests.Messaging.Middleware;
 
 /// <summary>
-/// Unit tests for <see cref="MiddlewareRateLimitAlgorithm"/> enum.
+/// Locks the numeric contract of <see cref="RateLimitAlgorithm"/>, and that there is only one of it.
 /// </summary>
 /// <remarks>
-/// Tests the rate limiting algorithm types.
+/// <para>
+/// These values were asserted against a SECOND enum until this contract was collapsed. Two public enums
+/// named the same four algorithms with different numeric assignments -- one starting at
+/// <c>TokenBucket = 0</c>, the other at <c>Unknown = 0</c> -- so a value carried numerically between the
+/// middleware and the security subsystem selected a DIFFERENT algorithm, silently. Configuration binding
+/// accepts a number as readily as a name, which is what made that reachable rather than theoretical.
+/// </para>
+/// <para>
+/// The numbering kept is the one with <c>Unknown = 0</c>, so these assertions all moved up by one. That is
+/// the breaking half of the change and it is deliberate: the alternative was a shared value type whose
+/// default silently names a real algorithm.
+/// </para>
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Middleware)]
 [Trait("Priority", "0")]
 public sealed class RateLimitAlgorithmShould
 {
-	#region Enum Value Tests
+	#region The numeric contract -- frozen at RC, so each value is pinned
 
 	[Fact]
-	public void HaveTokenBucketAsZero()
+	public void HaveUnknownAsZero()
 	{
-		// Assert
-		((int)MiddlewareRateLimitAlgorithm.TokenBucket).ShouldBe(0);
+		// The whole reason this numbering was the one kept. See DefaultIsNotAnAlgorithm below for the
+		// property it buys.
+		((int)RateLimitAlgorithm.Unknown).ShouldBe(0);
 	}
 
 	[Fact]
-	public void HaveSlidingWindowAsOne()
+	public void HaveTokenBucketAsOne() => ((int)RateLimitAlgorithm.TokenBucket).ShouldBe(1);
+
+	[Fact]
+	public void HaveSlidingWindowAsTwo() => ((int)RateLimitAlgorithm.SlidingWindow).ShouldBe(2);
+
+	[Fact]
+	public void HaveFixedWindowAsThree() => ((int)RateLimitAlgorithm.FixedWindow).ShouldBe(3);
+
+	[Fact]
+	public void HaveConcurrencyAsFour() => ((int)RateLimitAlgorithm.Concurrency).ShouldBe(4);
+
+	#endregion
+
+	#region The collapse itself -- the arm this bead exists for
+
+	[Fact]
+	public void BeTheONLYRateLimitAlgorithmEnumInTheFramework()
 	{
-		// Assert
-		((int)MiddlewareRateLimitAlgorithm.SlidingWindow).ShouldBe(1);
+		// THE STRUCTURAL LOCK, and the only arm here that would catch the defect coming back. Pinning the
+		// numbers proves this enum is self-consistent; it says nothing about a SECOND enum appearing
+		// beside it with its own numbering, which is exactly what shipped before. Reintroducing a parallel
+		// definition reddens this and nothing else.
+		//
+		// The previous resolution of that collision was a RENAME -- the removed type's own remarks said so
+		// -- which bought a clean compile and left the numeric divergence in place. A name check would
+		// therefore have passed throughout; only a count discriminates.
+		var loaded = AppDomain.CurrentDomain.GetAssemblies()
+			.Where(static a => !a.IsDynamic && (a.GetName().Name ?? string.Empty).StartsWith("Excalibur", StringComparison.Ordinal))
+			.ToArray();
+
+		// Control: the subject itself must be reachable, or "found exactly one" could be a zero dressed up.
+		loaded.ShouldContain(
+			typeof(RateLimitAlgorithm).Assembly,
+			"the assembly declaring the canonical enum must be loaded, or this arm is measuring nothing");
+
+		var declarations = loaded
+			.SelectMany(static a =>
+			{
+				try
+				{
+					return a.GetExportedTypes();
+				}
+				catch (ReflectionTypeLoadException)
+				{
+					return [];
+				}
+			})
+			.Where(static t => t.IsEnum && string.Equals(t.Name, nameof(RateLimitAlgorithm), StringComparison.Ordinal))
+			.Select(static t => t.FullName ?? t.Name)
+			.OrderBy(static n => n, StringComparer.Ordinal)
+			.ToArray();
+
+		declarations.ShouldBe(
+			["Excalibur.Dispatch.Resilience.RateLimitAlgorithm"],
+			customMessage: "exactly one public enum may name the rate-limit algorithms, and it must be the "
+				+ "one in the lowest package so every layer above names the same value. A second "
+				+ "declaration is how a number came to mean two different algorithms, and a rename does "
+				+ "not fix that -- it only hides the collision from the compiler. Found: "
+				+ string.Join(", ", declarations));
 	}
 
 	[Fact]
-	public void HaveFixedWindowAsTwo()
+	public void DefaultIsNotAnAlgorithm()
 	{
-		// Assert
-		((int)MiddlewareRateLimitAlgorithm.FixedWindow).ShouldBe(2);
-	}
+		// STRENGTHENED from the arm this replaces, which asserted the default IS TokenBucket -- i.e. that a
+		// value nobody set names a real algorithm. That is the defect the Unknown member removes, so the
+		// assertion is inverted deliberately rather than renumbered.
+		RateLimitAlgorithm unset = default;
 
-	[Fact]
-	public void HaveConcurrencyAsThree()
-	{
-		// Assert
-		((int)MiddlewareRateLimitAlgorithm.Concurrency).ShouldBe(3);
+		unset.ShouldBe(RateLimitAlgorithm.Unknown);
+		unset.ShouldNotBe(RateLimitAlgorithm.TokenBucket);
 	}
 
 	#endregion
 
-	#region Enum Definition Tests
+	#region Enum definition
 
 	[Fact]
-	public void HaveFourDefinedValues()
-	{
-		// Assert
-		Enum.GetValues<MiddlewareRateLimitAlgorithm>().Length.ShouldBe(4);
-	}
+	public void HaveFiveDefinedValues() => Enum.GetValues<RateLimitAlgorithm>().Length.ShouldBe(5);
 
 	[Fact]
-	public void BePublicEnum()
-	{
-		// Assert
-		typeof(MiddlewareRateLimitAlgorithm).IsPublic.ShouldBeTrue();
-	}
+	public void BePublicEnum() => typeof(RateLimitAlgorithm).IsPublic.ShouldBeTrue();
 
 	[Theory]
+	[InlineData("Unknown")]
 	[InlineData("TokenBucket")]
 	[InlineData("SlidingWindow")]
 	[InlineData("FixedWindow")]
 	[InlineData("Concurrency")]
-	public void HaveExpectedName(string expectedName)
-	{
-		// Assert
-		Enum.GetNames<MiddlewareRateLimitAlgorithm>().ShouldContain(expectedName);
-	}
-
-	#endregion
-
-	#region Parse Tests
-
-	[Theory]
-	[InlineData("TokenBucket", MiddlewareRateLimitAlgorithm.TokenBucket)]
-	[InlineData("SlidingWindow", MiddlewareRateLimitAlgorithm.SlidingWindow)]
-	[InlineData("FixedWindow", MiddlewareRateLimitAlgorithm.FixedWindow)]
-	[InlineData("Concurrency", MiddlewareRateLimitAlgorithm.Concurrency)]
-	public void ParseFromString(string input, MiddlewareRateLimitAlgorithm expected)
-	{
-		// Act
-		var result = Enum.Parse<MiddlewareRateLimitAlgorithm>(input);
-
-		// Assert
-		result.ShouldBe(expected);
-	}
-
-	[Fact]
-	public void ThrowForInvalidParseInput()
-	{
-		// Act & Assert
-		_ = Should.Throw<ArgumentException>(() => Enum.Parse<MiddlewareRateLimitAlgorithm>("InvalidAlgorithm"));
-	}
-
-	#endregion
-
-	#region TryParse Tests
-
-	[Theory]
-	[InlineData("TokenBucket", MiddlewareRateLimitAlgorithm.TokenBucket)]
-	[InlineData("SlidingWindow", MiddlewareRateLimitAlgorithm.SlidingWindow)]
-	[InlineData("FixedWindow", MiddlewareRateLimitAlgorithm.FixedWindow)]
-	[InlineData("Concurrency", MiddlewareRateLimitAlgorithm.Concurrency)]
-	public void TryParseValidValues(string input, MiddlewareRateLimitAlgorithm expected)
-	{
-		// Act
-		var success = Enum.TryParse<MiddlewareRateLimitAlgorithm>(input, out var result);
-
-		// Assert
-		success.ShouldBeTrue();
-		result.ShouldBe(expected);
-	}
-
-	[Fact]
-	public void TryParseReturnsFalseForInvalidInput()
-	{
-		// Act
-		var success = Enum.TryParse<MiddlewareRateLimitAlgorithm>("InvalidValue", out _);
-
-		// Assert
-		success.ShouldBeFalse();
-	}
-
-	#endregion
-
-	#region Conversion Tests
-
-	[Theory]
-	[InlineData(0, MiddlewareRateLimitAlgorithm.TokenBucket)]
-	[InlineData(1, MiddlewareRateLimitAlgorithm.SlidingWindow)]
-	[InlineData(2, MiddlewareRateLimitAlgorithm.FixedWindow)]
-	[InlineData(3, MiddlewareRateLimitAlgorithm.Concurrency)]
-	public void ConvertFromInt(int value, MiddlewareRateLimitAlgorithm expected)
-	{
-		// Act
-		var result = (MiddlewareRateLimitAlgorithm)value;
-
-		// Assert
-		result.ShouldBe(expected);
-	}
-
-	[Theory]
-	[InlineData(MiddlewareRateLimitAlgorithm.TokenBucket, 0)]
-	[InlineData(MiddlewareRateLimitAlgorithm.SlidingWindow, 1)]
-	[InlineData(MiddlewareRateLimitAlgorithm.FixedWindow, 2)]
-	[InlineData(MiddlewareRateLimitAlgorithm.Concurrency, 3)]
-	public void ConvertToInt(MiddlewareRateLimitAlgorithm algorithm, int expected)
-	{
-		// Act
-		var result = (int)algorithm;
-
-		// Assert
-		result.ShouldBe(expected);
-	}
-
-	#endregion
-
-	#region Usage Scenario Tests
-
-	[Fact]
-	public void CanBeUsedInSwitchExpression()
-	{
-		// Arrange
-		var algorithm = MiddlewareRateLimitAlgorithm.TokenBucket;
-
-		// Act
-		var description = algorithm switch
-		{
-			MiddlewareRateLimitAlgorithm.TokenBucket => "Smooth rate limiting",
-			MiddlewareRateLimitAlgorithm.SlidingWindow => "Accurate rate limiting",
-			MiddlewareRateLimitAlgorithm.FixedWindow => "Simple rate limiting",
-			MiddlewareRateLimitAlgorithm.Concurrency => "Parallel execution limit",
-			_ => "Unknown",
-		};
-
-		// Assert
-		description.ShouldBe("Smooth rate limiting");
-	}
-
-	[Fact]
-	public void DefaultValueIsTokenBucket()
-	{
-		// Act
-		MiddlewareRateLimitAlgorithm defaultValue = default;
-
-		// Assert
-		defaultValue.ShouldBe(MiddlewareRateLimitAlgorithm.TokenBucket);
-	}
+	public void HaveExpectedName(string expectedName) =>
+		Enum.GetNames<RateLimitAlgorithm>().ShouldContain(expectedName);
 
 	[Fact]
 	public void AllAlgorithmsAreDifferent()
 	{
-		// Arrange
-		var algorithms = Enum.GetValues<MiddlewareRateLimitAlgorithm>();
+		var algorithms = Enum.GetValues<RateLimitAlgorithm>();
 
-		// Act & Assert
-		var distinctCount = algorithms.Distinct().Count();
-		distinctCount.ShouldBe(algorithms.Length);
+		algorithms.Distinct().Count().ShouldBe(algorithms.Length);
+	}
+
+	#endregion
+
+	#region Parse and convert
+
+	[Theory]
+	[InlineData("Unknown", RateLimitAlgorithm.Unknown)]
+	[InlineData("TokenBucket", RateLimitAlgorithm.TokenBucket)]
+	[InlineData("SlidingWindow", RateLimitAlgorithm.SlidingWindow)]
+	[InlineData("FixedWindow", RateLimitAlgorithm.FixedWindow)]
+	[InlineData("Concurrency", RateLimitAlgorithm.Concurrency)]
+	public void ParseFromString(string input, RateLimitAlgorithm expected) =>
+		Enum.Parse<RateLimitAlgorithm>(input).ShouldBe(expected);
+
+	[Fact]
+	public void ThrowForInvalidParseInput() =>
+		Should.Throw<ArgumentException>(() => Enum.Parse<RateLimitAlgorithm>("InvalidAlgorithm"));
+
+	[Theory]
+	[InlineData("Unknown", RateLimitAlgorithm.Unknown)]
+	[InlineData("TokenBucket", RateLimitAlgorithm.TokenBucket)]
+	[InlineData("SlidingWindow", RateLimitAlgorithm.SlidingWindow)]
+	[InlineData("FixedWindow", RateLimitAlgorithm.FixedWindow)]
+	[InlineData("Concurrency", RateLimitAlgorithm.Concurrency)]
+	public void TryParseValidValues(string input, RateLimitAlgorithm expected)
+	{
+		Enum.TryParse<RateLimitAlgorithm>(input, out var result).ShouldBeTrue();
+		result.ShouldBe(expected);
+	}
+
+	[Fact]
+	public void TryParseReturnsFalseForInvalidInput() =>
+		Enum.TryParse<RateLimitAlgorithm>("InvalidValue", out _).ShouldBeFalse();
+
+	[Theory]
+	[InlineData(0, RateLimitAlgorithm.Unknown)]
+	[InlineData(1, RateLimitAlgorithm.TokenBucket)]
+	[InlineData(2, RateLimitAlgorithm.SlidingWindow)]
+	[InlineData(3, RateLimitAlgorithm.FixedWindow)]
+	[InlineData(4, RateLimitAlgorithm.Concurrency)]
+	public void ConvertFromInt(int value, RateLimitAlgorithm expected) =>
+		((RateLimitAlgorithm)value).ShouldBe(expected);
+
+	[Theory]
+	[InlineData(RateLimitAlgorithm.Unknown, 0)]
+	[InlineData(RateLimitAlgorithm.TokenBucket, 1)]
+	[InlineData(RateLimitAlgorithm.SlidingWindow, 2)]
+	[InlineData(RateLimitAlgorithm.FixedWindow, 3)]
+	[InlineData(RateLimitAlgorithm.Concurrency, 4)]
+	public void ConvertToInt(RateLimitAlgorithm algorithm, int expected) =>
+		((int)algorithm).ShouldBe(expected);
+
+	#endregion
+
+	#region Usage
+
+	[Fact]
+	public void CanBeUsedInSwitchExpression()
+	{
+		var algorithm = RateLimitAlgorithm.TokenBucket;
+
+		// Unknown gets its own arm rather than falling to the discard, because it is a real member now and
+		// a limiter must never be built from it.
+		var description = algorithm switch
+		{
+			RateLimitAlgorithm.Unknown => "no algorithm selected",
+			RateLimitAlgorithm.TokenBucket => "Smooth rate limiting",
+			RateLimitAlgorithm.SlidingWindow => "Accurate rate limiting",
+			RateLimitAlgorithm.FixedWindow => "Simple rate limiting",
+			RateLimitAlgorithm.Concurrency => "Parallel execution limit",
+			_ => throw new ArgumentOutOfRangeException(nameof(algorithm)),
+		};
+
+		description.ShouldBe("Smooth rate limiting");
 	}
 
 	#endregion

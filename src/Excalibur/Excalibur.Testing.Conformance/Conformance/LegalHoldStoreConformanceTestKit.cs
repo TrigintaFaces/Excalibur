@@ -1088,6 +1088,94 @@ public abstract class LegalHoldStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
+	/// Verifies, through <see cref="Excalibur.Compliance.Erasure.LegalHoldService"/> over the store under
+	/// test, that a hold check reads the store live and judges only LAPSE against the instant it is given.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>Two facts, opposite treatment.</b> Whether a hold has ARRIVED is answered from the store as it
+	/// stands when the check runs. Whether an observed hold has LAPSED is judged against the instant the
+	/// caller supplies. A store that treated that instant as a point-in-time view, and excluded holds
+	/// created after it, would hide a newly placed hold from a caller re-checking before an irreversible
+	/// act.
+	/// </para>
+	/// <para>
+	/// <b>The fixture is one hold that straddles.</b> It is created now and expires in an hour. Asked with
+	/// a lapse instant a day BEFORE it was created, it must be reported: it exists and had not lapsed by
+	/// then. Asked with a lapse instant AFTER its expiry, it must not be. The service's own clock stays at
+	/// the creation instant throughout, so only the argument differs between the two halves.
+	/// </para>
+	/// <para>
+	/// Mutants: filter out holds created after the supplied instant, in the service or in the store, and
+	/// the first half fails. Have the service read its own clock instead of the supplied instant and the
+	/// second half fails.
+	/// </para>
+	/// </remarks>
+	/// <returns> A task representing the asynchronous operation. </returns>
+	public virtual async Task HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		var subject = $"subject-{Guid.NewGuid():N}";
+		var tenant = $"tenant-{Guid.NewGuid():N}";
+
+		var createdAt = DateTimeOffset.UtcNow;
+		var expiry = createdAt.AddHours(1);
+		var hold = CreateLegalHold(
+			dataSubjectIdHash: subject, tenantId: tenant, isActive: true, expiresAt: expiry) with
+		{
+			CreatedAt = createdAt,
+		};
+
+		await store.SaveHoldAsync(hold, CancellationToken.None).ConfigureAwait(false);
+
+		var service = new Excalibur.Compliance.Erasure.LegalHoldService(
+			store,
+			new UnusedHasher(),
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<Excalibur.Compliance.Erasure.LegalHoldService>.Instance,
+			new FixedClock(createdAt));
+
+		// ARRIVAL IS NOT PINNED. The hold was created a day after this instant and must still be reported.
+		var beforeTheHoldExisted = await service.CheckHoldsByHashAsync(
+			subject, tenant, createdAt.AddDays(-1), CancellationToken.None).ConfigureAwait(false);
+		if (!beforeTheHoldExisted.ActiveHolds.Any(h => h.HoldId == hold.HoldId))
+		{
+			throw new TestFixtureAssertionException(
+				"A hold check must report a hold that exists in the store even when the hold was created "
+				+ "after the lapse instant the caller supplied. That instant decides only whether an observed "
+				+ "hold had lapsed; it is not a point-in-time view. Excluding a later-created hold hides a "
+				+ "newly placed legal hold from a caller that re-checks before destroying data.");
+		}
+
+		// LAPSE IS. The service's own clock still reads the creation instant, at which this hold has not
+		// lapsed, so only a check honouring the argument can exclude it.
+		var afterTheExpiry = await service.CheckHoldsByHashAsync(
+			subject, tenant, expiry.AddMinutes(1), CancellationToken.None).ConfigureAwait(false);
+		if (afterTheExpiry.ActiveHolds.Any(h => h.HoldId == hold.HoldId))
+		{
+			throw new TestFixtureAssertionException(
+				"A hold check reported a hold whose expiry is before the lapse instant the caller supplied. "
+				+ "The hold has not lapsed by the service's own clock, so reporting it means lapse was judged "
+				+ "against that clock and the supplied instant was ignored.");
+		}
+	}
+
+	/// <summary>A hasher for an arm that only calls the already-hashed member, which never hashes.</summary>
+	private sealed class UnusedHasher : Excalibur.Compliance.Erasure.IDataSubjectHasher
+	{
+		/// <inheritdoc />
+		public string HashDataSubjectId(string dataSubjectId) => dataSubjectId;
+	}
+
+	/// <summary>A clock that always reads one instant.</summary>
+	/// <param name="now">The instant to report.</param>
+	private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+	{
+		/// <inheritdoc />
+		public override DateTimeOffset GetUtcNow() => now;
+	}
+
+	/// <summary>
 	/// Asserts that one in-force query answers the instant it was given rather than its own clock.
 	/// </summary>
 	/// <param name="member">The member under assertion, named in any failure.</param>

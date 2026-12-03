@@ -58,9 +58,9 @@ public sealed class CloudEventBinding
 	/// must never be scheduled for removal.
 	/// </item>
 	/// <item>
-	/// <c>ce-</c> — the HTTP binding's prefix, which this framework wrongly emitted over AMQP in earlier
-	/// releases. This one is compatibility with <i>our</i> past and is the only member of this set that
-	/// may eventually be withdrawn.
+	/// <c>ce-</c> — the HTTP binding's prefix, read so that messages written over AMQP with that spelling
+	/// by earlier releases of this framework still decode. It is the only member of this set that may
+	/// eventually be withdrawn.
 	/// </item>
 	/// </list>
 	/// </remarks>
@@ -85,19 +85,7 @@ public sealed class CloudEventBinding
 	/// <c>MQRC_PROPERTY_NAME_ERROR</c> (2442).
 	/// </para>
 	/// <para>
-	/// <b>The refusal is silent by design, which is what made this expensive.</b> Both the sender's
-	/// property loop and a real queue catch that rejection, log it, and carry on — so a hyphenated
-	/// attribute is simply absent from the message rather than failing the send. A binary-mode CloudEvent
-	/// published over a <see cref="HouseConvention"/>-bound IBM MQ transport therefore arrived at a
-	/// consumer of this framework as ordinary traffic, indistinguishable from a message that never carried
-	/// CloudEvents markers.
-	/// </para>
-	/// <para>
-	/// <b>Changing the spelling here breaks nothing, because the old one was never on the wire.</b> The
-	/// platform refused it in both directions: we could not write <c>ce-</c> and no third-party publisher
-	/// could set it either. There is no deployed message carrying the hyphenated names to stay compatible
-	/// with — which is the difference between this and <see cref="Amqp10"/>, where the superseded
-	/// <c>ce-</c> spelling really was emitted and must keep being read.
+	/// No hyphenated spelling is read on IBM MQ, because no message can carry one.
 	/// </para>
 	/// <para>
 	/// It shares <see cref="Kafka"/>'s underscore for the same class of reason and is declared separately
@@ -118,27 +106,34 @@ public sealed class CloudEventBinding
 	public static CloudEventBinding Mqtt { get; } = new("MQTT", CloudEventAttributeMatch.Bare);
 
 	/// <summary>
+	/// Gets the Google Cloud Pub/Sub binding, which assigns <c>ce-</c>-prefixed message attributes.
+	/// </summary>
+	/// <remarks>
+	/// Defined by Google's <i>Google Cloud Pub/Sub Protocol Binding for CloudEvents</i>, version 1.0, published
+	/// as a working draft at <c>https://github.com/googleapis/google-cloudevents/blob/main/docs/spec/pubsub.md</c>.
+	/// In binary mode each context attribute is a message attribute named <c>ce-</c> plus the attribute
+	/// name, and the message's <c>content-type</c> attribute is the event's <c>datacontenttype</c>. A
+	/// <c>content-type</c> beginning with <c>application/cloudevents</c> selects structured mode.
+	/// </remarks>
+	public static CloudEventBinding GooglePubSub { get; } = new("Google Cloud Pub/Sub", CloudEventAttributeMatch.Prefixed, "ce-");
+
+	/// <summary>
 	/// Gets the <c>ce-</c> spelling this framework uses on transports the CloudEvents specification
 	/// assigns no protocol binding to.
 	/// </summary>
 	/// <remarks>
 	/// <para>
 	/// <b>A documented house convention, not a protocol binding, and it must not be described as one.</b>
-	/// It applies where the specification is silent — AMQP 0-9-1, SQS/SNS and Pub/Sub — and the spelling is
-	/// borrowed from the HTTP binding because that is what this framework has always written there.
+	/// It applies where no protocol binding exists — AMQP 0-9-1 and SQS/SNS — and the spelling is borrowed
+	/// from the HTTP binding because that is what this framework has always written there. Pub/Sub has its
+	/// own binding, <see cref="GooglePubSub"/>, which assigns the same spelling.
 	/// </para>
 	/// <para>
-	/// <b>IBM MQ was in that list and is not any more: it cannot carry this spelling at all.</b> The two
-	/// questions below both assume the wire can hold the name being argued about, and on IBM MQ it cannot —
-	/// a property name is validated as a Java identifier, so the hyphen is refused outright. That is a third
-	/// question, prior to both, and answering only the first two put the transport here for a year: not
-	/// <i>do we write it</i> or <i>can we be sent it</i>, but <b>can this platform express it</b>. Where the
-	/// answer is no, the assignment is unreachable rather than merely unconventional — see
+	/// It applies only where the platform can carry a hyphen in a property name; IBM MQ cannot, and uses
 	/// <see cref="IbmMq"/>.
 	/// </para>
 	/// <para>
-	/// <b>A binding answers two independent questions, and deriving both from one fact is what put
-	/// these transports in the wrong row twice.</b>
+	/// <b>A binding answers two independent questions.</b>
 	/// <list type="number">
 	/// <item>
 	/// <b>What do we EMIT?</b> A transport whose adapter writes these names and whose receiver refuses
@@ -146,16 +141,12 @@ public sealed class CloudEventBinding
 	/// declining to read it buys no conformance and costs the round trip.
 	/// </item>
 	/// <item>
-	/// <b>What can we BE SENT?</b> Independent of the first, and it is the one that gets skipped —
-	/// because emission is easy to check and a criterion that is easy to check gets applied to questions
-	/// it does not answer. A transport that emits nothing may still receive these names from a
-	/// third-party publisher, and its receiver may have been arranged deliberately to carry them.
+	/// <b>What can we BE SENT?</b> Independent of the first: a transport that emits nothing may still
+	/// receive these names from a third-party publisher.
 	/// </item>
 	/// </list>
 	/// <b>Either answer alone justifies this binding.</b> Assign <see cref="StructuredOnly"/> only when
 	/// <i>both</i> are no — nothing emits binary attributes and nothing can arrive carrying them.
-	/// Checking only the first is how a transport that reads a house spelling, and emits none, gets
-	/// assigned a binding that reads nothing.
 	/// </para>
 	/// </remarks>
 	public static CloudEventBinding HouseConvention { get; } = new("house convention (ce-)", CloudEventAttributeMatch.Prefixed, "ce-");

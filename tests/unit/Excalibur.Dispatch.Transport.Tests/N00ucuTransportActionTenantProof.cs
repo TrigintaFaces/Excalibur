@@ -46,19 +46,16 @@ public sealed class N00ucuTransportActionTenantProof
 		public string? ContextTenantId { get; set; }
 	}
 
-	// Reads the context through IMessageContextAccessor -- the supported public seam for code that
-	// cannot take a dispatch-time parameter. IActionHandler<T> has no context parameter, so this is
-	// exactly the mechanism real consumer code uses. Injecting the accessor is also the handler
-	// DECLARING that it reads the context, which keeps it off the ultra-local fast path (that path
-	// publishes no ambient context) and routes it to the context-aware path instead.
-	private sealed class PlainCommandHandler(Capture capture, IMessageContextAccessor contextAccessor)
+	// Reads the context it is handed as a parameter, which is what a handler on the default container does:
+	// that container registers no ambient accessor.
+	private sealed class PlainCommandHandler(Capture capture)
 		: IActionHandler<PlainCommand>
 	{
-		public Task HandleAsync(PlainCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(PlainCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			capture.HandlerInvoked = true;
-			capture.ContextTenantId = contextAccessor.MessageContext?.GetTenantId();
-			return Task.CompletedTask;
+			capture.ContextTenantId = context.GetTenantId();
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -207,14 +204,14 @@ public sealed class N00ucuTransportActionTenantProof
 		public IDictionary<string, object>? Metadata { get; init; }
 	}
 
-	private sealed class TenantMetadataDomainEventHandler(Capture capture, IMessageContextAccessor contextAccessor)
+	private sealed class TenantMetadataDomainEventHandler(Capture capture)
 		: IEventHandler<TenantMetadataDomainEvent>
 	{
-		public Task HandleAsync(TenantMetadataDomainEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TenantMetadataDomainEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			capture.HandlerInvoked = true;
-			capture.ContextTenantId = contextAccessor.MessageContext?.GetTenantId();
-			return Task.CompletedTask;
+			capture.ContextTenantId = context.GetTenantId();
+			return ValueTask.CompletedTask;
 		}
 	}
 }

@@ -165,7 +165,7 @@ public sealed class InboxProcessorCompositeInFlightKeyShould
 			var processor = new InboxProcessor(
 				CreateOptions(),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				deduplicationStore: deduplicationStore,

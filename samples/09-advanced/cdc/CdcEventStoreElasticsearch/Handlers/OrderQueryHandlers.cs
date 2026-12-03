@@ -14,6 +14,7 @@
 //   OrderFullTextSearchRepository    → Native Elasticsearch queries
 // ============================================================================
 
+using Excalibur.Dispatch;
 using CdcEventStoreElasticsearch.Api.Models;
 using CdcEventStoreElasticsearch.Projections;
 using CdcEventStoreElasticsearch.Queries;
@@ -36,8 +37,9 @@ public sealed class GetOrderByIdQueryHandler(
 	: IQueryHandler<GetOrderByIdQuery, OrderSearchProjection?>
 {
 	/// <inheritdoc />
-	public async Task<OrderSearchProjection?> HandleAsync(
+	public async ValueTask<OrderSearchProjection?> HandleAsync(
 		GetOrderByIdQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		return await projectionStore
@@ -54,8 +56,9 @@ public sealed class SearchOrdersQueryHandler(
 	: IQueryHandler<SearchOrdersQuery, PagedResult<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<PagedResult<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<PagedResult<OrderSearchProjection>> HandleAsync(
 		SearchOrdersQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var filters = BuildFilters(message);
@@ -127,8 +130,9 @@ public sealed class GetOrdersByCustomerQueryHandler(
 	: IQueryHandler<GetOrdersByCustomerQuery, PagedResult<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<PagedResult<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<PagedResult<OrderSearchProjection>> HandleAsync(
 		GetOrdersByCustomerQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var filters = new Dictionary<string, object>
@@ -162,8 +166,9 @@ public sealed class GetOrdersByStatusQueryHandler(
 	: IQueryHandler<GetOrdersByStatusQuery, PagedResult<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<PagedResult<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<PagedResult<OrderSearchProjection>> HandleAsync(
 		GetOrdersByStatusQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var filters = new Dictionary<string, object>
@@ -197,8 +202,9 @@ public sealed class GetRecentOrdersQueryHandler(
 	: IQueryHandler<GetRecentOrdersQuery, IReadOnlyList<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<IReadOnlyList<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<IReadOnlyList<OrderSearchProjection>> HandleAsync(
 		GetRecentOrdersQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var cutoff = DateTime.UtcNow.AddDays(-message.Days);
@@ -237,8 +243,9 @@ public sealed class FullTextSearchOrdersQueryHandler(
 	: IQueryHandler<FullTextSearchOrdersQuery, CursorPagedResult<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<CursorPagedResult<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<CursorPagedResult<OrderSearchProjection>> HandleAsync(
 		FullTextSearchOrdersQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var searchAfter = CursorHelper.DecodeCursor(message.Cursor);
@@ -275,8 +282,9 @@ public sealed class AdvancedSearchOrdersQueryHandler(
 	: IQueryHandler<AdvancedSearchOrdersQuery, CursorPagedResult<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<CursorPagedResult<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<CursorPagedResult<OrderSearchProjection>> HandleAsync(
 		AdvancedSearchOrdersQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var searchAfter = CursorHelper.DecodeCursor(message.Cursor);
@@ -314,8 +322,9 @@ public sealed class GetOrderStatisticsQueryHandler(
 	: IQueryHandler<GetOrderStatisticsQuery, SearchResponse<OrderSearchProjection>>
 {
 	/// <inheritdoc />
-	public async Task<SearchResponse<OrderSearchProjection>> HandleAsync(
+	public async ValueTask<SearchResponse<OrderSearchProjection>> HandleAsync(
 		GetOrderStatisticsQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		return await searchRepository

@@ -26,6 +26,7 @@
     <PackageReference Include="Excalibur.Dispatch.Observability" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Domain" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.EventSourcing" Version="$(ExcaliburDispatchVersion)" />
+    <PackageReference Include="Excalibur.EventSourcing.Handlers" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Hosting" Version="$(ExcaliburDispatchVersion)" />
     <!--#if (UseSqlServer) -->
     <PackageReference Include="Excalibur.EventSourcing.SqlServer" Version="$(ExcaliburDispatchVersion)" />

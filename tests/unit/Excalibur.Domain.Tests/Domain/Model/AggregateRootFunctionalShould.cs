@@ -44,8 +44,12 @@ public record OrderSnapshot : ISnapshot
 
 // ── Test aggregate ──
 
+[MessageName("OrderAggregate")]
 public sealed class OrderAggregate : AggregateRoot
 {
+	// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
+	public void ApplyEventForTest(IDomainEvent eventData) => ApplyEvent(eventData);
+
     public decimal Total { get; private set; }
     public int ItemCount { get; private set; }
     public bool IsShipped { get; private set; }
@@ -134,6 +138,7 @@ public sealed class OrderAggregate : AggregateRoot
 
 // ── Test aggregate with Guid key ──
 
+[MessageName("GuidAggregate")]
 public sealed class GuidAggregate : AggregateRoot<Guid>
 {
     public string Name { get; private set; } = string.Empty;
@@ -332,7 +337,7 @@ public sealed class AggregateRootFunctionalShould
     public void ApplyEvent_WithNull_ShouldThrow()
     {
         var aggregate = new OrderAggregate();
-        Should.Throw<ArgumentNullException>(() => aggregate.ApplyEvent(null!));
+        Should.Throw<ArgumentNullException>(() => aggregate.ApplyEventForTest(null!));
     }
 
     [Fact]
@@ -422,6 +427,6 @@ public sealed class AggregateRootFunctionalShould
         var aggregate = new OrderAggregate();
         var unknownEvent = A.Fake<IDomainEvent>();
 
-        Should.Throw<InvalidOperationException>(() => aggregate.ApplyEvent(unknownEvent));
+        Should.Throw<InvalidOperationException>(() => aggregate.ApplyEventForTest(unknownEvent));
     }
 }

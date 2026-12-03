@@ -38,6 +38,7 @@ Seeding through the event store means:
 ### 1. Define Your Aggregate
 
 ```csharp
+[MessageName("SystemConfiguration")]
 public sealed class SystemConfiguration : AggregateRoot<Guid>
 {
     public string Key { get; private set; } = string.Empty;

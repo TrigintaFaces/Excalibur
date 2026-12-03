@@ -47,6 +47,8 @@ Excalibur.Dispatch.Caching.CacheMode.Distributed = 1 -> Excalibur.Dispatch.Cachi
 Excalibur.Dispatch.Caching.CacheMode.Hybrid = 2 -> Excalibur.Dispatch.Caching.CacheMode
 Excalibur.Dispatch.Caching.CacheMode.Memory = 0 -> Excalibur.Dispatch.Caching.CacheMode
 Excalibur.Dispatch.Caching.CacheOptions
+Excalibur.Dispatch.Caching.CacheOptions.AllowCachedTypeAssemblyScan.get -> bool
+Excalibur.Dispatch.Caching.CacheOptions.AllowCachedTypeAssemblyScan.set -> void
 Excalibur.Dispatch.Caching.CacheOptions.Behavior.get -> Excalibur.Dispatch.Caching.CacheBehaviorOptions!
 Excalibur.Dispatch.Caching.CacheOptions.Behavior.set -> void
 Excalibur.Dispatch.Caching.CacheOptions.CacheKeyBuilder.get -> Excalibur.Dispatch.Caching.ICacheKeyBuilder?
@@ -64,6 +66,7 @@ Excalibur.Dispatch.Caching.CacheOptions.GlobalPolicy.get -> Excalibur.Dispatch.C
 Excalibur.Dispatch.Caching.CacheOptions.GlobalPolicy.set -> void
 Excalibur.Dispatch.Caching.CacheOptions.Resilience.get -> Excalibur.Dispatch.Caching.CacheResilienceOptions!
 Excalibur.Dispatch.Caching.CacheOptions.Resilience.set -> void
+Excalibur.Dispatch.Caching.CacheOptions.SerializerOptions.get -> System.Text.Json.JsonSerializerOptions!
 Excalibur.Dispatch.Caching.CacheOptions.TagStampLifetime.get -> System.TimeSpan
 Excalibur.Dispatch.Caching.CacheOptions.TagStampLifetime.set -> void
 Excalibur.Dispatch.Caching.CacheOptions.TagStampRefreshInterval.get -> System.TimeSpan
@@ -169,8 +172,6 @@ Excalibur.Dispatch.Caching.CachedValue.TypeName.get -> string?
 Excalibur.Dispatch.Caching.CachedValue.TypeName.init -> void
 Excalibur.Dispatch.Caching.CachedValue.Value.get -> object?
 Excalibur.Dispatch.Caching.CachedValue.Value.init -> void
-Excalibur.Dispatch.Caching.CachedValueJsonConverter
-Excalibur.Dispatch.Caching.CachedValueJsonConverter.CachedValueJsonConverter() -> void
 Excalibur.Dispatch.Caching.DefaultCacheKeyBuilder
 Excalibur.Dispatch.Caching.DefaultCacheKeyBuilder.CreateKey(Excalibur.Dispatch.IDispatchAction! action, Excalibur.Dispatch.IMessageContext! context) -> string?
 Excalibur.Dispatch.Caching.DefaultCacheKeyBuilder.CreateKey(string! logicalKey, string? tenantId, string? userId) -> string!
@@ -217,7 +218,6 @@ Excalibur.Dispatch.Caching.IResultCachePolicy<TMessage>.ShouldCache(TMessage mes
 Excalibur.Dispatch.Caching.InMemoryCacheTagTracker
 Excalibur.Dispatch.Caching.InMemoryCacheTagTracker.BumpStampAsync(string! tag, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Caching.InMemoryCacheTagTracker.GetOrCreateStampAsync(string! tag, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
-Excalibur.Dispatch.Caching.InMemoryCacheTagTracker.InMemoryCacheTagTracker() -> void
 Excalibur.Dispatch.Caching.InMemoryCacheTagTracker.InMemoryCacheTagTracker(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
 Excalibur.Dispatch.Caching.InMemoryCacheTagTracker.InMemoryCacheTagTracker(System.Diagnostics.Metrics.IMeterFactory! meterFactory, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Caching.CacheOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Caching.InMemoryCacheTagTracker!>? logger = null) -> void
 Excalibur.Dispatch.Caching.InvalidateCacheAttribute
@@ -231,8 +231,6 @@ Microsoft.Extensions.DependencyInjection.CachingDispatchBuilderExtensions
 Microsoft.Extensions.DependencyInjection.CachingServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.ScopedDistributedCacheServiceCollectionExtensions
 override Excalibur.Dispatch.Caching.CachePerformanceSnapshot.ToString() -> string!
-override Excalibur.Dispatch.Caching.CachedValueJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> Excalibur.Dispatch.Caching.CachedValue?
-override Excalibur.Dispatch.Caching.CachedValueJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, Excalibur.Dispatch.Caching.CachedValue! value, System.Text.Json.JsonSerializerOptions! options) -> void
 static Microsoft.Extensions.DependencyInjection.CacheHealthChecksBuilderExtensions.AddCacheHealthCheck(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! builder, string! name = "cache", Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus? failureStatus = null, System.Collections.Generic.IEnumerable<string!>? tags = null) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
 static Microsoft.Extensions.DependencyInjection.CachingDispatchBuilderExtensions.UseCaching(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.Caching.CacheOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.CachingDispatchBuilderExtensions.WithCachingOptions(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!

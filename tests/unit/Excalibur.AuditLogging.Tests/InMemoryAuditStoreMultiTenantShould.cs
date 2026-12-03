@@ -44,10 +44,10 @@ public sealed class InMemoryAuditStoreMultiTenantShould : IDisposable
         await sut.StoreAsync(CreateEvent("evt-t2-1", "tenant-2"), CancellationToken.None);
 
         // No TenantId on either query -- a caller cannot name a partition, and these must not start.
-        var t1Results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var t1Results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         ambient.TenantId = "tenant-2";
-        var t2Results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var t2Results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         t1Results.Count.ShouldBe(2);
         t2Results.Count.ShouldBe(1);

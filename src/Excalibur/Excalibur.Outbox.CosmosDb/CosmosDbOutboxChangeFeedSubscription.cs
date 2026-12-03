@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 
 using Excalibur.Data.CloudNative;
 using Excalibur.Data.CosmosDb;
+using Excalibur.EventSourcing.Subscriptions;
 
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
@@ -17,13 +18,28 @@ namespace Excalibur.Outbox.CosmosDb;
 /// <summary>
 /// Cosmos DB change feed subscription for outbox messages.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Delivers each unpublished message when its document is created, and again whenever the document is
+/// written while still unpublished (for example when a failed send is recorded with
+/// <c>IncrementRetryCountAsync</c>). A published message is not delivered.
+/// </para>
+/// <para>
+/// This is a notification feed, not a delivery guarantee. With no checkpoint store and the default
+/// options it starts at "now", so a message stored before the subscription started is not delivered;
+/// <see cref="ChangeFeedStartPosition.Beginning"/> reads the container from its start. With a checkpoint
+/// store the position saved is the last page handed to the caller, whether or not the caller sent those
+/// messages. Without a checkpoint store nothing excludes a second subscription, and two subscriptions over
+/// one container each deliver every message. A message whose send fails and whose document is not written
+/// afterwards is not delivered again; <c>GetPendingAsync</c> finds it.
+/// </para>
+/// </remarks>
 public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSubscription<CloudOutboxMessage>
 {
 	private readonly Container _container;
 	private readonly IChangeFeedOptions _options;
 	private readonly ILogger _logger;
-	private readonly IChangeFeedCheckpointStore? _checkpointStore;
-	private readonly string _checkpointKey;
+	private readonly ChangeFeedCheckpointCursor? _checkpoint;
 	private readonly ChangeFeedCheckpointFailureTracker _checkpointFailures;
 	private readonly CancellationTokenSource _cts = new();
 
@@ -51,7 +67,6 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 		_container = container ?? throw new ArgumentNullException(nameof(container));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_checkpointStore = checkpointStore;
 		// A mocked/faked IChangeFeedOptions (e.g. a test double) does not honor the interface's default
 		// implementation and reports 0 rather than the documented default of 10, so fall back explicitly
 		// instead of trusting the interface value blindly.
@@ -59,7 +74,13 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 			_options.MaxConsecutiveCheckpointFailures > 0 ? _options.MaxConsecutiveCheckpointFailures : 10);
 
 		// Stable, restart-invariant checkpoint key (NOT SubscriptionId, which carries a per-process Guid).
-		_checkpointKey = $"outbox-cf-{container.Id}";
+		// It names the logical reader: the outbox feed of one container in one database.
+		if (checkpointStore is not null)
+		{
+			_checkpoint = new ChangeFeedCheckpointCursor(
+				checkpointStore, $"outbox-cf|{container.Database.Id}|{container.Id}");
+		}
+
 		SubscriptionId = $"outbox-cf-{Guid.NewGuid():N}";
 	}
 
@@ -105,6 +126,10 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 	}
 
 	/// <inheritdoc/>
+	/// <exception cref="ChangeFeedCheckpointSupersededException">
+	/// Another reader of the same subscription advanced its checkpoint. This subscription has stopped; the
+	/// page it had just delivered was probably also delivered by the other reader.
+	/// </exception>
 	public async IAsyncEnumerable<IChangeFeedEvent<CloudOutboxMessage>> ReadChangesAsync(
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
@@ -117,10 +142,9 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 		var linkedToken = linkedCts.Token;
 
 		// Resume from the durable checkpoint (if configured) before the first iterator.
-		if (CurrentContinuationToken is null && _checkpointStore is not null)
+		if (CurrentContinuationToken is null && _checkpoint is not null)
 		{
-			CurrentContinuationToken =
-				await _checkpointStore.LoadAsync(_checkpointKey, linkedToken).ConfigureAwait(false);
+			CurrentContinuationToken = await _checkpoint.LoadAsync(linkedToken).ConfigureAwait(false);
 		}
 
 		var startTime = GetStartTime();
@@ -209,13 +233,17 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 			// at-least-once guarantee already requires idempotent handlers, and losing this checkpoint only
 			// widens a future restart's replay, it does not lose data. Tracked and escalated by
 			// _checkpointFailures rather than left silent.
-			if (_checkpointStore is not null && !string.IsNullOrEmpty(pageContinuationToken))
+			var superseded = false;
+			if (_checkpoint is not null && !string.IsNullOrEmpty(pageContinuationToken))
 			{
 				try
 				{
-					await _checkpointStore.SaveAsync(_checkpointKey, pageContinuationToken, linkedToken)
-						.ConfigureAwait(false);
-					_checkpointFailures.RecordSuccess();
+					superseded = await _checkpoint.AdvanceAsync(pageContinuationToken, linkedToken).ConfigureAwait(false)
+						== CheckpointAdvanceOutcome.Superseded;
+					if (!superseded)
+					{
+						_checkpointFailures.RecordSuccess();
+					}
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
@@ -225,6 +253,16 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 						LogCheckpointDegraded(SubscriptionId, _checkpointFailures.ConsecutiveFailureCount);
 					}
 				}
+			}
+
+			// Another reader moved the checkpoint: this instance does not hold the current position, and
+			// overwriting would move the stored token backwards. Stop rather than continue as the owner.
+			if (superseded)
+			{
+				_isActive = false;
+				CurrentContinuationToken = null;
+				LogCheckpointSuperseded(SubscriptionId);
+				throw _checkpoint!.CreateSupersededException(SubscriptionId);
 			}
 		}
 	}

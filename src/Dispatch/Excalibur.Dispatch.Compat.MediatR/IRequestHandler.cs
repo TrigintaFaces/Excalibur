@@ -6,7 +6,7 @@ namespace Excalibur.Dispatch.Compat.MediatR;
 /// <summary>
 /// Handles a request of type <typeparamref name="TRequest"/> and produces a
 /// <typeparamref name="TResponse"/>. Provides the <c>IRequestHandler&lt;TRequest,TResponse&gt;</c> shape
-/// used by MediatR-based code; maps to the canonical <c>IActionHandler</c> / <c>IDispatchHandler</c>.
+/// used by MediatR-based code; maps to the canonical <c>IActionHandler</c>.
 /// </summary>
 /// <typeparam name="TRequest">The request type handled.</typeparam>
 /// <typeparam name="TResponse">The response type produced.</typeparam>

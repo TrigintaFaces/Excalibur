@@ -38,8 +38,6 @@ obj/
     └── net10.0/
         └── GeneratedFiles/
             └── Excalibur.Dispatch.SourceGenerators/
-                ├── CacheInfoExtractor.g.cs
-                ├── CacheInfoRegistry.g.cs
                 ├── DiscoveredMessageTypeMetadata.g.cs
                 ├── DiscoveredMessageTypeRegistry.g.cs
                 ├── EventMetadataContent.g.cs
@@ -52,15 +50,11 @@ obj/
                 ├── GeneratedServiceCollectionExtensions.g.cs
                 ├── HandlerInvokerRegistry.g.cs
                 ├── MiddlewareDecomposition.g.cs
-                ├── MiddlewareInvokers.g.cs
                 ├── PipelineMetadata.g.cs
                 ├── PrecompiledDirectActionDispatch.g.cs
-                ├── PrecompiledHandlerMetadata.g.cs
-                ├── PrecompiledHandlerRegistry.g.cs
                 ├── PrecompiledSagaMetadata.g.cs
                 ├── ProjectionTagResolverRegistry.g.cs
                 ├── ResultFactoryRegistry.g.cs
-                ├── StaticPipelines.g.cs
                 ├── TypedDispatchExtensions.g.cs
                 └── *Validator.g.cs (one per validated type)
 ```
@@ -84,7 +78,7 @@ obj/
 
 ### Method 3: Go to Definition
 
-1. Right-click on a generated type (e.g., `PrecompiledHandlerRegistry`)
+1. Right-click on a generated type (e.g., `PrecompiledDirectActionDispatch`)
 2. Select **Go to Definition** (F12)
 3. Visual Studio opens the generated source
 
@@ -171,16 +165,12 @@ Dispatch generators use consistent naming:
 
 | Generator | Output File(s) | Description |
 |-----------|----------------|-------------|
-| HandlerRegistrySourceGenerator | `PrecompiledHandlerRegistry.g.cs`, `PrecompiledHandlerMetadata.g.cs`, `GeneratedHandlerRegistrationExtensions.g.cs`, `GeneratedHandlerActivatorRegistrations.g.cs`, `PrecompiledDirectActionDispatch.g.cs` | Handler registrations, metadata, activators, and direct-action dispatch |
+| HandlerRegistrySourceGenerator | `GeneratedHandlerRegistrationExtensions.g.cs`, `GeneratedHandlerActivatorRegistrations.g.cs`, `PrecompiledDirectActionDispatch.g.cs` | Handler registration, context setters, and typed dispatch invokers |
 | DispatchActionExtensionGenerator | `TypedDispatchExtensions.g.cs` | Typed dispatch with `TResponse` inference |
 | HandlerInvokerSourceGenerator | `HandlerInvokerRegistry.g.cs` | Handler invocation registry |
 | MessageTypeSourceGenerator | `GeneratedMessageTypeRegistrations.g.cs` | Message type registrations |
 | MessageResultExtractorGenerator | `ResultFactoryRegistry.g.cs` | Result factory registry for message result extraction |
-| StaticPipelineGenerator | `StaticPipelines.g.cs` | Static pipelines |
 | MiddlewareDecompositionAnalyzer | `MiddlewareDecomposition.g.cs` | Middleware analysis |
-| MiddlewareInvokerInterceptorGenerator | `MiddlewareInvokers.g.cs` | Middleware invoker interceptors |
-| CachePolicySourceGenerator | `CacheInfoRegistry.g.cs` | Cache policies |
-| CacheInfoSourceGenerator | `CacheInfoExtractor.g.cs` | Cache info extraction |
 | ProjectionTagResolverGenerator | `ProjectionTagResolverRegistry.g.cs` | Projection cache tag resolution |
 | ServiceRegistrationSourceGenerator | `GeneratedServiceCollectionExtensions.g.cs` | DI registrations |
 | EventStoreTypeMapGenerator | `EventStoreTypeMap.g.cs`, `EventMetadataContent.g.cs` | Event store type mappings and metadata |

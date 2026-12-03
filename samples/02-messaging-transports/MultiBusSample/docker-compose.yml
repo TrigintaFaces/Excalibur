@@ -1,7 +1,10 @@
 version: "3.8"
 services:
     rabbitmq:
-        image: rabbitmq:3-management
+        image: rabbitmq:4-management
+        environment:
+            RABBITMQ_DEFAULT_USER: dispatch
+            RABBITMQ_DEFAULT_PASS: dispatch
         ports:
             - "5672:5672"
             - "15672:15672"

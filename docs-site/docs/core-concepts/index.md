@@ -41,6 +41,19 @@ flowchart LR
 4. **Handler** - Code that processes the action
 5. **Result** - Success or failure with optional data
 
+## Glossary
+
+These docs use a few words with one meaning each. A **message** is anything you dispatch
+(`IDispatchMessage`). An **action** is a message one handler processes (`IDispatchAction`, handled by
+`IActionHandler<T>`); a **command** is an action that returns nothing and a **query** is an action that
+returns a result (`IDispatchAction<TResult>`, handled by `IActionHandler<T, TResult>`). An **event** is a
+message any number of handlers react to (`IDispatchEvent`, handled by `IEventHandler<T>`); a **domain
+event** (`IDomainEvent`) is an event an aggregate records and an event store persists, and an
+**integration event** (`IIntegrationEvent`) is one published to other services. A **document** is a
+message carrying structured data for processing (`IDispatchDocument`, handled by `IDocumentHandler<T>`).
+Every message and handler interface named here is in the `Excalibur.Dispatch` namespace, so one
+`using Excalibur.Dispatch;` is all a handler file needs.
+
 ## Key Concepts
 
 ### Actions
@@ -62,9 +75,9 @@ public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
 Handlers contain the business logic that processes actions:
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Process the action
     }
@@ -98,13 +111,10 @@ else
 Context carries metadata through the pipeline:
 
 ```csharp
-public class MyHandler : IActionHandler<MyAction>
+public sealed class MyHandler : IActionHandler<MyAction>
 {
-    private readonly IMessageContextAccessor _contextAccessor;
-
-    public async Task HandleAsync(MyAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(MyAction action, IMessageContext context, CancellationToken ct)
     {
-        var context = _contextAccessor.MessageContext;
         var correlationId = context.CorrelationId;
         var tenantId = context.GetItem<string>("TenantId");
     }
@@ -155,22 +165,21 @@ context.SetItem("TenantId", "acme");
 await dispatcher.DispatchAsync(new OtherAction(), ct);
 ```
 
-**Correct approach:** Rely on `DispatchAsync`'s auto-child behavior for related dispatches (it copies correlation/tenant metadata when called from within a handler), or pass data through the message itself.
+**Correct approach:** Dispatch related messages on `context.CreateChildContext()` (it copies correlation, tenant and identity from the parent), or pass data through the message itself.
 
-### `DispatchAsync` auto-childs for nested dispatch
+### A nested dispatch is a child only when you pass the child context
 
-When dispatching a message from within an existing handler, `DispatchAsync` automatically establishes the causal chain — there is no separate method to call:
+A handler receives its message context as a parameter. To dispatch a follow-up message as a child, pass `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`):
 
 ```csharp
-// From within a handler, DispatchAsync propagates CorrelationId, TenantId,
-// UserId and sets CausationId to the parent's MessageId automatically.
-await _dispatcher.DispatchAsync(new NotifyCustomerAction(orderId), ct);
-
-// To deliberately reuse the parent context instead, pass it explicitly:
-// await _dispatcher.DispatchAsync(new NotifyCustomerAction(orderId), context, ct);
+// The child carries the parent's CorrelationId, TenantId and UserId,
+// and its CausationId is the parent's MessageId.
+await _dispatcher.DispatchAsync(new NotifyCustomerAction(orderId), context.CreateChildContext(), ct);
 ```
 
-Called from within a handler, `DispatchAsync` creates a child context that maintains the full message lineage -- essential for distributed tracing and debugging. At top level it creates a fresh root context.
+**The mistake:** calling `DispatchAsync(message, ct)` inside a handler and expecting a child. On a default host that call starts a new root: no correlation, causation, tenant or user is carried over, and nothing reports it at run time. It is a child only when the host called `services.AddMessageContextAccessor()`. Analyzer [DISP009](../diagnostics/DISP009.md) reports the call when it is written inside `HandleAsync`; it does not see a call made by a service the handler calls, so pass the context down to such a service.
+
+Do not pass `context` itself: `DispatchAsync(message, context, ct)` dispatches **on** that context, which is still carrying the message being handled.
 
 ## Recommended Reading Order
 

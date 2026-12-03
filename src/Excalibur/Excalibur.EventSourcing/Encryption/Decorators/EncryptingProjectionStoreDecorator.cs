@@ -302,6 +302,11 @@ public sealed partial class EncryptingProjectionStoreDecorator<
 				.ConfigureAwait(false);
 		}
 
+		// Clearing writes no payload, so there is nothing to encrypt.
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => capability.ClearAsync(fencingToken, cancellationToken);
+
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => capability.GetRebuildFenceAsync(cancellationToken);
+
 		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 		public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
@@ -315,6 +320,22 @@ public sealed partial class EncryptingProjectionStoreDecorator<
 
 			return await capability.UpsertAtPositionAsync(
 				id, projection, expectedPosition, newPosition, cancellationToken).ConfigureAwait(false);
+		}
+
+		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+			string id,
+			TProjection projection,
+			long? expectedPosition,
+			long newPosition,
+			long fencingToken,
+			CancellationToken cancellationToken)
+		{
+			await outer.EncryptForWriteAsync(projection, cancellationToken).ConfigureAwait(false);
+
+			return await capability.UpsertAtPositionAsync(
+				id, projection, expectedPosition, newPosition, fencingToken, cancellationToken).ConfigureAwait(false);
 		}
 
 		/// <inheritdoc />
@@ -409,29 +430,21 @@ public sealed partial class EncryptingProjectionStoreDecorator<
 		return result;
 	}
 
-	[UnconditionalSuppressMessage(
-		"ReflectionAnalysis",
-		"IL2026:RequiresUnreferencedCode",
-		Justification =
-			"Encryption envelope deserialization uses JsonSerializer for a known type at runtime.")]
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification =
-			"Encryption envelope deserialization uses JsonSerializer for a known type at runtime.")]
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
-		return System.Text.Json.JsonSerializer.Deserialize<EncryptedData>(envelopeData)
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
+		return System.Text.Json.JsonSerializer.Deserialize(
+			   envelopeData,
+			   EventSourcingEncryptionJsonContext.Default.EncryptedData)
 			   ?? throw new EncryptionException(
 				   Resources.Encryption_FailedToDeserializeEncryptedDataEnvelope);
 	}
 
 	private async Task<TProjection> DecryptProjectionAsync(TProjection projection, CancellationToken cancellationToken)
 	{
-		var mode = _options.Value.Mode;
-
-		if (mode == EncryptionMode.Disabled || _encryptedProperties.Length == 0)
+		// Every mode decrypts what it recognises as encrypted, Disabled included: Disabled stops encrypting
+		// writes, and a projection written encrypted before the switch must still be read as plaintext.
+		if (_encryptedProperties.Length == 0)
 		{
 			return projection;
 		}

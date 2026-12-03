@@ -30,7 +30,7 @@ public sealed class AuditQueryShould : UnitTestBase
 		query.Action.ShouldBeNull();
 		query.IpAddress.ShouldBeNull();
 		query.MaxResults.ShouldBe(100);
-		query.Skip.ShouldBe(0);
+		query.PageToken.ShouldBeNull();
 		query.OrderByDescending.ShouldBeTrue();
 	}
 
@@ -58,7 +58,7 @@ public sealed class AuditQueryShould : UnitTestBase
 			Action = "Read",
 			IpAddress = "192.168.1.1",
 			MaxResults = 50,
-			Skip = 100,
+			PageToken = "a-token",
 			OrderByDescending = false
 		};
 
@@ -75,7 +75,7 @@ public sealed class AuditQueryShould : UnitTestBase
 		query.Action.ShouldBe("Read");
 		query.IpAddress.ShouldBe("192.168.1.1");
 		query.MaxResults.ShouldBe(50);
-		query.Skip.ShouldBe(100);
+		query.PageToken.ShouldBe("a-token");
 		query.OrderByDescending.ShouldBeFalse();
 	}
 
@@ -121,12 +121,12 @@ public sealed class AuditQueryShould : UnitTestBase
 		var query = new AuditQuery
 		{
 			MaxResults = 20,
-			Skip = 40
+			PageToken = "another-token"
 		};
 
 		// Assert
 		query.MaxResults.ShouldBe(20);
-		query.Skip.ShouldBe(40);
+		query.PageToken.ShouldBe("another-token");
 	}
 
 	[Fact]

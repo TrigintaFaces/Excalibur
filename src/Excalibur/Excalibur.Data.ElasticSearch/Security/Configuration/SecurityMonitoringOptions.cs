@@ -37,4 +37,29 @@ public sealed class SecurityMonitoringOptions
 	/// </summary>
 	/// <value> True to store generated alerts in Elasticsearch, false otherwise. </value>
 	public bool StoreAlertsInElasticsearch { get; init; } = true;
+
+	/// <summary>
+	/// Gets how long a claim on a security alert is honoured before another pass may claim the alert again.
+	/// </summary>
+	/// <value>
+	/// The lease, a whole number of seconds of at least one. The default is five minutes. It must be longer than
+	/// the longest time an automated response takes: a host still running a response when its lease runs out can
+	/// be joined by a second host running the same response.
+	/// </value>
+	public TimeSpan AlertClaimLeaseDuration { get; init; } = TimeSpan.FromMinutes(5);
+
+	/// <summary>
+	/// Gets how long a stored failed sign-in is kept before the monitoring loop deletes it.
+	/// </summary>
+	/// <value>
+	/// The retention period, a whole number of seconds of at least one. The default is 30 days, which is the
+	/// window failed sign-ins are counted over; a shorter period shortens that window to what is still stored.
+	/// </value>
+	public TimeSpan SignInRetentionPeriod { get; init; } = TimeSpan.FromDays(30);
+
+	/// <summary>
+	/// Gets the names of the indices the monitor stores its documents in and reads them from.
+	/// </summary>
+	/// <value> The index names. The default derives every name from the prefix <c>excalibur-security</c>. </value>
+	public SecurityMonitoringIndexOptions Indices { get; init; } = new();
 }

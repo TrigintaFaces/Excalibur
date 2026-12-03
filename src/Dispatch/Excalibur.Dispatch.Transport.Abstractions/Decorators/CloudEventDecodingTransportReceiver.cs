@@ -103,33 +103,51 @@ internal sealed class CloudEventDecodingTransportReceiver : DelegatingTransportR
 
 		foreach (var message in received)
 		{
-			CloudEvent? cloudEvent;
-
-			try
-			{
-				cloudEvent = await _decoder.TryDecodeAsync(message, cancellationToken).ConfigureAwait(false);
-			}
-			catch (Exception ex) when (ex is InvalidOperationException or JsonException or FormatException)
-			{
-				// Batch-isolated: this message is marked and the rest of the batch is delivered.
-				//
-				// CAUGHT BY ENUMERATION, NOT BY BREADTH. These three are the decoder's malformed-input
-				// outcomes and nothing else: InvalidOperationException from its own four refusals, and
-				// JsonException / FormatException from JsonDocument.Parse and the base64 payload decode --
-				// a structured body that is not valid JSON is the canonical malformed CloudEvent, so
-				// letting it escape would reintroduce exactly the batch failure this catch exists to
-				// prevent. A broad catch is the wrong fix: it would convert a transport fault, an OOM or a
-				// cancellation into a per-message annotation and hide it.
-				message.ProviderData[CloudEventErrorProviderDataKey] = ex;
-				continue;
-			}
-
-			if (cloudEvent is not null)
-			{
-				message.ProviderData[CloudEventProviderDataKey] = cloudEvent;
-			}
+			await AnnotateAsync(_decoder, message, cancellationToken).ConfigureAwait(false);
 		}
 
 		return received;
+	}
+
+	/// <summary>
+	/// Decodes one received message and records the outcome on it: the event, the failure, or nothing.
+	/// </summary>
+	/// <remarks>
+	/// Shared with the push-path decorator so both paths publish the same three states under the same keys.
+	/// </remarks>
+	/// <param name="decoder">The decoder for the transport's binding.</param>
+	/// <param name="message">The message to annotate in place.</param>
+	/// <param name="cancellationToken">The cancellation token.</param>
+	/// <returns>A task that completes when the message has been annotated.</returns>
+	internal static async Task AnnotateAsync(
+		ICloudEventDecoder<TransportReceivedMessage> decoder,
+		TransportReceivedMessage message,
+		CancellationToken cancellationToken)
+	{
+		CloudEvent? cloudEvent;
+
+		try
+		{
+			cloudEvent = await decoder.TryDecodeAsync(message, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or JsonException or FormatException)
+		{
+			// Batch-isolated: this message is marked and the rest of the batch is delivered.
+			//
+			// CAUGHT BY ENUMERATION, NOT BY BREADTH. These three are the decoder's malformed-input
+			// outcomes and nothing else: InvalidOperationException from its own four refusals, and
+			// JsonException / FormatException from JsonDocument.Parse and the base64 payload decode --
+			// a structured body that is not valid JSON is the canonical malformed CloudEvent, so
+			// letting it escape would reintroduce exactly the batch failure this catch exists to
+			// prevent. A broad catch is the wrong fix: it would convert a transport fault, an OOM or a
+			// cancellation into a per-message annotation and hide it.
+			message.ProviderData[CloudEventErrorProviderDataKey] = ex;
+			return;
+		}
+
+		if (cloudEvent is not null)
+		{
+			message.ProviderData[CloudEventProviderDataKey] = cloudEvent;
+		}
 	}
 }

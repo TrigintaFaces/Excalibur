@@ -85,7 +85,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 		var (handler, getProcessed) = CreateConsumerHandler();
 		const int documentCount = 10;
 
-		await handler.HandleAsync(CreateTestStream(documentCount), CancellationToken.None).ConfigureAwait(false);
+		await handler.HandleAsync(CreateTestStream(documentCount), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).ConfigureAwait(false);
 
 		var processed = getProcessed();
 		if (processed.Count != documentCount)
@@ -101,7 +101,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 		var (handler, getProcessed) = CreateConsumerHandler();
 		const int documentCount = 20;
 
-		await handler.HandleAsync(CreateTestStream(documentCount), CancellationToken.None).ConfigureAwait(false);
+		await handler.HandleAsync(CreateTestStream(documentCount), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).ConfigureAwait(false);
 
 		var processed = getProcessed();
 		for (int i = 0; i < processed.Count; i++)
@@ -119,7 +119,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 	{
 		var (handler, getProcessed) = CreateConsumerHandler();
 
-		await handler.HandleAsync(CreateTestStream(0), CancellationToken.None).ConfigureAwait(false);
+		await handler.HandleAsync(CreateTestStream(0), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).ConfigureAwait(false);
 
 		var processed = getProcessed();
 		if (processed.Count != 0)
@@ -134,7 +134,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 	{
 		var (handler, getProcessed) = CreateConsumerHandler();
 
-		await handler.HandleAsync(CreateTestStream(1), CancellationToken.None).ConfigureAwait(false);
+		await handler.HandleAsync(CreateTestStream(1), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).ConfigureAwait(false);
 
 		var processed = getProcessed();
 		if (processed.Count != 1)
@@ -159,7 +159,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 
 		try
 		{
-			await handler.HandleAsync(CreateTestStream(100, cts.Token), cts.Token).ConfigureAwait(false);
+			await handler.HandleAsync(CreateTestStream(100, cts.Token), new Excalibur.Dispatch.Messaging.MessageContext(), cts.Token).ConfigureAwait(false);
 		}
 		catch (OperationCanceledException)
 		{
@@ -241,7 +241,7 @@ public abstract class StreamingHandlerConformanceTestKit : ConformanceTestKit
 		var (handler, getProcessed) = CreateConsumerHandler();
 		const int documentCount = 1000;
 
-		await handler.HandleAsync(CreateTestStream(documentCount), CancellationToken.None).ConfigureAwait(false);
+		await handler.HandleAsync(CreateTestStream(documentCount), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).ConfigureAwait(false);
 
 		var processed = getProcessed();
 		if (processed.Count != documentCount)

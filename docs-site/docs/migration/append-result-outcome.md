@@ -1,7 +1,7 @@
 ---
 title: An append result states its outcome, and its version is nullable
 sidebar_label: Append result states its outcome
-description: AppendResult and CloudAppendResult gained an Outcome discriminator, and NextExpectedVersion is now long?. What still compiles, what stops, and how to read a conflict correctly.
+description: AppendResult gained an Outcome discriminator, and NextExpectedVersion is now long?. What still compiles, what stops, and how to read a conflict correctly.
 ---
 
 # An append result states its outcome, and its version is nullable
@@ -19,8 +19,7 @@ public enum AppendOutcome
 }
 ```
 
-`AppendResult.Outcome` carries it. The same shape exists for the cloud-native stores as
-`CloudAppendResult.Outcome` / `CloudAppendOutcome` — see [Two parallel surfaces](#two-parallel-surfaces).
+`AppendResult.Outcome` carries it, for every provider — see [One result type](#one-result-type).
 
 ## What still compiles, and what stops
 
@@ -113,6 +112,7 @@ this outcome today are Cosmos DB, DynamoDB, Firestore, MongoDB and the in-memory
 ## Switch on the outcome rather than layering booleans
 
 ```csharp
+// events: the EventData the registered EventDataEncoder produced
 var result = await eventStore.AppendAsync(
     order.Id, nameof(Order), events, expectedVersion, ct);
 
@@ -135,36 +135,26 @@ switch (result.Outcome)
 }
 ```
 
-## Two parallel surfaces
+## One result type
 
-The cloud-native stores return their own result type, with the same four-member discriminator:
+The Cosmos DB, DynamoDB and Firestore event stores return `AppendResult` through `IEventStore.AppendAsync`
+like every other provider. The parallel `CloudAppendResult` / `CloudAppendOutcome` surface, and the
+`ICloudNativeEventStore` contract that returned it, were removed.
 
-| | event store | cloud-native store |
-| --- | --- | --- |
-| result | `Excalibur.EventSourcing.AppendResult` | `Excalibur.Data.CloudNative.CloudAppendResult` |
-| discriminator | `AppendOutcome` | `CloudAppendOutcome` |
-| returned by | `IEventStore.AppendAsync` | `ICloudNativeEventStore.AppendAsync` |
-
-`CloudAppendResult` carries three members its sibling does not — `RequestCharge` (`double`),
-`SessionToken` (`string?`) and `FailureKind` (`MessageFailureKind?`). Its `NextExpectedVersion` is `long?`
-on the same terms described above.
-
-**If you implement either interface yourself, the factory signatures changed.** Both conflict factories now
-take a nullable measured version:
+**If you implement `IEventStore` yourself, the factory signatures changed.** The conflict factory now takes
+a nullable measured version:
 
 ```csharp
 AppendResult.CreateConcurrencyConflict(long expectedVersion, long? actualVersion)
-CloudAppendResult.CreateConcurrencyConflict(long expectedVersion, long? actualVersion, double requestCharge)
 ```
 
 Pass `null` only when your store genuinely did not read a version. Passing the caller's own
 `expectedVersion` back would break the guarantee that every non-null value was measured.
 
-Both types also gained a factory for the recognised-retry case:
+It also gained a factory for the recognised-retry case:
 
 ```csharp
 AppendResult.CreateAlreadyCommitted(long nextExpectedVersion, long? firstEventPosition)
-CloudAppendResult.CreateAlreadyCommitted(long nextExpectedVersion, double requestCharge, string? sessionToken = null)
 ```
 
 ## Related

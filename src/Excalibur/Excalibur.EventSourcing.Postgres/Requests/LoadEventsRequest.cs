@@ -3,6 +3,7 @@
 
 
 using System.Data;
+using System.Data.Common;
 
 using Dapper;
 
@@ -82,55 +83,29 @@ public sealed class LoadEventsRequest : DataRequestBase<IDbConnection, IReadOnly
 
 		Command = CreateCommand(sql, parameters, cancellationToken: cancellationToken);
 
-		ResolveAsync = async connection =>
-		{
-			var rows = await connection.QueryAsync<LoadedEventRow>(Command).ConfigureAwait(false);
+        ResolveAsync = async connection =>
+        {
+            // Dapper exposes IDataReader on IDbConnection but its async reader wraps DbDataReader.
+            // Dapper 2.1.89 async disposal releases only the reader; synchronous disposal also
+            // releases its owned command. Keep asynchronous reads with deterministic ownership cleanup.
+            using var rows = (DbDataReader)await connection.ExecuteReaderAsync(Command).ConfigureAwait(false);
+            var events = new List<StoredEvent>();
+            while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                events.Add(await ReadEventAsync(rows, cancellationToken).ConfigureAwait(false));
+            }
+            return events;
+        };
+    }
 
-			var events = new List<StoredEvent>();
-			foreach (var row in rows)
-			{
-				events.Add(new StoredEvent(
-					row.EventId,
-					row.AggregateId,
-					row.AggregateType,
-					row.EventType,
-					row.EventData,
-					row.Metadata,
-					row.Version,
-					row.Timestamp)
-				{
-					ArchivedAt = row.ArchivedAt,
-					GlobalPosition = row.GlobalPosition,
-					TenantId = row.TenantId,
-				});
-			}
-
-			return events;
-		};
-	}
+    internal static async ValueTask<StoredEvent> ReadEventAsync(DbDataReader rows, CancellationToken cancellationToken) =>
+        new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
+            await rows.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(4),
+            await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(5),
+            rows.GetInt64(6), rows.GetDateTime(7))
+        {
+            ArchivedAt = await rows.IsDBNullAsync(8, cancellationToken).ConfigureAwait(false) ? null : (DateTimeOffset)rows.GetDateTime(8),
+            GlobalPosition = rows.GetInt64(9),
+            TenantId = rows.GetString(10),
+        };
 }
-
-/// <summary>
-/// Row mapping for Dapper query results.
-/// </summary>
-/// <remarks>
-/// <see cref="StoredEvent"/> cannot be materialized directly once the SELECT carries
-/// <c>ArchivedAt</c>: that member is an <c>init</c> property declared OUTSIDE the positional
-/// constructor, and Dapper matches a result set to a CONSTRUCTOR. Selecting the column without this row
-/// type fails at runtime with "a parameterless default constructor or one matching signature ... is
-/// required", which no compiler can see.
-/// Npgsql exposes TIMESTAMPTZ as UTC DateTime to Dapper's constructor matching. The row uses that
-/// native type; assigning it to StoredEvent converts it to DateTimeOffset while preserving the instant.
-/// </remarks>
-internal sealed record LoadedEventRow(
-	string EventId,
-	string AggregateId,
-	string AggregateType,
-	string EventType,
-	byte[]? EventData,
-	byte[]? Metadata,
-	long Version,
-	DateTime Timestamp,
-	DateTime? ArchivedAt,
-	long GlobalPosition,
-	string TenantId);

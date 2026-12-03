@@ -33,6 +33,9 @@ public static class ElasticsearchOutboxExtensions
 			.ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<ElasticsearchOutboxOptions>, ElasticsearchOutboxOptionsValidator>());
+		// Creates or checks the index when the host starts; the store makes the same check before first use.
+		_ = services.AddHostedService<OutboxIndexInitializer>();
+
 		// AddTenantAwareStore emits ITenantPartitionedCapability<IOutboxStore> as part of THIS registration,
 		// so the attestation cannot exist without the store it describes. It is the partitioned seam rather
 		// than the scoped one because this store reads no ambient tenant on any path: it records the tenant

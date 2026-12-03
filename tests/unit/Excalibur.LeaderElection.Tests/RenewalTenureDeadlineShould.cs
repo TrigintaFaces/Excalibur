@@ -29,6 +29,89 @@ public sealed class RenewalTenureDeadlineShould
         kernel.Confirm(generation, 0).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// LIVENESS. A retirement whose cleanup failed while the owner is still running is settled, so the next
+    /// acquisition can begin. RED input: settling that keeps the failure, after which BeginAcquisition refuses.
+    /// </summary>
+    [Fact]
+    public async Task BeginAgainAfterARetirementFailsWhileStillRunning()
+    {
+        // Only the first retirement fails; the one disposal starts for the second acquisition succeeds.
+        var failures = 0;
+        await using var kernel = new RenewalTenureDeadline(new ManualClock(), TimeSpan.FromSeconds(10),
+            _ => Interlocked.Increment(ref failures) == 1 ? Task.FromException(new IOException("release failed")) : Task.CompletedTask);
+        var generation = kernel.BeginAcquisition(new object());
+        kernel.Retire(generation, "acquisition race lost");
+
+        await kernel.SettleRetirementAsync(generation, stopRequested: false);
+
+        kernel.BeginAcquisition(new object()).ShouldBe(generation + 1);
+    }
+
+    /// <summary>
+    /// SAFETY of the same guard: once a stop is requested the failed cleanup is kept, so the stop reports it.
+    /// RED input: settling that discards the failure regardless of the stop.
+    /// </summary>
+    [Fact]
+    public async Task KeepARetirementFailureOnceAStopIsRequested()
+    {
+        var error = new IOException("release failed");
+        var kernel = new RenewalTenureDeadline(new ManualClock(), TimeSpan.FromSeconds(10), _ => Task.FromException(error));
+        var generation = kernel.BeginAcquisition(new object());
+        kernel.RequestStop();
+
+        (await Should.ThrowAsync<IOException>(() => kernel.SettleRetirementAsync(generation, stopRequested: false))).ShouldBeSameAs(error);
+        (await Should.ThrowAsync<IOException>(() => kernel.StopAsync(CancellationToken.None))).ShouldBeSameAs(error);
+    }
+
+    /// <summary>
+    /// LIVENESS. A release that times out ends the retirement CANCELED, not faulted (the HTTP providers bound
+    /// their cleanup with a token). RED input: a guard that recovers only a faulted retirement.
+    /// </summary>
+    [Fact]
+    public async Task BeginAgainAfterARetirementIsCanceledWhileStillRunning()
+    {
+        var failures = 0;
+        await using var kernel = new RenewalTenureDeadline(new ManualClock(), TimeSpan.FromSeconds(10),
+            _ => Interlocked.Increment(ref failures) == 1 ? Task.FromCanceled(new CancellationToken(true)) : Task.CompletedTask);
+        var generation = kernel.BeginAcquisition(new object());
+        kernel.Retire(generation, "acquisition race lost");
+
+        await kernel.SettleRetirementAsync(generation, stopRequested: false);
+
+        kernel.BeginAcquisition(new object()).ShouldBe(generation + 1);
+    }
+
+    /// <summary>
+    /// SAFETY. The actor that retired BECAUSE its run was asked to stop keeps the failure even when the kernel has
+    /// not been told yet: the run's flag is set before the kernel's. RED input: a guard that reads only the kernel.
+    /// </summary>
+    [Fact]
+    public async Task KeepARetirementFailureWhenTheActorSawTheStopFirst()
+    {
+        var error = new IOException("release failed");
+        // Not disposed through a using: disposal reports the same retained failure, which is the point.
+        var kernel = new RenewalTenureDeadline(new ManualClock(), TimeSpan.FromSeconds(10), _ => Task.FromException(error));
+        var generation = kernel.BeginAcquisition(new object());
+        kernel.Retire(generation, "stopped");
+
+        (await Should.ThrowAsync<IOException>(() => kernel.SettleRetirementAsync(generation, stopRequested: true))).ShouldBeSameAs(error);
+        await Should.ThrowAsync<IOException>(() => kernel.StopAsync(CancellationToken.None));
+    }
+
+    /// <summary>A retirement that succeeded settles exactly as before.</summary>
+    [Fact]
+    public async Task SettleASuccessfulRetirement()
+    {
+        await using var kernel = new RenewalTenureDeadline(new ManualClock(), TimeSpan.FromSeconds(10), static _ => Task.CompletedTask);
+        var generation = kernel.BeginAcquisition(new object());
+        kernel.Retire(generation, "acquisition race lost");
+
+        await kernel.SettleRetirementAsync(generation, stopRequested: false);
+
+        kernel.BeginAcquisition(new object()).ShouldBe(generation + 1);
+    }
+
     [Fact]
     public async Task AnchorRenewalAtRequestStartAndRejectReplyAtOldDeadline()
     {

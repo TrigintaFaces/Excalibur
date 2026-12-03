@@ -23,6 +23,7 @@ public interface IHandlerInvoker
 	/// </summary>
 	/// <param name="handler"> The handler instance to invoke, typically created by <see cref="IHandlerActivator" />. </param>
 	/// <param name="message"> The message to process, which will be passed as a parameter to the handler method. </param>
+	/// <param name="context"> The context of the dispatch that delivered the message; it is passed to the handler unchanged. </param>
 	/// <param name="cancellationToken"> Token to monitor for cancellation requests during handler execution. </param>
 	/// <returns>
 	/// A task that represents the asynchronous handler invocation, containing the result returned by the handler if applicable, or <c> null
@@ -42,5 +43,5 @@ public interface IHandlerInvoker
 	/// Implementations should provide efficient method resolution and invocation, potentially using compiled expressions, source
 	/// generation, or other high-performance techniques to minimize reflection overhead during message processing.
 	/// </remarks>
-	Task<object?> InvokeAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken);
+	Task<object?> InvokeAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken);
 }

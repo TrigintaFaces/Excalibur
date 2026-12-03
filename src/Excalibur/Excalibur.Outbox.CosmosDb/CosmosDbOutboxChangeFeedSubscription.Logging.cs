@@ -33,4 +33,9 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription
 		+ "consecutive times and is now reporting checkpoint-degraded. Event delivery continues; the "
 		+ "redelivery window on a future restart is growing.")]
 	private partial void LogCheckpointDegraded(string subscriptionId, int consecutiveFailures);
+
+	[LoggerMessage(OutboxEventId.CosmosDbChangeFeedCheckpointSuperseded, LogLevel.Error,
+		"Outbox change feed '{SubscriptionId}' stopped: its checkpoint was advanced by another writer, so "
+		+ "this instance no longer holds the current position. The stored checkpoint was left unchanged.")]
+	private partial void LogCheckpointSuperseded(string subscriptionId);
 }

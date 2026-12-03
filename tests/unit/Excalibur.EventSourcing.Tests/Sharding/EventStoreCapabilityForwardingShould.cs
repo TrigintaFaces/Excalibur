@@ -227,10 +227,11 @@ public sealed class EventStoreCapabilityForwardingShould
 
 		var subjectEvent = new SubjectEvent();
 		_ = await capability.AppendWithOutboxStagingAsync(
-			"agg-1", "Agg", [subjectEvent], 0, static (_, _) => ValueTask.CompletedTask,
+			"agg-1", "Agg", new IDomainEvent[] { subjectEvent }, 0, static (_, _) => ValueTask.CompletedTask,
 			TestContext.Current.CancellationToken);
 
-		var stored = inner.Staged.ShouldHaveSingleItem().ShouldBeOfType<SubjectEvent>();
+		var stored = Serializer.DeserializeEvent(inner.Staged.ShouldHaveSingleItem().Data.ToArray(), typeof(SubjectEvent))
+			.ShouldBeOfType<SubjectEvent>();
 		stored.Email.ShouldNotBe(SubjectEvent.PlaintextEmail, "the store must never receive the plaintext");
 		// Read the stored form through the binding rather than decoding it here. The stored form is the
 		// marker followed by Base64, and only the binding knows that; a raw Convert.FromBase64String asserts
@@ -253,8 +254,10 @@ public sealed class EventStoreCapabilityForwardingShould
 			inner,
 			A.Fake<IEncryptionProviderRegistry>(),
 			new SubjectFieldCryptor(fieldEncryptor),
-			A.Fake<IEventSerializer>(),
+			Serializer,
 			Options.Create(new EncryptionOptions { Mode = EncryptionMode.EncryptAndDecrypt }), global::Excalibur.Dispatch.UntenantedContext.Instance);
+
+	private static readonly IEventSerializer Serializer = TestEventSerializer.For(typeof(SubjectEvent));
 
 	private static IReadOnlyList<StoredEvent> Versions(params long[] versions) =>
 	[
@@ -316,7 +319,7 @@ public sealed class EventStoreCapabilityForwardingShould
 		public ValueTask<AppendResult> AppendAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			CancellationToken cancellationToken) =>
 			ValueTask.FromResult(AppendResult.CreateSuccess(0, 0, 0));
@@ -327,12 +330,12 @@ public sealed class EventStoreCapabilityForwardingShould
 		public int TransactionalAppends { get; private set; }
 
 		/// <summary>The events this store was actually handed, so a caller can see what reached storage.</summary>
-		public List<IDomainEvent> Staged { get; } = [];
+		public List<EventData> Staged { get; } = [];
 
 		public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)

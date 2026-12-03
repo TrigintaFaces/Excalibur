@@ -59,8 +59,15 @@ public sealed class SqlServerInboxStoreAmbientTenantLeakShould : IClassFixture<S
 
 	public SqlServerInboxStoreAmbientTenantLeakShould(SqlServerInboxStoreContainerFixture fixture) => _fixture = fixture;
 
-	[Fact]
-	public async Task Isolate_a_scoped_read_and_mark_from_another_tenant_then_still_serve_the_owner()
+	[Theory]
+	[InlineData(TenantB)]
+	// No padded-identifier case here. A padded tenant identifier is refused at every door that
+	// establishes a tenant, so it can no longer reach a store: TenantContextHolder.BeginScope
+	// throws ArgumentException. Asserting store behaviour for it would assert behaviour for an
+	// input no consumer can produce. The refusal, and that a refused identifier does not become
+	// ambient, are bound by ATenantDoorRefusesAPaddedIdentifierShould in
+	// Excalibur.Dispatch.Abstractions.Tests.
+	public async Task Isolate_a_scoped_read_and_mark_from_another_tenant_then_still_serve_the_owner(string otherTenant)
 	{
 		await EnsureTableAsync().ConfigureAwait(false);
 		var store = CreateStore();
@@ -75,7 +82,7 @@ public sealed class SqlServerInboxStoreAmbientTenantLeakShould : IClassFixture<S
 		}
 
 		// SAFETY — switch the ambient tenant to B. B's scoped reads/mark must behave as if A's entry does not exist.
-		using (TenantContextHolder.BeginScope(TenantB))
+		using (TenantContextHolder.BeginScope(otherTenant))
 		{
 			(await store.GetEntryAsync(messageId, HandlerType, CancellationToken.None).ConfigureAwait(false))
 				.ShouldBeNull("tenant B's scoped read must NOT see tenant A's entry (predicate-less-read leak guard)");
@@ -99,8 +106,15 @@ public sealed class SqlServerInboxStoreAmbientTenantLeakShould : IClassFixture<S
 		}
 	}
 
-	[Fact]
-	public async Task Deduplicate_the_atomic_claim_per_tenant_not_globally()
+	[Theory]
+	[InlineData(TenantB)]
+	// No padded-identifier case here. A padded tenant identifier is refused at every door that
+	// establishes a tenant, so it can no longer reach a store: TenantContextHolder.BeginScope
+	// throws ArgumentException. Asserting store behaviour for it would assert behaviour for an
+	// input no consumer can produce. The refusal, and that a refused identifier does not become
+	// ambient, are bound by ATenantDoorRefusesAPaddedIdentifierShould in
+	// Excalibur.Dispatch.Abstractions.Tests.
+	public async Task Deduplicate_the_atomic_claim_per_tenant_not_globally(string otherTenant)
 	{
 		await EnsureTableAsync().ConfigureAwait(false);
 		var store = CreateStore();
@@ -115,7 +129,7 @@ public sealed class SqlServerInboxStoreAmbientTenantLeakShould : IClassFixture<S
 
 		// SAFETY — ambient B claims the SAME MessageId+HandlerType and must ALSO win exactly once. The CAS is keyed
 		// on the ambient tenant, so tenant A's row must not shadow tenant B (RED on the drop-TenantId-from-ON mutant).
-		using (TenantContextHolder.BeginScope(TenantB))
+		using (TenantContextHolder.BeginScope(otherTenant))
 		{
 			(await store.TryMarkAsProcessedAsync(messageId, HandlerType, CancellationToken.None).ConfigureAwait(false))
 				.ShouldBeTrue("tenant B must independently win the CAS — dedup is PER-TENANT, not global (cross-tenant dedup collision guard)");
@@ -174,9 +188,10 @@ public sealed class SqlServerInboxStoreAmbientTenantLeakShould : IClassFixture<S
 				[LastAttemptAt] DATETIMEOFFSET NULL,
 				[NextAttemptAt] DATETIMEOFFSET NULL,
 				[CorrelationId] NVARCHAR(255)  NULL,
-				[TenantId]      NVARCHAR(255)  NOT NULL,
+				[TenantId]      NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+				[TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
 				[Source]        NVARCHAR(255)  NULL,
-				CONSTRAINT [PK_{TableName}] PRIMARY KEY CLUSTERED ([MessageId], [HandlerType], [TenantId])
+				CONSTRAINT [PK_{TableName}] PRIMARY KEY NONCLUSTERED ([MessageId], [HandlerType], [TenantId], [TenantIdLength])
 			);
 			""";
 

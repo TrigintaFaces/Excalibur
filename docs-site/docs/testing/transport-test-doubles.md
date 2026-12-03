@@ -61,7 +61,9 @@ var sender = new InMemoryTransportSender("orders-topic")
         // Simulate failure for messages without a correlation ID
         if (message.CorrelationId is null)
         {
-            return SendResult.Failure("Missing correlation ID");
+            return SendResult.Failure(
+                message.Id,
+                new SendError { Code = "MissingCorrelationId", Message = "Missing correlation ID" });
         }
 
         return SendResult.Success(message.Id);

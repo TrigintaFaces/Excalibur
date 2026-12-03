@@ -62,7 +62,39 @@ public interface IClaimableDeduplicator
 	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
 	/// <returns>
 	/// <see langword="true"/> if the caller still held the claim and it was removed; <see langword="false"/>
-	/// if the claim had already lapsed and been taken by another caller, or was never present.
+	/// if the claim had already lapsed and been taken by another caller, was never present, or has been
+	/// completed (a completion is never removed).
 	/// </returns>
 	Task<bool> ReleaseAsync(string messageId, LeaseToken claim, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Marks the message id as completed, so a later delivery of the same message is a settled duplicate
+	/// rather than one still in flight.
+	/// </summary>
+	/// <remarks>
+	/// Not fenced by the claim: the handler's effects happened whoever holds the id now, so the completion is
+	/// recorded by whoever finishes, including a caller whose claim lapsed and was taken over, and it is never
+	/// undone; <see cref="ReleaseAsync"/> refuses a completed entry.
+	/// </remarks>
+	/// <param name="messageId">The unique identifier of the message.</param>
+	/// <param name="claim">The term returned by <see cref="TryClaimAsync"/>.</param>
+	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+	/// <returns>
+	/// <see langword="true"/> if the id is now completed, whether by this call or an earlier one;
+	/// <see langword="false"/> if no entry for the id remains (it expired and was removed).
+	/// </returns>
+	Task<bool> CompleteAsync(string messageId, LeaseToken claim, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Reports whether a message id is held by a completed claim.
+	/// </summary>
+	/// <remarks>
+	/// Call this after <see cref="TryClaimAsync"/> refuses. A claim that is still running, or one released
+	/// since the refusal, reports <see langword="false"/>: that delivery has not been handled and must not be
+	/// acknowledged as a duplicate.
+	/// </remarks>
+	/// <param name="messageId">The unique identifier of the message.</param>
+	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+	/// <returns><see langword="true"/> only if an unexpired, completed claim holds the message id.</returns>
+	Task<bool> IsCompletedAsync(string messageId, CancellationToken cancellationToken);
 }

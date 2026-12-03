@@ -20,7 +20,9 @@ public sealed partial class SqlServerSagaTimeoutStore
 			? "INSERTED.OwnedIncarnationId, INSERTED.OwnedGeneration, INSERTED.OwnedStateType"
 			: "CAST(NULL AS UNIQUEIDENTIFIER) AS OwnedIncarnationId, CAST(NULL AS BIGINT) AS OwnedGeneration, CAST(NULL AS NVARCHAR(500)) AS OwnedStateType";
 
+		// READPAST needs READ COMMITTED, and a pooled connection keeps whatever isolation level its last user set, so the batch states it rather than inheriting it.
 		var sql = $"""
+			SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 			WITH Claimable AS (
 				SELECT TOP (@BatchSize) *
 				FROM {qualifiedTarget} WITH (READPAST, UPDLOCK, ROWLOCK)

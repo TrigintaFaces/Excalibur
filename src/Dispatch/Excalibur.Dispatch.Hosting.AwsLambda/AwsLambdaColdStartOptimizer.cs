@@ -9,8 +9,8 @@ namespace Excalibur.Dispatch.Hosting.AwsLambda;
 /// AWS Lambda-specific cold start optimization implementation.
 /// </summary>
 /// <remarks>
-/// Extends <see cref="ColdStartOptimizerBase"/> with AWS-specific SDK warmup
-/// (X-Ray tracing, CloudWatch, environment variables).
+/// Extends <see cref="ColdStartOptimizerBase"/>, which composes the dispatch pipeline, by reading the
+/// Lambda environment and logging whether X-Ray tracing is active. It creates no AWS SDK clients.
 /// </remarks>
 /// <param name="serviceProvider">The service provider for DI container access.</param>
 /// <param name="options">The AWS Lambda options carrying the cold-start-optimization flag.</param>
@@ -59,15 +59,15 @@ internal partial class AwsLambdaColdStartOptimizer(
 	}
 
 	[LoggerMessage(AwsLambdaEventId.AwsSdkWarmupStarting, Microsoft.Extensions.Logging.LogLevel.Debug,
-		"Starting AWS SDK client warmup")]
+		"Reading the AWS Lambda environment")]
 	private partial void LogAwsSdkWarmupStarting();
 
 	[LoggerMessage(AwsLambdaEventId.AwsSdkWarmupCompleted, Microsoft.Extensions.Logging.LogLevel.Debug,
-		"AWS SDK client warmup completed")]
+		"AWS Lambda environment read")]
 	private partial void LogAwsSdkWarmupCompleted();
 
 	[LoggerMessage(AwsLambdaEventId.AwsSdkWarmupFailed, Microsoft.Extensions.Logging.LogLevel.Warning,
-		"AWS SDK client warmup failed")]
+		"Reading the AWS Lambda environment failed")]
 	private partial void LogAwsSdkWarmupFailed(Exception ex);
 
 	[LoggerMessage(AwsLambdaEventId.XRayTracingEnabled, Microsoft.Extensions.Logging.LogLevel.Debug,

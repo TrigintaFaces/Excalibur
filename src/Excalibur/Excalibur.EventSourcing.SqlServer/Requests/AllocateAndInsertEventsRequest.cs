@@ -112,6 +112,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 	/// from the returned value, so an append always takes the counter lock exactly once.
 	/// </param>
 	/// <param name="transaction">The transaction to participate in. Required: the allocation must roll back with the append.</param>
+	/// <param name="appendKind">Zero for ordinary append; one for transactional outbox staging.</param>
 	/// <param name="scope">The tenant scope; every row is stamped with a non-null tenant term.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <param name="schema">The schema name. Default: "dbo".</param>
@@ -125,7 +126,8 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 		CancellationToken cancellationToken,
 		string schema = "dbo",
 		string table = "EventStoreEvents",
-		string positionTable = "EventStoreEventsPosition")
+		string positionTable = "EventStoreEventsPosition",
+		byte appendKind = 0)
 	{
 		ArgumentNullException.ThrowIfNull(rows);
 		ArgumentNullException.ThrowIfNull(transaction);
@@ -145,6 +147,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 		var valuesBuilder = new StringBuilder();
 		var parameters = new SqlServerParameterSet();
 		parameters.Add("@AllocCount", totalEventCount);
+		parameters.Add("@AppendKind", appendKind, DbType.Byte);
 
 		// The event store is a KEYED tenant table: the tenant column and parameter are ALWAYS emitted, so
 		// an un-partitioned write is unconstructable. One value for the batch, appended to every tuple.
@@ -182,6 +185,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 				.Append(",@Version").Append(p)
 				.Append(",@Timestamp").Append(p)
 				.Append(tenantValue)
+				.Append(",@First,@AllocCount,@AppendKind")
 				.Append(')');
 
 			parameters.Add("@EventId" + p, row.EventId);
@@ -214,7 +218,7 @@ internal sealed class AllocateAndInsertEventsRequest : DataRequestBase<IDbConnec
 			IF @First IS NULL
 				THROW 50001, 'The global position counter row is missing. Run the event store schema script against this database; it creates the counter table and seeds the single row it requires.', 1;
 
-			INSERT INTO {qualifiedTable} (Position, EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp{tenantColumn})
+			INSERT INTO {qualifiedTable} (Position, EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp{tenantColumn}, BatchFirstPosition, BatchEventCount, AppendKind)
 			VALUES {valuesBuilder};
 
 			SELECT @First;

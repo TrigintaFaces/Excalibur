@@ -180,12 +180,12 @@ public abstract class TestContainersTestBase(ITestOutputHelper output = null) : 
 		private readonly Action<TEvent>? _onReceived = onReceived;
 
 		/// <inheritdoc/>
-		public Task HandleAsync(TEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_receivedEvents.Add(eventMessage);
 			_onReceived?.Invoke(eventMessage);
 			_ = (_firstEventTcs?.TrySetResult(eventMessage));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -201,11 +201,11 @@ public abstract class TestContainersTestBase(ITestOutputHelper output = null) : 
 		private readonly Func<TAction, TResult> _resultFactory = resultFactory;
 
 		/// <inheritdoc/>
-		public Task<TResult> HandleAsync(TAction action, CancellationToken cancellationToken)
+		public ValueTask<TResult> HandleAsync(TAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_receivedActions.Add(action);
 			var result = _resultFactory(action);
-			return Task.FromResult(result);
+			return ValueTask.FromResult(result);
 		}
 	}
 }

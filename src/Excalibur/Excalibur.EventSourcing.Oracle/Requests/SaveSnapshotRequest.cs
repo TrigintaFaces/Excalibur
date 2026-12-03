@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Data;
-using System.Text.Json;
 
 using Dapper;
 
@@ -21,6 +20,13 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SaveSnapshotRequest"/> class.
 	/// </summary>
+	/// <remarks>
+	/// Where reflection-based serialization is unavailable (a trimmed or Native AOT host), the snapshot's
+	/// metadata is written through generated JSON metadata, which covers values of type
+	/// <c>string</c>, <c>bool</c>, <c>byte</c>, <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
+	/// <c>decimal</c>, <c>Guid</c>, <c>DateTime</c>, <c>DateTimeOffset</c>, <c>JsonElement</c> and <c>null</c>.
+	/// A value of any other type throws <see cref="NotSupportedException"/> naming the type.
+	/// </remarks>
 	/// <param name="snapshot">The snapshot to save.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <param name="scope">
@@ -138,8 +144,6 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 			return null;
 		}
 
-#pragma warning disable IL2026, IL3050 // Metadata serialization inherently uses reflection (matches SqlServerEventStore precedent)
-		return JsonSerializer.SerializeToUtf8Bytes(metadata);
-#pragma warning restore IL2026, IL3050
+		return OracleSnapshotMetadataJson.Serialize(metadata);
 	}
 }

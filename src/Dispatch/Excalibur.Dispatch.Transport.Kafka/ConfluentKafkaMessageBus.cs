@@ -39,6 +39,7 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 	// framing + schema id), so serialization is delegated to the registry-aware Confluent serializer rather
 	// than System.Text.Json. Forcing the canonical STJ contract here would break Confluent-ecosystem interop.
 	private readonly IConfluentFormatSerializer _serializer;
+	private readonly bool _publishCloudEvent;
 	private readonly string _topic;
 	private readonly ILogger<ConfluentKafkaMessageBus> _logger;
 
@@ -59,11 +60,12 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 		_serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
 		ArgumentNullException.ThrowIfNull(options);
 		_topic = options.Value.Topic;
+		_publishCloudEvent = options.Value.PublishCloudEventAttributes;
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -75,15 +77,18 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 		LogPublishingMessage("Action", actionType.Name, _topic);
 
 		var payload = await _serializer.SerializeAsync(_topic, action, actionType, cancellationToken).ConfigureAwait(false);
-		var message = CreateMessage(context, payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var message = CreateMessage(context, payload, actionType);
 
 		_ = await _producer.ProduceAsync(_topic, message, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedMessage("Action", actionType.Name, _topic, payload.Length);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -95,15 +100,18 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 		LogPublishingMessage("Event", eventType.Name, _topic);
 
 		var payload = await _serializer.SerializeAsync(_topic, evt, eventType, cancellationToken).ConfigureAwait(false);
-		var message = CreateMessage(context, payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var message = CreateMessage(context, payload, eventType);
 
 		_ = await _producer.ProduceAsync(_topic, message, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedMessage("Event", eventType.Name, _topic, payload.Length);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -115,11 +123,14 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 		LogPublishingMessage("Document", docType.Name, _topic);
 
 		var payload = await _serializer.SerializeAsync(_topic, doc, docType, cancellationToken).ConfigureAwait(false);
-		var message = CreateMessage(context, payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var message = CreateMessage(context, payload, docType);
 
 		_ = await _producer.ProduceAsync(_topic, message, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedMessage("Document", docType.Name, _topic, payload.Length);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
@@ -130,9 +141,10 @@ internal sealed partial class ConfluentKafkaMessageBus : IMessageBus, IAsyncDisp
 		return ValueTask.CompletedTask;
 	}
 
-	private static Message<string, byte[]> CreateMessage(IMessageContext context, byte[] payload)
+	private Message<string, byte[]> CreateMessage(IMessageContext context, byte[] payload, Type messageClrType)
 	{
 		var headers = BuildHeaders(context);
+		KafkaMessageBus.AddReceiverHeaders(headers, messageClrType, context, _topic, _publishCloudEvent);
 
 		return new Message<string, byte[]>
 		{

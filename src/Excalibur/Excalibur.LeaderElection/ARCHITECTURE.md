@@ -1,5 +1,16 @@
 # Architecture — Excalibur.LeaderElection
 
+## Which event-driven pattern this is
+
+NONE OF THE FOUR, AND IT IS NOT AN EVENT-DRIVEN SUBSYSTEM AT ALL. Leader election is a coordination
+primitive: mutual exclusion over a role, with fencing so a stale leader's writes can be refused. It raises
+no domain events and carries no state for a consumer to replicate.
+
+It appears in an event-driven system because the subsystems that ARE event-driven need single-writer
+guarantees -- an outbox drain, a projection host, a scheduler. Those contracts own their own patterns; this
+one owns only who is allowed to run.
+
+
 > **Guarantee contract for leader election.** This document is the source of truth for *what mutual-exclusion
 > guarantee each provider offers, how it is achieved, and which of those guarantees is actually enforced by a
 > test.* It is a contributor + integrator reference. Keep it current: any change to an acquire, renew, expiry,
@@ -20,31 +31,45 @@ Sub-guarantees:
 |---|---|---|
 | **M1** | Mutual exclusion | Of N concurrent candidates for one resource, at most one holds leadership at any instant. |
 | **M2** | Liveness | Some candidate does acquire leadership, and leadership transfers after the incumbent stops or its lease lapses. Mutual exclusion alone is satisfied by electing nobody, so this arm is part of the contract. |
-| **F1** | Fencing | A leadership tenure carries a monotonic fencing token, so a superseded leader presenting a stale token is rejected fail-closed by a downstream fenced resource. |
+| **F1** | Fencing | A leadership tenure carries a monotonic fencing token, so a superseded leader presenting a stale token is rejected fail-closed by a downstream fenced resource. **Token order equals tenure order**: if one tenure's claim takes effect before another's, its token is strictly smaller, and a candidate whose claim was superseded cannot obtain a token greater than the current holder's. |
 | **G1** | Grace bound | A candidate that cannot confirm its own leadership relinquishes within its grace period. The grace period is a hard upper bound on time-to-relinquish; a provider may relinquish sooner but never later. |
+| **M3** | Failed release | A release or cleanup that fails while the election is running does not end the candidate's participation: it attempts again at its next retry interval. A release that fails because the election is being stopped is reported by `StopAsync`/`DisposeAsync`, and a restart is then refused. |
 
 ## How it is achieved (per provider)
 
 | Provider | Acquire primitive | Expiry | Fencing token | Grace / skew |
 |---|---|---|---|---|
 | **Kubernetes** | `Lease` object replaced under an API-server `resourceVersion` compare-and-swap; a lost race surfaces as a `409 Conflict` | `renewTime` + lease duration, renewed on a timer | **Native and co-atomic** — the token is the Lease's own transition counter, advanced by the same write that changes the holder, and the advance is computed from the counter read out of the same lease object whose `resourceVersion` the write is conditioned on. *(Corrected: this row previously recorded that the transition predicate read the process's cached belief rather than the store's reported holder. That defect is fixed — both safety decisions now derive from the store — and the row is updated rather than left standing, because a stale defect record argues against its own fix.)* Local authority now expires independently of pending SDK work: `IsLeader` and `CurrentLeadership` derive from a monotonic proof deadline at `RenewInterval + GracePeriod` from the confirmed request start. Retirement seals further ownership operations and queues the loss notification; consumer callbacks may delay delivery. Actual SDK operations and resource shutdown still join completion, so this is not a finite RPC-completion or shutdown bound for an uncooperative client | **Two-clock**: the incumbent writes `renewTime` from its own clock and the challenger judges it against the challenger's, so the explicit grace addend must exceed the worst-case inter-candidate skew |
-| **MongoDB** | `FindOneAndUpdate` whose *update* is an aggregation pipeline: takeover eligibility is decided **server-side inside the same document operation**, so there is no read-decide-write window | `expiresAt` field plus a TTL index for cleanup | Present. An in-document token is computed co-atomically, but the **default** provider mints from a separate counter document, because the in-document value is destroyed by release and by TTL expiry | Compared **server-side against the database's own clock**, not a local one, plus a takeover grace covering the incumbent's renewal jitter |
-| **SQL Server** | `sp_getapplock` (exclusive, session-owned) on a hardened, non-pooled connection — the lock *is* the claim | Connection-session scoped; verified by reading the app-lock mode back, yielding a three-state answer | Present, minted from a dedicated `SEQUENCE` inside the acquire path before leadership is declared; fail-closed if the mint cannot complete | Strict comparison against elapsed monotonic time. Supports an **accelerate-only** early relinquish on a definitive loss — it can only shorten time-to-relinquish, never extend past the grace period |
-| **PostgreSQL** | `pg_try_advisory_lock` on a dedicated, non-pooled session — the advisory lock *is* the claim | Connection-session scoped; verified by re-reading the lock's presence for this backend | Present, minted from a dedicated `SEQUENCE` inside the acquire path before leadership is declared; fail-closed | Strict comparison against elapsed monotonic time. Deliberately has **no** accelerate path, so grace is the sole bound |
-| **Redis** | `SET key value NX PX ttl` — the single-shot set-if-absent is the claim | **Server-side TTL** is the real expiry; renewal is an owner-token compare-then-extend script, so a non-owner cannot extend | Present, minted by incrementing a separate counter key **after** the claim succeeds; fail-closed — the just-acquired lock is released if the mint fails | Expiry safety rests entirely on the Redis server's TTL and never on a client clock; the client-side grace only governs how quickly a candidate self-demotes after a renewal fault |
-| **Consul** | Session-scoped KV acquire — the Consul server enforces one holder per session | Session TTL, renewed on a timer, plus a lock delay that defers reacquisition after invalidation | Present, minted by a bounded compare-and-swap on a separate counter key after the acquire succeeds; fail-closed | Grace period, enforced client-side on the renewal and monitor paths, on top of the Consul server's session TTL and lock delay |
+| **MongoDB** | `FindOneAndUpdate` whose *update* is an aggregation pipeline: takeover eligibility is decided **server-side inside the same document operation**, so there is no read-decide-write window | `expiresAt` field, renewed on a timer. The lock document is never deleted: release expires it in place, and no TTL index reaps it, because it carries the fencing counter. Local authority derives from a monotonic deadline at `RenewIntervalSeconds + GracePeriod` from the start of the last successful acquisition or renewal request (`MongoDbLeaderElection.cs`, `RenewalTenureDeadline`), so a leader whose renewals fail relinquishes at that deadline | **Native and co-atomic** — the lock document's own `fencingToken`, incremented by the same pipeline write that grants the claim (`MongoDbLeaseStore.AcquireAsync`). Every acquisition, including the recorded holder's, is a new tenure with a new token; renewal and release match on holder *and* token. A takeover is refused at `long.MaxValue` rather than wrapping. The registered provider is a reader of that field and exposes no mint | Compared **server-side against the database's own clock**, plus a takeover grace covering the incumbent's renewal jitter. The constructor rejects `RenewIntervalSeconds + GracePeriod >= LeaseDurationSeconds + TakeoverGraceSeconds`, the configuration in which local belief could outlast the earliest takeover |
+| **SQL Server** | `sp_getapplock` (exclusive, session-owned) on a hardened, non-pooled connection — the lock *is* the claim | Connection-session scoped; verified by reading the app-lock mode back, yielding a three-state answer | **Co-atomic with the claim on the default registration**: the acquisition runs `sp_getapplock` and, only if it is granted, draws `NEXT VALUE FOR` on the per-resource `SEQUENCE` in the same batch on the same dedicated session, so a session that loses the lock before the draw obtains no token. Fail-closed: a draw failure or exhaustion releases the session and declares no tenure | Strict comparison against elapsed monotonic time. Supports an **accelerate-only** early relinquish on a definitive loss — it can only shorten time-to-relinquish, never extend past the grace period |
+| **PostgreSQL** | `pg_try_advisory_lock` on a dedicated, non-pooled session — the advisory lock *is* the claim | Connection-session scoped; verified by re-reading the lock's presence for this backend | **Co-atomic with the claim on the default registration**: one statement on the lock session, `SELECT CASE WHEN pg_try_advisory_lock(k) THEN nextval(seq) END`, so a token is drawn only while that backend holds the lock. Exhaustion fails closed and releases the lock | Strict comparison against elapsed monotonic time. Deliberately has **no** accelerate path, so grace is the sole bound |
+| **Redis** | `SET key value NX PX ttl` — the single-shot set-if-absent is the claim | **Server-side TTL** is the real expiry; renewal is an owner-token compare-then-extend script, so a non-owner cannot extend | **Co-atomic with the claim on the default registration**: one Lua script runs `SET NX PX` and, only on success, `INCR` of the fencing key, so a candidate whose claim was superseded cannot advance the counter past the current holder's token. A failed or exhausted mint deletes the key just set. The fencing key is derived to share the lock key's Redis Cluster hash slot (`RedisFencingTokenProvider.CounterKey`: a hash-tagged lock key keeps `fencing:` + key, any other key becomes `fencing:{key}`), so a cluster runs the script; a counter still held under the pre-hash-tag `fencing:` + key seeds the new key, so earlier tokens stay below new ones. A lock key containing `}` with no hash tag cannot be co-located; on a cluster its claim fails with the client's cross-slot `RedisCommandException` and the election does not lead, rather than minting separately. Proven against a real single-node cluster by `RedisClusterFencingClaimShould` | Expiry safety rests entirely on the Redis server's TTL and never on a client clock; the client-side grace only governs how quickly a candidate self-demotes after a renewal fault |
+| **Consul** | Session-scoped KV acquire — the Consul server enforces one holder per session | Session TTL, renewed on a timer, plus a lock delay that defers reacquisition after invalidation | **Co-atomic with the claim on the default registration**: the session lock on the leader key and the compare-and-set increment of the counter key are one Consul KV transaction, so either both commit or neither does. Fail-closed on exhaustion and on an unreadable counter, before anything is claimed | Grace period, enforced client-side on the renewal and monitor paths, on top of the Consul server's session TTL and lock delay |
 | **InMemory** | First-come-first-served insert into a process-local dictionary, taken **only while the candidate is running** — the acquisition re-reads its own lifecycle state after the insert and hands the resource straight back if it stopped in between, because the timer callback and the start path can both be racing a shutdown and an entry check cannot establish the invariant. Release is a **compare-and-remove against the releasing candidate's own id**, so a candidate can only ever relinquish its own tenure — its shutdown, dispose, and unhealthy step-down paths are separate and none excludes the others, so a release that merely removed *the resource* could delete a successor's record | **None** — leadership ends only on stop, dispose, or the unhealthy step-down path | **Present, minted in-process.** A per-resource `long` counter in the shared process state (`InMemoryLeaderElectionSharedState.FencingTokens`), incremented atomically per mint (`ConcurrentDictionary.AddOrUpdate`); fail-closed at `long.MaxValue`. The provider and the process are the same thing here, so an in-process counter is a genuinely correct arbiter — not a weaker stand-in for the distributed providers' external counters | Not applicable — no lease timestamp exists |
 
-**Fencing co-atomicity is a spectrum, and it matters.** Kubernetes advances its token in the same write that
-transfers leadership. SQL Server, PostgreSQL, Consul, Redis, and MongoDB's default path mint the token in a
-**separate operation sequenced immediately after** the claim. All of those fail closed — if the mint cannot
-complete, the lock is released and leadership is never declared — so a tenure without a valid token is not
-observable. But the token is not derived from the same atomic step as the claim, which is a weaker structural
-property than the Kubernetes case.
+**Token order equals tenure order on every built-in default registration, because every one assigns the token
+in the same atomic step as the claim.** Kubernetes advances its Lease transition counter in the ownership CAS;
+MongoDB increments the lock document's counter in the claiming pipeline write; SQL Server and PostgreSQL draw
+the sequence on the lock session in the claiming batch or statement; Redis runs claim and `INCR` in one Lua
+script; Consul commits the lock and the counter compare-and-set in one KV transaction; the in-memory provider
+mints in-process. A mint sequenced *after* the claim on a separate channel is not equivalent even when it fails
+closed: a candidate that claims and stalls can mint after its successor did, raise the high-water mark past the
+real holder's token, and so get the holder's writes refused and its own admitted. The `*TenureOrder*`,
+`*TokenOrder*` and `*FollowsTenureOrder*` arms below construct exactly that interleaving.
+
+**An independently composed issuer is refused.** SQL Server, PostgreSQL, Redis and Consul take the atomic path
+only with their own built-in provider. An independently registered `IFencingTokenIssuer` is a different
+authority that could only be minted after the claim, so every registration path of those four elections refuses
+it: resolving the election or its factory throws `InvalidOperationException` naming the selected issuer
+(`FencingTokenDefaultRegistration.SelectClaimMintingIssuer`, called from each provider's DI factory). The
+built-in provider and `WithoutFencingTokens()` both resolve. An election constructed directly through its public
+constructor with an independent issuer is not checked and still mints after the claim. On Redis Cluster the
+fencing key shares the lock key's slot by construction, so there is no cross-slot fallback. MongoDB and
+Kubernetes have no such path: their elections never consult an issuer.
 
 ### Fencing capabilities and counter-history boundary
 
-`IFencingTokenProvider` is the read/validation capability. `IFencingTokenIssuer` extends it with an actual mint; six self-minting elections depend on that capability. Kubernetes exposes only the reader and advances its Lease transition counter in the native ownership CAS. The default issuer registration projects the selected reader without taking ownership of it twice. Explicit independent issuer registrations are application-owned authority composition.
+`IFencingTokenProvider` is the read/validation capability. `IFencingTokenIssuer` extends it with an actual mint; the Consul, PostgreSQL, Redis, SQL Server and in-memory elections register one. Kubernetes and MongoDB expose only the reader: their elections advance a native counter inside the claim itself. The default issuer registration projects the selected reader without taking ownership of it twice. Explicit independent issuer registrations are application-owned authority composition.
 
 Validation requires a recorded positive mark and a positive presented value at or above that mark. It is a read-time check, not proof of issuance or a promise about future state. Consumers pin the tenure token and enforce it at the protected resource's write linearization point. **F1 assumes the authority's counter history survives.** Deleting, resetting or rolling back that history can admit a stale token; a larger value is not a durable tenure identity. This profile does not solve counter-reset recovery.
 
@@ -59,7 +84,7 @@ Every contender for one resource must share its election's mark authority. Reads
 | PostgreSQL | Retain the resource sequence/history; DROP, RESTART or old backup restoration can reset it. Standby/read-only reads are not a valid authority fallback. | UNVERIFIED for restart/restore durability configurations |
 | Redis | Keep the fencing key without expiry/eviction and preserve its history through the chosen persistence/failover policy. Primary-only routing does not detect lost/restored history. | UNVERIFIED for persistence, eviction and failover/reset configurations |
 | Consul | Retain the fencing KV key/history and use consistent authority reads. Deletion or old snapshot restoration can reset it. | UNVERIFIED for restart/snapshot-restore history |
-| MongoDB | Retain the separate fencing counter collection without TTL/reset and preserve majority-acknowledged history. Old backup restoration can regress it. | UNVERIFIED for restart/restore durability configurations |
+| MongoDB | Retain the lock document: the counter lives on it, so deleting it or re-adding a TTL index on `expiresAt` resets the counter. Preserve majority-acknowledged history; old backup restoration can regress it. On start the counter is raised to the value earlier versions minted in the separate `<collection>_fencing` collection, so keep that collection until every candidate runs a version that reads the lock document, and do not run candidates of both shapes against one resource at once. | UNVERIFIED for restart/restore durability configurations |
 | Kubernetes | Retain the Lease transition history. Deleting/recreating the Lease resets its native counter; an API-server restart is distinct from deleting that object. | UNVERIFIED for restart/restore/object-recreation history |
 
 These are falsifiable operator obligations and explicit evidence gaps, not proof that configuration detects or mitigates a reset. No provider supplies a durable tenure identity across history replacement. Existing conformance and local-provider passes are not restart/restore certification.
@@ -81,8 +106,8 @@ is PARAMETERISED or DERIVED:**
 
 | shape | providers | why |
 |---|---|---|
-| **parameterised** — `BecomeLeader(long fencingToken)` | PostgreSQL, Redis, SQL Server | the token is an argument, so a tenure cannot be declared without one; the only sentinel call site is the explicitly-unconfigured path. Structurally safe, by signature and call-site enumeration |
-| declared once, immediately after a successful mint | MongoDB, in-memory | a single declaration site on the acquire path |
+| **parameterised** — `BecomeLeader(long fencingToken)` / the tenure kernel's `Publish(..., fencingToken, ...)` | PostgreSQL, Redis, SQL Server, MongoDB | the token is an argument, so a tenure cannot be declared without one; the only sentinel call site is the explicitly-unconfigured path. Structurally safe, by signature and call-site enumeration |
+| declared once, immediately after a successful mint | in-memory | a single declaration site on the acquire path |
 | **derived** from stored state | Kubernetes, Consul | every assignment to the state leadership is derived FROM is another declaration of leadership — including ones a background poll makes |
 
 **Both providers that carried the defect were the derived ones, and neither hid on the acquisition path.**
@@ -101,6 +126,61 @@ mistaken step will not find one.
 possible, enumerate every assignment to the state leadership is derived from and treat each as a tenure
 declaration.
 
+### A release that fails (M3)
+
+Every tenure, including an acquisition attempt that lost the race, ends in a retirement that releases what the
+attempt may hold. On the six remote providers the actor settles that retirement through one step,
+`RenewalTenureDeadline.SettleRetirementAsync`. If the retirement failed or was cancelled and no stop was
+requested, the kernel returns to idle and the actor continues. This is safe because local leadership is
+cleared when the retirement begins, each attempt carries a new owner proof, and the stale claim is bounded on
+the server: by the lease or session TTL (Redis, Consul, Kubernetes, MongoDB) or by the dedicated, non-pooled
+session, which is disposed even when the release call fails (SQL Server, PostgreSQL). The cost is at most one
+lease duration before another candidate can acquire. If the actor retired because its run was asked to stop,
+or the kernel has been told to stop, the failure is kept.
+
+Evidence: `RenewalTenureDeadlineShould` (`BeginAgainAfterARetirementFailsWhileStillRunning`,
+`BeginAgainAfterARetirementIsCanceledWhileStillRunning`, `KeepARetirementFailureOnceAStopIsRequested`,
+`KeepARetirementFailureWhenTheActorSawTheStopFirst`), each condition of the guard mutant-proven, and
+`RedisTenureProtocolShould.KeepCompetingAfterAReleaseFailsWhileStillRunning` through the Redis actor. The
+stop-time half is held per provider by the existing refuse-restart arms. **UNVERIFIED:** no arm drives a
+failed mid-run release through the PostgreSQL, SQL Server, Consul or Kubernetes actors; they share the kernel
+step. Nothing here ran against a real server with an injected release failure.
+
+Not provided: if a session provider's release fails and disposing the session also fails, the lock may stay
+held by that session until the server ends it; the candidate keeps attempting and cannot acquire meanwhile.
+
+## Health-based electors (SQL Server and PostgreSQL)
+
+`SqlServerHealthBasedLeaderElection` and `PostgresHealthBasedLeaderElection` wrap the provider's elector and add
+a health record per candidate. With `StepDownWhenUnhealthy` (the default), two properties hold:
+
+| # | Property | Statement |
+|---|---|---|
+| **H1** | Step-down | A leader whose `UpdateHealthAsync(false)` has completed is no longer leader. |
+| **H2** | Recovery | A candidate suspended by H1 competes again once an `UpdateHealthAsync(true)` completes, unless the host stopped it in between. A stopped candidate is never restarted by a health report. |
+
+How: the unhealthy report stops the inner elector and records the suspension; the healthy report clears the
+record and then starts the inner elector (`UpdateHealthAsync` in each wrapper). The record is cleared before the
+start because health reports are not serialised against each other, and a step-down landing during the start
+must not be erased. A start that fails is stopped and stays suspended, so the next healthy report retries. A
+host stop clears the record through the lifetime's stop delegate, which runs again after in-flight reports are
+joined.
+
+Evidence: `HealthWrapperRecoveryShould` (unit, both providers, each guard mutant-proven) and
+`SqlHealthWrapperRecoveryShould` / `PostgresHealthWrapperRecoveryShould` (real SQL Server and PostgreSQL; the
+PostgreSQL arm mutant-proven). These are example-based tests; no model of the report/stop interleavings has
+been checked.
+
+What this does not provide:
+
+- **A candidate that is not the leader when it reports unhealthy keeps competing** and can acquire leadership
+  while unhealthy; it steps down at its next unhealthy report. Mutual exclusion is unaffected.
+- **While suspended, `StartAsync` returns successfully without starting anything.** Only a healthy report ends
+  the suspension.
+- If stopping the inner elector throws during a step-down, the suspension is not recorded and the candidate
+  does not resume on a healthy report; stop and start it.
+- A report made concurrently with a host stop can throw `InvalidOperationException`; the stop still wins.
+
 ## Consumer obligations
 
 - **Leadership is advisory unless you fence the resource you are protecting.** Pin `CurrentLeadership` once per
@@ -115,6 +195,30 @@ declaration.
   long a candidate that has lost contact may still believe it leads.
 - **Prefer idempotent leader-only work.** Every provider's guarantee has an expiry-plus-grace window; idempotent
   work makes that window harmless rather than merely unlikely.
+- **When a fenced resource refuses your token, relinquish; do not keep renewing.** Renewal keeps the token, so
+  a leader whose token fell behind the resource's high-water (an election-store failover, a restored counter)
+  is refused for its whole tenure. `ILeaderProcessingGate.RelinquishAsync` stops and restarts the election so
+  the next acquisition mints a fresh token; both outbox drains call it when the fence refuses a token the gate
+  still reports, passing the high-water the store's fence diagnostics report
+  (`IFencedOutboxStoreDiagnostics`, read once on the refusal path, never per message). While the refused tenure
+  still holds the lock, the gate raises the election's counter to that mark (`IFencingTokenFloor`, backed by
+  `IFencingTokenIssuer.AdvanceTokenAsync`), so the next acquisition mints `max(counter, observed) + 1` and one
+  relinquish is enough. The raise never lowers a counter: SQL Server reserves the gap with
+  `sp_sequence_get_range`, Redis and Consul raise it atomically (a script, a check-and-set), the in-memory
+  counter takes the maximum, and PostgreSQL runs `setval(GREATEST(...))` inside a transaction that first takes
+  the sequence's own lock (`ALTER SEQUENCE`), so every concurrent `nextval` waits for the raise instead of
+  interleaving between its read and its write. That holds whether or not the refused tenure still holds the
+  advisory lock — and a refused tenure is exactly the one most likely to have lost it to a new leader, whose claim
+  mints concurrently. Evidence: `PostgresFencingTokenRaiseShould` (real PostgreSQL: raises racing concurrent mints
+  never re-issue a token; the raise lands on the floor from a created, never-drawn sequence and from a drawn one,
+  and never lowers it). Where the store
+  reports no high-water, or the election cannot raise its counter, the next token comes from the counter and
+  leadership converges one tenure per refusal. Evidence: `LeaderElectionProcessingGateRelinquishShould`
+  (in-memory, real registration: one relinquish with an observed mark 1000 above the counter mints above it;
+  a mark below the counter leaves it alone), `RelinquishAboveTheFenceHighWaterShould` (SQL Server, PostgreSQL,
+  Redis and Consul against the real store, election and gate resolved from each provider's registration; the
+  issuer arms prove the raise lands exactly on the floor and a lower floor never lowers the counter), and
+  `OutboxProcessorTenureShould` / `MessageBusOutboxTenureShould` (both drains pass the store's recorded mark).
 
 ## Evidence (conformance)
 
@@ -138,9 +242,11 @@ below is the **shared base**.
 | M2 renewal | `Leader_MaintainsLeadership_OverTime`, plus `Leader_DoesNotRaiseLostLeadership_WhileRenewing` as its safety twin |
 | M2 transfer | `LeaderChange_NewCandidateBecomesLeader_WhenCurrentLeaderStops`, `LeaderChange_CompetitorReceivesLeaderChangedEvent` |
 | Release | `StopAsync_RelinquishesLeadership`, `StopAsync_RaisesLostLeadershipEvent` |
-| F1 fencing — **the no-token-issued half, all seven providers** | `FencingTokenProviderConformanceTestKit` — fourteen behavioral cases from nine behavior arms, plus one arm-wiring guard, derived once per real provider: in-memory (no infrastructure, so it runs on every unit pass) and Postgres, SQL Server, Redis, MongoDB, Consul and Kubernetes against real servers. The load-bearing arms are the two the whole provider family lacked: a resource for which no token was ever issued reads back as no token, and refuses **every** token presented against it -- the minimum of the signed 64-bit domain, `-1`, `0`, `1`, `2` and its maximum. Zero and one are the values the shipped inversions admitted; the maximum is there because the failure is an inversion and not an off-by-one, so a mark reported as a low value admits the top of the domain as readily as the bottom. The rest bind strict positivity, monotonicity across handovers, refusal of a superseded token, admission of the pinned incumbent — the liveness arm, without which a fence that refuses everything passes every safety arm while protecting nothing — and distinct tokens under concurrent minting. **There are two never-issued states and only the second detects the catalog-column inversion:** a store holding nothing at all, which the sequence-backed providers answer correctly whichever column they read, and a mark-bearing artifact that **exists and was never advanced**, which `UnadvancedMark_IsReportedAsNoTokenAndRefusesEveryToken` constructs. That arm is gated on a declared property rather than on a silent absence, so which substrates have the state can be counted: Postgres, SQL Server and Kubernetes declare it — a sequence exists before it is drawn from, and a Lease exists carrying a transition count of zero — and for the other four it is unreachable through the provider. **The arm count does not change when that gate flips**, because a gated arm asserts its own declaration and reports a pass; the declared property in source is the only signal that it tests anything, which is the cost of gating an arm on a substrate capability. Each arm is RED-proven against a mutation of the provider it guards, and each mutation reddens only that provider's suite |
+| F1 fencing — **the no-token-issued half, all seven providers** | `FencingTokenProviderConformanceTestKit` — fourteen behavioral cases from nine behavior arms, plus one arm-wiring guard, derived once per real provider: in-memory (no infrastructure, so it runs on every unit pass) and Postgres, SQL Server, Redis, MongoDB, Consul and Kubernetes against real servers. The load-bearing arms are the two the whole provider family lacked: a resource for which no token was ever issued reads back as no token, and refuses **every** token presented against it -- the minimum of the signed 64-bit domain, `-1`, `0`, `1`, `2` and its maximum. Zero and one are the values the shipped inversions admitted; the maximum is there because the failure is an inversion and not an off-by-one, so a mark reported as a low value admits the top of the domain as readily as the bottom. The rest bind strict positivity, monotonicity across handovers, refusal of a superseded token, admission of the pinned incumbent — the liveness arm, without which a fence that refuses everything passes every safety arm while protecting nothing — and distinct tokens under concurrent minting. **There are two never-issued states and only the second detects the catalog-column inversion:** a store holding nothing at all, which the sequence-backed providers answer correctly whichever column they read, and a mark-bearing artifact that **exists and was never advanced**, which `UnadvancedMark_IsReportedAsNoTokenAndRefusesEveryToken` constructs. That arm is gated on a declared property rather than on a silent absence, so which substrates have the state can be counted: Postgres, SQL Server, Kubernetes and MongoDB declare it — a sequence exists before it is drawn from, a Lease exists carrying a transition count of zero, and a MongoDB lock document can exist carrying no counter — and for the other three it is unreachable through the provider. **The arm count does not change when that gate flips**, because a gated arm asserts its own declaration and reports a pass; the declared property in source is the only signal that it tests anything, which is the cost of gating an arm on a substrate capability. Each arm is RED-proven against a mutation of the provider it guards, and each mutation reddens only that provider's suite |
 | F1 fencing — **SQL Server**, the catalog-column inversion in detail | `SqlServerLeaderElectionFencingShould` — against a real SQL Server: the mint is strictly monotonic across handovers and issues 40 distinct tokens under concurrent minting, a superseded token is refused, a candidate that cannot mint never leads and frees the lock, the high-water mark reads back as the token last issued, and **a sequence that exists but was never drawn reports no token at all, so the fence refuses every token including the value the sequence's own `START WITH` would suggest**. That last arm is the RED detector for a fail-OPEN inversion: the per-resource sequence is created and first drawn in one batch with no enclosing transaction, so an interruption between the two leaves a created, never-drawn sequence — and a high-water read taken from the catalog's `current_value` (declared `NOT NULL`, documented as reporting `START WITH` when the sequence has never been used) answers 1 for that state and admits 1 and every value above it. Reading `last_used_value` (nullable, the last value actually generated) is what makes never-issued expressible |
-| F1 relinquish-on-mint-failure — **Consul, MongoDB and in-memory** | `ConsulRelinquishesOnMintFailureShould`, `MongoDbRelinquishesOnMintFailureShould`, `InMemoryLeaderElectionFencingShould` — a mint that fails for a cause **other than** domain exhaustion releases the lock the candidate just took and never declares leadership, which is the half all three previously kept only for exhaustion. The in-memory provider holds a process-local dictionary entry rather than a lease, so it has nothing to time the stall out: a candidate that kept the entry blocked every other in-process candidate for the life of the process. Each binds three arms: the transient failure (the reachable one), exhaustion as a regression, and a liveness arm proving a successful mint leads and does **not** release — without which a provider that released unconditionally would pass the other two while leading nobody |
+| F1 relinquish-on-mint-failure — **Consul and in-memory** | `ConsulRelinquishesOnMintFailureShould`, `InMemoryLeaderElectionFencingShould` — a mint that fails for a cause **other than** domain exhaustion releases the lock the candidate just took and never declares leadership, which is the half both previously kept only for exhaustion. The in-memory provider holds a process-local dictionary entry rather than a lease, so it has nothing to time the stall out: a candidate that kept the entry blocked every other in-process candidate for the life of the process. Each binds three arms: the transient failure (the reachable one), exhaustion as a regression, and a liveness arm proving a successful mint leads and does **not** release — without which a provider that released unconditionally would pass the other two while leading nobody. MongoDB has no separate mint to fail; its exhaustion boundary is bound by `FencingTokenServerSideOverflowShould` (a counter at the maximum 64-bit value refuses the takeover and is not wrapped; at `long.MaxValue - 1` the candidate takes the final token) |
+| F1 token order equals tenure order — **MongoDB, SQL Server, PostgreSQL, Redis, Consul** | `MongoDbFencingTokenFollowsTenureOrderShould`, `SqlServerFencingTokenOrderShould`, `PostgresFencingTokenTenureOrderIntegrationShould`, `RedisFencingTenureOrderShould`, `ConsulTokenOrderFollowsTenureOrderShould` — against each real store: candidate A claims and is stalled by an internal seam placed immediately after the claim step; A's claim is lost (lease expiry, killed session or backend, deleted key, destroyed session); B takes over and leads; A resumes. Each asserts the high-water mark is still B's token, B's token still validates, and any token A holds is smaller. Each was RED against the claim-then-mint code (the mark became A's later token) and each has an uncontested-leader liveness arm. `MongoDbLeaderElectionFencingShould` adds strictly increasing tokens across handovers, a counter that survives a graceful release, and distinct tokens for tenures begun under concurrent contention |
+| G1 grace bound — **MongoDB** | `MongoDbLeaderRelinquishesWithinGraceShould` — a controllable clock and a store whose every write starts failing: the leader stops reporting leadership and raises `LostLeadership` once within `RenewInterval + GracePeriod`, and the liveness arm keeps a leader whose renewals succeed leading well past that point. The shared deadline itself is bound by `RenewalTenureDeadlineShould`. **For the other providers this document names no per-provider arm that binds G1 end to end; treat their G1 as UNVERIFIED here** |
 | F1 exhaustion boundary — **Kubernetes**, acquisition and reader | `KubernetesElectionExhaustionRuleShould` + `KubernetesFencingTokenExhaustionShould` — `leaseTransitions` is a 32-bit counter. The election refuses an acquisition at the maximum because the next transition would overflow, and takes over when one value remains using the ownership CAS. The read-only provider exposes no mint capability and still reports and validates the final authoritative positive mark. The controls retain actor maximum refusal, maximum-minus-one takeover and reader agreement with both positive boundary values; a final mark is readable even though no further acquisition can advance it |
 | F1 no-usable-token relinquish — **Kubernetes** | `KubernetesElectionRelinquishesOnUnusableTokenShould` — a Lease this candidate already holds that records no leadership transition yields no strictly-positive token, so the election gives the lease back and declares nothing, rather than reporting a token of zero. Five arms: it does not lead and raises no `BecameLeader` for a count of zero AND an absent count, it clears the holder in both, and a positive count still leads — the last being what stops the fix from being relinquish-always. The cost this closes was liveness, not safety: the provider refuses every token against a zero mark, so a consumer that pinned a zero had every protected operation refused for its whole tenure with nothing at acquisition saying why |
 | F1 recovered-tenure token — **Kubernetes** | `KubernetesRecoveredTenureHasAUsableTokenShould` — the lost-race recovery route (a write the API server applied whose response was lost, replayed into a 409, then a re-read naming this candidate as holder) reaches the same question as acquisition by a different path and cannot see it. A recovered count that is absent, or zero, is not a usable token, so the lease is given back and no tenure is reported; a positive count still leads, which is what stops the fix being stand-down-always. Before this, an absent count left the no-token sentinel standing WHILE leadership was reported — and the sentinel renders as a NULL token, which is the documented signal for 'fencing is not configured', so the change-feed checkpoint guard admitted the write unconditionally. That is the fence being BYPASSED rather than un-advanced, and it is the one shape here whose cost is safety rather than liveness |
@@ -285,8 +391,23 @@ pass.
   leads, or drive failover logic.** Treat a null as "unknown", never as "no leader". Use `CurrentLeadership`
   on the instance itself to answer *am I the leader*, which every provider answers correctly, and fence the
   protected resource rather than addressing the leader by identity.
+- **MongoDB and Kubernetes cannot raise their counter to an observed high-water.** Their token is a native
+  counter on the lock record (the MongoDB lock document's `fencingToken`, the Lease's `leaseTransitions`) that
+  the claim itself advances and that identifies the held tenure, so raising it in place would change the
+  identity the release matches on. On these two a relinquish after a fence refusal mints from the counter, and
+  a counter far behind the fence takes one tenure per refusal to catch up. A custom `IFencingTokenIssuer`
+  whose `AdvanceTokenAsync` returns `false` behaves the same way.
 - **The in-memory provider has no lease expiry at all.** A leader that stops responding without disposing
   retains leadership indefinitely within its process. It is a development and testing implementation.
+- **A hand-constructed election with an independent issuer does not keep token order.** The DI registrations of
+  SQL Server, PostgreSQL, Redis and Consul refuse an independently registered `IFencingTokenIssuer`, but their
+  public constructors accept any issuer, and one that is not the built-in provider is minted after the claim,
+  so a stalled candidate can still push the mark past the current holder's token. This is not reported at
+  runtime.
+- **Redis counters do not share order across a mixed-version rolling upgrade.** The fencing counter for a lock key
+  without a hash tag moved from `fencing:` + key to `fencing:{key}`. The new key is seeded from the old one, but an
+  instance still running an earlier build keeps incrementing the old key, so during a rolling upgrade the two
+  versions mint from two counters. Stop every instance of the old build before starting the new one.
 - **Fencing is only as strong as the resource that honours it.** A fencing token that no downstream store
   validates provides nothing; the token is a mechanism for the protected resource to reject a superseded
   writer, not a property of the election on its own.

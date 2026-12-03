@@ -32,7 +32,10 @@ Excalibur.Dispatch.LeaderElection.Fencing.FencingTokenMiddleware.Stage.get -> Ex
 Excalibur.Dispatch.LeaderElection.Fencing.FencingTokenMinting
 Excalibur.Dispatch.LeaderElection.Fencing.IFencedResource
 Excalibur.Dispatch.LeaderElection.Fencing.IFencedResource.GuardAsync(long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenFloor
+Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenIssuer
+Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenIssuer.AdvanceTokenAsync(string! resourceId, long floor, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenIssuer.IssueTokenAsync(string! resourceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
 Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenProvider
 Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenProvider.GetTokenAsync(string! resourceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long?>

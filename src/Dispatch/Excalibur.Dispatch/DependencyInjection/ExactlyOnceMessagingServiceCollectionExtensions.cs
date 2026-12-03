@@ -25,10 +25,15 @@ public static class ExactlyOnceMessagingServiceCollectionExtensions
 	/// </summary>
 	/// <remarks>
 	/// <para>
+	/// Use this overload when both store types have a public constructor and nothing else registers them: the
+	/// container constructs them. For a store its provider registers (every store whose constructors are not
+	/// public), register the stores with the provider and call
+	/// <see cref="AddExactlyOnceMessaging(IServiceCollection, Action{ExactlyOnceOptions}?)"/> instead.
+	/// </para>
+	/// <para>
 	/// This composes the existing <see cref="DeliveryServiceCollectionExtensions.AddOutbox{TStore}"/> and
 	/// <see cref="DeliveryServiceCollectionExtensions.AddInbox{TStore}"/> registrations (inheriting their
-	/// startup capability guards) and ties the deduplication time-to-live to the inbox message time-to-live
-	/// unless overridden (<see cref="ExactlyOnceOptions.DeduplicationTimeToLive"/>).
+	/// startup capability guards).
 	/// </para>
 	/// <para>
 	/// <b>Guarantee boundary:</b> exactly-once when the inbox store implements
@@ -56,26 +61,59 @@ public static class ExactlyOnceMessagingServiceCollectionExtensions
 		_ = services.AddOutbox<TOutboxStore>();
 		_ = services.AddInbox<TInboxStore>();
 
+		return AddExactlyOnceCore(services, configure);
+	}
+
+	/// <summary>
+	/// Registers turnkey exactly-once messaging over an outbox store and an inbox store that their providers
+	/// registered.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Use this overload when the stores are registered by their provider's own method, for example
+	/// <c>AddSqlServerOutboxStore(...)</c> and <c>AddSqlServerInboxStore(...)</c>. That is the only way to
+	/// register a store whose constructors are not public, which includes the SQL Server and Postgres outbox stores.
+	/// Use <see cref="AddExactlyOnceMessaging{TOutboxStore, TInboxStore}"/> when both store types have a public
+	/// constructor and nothing else registers them.
+	/// </para>
+	/// <para>
+	/// This overload registers no store. It applies the same delivery defaults, start-up capability guards and
+	/// guarantee boundary as the generic overload, and the provider registrations may come before or after it.
+	/// The host refuses to start, naming the missing store, when no outbox store or no inbox store is registered
+	/// under the <c>"default"</c> key.
+	/// </para>
+	/// <para>
+	/// <b>Guarantee boundary:</b> exactly-once when the inbox store offers a transactional seam; otherwise
+	/// at-least-once with durable deduplication (handlers must be idempotent). Set
+	/// <see cref="ExactlyOnceOptions.RequireTransactionalExactlyOnce"/> to fail fast at startup unless the
+	/// transactional guarantee is available.
+	/// </para>
+	/// </remarks>
+	/// <param name="services">The service collection to register into.</param>
+	/// <param name="configure">An optional delegate to configure <see cref="ExactlyOnceOptions"/>.</param>
+	/// <returns>The same <see cref="IServiceCollection"/> for chaining.</returns>
+	public static IServiceCollection AddExactlyOnceMessaging(
+		this IServiceCollection services,
+		Action<ExactlyOnceOptions>? configure = null)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+
+		_ = services.AddOutboxDelivery(configure: null);
+		_ = services.AddInboxDelivery(configure: null);
+
+		return AddExactlyOnceCore(services, configure);
+	}
+
+	private static IServiceCollection AddExactlyOnceCore(IServiceCollection services, Action<ExactlyOnceOptions>? configure)
+	{
 		var builder = services.AddOptions<ExactlyOnceOptions>();
 		if (configure is not null)
 		{
 			_ = builder.Configure(configure);
 		}
 
-		// Tie the dedup TTL to the inbox message TTL unless explicitly overridden, so a message can never be
-		// re-admitted by the inbox after its dedup record has expired (which would defeat suppression).
-		// Keep related configuration together on this builder. Startup validation is keyed by options
-		// type and name within the service collection, so separate builders for the same profile also compose.
-		_ = builder
-			.PostConfigure<IOptions<InboxOptions>>(static (exactlyOnce, inbox) =>
-			{
-				exactlyOnce.DeduplicationTimeToLive ??= inbox.Value.DefaultMessageTimeToLive;
-			});
-
-		_ = builder.Validate(
-				static options => ExactlyOnceOptions.Validate(options) is null,
-				"ExactlyOnceOptions failed validation.")
-			.ValidateOnStart();
+		// The capability guard below is what there is to validate; it runs when the host starts.
+		_ = builder.ValidateOnStart();
 
 		// Structural guarantee-boundary guard: an explicit transactional-exactly-once request fails fast at
 		// startup unless the inbox store can honor it, rather than silently degrading to at-least-once.

@@ -9,7 +9,7 @@ namespace Excalibur.Workflows;
 public enum WorkflowStatus
 {
 	/// <summary>
-	/// The workflow instance is executing or awaiting a timer or signal.
+	/// The workflow instance is executing, or is waiting for a timer, a signal or an activity retry.
 	/// </summary>
 	Running,
 
@@ -19,7 +19,29 @@ public enum WorkflowStatus
 	Completed,
 
 	/// <summary>
-	/// The workflow instance has terminated with an unrecoverable failure.
+	/// The workflow body failed with a business outcome: it threw, or an activity failed after its last
+	/// attempt and the body did not handle it. Engine conditions never produce this status.
 	/// </summary>
 	Faulted,
+
+	/// <summary>
+	/// The workflow instance was terminated by <c>IWorkflowExecutor.TerminateAsync</c>.
+	/// </summary>
+	Terminated,
+
+	/// <summary>
+	/// The workflow instance continued as a new instance; its journal ends here.
+	/// </summary>
+	ContinuedAsNew,
+
+	/// <summary>
+	/// The journal cannot be replayed (an entry was erased, is of an unknown type, or the journal exceeds the
+	/// replay limit). The instance does not run; it can be terminated.
+	/// </summary>
+	Unreplayable,
+
+	/// <summary>
+	/// The instance is suspended: no episode runs its body until it is resumed.
+	/// </summary>
+	Suspended,
 }

@@ -39,7 +39,7 @@ public sealed class SlowProbeHandler : IActionHandler<SlowProbeQuery, SlowProbeR
 	/// <summary>Comfortably longer than the 200 ms default cache timeout.</summary>
 	public static TimeSpan Delay { get; set; } = TimeSpan.FromMilliseconds(400);
 
-	public async Task<SlowProbeResult> HandleAsync(SlowProbeQuery message, CancellationToken cancellationToken)
+	public async ValueTask<SlowProbeResult> HandleAsync(SlowProbeQuery message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = Interlocked.Increment(ref _callCount);
 		await Task.Delay(Delay, cancellationToken).ConfigureAwait(false);
@@ -98,7 +98,7 @@ public sealed class SlowHandlerStampedeProbe
 			.Select(_ => dispatcher.DispatchAsync<SlowProbeQuery, SlowProbeResult>(
 				query,
 				new MessageContext(new TestDispatchAction(), provider),
-				cancellationToken: default))
+				cancellationToken: default).AsTask())
 			.ToList();
 
 		var results = await Task.WhenAll(tasks);

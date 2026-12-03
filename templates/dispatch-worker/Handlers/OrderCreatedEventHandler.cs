@@ -16,7 +16,7 @@ public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
     }
 
     /// <inheritdoc />
-    public async Task HandleAsync(OrderCreatedEvent eventMessage, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(OrderCreatedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Processing order created event for order {OrderId}, product {ProductId}, quantity {Quantity}",
             eventMessage.OrderId, eventMessage.ProductId, eventMessage.Quantity);

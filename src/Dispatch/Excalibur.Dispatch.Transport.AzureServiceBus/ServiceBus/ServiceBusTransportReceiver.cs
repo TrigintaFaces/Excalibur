@@ -235,6 +235,12 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// Every Service Bus entity has a dead-letter sub-queue, and the broker counts every delivery.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = true, ReportsDeliveryCount = true };
+		}
+
 		if (serviceType == typeof(IServiceBusReceiverSeam))
 		{
 			return _receiver;
@@ -282,6 +288,8 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 		return new TransportReceivedMessage
 		{
 			Id = sbMessage.MessageId,
+			// Set by the sender and unchanged on redelivery, so it is the key a redelivery is recognised by.
+			MessageId = string.IsNullOrEmpty(sbMessage.MessageId) ? null : sbMessage.MessageId,
 			Body = sbMessage.Body.ToMemory(),
 			ContentType = sbMessage.ContentType,
 			MessageType = messageType,

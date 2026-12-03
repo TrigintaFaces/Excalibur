@@ -16,6 +16,17 @@ internal sealed class SimpleMessageResult : IMessageResult
 	public static readonly IMessageResult SuccessResult = new SimpleMessageResult(MessageDisposition.Handled);
 	public static readonly IMessageResult SuccessFromCacheResult = new SimpleMessageResult(MessageDisposition.ServedFromCache);
 
+	/// <summary>
+	/// The result of an action carrying an untyped response: the success singleton for <see langword="null" />, otherwise a
+	/// success result carrying the response.
+	/// </summary>
+	/// <param name="response"> The response. </param>
+	/// <returns> The result. </returns>
+	internal static IMessageResult FromResponse(object? response) =>
+		response is null
+			? SuccessResult
+			: new SimpleSuccessMessageResultOfT<object?>(response, MessageDisposition.Handled);
+
 	private SimpleMessageResult(MessageDisposition disposition)
 	{
 		Disposition = disposition;

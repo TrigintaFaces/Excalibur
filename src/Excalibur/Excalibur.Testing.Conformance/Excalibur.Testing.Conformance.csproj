@@ -2,11 +2,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The lone src project that made no AOT claim, while its own sibling Excalibur.Testing and
+         201 others do. IsAotCompatible also defaults IsTrimmable (see Microsoft.NET.Publish.targets),
+         which is what enables the trim analyzer as well as the AOT analyzer, so without it the
+         1,413 lines of shipped public surface here were getting no trim analysis at all. Measured:
+         the project already builds clean with both analyzers enabled, 0 diagnostics before and
+         after, so this declares a property it already had rather than asserting a new one. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>Conformance test kits for Excalibur infrastructure implementations. Provides reusable abstract test suites for IEventStore, IOutboxStore, ISagaStore, ISnapshotStore, and other provider contracts.</Description>
     <PackageTags>testing;conformance;event-sourcing;event-store;outbox;inbox;saga;persistence;snapshot;idempotency;monitoring</PackageTags>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
   </PropertyGroup>
   <!-- Excalibur internal references (always ProjectReference) -->
+  <ItemGroup>
+    <!-- IVT so the transition authority can be exercised directly. Its IsLegal switch ends in a
+         permissive default, so a status with no explicit arm is legal from every source,
+         including over a completed, certificated request. That is only assertable from inside. -->
+    <InternalsVisibleTo Include="Excalibur.Testing.Conformance.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.Testing\Excalibur.Testing.csproj" />
     <ProjectReference Include="..\Excalibur.Domain\Excalibur.Domain.csproj" />

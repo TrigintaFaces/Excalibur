@@ -26,9 +26,9 @@ public enum ReportSortOrder
 /// </summary>
 /// <remarks>
 /// <para>
-/// Reports should be stored for audit purposes with
-/// tamper-evident integrity verification and configurable retention
-/// (default: 7 years per <see cref="Soc2Options.EvidenceRetentionPeriod"/>).
+/// Reports should be stored for audit purposes with tamper-evident integrity verification.
+/// How long a report is kept is the implementation's decision: the framework neither sets a
+/// retention period for stored reports nor deletes them.
 /// </para>
 /// </remarks>
 public interface ISoc2ReportStore

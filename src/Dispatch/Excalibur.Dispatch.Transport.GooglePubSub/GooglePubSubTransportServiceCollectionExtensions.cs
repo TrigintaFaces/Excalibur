@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 
+using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Transport.Builders;
@@ -284,8 +285,12 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 			var options = sp.GetRequiredService<IOptionsMonitor<GooglePubSubOptions>>().Get(transportName);
 			var logger = sp.GetRequiredService<ILogger<GooglePubSubMessageBus>>();
 
+			// Both are present only when CloudEvents was registered for this transport; the bus then publishes
+			// the encoder's CloudEvent in place of its default envelope.
 			return new GooglePubSubMessageBus(
-				new TopicPublisherClientAdapter(client), serializer, options, logger);
+				new TopicPublisherClientAdapter(client), serializer, options, logger,
+				sp.GetService<IEnvelopeCloudEventBridge>(),
+				sp.GetService<ICloudEventEncoder<PubsubMessage>>());
 		});
 	}
 
@@ -374,11 +379,11 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 		{
 			var topicName = new TopicName(transportOptions.Connection.ProjectId, transportOptions.Connection.TopicId).ToString();
 
-			services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+			services.TryAddKeyedProtectedSender(name, (sp, _) =>
 			{
 				var apiClient = ResolvePublisherClient(sp, name);
 				var logger = sp.GetRequiredService<ILogger<PubSubTransportSender>>();
-				return new PubSubTransportSender(apiClient, topicName, logger);
+				return new PubSubTransportSender(apiClient, topicName, logger).WithCloudEventEncoding();
 			});
 		}
 
@@ -388,7 +393,7 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 				transportOptions.Connection.ProjectId,
 				transportOptions.Connection.SubscriptionId).ToString();
 
-			services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+			services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 			{
 				var apiClient = ResolveSubscriberClient(sp, name);
 				var logger = sp.GetRequiredService<ILogger<PubSubTransportReceiver>>();
@@ -398,7 +403,7 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 					apiClient, subscriptionName, logger,
 					maxMessages: transportOptions.Subscriber.MaxPullMessages,
 					maxPayloadBytes: transportOptions.Subscriber.MaxPayloadBytes,
-					hasDeadLetterPolicy: !string.IsNullOrWhiteSpace(transportOptions.Subscriber.DeadLetter.TopicId)).WithCloudEventDecoding(CloudEventBinding.HouseConvention);
+					hasDeadLetterPolicy: !string.IsNullOrWhiteSpace(transportOptions.Subscriber.DeadLetter.TopicId)).WithCloudEventDecoding(CloudEventBinding.GooglePubSub);
 			});
 		}
 	}
@@ -465,6 +470,7 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 		string name,
 		GooglePubSubOptions transportOptions)
 	{
+		_ = services.AddMetrics();
 		// Only register if a subscription is configured
 		if (string.IsNullOrEmpty(transportOptions.Connection.SubscriptionId))
 		{
@@ -480,11 +486,10 @@ public static class GooglePubSubTransportServiceCollectionExtensions
 					subscriber, source, logger, maxPayloadBytes: transportOptions.Subscriber.MaxPayloadBytes,
 					hasDeadLetterPolicy: !string.IsNullOrWhiteSpace(transportOptions.Subscriber.DeadLetter.TopicId));
 
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
 			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
 
-			return new TransportSubscriberBuilder(nativeSubscriber)
+			return new TransportSubscriberBuilder(nativeSubscriber.WithCloudEventDecoding(CloudEventBinding.GooglePubSub))
 				.UseTelemetry(name, meter, activitySource)
 				.Build();
 		});

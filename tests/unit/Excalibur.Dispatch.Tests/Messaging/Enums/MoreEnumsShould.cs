@@ -43,12 +43,17 @@ public sealed class MoreEnumsShould
 	// --- Middleware enums ---
 
 	[Fact]
-	public void MiddlewareRateLimitAlgorithm_HaveExpectedValues()
+	public void RateLimitAlgorithm_HaveExpectedValues()
 	{
-		MiddlewareRateLimitAlgorithm.TokenBucket.ShouldBe((MiddlewareRateLimitAlgorithm)0);
-		MiddlewareRateLimitAlgorithm.SlidingWindow.ShouldBe((MiddlewareRateLimitAlgorithm)1);
-		MiddlewareRateLimitAlgorithm.FixedWindow.ShouldBe((MiddlewareRateLimitAlgorithm)2);
-		MiddlewareRateLimitAlgorithm.Concurrency.ShouldBe((MiddlewareRateLimitAlgorithm)3);
+		// Shifted up by one when two divergently-numbered enums were collapsed into
+		// Excalibur.Dispatch.Resilience.RateLimitAlgorithm. Zero is now Unknown, so a value nobody set
+		// cannot name a real algorithm. The full contract, including the lock that there is only ONE such
+		// enum in the framework, lives in RateLimitAlgorithmShould.
+		RateLimitAlgorithm.Unknown.ShouldBe((RateLimitAlgorithm)0);
+		RateLimitAlgorithm.TokenBucket.ShouldBe((RateLimitAlgorithm)1);
+		RateLimitAlgorithm.SlidingWindow.ShouldBe((RateLimitAlgorithm)2);
+		RateLimitAlgorithm.FixedWindow.ShouldBe((RateLimitAlgorithm)3);
+		RateLimitAlgorithm.Concurrency.ShouldBe((RateLimitAlgorithm)4);
 	}
 
 	[Fact]

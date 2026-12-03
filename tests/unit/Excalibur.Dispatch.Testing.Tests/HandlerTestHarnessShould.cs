@@ -213,27 +213,27 @@ public sealed class HandlerTestHarnessShould
 	{
 		public bool Handled { get; private set; }
 
-		public Task HandleAsync(TestVoidAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestVoidAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Handled = true;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class TestVoidHandlerWithSharedState(SharedState state) : IActionHandler<TestVoidAction>
 	{
-		public Task HandleAsync(TestVoidAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestVoidAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			state.WasCalled = true;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class TestResultHandler : IActionHandler<TestResultAction, string>
 	{
-		public Task<string> HandleAsync(TestResultAction action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestResultAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult("test-result");
+			return ValueTask.FromResult("test-result");
 		}
 	}
 
@@ -251,8 +251,8 @@ public sealed class HandlerTestHarnessShould
 	{
 		public ITestDependency Dependency { get; } = dependency;
 
-		public Task HandleAsync(TestVoidAction action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestVoidAction action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	#endregion

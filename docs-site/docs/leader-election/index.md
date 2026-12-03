@@ -359,6 +359,8 @@ services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
     .UseSqlServerFactory(sql => sql.ConnectionString(connectionString))));
 ```
 
+The PostgreSQL registrations (`UsePostgres(...)`, `AddPostgresLeaderElection(...)` and `AddPostgresHealthBasedLeaderElection(...)`) register a factory too. It resolves as `ILeaderElectionFactory`, both unkeyed and under the keys `"postgres"` and `"default"`. The factory derives each election's advisory-lock key from its resource name.
+
 Use cases:
 - **Independent workloads**: Outbox publishing, projection updates, and cleanup jobs should each have their own leader (Instance A leads outbox, Instance B leads projections)
 - **Shared resource protection**: Multiple resources each need exactly one writer
@@ -744,7 +746,7 @@ Health-based options:
 | `SchemaName` | `"public"` | Schema for the health tracking table |
 | `TableName` | `"leader_election_health"` | Health tracking table name |
 | `AutoCreateTable` | `true` | Auto-create schema and table on first start |
-| `StepDownWhenUnhealthy` | `true` | Leader voluntarily releases lock when unhealthy |
+| `StepDownWhenUnhealthy` | `true` | A leader that reports unhealthy releases the lock and stops competing until it next reports healthy |
 | `HealthExpirationSeconds` | `60` | Stale health record expiration |
 | `CommandTimeoutSeconds` | `5` | SQL command timeout |
 
@@ -1072,8 +1074,9 @@ acquisitions without wiring the event yourself.
 Use the factory for multiple independent elections. See [When to Use Factory vs Single](#when-to-use-factory-vs-single-registration) above for guidance on choosing between single registration and factory.
 
 ```csharp
-// Register factory for multiple lock resources
-builder.Services.AddSqlServerLeaderElectionFactory(connectionString);
+// Register the factory for multiple lock resources
+builder.Services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
+    .UseSqlServerFactory(sql => sql.ConnectionString(connectionString))));
 
 public class MultiResourceLeaderService : BackgroundService
 {
@@ -1420,12 +1423,14 @@ Each backend ships a matching manual registration, for the consumer-supplied sce
 | `AddSqlServerFencingTokenProvider(connectionString)` | `Excalibur.LeaderElection.SqlServer` |
 | `AddInMemoryFencingTokenProvider()` | `Excalibur.LeaderElection.InMemory` |
 
-`IFencingTokenProvider` exposes authoritative reads and validation. The six self-minting elections (Consul, MongoDB, Postgres, Redis, SQL Server and in-memory) consume `IFencingTokenIssuer`, which extends that reader with `IssueTokenAsync`. Kubernetes exposes only the reader: leadership transitions advance its native Lease counter.
+`IFencingTokenProvider` exposes authoritative reads and validation. The Consul, Postgres, Redis, SQL Server and in-memory elections register `IFencingTokenIssuer`, which extends that reader with `IssueTokenAsync`. Kubernetes and MongoDB expose only the reader: their elections advance a native counter inside the claim itself.
+
+Every built-in election assigns the token **in the same atomic step as the claim**, so token order equals tenure order: a candidate whose claim was superseded can never hold a token greater than the current holder's. SQL Server and Postgres draw the sequence on the lock session in the claiming batch or statement, Redis claims and increments in one Lua script, Consul commits the lock and the counter in one KV transaction, MongoDB increments the lock document's counter in the claiming write, and Kubernetes advances the Lease transition counter in its ownership update. That guarantee covers the built-in provider only. An `IFencingTokenIssuer` you register independently would be minted after the claim and cannot carry it, so the SQL Server, PostgreSQL, Redis and Consul registrations refuse it: resolving the election throws `InvalidOperationException` naming the issuer. Remove the independent registration, or call `WithoutFencingTokens()`. On Redis Cluster the fencing key always shares the lock key's hash slot, so the claim and the mint stay one script with any lock key except one containing `}` without a hash tag, whose claim fails with the client's cross-slot error instead.
 
 Supplying your own mint-capable reader via `TryAddSingleton<IFencingTokenProvider, T>()` before `Use*()` / `Add*LeaderElection()` selects that implementation for the default issuer projection too. A selected reader without mint capability cannot satisfy a self-minting election. Independently registering `IFencingTokenIssuer` bypasses that projection; the application must ensure both services refer to the same authority. See [the issuer migration guide](../migration/fencing-token-issuer.md) for custom registrations and ownership.
 
-:::note MongoDB fences durably by default
-MongoDB leader election defaults to a **durable per-resource fencing counter** — a separate, TTL-free collection — when you don't supply your own provider. This is deliberate: a token stored in the lock document itself would be reset when the lock document is deleted on graceful release or expired by its TTL index, letting a stale token from a restarted instance validate as current (split-brain). The counter is separate and TTL-free; deleting the counter collection or restoring older history can still reset it. Restart/restore durability under the chosen deployment policy is UNVERIFIED here.
+:::note MongoDB keeps the fencing counter on the lock document
+MongoDB leader election increments a counter on the resource's lock document in the same write that grants the claim. The document is therefore never deleted: releasing leadership expires it in place, and the election drops the TTL index earlier versions created on `expiresAt`. Do not delete the lock document or re-add a TTL index on it — either resets the counter and lets a stale token validate as current. On start the counter is raised to the value earlier versions minted in the separate `<collection>_fencing` collection; stop candidates running an earlier version before you start candidates on this one. Restart/restore durability under the chosen deployment policy is UNVERIFIED here.
 :::
 
 :::note In-memory fencing is process-local

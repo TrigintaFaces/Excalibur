@@ -95,7 +95,6 @@ public sealed class RetentionEnforcementOptionsShould
 	{
 		var options = new RetentionEnforcementOptions();
 
-		options.BatchSize.ShouldBe(100);
 	}
 
 	[Fact]

@@ -17,12 +17,6 @@ namespace Excalibur.EventSourcing.Implementation;
 public sealed class EventSourcedRepositoryOptions
 {
 	/// <summary>
-	/// Gets or sets a value indicating whether automatic upcasting is applied during event replay.
-	/// </summary>
-	/// <value><see langword="true"/> to enable auto-upcasting; otherwise, <see langword="false"/>. Default is <see langword="false"/>.</value>
-	public bool EnableAutoUpcast { get; set; }
-
-	/// <summary>
 	/// Gets or sets a value indicating whether automatic snapshot upgrading is applied on load.
 	/// </summary>
 	/// <value><see langword="true"/> to enable auto-upgrading; otherwise, <see langword="false"/>. Default is <see langword="false"/>.</value>
@@ -42,6 +36,16 @@ public sealed class EventSourcedRepositoryOptions
 	/// the best available strategy based on registered infrastructure.
 	/// </value>
 	public OutboxStagingStrategy OutboxStagingStrategy { get; set; } = OutboxStagingStrategy.Auto;
+
+
+	/// <summary>Gets or sets the fixed admission window for eventually-consistent outbox submissions.</summary>
+	/// <value>A positive duration. The default is one day.</value>
+	/// <remarks>
+	/// Captured once before preparation and never renewed after an append may have committed.
+	/// Expiry can leave committed events awaiting unresolved publication; retain the original operation.
+	/// This process-local recovery window does not provide crash recovery or bound transport delivery.
+	/// </remarks>
+	public TimeSpan OutboxAdmissionWindow { get; set; } = TimeSpan.FromDays(1);
 
 
 	/// <summary>

@@ -93,14 +93,12 @@ internal sealed partial class TraceContextValidator(ILogger<TraceContextValidato
 
 		LogTraceValidationIssues(string.Join("; ", issues), details.Count);
 
-		return ValueTask.FromResult(new ContextValidationResult
-		{
-			IsValid = false,
-			FailureReason = $"Trace context validation failed: {string.Join("; ", issues)}",
-			CorruptedFields = ["TraceContext"],
-			Details = details,
-			Severity = ValidationSeverity.Warning,
-		});
+		return ValueTask.FromResult(ContextValidationResult.FailureWithDetails(
+			$"Trace context validation failed: {string.Join("; ", issues)}",
+			missingFields: null,
+			corruptedFields: ["TraceContext"],
+			details,
+			ValidationSeverity.Warning));
 	}
 
 	/// <summary>

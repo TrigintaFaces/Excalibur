@@ -28,10 +28,12 @@ public sealed class DecoratorEventStoreConformanceTests : EventStoreConformanceT
     private readonly ActivitySource _activities = new("EventDecoratorConformance");
     private int _decorator;
 
-    protected override void ConfigureProvider(IServiceCollection services, IJsonTypeInfoResolver? eventTypeInfoResolver)
+    protected override void ConfigureProvider(IServiceCollection services)
     {
         services.AddExcalibur(x => x.AddEventSourcing(es => es.UseInMemory(null)));
-        services.Configure<InMemoryEventStoreOptions>(options => options.EventTypeInfoResolver = eventTypeInfoResolver);
+        // The encrypting decorator resolves each appended event's type to inspect it for personal data, so
+        // the host registers the kit's fixture event exactly as a real host registers its own.
+        services.AddEventTypes(typeof(TestDomainEvent));
         services.AddComplianceEncryption(builder => builder.WithInMemoryKeyManagement());
         services.AddSingleton<IEncryptionProviderRegistry>(provider =>
         {
@@ -64,17 +66,6 @@ public sealed class DecoratorEventStoreConformanceTests : EventStoreConformanceT
     {
         _activities.Dispose();
         _meter.Dispose();
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test(int decorator)
-    {
-        _decorator = decorator;
-        return AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
     }
 
     [Theory]
@@ -262,6 +253,17 @@ public sealed class DecoratorEventStoreConformanceTests : EventStoreConformanceT
     {
         _decorator = decorator;
         return LoadAsync_ExistingStream_ShouldReturnAllEvents();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test(int decorator)
+    {
+        _decorator = decorator;
+        return LoadAsync_ShouldReportThePositionTheAppendReported();
     }
 
     [Theory]

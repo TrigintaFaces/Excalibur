@@ -23,8 +23,6 @@
     <!-- Source Generator Visibility -->
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)GeneratedFiles</CompilerGeneratedFilesOutputPath>
-    <!-- C# 12 Interceptors (required for DispatchInterceptorGenerator) -->
-    <InterceptorsNamespaces>$(InterceptorsNamespaces);Excalibur.Dispatch.Generated</InterceptorsNamespaces>
     <!-- Package Metadata -->
     <Version>$(VersionPrefix)</Version>
     <PackageId>$(AssemblyName)</PackageId>
@@ -42,6 +40,7 @@
   </ItemGroup>
   <!-- S2: Event Sourcing dependencies -->
   <ItemGroup>
+    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Saga\Excalibur.Saga.csproj" />
     <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Domain\Excalibur.Domain.csproj" />
     <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.EventSourcing.Abstractions\Excalibur.EventSourcing.Abstractions.csproj" />
     <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />

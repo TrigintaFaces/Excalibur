@@ -13,9 +13,14 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Excalibur.Dispatch.Benchmarks.Aot;
 
 /// <summary>
-/// AOT vs JIT handler activation benchmarks.
+/// Managed-process comparison of expression-compiled and container handler activation.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Both arms run in the managed process under the JIT, so this compares two code paths, not Native AOT with
+/// JIT. Native AOT figures come from the published native probe in
+/// <c>tests/harnesses/TypedDispatchAotProbe</c>; see BENCHMARKS.md.
+/// </para>
 /// <para>
 /// Compares the JIT path (expression-compiled delegates via <see cref="HandlerActivator"/>)
 /// against the AOT path (service-provider resolution via <see cref="AotHandlerActivator"/>).
@@ -188,10 +193,10 @@ public class AotPathHandlerActivationBenchmarks
     {
         public IMessageContext? Context { get; set; }
 
-        public Task HandleAsync(ActivationBenchCommand command, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(ActivationBenchCommand command, IMessageContext context, CancellationToken cancellationToken)
         {
             _ = command.Id;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 }

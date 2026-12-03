@@ -40,7 +40,6 @@ This is a complete ASP.NET Core application with commands, queries, events, and 
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -77,29 +76,29 @@ public record GetOrderQuery(Guid OrderId) : IDispatchAction<OrderDto>;
 public record OrderCreatedEvent(Guid OrderId) : IDispatchEvent;
 
 // --- Handlers ---
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    public Task HandleAsync(CreateOrderAction action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         // Your business logic here
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
-public class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDto>
+public sealed class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDto>
 {
-    public Task<OrderDto> HandleAsync(GetOrderQuery action, CancellationToken cancellationToken)
+    public ValueTask<OrderDto> HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken cancellationToken)
     {
-        return Task.FromResult(new OrderDto(action.OrderId, "sample-customer", new List<string> { "item-1" }));
+        return ValueTask.FromResult(new OrderDto(action.OrderId, "sample-customer", new List<string> { "item-1" }));
     }
 }
 
-public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         // React to the event — send email, update read model, etc.
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
@@ -130,6 +129,27 @@ The `Excalibur.Dispatch.Hosting.AspNetCore` package does the whole mapping in on
 All messages dispatch **in-process** — no broker, no database, no infrastructure needed.
 
 ## Optional Enhancements
+
+:::caution Call `AddDispatch(configure)` once
+
+Each enhancement below is shown as its own `AddDispatch(dispatch => ...)` call so you can read them
+independently. **Combine them into a single call** — the first call builds the pipeline, so a second one
+cannot be applied and throws rather than silently dropping your configuration:
+
+```csharp
+builder.Services.AddDispatch(dispatch =>
+{
+    dispatch.UseValidation().WithFluentValidation();
+    dispatch.UseResilience();
+});
+```
+
+The parameterless `AddDispatch()` is safe to call more than once, as are the other `Add*` registration
+methods — only a second *configure* lambda is refused, because applying it is impossible and discarding
+it would leave you believing settings were in effect when they were not.
+
+:::
+
 
 Each enhancement below is independent. Add only what you need, when you need it.
 

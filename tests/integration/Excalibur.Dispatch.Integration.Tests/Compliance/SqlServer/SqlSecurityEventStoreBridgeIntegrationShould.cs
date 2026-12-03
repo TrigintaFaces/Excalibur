@@ -57,7 +57,7 @@ public sealed class SqlSecurityEventStoreBridgeIntegrationShould : IntegrationTe
 				SchemaName = "audit",
 				TableName = "AuditAnnotations",
 			}),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			// No ambient tenant: this bridge suite asserts security-event forwarding, not tenancy.
 			tenantContext: new TestTenantContext(TenantScope.UntenantedSentinel),
 			EnabledTestLogger.Create<SqlServerAuditStore>()));
@@ -149,6 +149,8 @@ public sealed class SqlSecurityEventStoreBridgeIntegrationShould : IntegrationTe
 			        [Outcome] INT NOT NULL,
 			        [Timestamp] DATETIMEOFFSET(7) NOT NULL,
 			        [ActorId] NVARCHAR(256) NOT NULL,
+			        [ActorIdHash] VARBINARY(32) NULL,
+			        [ActorIdHashKeyId] NVARCHAR(256) NULL,
 			        [ActorType] NVARCHAR(50) NULL,
 			        [ResourceId] NVARCHAR(256) NULL,
 			        [ResourceType] NVARCHAR(100) NULL,

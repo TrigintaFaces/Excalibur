@@ -39,10 +39,11 @@ namespace Excalibur.AuditLogging.Postgres;
 /// each event to the tag preceding it.
 /// </para>
 /// </remarks>
-public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore, IAuditPurgeCapability, IDisposable
+public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore, IAuditPurgeCapability, IAuditActorIndexedStore, IAuditActorIndexMaintenance, IDisposable
 {
 	private readonly PostgresAuditOptions _options;
 	private readonly IAuditIntegrityStrategy _integrity;
+	private readonly AuditActorIndex _actorIndex;
 	private readonly ITenantContext _tenantContext;
 	/// <summary>
 	/// Gets the tenant term this store runs under, resolved in one place so every statement it builds binds
@@ -53,18 +54,47 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		TenantScope.FromContext(_tenantContext);
 
 	private readonly ILogger<PostgresAuditStore> _logger;
+
+	// Present only when durable export is registered. The intents it writes commit or roll back with the row.
+	private readonly PostgresAuditExportOutbox? _exportOutbox;
 	private readonly SemaphoreSlim _hashChainLock = new(1, 1);
 	private volatile bool _disposed;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PostgresAuditStore"/> class.
 	/// </summary>
+	/// <param name="options">The store options.</param>
+	/// <param name="integrity">The keyed integrity strategy that tags every record.</param>
+	/// <param name="signingKeys">
+	/// The audit signing key provider. The actor index key is derived from it, per tenant, so a record's actor can be
+	/// looked up although the actor id is stored encrypted.
+	/// </param>
+	/// <param name="tenantContext">The ambient tenant every read and write is scoped to.</param>
+	/// <param name="logger">The logger.</param>
 	public PostgresAuditStore(
 		IOptions<PostgresAuditOptions> options,
 		IAuditIntegrityStrategy integrity,
+		IAuditSigningKeyProvider signingKeys,
 		ITenantContext tenantContext,
 		ILogger<PostgresAuditStore> logger)
+		: this(options, integrity, signingKeys, tenantContext, logger, exportOutbox: null)
 	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PostgresAuditStore"/> class that also writes an export
+	/// intent per registered exporter in each audit row's transaction.
+	/// </summary>
+	internal PostgresAuditStore(
+		IOptions<PostgresAuditOptions> options,
+		IAuditIntegrityStrategy integrity,
+		IAuditSigningKeyProvider signingKeys,
+		ITenantContext tenantContext,
+		ILogger<PostgresAuditStore> logger,
+		PostgresAuditExportOutbox? exportOutbox)
+	{
+		_actorIndex = new AuditActorIndex(signingKeys);
+		_exportOutbox = exportOutbox;
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_integrity = integrity ?? throw new ArgumentNullException(nameof(integrity));
 		ArgumentNullException.ThrowIfNull(tenantContext);
@@ -107,16 +137,17 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	/// </summary>
 	/// <param name="whereClauses">The clause list being built.</param>
 	/// <param name="parameters">The parameter set being built.</param>
+	/// <param name="tenantTerm">The tenant term to bind, or <see langword="null"/> for the ambient one.</param>
 	/// <remarks>
 	/// <c>COALESCE</c> is load-bearing: a bare <c>tenant_id = @TenantId</c> never matches a NULL-tenant row,
 	/// so an untenanted caller would read nothing at all rather than its own rows. Every spelling of "no
 	/// tenant" must name the same partition, and this is where they are reconciled.
 	/// </remarks>
-	private void AddTenantScope(List<string> whereClauses, DynamicParameters parameters)
+	private void AddTenantScope(List<string> whereClauses, DynamicParameters parameters, string? tenantTerm = null)
 	{
 		whereClauses.Add($"{CanonicalTenantSql} = @TenantId");
 		parameters.Add("UntenantedSentinel", KeyedTenantPartition.Untenanted.TenantId);
-		parameters.Add("TenantId", ResolveTenantTerm());
+		parameters.Add("TenantId", tenantTerm ?? ResolveTenantTerm());
 	}
 
 	/// <summary>
@@ -135,6 +166,50 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	}
 
 	/// <summary>
+	/// Decides the tenant a row is written under and the chain partition its head is read from, which are always
+	/// the same value.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Verification partitions the chain by the row's own tenant, so the head must be read from that same
+	/// partition. Reading it from the ambient scope while writing the event's tenant forked the chain: a row
+	/// logged for one tenant from another scope chained to the wrong head, and the next verification of that
+	/// tenant reported tampering nobody did.
+	/// </para>
+	/// <para>
+	/// Under an ambient tenant the row is written in THAT tenant's trail: an event naming no tenant takes it,
+	/// and an event naming a different tenant is refused, because writing it would put a row into another
+	/// tenant's trail. With no tenant in force the store isolates nothing, so the event's own tenant is its
+	/// partition.
+	/// </para>
+	/// </remarks>
+	private (AuditEvent Event, string ChainTenant) BindToAmbientTenant(AuditEvent auditEvent)
+	{
+		var ambient = ResolveTenantTerm();
+		var supplied = KeyedTenantPartition.FromStoredValue(auditEvent.TenantId).TenantId;
+
+		if (string.Equals(ambient, KeyedTenantPartition.Untenanted.TenantId, StringComparison.Ordinal))
+		{
+			return (auditEvent, supplied);
+		}
+
+		if (string.IsNullOrWhiteSpace(auditEvent.TenantId))
+		{
+			return (auditEvent with { TenantId = ambient }, ambient);
+		}
+
+		if (!string.Equals(supplied, ambient, StringComparison.Ordinal))
+		{
+			throw new InvalidOperationException(
+				$"Audit event '{auditEvent.EventId}' names tenant '{auditEvent.TenantId}' but is being written from the "
+				+ $"scope of '{ambient}'. Under a tenant scope an audit row is written in that tenant's trail; write it "
+				+ "from within the scope of the tenant it belongs to.");
+		}
+
+		return (auditEvent, ambient);
+	}
+
+	/// <summary>
 	/// Indicates whether a Postgres error is a unique-constraint violation (SQLSTATE 23505).
 	/// </summary>
 	/// <remarks>
@@ -146,37 +221,182 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		=> string.Equals(ex.SqlState, PostgresErrorCodes.UniqueViolation, StringComparison.Ordinal);
 
 	/// <inheritdoc />
-	public async Task<AuditEventId> StoreAsync(AuditEvent auditEvent, CancellationToken cancellationToken)
+	public Task<AuditEventId> StoreAsync(AuditEvent auditEvent, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(auditEvent);
+		return StoreCoreAsync(auditEvent, auditEvent.ActorId, cancellationToken);
+	}
+
+	/// <inheritdoc />
+	Task<AuditEventId> IAuditActorIndexedStore.StoreAsync(AuditEvent auditEvent, string indexedActorId, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(auditEvent);
+		ArgumentNullException.ThrowIfNull(indexedActorId);
+		return StoreCoreAsync(auditEvent, indexedActorId, cancellationToken);
+	}
+
+	private async Task<AuditEventId> StoreCoreAsync(AuditEvent auditEvent, string indexedActorId, CancellationToken cancellationToken)
+	{
+		var (boundEvent, chainTenant) = BindToAmbientTenant(auditEvent);
+		auditEvent = boundEvent;
+
+		// Indexed under the tenant the row is stored under, which is the tenant a scoped lookup names.
+		var actorIndex = await _actorIndex.ComputeAsync(
+			KeyedTenantPartition.FromStoredValue(auditEvent.TenantId).TenantId, indexedActorId, cancellationToken).ConfigureAwait(false);
 
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-		string? previousHash = null;
-		string eventHash;
-
-		if (_options.EnableHashChain)
+		// Queues this process's own chained appends, so they do not race one another into the retry below.
+		// It decides nothing about the chain: another application instance holds a different semaphore, and
+		// what keeps the chain unforked across instances is the conditional insert in TryAppendToChainAsync.
+		//
+		// Unchained writes take no lock: with chaining off each record is signed against a null prior tag,
+		// so there is no head to read and nothing to serialize against.
+		var chained = _options.EnableHashChain;
+		if (chained)
 		{
 			await _hashChainLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-			try
+		}
+
+		try
+		{
+			// The head of the chain partition this record joins, scoped by tenant and application.
+			var previousHash = chained
+				? await GetChainHeadTagAsync(auditEvent.ApplicationName, chainTenant, cancellationToken).ConfigureAwait(false)
+				: null;
+
+			while (true)
 			{
-				// The head of the chain partition this record joins, scoped by tenant and application.
-				previousHash = await GetChainHeadTagAsync(auditEvent.ApplicationName, cancellationToken).ConfigureAwait(false);
-				eventHash = await _integrity.ComputeTagAsync(
+				var eventHash = await _integrity.ComputeTagAsync(
 					AuditEventCanonicalizer.Canonicalize(auditEvent), previousHash, cancellationToken).ConfigureAwait(false);
+
+				var parameters = BuildInsertParameters(auditEvent, actorIndex, previousHash, eventHash);
+				var storedEvent = auditEvent with { PreviousEventHash = previousHash, EventHash = eventHash };
+
+				long sequenceNumber;
+				try
+				{
+					if (chained)
+					{
+						var attempt = await TryAppendToChainAsync(connection, parameters, storedEvent, chainTenant, cancellationToken)
+							.ConfigureAwait(false);
+
+						if (attempt.SequenceNumber is not { } appended)
+						{
+							// Another instance appended to this chain after its head was read here. Nothing
+							// was written; the record is signed again over the head that instance left, and
+							// offered again.
+							previousHash = attempt.Head;
+							continue;
+						}
+
+						sequenceNumber = appended;
+					}
+					else if (_exportOutbox is null || _exportOutbox.ExporterNames.Count == 0)
+					{
+						sequenceNumber = await connection.ExecuteScalarAsync<long>(
+								new CommandDefinition(UnchainedInsertSql, parameters, commandTimeout: _options.CommandTimeoutSeconds,
+									cancellationToken: cancellationToken))
+							.ConfigureAwait(false);
+					}
+					else
+					{
+						sequenceNumber = await InsertWithExportIntentsAsync(
+								connection, UnchainedInsertSql, parameters, storedEvent, _exportOutbox, cancellationToken)
+							.ConfigureAwait(false);
+					}
+				}
+				catch (PostgresException ex) when (IsUniqueViolation(ex))
+				{
+					// This method inserts; it does not upsert. A caller that re-stores an existing event id — the
+					// shape a retried publisher produces — is making a mistake the shipped conformance contract
+					// already names (StoreAsync_DuplicateId_ShouldThrowInvalidOperationException). The raw provider
+					// type is the wrong way to tell them: it forces every consumer to reference Npgsql and know its
+					// error codes just to catch a condition the abstraction already defines, and it is a driver type
+					// the framework otherwise keeps behind IDataRequest. The filter is narrow on purpose — only a
+					// unique violation is translated, so a connection failure, a timeout, or a constraint we did not
+					// anticipate still surfaces unchanged rather than being reported as a duplicate.
+					throw new InvalidOperationException(
+						$"An audit event with id '{auditEvent.EventId}' already exists.", ex);
+				}
+
+				LogStoredAuditEvent(auditEvent.EventId, sequenceNumber);
+
+				return new AuditEventId
+				{
+					EventId = auditEvent.EventId,
+					SequenceNumber = sequenceNumber,
+					EventHash = eventHash,
+					RecordedAt = auditEvent.Timestamp
+				};
 			}
-			finally
+		}
+		finally
+		{
+			if (chained)
 			{
 				_ = _hashChainLock.Release();
 			}
 		}
-		else
-		{
-			eventHash = await _integrity.ComputeTagAsync(
-				AuditEventCanonicalizer.Canonicalize(auditEvent), null, cancellationToken).ConfigureAwait(false);
-		}
+	}
 
+	private const string InsertColumnsSql =
+		@"(event_id, event_type, action, outcome, timestamp, actor_id, actor_id_hash, actor_id_hash_key_id, actor_type,
+			 resource_id, resource_type, resource_classification, tenant_id, application_name,
+			 correlation_id, session_id, ip_address, user_agent, reason, metadata,
+			 previous_event_hash, event_hash)";
+
+	private const string InsertValuesSql =
+		@"@EventId, @EventType, @Action, @Outcome, @Timestamp, @ActorId, @ActorIdHash, @ActorIdHashKeyId, @ActorType,
+			 @ResourceId, @ResourceType, @ResourceClassification, @TenantId, @ApplicationName::text,
+			 @CorrelationId, @SessionId, @IpAddress, @UserAgent, @Reason, @Metadata::jsonb,
+			 @PreviousEventHash::text, @EventHash";
+
+	private string UnchainedInsertSql => $@"
+			INSERT INTO {_options.FullyQualifiedTableName}
+			{InsertColumnsSql}
+			VALUES
+			({InsertValuesSql})
+			RETURNING sequence_number";
+
+	/// <summary>
+	/// Offers a record to its chain: names the partition as every read path names it, and hands the
+	/// conditional insert to <see cref="PostgresAuditChainAppend"/>.
+	/// </summary>
+	private Task<PostgresAuditChainAppend.Attempt> TryAppendToChainAsync(
+		NpgsqlConnection connection,
+		DynamicParameters parameters,
+		AuditEvent storedEvent,
+		string chainTenant,
+		CancellationToken cancellationToken)
+	{
+		var partition = new List<string>();
+		AddTenantScope(partition, parameters, chainTenant);
+		// The casts are load-bearing. A parameter that is null carries no type, and this command uses these
+		// two both as inserted values and in comparisons; left to be inferred, the two uses disagree
+		// whenever the column is not declared as text, and the command is refused.
+		partition.Add($"{CanonicalApplicationSql} = COALESCE(NULLIF(@ApplicationName::text, ''), @NoApplicationSentinel)");
+		parameters.Add("NoApplicationSentinel", string.Empty);
+
+		return PostgresAuditChainAppend.TryAsync(
+			connection,
+			_options,
+			_exportOutbox,
+			parameters,
+			storedEvent,
+			chainTenant,
+			string.Join(" AND ", partition),
+			$"{InsertColumnsSql} SELECT {InsertValuesSql}",
+			cancellationToken);
+	}
+
+	private static DynamicParameters BuildInsertParameters(
+		AuditEvent auditEvent,
+		(string KeyId, byte[] Hash) actorIndex,
+		string? previousHash,
+		string eventHash)
+	{
 		var parameters = new DynamicParameters();
 		parameters.Add("EventId", auditEvent.EventId);
 		parameters.Add("EventType", (int)auditEvent.EventType);
@@ -184,6 +404,8 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		parameters.Add("Outcome", (int)auditEvent.Outcome);
 		parameters.Add("Timestamp", auditEvent.Timestamp);
 		parameters.Add("ActorId", auditEvent.ActorId);
+		parameters.Add("ActorIdHash", actorIndex.Hash);
+		parameters.Add("ActorIdHashKeyId", actorIndex.KeyId);
 		parameters.Add("ActorType", auditEvent.ActorType);
 		parameters.Add("ResourceId", auditEvent.ResourceId);
 		parameters.Add("ResourceType", auditEvent.ResourceType);
@@ -211,51 +433,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 			: null);
 		parameters.Add("PreviousEventHash", previousHash);
 		parameters.Add("EventHash", eventHash);
-
-		var sql = $@"
-			INSERT INTO {_options.FullyQualifiedTableName}
-			(event_id, event_type, action, outcome, timestamp, actor_id, actor_type,
-			 resource_id, resource_type, resource_classification, tenant_id, application_name,
-			 correlation_id, session_id, ip_address, user_agent, reason, metadata,
-			 previous_event_hash, event_hash)
-			VALUES
-			(@EventId, @EventType, @Action, @Outcome, @Timestamp, @ActorId, @ActorType,
-			 @ResourceId, @ResourceType, @ResourceClassification, @TenantId, @ApplicationName,
-			 @CorrelationId, @SessionId, @IpAddress, @UserAgent, @Reason, @Metadata::jsonb,
-			 @PreviousEventHash, @EventHash)
-			RETURNING sequence_number";
-
-		long sequenceNumber;
-		try
-		{
-			sequenceNumber = await connection.ExecuteScalarAsync<long>(
-					new CommandDefinition(sql, parameters, commandTimeout: _options.CommandTimeoutSeconds,
-						cancellationToken: cancellationToken))
-				.ConfigureAwait(false);
-		}
-		catch (PostgresException ex) when (IsUniqueViolation(ex))
-		{
-			// This method inserts; it does not upsert. A caller that re-stores an existing event id — the
-			// shape a retried publisher produces — is making a mistake the shipped conformance contract
-			// already names (StoreAsync_DuplicateId_ShouldThrowInvalidOperationException). The raw provider
-			// type is the wrong way to tell them: it forces every consumer to reference Npgsql and know its
-			// error codes just to catch a condition the abstraction already defines, and it is a driver type
-			// the framework otherwise keeps behind IDataRequest. The filter is narrow on purpose — only a
-			// unique violation is translated, so a connection failure, a timeout, or a constraint we did not
-			// anticipate still surfaces unchanged rather than being reported as a duplicate.
-			throw new InvalidOperationException(
-				$"An audit event with id '{auditEvent.EventId}' already exists.", ex);
-		}
-
-		LogStoredAuditEvent(auditEvent.EventId, sequenceNumber);
-
-		return new AuditEventId
-		{
-			EventId = auditEvent.EventId,
-			SequenceNumber = sequenceNumber,
-			EventHash = eventHash,
-			RecordedAt = auditEvent.Timestamp
-		};
+		return parameters;
 	}
 
 	/// <inheritdoc />
@@ -296,14 +474,81 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	}
 
 	/// <inheritdoc />
-	public async Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
+	public async Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(query);
 
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-		var (whereClauses, parameters) = BuildQueryClauses(query);
+		var (whereClauses, parameters) = BuildQueryClauses(query, await ComputeQueryActorTermsAsync(connection, query, cancellationToken).ConfigureAwait(false));
+		var partition = _tenantContext?.TenantId;
+		var fingerprint = AuditPageTokenCodec.Fingerprint(query);
+
+		long watermark;
+		long cursorTicks = 0;
+		long cursorSequence = 0;
+		var hasCursor = query.PageToken is not null;
+
+		if (hasCursor)
+		{
+			if (!AuditPageTokenCodec.TryOpen(
+				query.PageToken,
+				StoreIdentity,
+				fingerprint,
+				query.OrderByDescending,
+				partition,
+				out watermark,
+				out cursorTicks,
+				out cursorSequence))
+			{
+				throw new ArgumentException(
+					"The page token does not belong to this enumeration. A token continues one query, in "
+					+ "one direction, for one tenant, on the store that issued it, and is refused rather "
+					+ "than silently answered when any of those differ. Begin a new enumeration with no "
+					+ "token.",
+					nameof(query));
+			}
+		}
+		else
+		{
+			// THE WATERMARK CLOSES THE ENUMERATION SET at this first page: every later page is bounded by
+			// the same ceiling, so records appended mid-enumeration are out of scope by construction
+			// rather than missed. That is what lets an export state what it is complete as of, and lets a
+			// later export return this set plus an enumerable delta.
+			//
+			// One extra scalar read, on the first page only. The known gap is stated in ARCHITECTURE.md:
+			// sequence allocation is not commit ordering, so a record allocated below this ceiling but
+			// committing after it is read may be omitted. Closing that needs a commit-ordered axis.
+			var watermarkSql = $@"
+				SELECT COALESCE(MAX(sequence_number), 0)
+				FROM {_options.FullyQualifiedTableName}
+				{(whereClauses.Count > 0 ? "WHERE " + string.Join(" AND ", whereClauses) : "")}";
+
+			watermark = await connection.ExecuteScalarAsync<long>(
+				new CommandDefinition(watermarkSql, parameters,
+					commandTimeout: _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken)).ConfigureAwait(false);
+		}
+
+		var pageClauses = new List<string>(whereClauses) { "sequence_number <= @Watermark" };
+
+		if (hasCursor)
+		{
+			// ROW-VALUE COMPARISON, because the cursor must name the same key the sort uses. Ordering is
+			// timestamp-first with the sequence as tiebreaker, so a cursor on the sequence alone would skip
+			// records whose timestamp sorts later but whose sequence is lower -- reachable whenever a writer
+			// supplies an occurrence instant out of allocation order, which is the ordinary case for
+			// anything queued, retried or batched. PostgreSQL compares row values lexicographically and can
+			// use the composite index for it.
+			pageClauses.Add(query.OrderByDescending
+				? "(timestamp, sequence_number) < (@CursorTimestamp, @CursorSequence)"
+				: "(timestamp, sequence_number) > (@CursorTimestamp, @CursorSequence)");
+
+			parameters.Add("CursorTimestamp", new DateTimeOffset(cursorTicks, TimeSpan.Zero));
+			parameters.Add("CursorSequence", cursorSequence);
+		}
+
 		var orderBy = query.OrderByDescending
 			? "ORDER BY timestamp DESC, sequence_number DESC"
 			: "ORDER BY timestamp ASC, sequence_number ASC";
@@ -316,22 +561,54 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 				   application_name AS ApplicationName, correlation_id AS CorrelationId,
 				   session_id AS SessionId, ip_address AS IpAddress, user_agent AS UserAgent,
 				   reason AS Reason, metadata AS Metadata,
-				   previous_event_hash AS PreviousEventHash, event_hash AS EventHash
+				   previous_event_hash AS PreviousEventHash, event_hash AS EventHash,
+				   sequence_number AS SequenceNumber
 			FROM {_options.FullyQualifiedTableName}
-			{(whereClauses.Count > 0 ? "WHERE " + string.Join(" AND ", whereClauses) : "")}
+			WHERE {string.Join(" AND ", pageClauses)}
 			{orderBy}
-			LIMIT @MaxResults OFFSET @Skip";
+			LIMIT @Limit";
 
-		parameters.Add("Skip", query.Skip);
-		parameters.Add("MaxResults", query.MaxResults);
+		parameters.Add("Watermark", watermark);
 
-		var rows = await connection.QueryAsync<AuditEventRow>(
+		// One more row than asked for, so "is there another page" is OBSERVED rather than guessed.
+		parameters.Add("Limit", query.MaxResults + 1);
+
+		var rows = (await connection.QueryAsync<AuditEventRow>(
 				new CommandDefinition(sql, parameters, commandTimeout: _options.CommandTimeoutSeconds,
 					cancellationToken: cancellationToken))
-			.ConfigureAwait(false);
+			.ConfigureAwait(false)).ToList();
 
-		return rows.Select(MapToAuditEvent).ToList();
+		var hasMore = rows.Count > query.MaxResults;
+		var pageRows = hasMore ? rows.GetRange(0, query.MaxResults) : rows;
+		var records = pageRows.Select(MapToAuditEvent).ToList();
+
+		if (!hasMore || pageRows.Count == 0)
+		{
+			return new AuditPage(records, null);
+		}
+
+		var last = pageRows[^1];
+		var nextToken = AuditPageTokenCodec.Format(
+			StoreIdentity,
+			fingerprint,
+			query.OrderByDescending,
+			partition,
+			watermark,
+			last.Timestamp.UtcTicks,
+			last.SequenceNumber);
+
+		return new AuditPage(records, nextToken);
 	}
+
+	/// <summary>
+	/// Identity bound into page tokens, naming this store and the table it reads.
+	/// </summary>
+	/// <value>A stable identity for this store and table.</value>
+	/// <remarks>
+	/// Table-qualified rather than a bare provider name: two stores over different tables in one
+	/// deployment issue sequences that mean different things, so a token from one must not open the other.
+	/// </remarks>
+	private string StoreIdentity => "postgres:" + _options.FullyQualifiedTableName;
 
 	/// <inheritdoc />
 	public async Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken)
@@ -341,7 +618,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-		var (whereClauses, parameters) = BuildQueryClauses(query);
+		var (whereClauses, parameters) = BuildQueryClauses(query, await ComputeQueryActorTermsAsync(connection, query, cancellationToken).ConfigureAwait(false));
 
 		var sql = $@"
 			SELECT COUNT(*)
@@ -363,6 +640,11 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+		// Taken before the first read. Everything committed before this instant, at a position inside the
+		// range read below, is in that range; the result says so, because the window the caller asked for
+		// is not what a verification of a log that is being written examines.
+		var coveredAsOf = DateTimeOffset.UtcNow;
+
 		// Resolved once, before anything reads records, and then carried into every statement below. See
 		// ReadRangeBoundsAsync for why re-deriving them per statement reports an intact trail as broken.
 		var bounds = await ReadRangeBoundsAsync(connection, startDate, endDate, cancellationToken)
@@ -374,11 +656,30 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 
 		var (lowerBound, upperBound) = bounds.Value;
 
+		// THE ORDER OF THE NEXT THREE READS IS THE GUARANTEE, and each is its own statement seeing the table
+		// at its own instant. Within a chain partition the committed records, in sequence order, are always
+		// an unbroken run of the chain, and a run only ever grows at its end (see TryAppendToChainAsync). So:
+		//
+		//   the record FOLLOWING the range is read first. If one is visible, every record it was written to
+		//     follow was committed before it, and the range read after this cannot miss any of them;
+		//   the RANGE is read second. Whatever it sees of a partition is that partition's whole run up to
+		//     the upper bound as of this read, which includes everything the first read's record follows;
+		//   the record PRECEDING the range is read last. A partition has a record in the range only once
+		//     everything before it was committed, so by now its predecessor cannot change.
+		//
+		// Read in the other order -- range, then the record following it -- an append that had taken a
+		// position inside the bounds and committed between the two reads leaves the walk holding a
+		// following record that names a predecessor the range never contained, and a log that was merely
+		// being written is reported as having records removed from its end.
+		var successors = _options.EnableHashChain
+			? await LoadChainSuccessorsAsync(connection, upperBound, cancellationToken).ConfigureAwait(false)
+			: null;
+
 		// Selected by sequence bounds rather than on the timestamp directly. Records are chained in write
 		// order, so a record written between two in-range records but stamped outside them is still a link in
 		// the chain; selecting on the timestamp alone would leave a hole indistinguishable from a deletion.
 		var sql = $@"
-			SELECT {IntegrityColumnsSql}
+			SELECT {IntegrityColumnsSql}, sequence_number AS SequenceNumber
 			FROM {_options.FullyQualifiedTableName}
 			WHERE sequence_number >= @LowerBound
 			  AND sequence_number <= @UpperBound
@@ -390,18 +691,25 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 					cancellationToken: cancellationToken))
 			.ConfigureAwait(false);
 
-		var events = rows.Select(MapToAuditEvent).ToList();
+		var examined = rows.AsList();
+		var events = examined.ConvertAll(MapToAuditEvent);
 		if (events.Count == 0)
 		{
 			return AuditIntegrityResult.NoEventsInScope(startDate, endDate);
 		}
 
-		var partitions = await BuildVerificationPartitionsAsync(connection, events, lowerBound, upperBound, cancellationToken)
+		var partitions = await BuildVerificationPartitionsAsync(connection, events, lowerBound, successors, cancellationToken)
 			.ConfigureAwait(false);
 
 		var result = await AuditChainVerifier
 			.VerifyAsync(_integrity, partitions, startDate, endDate, _options.EnableHashChain, cancellationToken)
 			.ConfigureAwait(false);
+
+		if (result.Outcome != AuditIntegrityOutcome.NoEventsInScope)
+		{
+			// The range was read in sequence order, so its ends are its first and last rows.
+			result = result.WithCoverage(examined[0].SequenceNumber, examined[^1].SequenceNumber, coveredAsOf);
+		}
 
 		if (result.Outcome == AuditIntegrityOutcome.ViolationsDetected)
 		{
@@ -594,17 +902,16 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		NpgsqlConnection connection,
 		List<AuditEvent> events,
 		long lowerBound,
-		long upperBound,
+		Dictionary<AuditChainKey, AuditEvent>? successors,
 		CancellationToken cancellationToken)
 	{
-		if (!_options.EnableHashChain)
+		if (successors is null)
 		{
 			return events
 				.ConvertAll(e => AuditChainPartition.FromList(anchorPriorTag: null, events: [e], successor: null));
 		}
 
 		var anchors = await LoadChainAnchorsAsync(connection, lowerBound, cancellationToken).ConfigureAwait(false);
-		var successors = await LoadChainSuccessorsAsync(connection, upperBound, cancellationToken).ConfigureAwait(false);
 		return BuildChainPartitions(events, anchors, successors);
 	}
 
@@ -685,6 +992,46 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	}
 
 	/// <summary>
+	/// Inserts the row and its export intents in one transaction: an intent never exists for a row that was not
+	/// stored, and a stored row is never left without its intents.
+	/// </summary>
+	private async Task<long> InsertWithExportIntentsAsync(
+		NpgsqlConnection connection,
+		string insertSql,
+		DynamicParameters parameters,
+		AuditEvent storedEvent,
+		PostgresAuditExportOutbox outbox,
+		CancellationToken cancellationToken)
+	{
+		var enqueue = outbox.BuildEnqueue(storedEvent, parameters);
+		await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		var sequenceNumber = await connection.ExecuteScalarAsync<long>(
+				new CommandDefinition(insertSql, parameters, transaction, _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
+		_ = await connection.ExecuteAsync(
+				new CommandDefinition(enqueue, parameters, transaction, _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return sequenceNumber;
+	}
+
+	/// <summary>
+	/// Deletes the export intents of the events a purge removes, in the purge's own statement: each intent carries
+	/// a full copy of its event, so leaving it would keep purged data, and an intent for a purged row would export
+	/// a record the store no longer holds.
+	/// </summary>
+	private string PurgeExportIntentsSql => _exportOutbox is null
+		? string.Empty
+		: $@",
+			purged_intents AS (
+				DELETE FROM {_exportOutbox.Table} x
+				USING expired e
+				WHERE x.event_id = e.event_id
+			)";
+
+	/// <summary>
 	/// Shared body of both purge members. The tenant fragment is DERIVED from <paramref name="tenant"/> here
 	/// rather than passed alongside it, mirroring <c>SqlServerAuditStore.PurgeCoreAsync</c>: two independently
 	/// supplied arguments that had to agree once let a tenant-scoped call whose fragment was empty silently
@@ -737,7 +1084,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 					LIMIT @BatchSize
 				)
 				RETURNING event_id
-			)
+			){PurgeExportIntentsSql}
 			SELECT COUNT(*) FROM expired;";
 
 		var totalDeleted = 0;
@@ -787,6 +1134,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	/// Reads the tag at the head of the chain partition a record is about to be appended to.
 	/// </summary>
 	/// <param name="applicationName">The application the record belongs to, or <see langword="null"/>/empty for none.</param>
+	/// <param name="chainTenant">The tenant partition the record is written under, which is the chain it joins.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>The head record's tag, or <see langword="null"/> when the partition is empty.</returns>
 	/// <remarks>
@@ -797,7 +1145,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 	/// that verification must later separate — and no grouping on read can recover a partition the write
 	/// never kept apart.
 	/// </remarks>
-	private async Task<string?> GetChainHeadTagAsync(string? applicationName, CancellationToken cancellationToken)
+	private async Task<string?> GetChainHeadTagAsync(string? applicationName, string chainTenant, CancellationToken cancellationToken)
 	{
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -805,7 +1153,7 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		var whereClauses = new List<string>();
 		var parameters = new DynamicParameters();
 
-		AddTenantScope(whereClauses, parameters);
+		AddTenantScope(whereClauses, parameters, chainTenant);
 
 		whereClauses.Add($"{CanonicalApplicationSql} = COALESCE(NULLIF(@ApplicationName, ''), @NoApplicationSentinel)");
 		parameters.Add("ApplicationName", applicationName);
@@ -872,7 +1220,95 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		return row is null ? null : MapToAuditEvent(row);
 	}
 
-	private (List<string> WhereClauses, DynamicParameters Parameters) BuildQueryClauses(AuditQuery query)
+	/// <summary>
+	/// Computes the (key id, index) pairs a query's actor filter is matched against, under the tenant the read is
+	/// scoped to: one pair for every signing key the stored rows were indexed under.
+	/// </summary>
+	private async ValueTask<IReadOnlyList<(string KeyId, byte[] Hash)>?> ComputeQueryActorTermsAsync(
+		NpgsqlConnection connection, AuditQuery query, CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrEmpty(query.ActorId))
+		{
+			return null;
+		}
+
+		// Every key any row was indexed under, across tenants: key ids are not tenant data, and a key that only
+		// another tenant's rows name costs one extra hash term, never a wrong answer.
+		var keyIds = (await connection.QueryAsync<string>(
+				new CommandDefinition(
+					$"SELECT DISTINCT actor_id_hash_key_id FROM {_options.FullyQualifiedTableName} WHERE actor_id_hash_key_id IS NOT NULL",
+					commandTimeout: _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false)).ToArray();
+
+		return await _actorIndex.ComputeLookupTermsAsync(keyIds, ResolveTenantTerm(), query.ActorId, cancellationToken)
+			.ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	async Task<bool> IAuditActorIndexedStore.HasUnindexedActorsAsync(CancellationToken cancellationToken)
+	{
+		var whereClauses = new List<string> { "actor_id_hash_key_id IS NULL", "actor_id_hash IS NULL" };
+		var parameters = new DynamicParameters();
+		AddTenantScope(whereClauses, parameters);
+
+		await using var connection = new NpgsqlConnection(_options.ConnectionString);
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.ExecuteScalarAsync<int>(
+				new CommandDefinition(
+					$"SELECT CASE WHEN EXISTS (SELECT 1 FROM {_options.FullyQualifiedTableName} WHERE {string.Join(" AND ", whereClauses)}) THEN 1 ELSE 0 END",
+					parameters,
+					commandTimeout: _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false) == 1;
+	}
+
+	/// <inheritdoc />
+	async Task<IReadOnlyList<AuditEvent>> IAuditActorIndexedStore.ReadUnindexedActorsAsync(int maxRecords, CancellationToken cancellationToken)
+	{
+		await using var connection = new NpgsqlConnection(_options.ConnectionString);
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		var rows = await connection.QueryAsync<AuditEventRow>(
+				new CommandDefinition(
+					$"SELECT {IntegrityColumnsSql} FROM {_options.FullyQualifiedTableName} "
+					+ "WHERE actor_id_hash_key_id IS NULL AND actor_id_hash IS NULL ORDER BY sequence_number LIMIT @Max",
+					new { Max = maxRecords },
+					commandTimeout: _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
+		return [.. rows.Select(MapToAuditEvent)];
+	}
+
+	/// <inheritdoc />
+	async Task<bool> IAuditActorIndexedStore.IndexActorAsync(AuditEvent auditEvent, string indexedActorId, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(auditEvent);
+		var (keyId, hash) = await _actorIndex.ComputeAsync(
+			KeyedTenantPartition.FromStoredValue(auditEvent.TenantId).TenantId, indexedActorId, cancellationToken).ConfigureAwait(false);
+
+		var parameters = new DynamicParameters();
+		parameters.Add("EventId", auditEvent.EventId);
+		parameters.Add("ActorIdHash", hash);
+		parameters.Add("ActorIdHashKeyId", keyId);
+
+		await using var connection = new NpgsqlConnection(_options.ConnectionString);
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.ExecuteAsync(
+				new CommandDefinition(
+					$"UPDATE {_options.FullyQualifiedTableName} SET actor_id_hash = @ActorIdHash, actor_id_hash_key_id = @ActorIdHashKeyId "
+					+ "WHERE event_id = @EventId AND actor_id_hash IS NULL",
+					parameters,
+					commandTimeout: _options.CommandTimeoutSeconds,
+					cancellationToken: cancellationToken))
+			.ConfigureAwait(false) == 1;
+	}
+
+	/// <inheritdoc />
+	Task<int> IAuditActorIndexMaintenance.ReindexActorsAsync(CancellationToken cancellationToken) =>
+		new AuditActorReindexer(this, static (stored, _) => ValueTask.FromResult(stored.ActorId)).ReindexActorsAsync(cancellationToken);
+
+	private (List<string> WhereClauses, DynamicParameters Parameters) BuildQueryClauses(
+		AuditQuery query, IReadOnlyList<(string KeyId, byte[] Hash)>? actorTerms)
 	{
 		var whereClauses = new List<string>();
 		var parameters = new DynamicParameters();
@@ -901,9 +1337,21 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 			parameters.Add("Outcomes", query.Outcomes.Select(o => (int)o).ToArray());
 		}
 
-		if (!string.IsNullOrEmpty(query.ActorId))
+		if (actorTerms is not null)
 		{
-			whereClauses.Add("actor_id = @ActorId");
+			// Through the index, which is what makes an encrypted actor findable: one (key, hash) pair per signing
+			// key the rows were indexed under, so a rotation does not hide the rows indexed before it. A row written
+			// before the index existed carries neither and a plaintext actor id, so it is matched on that instead.
+			var terms = new List<string>(actorTerms.Count + 1);
+			for (var i = 0; i < actorTerms.Count; i++)
+			{
+				terms.Add($"(actor_id_hash_key_id = @ActorIdHashKeyId{i} AND actor_id_hash = @ActorIdHash{i})");
+				parameters.Add($"ActorIdHashKeyId{i}", actorTerms[i].KeyId);
+				parameters.Add($"ActorIdHash{i}", actorTerms[i].Hash);
+			}
+
+			terms.Add("(actor_id_hash_key_id IS NULL AND actor_id_hash IS NULL AND actor_id = @ActorId)");
+			whereClauses.Add("(" + string.Join(" OR ", terms) + ")");
 			parameters.Add("ActorId", query.ActorId);
 		}
 
@@ -1026,6 +1474,9 @@ public sealed partial class PostgresAuditStore : IAuditStore, IDurableAuditStore
 		Justification = "Dapper materializes rows via reflection.")]
 	private sealed class AuditEventRow
 	{
+		/// <summary>Gets the row sequence. Selected so a page token can name where the page ended.</summary>
+		public long SequenceNumber { get; init; }
+
 		public string EventId { get; init; } = string.Empty;
 		public int EventType { get; init; }
 		public string Action { get; init; } = string.Empty;

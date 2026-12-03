@@ -243,7 +243,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			null!,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
 		AssertCapturedWrites(outboxStore);
@@ -263,7 +263,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options,
 			null!,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
 	}
@@ -282,7 +282,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			null!,
+			MeteredServiceProvider.With(null!),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
 		AssertCapturedWrites(outboxStore);
@@ -302,7 +302,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			null!,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
 		AssertCapturedWrites(outboxStore);
@@ -332,7 +332,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			customOptions,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
 		AssertCapturedWrites(outboxStore);
@@ -353,7 +353,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -377,7 +377,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 
 			envelopeDeserializer: null,
@@ -555,7 +555,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var deadLetterQueue = A.Fake<IDeadLetterQueue>();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -715,7 +715,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.ReturnsLazily(() => { dispatched = true; return Task.FromResult<IMessageResult>(DispatchMessageResult.Success()); });
+			.ReturnsLazily(() => { dispatched = true; return new ValueTask<IMessageResult>(DispatchMessageResult.Success()); });
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -816,7 +816,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.ReturnsLazily(() => { dispatched = true; return Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")); });
+			.ReturnsLazily(() => { dispatched = true; return new ValueTask<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")); });
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -897,7 +897,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.ReturnsLazily(() => { dispatched = true; return Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")); });
+			.ReturnsLazily(() => { dispatched = true; return new ValueTask<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")); });
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -1128,7 +1128,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")));
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -1186,7 +1186,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("dispatch failed")));
 
 		// The token is held throughout -- the tenure is never superseded.
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
@@ -1240,7 +1240,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -1352,7 +1352,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -1443,7 +1443,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var leaderGate = A.Fake<Excalibur.Dispatch.ILeaderProcessingGate>();
 		A.CallTo(() => leaderGate.ShouldProcess).Returns(true);
@@ -1571,7 +1571,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 		var dispatchCount = 0;
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.ReturnsLazily(() => Task.FromResult<IMessageResult>(
+			.ReturnsLazily(() => new ValueTask<IMessageResult>(
 				Interlocked.Increment(ref dispatchCount) == 1
 					? DispatchMessageResult.Success()
 					: DispatchMessageResult.Failed("one message fails so the retry set is non-empty")));
@@ -1666,7 +1666,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		_ = A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -1719,7 +1719,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		_ = A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -2086,7 +2086,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 
 		var dispatcher = A.Fake<IDispatcher>();
 		_ = A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure")));
 
 		var deadLetterQueue = A.Fake<IDeadLetterQueue>();
 		_ = A.CallTo(() => deadLetterQueue.EnqueueAsync(
@@ -2176,7 +2176,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelFailureIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
 
 		var deadLetterQueue = A.Fake<IDeadLetterQueue>();
 		_ = A.CallTo(() => deadLetterQueue.EnqueueAsync(
@@ -2300,12 +2300,12 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelSuccessIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 		_ = A.CallTo(() => dispatcher.DispatchAsync(
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelFailureIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
 
 		// THE INJECTION: the dead-letter sink itself faults. This is the only thing that differs from the
 		// liveness partner below.
@@ -2393,7 +2393,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var deadLetterQueue = A.Fake<IDeadLetterQueue>();
 		_ = A.CallTo(() => deadLetterQueue.EnqueueAsync(
@@ -2470,12 +2470,12 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelSuccessIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 		_ = A.CallTo(() => dispatcher.DispatchAsync(
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelFailureIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("terminal failure -> dead letter")));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 
@@ -2569,7 +2569,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 			options ?? CreateValidOptions(),
 			outboxStore ?? CreateWorkerStore(fake => fake.Implements<IDeadLetterableOutboxStore>()),
 			serializer ?? new DispatchJsonSerializer(),
-			serviceProvider ?? A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(serviceProvider ?? A.Fake<IServiceProvider>()),
 			logger ?? NullLogger<OutboxProcessor>.Instance,
 
 			envelopeDeserializer: envelopeDeserializer,
@@ -2598,7 +2598,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 		var store = CreateSingleMessageOutboxStore(message);
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(outcome == "refused"
+			.Returns(new ValueTask<IMessageResult>(outcome == "refused"
 				? DispatchMessageResult.Failed("CONTROLLED-REFUSAL") : DispatchMessageResult.Success()));
 		var services = CreateServiceProvider(dispatcher);
 		var options = CreateSingleMessageOptions(3);
@@ -2647,7 +2647,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult(dispatchResult));
+			.Returns(new ValueTask<IMessageResult>(dispatchResult));
 
 		var deadLetterQueue = A.Fake<IDeadLetterQueue>();
 		_ = A.CallTo(() => deadLetterQueue.EnqueueAsync(
@@ -2731,12 +2731,12 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelSuccessIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 		_ = A.CallTo(() => dispatcher.DispatchAsync(
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelFailureIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("retryable failure")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("retryable failure")));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -2765,7 +2765,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelSuccessIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -2799,12 +2799,12 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelSuccessIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 		_ = A.CallTo(() => dispatcher.DispatchAsync(
 				A<IDispatchMessage>.That.Matches(e => e is TestParallelFailureIntegrationEvent),
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Failed("parallel failure")));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Failed("parallel failure")));
 
 		var deadLetterQueue = CreateDeadLetterQueue();
 		var serviceProvider = CreateServiceProvider(dispatcher);
@@ -2956,7 +2956,7 @@ public sealed class OutboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 		return dispatcher;
 	}
 

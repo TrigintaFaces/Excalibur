@@ -99,7 +99,7 @@ internal sealed partial class AwsSqsMessageBus(
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -110,12 +110,13 @@ internal sealed partial class AwsSqsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogSentAction, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var bytes = serializer.SerializeObject(action, action.GetType());
-		var body = Convert.ToBase64String(bytes);
+		bytes = await TransportPayloadProtection.ProtectAsync(bytes, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(bytes, out var isBase64Body);
 
 		var request = new SendMessageRequest(
 			_options.QueueUrl?.ToString() ?? throw new InvalidOperationException(QueueUrlNotConfiguredMessage), body);
@@ -123,6 +124,7 @@ internal sealed partial class AwsSqsMessageBus(
 
 		// Serialize ALL context fields to preserve complete message context
 		AwsMessageContextSerializer.SerializeToMessageAttributes(context, request.MessageAttributes);
+		AddReceiverAttributes(request.MessageAttributes, action, context, isBase64Body);
 
 		// Apply FIFO ordering/deduplication identifiers when a FIFO queue is configured.
 		ApplyFifo(request, action);
@@ -130,10 +132,12 @@ internal sealed partial class AwsSqsMessageBus(
 		await _sendClient.SendAsync(request, action, context, cancellationToken).ConfigureAwait(false);
 
 		LogSentAction(action.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -144,12 +148,13 @@ internal sealed partial class AwsSqsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var bytes = serializer.SerializeObject(evt, evt.GetType());
-		var body = Convert.ToBase64String(bytes);
+		bytes = await TransportPayloadProtection.ProtectAsync(bytes, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(bytes, out var isBase64Body);
 
 		var requestEvt =
 			new SendMessageRequest(_options.QueueUrl?.ToString() ?? throw new InvalidOperationException(QueueUrlNotConfiguredMessage), body);
@@ -157,6 +162,7 @@ internal sealed partial class AwsSqsMessageBus(
 
 		// Serialize ALL context fields to preserve complete message context
 		AwsMessageContextSerializer.SerializeToMessageAttributes(context, requestEvt.MessageAttributes);
+		AddReceiverAttributes(requestEvt.MessageAttributes, evt, context, isBase64Body);
 
 		// Apply FIFO ordering/deduplication identifiers when a FIFO queue is configured.
 		ApplyFifo(requestEvt, evt);
@@ -164,10 +170,12 @@ internal sealed partial class AwsSqsMessageBus(
 		await _sendClient.SendAsync(requestEvt, evt, context, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedEvent(evt.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -178,12 +186,13 @@ internal sealed partial class AwsSqsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var bytes = serializer.SerializeObject(doc, doc.GetType());
-		var body = Convert.ToBase64String(bytes);
+		bytes = await TransportPayloadProtection.ProtectAsync(bytes, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(bytes, out var isBase64Body);
 
 		var requestDoc =
 			new SendMessageRequest(_options.QueueUrl?.ToString() ?? throw new InvalidOperationException(QueueUrlNotConfiguredMessage), body);
@@ -191,6 +200,7 @@ internal sealed partial class AwsSqsMessageBus(
 
 		// Serialize ALL context fields to preserve complete message context
 		AwsMessageContextSerializer.SerializeToMessageAttributes(context, requestDoc.MessageAttributes);
+		AddReceiverAttributes(requestDoc.MessageAttributes, doc, context, isBase64Body);
 
 		// Apply FIFO ordering/deduplication identifiers when a FIFO queue is configured.
 		ApplyFifo(requestDoc, doc);
@@ -198,6 +208,30 @@ internal sealed partial class AwsSqsMessageBus(
 		await _sendClient.SendAsync(requestDoc, doc, context, cancellationToken).ConfigureAwait(false);
 
 		LogSentDocument(doc.GetType().Name);
+
+		return MessageResult.Success();
+	}
+
+	// What the SQS receiver reads beyond the context attributes: the message type when the context names none
+	// (the receiver reads X-MessageType), how the body is encoded, and every propagated item -- packed into ONE
+	// attribute, because SQS allows ten and a signature alone is four items. The CloudEvents path carries each
+	// item as an extension attribute; this path dropped them, so a signed message left unsigned.
+	private static void AddReceiverAttributes(
+		Dictionary<string, MessageAttributeValue> attributes, IDispatchMessage message, IMessageContext context, bool isBase64Body)
+	{
+		_ = attributes.TryAdd(SqsTransportReceiver.ContextMessageTypeAttribute, StringAttribute(OutboundTransportHeaders.MessageTypeOf(message, context)));
+		_ = attributes.TryAdd(SqsTransportReceiver.ContextMessageIdAttribute, StringAttribute(OutboundTransportHeaders.MessageIdOf(context)));
+		if (OutboundTransportHeaders.PackItems(context) is { } items)
+		{
+			attributes[OutboundTransportHeaders.PackedItems] = StringAttribute(items);
+		}
+
+		if (isBase64Body)
+		{
+			attributes[AwsSqsMessageAttributes.BodyEncoding] = StringAttribute(AwsSqsMessageAttributes.BodyEncodingBase64);
+		}
+
+		static MessageAttributeValue StringAttribute(string value) => new() { StringValue = value, DataType = "String" };
 	}
 
 	private static MessageEnvelope CreateEnvelope(IDispatchMessage message, IMessageContext context)
@@ -243,8 +277,8 @@ internal sealed partial class AwsSqsMessageBus(
 		var envelope = CreateEnvelope(message, context);
 		try
 		{
-			var request = await cloudEventBridge!
-				.ToTransportAsync<SendMessageRequest>(envelope, cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			var request = await CloudEventPayloadProtection.ToTransportAsync<SendMessageRequest>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			request.QueueUrl ??= _options.QueueUrl?.ToString()

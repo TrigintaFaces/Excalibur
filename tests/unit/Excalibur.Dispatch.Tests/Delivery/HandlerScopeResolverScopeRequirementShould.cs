@@ -205,7 +205,7 @@ public sealed class HandlerScopeResolverScopeRequirementShould
     public void AnInterfaceTypeDeclaresNoConstructors_TheReasonTheWalkGoesBlind()
     {
         // Pins the platform fact the arm above depends on, so a reader does not have to take it on trust
-        // and a future change to SelectActivatableConstructor cannot quietly invalidate the reasoning.
+        // and a future change to the candidate-constructor selection cannot quietly invalidate the reasoning.
         typeof(IRepoLike).GetConstructors().ShouldBeEmpty();
     }
 
@@ -224,11 +224,177 @@ public sealed class HandlerScopeResolverScopeRequirementShould
         resolver.RequiresScope(typeof(NoPublicCtorHandler)).ShouldBeTrue();
     }
 
+    [Fact]
+    public void AttributeMarkedConstructor_DoesNotHideTheConstructorTheContainerWillPick()
+    {
+        // The walk models ONE activator; this framework runs TWO, and they disagree about this attribute.
+        // ActivatorUtilities honours it; the container does not (pinned by the arm below). So a type whose
+        // attributed constructor is root-safe while another constructor reaches a Scoped dependency is
+        // classified Root by the walk and activated by the container through the Scoped one -- a captive
+        // dependency, silent at the default ValidateScopes of false.
+        //
+        // Scope is the only sound verdict while two activators are live: the walk is an over-approximation
+        // by design, so every constructor either activator could choose has to be considered.
+        var resolver = CreateScopeCapableResolver(services =>
+        {
+            _ = services.AddScoped<IScopedDep, ScopedDep>();
+            _ = services.AddTransient<AttributeMarkedHandler>();
+        });
+
+        resolver.RequiresScope(typeof(AttributeMarkedHandler)).ShouldBeTrue(
+            "the container ignores [ActivatorUtilitiesConstructor] and will activate the constructor that "
+            + "takes the Scoped dependency, so a Root verdict here resolves it from the root provider and "
+            + "promotes it to process lifetime");
+    }
+
+    [Fact]
+    public void AttributeMarkedConstructor_StillYieldsRootWhenNoConstructorReachesAScopedDependency()
+    {
+        // The LIVENESS half. Considering every candidate constructor must not collapse into "anything
+        // carrying the attribute needs a scope" -- that would satisfy the arm above while over-scoping
+        // every shipped store that uses the marker, which is a per-dispatch cost for nothing.
+        var resolver = CreateScopeCapableResolver(services =>
+        {
+            _ = services.AddSingleton<SingletonLeaf>();
+            _ = services.AddTransient<AttributeMarkedRootSafeHandler>();
+        });
+
+        resolver.RequiresScope(typeof(AttributeMarkedRootSafeHandler)).ShouldBeFalse(
+            "neither candidate constructor reaches a Scoped dependency, so the closure is provably "
+            + "root-safe whichever activator runs");
+    }
+
+    [Fact]
+    public void TheContainerIgnoresTheActivatorUtilitiesConstructorAttribute_WhichIsWhyOneModelIsNotEnough()
+    {
+        // Pins the platform fact the arm above rests on, measured here rather than taken from a report:
+        // ActivatorUtilities honours the marker and ServiceProvider does not. Both are asserted, because
+        // the finding is the DISAGREEMENT -- either half alone is consistent with a single-activator model
+        // and would leave the walk's assumption looking sound.
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<SingletonLeaf>();
+        _ = services.AddTransient<ActivationProbe>();
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<ActivationProbe>().UsedTheMarkedConstructor.ShouldBeFalse(
+            "ServiceProvider selects the greediest satisfiable constructor and does not read the marker");
+
+        ActivatorUtilities.CreateInstance<ActivationProbe>(provider).UsedTheMarkedConstructor.ShouldBeTrue(
+            "ActivatorUtilities does read the marker, so which constructor runs depends on how the "
+            + "consumer registered the type");
+    }
+
     /// <summary>
     /// Builds a scope-capable <see cref="HandlerScopeResolver"/>: a real provider (so <c>IServiceScopeFactory</c>
     /// is present → <c>CanCreateScope == true</c>) plus a <see cref="HandlerLifetimeRegistry"/> built from the
     /// same registration snapshot, so the transitive walk can resolve dependency lifetimes by type.
     /// </summary>
+    // ---- Open-generic fallback: the verdict must never WIDEN from Scope to Root. ----
+
+    /// <summary>
+    /// A handler whose dependency is a CLOSED generic that is not itself registered, where the OPEN
+    /// generic is registered Transient and its implementation captures a Scoped dependency, must still
+    /// require a scope.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is a LOCK on a currently-MASKED defect, not a reproduction of a live one. ResolveLifetime
+    /// falls back to GetGenericTypeDefinition() when the closed type is absent from the registry. Without
+    /// that fallback the walk takes its Unknown branch and returns Scope -- the correct answer, and
+    /// correct for the right reason: nothing available proves the closure safe, so it declines to guess.
+    /// WITH the fallback it learns Transient from the open definition and then recurses into the closed
+    /// INTERFACE, which has zero constructors. The verdict therefore moves Scope to Root.
+    /// </para>
+    /// <para>
+    /// THE DIRECTION IS WHAT MATTERS. A refinement that can only TIGHTEN a safety verdict is always safe;
+    /// this one can LOOSEN it, and loosening a scope verdict is what produces a captive Scoped dependency
+    /// inside a root-resolved handler -- silently, because the container permits exactly that whenever
+    /// ValidateScopes is false, which is its default.
+    /// </para>
+    /// <para>
+    /// The defect is held off today by the uninspectable-constructor branch returning Scope, so this arm
+    /// passes at HEAD. It exists so that branch cannot be made more precise without something objecting:
+    /// at the moment a zero-constructor type stops yielding Scope, this arm goes red and names the
+    /// open-generic fallback as the reason. Do not "simplify" it by deleting the Scoped dependency from
+    /// OpenGenericImpl -- that dependency is the entire point: it is what makes Root the WRONG answer.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void ClosedGenericDependencyResolvedThroughTheOpenGenericFallback_StillRequiresScope()
+    {
+        var resolver = CreateScopeCapableResolver(services =>
+        {
+            services.AddScoped<IScopedDep, ScopedDep>();
+
+            // Only the OPEN generic is registered. IOpenGeneric<string> is absent from the registry, which
+            // is what sends ResolveLifetime down the GetGenericTypeDefinition() fallback.
+            _ = services.AddTransient(typeof(IOpenGeneric<>), typeof(OpenGenericImpl<>));
+
+            _ = services.AddTransient<OpenGenericConsumer>();
+        });
+
+        resolver.RequiresScope(typeof(OpenGenericConsumer)).ShouldBeTrue(
+            "the implementation behind the open generic captures a Scoped dependency, so resolving the "
+            + "consumer at root would capture it");
+    }
+
+    /// <summary>
+    /// CHARACTERIZATION, NOT A REQUIREMENT. The same shape with a provably ROOT-SAFE implementation also
+    /// requires a scope today, and that is the COST of the mask rather than a property worth having.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Written as a liveness arm first, asserting <c>ShouldBeFalse</c>, and it FAILED. The reason is the
+    /// same branch that masks the unsafe case: the fallback learns the lifetime from the open definition
+    /// and then recurses into the closed INTERFACE, which has zero constructors, and an uninspectable
+    /// constructor yields Scope. So EVERY closed-generic dependency reached through this fallback is
+    /// forced into a scope, whether or not anything in its closure is Scoped.
+    /// </para>
+    /// <para>
+    /// That is over-scoping on the dispatch hot path: a DI scope created per message where none is
+    /// needed. It is the price currently being paid to keep the unsafe widening above unreachable, and
+    /// it is why fixing the fallback properly -- recursing into the IMPLEMENTATION registered for the
+    /// open generic rather than into the closed interface -- is worth more than the mask.
+    /// </para>
+    /// <para>
+    /// This arm pins the behaviour as it IS so the cost is visible and measurable, NOT because Scope is
+    /// the right answer here. When the fallback is fixed, this arm should flip to ShouldBeFalse and the
+    /// safety arm above must stay green.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void ClosedGenericDependencyWithARootSafeImplementation_CurrentlyOverScopes()
+    {
+        var resolver = CreateScopeCapableResolver(services =>
+        {
+            _ = services.AddSingleton<SingletonLeaf>();
+            _ = services.AddTransient(typeof(IOpenGeneric<>), typeof(RootSafeOpenGenericImpl<>));
+            _ = services.AddTransient<OpenGenericConsumer>();
+        });
+
+        resolver.RequiresScope(typeof(OpenGenericConsumer)).ShouldBeTrue(
+            "KNOWN OVER-SCOPE: the closed interface has no constructor to inspect, so the walk declines "
+            + "to prove the closure root-safe and biases to Scope. Flip this to ShouldBeFalse when the "
+            + "open-generic fallback recurses into the registered implementation instead.");
+    }
+
+    private interface IOpenGeneric<T>;
+
+    private sealed class OpenGenericImpl<T> : IOpenGeneric<T>
+    {
+        public OpenGenericImpl(IScopedDep scoped) => _ = scoped;
+    }
+
+    private sealed class RootSafeOpenGenericImpl<T> : IOpenGeneric<T>
+    {
+        public RootSafeOpenGenericImpl(SingletonLeaf leaf) => _ = leaf;
+    }
+
+    private sealed class OpenGenericConsumer
+    {
+        public OpenGenericConsumer(IOpenGeneric<string> dependency) => _ = dependency;
+    }
+
     private static HandlerScopeResolver CreateScopeCapableResolver(Action<IServiceCollection> configure)
     {
         var services = new ServiceCollection();
@@ -328,5 +494,40 @@ public sealed class HandlerScopeResolverScopeRequirementShould
             _ = dep;
             return new NoPublicCtorHandler();
         }
+    }
+
+    /// <summary>
+    /// The hazardous shape: a marked constructor that is root-safe, beside one the container will prefer
+    /// that reaches a Scoped dependency.
+    /// </summary>
+    private sealed class AttributeMarkedHandler
+    {
+        [ActivatorUtilitiesConstructor]
+        public AttributeMarkedHandler()
+        {
+        }
+
+        public AttributeMarkedHandler(IScopedDep scoped) => _ = scoped;
+    }
+
+    private sealed class AttributeMarkedRootSafeHandler
+    {
+        [ActivatorUtilitiesConstructor]
+        public AttributeMarkedRootSafeHandler()
+        {
+        }
+
+        public AttributeMarkedRootSafeHandler(SingletonLeaf leaf) => _ = leaf;
+    }
+
+    /// <summary>Reports which constructor an activator actually chose.</summary>
+    private sealed class ActivationProbe
+    {
+        [ActivatorUtilitiesConstructor]
+        public ActivationProbe() => UsedTheMarkedConstructor = true;
+
+        public ActivationProbe(SingletonLeaf leaf) => _ = leaf;
+
+        public bool UsedTheMarkedConstructor { get; }
     }
 }

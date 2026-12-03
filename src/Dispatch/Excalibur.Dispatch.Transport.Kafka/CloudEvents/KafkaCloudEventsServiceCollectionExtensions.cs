@@ -100,7 +100,7 @@ public static class KafkaCloudEventsServiceCollectionExtensions
 
 		services.TryAddSingleton<IKafkaCloudEventAdapter, KafkaCloudEventAdapter>();
 		services.AddCloudEventEncoder<Message<string, string>>(static sp =>
-			(KafkaCloudEventAdapter)sp.GetRequiredService<IKafkaCloudEventAdapter>());
+			sp.GetRequiredService<IKafkaCloudEventAdapter>());
 
 		return services;
 	}

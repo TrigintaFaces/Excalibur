@@ -101,12 +101,7 @@ internal sealed partial class PubSubTransportSender : ITransportSender
 
 			LogMessageSent(message.Id, Destination);
 
-			return new SendResult
-			{
-				IsSuccess = true,
-				MessageId = response.MessageIds.Count > 0 ? response.MessageIds[0] : message.Id,
-				AcceptedAt = DateTimeOffset.UtcNow,
-			};
+			return SendResult.Success(response.MessageIds.Count > 0 ? response.MessageIds[0] : message.Id);
 		}
 		catch (Exception ex)
 		{
@@ -143,12 +138,7 @@ internal sealed partial class PubSubTransportSender : ITransportSender
 			var results = new List<SendResult>(messages.Count);
 			for (var i = 0; i < messages.Count; i++)
 			{
-				results.Add(new SendResult
-				{
-					IsSuccess = true,
-					MessageId = i < response.MessageIds.Count ? response.MessageIds[i] : messages[i].Id,
-					AcceptedAt = DateTimeOffset.UtcNow,
-				});
+				results.Add(SendResult.Success(i < response.MessageIds.Count ? response.MessageIds[i] : messages[i].Id));
 			}
 
 			LogBatchSent(Destination, messages.Count, messages.Count);

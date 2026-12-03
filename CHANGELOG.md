@@ -20,6 +20,2137 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: the inbox no longer runs a handler twice when the caller cancels as the handler returns
+
+**A handler that completed could run again on the next delivery.** The inbox recorded a message's outcome
+with the caller's cancellation token, so a cancellation arriving after the handler's effect and before the
+record (a client disconnect, a transport's handler timeout, a host stopping) stopped the record from being
+written. On SQL Server and PostgreSQL, and on any store using the lease, the next delivery then ran the
+handler again with nothing reporting it. On a store using the claim, the claim was never released and every
+later delivery was refused as in flight. A handler's own exception or failed result was also replaced by
+`OperationCanceledException`.
+
+Once the handler has returned, the outcome is now recorded under a token bounded by
+`InboxConfigurationOptions.ProcessingTimeout` instead of the caller's. A caller that cancels before the
+handler starts still stops it. If the record cannot be written within that bound, the failure is logged
+with the message id and the handler's own result or exception is returned; on the lease the entry is left
+for its lease to settle, so a redelivery after the lease expires can still run the handler again. Handlers
+must stay idempotent.
+
+### Breaking: a tenant identifier with leading or trailing whitespace is refused wherever a tenant is established
+
+`new TenantId("acme ")` already threw. Every other place a tenant identifier enters the framework
+accepted the padded form, so a host could establish, scope to, or stage a message under a tenant that
+.NET treats as distinct from `"acme"` and a relational store treats as the same one. All of them now
+refuse it, and none trims it, because trimming would silently merge two callers' tenants.
+
+- `TenantScope.Scoped`, `KeyedTenantPartition.Scoped`, both `FromContext` conversions,
+  `TenantContextHolder.BeginScope` and `TenantScopedKey.Compose` throw `ArgumentException`.
+- `TenantIdentityMiddleware` refuses a padded header, message or claim tenant with the
+  `UnauthorizedAccessException` it gives an identifier that fails `TenantIdPattern`, and never falls back
+  to the default tenant. `HttpContext.TenantId()` (in `Excalibur.Dispatch.Hosting.AspNetCore`) throws the same
+  exception.
+- Staging an `OutboundMessage` with a padded `TenantId` throws `ArgumentException` on the SQL Server,
+  PostgreSQL, Oracle and in-memory outbox stores.
+- A padded `TenantContextOptions.DefaultTenantId`, `TenantIdentityOptions.DefaultTenantId`,
+  `GrantAuthorizationHttpOptions.DefaultTenantId` or `TransportConsumerOptions.TenantId` fails options
+  validation at start-up.
+- New: `TenantId.HasSurroundingWhitespace` and `TenantId.ThrowIfSurroundingWhitespace`, the one
+  definition of the rule, for your own code that accepts a tenant identifier.
+
+**This breaks a host that used padded tenant identifiers.** Rows already written under one remain
+readable — the drains and `KeyedTenantPartition.FromStoredValue` do not re-validate a stored value — but
+they can no longer be addressed through these entry points. Rewrite the tenant column to the unpadded
+identifier to keep working with that data. Whitespace inside an identifier is unaffected.
+
+**Not yet a door:** an audit event written with no tenant scope in force records the tenant the event carries as given, so an audit event whose own tenant value is padded is still stored. Scope the write, or do not put a padded value on the event.
+
+### Added: dispatch commands and queries as AI agent tools (`Excalibur.Dispatch.AgentTools`)
+
+A message marked `[AgentTool("name")]` is handed to an AI agent as a `Microsoft.Extensions.AI` function. Every
+tool call is an ordinary dispatch through your pipeline, so authorization, tenancy, validation and audit apply to
+it as they do to a direct dispatch. Three packages: `Excalibur.Dispatch.AgentTools`, its registration generator
+(shipped inside it), and `Excalibur.Dispatch.AgentTools.AspNetCore` for `UseHttpContextCaller()`.
+
+- **Strict arguments from one contract.** The schema a model is shown and the reader that accepts its arguments
+  come from one contract the package builds over your source-generated JSON context. A missing argument, an
+  unknown argument, `null` in a member that is not nullable and an enum in another spelling are refused with
+  `invalid_arguments`, and nothing is dispatched. Your JSON context needs no options and is not changed.
+- **Identity per call.** There is no default caller. `UseCallerResolver` is asked for every invocation, in a
+  service scope created for that invocation; a resolver that returns nothing, throws or times out ends the call
+  as `unauthenticated`. Inside a handler, `context.GetCaller()` returns the caller, and a message the handler
+  dispatches in turn carries the same caller.
+- **One result envelope** with a stable code, a message written for a model, a `retry` hint and a `reference`.
+  Once a handler has succeeded the tool only ever reports `completed`. An unexpected exception reaches the model
+  with none of its text.
+- **Decided before the arguments are read:** the caller, the tenant, and whether the message is one tools
+  cannot serve.
+- **Native AOT:** no run-time reflection; the schema is built once per tool, on first read.
+
+Not in this build, stated so nobody assumes it: a tool call is **not deduplicated** (a handler whose effect must
+not repeat needs its own operation id); `RequiresApproval` is a **marker** a cooperating host honours, not
+enforcement; a message **authorized by grants** is refused as a tool (authorize tool messages with roles or
+policies through the core authorization middleware).
+
+The core authorization and tenant middleware now read the caller an entry point states for an invocation:
+authorization is evaluated against it, a principal from an authentication stage that names a different subject
+is refused, and a tenant asserted another way that disagrees with the caller's tenant is refused. Messages that
+do not arrive through such an entry point behave as before.
+
+New public API in `Excalibur.Dispatch.Abstractions`: `MessageContextCallerExtensions.GetCaller` and
+`IGrantRequirementInspector`.
+
+### Breaking: result types can only be produced through their factories
+
+**A transport message can no longer be given a missing identifier.** Assigning `null` or an empty string to `TransportMessage.Id` throws `ArgumentException`. A transport reports a successful send by that identifier, and a success with no identifier can no longer be constructed, so a message with no identifier is refused before it can be sent rather than reaching the broker and being reported as failed. The default is still a generated identifier.
+
+**Code that constructed one of these types directly no longer compiles.** Each of them could be built in
+a combination its own meaning forbids: a middleware result that continued after failing, a send result
+that succeeded while carrying an error, a routing decision with both a transport and a failure reason,
+an integrity result marked valid beside a corrupted-event count. Code reading such a value could trust
+neither field. Construction is now closed, so the factories are the only source and those combinations
+cannot be built. Code that only reads these types is unaffected.
+
+| Type | Was | Now |
+|---|---|---|
+| `MiddlewareResult` | `new MiddlewareResult(continueExecution, success, error)` | `MiddlewareResult.Continue()`, `MiddlewareResult.StopWithSuccess()`, `MiddlewareResult.StopWithError(error)` |
+| `SendResult` (success) | `new SendResult { IsSuccess = true, MessageId = id, SequenceNumber = n, Partition = p, AcceptedAt = t }` | `SendResult.Success(id)`, or `SendResult.Success(id, n, p, t)` |
+| `SendResult` (failure) | `new SendResult { IsSuccess = false, MessageId = id, Error = error }` | `SendResult.Failure(error)`, or `SendResult.Failure(id, error)` to name the input message |
+| `RoutingDecision` | `new RoutingDecision { Transport = t, Endpoints = e }` | `RoutingDecision.Success(t, e)`, `RoutingDecision.Failure(reason)`, `RoutingDecision.Local` |
+| `ContextValidationResult` | `new ContextValidationResult { IsValid = false, FailureReason = r, Details = d }` | `ContextValidationResult.Failure(r)`, `FailureWithFields(r, missing, corrupted)`, `FailureWithDetails(r, missing, corrupted, d, severity)`, `Success()` |
+| Elasticsearch `AuditIntegrityResult` | `new AuditIntegrityResult(id, isValid, total, corrupted)` | `new AuditIntegrityResult(id, total, corrupted)` |
+| Elasticsearch `AuditLogIntegrityResult` | `new AuditLogIntegrityResult(isValid, total, corrupted, message)` | `new AuditLogIntegrityResult(total, corrupted, message)` |
+| Elasticsearch `AuthenticationRotationResult` | `new AuthenticationRotationResult(success, message, ...)` | `AuthenticationRotationResult.CreateSuccess(message, nextRotationDue)`, `AuthenticationRotationResult.Failure(message)` |
+| Elasticsearch `EncryptionKeyRotationResult` | `new EncryptionKeyRotationResult(success, classification, ...)` | `EncryptionKeyRotationResult.CreateSuccess(classification, newVersion, previousVersion, count)`, `EncryptionKeyRotationResult.CreateFailure(classification, error)` |
+
+What else changes with it:
+
+- **The members that were assignable are now read-only.** `SendResult`, `RoutingDecision` and
+  `ContextValidationResult` have no `init` or `set` accessor left. A `with` expression on a
+  `RoutingDecision` can still copy it but can no longer assign a member.
+- **A failure has to say what failed.** `MiddlewareResult.StopWithError`, `ContextValidationResult.Failure`,
+  `FailureWithFields`, `AuthenticationRotationResult.Failure` and `EncryptionKeyRotationResult.CreateFailure`
+  throw `ArgumentException` for a null, empty or whitespace reason. `SendResult.Failure` throws
+  `ArgumentNullException` for a null error.
+- **A successful send names its message.** `SendResult.Success` throws `ArgumentException` for a null or
+  empty message id. The four-argument overload records the acceptance time it is given, including `null`;
+  only the one-argument overload stamps the current time.
+- **`default(MiddlewareResult)` is a failure that says so.** It reads as a stop with `Success` false and
+  an `Error` stating the result was never assigned. It used to read as a failure with a null error.
+- **Integrity validity is derived.** `AuditLogIntegrityResult.IsValid` is true when no corrupted event was
+  counted. `AuditIntegrityResult.IsValid` additionally requires `CorruptedEventIds` and `Errors` to be
+  empty. Both constructors throw `ArgumentOutOfRangeException` for a negative count or for more corrupted
+  events than were examined.
+- **A valid `ContextValidationResult` cannot be given a problem afterwards.** Its field lists and details
+  are empty and read-only. `ValidationTimestamp` and `Severity` are set when the result is produced.
+- **A test double that fabricated one of these values now returns `null`.** A mocking library that builds
+  a return value for a call you did not configure (an unconfigured fake of `ITransportSender`,
+  `IDispatchRouter` or `IContextValidator`, for example) used the public constructor to do it. Configure
+  the call to return a factory result, such as `SendResult.Success("id")`.
+
+### Disclosed: the Cosmos DB, DynamoDB and Firestore outbox is at-most-once on its push subscription; three subscription defects fixed
+
+**Every earlier build could store an outbox message and never publish it on these three providers, with no
+error.** The packages ship a store and a subscription (`SubscribeToNewMessagesAsync`); the send, the
+`MarkAsPublishedAsync` call and any retry are the consumer's loop, as the package READMEs showed it. The
+framework has no background worker for these stores and no sweep. This is not fixed in this build; it is
+now stated. The SQL Server, PostgreSQL, Oracle, MongoDB, Redis, Elasticsearch, Marten and in-memory outbox
+stores are not affected.
+
+- **Stored while no subscription was running:** never delivered by a Cosmos DB or DynamoDB subscription
+  started afterwards on the default options (the READMEs recommended `ChangeFeedStartPosition.Now`).
+  Firestore delivers them when a subscription starts.
+- **Send failed:** delivered again only if the failure is recorded with `IncrementRetryCountAsync`.
+  Before this build that redelivery happened on Cosmos DB only; it now happens on DynamoDB and Firestore
+  too, immediately and with no backoff, so read `RetryCount` and stop at your own limit. A failure that is
+  not recorded is not delivered again by a running subscription on any of the three.
+- **Two subscriptions on one outbox** each deliver every message. There is no lease.
+- **Firestore, fixed:** a subscription could discard its first snapshot, and with it every message stored
+  before it started, when that snapshot arrived while the subscription was starting. A listener that
+  stopped after an error went quiet; `ReadChangesAsync` now throws the listener's exception. A document
+  that could not be read silently dropped the rest of its snapshot; `ReadChangesAsync` now throws.
+- **Changed:** on DynamoDB and Firestore a redelivered message arrives with
+  `ChangeFeedEventType.Updated`; a first delivery is still `Created`.
+
+**To find messages already stranded in your store**, run `GetPendingAsync(partitionKey, batchSize, ct)` per
+partition, or query the store directly (default names shown):
+
+- Cosmos DB: `SELECT c.id, c.partitionKey, c.createdAt, c.retryCount FROM c WHERE c.isPublished = false`
+- DynamoDB: `aws dynamodb scan --table-name outbox --index-name ix_pk_createdAt --filter-expression "isPublished = :f" --expression-attribute-values '{":f":{"BOOL":false}}'`
+- Firestore: `db.Collection("outbox").WhereEqualTo("isPublished", false).OrderBy("createdAt")`
+
+Send each one and mark it published. Until the framework drains these stores, run that read on a schedule
+beside the subscription, run one subscriber per outbox or make receivers idempotent on `MessageId`, and
+use the SQL Server or PostgreSQL outbox where every staged message must be delivered without code of your
+own.
+
+### Changed: compliance options that nothing read now take effect or are removed
+
+Every option below could be set and changed nothing, with no error. Each one now either does what its
+documentation says or is gone. If you set one of the removed options, delete the assignment; what to do
+instead is named beside it.
+
+**Now takes effect**
+
+- `KeyEscrowBackupOptions.SplitThreshold` and `TotalShares`: the quorum recovery tokens are split with
+  when the caller names none. **Breaking for `IKeyEscrowService` implementers:**
+  `GenerateRecoveryTokensAsync` now takes `int? custodianCount, int? threshold`, and `null` means the
+  implementation's configured default. Existing calls that pass numbers compile and behave as before. The
+  configured values are a default, not a minimum: an explicit argument is used as given. An explicit
+  count that cannot hold the configured threshold is refused with `ArgumentOutOfRangeException`; the
+  threshold is never lowered to fit. Start-up now refuses a configured threshold below 2 or above the
+  share count, and a share count above 255. These two options apply to the in-memory
+  `KeyEscrowBackupService` only.
+- `SqlServerKeyEscrowOptions.DefaultThreshold` and `DefaultCustodianCount`: the same, for the SQL Server
+  escrow, and now validated at start-up on the same bounds.
+- `KeyRotationRetryOptions.MaxRetryAttempts` and `RetryFailedRotations`: automatic rotation retries a key
+  whose rotation failed this many times after the first attempt, or not at all when retries are disabled.
+  A key whose retries are used up stays overdue: every later check reports it in the batch result and
+  logs an error, and it is attempted again only after a restart or a `ForceRotateAsync`. A negative
+  `MaxRetryAttempts` is refused at start-up.
+- `KeyRotationOptions.EnableMetrics`: automatic rotation records each success and failure through
+  `IComplianceMetrics` when one is registered, and records nothing when this is `false`.
+
+**Removed**
+
+- `ConsentOptions.RequireExplicitConsent`. Nothing consulted it. Consent is recorded and read only where
+  your code calls `IConsentService`; require it there.
+- `DataPortabilityOptions` (`ExportDirectory`, `MaxExportSize`, `RetentionPeriod`), with
+  `AddDataPortability(Action<DataPortabilityOptions>)` and `AddDataPortability(IConfiguration)`. The
+  built-in service writes no export and refuses every request, so there was no directory, size or
+  retention to apply. Call `AddDataPortability()` and register your own `IDataPortabilityService` before
+  it; put the export location, the size limit and the clean-up of old exports in that implementation.
+  `DataPortabilityService` no longer takes options in its constructor.
+- `ErasureOptions.NotifyOnCompletion`. **Nothing ever notified a data subject, whatever this was set to.**
+  If you relied on it, no notification was sent. Send it from your own code when a request's status
+  reports completion.
+- `ErasureOptions.OperatesNoLegalHolds`. Setting it never let a host start: start-up asks only whether a
+  legal-hold service is registered, and the flag chose which refusal message was shown. Call
+  `AddNoLegalHolds()`, which registers the service that reports no holds and is the declaration by itself.
+  A host with no legal-hold service is now refused with one message naming both ways out,
+  `AddLegalHoldService()` and `AddNoLegalHolds()`.
+- `ErasureRetentionOptions.SigningKeyId`. Certificates are signed with the bytes in `SigningKey` and
+  nothing else; keep the identifier of the key those bytes came from in your own configuration.
+- `KeyEscrowBackupOptions.EscrowProvider`. It selected nothing. The escrow in use is the one you register:
+  `AddKeyEscrow` for the in-memory one, `AddSqlServerKeyEscrow` for SQL Server.
+- `KeyRotationLockOptions.LockDuration` and `SkipLockedKeys`. Automatic key rotation takes no lock that
+  another instance can see, so there was nothing to hold or skip. **Two instances that both run the
+  rotation service can each rotate the same due key.** Run it on one instance, for example behind leader
+  election or by setting `KeyRotationOptions.Enabled` on one instance only.
+- `MigrationOptions.BatchSize` (in `Excalibur.Compliance.Migration`). `MigrateBatchAsync` migrates the
+  items it is handed; bound how many run at once with `MaxConcurrentMigrations`, and hand it smaller
+  collections if you want smaller batches.
+- `RetentionEnforcementOptions.BatchSize`. Each retention contributor deletes in its own batches. For the
+  outbox use `OutboxRetentionOptions.BatchSize`; a contributor you write chooses its own.
+- `Soc2Options.CustomControls` and the `ControlDefinition` type. A control listed there was never
+  evaluated and never appeared in a report. Register a control with `AddControlValidator<T>()`.
+- `Soc2Options.EvidenceRetentionPeriod`. Nothing kept or deleted evidence or stored reports on that
+  schedule. Retention of stored reports belongs to your `ISoc2ReportStore`.
+- `Soc2Options.IncludeSubServiceOrganizations`. Reports carry no sub-service organisation content with it
+  on or off. List the organisations you rely on in `Soc2Options.SystemDescription.ThirdParties`, which is
+  part of the system description every generated report carries.
+
+**Never inert:** `PostgresErasureStoreOptions.DestructionIntentsTableName` and
+`MongoDbComplianceOptions.CollectionPrefix` were listed with these and have always been honoured; both are
+now covered on a real server.
+
+**At the defaults:** a key whose automatic rotation keeps failing is attempted four times and then
+reported on every check without a further attempt, where it used to be attempted on every check for ever.
+With `IComplianceMetrics` registered, automatic rotations are now counted on the compliance meter.
+
+### Fixed: registrations that built a host which could not start
+
+Several registrations built a host that could not start, or that started only because container
+validation is off outside the Development environment and then failed on the first message. Each now
+starts, or is refused at start-up by a message that names what to register.
+
+- **`UseTransaction()` is complete on its own.** It used to add a middleware that required an
+  `ITransactionService` nothing registered. It now registers one: each transaction is a
+  `System.Transactions.TransactionScope` that flows across `await`, committed when the handler succeeds
+  and rolled back when it throws or returns a failed result. A connection the handler opens takes part
+  when its ADO.NET provider enlists in ambient transactions; `Microsoft.Data.SqlClient` and `Npgsql` both
+  do by default. Your own `ITransactionService`, registered before or after `AddDispatch`, replaces it.
+- **`UseCompliance` is now off by default in `AddExcaliburSqlServer` and `AddExcaliburPostgres`.** It
+  was on, and it needs secrets a metapackage cannot supply (an encryption provider for SQL Server key
+  escrow, and a hashing pepper for both), so a host that set only the connection string could not start.
+  **If you relied on the default, set `UseCompliance = true`**; without it the erasure, legal-hold,
+  data-inventory and key-escrow stores are no longer registered. Turning it on without the prerequisites
+  is refused at start-up, naming each missing one.
+- **`AddExcaliburA3()` starts in a host where nothing identifies the caller.** It registered two services
+  that required an `IAuthenticationToken` and registered none. A host that manages grants and never
+  evaluates one now starts; asking it for an authorization policy fails with a message naming
+  `AddHttpGrantAuthorization()` and the alternative. `IAccessToken` resolves to `null` in such a host.
+- **A registered saga no longer stops a validating container.** `AddSaga<TSaga, TState>()` registered the
+  saga type as a service, although a saga is constructed over the state loaded for one event and was
+  never resolvable. That descriptor is gone. `AddExcaliburOrchestration()` without a saga store, and
+  `AddSagaTimeoutDeliveryService()` without a timeout store, are now refused at start-up by a message
+  naming the call that supplies one, in every environment.
+- **`AddPoisonMessageHandling()`, `AddTransportValidation()` and `AddDispatchWithDurability()` can be
+  called on their own.** The first two registered a component without a dependency of it;
+  `AddTransportValidation()` could not be constructed by any container. The third now reaches its own
+  check, which asks for an inbox store by name.
+- **A tenancy refusal names the registration that caused it.** A host that has a tenant-scoped store and
+  a resolving tenant context while `RequireTenant` is `false` is refused at start-up, as before. The
+  message used to tell the host to remove a custom context, even when a package's registration method
+  had installed it. It now names that registration, for example
+  `was installed by AddTenantContext, called from AddExcaliburA3`. `AddExcaliburA3()` and
+  `AddHttpGrantAuthorization()` both install a resolving context, so beside the outbox, inbox, event
+  store, sagas or audit they need `AddMultiTenancy(...)`.
+  `AddTenantContext` and `AddTenantContextMode<TMode>` each gained a trailing parameter the compiler
+  fills in; recompile code that calls them.
+
+### Fixed: audit integrity verification could report tampering on a log that was only being written
+
+Earlier builds could report `ViolationsDetected` — "a record has been removed, inserted, or reordered", or
+"records have been removed from the end of the range" — on an audit log that nobody had altered. It
+happened on the SQL Server and PostgreSQL audit stores, through `IAuditLogger.VerifyIntegrityAsync` and
+`IAuditStore.VerifyChainIntegrityAsync`, and therefore in the SOC 2 audit-log control, which verifies a
+window ending at the present instant on every run. There were three causes:
+
+- **Two application instances appending to one chain.** Each instance serialised its own appends and
+  nothing serialised them against each other, so two instances could read the same head of a chain and
+  both append a record naming it. That fork stays in the stored trail and is reported by every later
+  verification whose range contains it.
+- **A verification running while a record was being committed** (PostgreSQL, and SQL Server with
+  `READ_COMMITTED_SNAPSHOT` on). Its reads saw the table at different instants; a record that committed
+  between two of them was reported as missing from the end of the range. This one did not persist.
+- **On SQL Server, application names differing only by letter case or a trailing space** were appended to
+  one chain and verified as two.
+
+**What changed.** An append is now committed only while it names the record committed immediately before
+it in its chain, enforced in the database in the same command that inserts it, so it holds across every
+instance writing to the table. It costs no additional round trip; the insert reads its chain's head once
+more. A single writer measured no slower on either engine. Several instances appending to the *same*
+chain now take turns where they used to run side by side, so that case is slower than it was, and is
+the case that used to fork. Verification reads the record following
+its range before the range, which makes its result independent of appends that complete while it runs,
+without requiring snapshot isolation of your database. Application names are compared exactly. Tampering is reported exactly as before.
+
+**New: the result says what it examined.** `AuditIntegrityResult` gains `FirstSequenceNumber`,
+`LastSequenceNumber` and `CoveredAsOf`, and `WithCoverage(...)` for a custom store to supply them. A
+window ending "now" is examined up to the records committed when the verification began; report those
+three values, not `EndDate`, as the extent of a verification. The SOC 2 evidence line now includes them.
+
+**If you received a tampering report you could not explain**, upgrade every application that writes to
+the audit table and verify the same window again. If the same record is still named, the documentation
+gives a query that recognises a fork written by two instances; such a pair stays in the trail, must not
+be edited, and is explained rather than cleared. If a report of this kind went to an auditor, send the
+re-run and the explanation.
+
+**Not changed, and still to be read with care:** after retention has removed a chain's oldest records, a
+verification reaching back to the oldest surviving record of a tenant and application still reports a
+violation there; and removal of the newest records of a chain, with nothing written after them, is still
+not detectable from the store alone.
+
+**Breaking, for implementers only.** `AuditStoreConformanceTestKit` has a new required member,
+`CreateAdditionalInstance`, and three new arms to surface. `AuditChainVerificationResult.FirstBrokenIndex`
+is now `long`: it was narrower than the count it is compared with, and past two thousand million links
+would have named the wrong record.
+
+### Changed: an erasure seals its data subject while it destroys the subject's keys, and a write for that subject is refused meanwhile
+
+**Breaking for `IKeyMintLedger` implementers, and a new exception for every caller that encrypts personal
+fields.** With the SQL Server, PostgreSQL and in-memory erasure stores:
+
+- **A write for a data subject can now throw `SubjectSealedForErasureException`.** An erasure seals its
+  subject twice, briefly: while it destroys the subject's keys before its contributors run, and again
+  while it re-enumerates, destroys anything written in between, and records its completion. During those
+  two windows `IFieldEncryptor.EncryptAsync` is refused for that subject and nothing is encrypted. Catch
+  the exception and retry. The subject is not sealed while contributors run.
+- **An erasure of a subject that is being written to now reaches `Completed`.** A key provisioned while the
+  erasure ran is destroyed by the final sealed pass. Before, the erasure ended as
+  `CompletedExceptConcurrentWrites` every time a write landed, so a busy subject never completed.
+- **A writer that stopped mid-provision no longer blocks its subject for ever.** Its mint intent is
+  abandoned by the next erasure.
+- **A key is returned to a writer only after the store validates it.** `SubjectKeyManager` used to log and
+  continue when the mint confirmation failed. A failed or refused validation now returns no key.
+- **Two erasures of one subject no longer overlap their key destruction**, and an erasure that was taken
+  over cannot enumerate, destroy or complete.
+- **`IKeyMintLedger`:** `RecordMintIntentAsync` returns `Task<long>` (the subject's epoch) and throws the
+  new exception for a sealed subject; `MarkMintedAsync` takes that epoch and returns `Task<bool>`. A ledger
+  that keeps no seal returns `0` and `true`.
+- **New:** `IErasureSubjectSealStore`, `ErasureSealGrant`, `ErasureSealResult`, `ErasureSealOutcome`,
+  `MintLedgerSnapshot.Abandoned`, `ErasureWriteOutcome.SealLost`, `ErasureWriteOutcome.MintInFlight`,
+  `ErasureJournalWriteOutcome.SealLost`, and seven `SubjectSeal_*` arms in `ErasureStoreConformanceTestKit`.
+- **Schema:** run `012_AddErasureSubjectSeal.sql` (SQL Server) or `011_AddErasureSubjectSeal.sql`
+  (PostgreSQL). It adds the `ErasureSubjectSeals` / `erasure_subject_seals` table and the `AbandonedAt` /
+  `abandoned_at` column on the mint ledger. The store refuses to start without them.
+- **A custom `IErasureStore`** that does not present `IErasureSubjectSealStore` behaves as before: no write
+  is refused, and a write during an erasure ends it as `CompletedExceptConcurrentWrites`. The same holds
+  when the registered `IKeyMintLedger` is not the erasure store itself, or the erasure store sits behind a
+  decorator that does not hand the seal through `GetService`; start-up logs a warning naming the store.
+- **A request left awaiting its provider's key destruction** is completed only after each of the subject's
+  key handles has been asked of the key provider. A handle found live ends it as
+  `CompletedExceptConcurrentWrites`; a provider that cannot report whether a key is destroyed ends it as
+  `PartiallyCompleted`. Before, that pass completed without asking.
+
+### Security: personal data that could not be encrypted was stored in the clear with encryption requested
+
+With `AddEventSourcingCryptoShredding()` registered, three things were stored in plaintext with no error:
+
+- **An event of a type that carries `[PersonalData]` and no `[DataSubjectId]` member.** There is no subject
+  key, so nothing was encrypted.
+- **A `[PersonalData]` member that is not a writable `string` or `byte[]`** (a number, a date, a nested
+  object, a collection, a property with no setter), on any event type.
+- **Every snapshot.** Snapshots were not encrypted in any shipped configuration.
+
+Now: such an event type is **refused at start-up** when it is registered, and the write is refused as well,
+each naming the type and the member. `services.StorePersonalDataUnencrypted<TEvent>()` accepts it for one
+type. Snapshots are encrypted whole under the configured key (not per data subject), and a snapshot store
+registered after `AddEventSourcingCryptoShredding()` refuses the host at start-up. An event type with no
+`[PersonalData]` member is stored byte for byte as before.
+
+**Nothing re-encrypts what was already stored.** Events and snapshots written before this change are still
+in the clear, and destroying a subject's key does not remove them.
+
+**Still not encrypted on `[PersonalData]`, and not refused:** a projection member that carries
+`[PersonalData]` without `[EncryptedField]` (with or without `AddProjectionEncryption<T>()`), saga state,
+dead-letter stores, scheduled messages, cached results, claim-check payloads, materialized views, outbox
+headers, inbox metadata, event metadata, and messages sent to a broker. The attribute's documentation said
+the projection store encrypted it; it did not and does not.
+
+### Changed: public options that nothing read now take effect or are removed
+
+Every option below could be set and changed nothing, with no error. Each one now either does what its
+documentation says or is gone. If you set one of the removed options, delete the assignment; the
+replacement, where there is one, is named beside it.
+
+**Now takes effect**
+
+- `AwsSchedulerOptions.ScheduleGroup`: schedules are created in, and deleted from, this EventBridge
+  Scheduler group. Default `default`, which is where they were created before.
+- `AwsSchedulerOptions.MaximumEventAgeInSeconds` and `AwsSchedulerOptions.RetryPolicyMaximumRetryAttempts`:
+  sent as the retry policy of every schedule. **Behaviour change at the defaults:** a schedule used to be
+  created with no retry policy, leaving the service's own default in force; it is now created with the
+  documented defaults of 86400 seconds and 3 attempts. Startup validation now enforces the service's own
+  ranges (60 to 86400, and 0 to 185).
+- `AzureLogicAppsOptions.Tags`: applied as Azure resource tags to every Logic App workflow the provider creates.
+- `SqlServerJobCoordinatorOptions.CompletionRetention`: each reported completion first deletes the
+  completion records older than this period. Default one hour. The completions table was never trimmed before.
+- `MultiTransportHealthCheckOptions.TransportCheckTimeout`: a transport whose own health check has not
+  completed in this time is reported unhealthy with status `Timeout`. Default five seconds. A check that
+  never completed used to hold the whole health report open.
+- `MultiTransportHealthCheckOptions.ParallelChecks`: when true, the default, the transports are checked
+  together; when false, one at a time. They were always checked one at a time before.
+- `ContextValidationOptions.EnableDetailedDiagnostics`: when false, the per-detail log entries of a failed
+  context validation, which can contain field values, are not written. Default true.
+- `DispatchTelemetryOptions.GlobalTags`: attached to every `ActivitySource` and `Meter` that
+  `IDispatchTelemetryProvider` creates, so a telemetry SDK reports them as instrumentation scope attributes.
+
+**Added**
+
+- `PostgresOutboxBuilder.FenceTableName(string)`, beside `TableName` and `DeadLetterTableName`.
+  `PostgresOutboxStoreOptions.FenceTableName` already took effect when set through options configuration.
+
+**Removed (breaking)**
+
+- `DispatchTelemetryOptions.ServiceName`, `SlowOperationThreshold` and `Export`, the `TelemetryExportOptions`
+  type, `DispatchTelemetryOptions.CreateProductionProfile()` and `CreateDevelopmentProfile()`, and
+  `AddDispatchTelemetryForProduction()` and `AddDispatchTelemetryForDevelopment()`. Service name, sampling,
+  batching and export timeouts are set on the OpenTelemetry SDK (`ConfigureResource`, `SetSampler`, the
+  exporter's options). Call `AddDispatchTelemetry()` in place of the two profile registrations.
+- `AwsObservabilityOptions.Region`. Nothing replaces it: this package creates no AWS client.
+- `InboxOptions.DuplicateBehavior` and the `SkipBehavior` enum. A duplicate is always suppressed without
+  running the handler, logged at Information and counted on `dispatch.inbox.deduplicated`.
+- `InboxOptions.Deduplication`. Configure `DeduplicationOptions` itself.
+- `RoutingOptions` (`DefaultRemoteBusName`, `RoutingPolicyPath`), and the `Action<RoutingOptions>` and
+  `IConfiguration` parameters of `AddDispatchRouting`, which is now parameterless. Set the default transport
+  with `UseRouting(routing => routing.Transport.Default("name"))`.
+- `ThreadingOptions` (`DefaultMaxDegreeOfParallelism`, `PrefetchBufferSize`), both `WithThreadingOptions`
+  overloads, and the `Action<ThreadingOptions>` and `IConfiguration` parameters of `AddDispatchThreading`,
+  which is now parameterless. Nothing replaces them.
+- `TimeAwareSchedulerOptions.PollInterval` and `PastScheduleBehavior`. Set `SchedulerOptions.PollInterval`
+  and `SchedulerOptions.PastScheduleBehavior`, which the scheduler has always read.
+- `TimeAwareSchedulerOptions.HeavyOperationMultiplier`, `ComplexOperationMultiplier` and
+  `ApplyComplexityMultiplier`. Set `TimePolicyOptions.ComplexityMultiplier` and `HeavyOperationMultiplier`.
+- `SchedulerTimeoutOptions.EnableCronTimeouts`, `EnableTimezoneTimeouts` and `LogSchedulingTimeouts`,
+  `SchedulerAdaptiveOptions.EnableAdaptiveTimeouts`, and `EnableSchedulingTimeoutTelemetry()`. Nothing
+  replaces the first three or the registration; for adaptive timeouts call `AddAdaptiveTimeAwareScheduling()`
+  or set `TimePolicyOptions.Adaptive.UseAdaptiveTimeouts`.
+- `SqlServerJobCoordinatorOptions.LockTimeout`. Nothing replaces it: the lock duration is the argument to
+  `TryAcquireLockAsync`.
+
+### Fixed: `AddElasticSearchProjectionManagement` registered two services that could not be constructed unless `AddElasticsearchIndexManagement` was also called
+
+The projection rebuild manager and the schema evolution handler both need the index alias manager, and only
+`AddElasticsearchIndexManagement` registered it. A host that called `AddElasticSearchProjectionManagement`
+alone failed in one of two ways: with start-up validation on (the default in the Development environment)
+the host was refused with "Unable to resolve service for type 'IIndexAliasManager'"; with it off the host
+started and a missing-service error naming `IIndexAliasManager` surfaced the first time either service was
+resolved.
+
+`AddElasticSearchProjectionManagement` now registers the alias manager when none is registered. A host that
+registered its own `IIndexAliasManager` first keeps it. No change is needed if you already call
+`AddElasticsearchIndexManagement`.
+
+### Added: saga steps and their compensation can be declared by attribute, and run without reflection
+
+`[SagaCompensation("StepName")]` is new in `Excalibur.Saga`. Put `[SagaStep]` on the methods of a
+`partial` saga class deriving from `SagaBase<TSagaState>`, put `[SagaCompensation]` on the method that
+undoes each step, and call the new `RunStepsAsync` from the saga's handler. The steps run in order; when
+one fails, the steps that completed are compensated in reverse order and the call returns `Compensated`.
+The source generator binds each method as a delegate at compile time, so nothing is looked up by name at
+run time and the saga works trimmed and under Native AOT.
+
+Until now `[SagaStep]` was read only to produce metadata: no code ran a method that carried it, and there
+was no attribute for compensation at all. A project that used `[SagaStep]` also failed to compile, because
+the generated registration code passed a type name where an expression was required (`CS0119`). That is
+fixed.
+
+What to know before using it:
+
+- **Each step is recorded in the store before it runs.** `RunStepsAsync` saves the saga state, with the
+  step named in the new `SagaState.DeclaredStepStarted`, before the step executes. A step that did its
+  work in a process that then stopped is found by the next run, which compensates it with the steps
+  before it and does not run it again. **A compensation therefore also runs for a step whose work
+  never happened, and must tolerate that**, as well as being idempotent. The steps that completed are
+  recorded in the new `SagaState.DeclaredStepsCompleted`.
+- **Cost: one store round trip per step.** A handler whose three steps succeed makes four saves where a
+  handler that runs no steps makes one. Measured through the saga coordinator against the test
+  containers, forty sagas each: SQL Server 31.3 ms per saga with three steps against 8.7 ms with none, about 7.5 ms per step; PostgreSQL 6.4 ms against 2.5 ms, about 1.3 ms per step. One run on one machine, sequential, not a benchmark.
+- **Once compensation has started, no later run executes a forward step.** The new
+  `SagaState.CompensationStarted` is stored, with every compensation still owed, before the first
+  compensation runs; a later run only continues the compensations still owed.
+- **Behaviour change for existing sagas that call `CompensateAsync`.** On the state-only profile the
+  first compensation pass now makes that save before its first compensation: one more save and one more
+  version increment for such a delivery, and any timers and messages the handler buffered before the
+  pass are applied and dispatched at that save instead of after the handler. Before this, a handler
+  that failed after compensating reloaded a state that recorded none of it.
+- **Not under the atomic SQL profile.** There `RunStepsAsync` throws `NotSupportedException`, because
+  that profile stores the saga once per delivery and cannot record a step before it runs. `CompensateAsync`
+  under that profile is unchanged.
+- **A compensation pass that ends by cancellation now stores the compensations that succeeded.** The
+  save that precedes the failure was issued under the handler's cancelled token and was refused, so
+  every compensation stayed owed and the refusal replaced the failure being reported.
+- **A step or compensation method is `Task Method(CancellationToken)`** on a `partial` class. Anything else
+  is refused at compile time by the new diagnostics `SAGA002` to `SAGA005`.
+- **Declare each step's compensation one way.** A step compensated by `[SagaCompensation]` and also by
+  `RegisterCompensation` is refused: at compile time for a constant step name (`SAGA006`), otherwise with
+  an `InvalidOperationException` the first time the saga's steps are used. `RegisterCompensation` and
+  `CompensateAsync` are unchanged and run on the same engine.
+- **`SagaStepAttribute.TimeoutSeconds` now does something.** The step's cancellation token is cancelled
+  when the limit passes and the step is treated as failed. It was documented and ignored before.
+- **A saga state class that declares its own `CompensationStarted` or `DeclaredStepsCompleted` member now
+  hides the base member** (`CS0108`). Rename yours.
+
+Verified: unit arms for the runner and the generator; arms against real SQL Server and PostgreSQL saga
+stores for a run that stops inside a step and is restarted, and for a second host resuming a
+compensation; and a published Native AOT executable (win-x64) that dispatches the starting message
+through the dispatcher and the saga coordinator, in which a failed third step undoes step two then step
+one. Publishing it reports no trim or AOT diagnostic against a framework type, and still warns at the
+application's own call to `AddSaga<TSaga, TSagaState>` and on its `ISagaStore.SaveAsync` implementation,
+both of which are annotated as requiring dynamic code. Not verified: the other five saga store
+providers, the refusal under a registered atomic SQL store, and a linux-x64 publish.
+
+### Fixed: erasure could leave a subject's snapshot at rest, and requested event store encryption could store plaintext, depending on how the stores were registered
+
+Three defects with one cause: the event sourcing core reads and writes the keyed `default` event store and
+snapshot store, and three registration paths left that store out. Each was silent.
+
+**1. The Cosmos DB, DynamoDB, Firestore and MongoDB snapshot stores were never written by the built-in
+snapshot manager and never deleted by an erasure.** `AddCosmosDbSnapshotStore`, `AddDynamoDbSnapshotStore`,
+`AddFirestoreSnapshotStore` and `AddMongoDbSnapshotStore` registered the plain `ISnapshotStore` contract
+only. A snapshot trigger such as `UseIntervalSnapshots` then wrote nothing (each save failed and was
+logged, and aggregates were rebuilt from their full stream), and an erasure deleted nothing. They now also
+register the keyed `default` store, as the other six snapshot stores already did.
+
+**2. A snapshot store of your own, registered as plain `ISnapshotStore`, was invisible in the same way.**
+The built-in snapshot manager and erasure now both use it when no provider store is registered. If you
+write snapshots through an `ISnapshotManager` of your own and register no `ISnapshotStore` at all, an
+erasure now fails each mapped aggregate by name and tombstones nothing, where it used to complete:
+register the store your manager writes to.
+
+**3. A decorator asked for after registering the store *before* event sourcing wrapped nothing.** In the
+order `AddSqlServerEventStore(...)` (or any other store registration on the service collection), then
+`AddExcaliburEventSourcing(...)`, then the decorator (measured with the in-memory stores; the SQL Server
+and PostgreSQL service-collection registrations have the same shape):
+
+- `AddEventSourcingCryptoShredding` left the event store unencrypted. **Personal fields were stored in
+  plaintext**, the start-up check that exists to catch this passed, and destroying a subject's key erased
+  nothing in those events.
+- `AddEventStoreThroughputMetrics` recorded nothing.
+- `AddSnapshotCompression` and `AddSnapshotEncryption` stored snapshots uncompressed and unencrypted.
+
+Registering the store inside the builder (`AddExcaliburEventSourcing(es => es.UseSqlServer(...))`) was not
+affected. All four now wrap the store that is written through, in either order, and asking for encryption
+before any event store is registered is refused at start-up.
+
+**What no upgrade removes, and what to do about it.**
+
+- *Snapshots of subjects erased before this version*, if you used one of the four document stores, or a
+  store of your own registered as plain `ISnapshotStore`, and wrote snapshots through your own snapshot
+  manager. They are still in the store and are not encrypted. For each aggregate of each erased subject
+  (your `IAggregateDataSubjectMapping` lists them) call `ISnapshotStore.DeleteSnapshotsAsync` under that
+  subject's tenant, or delete the row directly. Every row carries an `aggregateId` field, and is keyed:
+  MongoDB `_id` = `t:<tenant>:<aggregateId>:<aggregateType>`; DynamoDB `PK` =
+  `SNAPSHOT#t:<tenant>:<aggregateId>` with `SK` = the aggregate type; Cosmos DB `id` = Base64 of
+  `t:<tenant>:<aggregateId>`, partitioned by aggregate type; Firestore document id =
+  `t_<tenant>_<aggregateType>_<aggregateId>`, with an underscore inside a segment written `%5F`. A host
+  with no tenancy configured uses the tenant `__default__`.
+- *Events appended while defect 3 applied to your host.* Their personal fields are plaintext at rest and
+  stay so; nothing re-encrypts them. Key destruction does not erase them. Event-store erasure
+  (`UseEventStoreErasure`), which removes the payload itself, does.
+- *Snapshots written while defect 3 applied* are stored as they were written.
+
+Measured: the snapshot erasure on real engines for all ten snapshot stores and a host's own store,
+single-tenant and with a tenant required, read with the provider's own client; the event store decorators
+by reading the bytes the store beneath holds and by the measurement an append records.
+
+### Fixed: an event-sourced repository beside an outbox that cannot stage its integration events is refused at start-up, not at the first save
+
+A host that registers an event-sourced repository beside an outbox is now told at start-up when it is known to
+be broken: when the first save of an aggregate that raised an integration event could not do what the staging
+strategy asks. Before, that save threw `InvalidOperationException` on the polling stores, and beside a Cosmos DB,
+DynamoDB or Firestore outbox it succeeded while the integration event was staged nowhere.
+
+The host is refused only when all three hold: a repository's strategy (chosen, or resolved from `Auto`) stages
+through the outbox store; the registered store cannot do it; and at least one integration event type is
+registered with the event type registry. The message names the aggregate, the store, the event type and the
+setting. A host whose registered events include no integration event starts exactly as before, with no warning.
+When the registry cannot list its types, the host starts and one warning says what the first such save would do.
+
+Measured through each store's public registration, on default configuration, with an integration event type
+registered:
+
+| Outbox store | Before | Now |
+|---|---|---|
+| SQL Server, in-memory | threw at the first such save unless generated `OutboxMetadataSerialization` was registered | refused at start-up, naming the line to add; stages once that and an `IPayloadSerializer` are registered |
+| PostgreSQL, Oracle, MongoDB, Redis, Elasticsearch, Marten | threw at the first such save | refused at start-up |
+| Cosmos DB, DynamoDB, Firestore | saved, and the integration event was never staged | refused at start-up |
+
+Independently of start-up validation, the save itself no longer stages nowhere: beside a Cosmos DB, DynamoDB or
+Firestore outbox, on the default strategy, saving an aggregate that raised an integration event now throws
+`InvalidOperationException` before anything is appended. A repository that states
+`OutboxStagingStrategy.Deferred` has said it publishes integration events itself and is not refused.
+
+A per-aggregate strategy passed to `AddRepository` is now checked at start-up; before, only the host-wide
+`EventSourcedRepositoryOptions` was. `IEventTypeRegistry` gains `RegisteredEventTypes`, with a default that
+returns `null`, so an existing implementation compiles unchanged and is treated as unable to answer.
+
+The PostgreSQL outbox store no longer opens a connection when it is constructed. It did so as a probe, which
+made start-up validation fail or wait on the database even for a host that had not used the outbox yet. An
+unreachable database now fails the first outbox operation that needs it.
+
+**What you may need to change.** If your aggregates raise integration events and your outbox store cannot stage
+them, choose `OutboxStagingStrategy.Transactional` where your event store supports it, or
+`OutboxStagingStrategy.Deferred` and publish them yourself. On SQL Server and in-memory, add
+`services.AddOutboxMetadataSerialization(new OutboxMetadataSerialization(options => new YourJsonContext(options)))`
+and register an `IPayloadSerializer`, for example with `AddPluggableSerializer(...)`.
+
+### Changed: Elasticsearch outbox and inbox: the store creates its index and refuses any other mapping; a failed read is an error; a processed inbox entry stays processed
+
+**Breaking for existing Elasticsearch outbox and inbox indices.** Both stores now create their index
+themselves, with message headers (outbox) and entry metadata (inbox) stored and not indexed and only the
+fields the store queries mapped. Before, the index was mapped dynamically, so the first message to carry a
+header or metadata name fixed its type for the whole index and a later message carrying another type under
+that name could not be staged or recorded (`document_parsing_exception`). An index that already exists with
+any other mapping, including every index created by an earlier version, is refused: the host fails to start,
+and every store operation throws `InvalidOperationException` naming the index, what differs and what to do.
+Nothing is read from or written to it, and nothing is migrated. To keep what the index holds, create a new
+index with the mapping in the package README, reindex into it, and set `IndexName` to it. Otherwise delete
+the index and let the store recreate it at start-up. Deleting an outbox index deletes every message in it,
+including staged messages that have not been sent, which are then never sent. Deleting an inbox index
+deletes the record of which messages were processed, so a message processed before the deletion and
+delivered again after it is processed again. The start-up check needs permission to read the index mapping
+and to create the index; if Elasticsearch is unreachable at start-up a warning is logged and the check is
+repeated before first use.
+
+Behaviour changes in the same two packages, and one in `Excalibur.Data.OpenSearch`:
+
+- **A read Elasticsearch refused throws.** The outbox claim (`GetUnsentMessagesAsync`), the failed and
+  scheduled reads, the statistics counts and the cleanup threw nothing and returned an empty batch or zero
+  when the request failed; the unscoped `MarkFailedAsync` and `MarkDeadLetteredAsync` reported a message
+  whose read failed as not found. The inbox `IsProcessedAsync` returned `false` and `GetEntryAsync` returned
+  `null` for a read that failed, and its estate-wide reads, counts and cleanup returned empty or zero. Each
+  now throws `InvalidOperationException` carrying Elasticsearch's response. The outbox background service
+  logs a throwing claim, waits one polling interval and polls again. Outbox searches are sent with
+  `allow_partial_search_results=false`, and an outbox count or cleanup that reports failed shards is
+  refused, so an answer that left out a shard is an error as well.
+- **The inbox `ReleaseAsync` throws when the claim was not released**: when Elasticsearch refuses the
+  delete, and when every attempt loses to another writer that left the entry unfinished. It returned
+  normally in both cases, leaving a claim that refuses every redelivery. A claim taken with `TryClaimAsync`
+  has no lease and does not expire; repeat `ReleaseAsync` to clear it. The inbox middleware uses the lease
+  protocol with this store, where an abandoned lease is offered for retry once it expires.
+- **The inbox `MarkProcessingAsync` and `MarkProcessedAsync` are conditional writes.** A processing mark
+  that read an entry before another writer marked it processed used to write the entry back as processing,
+  so the message was admitted and handled again; of two interleaved processed marks both succeeded. The
+  processing mark now leaves the processed entry alone and the second processed mark throws "already
+  processed". Both throw if `MaxConcurrencyRetries` attempts are all refused; nothing is written then.
+- **The inbox lease operations throw when contention was never decided.** `TryAcquireLeaseAsync` returned
+  `null`, and `CompleteAsync` and `FailAsync` returned `false`, when every attempt was refused because the
+  entry changed first, which a caller could not tell from "a live lease is held elsewhere" or "the lease
+  lapsed". They now throw `InvalidOperationException` in that case; `null` and `false` keep their meanings.
+- **The inbox background service no longer stops the host when a drain fails.** `InboxService` rethrew any
+  exception from its drain, and an exception escaping a background service stops the host by default, so
+  one failed store read (with any provider whose read throws) stopped the application. A failed drain is
+  now logged with its exception, counted in the existing processing-error metric, and tried again after
+  five seconds, until a drain completes or the host stops. A failed drain is not recorded as activity, so
+  the inbox health check degrades while every drain fails.
+- **`AddElasticsearchInboxStore` and `UseElasticsearchInboxStore` register `IInboxStore` unkeyed** as well
+  as keyed. A host that also called `AddInboxHostedService` could not construct the retry drain
+  (`No service for type 'Excalibur.Dispatch.IInboxStore'`).
+- **`UseElasticSearch` no longer overwrites earlier configuration.** The outbox and inbox builders reset
+  `IndexName` and `RefreshPolicy` to their defaults, so `services.Configure<...Options>(...)` registered
+  before the builder was lost. The builders now apply only what was set through them.
+- **`ElasticsearchOutboxOptions.DefaultBatchSize` is removed.** Nothing read it: every claim and read takes
+  its batch size as an argument, so setting it changed nothing. Delete the assignment.
+- **`VerifyOpenSearchConnectivityAsync` works for a host that registered only projection stores**, or only
+  `IOpenSearchClient`. It threw `No service for type 'OpenSearch.Client.OpenSearchClient'`. It now pings the
+  client the stores use and reports an unreachable cluster as unreachable; a host with no OpenSearch client
+  gets an `InvalidOperationException` saying none is registered.
+
+### Fixed: an erasure could lose the record of a key it destroyed, and claim an ordering of legal holds it did not have
+
+Follow-up to the erasure entry below, in `Excalibur.Compliance` and its SQL Server and PostgreSQL stores.
+
+- **A destruction answered just before the claim was lost was never recorded.** An executor staged a key,
+  the key provider reported it destroyed, another instance took the request, and the executor's record was
+  refused. With a key provider that cannot report destruction status afterwards nobody else could learn
+  that answer, and the request could never complete. The record is now written whenever the request itself
+  staged that key generation, whoever holds the claim; the superseded executor is still told
+  `ClaimLost` and stops.
+- **Hold ordering was claimed for connection strings that name no database.** Two stores given the same
+  string with no `Database` (PostgreSQL) or `Initial Catalog` (SQL Server) can land in different databases,
+  and the framework treated them as one. A store now orders holds only when its connection string names
+  its database. **If yours does not, add it**, or the ordering is off.
+- **Whether the ordering is in force is now logged.** One Warning at start-up names the reason when it is
+  not: the two stores name different databases, one names none, or the legal-hold service is decorated or
+  replaced. The server is compared as written, so spell it the same way in both connection strings.
+- **Updating a legal hold was not ordered.** An update can reactivate a released hold or extend a lapsed
+  one. It now waits for a key decision in flight exactly as a placement does.
+- **A hold write that had to wait says so**, in a Warning naming the hold: a key destruction decision or
+  another hold write was open in that database when it was written.
+- **A scheduled destruction cancelled at the key provider left the request waiting forever.** The handle is
+  now recorded with the new `ErasureHandleDisposition.DestructionCancelled` and the request ends
+  `PartiallyCompleted`. The framework does not destroy the key again; file a new erasure request.
+- **A staged key the provider no longer holds, on a provider that cannot report destruction status, had no
+  recorded outcome.** It is now recorded `CannotBeConfirmed`.
+
+**Breaking, for a custom `IErasureStore`:** `StageKeyDestructionAsync`, `RecordKeyDestroyedAsync` and
+`RecordHandleOutcomeAsync` return the new two-valued `ErasureJournalWriteOutcome` (`Applied`, `ClaimLost`)
+and throw `KeyNotFoundException` for a request that does not exist. `RecordKeyDestroyedAsync` must write
+the record when the request's own staged intent for that handle and generation exists, even when it answers
+`ClaimLost`. The conformance kit has four new arms and one renamed arm.
+
+**Removed:** the public `IErasureHoldOrdering`, `IHoldOrderedKeyDestructionStore` and
+`HoldOrderedStageOutcome`, added in the entry below. They could not be implemented outside the framework's
+own stores and are internal now.
+
+### Fixed: Elasticsearch security alerts were never processed, the monitor's indices depended on the client, and other defects in `Excalibur.Data.ElasticSearch`
+
+Several defects in one package, fixed together. Each was measured against a real Elasticsearch.
+
+**Security alerts were never processed.** `ProcessSecurityAlertsAsync`, which the hosted monitoring loop
+calls, selected alerts by a `status` field that no stored alert had, so it processed nothing the package
+generated. A generated alert that Elasticsearch did not store was only logged, a failed read of pending
+alerts returned zero, and alert generation read at most 100 threats.
+
+**The monitor's indices depended on your client.** Each of its documents went to whatever index your
+`ElasticsearchClient` resolved for its type, and the package stored no sign-ins, so failed-sign-in detection
+worked only on documents you stored yourself in a particular shape.
+
+Behaviour changes:
+
+- **The monitor's index names come from its options, not from the client.**
+  `SecurityMonitoringOptions.Indices` names an index for alerts, threats, sign-ins, security events,
+  monitoring events and threat indicators. Unset names are `{Prefix}-alerts`, `-threats`, `-signins`,
+  `-events`, `-monitoring` and `-indicators`, with `Prefix` defaulting to `excalibur-security`. The client's
+  default index and `DefaultMappingFor<T>` mappings are no longer consulted, and a client with neither works.
+  **Documents the monitor wrote to client-resolved indices before this change are not read any more**; set
+  the names to those indices if you need them. Names Elasticsearch would reject, and two kinds of document on
+  one index, stop the host at start-up.
+- **Failed sign-ins are stored by the monitor, and deleted after a retention period.**
+  `AnalyzeAuthenticationEventAsync` stores each failed sign-in it is handed, under its event identifier, and
+  counts those. With the default threshold of five, the fifth failed sign-in of a user within 30 days is the
+  threat; before, it took five already stored by you plus one more. Sign-ins you stored yourself are no
+  longer counted unless they are in the sign-in index. A failed sign-in's analysis now waits until the
+  sign-in is searchable, up to the index refresh interval (one second by default). **A stored sign-in is
+  personal data**: it carries the user identifier and whatever else you put in the event (IP address, user
+  agent, session identifier, location). The hosted loop deletes stored sign-ins older than
+  `SecurityMonitoringOptions.SignInRetentionPeriod` (default 30 days) on every pass, up to 10,000 per pass,
+  and logs a failed deletion as an error (event id 106704). With monitoring disabled the loop does not run
+  and nothing is deleted.
+- **A stored alert has a status, a claimant and a claim instant.** `SecurityAlert.Status` is `Pending` when
+  generated, `Claimed` while a host processes it, `Processed` once its processing finished (new
+  `SecurityAlertStatus` enumeration, and new `ClaimedBy` and `ClaimedAt`). Alerts stored before this change
+  have no status and are not processed.
+- **An alert is processed at least once and is never lost; responders must be idempotent.** A pass claims a
+  pending alert, runs the response, then records the completion; both writes are conditional on the alert
+  not having changed, so one host holds a claim at a time. A host that stops after claiming, or a response
+  that throws, leaves the alert `Claimed`, and once `SecurityMonitoringOptions.AlertClaimLeaseDuration`
+  (default five minutes) has passed, the next pass on any host processes it. A response can therefore run
+  more than once: after such a stop or failure, or when it outlasts the lease. A repeat starts no earlier
+  than the lease after the claim. Set the lease longer than your slowest response. The lease is measured by
+  Elasticsearch's clock, not the hosts'.
+- **One alert per threat.** An alert's identifier is derived from the threat it reports, and alerts are
+  stored under it, create-only. Generating alerts again over the same window stores nothing new and raises
+  `SecurityAlertGenerated` for nothing; the call returns the alerts that already exist, as stored, with their
+  current status. A threat with no identifier (`Guid.Empty`) still gets a new alert each time.
+- **`SecurityAlertGenerated` is raised after the alerts are stored**, not before, and only for alerts this
+  call created.
+- **Failures now throw.** Both `GenerateSecurityAlertsAsync` overloads throw `InvalidOperationException` when
+  an alert is not stored; the overload taking threats used to return an empty list on any error.
+  `ProcessSecurityAlertsAsync` throws when the read of claimable alerts fails or a claim or completion is
+  refused for a reason other than the alert having changed. The hosted loop logs a failed pass as an error
+  (event id 106703) and continues after `MonitoringInterval`; it no longer ends on the first exception.
+- **Alert generation reads every threat in the window**, in pages of 100, instead of the first 100 in no
+  defined order. There is no upper bound: a wider window reads more.
+- **The risk calculation says when its read was cut.** `CalculateSecurityRiskAsync(RiskCalculationRequest, ...)`
+  still reads at most 1000 security events of the last 24 hours; when more match it now logs a warning.
+
+Also fixed:
+
+- **An index move behind an alias failed the first time.** `ProjectionRebuildRequest.ForIndexMove` uses
+  aliasing by default, and the rebuild failed with "The authoritative alias state could not be read" whenever
+  the alias did not exist yet. It now creates the alias on the first move and moves it on later ones.
+  `IIndexAliasManager.GetAliasesAsync` returns an empty list for a name nothing carries, where it threw. A
+  rebuild whose alias cannot be created now finishes as failed; it used to report success without the alias.
+- **Monitored operations carried no index or document label.** `IResilientElasticsearchClient` registered by
+  `AddMonitoredResilientElasticsearchServices` read both by reflection from a member the client library no
+  longer has, so traces, metrics and request logs had neither, on every host. They are now read from the
+  request's own properties. A request that names no index (for example a bulk request naming its index per
+  operation) still carries no label. The package no longer raises any trim or Native AOT diagnostic when
+  published whole; it raised twenty.
+- **The monitored client can be registered under Native AOT.** New overload
+  `AddMonitoredResilientElasticsearchServices(client, options)` takes a built client and an options object
+  and binds nothing. The overloads taking `IConfiguration` bind by reflection and are annotated so; on a
+  trimmed or Native AOT host, where binding leaves the settings unset, start-up now fails with a message
+  naming the registrations to use instead, where it said only that a connection target was required.
+- **Configured resilience settings were ignored.** The retry and circuit-breaker pipeline was built from
+  default settings whatever `ElasticSearch:Resilience` said, and `AddResilientElasticsearchServices(client,
+  options)` discarded the options it was handed. Both now build the pipeline from what was configured.
+  **If you had configured values, they take effect now**: check your retry counts, delays and breaker
+  thresholds.
+- **Logged and traced bodies changed.** A request body is now the request as the client serializes it. A
+  response body is the bytes Elasticsearch sent, and is recorded only when the client captured them
+  (`DisableDirectStreaming`); without that, no response body is recorded. The request log no longer has a
+  `RouteValues` entry; it was always empty.
+- **An Elastic Cloud identifier was used as a URL.** With `ElasticSearch:CloudId` set,
+  `AddElasticsearchServices` now connects to the deployment the identifier names, and refuses to build the
+  client without credentials (`Connection:ApiKey`, `Base64ApiKey`, or `Username` and `Password`). The
+  builder has a new overload, `es.CloudId(cloudId, credentials)`; `es.CloudId(cloudId)` without credentials
+  now throws `InvalidOperationException` from `AddExcaliburElasticSearch`, where it registered a client that
+  could not connect.
+- **The package README's examples did not compile.** Every C# example in it is now compiled against the
+  source and every configuration example is bound to the options with unknown keys refused, on every test
+  run.
+
+What was verified natively (win-x64): a published Native AOT executable hands the monitor five failed
+sign-ins, gets the threat on the fifth, generates one alert, reads it stored as `Pending`, processes it once
+with one automated response, reads it stored as `Processed`, and processes nothing on a second pass;
+processes an alert left `Claimed` with an expired lease; stores no second alert when alerts are generated
+again; registers the monitored client through the new overload and reads the index and document labels of a
+monitored delete; is refused by the configuration-bound registration with the new message; and completes an
+index move into an alias that did not exist. What was not: the two-host and takeover cases, the failure
+paths, sign-in retention; a linux-x64 publish.
+
+### Changed: ASP.NET Core endpoint helpers gain a path that needs no reflection; the GCS cold event store says it cannot run under Native AOT
+
+**`Excalibur.Dispatch.Hosting.AspNetCore`: two families of endpoint helpers are now safe to call from a
+trimmed or Native AOT application.**
+
+- `DispatchPostBodyAction<TRequest, TAction, TResponse>` and `DispatchPostBodyAction<TAction, TResponse>` no
+  longer carry `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. Where reflection-based serialization
+  is available they bind as before. On a trimmed or Native AOT host they read the body and write the
+  response through the JSON metadata registered with `ConfigureHttpJsonOptions`; a request with no body, a
+  malformed body or a JSON `null` is answered 400, a body with a non-JSON content type 415, and nothing is
+  dispatched. OpenAPI metadata inferred from a handler signature is not produced on that host.
+- Eight new overloads take a binder, `Func<HttpContext, CancellationToken, ValueTask<TMessage>>`, in place of
+  a reflectively bound request type: `DispatchPostAction<TAction>`, `DispatchPostAction<TAction, TResponse>`,
+  `DispatchGetAction<TAction, TResponse>`, `DispatchPutAction<TAction>`, `DispatchPutAction<TAction, TResponse>`,
+  `DispatchDeleteAction<TAction>`, `DispatchDeleteAction<TAction, TResponse>` and `DispatchPostEvent<TEvent>`.
+  They bind nothing by reflection and behave the same on every host.
+- **A type with no JSON metadata now stops the application while endpoints are mapped.** The body helpers
+  need metadata for the request type, and every one of these helpers that writes the response for you needs
+  it for `TResponse`. Mapping throws `InvalidOperationException` naming the type and the route. Supply a
+  `responseHandler` to write a response type yourself.
+- The overloads that bind a request type with `[AsParameters]` are unchanged and still declare both
+  requirements. Use the binder overload of the same name in an application you trim or publish as Native AOT.
+
+**`Excalibur.EventSourcing.Gcs`: not supported under Native AOT, and now says so.** A Native AOT publish and
+run showed the Google Cloud Storage client library building each request by reflection: the first storage
+call failed with a request parameter reported as missing. The package now declares itself not AOT
+compatible, `UseGcsColdEventStore` carries `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`, and on a
+host without dynamic code it throws `PlatformNotSupportedException` naming the package during registration.
+A project that calls it with trim or AOT analysis on now gets a build warning at that call. Use
+`Excalibur.EventSourcing.AwsS3` or `Excalibur.EventSourcing.AzureBlob` in a Native AOT application.
+
+**Requirements that were suppressed inside the framework are now declared or removed.**
+
+- `Excalibur.Data.CosmosDb`: the projection store no longer disables the trim and AOT analyzers for its
+  whole file. Three private members that serialize the projection now declare the requirement their callers
+  already declared; no public member changed.
+- `Excalibur.A3`: `ActivityAudit<TRequest, TResponse>` builds its audit serializer options on first use,
+  inside the member that declares the reflection requirement, instead of in a static initializer that ran
+  for every closed type.
+- `Excalibur.Jobs`: the Quartz adapter's lookup of a job type by name is removed from a Native AOT
+  application even when the assembly is kept whole. It already returned nothing there.
+- `Excalibur.EventSourcing`: the materialized-view registration record declares the members it needs from a
+  builder type on its constructor parameter as well as on its property.
+- **Configuration binding is generated code in 55 more packages.** They now use the configuration binding
+  source generator, so the `BindConfiguration` path of their registration builders no longer reflects over
+  the options type, and the 229 suppressions that marked those calls as reflective are gone. Each package
+  builds with the trim and AOT analyzers as errors and none of those suppressions. Nine packages keep the
+  reflective binder and their suppressions, because the generator cannot bind a member of their options type
+  or the same member reaches other reflection: `Excalibur.Cdc.CosmosDb`, `Excalibur.Cdc.DynamoDb`,
+  `Excalibur.Cdc.Firestore`, `Excalibur.Compliance.Aws`, `Excalibur.Compliance.Azure`,
+  `Excalibur.Data.DynamoDb`, `Excalibur.EventSourcing.SqlServer`, `Excalibur.Saga` and
+  `Excalibur.Dispatch.Hosting.Serverless.Abstractions`. `Excalibur.Domain` keeps it too: generated binding
+  code would make the domain package reference the configuration packages directly.
+- **Three option members changed from `init` to `set` so that configuration still reaches them.** Generated binding code assigns nothing to an `init`-only property when it binds an existing options instance, which is what `BindConfiguration` does, and reports nothing when it skips one; the reflection binder set them. The members are `OpenSearchConfigurationOptions.Url` and `OpenSearchConfigurationOptions.Urls` in `Excalibur.Data.OpenSearch`, and `EncryptionOptions.ExcludedMessageTypes` in `Excalibur.Security`. With the binder switched and these members still `init`-only, a value configured for them was ignored: the OpenSearch registration then failed validation for a missing connection target, and the encryption exclusion list was left unset with no error. Code that sets these members in an object initializer is unaffected. An architecture test now binds every options type that generated code binds, once through each binder with every member configured, and fails on any member whose configured value is lost.
+
+**Handler promotion in a trimmed application.** `AutoPromoteStatelessHandlersToSingleton` was measured in an
+application published trimmed and not ahead-of-time compiled: handlers holding per-message state kept one
+instance per dispatch and a stateless handler was shared. No code changed; the documentation now states
+which publish modes the proof is valid in.
+
+Not changed, and worth knowing: the `[AsParameters]` endpoint helpers have no reflection-free equivalent of
+their request binding, by design; `Excalibur.Data.Firestore` and `Excalibur.Caching`, which declare
+themselves not AOT compatible, still contain suppressed reflection that a publish reports against those
+assemblies; and the GCS provider has not been run in a trimmed, non-AOT application.
+
+### Fixed: erasure could certify over a legal hold, destroy a key after losing its claim, wait forever on a re-provisioned key, and complete with nothing recorded for a key
+
+Four defects in erasure execution, in `Excalibur.Compliance` and its SQL Server and PostgreSQL stores.
+
+- **A legal hold placed against the last key was never read.** The hold was read before each key and not
+  after the last one, so a hold committed between that read and the key's destruction was seen by nothing
+  and the erasure completed with a certificate. A single-key data subject is always the last key. The hold
+  is now read again after the last key, before any outcome is recorded, and before a request that was
+  awaiting its provider's destruction is completed. A hold found then ends the run `PartiallyCompleted`,
+  naming the hold and the key handles already destroyed, and erasure contributors are not run. **This does
+  not undo a destruction already sent to the key provider.** It stops the framework certifying a clean
+  erasure over the hold.
+- **Where legal holds and erasure requests are in one database that both connection strings name, a hold
+  that commits before a key's destruction decision now blocks that key.** In separate databases this
+  ordering does not exist; see the package's `ARCHITECTURE.md`.
+- **An executor that lost its claim kept destroying keys.** It is now refused before its next key is sent
+  for destruction and returns the new `ErasureExecutionOutcome.Superseded`. One key provider call can still
+  follow a lost claim, for a key staged just before the claim was lost; the outcome names it.
+- **A key handle re-provisioned after its destruction was scheduled left the request
+  `AwaitingKeyDestruction` forever.** Confirmation now asks about the generation that was staged. A key
+  provider that implements the new `IKeyGenerationDestructionStatusProvider` completes the request; with
+  one that does not, the handle is recorded `CannotBeConfirmed` and the request ends `PartiallyCompleted`.
+  Of the shipped providers only the in-memory one implements it.
+- **A key that was already deleted-but-recoverable when an erasure reached it left no record, and the
+  request could still complete.** Every enumerated handle now ends with an outcome on
+  `ErasureStatus.HandleOutcomes`, and a request completes only when each is `Destroyed` or `Absent`.
+
+**Breaking, for a custom `IErasureStore`:** `StageKeyDestructionAsync` and `RecordKeyDestroyedAsync` take a
+`claimIdentity` and return `ErasureJournalWriteOutcome`; `RecordHandleOutcomeAsync` is new;
+`GetStagedKeyGenerationsAsync` returns the intents of every request of the same data subject.
+
+**Schema:** apply `011_AddErasureHandleOutcomes.sql` (SQL Server) or `010_AddErasureHandleOutcomes.sql`
+(PostgreSQL). The erasure store refuses to start without the new column.
+
+### Fixed: under Native AOT the Elasticsearch outbox store could not read its own messages through a client it did not build; `ElasticsearchOutboxSerializer` is removed
+
+On a Native AOT host `ElasticsearchOutboxStore` worked only with the client `UseElasticSearch` builds for a
+node address. With any other client (one passed to `Client` or `ClientFactory`, one already registered, or a
+store constructed directly or registered with `AddElasticsearchOutboxStore`) it stored a staged message and
+could then do nothing with it. Measured with a published native executable that never calls
+`UseElasticSearch`, against a real Elasticsearch 9.0.0, through public API only: the claim read threw, and so
+did the sent, failed and dead-letter marks with and without a claim, the scheduled-message read and the
+statistics read. The failed-message read returned nothing and cleanup deleted nothing. Twenty of twenty-three
+checks failed. Nothing was delivered. A header value of an application type was stored as an empty object
+(`"headers":{"order":{}}`) and the write reported success, in that executable and in one that does call
+`UseElasticSearch`. Hosts where reflection-based serialization is available were not affected.
+
+The store now serializes its own document with source-generated metadata and sends and reads the JSON through
+the client's transport, as the Elasticsearch inbox store does. The client supplies the connection,
+authentication and node pool and nothing else, so the store behaves the same with every client. Field names
+and value formats in the index are unchanged; an existing index needs no migration.
+
+**Removed: `ElasticsearchOutboxSerializer` and `ElasticsearchOutboxSerializer.Create`.** They built a source
+serializer for the client, and the store no longer uses the client's source serializer. Delete the
+`sourceSerializer:` argument that called `ElasticsearchOutboxSerializer.Create` from your
+`ElasticsearchClientSettings`; a client needs no outbox-specific configuration. If you passed it generated
+metadata for your own header types, pass the same metadata to `SourceSerializer(...)` on the builder, or set
+the new `ElasticsearchOutboxOptions.HeaderTypeInfoResolver`.
+
+**Added: `ElasticsearchOutboxOptions.HeaderTypeInfoResolver`.** JSON metadata for your own types used as
+message header values, for a trimmed or Native AOT host. `IElasticSearchOutboxBuilder.SourceSerializer(...)`
+sets it, and now applies to a client you supply as well as to one the package builds. Use the property when
+you construct the store yourself or register it with `AddElasticsearchOutboxStore`.
+
+**What you must know on a trimmed or Native AOT host: a header value of your own type is refused unless you
+supply its metadata.** Strings, numbers, booleans, dates, GUIDs, JSON values and nested dictionaries and lists
+of those are stored. A header value of any other type makes `StageMessageAsync` throw `NotSupportedException`
+naming the type, and nothing is stored, unless `HeaderTypeInfoResolver` covers the type. Through the client the
+package builds this was already a refusal, raised as the client's `UnexpectedTransportException` wrapping that
+exception; it is now the `NotSupportedException` itself. Through any other client it was the empty object
+described above.
+
+**Behaviour changes on every host.**
+
+- The client `UseElasticSearch` builds for `NodeUri`, `NodeUris` or `CloudId` now has default settings. If you
+  resolve that `ElasticsearchClient` from the container to store documents of your own in a Native AOT
+  executable, and relied on the metadata given to `SourceSerializer(...)` reaching its source serializer, build
+  the client yourself with your source serializer and pass it to `Client(...)`.
+- Where reflection-based serialization is available, a header value of your own type staged through the client
+  the package builds is serialized by reflection. It used to be refused unless you supplied metadata. A client
+  you supplied always behaved this way.
+- Failure messages from the store carry the transport's debug text instead of the server's one-line reason.
+- `GetAllTenantsFailedMessagesAsync` compares its `olderThan` cutoff, and `GetAllTenantsScheduledMessagesAsync`
+  its `scheduledBefore` bound, as the instant each denotes. They used to send the local clock reading without
+  its offset, which is the same instant only for a value expressed in UTC.
+
+What was verified: natively (win-x64, real Elasticsearch 9.0.0), with the client the package builds and with a
+default client in a second executable that never references the package's registration, the store stages,
+claims, marks sent, failed and dead-lettered with and without a claim, reads scheduled and failed messages,
+reports statistics and cleans up, each stored document was read back over HTTP with its fields, and a header
+value of an uncovered type is refused by name with nothing stored. A header value of an application type with
+supplied metadata is stored and read back natively through the builder. The publish raises no trim or AOT
+diagnostic on a framework type. On a managed host the stored bytes of a staged, scheduled, claimed, sent,
+failed and dead-lettered message and of the four completions that name a claim are pinned against a real
+Elasticsearch through both kinds of client, and were captured before the change. What was not: a linux-x64
+publish; `HeaderTypeInfoResolver` set directly on the options in a native executable (the builder path, which
+sets the same property, was); the reflection-based `EnqueueAsync`, which serializes the message payload by
+reflection and keeps its trimming annotations.
+
+### Fixed: Elasticsearch security alert generation from stored threats did not work on any host
+
+`IElasticsearchSecurityAlerting.GenerateSecurityAlertsAsync(SecurityAlertRequest, ...)` never returned an
+alert, on a managed host or under Native AOT. It sent a search with an empty query, which Elasticsearch
+refuses, and reported the refusal as "no threats". Had the query been sent it would still have found
+nothing: no part of the package stored a detected threat, the time filter named a field a threat does not
+have, and it used only the length of the requested window, not its start and end.
+
+What works now, measured against a real Elasticsearch on a managed host: when
+`AnalyzeAuthenticationEventAsync` detects a threat it stores it, and an alert request returns alerts for the
+stored threats detected between its `StartTime` and `EndTime` that match its event types and target systems.
+
+Behaviour changes:
+
+- **A detected threat is stored**, in the index your `ElasticsearchClient` resolves for `DetectedThreat`
+  (`DefaultMappingFor<DetectedThreat>`, otherwise the client's default index). The monitor creates that
+  index if needed and declares `threatId`, `threatType` and `source` as `keyword` and `detectedAt` as `date`.
+  If Elasticsearch does not store the threat, `AnalyzeAuthenticationEventAsync` throws
+  `InvalidOperationException` after raising `ThreatDetected`.
+- **A failed search throws instead of looking like an empty result.** `GenerateSecurityAlertsAsync` throws
+  `InvalidOperationException` when the threat search fails, and
+  `CalculateSecurityRiskAsync(RiskCalculationRequest, ...)` throws it when the security-event search fails,
+  where it used to report low risk. A failed sign-in read sets `HasError` on the analysis result, where it
+  used to count as zero failed sign-ins. An index that does not exist yet is still read as empty.
+- **`StartTime` and `EndTime` of an alert request are now the window searched.** Before, only their
+  difference was used, measured back from the present.
+- **Every read of the monitor is confined to one index**: the index your client resolves for
+  `DetectedThreat`, `AuthenticationEvent`, `ElasticsearchSecurityEvent` or `SecurityAlert`. They used to
+  search every index in the cluster, so an unrelated document could be counted as a failed sign-in or make
+  the risk calculation throw. **If you store sign-ins or security events for the monitor to read, they must
+  now be in the index the client resolves for `AuthenticationEvent` or `ElasticsearchSecurityEvent`.** Map
+  each of these types to its own index; without a mapping they all use the client's default index.
+
+Not changed by that fix, and changed since: at that point the package stored no sign-ins, so detection
+needed yours; `ProcessSecurityAlertsAsync` found no alert the package stored, because it looked for a
+`status` field a stored alert did not have; and none of it had been run on a published Native AOT
+executable. All three have since been addressed, and the index a monitor document lives in is now named by
+the monitor's options rather than resolved by the client: see "Fixed: Elasticsearch security alerts were never processed, the monitor's indices depended on the client, and other defects in `Excalibur.Data.ElasticSearch`".
+
+### Fixed: under Native AOT, the Elasticsearch inbox stored entries without their fields and could not read them; the Elasticsearch outbox no longer stores a staged message empty
+
+**Inbox.** On a Native AOT host `ElasticsearchInboxStore` reported success while storing each entry with
+only its `status` field. Measured with a published native executable against a real Elasticsearch 9.0.0,
+through public API only: an entry created with a payload and metadata was stored as `{"status":0}`, so the
+message id, the handler, the message type, the payload and the metadata were not stored at all. A first-writer
+processed mark, a claim and a lease kept only the fields that are numbers or are written by the lease script.
+Every read of an entry threw (`GetEntryAsync`, `IsProcessedAsync`, `MarkProcessedAsync`, `MarkFailedAsync`,
+`ReleaseAsync`, the all-entries read), and the failed-entry read threw before it reached Elasticsearch.
+Completing or failing a lease threw with a client whose source serializer covers only your own types. The
+first-writer checks themselves (`TryMarkAsProcessedAsync`, `TryClaimAsync`, `TryAcquireLeaseAsync`) still
+refused a second writer, because they depend on the document identifier and not on its content. Hosts where
+reflection-based serialization is available were not affected.
+
+The store now serializes its entry with source-generated metadata and sends and reads the JSON itself, so
+what is stored no longer depends on how the `ElasticsearchClient` was configured. Field names and value
+formats in the index are unchanged; an existing index needs no migration.
+
+**What you must know on a trimmed or Native AOT host: inbox metadata values of your own types are refused.**
+Strings, numbers, booleans, dates, GUIDs, JSON elements and nested dictionaries and lists of those are
+stored. A metadata value of any other type makes `CreateEntryAsync` throw `NotSupportedException` naming the
+type, and nothing is stored. Where reflection is available nothing changes.
+
+**Outbox.** `ElasticsearchOutboxStore` leaves its document to the client's source serializer. A client the
+package builds for you (`NodeUri`, `NodeUris`, `CloudId`) carries the package's generated metadata, and was
+measured natively to store and read every field. A client you build without
+`ElasticsearchOutboxSerializer.Create` does not, and in a native executable that never called
+`UseElasticSearch` (a store constructed directly, or registered with `AddElasticsearchOutboxStore`),
+`StageMessageAsync` reported success and stored `"_source": {}`; the claim read then returned nothing and no
+error was raised anywhere. The store now keeps its document's members itself, so the same executable stores
+the staged message with its fields. At that point such a client still could not read on a Native AOT host:
+the claim read, the sent and failed marks and the statistics read threw there. That is fixed by the entry
+titled "under Native AOT the Elasticsearch outbox store could not read its own messages through a client it
+did not build": the store now serializes its own documents, any client works, and
+`ElasticsearchOutboxSerializer` is removed. Header values of your own types are covered by
+`ElasticsearchOutboxOptions.HeaderTypeInfoResolver` or the builder's `SourceSerializer(resolver)`.
+
+On every outbox client, `GetAllTenantsFailedMessagesAsync` with a retry limit threw on a Native AOT host
+before it reached Elasticsearch. It now sends the same bound in a form the client can serialize there; which
+messages it returns is unchanged.
+
+**Behaviour changes on every host.** Failure messages from the inbox store carry the transport's debug text
+instead of the server's one-line reason. The inbox failed-entry read compares its `olderThan` cutoff as the
+instant it denotes; it used to send the cutoff's local clock reading without its offset, which is the same
+instant only for a cutoff expressed in UTC.
+
+What was verified: natively (win-x64, real Elasticsearch 9.0.0), every inbox write path stores its fields
+and every inbox read returns them, with a default client and with a client whose source serializer knows
+only the application's types; an uncovered metadata value is refused and nothing is stored; the outbox
+stores and reads a message whole with a package-built client; and, in an executable that never references
+the registration, a default client stores the staged message whole and its reads throw. The publish raises
+no trim or AOT diagnostic on a framework type. On a managed host, the stored bytes of the inbox entry on
+each write path and of a staged outbox message are pinned against a real Elasticsearch, captured before the
+change. What was not: a linux-x64 publish; the outbox's scheduled-message read, dead-letter transition and
+claim-scoped completions natively. `Excalibur.Data.OpenSearch` remains not compatible with Native AOT:
+measured the same way against a real OpenSearch 2.16.0, every write and read through its dead-letter
+handler, materialized-view store, persistence provider and projection store throws, and nothing is stored.
+
+### Fixed: under Native AOT, the other documents the ElasticSearch package stores for itself were stored empty or could not be read
+
+On a Native AOT host the dead-letter handler, the security monitor, the materialized-view store, the
+projection error handler and the projection rebuild manager reported success while storing their own
+documents as `"_source": {}`. Measured with a published native executable against a real Elasticsearch
+9.0.0, document by document: the dead letter, the security monitoring event, the materialized view, the
+projection error record (single and bulk) and the rebuild operation were each stored empty. The reads failed
+too. Reading a security audit event threw, so audit search, integrity validation and archival all failed;
+reading a materialized view or its position threw; the rebuild status read threw; the projection error read
+returned nothing; the monitor's risk calculation threw and its count of failed sign-ins silently read as
+zero. The security audit event itself and the materialized-view position were stored whole and are
+unchanged. Hosts where reflection-based serialization is available were not affected.
+
+These components now serialize their own documents with source-generated metadata and send and read the JSON
+themselves, so what is stored no longer depends on how the `ElasticsearchClient` was configured. Field names
+and value formats in the index are unchanged; an existing index needs no migration.
+
+**What you must do on a trimmed or Native AOT host: give the dead-letter handler metadata for your document
+types.** A dead letter carries your document. Set `ElasticsearchDeadLetterOptions.PayloadTypeInfoResolver`
+(new) to a source-generated `JsonSerializerContext` covering every type you pass to
+`HandleDeadLetterAsync`. Without it, or for a type it does not cover, the handler throws
+`NotSupportedException` naming the type and stores nothing; it no longer stores an empty document. Where
+reflection is available the property is not consulted and nothing changes. Likewise, a metadata or context
+value of one of your own types in a projection error or a rebuild request is refused by name on such a host;
+strings, numbers, booleans, dates, GUIDs, JSON elements and nested dictionaries and lists of those are
+stored.
+
+**Behaviour change on every host: a monitoring event Elasticsearch does not accept now throws.**
+`MonitorSecurityEventAsync` used to log success whatever Elasticsearch answered. It now throws
+`InvalidOperationException` when the write is not accepted.
+
+What was verified: natively (win-x64, default client settings, real Elasticsearch 9.0.0), each document above
+is stored with its fields and the component's own read returns it, through public API only; an uncovered
+dead-letter type is refused and nothing is stored; the publish raises no trim or AOT diagnostic on a
+framework type. On a managed host, the stored bytes of every document are pinned against a real
+Elasticsearch, captured before the change. What was not: a linux-x64 publish; the repositories and the
+persistence provider, which store your own document type through your client; and alert generation from
+stored threats, which reads nothing on any host because the search it sends is malformed, so the alert it
+would store is pinned on a managed host only. Also found and not changed: a projection rebuild that switches
+an alias fails when the alias does not exist yet, on every host.
+
+### Fixed — contract versioning honours `BypassVersionCheckForTypes`, and a logger that returns no scope no longer fails every event
+
+`ContractVersionCheckOptions.BypassVersionCheckForTypes` was read by nothing, so a type listed there was
+checked like any other. It is now honoured: an entry matches a message whose runtime type has that simple
+name or that full name, compared ordinally, and such a message is passed on without a version check. A
+derived type is not matched by its base type's name.
+
+Separately, the middleware threw on every event when the logging provider returned no scope from
+`BeginScope`, which the logging contract allows. It now carries on without one.
+
+### Fixed — `UseContractVersioning()` works with no other registration
+
+`dispatch.UseContractVersioning()` on its own failed when the pipeline was built: nothing registered the
+version service the middleware needs. The only registration was inside `AddDefaultDispatchPipelines`,
+which is marked as unsafe for trimming and Native AOT. The call now registers the middleware and the
+built-in version service itself. Both are replaceable: register your own `IContractVersionService` to
+apply a richer compatibility rule. The built-in one allows every version until `SupportedVersions` is set,
+then allows exactly the listed versions.
+
+### Fixed — selecting a pipeline profile no longer discards middleware you added yourself
+
+Selecting a profile cleared every middleware already added to that pipeline. `AddDefaultDispatchPipelines`
+selects the built-in default profile, which seats nothing, so a control added with a `Use…` call on the
+dispatch builder (for example `UseContractVersioning()`) was removed with no error and no log, whichever
+of the two was registered first. A host configured that way ran none of the middleware it had asked for:
+with contract versioning, an event whose `[ContractVersion]` was outside `SupportedVersions` was handled.
+
+A profile is now a baseline. Selecting one replaces what an earlier profile selection seated and keeps every
+middleware added explicitly. `Clear()` still removes everything. If you relied on a profile selection to
+remove middleware you had added, call `Clear()` before selecting it.
+
+The default profile is still empty by design: `AddDefaultDispatchPipelines` on its own runs no contract
+versioning, validation or authorization. Add the control, or select a profile that names it.
+
+### Fixed — contract versioning on Native AOT did not see a version stated in a property
+
+`ContractVersionCheckMiddleware` found the version of a message that neither implements `IVersionedMessage`
+nor carries `[ContractVersion]` by looking for a public property named `Version` or `ContractVersion` through
+reflection. A Native AOT or trimmed publish does not keep that property metadata for a message type, so the
+lookup found nothing and the message was treated as unversioned: with `RequireExplicitVersions` at its default
+of `false`, an event carrying a version your `IContractVersionService` would have refused reached its handler.
+The same event was refused on a host with reflection.
+
+- **Added.** `ContractVersionCheckOptions.ReadVersionFrom<TMessage>(Func<TMessage, string?>)` declares how a
+  message type's version is read, without reflection. It is consulted after the version header,
+  `IVersionedMessage` and `[ContractVersion]`, and before the property lookup.
+- **Changed.** On a host without dynamic code, the first event that yields no version and has no such property
+  visible logs one warning per process (event id 31304) naming the trim-safe sources.
+- **Unchanged.** The property lookup still runs, and still works wherever the property metadata is present.
+- **What to do.** If you publish trimmed or as Native AOT and a message type states its version only in a
+  `Version` or `ContractVersion` property, declare a reader for it, implement `IVersionedMessage`, or apply
+  `[ContractVersion]`. Set `RequireExplicitVersions = true` if an event with no discoverable version must be
+  refused rather than passed on.
+
+### Changed (BREAKING) — a legal-hold check takes the instant that lapse is judged against
+
+`ILegalHoldService.CheckHoldsByHashAsync` and `ILegalHoldService.CheckHoldsAsync` take a required
+`DateTimeOffset lapseEvaluatedAt` immediately before the cancellation token. `LegalHoldService` carries the
+same change.
+
+- **What to pass.** One instant per logical operation. A single check passes the current time from your
+  `TimeProvider`, which reproduces the previous behaviour. An operation that checks more than once passes the
+  instant it took before its first check to every later check.
+- **What it pins.** Only whether an observed hold had already lapsed: a hold whose `ExpiresAt` is at or before
+  the instant is not reported.
+- **What it does not pin.** Which holds are read. The store is queried fresh on every call, so a hold created
+  after the instant is still reported.
+- **If you implement `ILegalHoldService`.** Add the parameter and judge expiry against it instead of your own
+  clock. Do not use it to exclude holds created after it.
+
+An erasure now takes one instant before its first hold check and passes it to every check in that execution,
+including the check before each key it destroys. Previously each check read the clock again, so a hold could be
+in force before one key and lapsed before the next. A hold placed while an erasure is running still stops it at
+the next key, exactly as before.
+
+### Fixed: under Native AOT, ElasticSearch projection management stored its own documents empty
+
+On a Native AOT host `SchemaEvolutionHandler` and `EventualConsistencyTracker` reported success while storing
+their own documents as `"_source": {}`. Measured with a published native executable against a real
+Elasticsearch 9.0.0: the schema-history document, the migration-history document and the consistency-tracking
+write-event document were each stored empty, and `GetSchemaHistoryAsync` returned no versions. The read-event
+and checkpoint documents are written by the same code and were not measured separately before the fix. Hosts
+where reflection-based serialization is available were not affected.
+
+These components now serialize their own documents with source-generated metadata and send the JSON
+themselves, so what is stored no longer depends on how the `ElasticsearchClient` was configured. A client you
+construct yourself needs no source serializer and no type metadata for them. Field names and value formats in
+the index are unchanged; an existing index needs no migration.
+
+What was verified: natively (win-x64, default client settings, real Elasticsearch 9.0.0), each of the five
+documents is stored with its fields and the framework's own reads return what was written, through the public
+API of both components; the publish raises no trim or AOT diagnostic on a framework type. On a managed host,
+the stored bytes of every document are pinned against a real Elasticsearch. What was not: a linux-x64 publish,
+and the other components of this package that hand a document to the client's source serializer
+(repositories, the dead-letter handler, security auditing and monitoring, materialized views, the rebuild
+manager, the projection error handler), which have not been measured under Native AOT.
+
+**Behaviour change on every host: a history write that fails now throws.** `RegisterSchemaVersionAsync` used
+to log a warning and return when Elasticsearch did not accept the write, so the caller was never told the
+version was not recorded. It now throws `InvalidOperationException` naming the projection, the version and the
+index. `ExecuteMigrationAsync` does the same when the migration result cannot be recorded; the plan's steps
+have already run at that point and are not undone, and the message says so. Code that relied on either call
+returning after a failed write needs to handle the exception.
+
+Also in this path: `SchemaVersionRegistration.Schema` is an `object`. A `JsonElement`, a `JsonDocument` or a
+`string` is now converted to JSON without reflection on every host. Any other object is still serialized by
+reflection where that is available; on a host where it is not, registering one is refused with a
+`NotSupportedException` naming the type. The native publish raises no trim or AOT diagnostic on this path.
+
+### The SQL Server dead-letter queue can serialize your message types without reflection
+
+`SqlServerDeadLetterQueueOptions.PayloadTypeInfoResolver` is new. The queue stores each dead-lettered
+message as JSON, and the message types are yours, so the framework cannot generate their JSON metadata.
+On a trimmed or Native AOT host, set the property to a resolver that covers every message type you
+dead-letter, typically your own source-generated `JsonSerializerContext`:
+
+```csharp
+services.Configure<SqlServerDeadLetterQueueOptions>(o => o.PayloadTypeInfoResolver = MyMessagesJsonContext.Default);
+```
+
+Where reflection-based serialization is available nothing changes: it is still used, the property is not
+consulted, and the stored JSON is the same. Where it is not available, a message whose type the resolver
+does not cover is refused with a `NotSupportedException` naming the type. Dead-letter metadata and replay
+no longer use reflection on any host; a replay handler still receives the stored payload as a `JsonElement`.
+
+Verified by a published Native AOT executable against a real SQL Server (`tests/harnesses/ConsumerTypeJsonAotProbe`):
+a covered type is stored in camel case with its metadata, replay hands the handler the stored JSON, a message
+declared as `object` is stored by its runtime type, and an uncovered type is refused by name with nothing stored.
+The publish raises no trim or AOT diagnostic on a framework type; the SQL Server driver raises its own.
+
+### Fixed — work a handler started and did not await could dispatch under another message's tenant
+
+On a host that registered `IMessageContextAccessor`, work a handler started and did not await could, in one
+ordering, dispatch as a child of a different message and carry that message's tenant, user and correlation,
+with no error. The ordering: the leftover work dispatches a message while its handler is still running; that
+dispatch is still in progress when the handler returns and the pooled context is handed to the next
+message; the dispatch then finishes, and the next context-free dispatch from the same work is a child of the
+next message. The dispatcher now puts back exactly the ambient value the work held before each dispatch, so
+once the handler's message has finished, a context-free dispatch from leftover work starts a new root with
+no tenant. Awaited work is unaffected.
+
+Two limits are now stated in the dispatch guarantee document rather than implied. A read of the ambient
+context already in progress when the context is recycled can observe the next message's values. A reference
+to the context object itself (the handler's `IMessageContext` parameter, or one read from the accessor and
+kept) is the pooled instance: once it has been handed to another message it reads and writes that message's
+context and nothing detects it. Work that outlives its handler takes a child created with
+`context.CreateChildContext()` **before the handler returns**, or copies the values it needs.
+
+### Fixed — a context's own service provider is no longer bypassed on what it says about itself
+
+Handler activation sent a dispatch to the host's root provider whenever the context's provider implemented
+`IServiceProviderIsService` and answered `false` for `IServiceProvider`. A container that answers that way
+while holding the handler had the handler activated from the root instead, with no error. Only the
+framework's own placeholder (the provider a `MessageContext` built without one carries) is now sent to the
+root, recognised by reference; every other provider is attempted first and the root is the fallback, as
+before. The `GetService` and `IsService` calls this made on every activation are gone.
+
+**What changes for you.** A hand-written provider on the context that implements `IServiceProviderIsService`,
+answers `false`, and holds no handlers was previously skipped at no cost. It is now attempted and the root
+is the fallback, which costs a thrown and caught exception on every dispatch. If your provider holds no
+handlers, leave it off the context.
+
+### Changed — `WithMetadataSerialization` is found without an extra `using` (breaking for code naming its class)
+
+`OutboxMetadataSerializationBuilderExtensions` moved from `Excalibur.Outbox` to
+`Microsoft.Extensions.DependencyInjection`, where every other outbox and event-sourcing builder extension
+already lives. `outbox.WithMetadataSerialization(...)` now resolves wherever the builder is in scope. Code
+that calls the extension method is unaffected; code that names the static class must change its namespace.
+
+### Changed — metadata and header dictionaries are written without reflection on trimmed and Native AOT hosts
+
+A snapshot's metadata, an inbox entry's metadata and an outbound message's headers are dictionaries whose
+values are typed `object`. Several stores wrote them with the reflection-based JSON serializer and silenced
+the trimming and ahead-of-time warnings in our own build, so a trimmed or Native AOT host published without
+a warning and then met a reflective serializer at its first write. That is fixed for:
+
+- snapshot metadata in the SQL Server, PostgreSQL, Oracle, Redis and MongoDB snapshot stores, and in the
+  public `SaveSnapshotRequest` constructors of the three relational packages;
+- inbox entry metadata in the SQL Server and Oracle inbox stores;
+- outbox headers converted by `OutboxMessage.FromOutboundMessage`, which the Oracle and PostgreSQL outbox
+  stores use. (The SQL Server outbox store registered without `OutboxMetadataSerialization` is unchanged: it
+  already refuses to start on a host without reflection and names the overload to use.)
+
+**A host with reflection available is unchanged**: the same serializer runs and the stored JSON is
+byte-identical. Where dynamic code or reflection-based serialization is unavailable (Native AOT, or
+`JsonSerializerIsReflectionEnabledByDefault` set to `false`), those writes now go through generated metadata
+that covers `string`, `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `Guid`,
+`DateTime`, `DateTimeOffset`, `JsonElement` and `null`, and stores the same JSON for them.
+
+**Any other value type fails loudly on such a host.** The write throws the serializer's
+`NotSupportedException`, whose message names the type (`JsonTypeInfo metadata for type '<your type>' was not
+provided by TypeInfoResolver of type ...`). The value is not converted to a string and not dropped. That
+includes arrays, nested dictionaries, enums and your own classes: convert them to one of the listed types
+(a `JsonElement` carries any JSON shape) or supply metadata where the store accepts it:
+
+- the SQL Server snapshot store consults the resolver configured through `EventTypeInfoResolver` on the SQL
+  Server event sourcing registration before its own;
+- the SQL Server outbox store takes an `OutboxMetadataSerialization` at registration.
+
+The PostgreSQL, Oracle, Redis and MongoDB snapshot stores, both inbox stores, and the Oracle and PostgreSQL
+outbox stores do not accept a resolver; on a host without reflection they are limited to the listed types.
+
+**Redis and MongoDB snapshot metadata now reads back as primitives, on every host.** Those two stores
+returned every value as a `JsonElement`. They now return what the relational stores return: a `string`, an
+`int`, `long` or `double` for a number, a `bool`, and a `JsonElement` only for an object or array. Code that
+cast a value read from either store to `JsonElement` must read the primitive instead. A `Guid`, `DateTime`,
+`DateTimeOffset` or `decimal` you stored comes back as the `string` or `double` its JSON denotes, as before
+on the relational stores. The stored bytes did not change, so existing snapshots read normally.
+
+### Fixed — AWS KMS answered a request for key version 1 with a later version
+
+`AwsKmsProvider.GetKeyVersionAsync(keyId, 1)` fell back to the key's current version whenever version 1 had
+no alias of its own, which is the case for a key provisioned before per-version aliases existed. After that
+key had been rotated, the caller received well-formed metadata for version 2 or later. The fallback now
+answers only when the current key is itself version 1; otherwise the lookup returns `null`.
+
+### Fixed — the Cosmos DB event-store change feed could skip events after a stop mid-page
+
+`CosmosDbEventStoreChangeFeedSubscription` checkpointed a feed page's continuation token after handing over
+only part of that page. A process that stopped before the rest was read resumed after the whole page, and
+the events not yet handed over were never delivered, with nothing reporting it. The checkpoint now advances
+only once the last event of a page has been handed over. Delivery is at-least-once with a duplicate window
+of one page.
+
+### Fixed — Azure Key Vault listed every key version on each encrypt
+
+Every encrypted value wraps a data key, and the Azure Key Vault provider resolved the wrapping version by
+listing all of the key's versions each time: one extra network listing per value, growing with the number
+of rotations. A resolved version is now remembered for `MetadataCacheDuration`. A number that resolves to
+nothing, or to more than one version, is never remembered.
+
+### Changed — a relational projection table without its position column stops the host at start-up
+
+The SQL Server, PostgreSQL, SQLite and Oracle projection stores bind `LastAppliedPosition` /
+`last_applied_position` in every statement. A table created before that column existed made every
+projection read and write fail with the provider's own error (`Invalid column name 'LastAppliedPosition'`,
+PostgreSQL `42703`), which names the column and not the remedy. The host now checks each registered
+projection table once at start-up and throws `InvalidOperationException` when the table exists without the
+column. The message names the table, the column, its declaration and the create script to take it from —
+the provider's `…ProjectionSchema` type and, for SQL Server and PostgreSQL, the packaged
+`scripts/005_CreateProjectionSchema.sql`. Only that definite answer stops the host. A table that does not
+exist yet, or a check that could not be made (the database was unreachable, the login may not read the
+catalog), lets the host start and is logged as one error per table naming the table, the cause and the
+same script. A host that used to start against such a table and fail later
+now fails immediately: add the column as the script declares it and backfill, or rebuild the projection.
+
+### Fixed — three projection-store registrations hid a trimming requirement from Native AOT consumers
+
+`AddCosmosDbProjectionStore<TProjection>`, `CosmosDbProjectionRegistrar.Add<TProjection>`,
+`AddDynamoDbProjectionStore<TProjection>` and `UseElasticSearchTenantProjectionStore<TProjection>` register a
+store that needs the projection type's public properties (and constructors or interfaces) preserved, but
+did not declare that on their own type parameter and silenced the warning internally. A trimmed or Native
+AOT publish was therefore clean while the store could find the members it reads removed. The type parameter
+now carries the requirement. Calling these with a concrete type needs no change; a generic wrapper of your
+own that forwards its type parameter will now get the trim analyzer warning it should always have had, and
+should carry the same `[DynamicallyAccessedMembers]` annotation.
+
+### Fixed — Firestore change capture over a collection group could permanently skip a document
+
+With `UseCollectionGroup`, two documents that share an id under different parents and were written in one
+commit tied in the checkpoint order, and once the first was confirmed the second was never delivered. The
+order now uses the full document path for a collection group, and a collection-group change reports that
+path in `DocumentId`. A plain collection is unchanged. A collection-group position stored by an earlier
+prerelease is not migrated: delete that processor's stored position so it starts again.
+
+### Fixed — a security event query returned other audit records as security events
+
+The security event store registered by `AddSqlSecurityEventStore` reads from the shared audit store. A query
+with no event type asked that store for every record in range, and a record written by any other audit
+writer came back as a fabricated security event: low severity, `AuthenticationSuccess`, an empty identifier.
+The query now returns only records the security event store wrote.
+
+### Changed — a Cosmos DB change-feed checkpoint is advanced by compare-and-set (breaking)
+
+`IChangeFeedCheckpointStore.SaveAsync` wrote the continuation token unconditionally. Two instances of one
+change-feed subscription, or one that paused and resumed, could replace a newer token with an older one;
+after the next restart every change between the two was delivered again. `SaveAsync` is removed and
+replaced by `AdvanceAsync(subscriptionId, expectedContinuationToken, newContinuationToken,
+cancellationToken)`, which persists the token only while the store still holds the expected one (`null`
+meaning no checkpoint yet) and returns `CheckpointAdvanceOutcome.Advanced` or `Superseded`. A superseded
+advance writes nothing. The Cosmos DB store enforces this with a create for the first checkpoint and an
+ETag-conditional replace afterwards; the stored document's shape is unchanged.
+
+The Cosmos DB data, outbox and event-store change-feed subscriptions pass the token they last loaded or
+advanced to. When an advance is superseded they log an error, stop, and `ReadChangesAsync` throws the new
+`ChangeFeedCheckpointSupersededException` (an `InvalidOperationException`, in `Excalibur.Data.CloudNative`)
+instead of continuing to read as though they held the position.
+
+**After upgrading, each Cosmos DB change-feed subscription starts once more from its configured start
+position.** The checkpoint key now identifies the reader by database id and container id, and for the
+generic data subscription also by document type, so a checkpoint stored by an earlier prerelease is not
+found and is not migrated. Changes from the start position onward are delivered again; handlers must be
+idempotent. Two subscriptions with the same database, container and document type are one reader, and
+the second to checkpoint stops with the exception above, including on the default in-memory store.
+
+If you implement `IChangeFeedCheckpointStore`, replace `SaveAsync` with `AdvanceAsync`, make the
+comparison and the write one atomic step in your backing store, return from `LoadAsync` exactly the token
+that was last accepted, and reject an empty expected token. No conformance kit ships for this contract,
+so test the concurrent case yourself.
+
+### Fixed — a SQL Server change-capture poll cancelled mid-query reported a database fault
+
+Cancelling a poll while one of its queries was running on the server surfaced SqlClient's provider fault
+("Operation cancelled by user") instead of an `OperationCanceledException`, so a graceful shutdown was
+retried as a database failure and counted toward the circuit breaker. An earlier fix translated the row
+fetch only; the position and existence queries that run before it on every poll were not covered. Every
+query the SQL Server change-capture repository runs under the caller's token now reports its own
+cancellation as a cancellation.
+
+### Changed — a key version number is an identity, not a count; Azure Key Vault keys name their operations (breaking)
+
+`KeyMetadata.Version` is an identity and is now documented and tested as one. Within one key generation no
+two versions of a key report the same number, a version's number never changes, and
+`GetKeyVersionAsync(keyId, n)` returns the version that reports `n` and no other. Numbering is **not**
+promised to start at 1, to advance by 1, or to be ordered: a backend that names versions opaquely cannot
+honour that. Compare versions for equality only. The documentation on `KeyMetadata.Version`,
+`EncryptedData.KeyVersion` and `IKeyManagementProvider` previously disagreed with each other on this and now
+says the same thing.
+
+`CreateKeyIfAbsentAsync` is now documented in two tiers. Every provider: calls that do not overlap never
+produce a second version; calls that overlap while the key is absent may each create one, every returned
+version keeps resolving, exactly one ends up `Active` and the others `DecryptOnly`. Providers with an atomic
+create additionally hand every overlapping caller the same version and generation. The earlier text promised
+the stronger tier of every provider.
+
+**If you derive `KeyManagementProviderConformanceTestKit`, this is breaking.** The concurrent-provisioning arm
+`CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther` now asserts the tier your suite
+declares through the new `ProvisionsAtomically`, which defaults to `true`: one version and one generation
+across all racing callers. It previously passed a provider that handed out two different usable versions. A
+suite over a backend with no conditional create overrides it to `false` and is held to the other tier, and is
+failed if its provider never actually produces two versions. Override the new `OpenSecondInstance` so status
+is read through an instance that has cached nothing. The arms no longer ask for
+versions 1, 2 and 999; they use the numbers your provider reported. The only arm that still asserts literal
+numbers is `RotateKeyAsync_NewKey_ShouldCreateVersion1`, which counts the versions each operation produced.
+It runs when the new `NumbersVersionsDenselyFromOne` is `true`, the default. A provider over a backend with
+opaque version identifiers overrides it to `false`; that arm is then recorded as skipped, and your suite
+should say what else shows that a rotation produces one version. Two arms are new and your suite must wire
+them, or the wiring check fails: `RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves` and
+`CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve`. `EncryptionProviderConformanceTestKit` uses
+reported numbers in the same way.
+
+`DeleteKeyAsync_ExistingKey_ShouldScheduleForDestruction` now accepts both conformant shapes of a scheduled
+destruction: the key is still returned with status `PendingDestruction`, or the key is no longer returned by
+`GetKeyAsync` **and** `IKeyDestructionStatusProvider` reports it not destroyed. A provider that returns
+nothing and cannot report "not destroyed" still fails.
+
+In `Excalibur.Compliance.Azure`:
+
+- **Client options.** `AzureKeyVaultOptions.KeyClientOptions` and
+  `AzureKeyVaultOptions.CryptographyClientOptions` are passed to the Azure SDK clients the provider builds.
+  The provider always builds its cryptography clients itself, so until now there was no way to give them a
+  transport, proxy, retry policy or challenge-verification setting. Both default to `null`, which keeps the
+  SDK defaults.
+- **Version numbers come from the vault's version identifier (breaking for stored numbers).** The number
+  the provider reports for a key version is now the low 31 bits of the SHA-256 of the version identifier Key
+  Vault assigned. Nothing is recorded on the version to number it, so the number is the same from every
+  process and two callers creating a key at once can no longer be given the same number for different
+  versions. Two versions can still map to one number, rarely; a lookup by that number is then refused
+  rather than answered about either, and the provider does not report a version it created into such a
+  collision. **Numbers written by an earlier prerelease are not carried over.** An envelope that records the
+  wrapping key version it was sealed under still decrypts, because that record is used first; a stored
+  number on its own, including one passed as `EncryptionContext.KeyVersion`, no longer resolves.
+- **Rotation is one request, and honours the expiry you pass.** `RotateKeyAsync` on an existing key now
+  creates the new version with a single create request that carries its tags and permitted operations, in
+  place of a rotate followed by an update. The key type and key size are carried from the current version.
+  The `expiresAt` argument, previously ignored when rotating an existing key, is applied to the new version.
+  A key that is not an RSA key is refused. A rotation policy set on the key in the vault is not read or
+  changed by this provider.
+- **Explicit key operations.** Every key version the provider creates or rotates is now given `wrapKey`,
+  `unwrapKey`, `encrypt` and `decrypt`. Previously the request named none and the result was left to the
+  vault. The provider itself only wraps and unwraps; the other two are included because a vault may require
+  them before it will wrap or unwrap. Keys created by an earlier version keep whatever operations they have;
+  nothing rewrites them.
+- **A superseded version is reported decrypt-only.** After a rotation, `GetKeyVersionAsync` reported every
+  earlier version as `Active`, the same as the current one. Only the current version is now `Active`; earlier
+  versions report `DecryptOnly`, and `KeyRotationResult.PreviousKey` does too. This changes what is reported,
+  not what the vault permits: the vault does not stop an earlier version encrypting.
+- **Provisioning the same new key from several callers at once.** Key Vault has no conditional create, so
+  callers that overlap while the key is absent each create a version. Every version stays readable; the
+  vault's current one reports `Active` and the others `DecryptOnly`, and a data key wrapped under any of them
+  still unwraps. Encrypt under what `GetKeyAsync` returns at the time, not under the metadata the provisioning
+  call returned. Each of those versions carries its own key generation and an erasure records only the
+  current one, so data sealed under another fails to decrypt with an error afterwards rather than reading as
+  erased. **Provision each key once, at deployment or before the first write, rather than from several
+  instances at start-up.**
+- **Suspending a key suspends every version.** `SuspendKeyAsync` disabled only the current version, so a
+  suspended key could still decrypt everything written before its last rotation. It now disables every
+  enabled version. `ReactivateKeyAsync` re-enables exactly the versions suspension disabled; a version that
+  was already disabled stays disabled. If disabling fails part-way the call throws rather than reporting
+  success, and calling it again finishes the job. **A key suspended by an earlier version of this package has
+  only its current version disabled: suspend it again to cover the rest.**
+- **A suspended key can be read again.** `SuspendKeyAsync` disables the key in the vault, and a vault may then
+  refuse to return it. `GetKeyAsync` and `GetKeyVersionAsync` treated that refusal as "no such key", so a
+  suspended key read as absent and `ReactivateKeyAsync` reported it not found; `ListKeysAsync` left it out of
+  the list; and decrypting under it reported the wrapping key version as no longer existing. Each of those
+  now reports the key as `Suspended`. The extra request is made only after a read is refused, so a read of a
+  key that does not exist makes one additional request.
+- **Rotating a suspended key is refused.** `RotateKeyAsync` treated a suspended key it could not read as
+  absent and created a new, enabled version over it. It now throws `InvalidOperationException`; reactivate
+  the key first.
+
+In `Excalibur.Compliance.Vault`: when several callers provisioned the same new key at once, a caller that
+found the key between its creation and the recording of its generation was handed the key with no generation,
+while the creator was handed one. `CreateKeyIfAbsentAsync` now re-reads such a key for up to a second until the
+generation is recorded, so every caller is handed the same one.
+
+Affected: every 10.x prerelease of `Excalibur.Compliance.Azure`, `Excalibur.Compliance.Vault` and
+`Excalibur.Testing.Conformance`, stated inclusively.
+
+### Fixed — a Firestore CDC checkpoint could be rewound to the beginning
+
+`FirestoreCdcStateStore.SavePositionAsync` refused a backwards save only when both the stored and the incoming
+position carried an update time. A position with none (the beginning of the collection) was written over a
+real one. With two instances of one processor, one starting cold while the other had already confirmed a
+position, the cold one could save the beginning and every document was delivered again. Nothing was lost;
+handlers saw repeats. The beginning position is now refused once a real position is stored, and still
+admitted when nothing is stored.
+
+Affected: every 10.x prerelease of `Excalibur.Cdc.Firestore`, stated inclusively.
+
+### Changed — a manual CDC batch on Firestore is refused instead of appearing to work (breaking)
+
+`FirestoreCdcProcessor.ProcessBatchAsync` now throws `NotSupportedException` naming `StartAsync`. The call it
+replaces reported a positive count on every invocation, never advanced the stored position, so the same
+changes were handed to your handler again each time, and within one call passed over documents whose update
+order and id order disagreed, all without an error. Firestore has no change log; a sound manual batch needs
+every page read at one instant and a full collection scan per call, and this provider does not ship one.
+Use the continuous path (`StartAsync`), which follows the collection through a real-time listener and
+confirms each change after its handler returns.
+
+Affected: every 10.x prerelease of `Excalibur.Cdc.Firestore`, stated inclusively. If you drove Firestore CDC
+with `ProcessBatchAsync`, your handler received repeats and may have missed changes; nothing was confirmed.
+
+### Changed — a master-key backup records the wrapping-key version it was sealed under (breaking)
+
+`MasterKeyBackup` did not record which version of the wrapping key encrypted it, and
+`InMemoryMasterKeyBackupService` restored every backup as if that version were 1. A backup taken after the
+wrapping key had rotated failed to restore with "Failed to decrypt backup". `MasterKeyBackup` now has a
+required `WrappingKeyVersion`, plus `WrappingKeyGeneration` and `WrappedDataKey` for providers that report a
+generation or wrap a data key, and restore uses them. Code that constructs a `MasterKeyBackup` must set
+`WrappingKeyVersion`; a backup serialized before this change does not carry it and must be taken again.
+
+The in-memory escrow service's receipt (`EscrowReceipt.MasterKeyVersion`) also reported 1 regardless of the
+version used; it now reports the version the escrow was sealed under, as the SQL Server service already did.
+
+### Fixed — a security event query read the whole matching set to return a limited result
+
+`ISecurityEventStore.QueryEventsAsync` on the audit-store bridge (`AddSqlSecurityEventStore`) read every page
+of the audit store into memory and only then applied `MaxResults`. Asking for fifty events over a wide date
+range materialised every matching event, and on a large store could end the process with an out-of-memory.
+It now filters each page as it arrives and stops once it holds `MaxResults`. The events returned are the
+same ones as before; only the reading stops earlier. A non-positive `MaxResults` returns nothing without
+reading.
+
+### Changed — event-stream migration now does what it reports, and its API changed (breaking)
+
+`IMigrationRunner` and `IEventBatchMigrator` in `Excalibur.EventSourcing` copy one event stream into another.
+Before this change they did not do so reliably, and reported success when they had not:
+
+- The runner never had a plan to run, so `RunAsync` always returned an empty result, and `ValidateAsync`
+  always returned `true`.
+- The migrator used the stream name as both the aggregate identifier and the aggregate type, so the stream
+  of an ordinary aggregate could not be addressed.
+- Every batch was appended as if the target did not exist yet. The first batch was written, each later one
+  was refused, and the result still counted all of them.
+- A refused or unconfirmed append did not stop the copy and was still counted.
+- The source event identifier was reused. Stores that keep event identifiers unique across streams refuse
+  such an append, so copying within one store wrote nothing.
+- An event whose payload had been erased or archived was written to the target as an empty live event.
+- `MaxEvents` cut the copy short and the result looked complete.
+
+Affected: every prerelease of `Excalibur.EventSourcing` that contains the `Excalibur.EventSourcing.Migration`
+namespace, stated inclusively. **If you ran a migration with one of them, do not trust its result: compare
+the target stream with the source.** A target written that way holds the source's event identifiers, or only
+the first batch, and the new migrator will refuse to continue into it; migrate into a new target instead.
+
+What it does now:
+
+- You supply the plans: `MigrationRunnerOptions.Plans`. A plan is
+  `MigrationPlan(AggregateType, SourceAggregateId, TargetAggregateId, TargetAggregateType, EventFilter, TransformFunc)`.
+- The target stream is the only checkpoint. Each run checks that every event already in the target is the
+  one the plan produces at that position (identifier, type, payload bytes, metadata bytes), then appends the
+  rest in batches, each conditional on the version the previous one produced. A target holding anything else
+  fails the plan before any write. Running the same plan again completes an interrupted copy.
+- The first append that is not confirmed stops the plan. Each plan reports `Completed`, `Truncated`,
+  `Failed`, `Unknown` or `NotRun`, and a count that never exceeds what the store confirmed. `Unknown` means
+  the last batch may or may not be in the target; the count is then a lower bound and the next run finds out.
+- A source event with no payload fails the plan before anything is written. Exclude it with `EventFilter`
+  if leaving it out is what you intend.
+- Each copied event gets a new identifier, derived from the source event and the two streams, so it is the
+  same on every run.
+- Each plan result carries `EventsRemaining`: what a real run would append for a dry run, what is left for a
+  truncated one, zero when complete. A plan that only reached `MaxEvents` does not stop the plans after it;
+  only `Failed` and `Unknown` do, unless `ContinueOnError` is set.
+- The runner refuses a run with no plan, two plans with the same target stream, and a target stream that is
+  the source of a plan in the same run.
+
+What you have to change:
+
+| Before | Now |
+|---|---|
+| `new MigrationPlan(SourceStream, TargetStream, ...)` | `new MigrationPlan(AggregateType, SourceAggregateId, TargetAggregateId, ...)` |
+| `IEventBatchMigrator.MigrateAsync(plan, cancellationToken)` returning `EventMigrationResult` | `MigrateAsync(plan, options, cancellationToken)` returning `MigrationPlanResult` |
+| `IEventBatchMigrator.CreatePlanAsync`, `MigrationOptions.SourceStreamPattern`, `MigrationOptions.TargetStreamPrefix` | Removed. Add plans to `MigrationRunnerOptions.Plans`. |
+| `IMigrationRunner.ValidateAsync` | Removed. Run with `DryRun` set. |
+| `MigrationRunnerOptions.MigrationAssembly` | Removed. It was never read. |
+| `MigrationOptions.ContinueOnError` | Removed. A plan always stops at its first unconfirmed append; `MigrationRunnerOptions.ContinueOnError` decides whether the remaining plans start. |
+| `EventMigrationResult.EventsMigrated`, `StreamsMigrated`, `Errors` | `EventMigrationResult.Plans` (one `MigrationPlanResult` each), with `EventsAppended`, `EventsAlreadyInTarget` and `EventsSkipped` as sums. |
+| `new EventBatchMigrator(store, options, logger)` | `new EventBatchMigrator(store, logger)` |
+| `IOptions<MigrationOptions>` from the container | No longer registered. Pass a `MigrationOptions` to `MigrateAsync`. |
+
+`MigrationRunnerOptions.MaxEvents` is new and binds from configuration with the other scalar settings.
+
+What you must do when you migrate a stream: stop writers to the source for the duration (later events are
+copied by a later run of the same plan); expect global-stream projections and subscribers to see the copied
+events as new; keep `BatchSize` within your provider's atomic append limit; treat the copy as a separate
+stream for erasure; and allow for both streams being read whole into memory. This behaviour is verified
+against the in-memory event store, and by one copy-crash-resume run against SQL Server; no other provider. See
+[Migrating an event stream](docs-site/docs/event-sourcing/event-store.md#migrating-an-event-stream).
+
+### Fixed — the DynamoDB outbox push subscription stopped after the stream's first shard rollover
+
+`DynamoDbOutboxStreamsSubscription` read the stream's shards once and ended its feed when they had all
+closed or their iterators expired. DynamoDB closes a shard and opens successors as a matter of course
+(at least every few hours), so the consumer's `await foreach` completed normally, with no exception and
+no log, and new outbox messages were no longer pushed. The subscription now re-reads the shard set on
+every poll, reads successor shards from their start, replaces an expired iterator at the last record
+read, and throws if the stream has been disabled.
+
+Affected: every 10.x prerelease of `Excalibur.Outbox.DynamoDb`, stated inclusively. Messages were not
+lost: they stayed in the table. If you rely on the push subscription alone, without the polling claim,
+messages staged after the first rollover were not sent until something else read them.
+
+### Changed — an erasure that relies on a single-process retention view now says so
+
+Retention declarations are compared against a deployment-wide record so that one instance cannot destroy data
+another instance declares retained. With no record registered the comparison is skipped, which is correct only
+while a single process performs erasures. Nothing reported it when that stopped being true. Now, when a
+retention is declared, no `IErasureRetentionDeclarationLedger` is registered, and the erasure store is not the
+in-memory one, each erasure that proceeds logs a warning. The SQL Server and PostgreSQL erasure stores register
+the record and are unaffected; this concerns an erasure store you implemented yourself, or an `ErasureService`
+you construct by hand. Behaviour is otherwise unchanged: the erasure still proceeds.
+
+### Fixed — the workflow conformance kit refuses a store that cannot be replayed, by name
+
+`WorkflowConformanceTestKit` certifies an event store as a workflow journal. A store that does not offer
+`IEventStoreStreamReader` cannot run a workflow at all, and the kit let each scenario start anyway: the engine
+then threw `NotSupportedException` from inside it, so an arm named for exactly-once read as a failed exactly-once
+assertion that had never run. The kit now refuses such a store before any scenario runs, with a message naming
+the store and the capability.
+
+### Fixed — a second Firestore outbox claimant got nothing while another held the oldest batch
+
+`ClaimPendingAsync` on the Firestore outbox store read one batch of candidates, oldest first. The lease is not
+part of that query, so while another claimant held leases on the oldest batch of a partition, a second
+claimant's claim returned nothing although unleased messages sat behind them. Delivery was not lost, only
+limited to one draining claimant per batch. The claim now pages past leased messages.
+
+### Fixed — the DynamoDB outbox stopped sending once a batch of published messages was the oldest in a partition
+
+`GetPendingAsync` and `ClaimPendingAsync` on the DynamoDB outbox store queried their index with a limit equal to
+the batch size. DynamoDB applies that limit to the entries it reads, before the published filter, and the
+claim discarded the continuation. Published messages are retained (seven days by default), so as soon as one
+batch worth of them was the oldest in a partition, every read examined only those and returned nothing. New
+messages in that partition were never sent, with no error.
+
+Both reads now page, and publishing a message removes it from the index, so a read costs in proportion to what
+is pending. The cleanup query pages too; it could previously delete nothing while expired messages existed.
+
+Upgrading: no schema change. Messages published before the upgrade stay in the index until their TTL removes
+them, and reads page past them at a higher read cost until then. With the TTL disabled, remove `createdAt`
+from the published items once. A published item now carries `createdOn` in place of `createdAt`.
+
+Affected: every 10.x prerelease of `Excalibur.Outbox.DynamoDb`; stated inclusively, not narrowed per version.
+If your DynamoDB outbox partitions have ever held a full batch of published messages, messages staged after
+that point may be unsent; they are still in the table and are sent after upgrading.
+
+### Changed (breaking) — loading an erased aggregate throws `ErasedStreamException`
+
+`IEventSourcedRepository.GetByIdAsync` used to return a fresh, empty aggregate (version 0, no history) for a
+stream that exists and has been erased. A caller that only null-checked read that as a live aggregate: a query
+returned fabricated empty state, and a command handler ran its decision against it before the save was refused
+with a concurrency error that named the wrong cause. The load now throws the new `ErasedStreamException`.
+
+- `null` now means exactly one thing: no stream exists for the identifier.
+- The exception carries no identifier. Do not retry, and do not log your identifier beside it.
+- `ExistsAsync` can still be `true` for an erased aggregate.
+- `IAggregateBulkOperations.LoadManyAsync` omits an erased identifier, as it omits a missing one.
+- `SnapshotCreationJob` skips an erased aggregate and logs nothing about it. It used to write a snapshot of the
+  empty aggregate on every run.
+- After `ErasedStreamRepublicationException`, discard the in-memory aggregate; a reload is refused too. The
+  erasure page's example and that exception's message said to reload, and are corrected.
+
+If your code relied on receiving the empty aggregate for an erased stream, catch `ErasedStreamException`.
+
+### Fixed — two arms of the fencing-token conformance kit could not report that they did not run
+
+`FencingTokenProviderConformanceTestKit` has two arms that run only when the deriving suite declares a capability:
+the unadvanced-mark arm (`StoreCanHoldAnUnadvancedMark`) and the concurrent-establish arm
+(`ProviderMintsItsOwnTokens`). When the capability was not declared, each returned after asserting its own
+branch condition, which cannot fail, so a suite that never declared the capability reported the arm as passed.
+Both now report through the kit's skip channel like every other gated arm.
+
+If you derive this kit: a run that was green may now record two skips, and if you override `OnArmSkipped` to
+throw or to call your runner's skip, those two arms now surface. Coverage is unchanged. If your store can hold a
+mark-bearing artifact that was never advanced, declare `StoreCanHoldAnUnadvancedMark` and override
+`CreateUnadvancedMarkAsync`; that arm is the one that catches an unadvanced mark being read as a real mark of zero.
+
+### Security — a message marked sensitive could be sent in plaintext by an exclusion or a context flag
+
+A message that implements `ISensitiveMessage` is documented as always encrypted in flight. In the pipeline
+middleware two opt-outs were consulted before that marker, so either one sent such a message with its body in
+plaintext, with nothing logged and nothing a receiver could tell apart from a deliberate exclusion:
+
+- an entry in `EncryptionOptions.ExcludedMessageTypes`. Entries matched on the type's simple name, so excluding an
+  ordinary type also excluded every other type of the same name in any namespace, a sensitive one included;
+- the per-message context item `DisableEncryption`.
+
+Both now switch off default encryption only; the marker is tested first and cannot be overridden. A direct send
+through a transport sender already behaved this way, and the two paths now share one decision. Exclusions also
+accept a type's full name, which matches exactly one type; prefer it.
+
+Are you affected? Only if a type listed in `ExcludedMessageTypes` shares its simple name with a type that
+implements `ISensitiveMessage`, or your code sets the `DisableEncryption` context item for a sensitive message.
+If so, those messages were sent unencrypted by every 10.x prerelease of `Excalibur.Security`; stated inclusively,
+not narrowed per version. After upgrading they are encrypted, so a receiver must be able to decrypt them.
+
+### Changed (breaking) — on Cosmos DB and MongoDB, `ProcessBatchAsync` no longer saves the CDC position itself
+
+`ICdcStreamProcessor` says a batch advances no durable position and the host confirms after making its own work
+durable. The Cosmos DB and MongoDB processors saved the position inside `ProcessBatchAsync` anyway, so a host that
+followed the documented sequence and died between the batch returning and its own commit resumed past changes it
+never committed, with nothing reported. Both now save nothing on that path:
+
+- **You must confirm.** After `ProcessBatchAsync`, commit your own work, then call `GetCurrentPositionAsync` and
+  `ConfirmPositionAsync`. A host that relied on the old behaviour and never confirms now reads the same changes
+  on every call. The continuous path (`StartAsync`) is unchanged and still confirms for you.
+- **Cosmos DB:** `GetCurrentPositionAsync` now returns the position the last batch reached. It used to return the
+  stored position, which made the documented confirm a no-op.
+- **Both:** each batch starts from the stored position, so a batch you did not confirm is delivered again.
+- **MongoDB, one exception:** an invalidation met before any change was handed to your handler is still saved by
+  the batch, because nothing of yours is skipped and the stream could not be reopened past it otherwise.
+
+The CDC page previously said MongoDB needs no confirm; that was wrong and is corrected.
+
+On Firestore a manual batch is refused in this release (see the entry on `FirestoreCdcProcessor.ProcessBatchAsync`);
+use `StartAsync` there. Known and not fixed: on DynamoDB, within one process, an unconfirmed batch is not re-read
+by the next call.
+
+Affected by the silent loss: every 10.x prerelease of `Excalibur.Cdc.CosmosDb` and `Excalibur.Cdc.MongoDB`;
+stated inclusively, not narrowed per version.
+
+### Fixed — a cache policy of "do not cache null" turned caching off for the whole message
+
+The caching middleware asked the result cache policy about a `null` result before the handler ran, and read a
+refusal as "never use the cache for this message". A policy such as `(message, result) => result is not null`
+therefore disabled caching silently: every request reached the handler and the hit rate was 0%. This affected a
+global policy on `ICacheable<T>` messages, and a per-message `IResultCachePolicy<TMessage>` on both `ICacheable<T>`
+and `[CacheResult]` messages. The policy is now asked only with the result the handler produced.
+
+Behaviour to be aware of: the cache is now always consulted for a cacheable message, including one whose policy
+refuses every result. A policy was never a way to skip the lookup; a refused result is simply not stored.
+
+Also fixed: a per-message policy class that also implemented `IResultCachePolicy` failed every dispatch of its
+message with `AmbiguousMatchException` (outside trimmed and Native AOT builds, which were unaffected).
+
+### Fixed — a leader-election candidate dropped out for good after one failed release
+
+On the Redis, PostgreSQL, SQL Server, Consul and Kubernetes electors, a release or cleanup call that failed
+while the election was running (a timeout is enough) ended that candidate's participation for the life of the
+process: `IsLeader` stayed false and a later `StartAsync` threw. The release runs on every attempt that loses
+the race, so every follower was exposed on every retry interval, and one shared blip could remove all of them.
+A failed release while running is now logged and the candidate attempts again at its next retry interval. A
+release that fails during a stop is still reported by `StopAsync` and `DisposeAsync`. MongoDB already behaved
+this way.
+
+Affected: every 10.x prerelease of those five packages; stated inclusively, not narrowed per version.
+
+### Fixed — a health-based leader that reported unhealthy once never competed again
+
+On the SQL Server and PostgreSQL health-based electors, a leader that called `UpdateHealthAsync(false)` stepped
+down (with `StepDownWhenUnhealthy`, the default) and was then out for the life of the process: reporting healthy
+did nothing, and `StartAsync` returned successfully without starting anything. If one dependency made every
+candidate report unhealthy once, the resource had no leader until the processes were restarted, with no error
+anywhere. The step-down now suspends the candidate, and its next healthy report makes it compete again. A
+candidate the host stopped is not restarted by a health report.
+
+Affected: every 10.x prerelease of `Excalibur.LeaderElection.SqlServer` and `Excalibur.LeaderElection.Postgres`
+that includes the health-based elector; this is stated inclusively and was not narrowed per version.
+
+### Known limitation — integration events from an event-sourced aggregate need a SQL Server or in-memory outbox store
+
+Saving an aggregate that raised an integration event stages it through a capability (`IOutboxPreparer`) that
+only the SQL Server and in-memory outbox stores offer, and only when generated `OutboxMetadataSerialization` is
+registered. Over a store that does not offer it the save throws `InvalidOperationException` before anything is
+appended, including under the default staging strategy; beside a Cosmos DB, DynamoDB or Firestore outbox, which
+gives the repository no store at all, the save throws for the same reason unless the repository states
+`OutboxStagingStrategy.Deferred`. Nothing is saved and nothing is lost. Earlier 10.x prereleases staged through
+every store.
+
+Changed in this release: a host whose repository would stage through a store that cannot do this, under an
+explicit strategy or the default one, is refused at start-up instead of at the first save when at least one
+integration event type is registered. Both refusals name the store, the missing capability and the alternatives
+(`Transactional`, or `Deferred`).
+
+### Fixed — a received CloudEvent's correlation and cause did not reach the handler
+
+A message received as a CloudEvent, through the inbound pump or a serverless trigger, was handed to its
+handler with freshly generated correlation and causation identifiers; the `correlationid` and `causationid`
+attributes the event carried were decoded and then not used. A correlation chain therefore ended at every
+transport hop, with nothing in the handler to show it. Both are now taken from the event.
+
+### Fixed — a CloudEvent arriving through a serverless trigger was dead-lettered
+
+The Azure Functions adapter for Service Bus and the AWS Lambda adapter for SQS
+(`ServiceBusInboundDispatcherExtensions.DispatchAsync`, `SqsInboundDispatcherExtensions.DispatchAsync`) handed
+the trigger's message to the inbound dispatcher without decoding a CloudEvent, so a structured or binary
+CloudEvent resolved no message type and was dead-lettered. Both adapters now decode it first, as the pull and
+push receive paths do. `DecodeCloudEventsAsync` is public for a host that writes its own trigger adapter.
+
+### Fixed — registering CloudEvents for Azure Service Bus or Google Pub/Sub had no effect on the message bus
+
+`AddCloudEventsForServiceBus()` and `AddCloudEventsForPubSub()` registered an encoder that the message bus built
+by `AddAzureServiceBusTransport` and `AddGooglePubSubTransport` never received. The keyed transport sender
+already published the registered encoding; the message bus, which remote dispatch and the outbox publisher
+use, kept publishing its default binary-mode envelope. Both paths now publish the encoder's CloudEvent, with
+the configured source and the message's correlation and cause, in the configured content mode.
+
+**This changes the wire format for a host that registers CloudEvents for either transport and publishes
+through the message bus:** events that were binary-mode become structured-mode
+(`application/cloudevents+json`, the whole event in the body) unless you set
+`CloudEventOptions.DefaultMode = CloudEventMode.Binary`, and in binary mode they gain the correlation and
+cause attributes. A host with no CloudEvents registration is unaffected.
+
+### Changed (breaking) — a received message that nothing handles is dead-lettered at once
+
+An event received through `AddTransportInboundPump` or the serverless inbound dispatcher that has no handler
+registered in the receiving process used to be acknowledged: it was removed from the broker with no handler
+run and no error, and with the inbox in the pipeline it was also recorded as processed. A received command
+with no handler was retried up to `MaxDeliveryAttempts` first. Both are now dead-lettered on their first
+delivery with the reason "no handler is registered", and neither is recorded as processed.
+
+- `MessageDisposition` gains `Unhandled`, reported with a failed result for such an event.
+- An endpoint that legitimately receives types it does not handle (a subscription to a shared topic) sets
+  `TransportConsumerOptions.AcknowledgeUnhandledMessages`; such messages are acknowledged and logged as a
+  warning.
+- An event published in-process with no subscriber still succeeds.
+
+### Changed — a message dispatched or received at an older version reaches the current version's handler
+
+With `AddMessageUpcasting` registered, a versioned event or command is upcast to its latest registered version
+at the point its handler is chosen, on every dispatch path. Before, only events read from the event store and
+events published through the opt-in bus decorator were upcast, and a message received from a transport was
+not upcast at all.
+
+- In a host that registers upcasting, a version-1 message dispatched in-process is now handled by the latest
+  version's handler even when a version-1 handler is also registered.
+- The upcast happens after the inbox has identified the message, so deploying a new version does not change
+  how a message already in flight is deduplicated. An upcaster that throws fails the delivery like a handler
+  that throws.
+- `AddUpcastingMessageBusDecorator` is no longer needed; leaving it registered changes nothing.
+
+### Changed (breaking) — `RequireTransactionalExactlyOnce` is refused where it would not be delivered
+
+A host that sets `RequireTransactionalExactlyOnce` now fails at start-up in three cases where it used to start
+and run a weaker guarantee than it asked for:
+
+- the inbox is not in the dispatch pipeline (add `AddDispatch(dispatch => dispatch.UseInbox())`);
+- the inbox store offers `ITransactionalInboxStore` but not `IScopedTransactionalInboxStore`, the seam the
+  inbox middleware commits through (every store shipped here offers both);
+- a different inbox store is registered without a key than under the `"default"` key.
+
+### Fixed — the inbox middleware could deduplicate in memory behind a host that registered a durable store
+
+`AddInbox<TStore>()`, `AddExactlyOnceMessaging<TOutboxStore, TInboxStore>()` and the store registrations of some
+providers registered the inbox store under the `"default"` key only, while the inbox middleware takes it
+without a key. The middleware was then built without a store and deduplicated in process memory: after a
+restart, a redelivered message ran its handler again, with every start-up check passing. Inbox delivery now
+makes the two resolve to one store on every registration path.
+
+### Removed (breaking) — inbox options that configured nothing
+
+Nine options suggested they set how long the inbox remembers a processed message, and nothing read them.
+Setting them had no effect, so removing them changes no behaviour:
+
+- `ExactlyOnceOptions.DeduplicationTimeToLive` and the static `ExactlyOnceOptions.Validate`;
+- `InboxOptions.DefaultMessageTimeToLive` in `Excalibur.Dispatch.Options.Delivery`;
+- `InboxConfigurationOptions.MaxRetention`, `CleanupInterval`, `CleanupIntervalSeconds` and `RetentionDays`;
+- the `InboxRetentionOptions` class in `Excalibur.Dispatch.Options.Configuration` (the class of that name in
+  `Excalibur.Compliance.Retention` is unaffected);
+- `FirestoreInboxOptions.DefaultTtlSeconds`;
+- `ElasticsearchInboxOptions.RetentionDays`.
+
+How long a processed message is remembered is a setting of each inbox store. **On SQL Server, PostgreSQL,
+Oracle, Firestore and Elasticsearch nothing removes processed entries by default:** enable inbox retention or
+the table grows without bound, and the retention you set is also your deduplication window.
+
+### Fixed — delivery defaults overwrote configuration made before the registration call
+
+On `AddOutbox<TStore>()`, `AddInbox<TStore>()` and the generic `AddExactlyOnceMessaging<,>()`, a
+`Configure<OutboxDeliveryOptions>` or `Configure<InboxOptions>` placed before the call was overwritten by the
+registration's defaults. Defaults are now applied first on every registration path.
+
+### Fixed — a repository factory that ignores its key failed with an unrelated error
+
+The event-sourced repository loads the stream named by the aggregate its factory builds. A factory that
+ignores its argument (`AddRepository<Order>(_ => new Order())`) builds an aggregate with no identifier, and
+`GetByIdAsync` and `ExistsAsync` then failed inside the event store with an `ArgumentException` naming a
+parameter the caller never passed empty. The repository now refuses it with an `InvalidOperationException`
+naming the aggregate type and the fix: `AddRepository<Order>(id => new Order(id))`. Three samples and four
+documentation pages that showed the failing registration are corrected.
+
+### Fixed — the Elasticsearch and OpenSearch projection stores applied a rebuild write into an unfenced destination
+
+A rebuild write into a destination with no fence record is refused on every projection store. These two
+stores applied it instead, so a resumed rebuild could write into a destination it never cleared.
+
+### Fixed — SQL Server audit export and saga timeout delivery stopped after a serializable transaction used the connection
+
+SQL Server keeps a connection's isolation level after a transaction ends and through the connection pool, and
+refuses a `READPAST` hint under `SERIALIZABLE` or `SNAPSHOT`. The audit-export claim and both saga timeout
+claims ran on a pooled connection without stating a level, so a host that ran such a transaction anywhere on
+the same connection string made them throw until the connection was recycled. Each statement now states
+`READ COMMITTED`.
+
+### Fixed — a delete from the Cosmos DB all-versions change feed could arrive without its partition key
+
+The all-versions-and-deletes processor read a change's partition key from its image and consulted the feed
+metadata only when there was no image at all. A delete can carry an image that is present and has no key; it
+now falls back to the metadata. **This processor delivers nothing unless the monitored container retains that
+feed** (`ContainerProperties.ChangeFeedPolicy.FullFidelityRetention`, and continuous backup on the Azure
+account): without them it starts and receives no changes, with no error.
+
+### Fixed — registering CloudEvents for Azure Event Hubs had no effect on what was published
+
+`AddCloudEventsForEventHubs()` (and the shared Azure CloudEvents registration) registered an encoder for
+Event Hubs that the message bus built by `AddAzureEventHubsTransport` never received, so the bus kept
+publishing its default binary-mode envelope whatever was registered. The registered bus now publishes the
+encoder's CloudEvent, with the message's type, correlation and cause, in the configured content mode
+(structured by default).
+
+**This changes the wire format for a host that registers Azure CloudEvents and publishes to Event Hubs:**
+events that were binary-mode (`cloudEvents_` properties, payload as the body) become structured-mode
+(`application/cloudevents+json`, the whole event in the body) unless you set
+`CloudEventOptions.DefaultMode = CloudEventMode.Binary`. A host with no CloudEvents registration is
+unaffected.
+
+### Documentation — Azure Event Hubs is publish-only
+
+Azure Event Hubs is publish-only in this framework today: it produces conformant CloudEvents and has no
+receive path. `AddAzureEventHubsTransport` registers no receiver and no subscriber, and an inbound pump
+registered over an Event Hubs transport refuses to start. The transports guide listed Event Hubs among the
+transports with a push subscriber, the package README listed a receiver role, consumer scaling guidance
+and inbound decoding without excepting it, and two code examples on `AddAzureEventHubsTransport` called
+`ConsumerGroup` and `MaxBatchSize` methods that do not exist. All now say the same thing.
+
+### Changed (breaking) — every handler receives the message context as a parameter
+
+`HandleAsync` on every dispatch handler interface gains an `IMessageContext context` parameter, immediately before
+the cancellation token:
+
+```csharp
+// before
+public ValueTask HandleAsync(CreateOrder action, CancellationToken cancellationToken)
+
+// after
+public ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
+```
+
+This applies to `IActionHandler<TAction>`, `IActionHandler<TAction, TResult>`, `IEventHandler<TEvent>`,
+`IDocumentHandler<TDocument>`, `IProgressDocumentHandler<TDocument>`, `IStreamingDocumentHandler<TDocument, TOutput>`,
+`IStreamConsumerHandler<TDocument>`, `IStreamTransformHandler<TInput, TOutput>`, and to the interfaces and base classes built
+on them (`ICommandHandler<TCommand>`, `ICommandHandler<TCommand, TResult>`, `IQueryHandler<TQuery, TResult>`,
+`JobHandlerBase<TRequest>`). Add the parameter to each handler; a handler that does not need the context can
+ignore it.
+
+The context is the one the message is being dispatched with. It belongs to that dispatch: do not keep it beyond
+the handler's awaited work. Sagas, projection handlers, change-data-capture handlers and pipeline behaviors are
+not affected.
+
+### Fixed — returning a message context twice handed one instance to two messages
+
+A second `IMessageContextFactory.Return` of the same instance, before it had been handed out again, put it in
+the pool twice with the default registration and with `MessageContextPoolAdapter`; the next two renters then
+shared one context. A repeated return is now ignored. Returning a context while a dispatch is still running
+on it remains the caller's responsibility and is documented on the member.
+
+### Changed (breaking) — a message context that has been returned refuses access
+
+Reading `Items` or `Features` on a message context after its dispatch finished, and before the instance is
+reused, now throws `ObjectDisposedException`. It previously returned cleared collections. Code that kept a
+context past the handler's awaited work was already reading another message once the instance was reused;
+that case cannot be detected and is a documented obligation: do not keep a message context.
+
+### Changed (breaking) — a second dispatch on a context that is in use is refused
+
+`DispatchAsync(message, context, cancellationToken)` called from inside a handler with the context that
+handler is being run with now throws `InvalidOperationException`. It previously ran, and silently left the
+handler's context holding the inner message. Pass `context.CreateChildContext()` to dispatch a child of the
+current message. Reusing a context you own for a new dispatch after the previous one has finished is
+unchanged. The refusal is in force only on a host that registered `IMessageContextAccessor` (see the next
+entry); on a default host one dispatch per context is the caller's obligation.
+
+### Changed (breaking) — `IMessageContextAccessor` is opt-in
+
+`AddDispatch()` no longer registers `IMessageContextAccessor`. Call `services.AddMessageContextAccessor()`
+to register it, as `AddHttpContextAccessor()` does for `IHttpContextAccessor`. The dispatcher publishes the
+ambient context only on a host that registered the accessor; `UseContextEnrichment()` and `UseAllFeatures()`
+do not register it. Resolving the accessor on a host that has not registered it fails. A handler does not
+need it: use the `context` parameter of `HandleAsync`.
+
+On a host without the accessor a dispatch allocates 0 B. Measured in a Release build under the unit-test
+host, with singleton handlers that complete synchronously, for a command and for a typed query, on a
+caller's context and with no context passed; the same dispatches allocate 160 B (on a caller's context) or 184 B (no context passed) with the accessor
+registered. Tenant and authorization middleware and scoped handlers add their own allocations and were not
+measured.
+
+### Changed (breaking) — a dispatch that names no context, made inside a handler, starts a new root on a default host
+
+`DispatchAsync(message, cancellationToken)` called inside a handler was a child of the message being
+handled. It is now a child only on a host that registered `IMessageContextAccessor`. On a default host it
+starts a new root: no correlation, causation, tenant or user is carried over, and nothing fails. Dispatch a
+follow-up message with `dispatcher.DispatchAsync(message, context.CreateChildContext(), cancellationToken)`
+(`CreateChildContext` is in namespace `Excalibur.Dispatch.Features`), which is a child on every host.
+
+Known gap: a service called by a handler that dispatches without a context on a default host starts a root
+and nothing reports it. Pass the context down to that service.
+
+### Changed (breaking) — `IOutboxWriter.WriteAsync` takes the message context
+
+`IOutboxWriter.WriteAsync(message, destination, context, cancellationToken)` and
+`WriteScheduledAsync(message, destination, scheduledAt, context, cancellationToken)` (on
+`IScheduledOutboxWriter` and the `OutboxWriterExtensions` extension) take the `IMessageContext` of the
+dispatch the write belongs to, immediately before the cancellation token. Inside a handler, pass the
+`context` parameter of `HandleAsync`. The writer no longer reads an ambient context, so the outbox works on
+a host that has not registered `IMessageContextAccessor`. A null context throws `ArgumentNullException`.
+
+### Fixed — a streamed handler's follow-up message lost its parent after the first item
+
+- On a host that registered `IMessageContextAccessor`, a `DispatchAsync(message, cancellationToken)` made by an `IStreamingDocumentHandler` or `IStreamTransformHandler` after it had yielded its first item started a new root: no correlation, causation, tenant or user from the message being handled, and no error. It is now a child, as it is before the first item. A handler that dispatches through its context (`context.CreateChildContext()`) was never affected, and neither was a default host.
+
+### Changed (breaking) — outbox and inbox registrations that could not work now fail at start-up
+
+- `AddOutbox<TStore>()` and `AddInbox<TStore>()` throw `ArgumentException` at registration when the store type has no public constructor. Before, the call succeeded and the container threw at first resolve ("A suitable constructor ... could not be located"). Four shipped outbox stores (in-memory, Oracle, Postgres, SQL Server) have no public constructor by design: register them with their provider's own method, for example `AddInMemoryOutboxStore()` or `AddExcalibur(x => x.AddOutbox(o => o.UseSqlServer(...)))`.
+- `AddOutboxHostedService()` refuses host start when nothing it can drive is registered (no `IOutboxProcessor` and no `IOutboxPublisher`; or partitioned with no processor). Before, the host started and logged "No service for type IOutboxProcessor has been registered" on every poll while publishing nothing.
+- The framework's default outbox processor refuses host start when no `IDeadLetterQueue` is registered. Before, the host started and the processor threw each time it was resolved. A processor you supply yourself is not affected.
+- Added: a non-generic `AddExactlyOnceMessaging(Action<ExactlyOnceOptions>?)` that composes with outbox and inbox stores registered by their providers, and refuses at start when either is missing. The generic `AddExactlyOnceMessaging<TOutboxStore, TInboxStore>()` is unchanged and remains usable only with store types the container can construct.
+- `UseObservability()` documentation no longer says it provides context tracking. Span enrichment from the message context is `UseContextObservability()`, which costs about 19 KB per dispatch on a host that opts in (Release, unit-test host, singleton synchronous handler; not yet profiled).
+
+### Fixed — templates generated broker configuration that could not start
+
+- Every template's RabbitMQ branch fell back to the broker's default `guest` credentials, which the transport refuses at start-up. The connection string is now a required setting (`RabbitMQ:ConnectionString`, or the environment variable the serverless template names), as the Azure Service Bus branch already was. The `excalibur-cqrs` template permits an unencrypted connection in the Development environment only, as `excalibur-outbox` does.
+- Every template's Azure Service Bus branch (except `excalibur-outbox`, which already did) now sets the sender's default entity from `AzureServiceBus:EntityName`, defaulting to `orders`. Without it the transport refused to start even with a valid connection string.
+- The `excalibur-cqrs` template's endpoint test supplies broker settings, so it passes as generated for Kafka, Azure Service Bus and Google Pub/Sub. With RabbitMQ selected the test needs a reachable broker, because the RabbitMQ transport opens its connection while the host starts (as `Aspire.RabbitMQ.Client` does); without one the test reports itself skipped and says why.
+- Documentation and XML doc examples no longer show `guest:guest` in a RabbitMQ connection string, which the transport refuses.
+
+### Added — the RabbitMQ transport retries its first broker connection
+
+- The RabbitMQ transport opens its connection while the host starts and used to make one attempt, so an application started together with its broker failed and had to be restarted. The first connection is now retried when the broker cannot be reached: 5 retries by default, waiting 1 second and doubling (capped at 30 seconds), as `Aspire.RabbitMQ.Client` does. Configure it with `ConnectRetry(maxRetryCount, initialDelay)` on the transport builder, or the new named options `RabbitMQConnectRetryOptions` (`MaxRetryCount`, `Delay`); `0` restores the single attempt. **A host whose broker is down now takes about 31 seconds to fail start-up instead of failing at once.** A rejected login, a failed TLS handshake, the refused `guest` account and invalid configuration are not retried. `IRabbitMQConnectionBuilder` gains the `ConnectRetry` member.
+
+### Fixed — a replacement Kafka, RabbitMQ or Event Hubs CloudEvent adapter was not used
+
+- Registering your own `IKafkaCloudEventAdapter` or `IRabbitMqCloudEventAdapter` threw `InvalidCastException` the first time a message was encoded, and your own `IAzureEventHubsCloudEventAdapter` was ignored without an error. The transport now encodes through the implementation you registered.
+
+### Fixed — a dispatch behaviour did not run when the host had middleware
+
+- A behaviour registered with `AddDispatchBehavior<TMessage, TResponse, TBehavior>()` was skipped, with no error and no log entry, on every dispatch that travelled a middleware pipeline, for every handler lifetime, and for a scoped handler without a pipeline when no generated invoker existed. The handler ran and its response was returned as if the behaviour had passed. A behaviour now runs exactly once on every dispatch path. **If you registered a behaviour on a host that also registers middleware, it runs for the first time after this change**: a validation or authorization behaviour that was silently not applied will start refusing what it was written to refuse. Dispatch behaviours have not appeared in a published package, so no released version is affected.
+- `ContextEnrichingExporter` (internal) is removed from `AddDispatchObservability()`. It enriched exported spans from whatever message context was ambient on the exporting thread, which is not the span's own dispatch and is none at all under a batching processor. Span enrichment from the message context comes from `UseContextObservability()`, which receives the context of the dispatch it runs in.
+
+### Added — DISP009: a dispatch inside a handler should go through the handler's context
+
+- New analyzer diagnostic `DISP009` (warning, enabled by default, shipped in the `Excalibur.Dispatch` package) reports a `DispatchAsync` call that names no context, written inside a `HandleAsync` method that has an `IMessageContext` parameter, including inside a lambda or local function and inside `IDispatchBehavior<TMessage, TResponse>.HandleAsync`. Its code fix inserts `context.CreateChildContext()` using the parameter's own name and adds `using Excalibur.Dispatch.Features;`. The check is lexical: it does not see a call made by a method the handler calls.
+
+### Removed (breaking) — the decode members of the Kafka and RabbitMQ CloudEvent adapters, and an unread Pub/Sub option
+
+The CloudEvent adapters now encode only. A received CloudEvent is decoded by the transport receiver each
+transport registers, which is the one decoder for the wire format; the adapter members below were a second
+one that the receive path never called and that disagreed with it about what counts as a CloudEvent.
+
+- Removed `IKafkaCloudEventAdapter.FromKafkaAsync` and `IKafkaCloudEventAdapter.DetectModeAsync`.
+  `FromKafkaAsync` never worked with the default extension prefix: it wrote attribute names containing a
+  dash onto the decoded event, which the CloudEvents SDK rejects, so it threw `ArgumentException` for every
+  consumed message.
+- Removed `IRabbitMqCloudEventAdapter.IsValidCloudEventMessage` and `IRabbitMqCloudEventAdapter.TryDetectMode`.
+- Removed `CloudEventTransportOptions.MaxDecompressedBytes` (Google Pub/Sub). The receive path never read it.
+  Decompressed bodies are bounded by `GooglePubSubOptions.Subscriber.MaxPayloadBytes`, which applies to the
+  message as received and again to its decompressed body. Remove assignments to the old property and set
+  `Subscriber.MaxPayloadBytes` if the 10 MiB default does not suit you.
+
+Both interfaces remain, as the encoder for their transport. To read CloudEvents, consume through the
+transport's registered receiver or subscriber rather than decoding a raw client message yourself.
+
+### Changed (breaking, wire) — a CloudEvent built from a message envelope carries the cause and the standard trace attribute
+
+`CloudEventEnvelopeConverter` now writes the message's causation id (as `<prefix>causationid`, alongside
+the existing correlation, tenant and user attributes) and reads it back, so a message that crosses a
+transport as a CloudEvent arrives as a child of its cause instead of as a root. The trace context is now
+written and read as `traceparent`, the unprefixed name the CloudEvents distributed-tracing extension
+defines; it was previously written as `<prefix>traceid`, which no conformant consumer reads. Events
+produced by an earlier version carry the old attribute and their trace context is not restored.
+
+### Added — DISP008: a stored domain event must declare its message name
+
+- New analyzer diagnostic `DISP008` (warning) reports a concrete `IDomainEvent` with no `[MessageName]` in a project that references event sourcing. The same condition already throws when the event is appended, and is checked at start-up by enumerating assembly types; a trimmed or Native AOT application cannot enumerate those completely, so the build-time diagnostic is the check that does not depend on what survives trimming. Projects that only dispatch events in process are not analyzed.
+
 ### Changed (breaking) — channel full-mode configuration
 
 - Removed the ineffective `ChannelMessagePumpOptions.FullMode` property (getter and setter). Remove assignments to that property; where you create a bounded channel, select its actual `BoundedChannelOptions.FullMode` instead. The supplied-channel pump continues to use that channel directly. The separate public generic `MessagePump<T>` remains unbounded; this change does not add a bounded-buffer policy to it.
@@ -1521,13 +3652,14 @@ everything that exists — the page states the limits of that claim.
 
 ### Before you upgrade
 
-Three changes need a decision from you. Each has a migration page.
+Three changes need a decision from you, and one is a mechanical rename. Each has a migration page.
 
 | change | who is affected | page |
 |---|---|---|
 | The `default` pipeline profile no longer seats any middleware | hosts that register an `IOutboxStore` but never call `UseOutbox()`; hosts relying on the default timeout or on tenant identity being resolved for every message | [The default pipeline no longer seats middleware](https://docs.excalibur-dispatch.dev/docs/migration/default-pipeline-is-empty) |
 | Global-stream reads stop at the first gap | anyone consuming the global event stream — a permanently absent position now **stalls** a subscriber instead of being skipped past | [Global-stream reads stop at gaps](https://docs.excalibur-dispatch.dev/docs/migration/global-stream-reads-stop-at-gaps) |
 | Ten new schema scripts across the event-sourcing and compliance packages | anyone on SQL Server, PostgreSQL, Oracle or SQLite | [Migrations](https://docs.excalibur-dispatch.dev/docs/event-sourcing/migrations) |
+| **BREAKING** `IEventStoreArchive.DeleteEventsUpToVersionAsync` renamed to `TombstoneArchivedEventsUpToVersionAsync`, and the SQL Server and PostgreSQL `DeleteEventsUpToVersionRequest` types renamed to `TombstoneArchivedEventsRequest` | anyone who implemented `IEventStoreArchive` or called the archive members. Signatures are identical, so it is a find-and-replace. The operation clears an event payload and keeps its row, which the old name misdescribed | [Archive tombstoning renamed](https://docs.excalibur-dispatch.dev/docs/migration/archive-tombstoning-renamed) |
 
 ### Changed
 
@@ -1648,7 +3780,7 @@ Anything needing action from you is also collected under **Before you upgrade** 
 
 ### Licensing
 
-**Licensing.** As of 10.0.0-alpha.12 the licence set is Excalibur License 1.1 OR AGPL-3.0-or-later OR SSPL-1.0. Apache-2.0 was part of the set up to and including 10.0.0-alpha.11 and is not offered in alpha.12 or any later version. Each package declares its licence as a bundled file, so the `LICENSE` inside the version you installed is the authoritative statement of terms for that version.
+**Licensing.** As of 10.0.0-alpha.12 the licence set is Excalibur License 1.1 OR AGPL-3.0-or-later OR SSPL-1.0. Apache-2.0 was part of the set up to and including 10.0.0-alpha.11 and is not offered in alpha.12 or any later version. Each package declares its licence as a bundled file, so the `LICENSE` inside the version you installed is the authoritative statement of terms for that version. Packages built from the current source additionally bundle `licenses/LICENSE-APACHE-2.0.txt` as a third-party attribution, for code adapted from the Apache-2.0 licensed CloudEvents C# SDK; it is an attribution and not an addition to the licence set, and the bundled `LICENSE` remains the statement of the terms you may choose from.
 
 ### Known Issues
 

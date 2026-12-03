@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Globalization;
+using System.Text.Json;
+
 using Microsoft.Azure.Functions.Worker;
 
 namespace Excalibur.Dispatch.Hosting.AzureFunctions;
@@ -10,7 +13,16 @@ namespace Excalibur.Dispatch.Hosting.AzureFunctions;
 /// </summary>
 internal sealed class AzureFunctionsServerlessContext : ServerlessContextBase
 {
+	private const string FunctionTimeoutSetting = "AzureFunctionsJobHost__functionTimeout";
+	private static readonly TimeSpan ConsumptionDefaultTimeout = TimeSpan.FromMinutes(5);
+	private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(30);
+
+	// host.json does not change while the process runs, so it is read once per process, not per invocation.
+	private static readonly Lazy<TimeSpan?> s_hostJsonFunctionTimeout = new(ReadHostJsonFunctionTimeout);
+
 	private readonly FunctionContext _functionContext;
+	private readonly string _requestId;
+	private readonly DateTimeOffset _executionDeadline;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="AzureFunctionsServerlessContext" /> class.
@@ -23,6 +35,11 @@ internal sealed class AzureFunctionsServerlessContext : ServerlessContextBase
 		if (functionContext is FunctionContext context)
 		{
 			_functionContext = context;
+			_requestId = context.InvocationId;
+			var timeout = ResolveFunctionTimeout();
+			_executionDeadline = timeout == Timeout.InfiniteTimeSpan
+				? DateTimeOffset.MaxValue
+				: DateTimeOffset.UtcNow.Add(timeout);
 		}
 		else
 		{
@@ -31,7 +48,8 @@ internal sealed class AzureFunctionsServerlessContext : ServerlessContextBase
 	}
 
 	/// <inheritdoc />
-	public override string RequestId => _functionContext.FunctionId;
+	/// <remarks>The invocation id, which identifies this execution; the function id names the function and is shared by every invocation of it.</remarks>
+	public override string RequestId => _requestId;
 
 	/// <inheritdoc />
 	public override string FunctionName =>
@@ -120,20 +138,71 @@ internal sealed class AzureFunctionsServerlessContext : ServerlessContextBase
 	}
 
 	/// <inheritdoc />
-	public override DateTimeOffset ExecutionDeadline
-	{
-		get
-		{
-			// Azure Functions timeout varies by plan
-			var planType = Environment.GetEnvironmentVariable("WEBSITE_SKU");
-			var timeout = planType switch
-			{
-				"Dynamic" => TimeSpan.FromMinutes(5), // Consumption plan
-				"ElasticPremium" => TimeSpan.FromMinutes(30), // Premium plan
-				_ => TimeSpan.FromMinutes(5), // Default to consumption
-			};
+	/// <remarks>
+	/// Captured once, when the invocation starts, from the function app's <c>functionTimeout</c>: the
+	/// <c>AzureFunctionsJobHost__functionTimeout</c> app setting when set, otherwise <c>host.json</c>, otherwise
+	/// the plan default (5 minutes on the Consumption plan, 30 minutes on every other plan). A timeout of
+	/// <c>-1</c> is unbounded.
+	/// </remarks>
+	public override DateTimeOffset ExecutionDeadline => _executionDeadline;
 
-			return DateTimeOffset.UtcNow.Add(timeout);
+	/// <summary>
+	/// Reads <c>functionTimeout</c> from the text of a <c>host.json</c> file.
+	/// </summary>
+	/// <returns>The timeout, <see cref="Timeout.InfiniteTimeSpan"/> for <c>-1</c>, or <see langword="null"/> when absent or unreadable.</returns>
+	internal static TimeSpan? ParseHostJsonFunctionTimeout(string hostJson)
+	{
+		try
+		{
+			using var document = JsonDocument.Parse(hostJson);
+			return document.RootElement.ValueKind == JsonValueKind.Object
+				&& document.RootElement.TryGetProperty("functionTimeout", out var value)
+				&& value.ValueKind == JsonValueKind.String
+					? ParseFunctionTimeout(value.GetString())
+					: null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
+	private static TimeSpan ResolveFunctionTimeout() =>
+		ParseFunctionTimeout(Environment.GetEnvironmentVariable(FunctionTimeoutSetting))
+		?? s_hostJsonFunctionTimeout.Value
+		?? (string.Equals(Environment.GetEnvironmentVariable("WEBSITE_SKU"), "Dynamic", StringComparison.Ordinal)
+			? ConsumptionDefaultTimeout
+			: DefaultTimeout);
+
+	private static TimeSpan? ParseFunctionTimeout(string? value)
+	{
+		if (string.IsNullOrWhiteSpace(value))
+		{
+			return null;
+		}
+
+		if (string.Equals(value.Trim(), "-1", StringComparison.Ordinal))
+		{
+			return Timeout.InfiniteTimeSpan;
+		}
+
+		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out var timeout) && timeout > TimeSpan.Zero ? timeout : null;
+	}
+
+	private static TimeSpan? ReadHostJsonFunctionTimeout()
+	{
+		try
+		{
+			var path = Path.Combine(AppContext.BaseDirectory, "host.json");
+			return File.Exists(path) ? ParseHostJsonFunctionTimeout(File.ReadAllText(path)) : null;
+		}
+		catch (IOException)
+		{
+			return null;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return null;
 		}
 	}
 

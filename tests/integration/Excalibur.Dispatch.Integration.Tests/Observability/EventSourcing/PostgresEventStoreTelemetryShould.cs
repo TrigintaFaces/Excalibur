@@ -4,6 +4,7 @@
 using Excalibur.EventSourcing.Observability;
 
 using Excalibur.Dispatch;
+using Excalibur.EventSourcing;
 
 namespace Excalibur.Dispatch.Integration.Tests.Observability.EventSourcing;
 

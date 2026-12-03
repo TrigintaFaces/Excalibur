@@ -96,23 +96,21 @@ public sealed class InMemoryInboxLeaseIdentityShould
 	}
 
 	/// <summary>
-	/// SAFETY. The consequence that actually costs something: A's late finalize landing on B's record.
+	/// A completion is recorded by whoever finishes, even under a superseded term: the processed mark records
+	/// effects that happened and is never fenced away.
 	/// </summary>
 	[Fact]
-	public async Task RefuseToCompleteUnderTheSupersededTerm()
+	public async Task RecordACompletionUnderTheSupersededTerm()
 	{
 		var (store, messageId, termA, _) = await FailThenImmediateReacquireAsync();
 		await using (store)
 		{
 			var ct = CancellationToken.None;
 
-			(await store.CompleteAsync(messageId, Handler, termA, ct)).ShouldBeFalse(
-				"A's claim ended when it reported failure; a delayed or repeated completion from A must not "
-				+ "be accepted against the claim B now holds");
+			(await store.CompleteAsync(messageId, Handler, termA, ct)).ShouldBeTrue(
+				"the processed mark is recorded by whoever finishes, whatever term it presents");
 
-			(await store.IsProcessedAsync(messageId, Handler, ct)).ShouldBeFalse(
-				"and it must not merely be REPORTED as refused -- B is still processing, so the write must "
-				+ "not have happened");
+			(await store.IsProcessedAsync(messageId, Handler, ct)).ShouldBeTrue();
 		}
 	}
 

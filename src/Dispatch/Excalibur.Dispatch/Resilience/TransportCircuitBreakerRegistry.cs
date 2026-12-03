@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+
+using Excalibur.Dispatch.Diagnostics;
 
 using Excalibur.Dispatch.Options.Resilience;
 
@@ -52,18 +55,32 @@ internal sealed class TransportCircuitBreakerRegistry : ITransportCircuitBreaker
 	private long _accessTicket;
 	private readonly CircuitBreakerOptions _defaultOptions;
 	private readonly ILoggerFactory? _loggerFactory;
+	private readonly Counter<long>? _transitions;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="TransportCircuitBreakerRegistry"/> class.
 	/// </summary>
 	/// <param name="defaultOptions">Default options for circuit breakers when not explicitly configured.</param>
 	/// <param name="loggerFactory">Optional logger factory for creating circuit breaker loggers.</param>
+	/// <param name="meterFactory">
+	/// The container's meter factory. Every circuit this registry creates counts its state transitions on one
+	/// counter created from it; when null, transitions are not counted.
+	/// </param>
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	public TransportCircuitBreakerRegistry(
 		CircuitBreakerOptions? defaultOptions = null,
-		ILoggerFactory? loggerFactory = null)
+		ILoggerFactory? loggerFactory = null,
+		IMeterFactory? meterFactory = null)
 	{
 		_defaultOptions = defaultOptions ?? new CircuitBreakerOptions();
 		_loggerFactory = loggerFactory;
+		_transitions = meterFactory?
+			.Create(DispatchTelemetryConstants.Meters.CircuitBreakerMiddleware, "1.0.0")
+			.CreateCounter<long>(
+				"dispatch.circuit_breaker.transitions",
+				unit: "{transitions}",
+				description: "Number of circuit breaker state transitions, tagged with circuit.key, from_state and to_state.");
 	}
 
 	/// <inheritdoc />
@@ -115,7 +132,7 @@ internal sealed class TransportCircuitBreakerRegistry : ITransportCircuitBreaker
 	private long NextTicket() => Interlocked.Increment(ref _accessTicket);
 
 	private CircuitBreakerPolicy CreatePolicy(string name, CircuitBreakerOptions options) =>
-		new(options, name, _loggerFactory?.CreateLogger<CircuitBreakerPolicy>());
+		new(options, name, _loggerFactory?.CreateLogger<CircuitBreakerPolicy>(), transitions: _transitions);
 
 	/// <summary>
 	/// Removes the least recently used circuit that is provably idle, and reports whether it did.

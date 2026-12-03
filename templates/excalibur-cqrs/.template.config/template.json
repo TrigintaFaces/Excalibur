@@ -142,6 +142,12 @@
           "exclude": [
             "Company.ExcaliburCqrs.Tests/**"
           ]
+        },
+        {
+          "condition": "(!UseInMemoryDatabase)",
+          "exclude": [
+            "Company.ExcaliburCqrs.Tests/Domain/ShippingEndpointShould.cs"
+          ]
         }
       ]
     }

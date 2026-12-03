@@ -57,12 +57,23 @@ public interface ITransportReceiver : IAsyncDisposable
 	/// Rejects a message and optionally requeues it for retry.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// <paramref name="requeue"/> states the outcome the caller requires: <see langword="true"/> asks
 	/// the broker to deliver the message again, <see langword="false"/> asks it not to. Not every broker
 	/// can suppress redelivery for a single message, and an implementation that cannot deliver the
 	/// requested disposition must throw rather than silently substitute another operation. Normal return
 	/// means the supported operation completed without an observed failure or refusal; broker confirmation
 	/// and subsequent delivery depend on the transport.
+	/// </para>
+	/// <para>
+	/// <c>requeue: false</c> is the <b>dead-letter</b> outcome. Where the transport has a dead-letter
+	/// destination configured (a Service Bus dead-letter sub-queue, a RabbitMQ dead-letter exchange, an SQS
+	/// redrive policy, a Pub/Sub dead-letter policy, an IBM MQ backout queue, a registered Kafka dead-letter
+	/// topic), the message is routed there or left for the broker to route there; an implementation must
+	/// not remove a message that its dead-letter destination would have kept. Where no destination is
+	/// configured, the message is discarded and the receiver logs a warning naming it, because a message
+	/// that is never to be redelivered and has nowhere to go would otherwise loop forever.
+	/// </para>
 	/// </remarks>
 	/// <param name="message">The message to reject.</param>
 	/// <param name="reason">The reason for rejection.</param>

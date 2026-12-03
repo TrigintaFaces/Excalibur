@@ -47,7 +47,7 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 		A.CallTo(() => _grantStore.SaveGrantAsync(A<GrantRecord>._, A<CancellationToken>._))
 			.Returns(1);
 
-		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, _grantStore);
+		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, Scopes.Over(_grantStore));
 
 		// Step 1: Create and persist aggregate
 		var request = new ProvisioningRequest("req-1", "user-1", "Admin", "Role",
@@ -58,7 +58,7 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 
 		// Step 2: Complete provisioning
 		var completionService = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, evaluator,
+			_provisioningStore, Scopes.Over(Enforcing(_grantStore, evaluator)),
 			NullLogger<ProvisioningCompletionService>.Instance);
 
 		var result = await completionService.CompleteProvisioningAsync("req-1", CancellationToken.None);
@@ -95,7 +95,7 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 		A.CallTo(() => _grantStore.GrantExistsAsync("user-1", A<string>._, "Role", "Admin", A<CancellationToken>._))
 			.Returns(false);
 
-		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, _grantStore);
+		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, Scopes.Over(_grantStore));
 
 		// Create approved request
 		var request = new ProvisioningRequest("req-2", "user-1", "Admin", "Role",
@@ -106,7 +106,7 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 
 		// Complete provisioning
 		var completionService = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, evaluator,
+			_provisioningStore, Scopes.Over(Enforcing(_grantStore, evaluator)),
 			NullLogger<ProvisioningCompletionService>.Instance);
 
 		var result = await completionService.CompleteProvisioningAsync("req-2", CancellationToken.None);
@@ -145,9 +145,9 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 		request.Status.ShouldBe(ProvisioningRequestStatus.Approved);
 		await _provisioningStore.SaveRequestAsync(request.ToSummary(), CancellationToken.None);
 
-		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, _grantStore);
+		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, Scopes.Over(_grantStore));
 		var completionService = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, evaluator,
+			_provisioningStore, Scopes.Over(Enforcing(_grantStore, evaluator)),
 			NullLogger<ProvisioningCompletionService>.Instance);
 
 		// Act
@@ -183,9 +183,9 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 		request.ApproveCurrentStep("manager");
 		await _provisioningStore.SaveRequestAsync(request.ToSummary(), CancellationToken.None);
 
-		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, _grantStore);
+		var evaluator = new DefaultSoDEvaluator(_sodPolicyStore, Scopes.Over(_grantStore));
 		var completionService = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, evaluator,
+			_provisioningStore, Scopes.Over(Enforcing(_grantStore, evaluator)),
 			NullLogger<ProvisioningCompletionService>.Instance);
 
 		// Act
@@ -211,10 +211,19 @@ public sealed class ProvisioningIntegrationShould : UnitTestBase
 		await _provisioningStore.SaveRequestAsync(request.ToSummary(), CancellationToken.None);
 
 		var completionService = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, null,
+			_provisioningStore, Scopes.Over(_grantStore),
 			NullLogger<ProvisioningCompletionService>.Instance);
 
 		var result = await completionService.CompleteProvisioningAsync("req-denied", CancellationToken.None);
 		result.ShouldBeFalse();
+	}
+
+	/// <summary>The grant store as separation-of-duties enforcement registers it: the write is the check.</summary>
+	private static IGrantStore Enforcing(IGrantStore inner, ISoDEvaluator evaluator)
+	{
+		var services = new ServiceCollection();
+		_ = services.AddSingleton(evaluator);
+		_ = services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SoDOptions()));
+		return new SoDEnforcingGrantStore(inner, services.BuildServiceProvider());
 	}
 }

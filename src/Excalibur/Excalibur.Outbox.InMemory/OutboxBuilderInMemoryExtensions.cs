@@ -100,7 +100,8 @@ public static class OutboxBuilderInMemoryExtensions
 		// TenantId on every message and hands it back on drain rather than reading an ambient ITenantContext.
 		builder.Services.AddTenantAwareStore<IOutboxStore, InMemoryOutboxStore>(static sp => new InMemoryOutboxStore(
 			sp.GetRequiredService<IOptions<InMemoryOutboxOptions>>(),
-			sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<InMemoryOutboxStore>>()));
+			sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<InMemoryOutboxStore>>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System, sp.GetService<Excalibur.Outbox.OutboxMetadataSerialization>()));
 		builder.Services.AddKeyedSingleton<IOutboxStore>("inmemory", (sp, _) => sp.GetRequiredService<InMemoryOutboxStore>());
 		builder.Services.TryAddKeyedSingleton<IOutboxStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IOutboxStore>("inmemory"));

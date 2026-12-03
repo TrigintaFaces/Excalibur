@@ -65,84 +65,6 @@ public sealed class PostgresEventStoreBehaviorShould : UnitTestBase
 	}
 
 	[Fact]
-	public void SerializeEvent_UsePayloadSerializer_WhenProvided()
-	{
-		var payloadSerializer = new StubPayloadSerializer([7, 8, 9]);
-		var sut = new PostgresEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: null,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(PostgresEventStore).GetMethod("SerializeEvent", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		// The stream identity is reported on the exception raised when a configured type-info resolver
-		// does not declare the event type, so it travels with the event into serialization.
-		var bytes = (byte[])method!.Invoke(sut, [new TestDomainEvent("evt-1"), "agg-1", "Order"])!;
-
-		bytes.ShouldBe([7, 8, 9]);
-		payloadSerializer.SerializeCallCount.ShouldBe(1);
-	}
-
-	[Fact]
-	public void SerializeMetadata_ReturnJsonPayload()
-	{
-		var sut = new PostgresEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault);
-		var method = typeof(PostgresEventStore).GetMethod("SerializeMetadata", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var payload = (byte[])method!.Invoke(sut, [new Dictionary<string, object> { ["k"] = "v" }])!;
-		payload.Length.ShouldBeGreaterThan(0);
-	}
-
-	[Fact]
-	public void SerializeEventWithEnvelopeSupport_PrependFormatMarker_WhenInternalSerializerConfigured()
-	{
-		var payloadSerializer = new StubPayloadSerializer([1, 2, 3, 4]);
-		var internalSerializer = new StubInternalSerializer([9, 10, 11]);
-		var sut = new PostgresEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: internalSerializer,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(PostgresEventStore).GetMethod(
-			"SerializeEventWithEnvelopeSupport",
-			BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var bytes = (byte[])method!.Invoke(sut, [Named(new TestDomainEvent("evt-2")), "agg-1", "Order", 2L])!;
-
-		bytes.Length.ShouldBe(4);
-		bytes[0].ShouldBe((byte)0x01);
-		bytes[1].ShouldBe((byte)9);
-		bytes[2].ShouldBe((byte)10);
-		bytes[3].ShouldBe((byte)11);
-	}
-
-	[Fact]
-	public void SerializeEventWithEnvelopeSupport_FallbackToPayloadSerializer_WhenInternalSerializerMissing()
-	{
-		var payloadSerializer = new StubPayloadSerializer([5, 6, 7]);
-		var sut = new PostgresEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: null,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(PostgresEventStore).GetMethod(
-			"SerializeEventWithEnvelopeSupport",
-			BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var bytes = (byte[])method!.Invoke(sut, [Named(new TestDomainEvent("evt-3")), "agg-1", "Order", 3L])!;
-
-		bytes.ShouldBe([5, 6, 7]);
-		payloadSerializer.SerializeCallCount.ShouldBe(1);
-	}
-
-	[Fact]
 	public void GetFullExceptionMessage_FlattenInnerExceptionChain()
 	{
 		var ex = new InvalidOperationException("outer", new Exception("middle", new Exception("inner")));
@@ -162,23 +84,6 @@ public sealed class PostgresEventStoreBehaviorShould : UnitTestBase
 		public long Version => 1;
 		public DateTimeOffset OccurredAt => DateTimeOffset.UtcNow;
 		public IDictionary<string, object>? Metadata => null;
-	}
-
-	private sealed class StubPayloadSerializer(byte[] payload) : IPayloadSerializer
-	{
-		public int SerializeCallCount { get; private set; }
-
-		public byte[] Serialize<T>(T value)
-		{
-			SerializeCallCount++;
-			return payload;
-		}
-
-		public T Deserialize<T>(byte[] data) => throw new NotSupportedException();
-		public byte GetCurrentSerializerId() => 1;
-		public string GetCurrentSerializerName() => "stub";
-		public byte[] SerializeObject(object value, Type type) => payload;
-		public object DeserializeObject(byte[] data, Type type) => throw new NotSupportedException();
 	}
 
 	private sealed class StubInternalSerializer(byte[] payload) : ISerializer

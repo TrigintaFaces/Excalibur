@@ -385,7 +385,7 @@ public sealed class OutboxMetadataPropagationE2EShould : IAsyncDisposable
 			while (s_processedOrders.TryTake(out _)) { }
 		}
 
-		public async Task HandleAsync(PlaceOrderCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(PlaceOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_processedOrders.Add(action.OrderId);
 
@@ -420,7 +420,7 @@ public sealed class OutboxMetadataPropagationE2EShould : IAsyncDisposable
 
 		public static void Reset() { }
 
-		public async Task HandleAsync(TriggerMultipleEventsCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(TriggerMultipleEventsCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			for (var i = 0; i < action.EventCount; i++)
 			{

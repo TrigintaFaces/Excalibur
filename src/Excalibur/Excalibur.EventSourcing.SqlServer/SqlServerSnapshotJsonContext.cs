@@ -8,9 +8,8 @@ using System.Text.Json;
 namespace Excalibur.EventSourcing.SqlServer;
 
 /// <summary>
-/// Source-generated JSON metadata for the snapshot metadata envelope, enabling deserialization
-/// without runtime reflection so the snapshot read path is safe under trimming and ahead-of-time
-/// compilation.
+/// Source-generated JSON metadata for the snapshot metadata envelope, so it can be written and read
+/// without runtime reflection under trimming and ahead-of-time compilation.
 /// </summary>
 /// <remarks>
 /// No generation options are declared, so the emitted contract matches the serializer defaults used

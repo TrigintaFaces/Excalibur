@@ -322,9 +322,6 @@ Excalibur.Dispatch.Transport.Aws.IPollingMetricsCollector
 Excalibur.Dispatch.Transport.Aws.IPollingMetricsCollector.GetStatistics() -> Excalibur.Dispatch.Transport.Aws.PollingStatistics!
 Excalibur.Dispatch.Transport.Aws.IPollingMetricsCollector.RecordPollingAttempt(int messagesReceived, System.TimeSpan duration) -> void
 Excalibur.Dispatch.Transport.Aws.IPollingMetricsCollector.RecordPollingError(System.Exception! exception) -> void
-Excalibur.Dispatch.Transport.Aws.ISqsChannelProcessor
-Excalibur.Dispatch.Transport.Aws.ISqsChannelProcessor.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.Transport.Aws.ISqsChannelProcessor.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Transport.Aws.MetricData
 Excalibur.Dispatch.Transport.Aws.MetricData.Dimensions.get -> System.Collections.Generic.Dictionary<string!, string!>!
 Excalibur.Dispatch.Transport.Aws.MetricData.MetricData() -> void
@@ -404,40 +401,6 @@ Excalibur.Dispatch.Transport.Aws.ReceivedMessageBatch.Size.get -> int
 Excalibur.Dispatch.Transport.Aws.SendMessageBatch
 Excalibur.Dispatch.Transport.Aws.SendMessageBatch.Entries.get -> System.Collections.ObjectModel.Collection<Amazon.SQS.Model.SendMessageBatchRequestEntry!>!
 Excalibur.Dispatch.Transport.Aws.SendMessageBatch.SendMessageBatch() -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.BatchIntervalMs.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.BatchIntervalMs.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.ConcurrentPollers.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.ConcurrentPollers.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.MaxConcurrentPollers.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.MaxConcurrentPollers.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.ReceiveChannelCapacity.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.ReceiveChannelCapacity.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions.SqsChannelAdapterSubOptions() -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.BatchFlushIntervalMs.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.BatchFlushIntervalMs.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.LongPollingSeconds.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.LongPollingSeconds.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.MaxConcurrentReceiveBatches.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.MaxConcurrentReceiveBatches.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.MaxConcurrentSendBatches.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.MaxConcurrentSendBatches.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions.SqsChannelBatchSubOptions() -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.Batch.get -> Excalibur.Dispatch.Transport.Aws.SqsChannelBatchSubOptions!
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.Batch.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.ChannelAdapter.get -> Excalibur.Dispatch.Transport.Aws.SqsChannelAdapterSubOptions!
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.ChannelAdapter.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.Processing.get -> Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions!
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.Processing.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.QueueUrl.get -> System.Uri?
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.QueueUrl.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.ServiceUrl.get -> System.Uri?
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.ServiceUrl.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.SqsChannelInfrastructureOptions() -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.VisibilityTimeout.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelInfrastructureOptions.VisibilityTimeout.set -> void
 Excalibur.Dispatch.Transport.Aws.SqsChannelMetrics
 Excalibur.Dispatch.Transport.Aws.SqsChannelMetrics.ActiveWorkers.get -> int
 Excalibur.Dispatch.Transport.Aws.SqsChannelMetrics.ActiveWorkers.set -> void
@@ -474,14 +437,6 @@ Excalibur.Dispatch.Transport.Aws.SqsChannelOptions.ReceiveChannelCapacity.set ->
 Excalibur.Dispatch.Transport.Aws.SqsChannelOptions.SqsChannelOptions() -> void
 Excalibur.Dispatch.Transport.Aws.SqsChannelOptions.VisibilityTimeout.get -> int
 Excalibur.Dispatch.Transport.Aws.SqsChannelOptions.VisibilityTimeout.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.DeleteBatchIntervalMs.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.DeleteBatchIntervalMs.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.MaxConcurrentMessages.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.MaxConcurrentMessages.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.ProcessorCount.get -> int
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.ProcessorCount.set -> void
-Excalibur.Dispatch.Transport.Aws.SqsChannelProcessingSubOptions.SqsChannelProcessingSubOptions() -> void
 Excalibur.Dispatch.Transport.Aws.SqsMessageEnvelope
 Excalibur.Dispatch.Transport.Aws.SqsMessageEnvelope.AcknowledgeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Transport.Aws.SqsMessageEnvelope.ApproximateReceiveCount.get -> int

@@ -33,16 +33,20 @@ public partial class GrantRepository : IGrantRepository
 	private readonly IGrantStore _grantStore;
 	private readonly IGrantQueryStore? _queryStore;
 	private readonly ILogger<GrantRepository> _logger;
+	private readonly TimeProvider _timeProvider;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="GrantRepository" /> class.
 	/// </summary>
 	/// <param name="grantStore"> The provider-neutral grant store. </param>
 	/// <param name="logger"> Logger for logging messages and errors. </param>
+	/// <param name="timeProvider"> The clock grant expiry is judged against. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public GrantRepository(
 		IGrantStore grantStore,
-		ILogger<GrantRepository> logger)
+		ILogger<GrantRepository> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		ArgumentNullException.ThrowIfNull(grantStore);
 		ArgumentNullException.ThrowIfNull(logger);
 
@@ -75,7 +79,7 @@ public partial class GrantRepository : IGrantRepository
 	public async Task<SaveResult> SaveAsync(Grant aggregate, string? expectedETag, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
-		DomainException.ThrowIf(!aggregate.IsActive(), "Only active grants can be saved.");
+		DomainException.ThrowIf(!aggregate.IsActive(_timeProvider.GetUtcNow()), "Only active grants can be saved.");
 
 		// ETag validation if expected
 		if (expectedETag is not null && aggregate.ETag != expectedETag)
@@ -140,7 +144,7 @@ public partial class GrantRepository : IGrantRepository
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
 		DomainException.ThrowIf(
-			!aggregate.IsRevoked() && !aggregate.IsExpired(),
+			!aggregate.IsRevoked() && !aggregate.IsExpired(_timeProvider.GetUtcNow()),
 			"A grant must be revoked or expired before deleting it.");
 
 		if (aggregate.UserId is null)

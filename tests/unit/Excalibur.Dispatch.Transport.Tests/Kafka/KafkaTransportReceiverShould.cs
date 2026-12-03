@@ -37,7 +37,18 @@ public sealed class KafkaTransportReceiverShould : IAsyncDisposable
 			_fakeConsumer,
 			TestSource,
 			NullLogger<KafkaTransportReceiver>.Instance,
-			progress: _progress);
+			progress: _progress,
+			// Reject without requeue is the dead-letter outcome and is refused with no destination, so the
+			// settlement arms below run with an accepting one.
+			poison: new KafkaPoisonRecordRouter(AcceptingDeadLetter(), meter: null, TestSource, NullLogger.Instance));
+	}
+
+	private static IDeadLetterQueueManager AcceptingDeadLetter()
+	{
+		var deadLetter = A.Fake<IDeadLetterQueueManager>();
+		A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, A<string>._, A<Exception?>._, A<CancellationToken>._))
+			.Returns(Task.FromResult("dlq"));
+		return deadLetter;
 	}
 
 	public async ValueTask DisposeAsync()

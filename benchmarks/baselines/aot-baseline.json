@@ -4,7 +4,7 @@
   "source": "Sprint 759 D1: AOT Performance Benchmarks",
   "spec": "management/specs/aot-microsoft-quality-spec.md §4.2 Phase D",
   "regressionThreshold": 0.05,
-  "description": "AOT vs JIT path performance baselines. No AOT change ships if it regresses any benchmark by >5% (R-D3).",
+  "description": "Managed-process baselines for two code paths (expression-compiled vs container activation, reflection vs source-generated JSON). Every figure below was measured under the JIT with dynamic code enabled; none is a Native AOT measurement. Native AOT figures come from tests/harnesses/TypedDispatchAotProbe (see benchmarks/Excalibur.Dispatch.Benchmarks/BENCHMARKS.md). No change ships if it regresses any benchmark by >5% (R-D3).",
   "environment": {
     "os": "Windows 11 (10.0.26200.8117)",
     "cpu": "Intel Core i9-14900K 3.20GHz, 24 physical / 32 logical cores",

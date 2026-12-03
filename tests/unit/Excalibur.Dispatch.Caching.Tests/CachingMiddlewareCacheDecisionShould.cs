@@ -55,7 +55,8 @@ public sealed class CachingMiddlewareCacheDecisionShould : IDisposable
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddMetrics();
-		_ = services.AddHybridCache();
+		// The CachedValue serializer AddDispatchCaching registers; without it HybridCache falls back to reflection JSON.
+		_ = services.AddHybridCache().AddSerializer<CachedValue, CachedValueHybridCacheSerializer>();
 		_services = services.BuildServiceProvider();
 		_cache = _services.GetRequiredService<HybridCache>();
 		_meterFactory = _services.GetRequiredService<IMeterFactory>();

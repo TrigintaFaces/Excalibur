@@ -57,12 +57,17 @@ See [LICENSE](https://github.com/TrigintaFaces/Excalibur/blob/main/LICENSE) for 
 you apply it — so a schema change to your database is always something you did deliberately, never
 something a version upgrade did to you while you were not looking.
 
-| Script |
-|---|
-| `scripts/01-SagaSchema.sql` |
+| Script | Creates |
+|---|---|
+| `scripts/01-SagaSchema.sql` | the saga state table |
+| `scripts/02-SagaTimerRecoveryState.sql` | timer-recovery columns on the saga state table |
+| `scripts/03-SagaTimeoutStore.sql` | the durable timeout store's table (`saga_timeout_scopes`), which `UsePostgres` registers |
 
 Apply them in filename order before starting the application, and again — for any new ones — before
-starting a new version after an upgrade.
+starting a new version after an upgrade. To have that done for you, opt in: the scripts are also embedded
+in the assembly, and `AddPostgresMigrator` from `Excalibur.EventSourcing.Postgres`, configured with only a
+connection string and `AutoMigrateOnStartup = true`, applies any not yet recorded in its history (default
+schema and table names).
 
 The `scripts/` folder lives inside the package, not in your build output. To read it:
 

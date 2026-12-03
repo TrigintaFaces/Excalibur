@@ -35,7 +35,7 @@ public sealed class InboxProcessorDeduplicationShould
 
 		// Act -- should not throw with dedup store provided
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			deduplicationStore: dedupStore,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -55,7 +55,7 @@ public sealed class InboxProcessorDeduplicationShould
 
 		// Act -- should not throw without dedup store (opt-in behavior)
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
 		// Assert
@@ -75,7 +75,7 @@ public sealed class InboxProcessorDeduplicationShould
 
 		// Act
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			deduplicationStore: dedupStore,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -97,7 +97,7 @@ public sealed class InboxProcessorDeduplicationShould
 		var logger = NullLogger<InboxProcessor>.Instance;
 
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
 		// Access the private IsDuplicateAsync method
@@ -128,7 +128,7 @@ public sealed class InboxProcessorDeduplicationShould
 			.Returns(false);
 
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			deduplicationStore: dedupStore,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -157,7 +157,7 @@ public sealed class InboxProcessorDeduplicationShould
 		var dedupStore = A.Fake<IDeduplicationStore>();
 
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			deduplicationStore: dedupStore,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -184,7 +184,7 @@ public sealed class InboxProcessorDeduplicationShould
 		var logger = NullLogger<InboxProcessor>.Instance;
 
 		var processor = new InboxProcessor(
-			options, inboxStore, serviceProvider, serializer, logger,
+			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
 		var method = typeof(InboxProcessor)

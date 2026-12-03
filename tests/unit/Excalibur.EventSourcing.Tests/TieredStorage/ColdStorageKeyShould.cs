@@ -46,7 +46,7 @@ public sealed class ColdStorageKeyShould
 			{
 				foreach (var id in terms)
 				{
-					paths.Add(ColdStorageKey.StreamPath(KeyedTenantPartition.Scoped(tenant), type, id))
+					paths.Add(ColdStorageKey.StreamPath(KeyedTenantPartition.FromStoredValue(tenant), type, id))
 						.ShouldBeTrue($"collision for ({tenant}, {type}, {id})");
 				}
 			}

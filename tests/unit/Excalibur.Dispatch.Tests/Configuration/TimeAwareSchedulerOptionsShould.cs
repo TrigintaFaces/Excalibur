@@ -18,12 +18,8 @@ public sealed class TimeAwareSchedulerOptionsShould
 		var options = new TimeAwareSchedulerOptions();
 
 		// Assert
-		options.PollInterval.ShouldBe(TimeSpan.FromSeconds(30));
-		options.PastScheduleBehavior.ShouldBe(PastScheduleBehavior.ExecuteImmediately);
 		options.MessageTypeSchedulingTimeouts.ShouldNotBeNull();
 		options.MessageTypeSchedulingTimeouts.ShouldBeEmpty();
-		options.HeavyOperationMultiplier.ShouldBe(2.0);
-		options.ComplexOperationMultiplier.ShouldBe(1.5);
 		options.Timeouts.ShouldNotBeNull();
 		options.Adaptive.ShouldNotBeNull();
 	}
@@ -47,9 +43,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		options.Timeouts.DispatchTimeout = TimeSpan.FromMinutes(5);
 		options.Timeouts.ScheduleUpdateTimeout = TimeSpan.FromSeconds(30);
 		options.Timeouts.MaxSchedulingTimeout = TimeSpan.FromMinutes(10);
-		options.Timeouts.EnableCronTimeouts = false;
-		options.Timeouts.EnableTimezoneTimeouts = false;
-		options.Timeouts.LogSchedulingTimeouts = false;
 
 		// Assert
 		options.Timeouts.ScheduleRetrievalTimeout.ShouldBe(TimeSpan.FromSeconds(60));
@@ -57,9 +50,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		options.Timeouts.DispatchTimeout.ShouldBe(TimeSpan.FromMinutes(5));
 		options.Timeouts.ScheduleUpdateTimeout.ShouldBe(TimeSpan.FromSeconds(30));
 		options.Timeouts.MaxSchedulingTimeout.ShouldBe(TimeSpan.FromMinutes(10));
-		options.Timeouts.EnableCronTimeouts.ShouldBeFalse();
-		options.Timeouts.EnableTimezoneTimeouts.ShouldBeFalse();
-		options.Timeouts.LogSchedulingTimeouts.ShouldBeFalse();
 	}
 
 	[Fact]
@@ -69,7 +59,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		var options = new TimeAwareSchedulerOptions();
 
 		// Act
-		options.Adaptive.EnableAdaptiveTimeouts = true;
 		options.Adaptive.AdaptiveTimeoutPercentile = 90;
 		options.Adaptive.MinimumSampleSize = 100;
 		options.Adaptive.EnableTimeoutEscalation = false;
@@ -77,7 +66,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		options.Adaptive.MaxTimeoutEscalations = 5;
 
 		// Assert
-		options.Adaptive.EnableAdaptiveTimeouts.ShouldBeTrue();
 		options.Adaptive.AdaptiveTimeoutPercentile.ShouldBe(90);
 		options.Adaptive.MinimumSampleSize.ShouldBe(100);
 		options.Adaptive.EnableTimeoutEscalation.ShouldBeFalse();
@@ -88,12 +76,8 @@ public sealed class TimeAwareSchedulerOptionsShould
 	[Fact]
 	public void Validate_ReturnsEmpty_WhenValid()
 	{
-		// Arrange - defaults have PollInterval=30s == ScheduleRetrievalTimeout=30s,
-		// so set PollInterval < ScheduleRetrievalTimeout to avoid that validation error
-		var options = new TimeAwareSchedulerOptions
-		{
-			PollInterval = TimeSpan.FromSeconds(10),
-		};
+		// Arrange
+		var options = new TimeAwareSchedulerOptions();
 
 		// Act
 		var results = options.Validate().ToList();
@@ -164,24 +148,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		// Assert
 		results.ShouldNotBeEmpty();
 		results.ShouldContain(r => r.MemberNames.Any(m => m.Contains("DispatchTimeout")));
-	}
-
-	[Fact]
-	public void Validate_DetectsPollIntervalExceedsRetrieval()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions
-		{
-			PollInterval = TimeSpan.FromMinutes(1),
-		};
-		options.Timeouts.ScheduleRetrievalTimeout = TimeSpan.FromSeconds(30);
-
-		// Act
-		var results = options.Validate().ToList();
-
-		// Assert
-		results.ShouldNotBeEmpty();
-		results.ShouldContain(r => r.MemberNames.Contains("PollInterval"));
 	}
 
 	[Fact]
@@ -287,86 +253,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		timeout.ShouldBe(options.Timeouts.DispatchTimeout);
 	}
 
-	[Fact]
-	public void ApplyComplexityMultiplier_SimpleReduces()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions();
-		var baseTimeout = TimeSpan.FromSeconds(100);
-
-		// Act
-		var result = options.ApplyComplexityMultiplier(baseTimeout, OperationComplexity.Simple);
-
-		// Assert - 0.8 multiplier
-		result.ShouldBe(TimeSpan.FromSeconds(80));
-	}
-
-	[Fact]
-	public void ApplyComplexityMultiplier_NormalKeepsSame()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions();
-		var baseTimeout = TimeSpan.FromSeconds(100);
-
-		// Act
-		var result = options.ApplyComplexityMultiplier(baseTimeout, OperationComplexity.Normal);
-
-		// Assert - 1.0 multiplier
-		result.ShouldBe(TimeSpan.FromSeconds(100));
-	}
-
-	[Fact]
-	public void ApplyComplexityMultiplier_ComplexIncreases()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions
-		{
-			ComplexOperationMultiplier = 1.5,
-		};
-		var baseTimeout = TimeSpan.FromSeconds(100);
-
-		// Act
-		var result = options.ApplyComplexityMultiplier(baseTimeout, OperationComplexity.Complex);
-
-		// Assert
-		result.ShouldBe(TimeSpan.FromSeconds(150));
-	}
-
-	[Fact]
-	public void ApplyComplexityMultiplier_HeavyIncreases()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions
-		{
-			HeavyOperationMultiplier = 2.0,
-		};
-		var baseTimeout = TimeSpan.FromSeconds(100);
-
-		// Act
-		var result = options.ApplyComplexityMultiplier(baseTimeout, OperationComplexity.Heavy);
-
-		// Assert
-		result.ShouldBe(TimeSpan.FromSeconds(200));
-	}
-
-	[Fact]
-	public void ApplyComplexityMultiplier_CapsAtMaxSchedulingTimeout()
-	{
-		// Arrange
-		var options = new TimeAwareSchedulerOptions
-		{
-			HeavyOperationMultiplier = 5.0,
-		};
-		options.Timeouts.MaxSchedulingTimeout = TimeSpan.FromMinutes(5);
-		var baseTimeout = TimeSpan.FromMinutes(3);
-
-		// Act
-		var result = options.ApplyComplexityMultiplier(baseTimeout, OperationComplexity.Heavy);
-
-		// Assert - 3 * 5 = 15 minutes, capped at 5 minutes
-		result.ShouldBe(TimeSpan.FromMinutes(5));
-	}
-
 	// --- SchedulerTimeoutOptions ---
 
 	[Fact]
@@ -381,9 +267,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		options.DispatchTimeout.ShouldBe(TimeSpan.FromMinutes(2));
 		options.ScheduleUpdateTimeout.ShouldBe(TimeSpan.FromSeconds(15));
 		options.MaxSchedulingTimeout.ShouldBe(TimeSpan.FromMinutes(5));
-		options.EnableCronTimeouts.ShouldBeTrue();
-		options.EnableTimezoneTimeouts.ShouldBeTrue();
-		options.LogSchedulingTimeouts.ShouldBeTrue();
 	}
 
 	// --- SchedulerAdaptiveOptions ---
@@ -395,7 +278,6 @@ public sealed class TimeAwareSchedulerOptionsShould
 		var options = new SchedulerAdaptiveOptions();
 
 		// Assert
-		options.EnableAdaptiveTimeouts.ShouldBeFalse();
 		options.AdaptiveTimeoutPercentile.ShouldBe(95);
 		options.MinimumSampleSize.ShouldBe(50);
 		options.EnableTimeoutEscalation.ShouldBeTrue();

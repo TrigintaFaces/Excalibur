@@ -118,13 +118,16 @@ public sealed class GetArchiveCandidatesRequest
 			    FROM stream_rows
 			    WHERE GlobalPosition <= @ScanHorizon AND
 			        (@HasAfter = 0 OR TenantId > @AfterTenant
-			         OR (TenantId = @AfterTenant AND AggregateId > @AfterId)
-			         OR (TenantId = @AfterTenant AND AggregateId = @AfterId AND AggregateType > @AfterType))
-			    GROUP BY TenantId, AggregateId, AggregateType
-			    ORDER BY TenantId, AggregateId, AggregateType
+			         OR (TenantId = @AfterTenant AND DATALENGTH(TenantId) > DATALENGTH(@AfterTenant))
+			         OR (TenantId = @AfterTenant AND DATALENGTH(TenantId) = DATALENGTH(@AfterTenant) AND AggregateId > @AfterId)
+			         OR (TenantId = @AfterTenant AND DATALENGTH(TenantId) = DATALENGTH(@AfterTenant) AND AggregateId = @AfterId AND DATALENGTH(AggregateId) > DATALENGTH(@AfterId))
+			         OR (TenantId = @AfterTenant AND DATALENGTH(TenantId) = DATALENGTH(@AfterTenant) AND AggregateId = @AfterId AND DATALENGTH(AggregateId) = DATALENGTH(@AfterId) AND AggregateType > @AfterType)
+			         OR (TenantId = @AfterTenant AND DATALENGTH(TenantId) = DATALENGTH(@AfterTenant) AND AggregateId = @AfterId AND DATALENGTH(AggregateId) = DATALENGTH(@AfterId) AND AggregateType = @AfterType AND DATALENGTH(AggregateType) > DATALENGTH(@AfterType)))
+			    GROUP BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType)
+			    ORDER BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType)
 			), selected_rows AS (
 			    SELECT s.* FROM (SELECT {fullProjection} FROM {qualifiedTable}) s INNER JOIN scan_keys k
-			      ON s.TenantId = k.TenantId AND s.AggregateId = k.AggregateId AND s.AggregateType = k.AggregateType
+			      ON s.TenantId = k.TenantId AND DATALENGTH(s.TenantId) = DATALENGTH(k.TenantId) AND CONVERT(VARBINARY(128), s.TenantId) = CONVERT(VARBINARY(128), k.TenantId) AND s.AggregateId = k.AggregateId AND DATALENGTH(s.AggregateId) = DATALENGTH(k.AggregateId) AND s.AggregateType = k.AggregateType AND DATALENGTH(s.AggregateType) = DATALENGTH(k.AggregateType)
 			)
 			""" : string.Empty;
 		var rankingSource = scanHorizon.HasValue ? "selected_rows" : "stream_rows";
@@ -134,23 +137,23 @@ public sealed class GetArchiveCandidatesRequest
 			       SUM(CASE WHEN EventData IS NOT NULL THEN 1 ELSE 0 END) AS EventCount
 			FROM bounded
 			WHERE FirstBlockedVersion IS NULL OR Version < FirstBlockedVersion
-			GROUP BY TenantId, AggregateId, AggregateType
+			GROUP BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType)
 			HAVING SUM(CASE WHEN EventData IS NOT NULL THEN 1 ELSE 0 END) > 0
-			ORDER BY TenantId ASC, AggregateId ASC, AggregateType ASC
+			ORDER BY TenantId ASC, DATALENGTH(TenantId) ASC, AggregateId ASC, DATALENGTH(AggregateId) ASC, AggregateType ASC, DATALENGTH(AggregateType) ASC
 			""";
 		var selection = scanHorizon.HasValue ? """
 			, eligible AS (
 			    SELECT TenantId, AggregateId, AggregateType, MAX(Version) AS ArchivableUpToVersion,
 			           SUM(CASE WHEN EventData IS NOT NULL THEN 1 ELSE 0 END) AS EventCount
 			    FROM bounded WHERE FirstBlockedVersion IS NULL OR Version < FirstBlockedVersion
-			    GROUP BY TenantId, AggregateId, AggregateType
+			    GROUP BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType)
 			)
 			SELECT k.TenantId, k.AggregateId, k.AggregateType,
 			       COALESCE(e.ArchivableUpToVersion, -1) AS ArchivableUpToVersion,
 			       COALESCE(e.EventCount, 0) AS EventCount
 			FROM scan_keys k LEFT JOIN eligible e
-			  ON k.TenantId = e.TenantId AND k.AggregateId = e.AggregateId AND k.AggregateType = e.AggregateType
-			ORDER BY k.TenantId, k.AggregateId, k.AggregateType
+			  ON k.TenantId = e.TenantId AND DATALENGTH(k.TenantId) = DATALENGTH(e.TenantId) AND CONVERT(VARBINARY(128), k.TenantId) = CONVERT(VARBINARY(128), e.TenantId) AND k.AggregateId = e.AggregateId AND DATALENGTH(k.AggregateId) = DATALENGTH(e.AggregateId) AND k.AggregateType = e.AggregateType AND DATALENGTH(k.AggregateType) = DATALENGTH(e.AggregateType)
+			ORDER BY k.TenantId, DATALENGTH(k.TenantId), k.AggregateId, DATALENGTH(k.AggregateId), k.AggregateType, DATALENGTH(k.AggregateType)
 			""" : legacySelection;
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
@@ -165,7 +168,7 @@ public sealed class GetArchiveCandidatesRequest
 			{scanSelection}
 			, ranked AS (
 			    SELECT *, ROW_NUMBER() OVER (
-			        PARTITION BY TenantId, AggregateId, AggregateType ORDER BY Version DESC) AS RetentionRank
+			        PARTITION BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType) ORDER BY Version DESC) AS RetentionRank
 			    FROM {rankingSource}
 			), bounded AS (
 			    SELECT *, MIN(CASE
@@ -173,7 +176,7 @@ public sealed class GetArchiveCandidatesRequest
 			          OR (EventData IS NULL AND ArchivedAt IS NULL)
 			          OR (EventData IS NOT NULL AND (CASE WHEN {eligibility} THEN 1 ELSE 0 END = 0 OR RetentionRank <= @RetainRecentCount))
 			        THEN Version ELSE NULL END) OVER (
-			            PARTITION BY TenantId, AggregateId, AggregateType) AS FirstBlockedVersion
+			            PARTITION BY TenantId, DATALENGTH(TenantId), AggregateId, DATALENGTH(AggregateId), AggregateType, DATALENGTH(AggregateType)) AS FirstBlockedVersion
 			    FROM ranked
 			)
 			{selection}

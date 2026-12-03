@@ -130,6 +130,82 @@ public sealed class AwsSqsTransportReceiverIntegrationShould
 		await VerifySettlementAsync(requeue: false, noOp: true).ConfigureAwait(false);
 	}
 
+	/// <summary>
+	/// A reject without requeue is the dead-letter outcome. With a redrive policy on the queue, the
+	/// rejected message must arrive in the dead-letter queue; deleting it would leave no copy anywhere.
+	/// </summary>
+	[Fact]
+	public async Task Reject_WithoutRequeue_ReachesTheDeadLetterQueue()
+	{
+		Assert.SkipUnless(_fixture.DockerAvailable, "Docker is not available");
+
+		var dlqUrl = await CreateStandardQueueAsync().ConfigureAwait(false);
+		var dlqArn = (await _fixture.SqsClient.GetQueueAttributesAsync(dlqUrl, ["QueueArn"]).ConfigureAwait(false)).QueueARN;
+		var queueUrl = (await _fixture.SqsClient.CreateQueueAsync(new CreateQueueRequest
+		{
+			QueueName = $"test-queue-{Guid.NewGuid():N}",
+			Attributes = new Dictionary<string, string>
+			{
+				["VisibilityTimeout"] = "1",
+				["RedrivePolicy"] = $"{{\"maxReceiveCount\":\"1\",\"deadLetterTargetArn\":\"{dlqArn}\"}}",
+			},
+		}).ConfigureAwait(false)).QueueUrl;
+		using var bounded = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+		try
+		{
+			var sent = await _fixture.SqsClient.SendMessageAsync(new SendMessageRequest
+			{
+				QueueUrl = queueUrl,
+				MessageBody = "poison",
+			}, bounded.Token).ConfigureAwait(false);
+
+			var services = new ServiceCollection().AddLogging();
+			services.AddKeyedSingleton<IAmazonSQS>(queueUrl, _fixture.SqsClient);
+			services.AddAwsSqsTransport(queueUrl, sqs => sqs.ConfigureQueue(queue => queue
+				.VisibilityTimeout(TimeSpan.FromSeconds(1))
+				.ReceiveWaitTimeSeconds(1)
+				.DeadLetterQueue(dlq => dlq.QueueArn(dlqArn).MaxReceiveCount(1))));
+			await using var provider = services.BuildServiceProvider();
+			var receiver = provider.GetRequiredKeyedService<ITransportReceiver>(queueUrl);
+
+			var received = await WaitHelpers.WaitForValueAsync(async () =>
+				(await receiver.ReceiveAsync(1, bounded.Token).ConfigureAwait(false)).SingleOrDefault(),
+				TimeSpan.FromSeconds(5), cancellationToken: bounded.Token).ConfigureAwait(false);
+			received.ShouldNotBeNull();
+			received.Id.ShouldBe(sent.MessageId);
+
+			await receiver.RejectAsync(received, "poison", requeue: false, bounded.Token).ConfigureAwait(false);
+
+			// SQS redrives on the receive that exceeds maxReceiveCount, so keep receiving the source queue
+			// (which must hand the message to nobody once redriven) while watching the dead-letter queue.
+			var deadLettered = await WaitHelpers.WaitForValueAsync(async () =>
+			{
+				_ = await _fixture.SqsClient.ReceiveMessageAsync(new ReceiveMessageRequest
+				{
+					QueueUrl = queueUrl,
+					MaxNumberOfMessages = 1,
+					WaitTimeSeconds = 1,
+				}, bounded.Token).ConfigureAwait(false);
+				var probe = await _fixture.SqsClient.ReceiveMessageAsync(new ReceiveMessageRequest
+				{
+					QueueUrl = dlqUrl,
+					MaxNumberOfMessages = 1,
+					WaitTimeSeconds = 0,
+				}, bounded.Token).ConfigureAwait(false);
+				return probe.Messages?.SingleOrDefault();
+			}, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(250), bounded.Token).ConfigureAwait(false);
+
+			deadLettered.ShouldNotBeNull("the rejected message must reach the dead-letter queue");
+			deadLettered.MessageId.ShouldBe(sent.MessageId);
+			deadLettered.Body.ShouldBe("poison");
+		}
+		finally
+		{
+			await _fixture.SqsClient.DeleteQueueAsync(queueUrl, CancellationToken.None).ConfigureAwait(false);
+			await _fixture.SqsClient.DeleteQueueAsync(dlqUrl, CancellationToken.None).ConfigureAwait(false);
+		}
+	}
+
 	[Fact]
 	public async Task ChangeVisibility_MakesMessageReappear()
 	{

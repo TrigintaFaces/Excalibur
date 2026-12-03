@@ -28,19 +28,25 @@ namespace Excalibur.Dispatch.Options.Delivery;
 /// </remarks>
 internal sealed class OutboxDeadLetterCapabilityValidator : IValidateOptions<OutboxDeliveryOptions>
 {
-	private readonly IOutboxStore _outboxStore;
+	private readonly IOutboxStore? _outboxStore;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="OutboxDeadLetterCapabilityValidator"/> class.
 	/// </summary>
 	/// <param name="outboxStore">The registered default outbox store.</param>
-	public OutboxDeadLetterCapabilityValidator([FromKeyedServices("default")] IOutboxStore outboxStore) =>
+	public OutboxDeadLetterCapabilityValidator([FromKeyedServices("default")] IOutboxStore? outboxStore = null) =>
 		_outboxStore = outboxStore;
 
 	/// <inheritdoc/>
 	public ValidateOptionsResult Validate(string? name, OutboxDeliveryOptions options)
 	{
 		ArgumentNullException.ThrowIfNull(options);
+
+		// Absent only where delivery was configured without a store type; the container then passes the default.
+		if (_outboxStore is null)
+		{
+			return ValidateOptionsResult.Fail(DefaultStorePrerequisite.MissingOutboxStore);
+		}
 
 		if (_outboxStore.GetService(typeof(IDeadLetterableOutboxStore)) is IDeadLetterableOutboxStore)
 		{

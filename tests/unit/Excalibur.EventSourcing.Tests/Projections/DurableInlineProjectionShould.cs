@@ -511,20 +511,20 @@ public sealed class DurableInlineProjectionShould
                 .When<EventSourcedRepositoryShould.TestCreatedEventV1>((state, _) => state.Count++));
         });
         var eventStore = A.Fake<IEventStore>();
-        A.CallTo(() => eventStore.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._,
+        A.CallTo(() => eventStore.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._,
                 A<long>._, A<CancellationToken>._))
             .Invokes(() => fixture.ReadFailure = new IOException("checkpoint/global reader connection lost after commit"))
             .Returns(AppendResult.CreateSuccess(0, 1, 1));
         var repository = new Excalibur.EventSourcing.Implementation.EventSourcedRepository<EventSourcedRepositoryShould.TestAggregate>(
             eventStore, provider.GetRequiredService<IEventSerializer>(), id => new EventSourcedRepositoryShould.TestAggregate(id),
             Microsoft.Extensions.Options.Options.Create(new Excalibur.EventSourcing.Implementation.EventSourcedRepositoryOptions()),
-            eventNotificationBroker: provider.GetRequiredService<IEventNotificationBroker>());
+            eventNotificationBroker: provider.GetRequiredService<IEventNotificationBroker>(), tenantContext: TestTenantContext.SingleTenantDefault);
         var aggregate = new EventSourcedRepositoryShould.TestAggregate("row");
         aggregate.Create("committed");
         var result = await repository.SaveAsync(aggregate, CancellationToken.None);
         result.SessionToken.ShouldBe(1);
         result.Projections.ShouldBe(ProjectionFreshness.BoundExpired);
-        A.CallTo(() => eventStore.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._,
+        A.CallTo(() => eventStore.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._,
             A<long>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
@@ -566,11 +566,11 @@ public sealed class DurableInlineProjectionShould
 					if (EmptyReadsBeforeProgress > 0)
 					{
 						EmptyReadsBeforeProgress--;
-						return ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+						return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 					}
 
-					return ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
-						events.Where(e => e.GlobalPosition > p.Position).Take(n).ToArray());
+					return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>((
+						events.Where(e => e.GlobalPosition > p.Position).Take(n).ToArray()).AtTheirPositions());
 				});
 			A.CallTo(() => _serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
 			A.CallTo(() => _serializer.DeserializeEvent(A<byte[]>._, A<Type>._)).ReturnsLazily((byte[] payload, Type _) =>

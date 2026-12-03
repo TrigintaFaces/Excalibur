@@ -23,6 +23,11 @@ exclusions:
     reason: "Experimental - not governed"
 
 projects:
+  - path: samples/02-event-sourcing/AggregateHandlers/AggregateHandlers.csproj
+    classification: Sample
+    in_solution: true
+    framework_owner: Excalibur
+
   - path: samples/02-event-sourcing/TransactionalInline/TransactionalInline.csproj
     classification: Sample
     in_solution: true
@@ -118,7 +123,15 @@ projects:
     classification: Sample
     in_solution: true
 
+  - path: samples/03-cloud-native/AspireAppHost/AspireAppHost.csproj
+    classification: Sample
+    in_solution: true
+
   - path: samples/03-cloud-native/CloudEvents/CloudEvents.csproj
+    classification: Sample
+    in_solution: true
+
+  - path: samples/03-cloud-native/GrpcEndpoints/GrpcEndpoints.csproj
     classification: Sample
     in_solution: true
 
@@ -135,6 +148,10 @@ projects:
     in_solution: true
 
   - path: samples/04-reliability/RetryAndCircuitBreaker/RetryAndCircuitBreaker.csproj
+    classification: Sample
+    in_solution: true
+
+  - path: samples/04-reliability/PreparedOutbox/PreparedOutbox.csproj
     classification: Sample
     in_solution: true
 
@@ -251,6 +268,10 @@ projects:
     in_solution: true
 
   - path: samples/09-advanced/cdc/CdcJobQuartz/CdcJobQuartz.csproj
+    classification: Sample
+    in_solution: true
+
+  - path: samples/09-advanced/AgentTools/AgentTools.csproj
     classification: Sample
     in_solution: true
 
@@ -416,6 +437,11 @@ projects:
     in_solution: true
     framework_owner: Excalibur
 
+  - path: samples/10-aot/HelloAot/HelloAot.csproj
+    classification: Sample
+    in_solution: true
+    framework_owner: Excalibur
+
   - path: samples/10-aot/Excalibur.Dispatch.Scheduling.Aot.Sample/Excalibur.Dispatch.Scheduling.Aot.Sample.csproj
     classification: Sample
     in_solution: true
@@ -495,6 +521,24 @@ projects:
     tier: Extension
     framework_owner: Excalibur
 
+  - path: src/Dispatch/Excalibur.Dispatch.AgentTools.AspNetCore/Excalibur.Dispatch.AgentTools.AspNetCore.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Dispatch
+
+  - path: src/Dispatch/Excalibur.Dispatch.AgentTools.SourceGenerators/Excalibur.Dispatch.AgentTools.SourceGenerators.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Dispatch
+
+  - path: src/Dispatch/Excalibur.Dispatch.AgentTools/Excalibur.Dispatch.AgentTools.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Dispatch
+
   - path: src/Dispatch/Excalibur.Dispatch.Compat.MediatR.SourceGenerators/Excalibur.Dispatch.Compat.MediatR.SourceGenerators.csproj
     classification: Shipping
     in_solution: true
@@ -508,6 +552,18 @@ projects:
     framework_owner: Excalibur
 
   - path: src/Dispatch/Excalibur.Dispatch.Hosting.AspNetCore/Excalibur.Dispatch.Hosting.AspNetCore.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Hosting
+    framework_owner: Excalibur
+
+  - path: src/Dispatch/Excalibur.Dispatch.Hosting.Grpc/Excalibur.Dispatch.Hosting.Grpc.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Hosting
+    framework_owner: Excalibur
+
+  - path: src/Dispatch/Excalibur.Dispatch.Aspire/Excalibur.Dispatch.Aspire.csproj
     classification: Shipping
     in_solution: true
     tier: Hosting
@@ -628,6 +684,12 @@ projects:
     framework_owner: Excalibur
 
   - path: src/Dispatch/Excalibur.Dispatch.SourceGenerators.Analyzers/Excalibur.Dispatch.SourceGenerators.Analyzers.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Excalibur
+
+  - path: src/Dispatch/Excalibur.Dispatch.SourceGenerators.CodeFixes/Excalibur.Dispatch.SourceGenerators.CodeFixes.csproj
     classification: Shipping
     in_solution: true
     tier: Extension
@@ -1563,6 +1625,18 @@ projects:
     tier: Extension
     framework_owner: Excalibur
 
+  - path: src/Excalibur/Excalibur.Security.Redis/Excalibur.Security.Redis.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Excalibur
+
+  - path: src/Excalibur/Excalibur.Security.SqlServer/Excalibur.Security.SqlServer.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Excalibur
+
   - path: src/Excalibur/Excalibur.Security.Azure/Excalibur.Security.Azure.csproj
     classification: Shipping
     in_solution: true
@@ -1612,6 +1686,18 @@ projects:
     framework_owner: Excalibur
 
   - path: src/Excalibur/Excalibur.Workflows.SqlServer/Excalibur.Workflows.SqlServer.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Provider
+    framework_owner: Excalibur
+
+  - path: src/Excalibur/Excalibur.Workflows.Postgres/Excalibur.Workflows.Postgres.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Provider
+    framework_owner: Excalibur
+
+  - path: src/Excalibur/Excalibur.Workflows.MongoDB/Excalibur.Workflows.MongoDB.csproj
     classification: Shipping
     in_solution: true
     tier: Provider
@@ -1711,6 +1797,41 @@ projects:
     category: Functional
     framework_owner: Excalibur
 
+  - path: tests/harnesses/AdaptiveTtlAllocationProbe/AdaptiveTtlAllocationProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable allocation probe for adaptive cache TTL; not independently xUnit discoverable"
+
+  - path: tests/harnesses/AdaptiveTtlHistoryAotProbe/AdaptiveTtlHistoryAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT probe for adaptive TTL history; not independently xUnit discoverable"
+
+  - path: tests/harnesses/ColdArchiveAotProbe/ColdArchiveAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT probe for cold-archive providers; not independently xUnit discoverable"
+
+  - path: tests/harnesses/SqliteAppendRetryAotProbe/SqliteAppendRetryAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT probe for SQLite append retry; not independently xUnit discoverable"
+
+  - path: tests/harnesses/WorkflowReplayAotProbe/WorkflowReplayAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT probe for workflow replay; not independently xUnit discoverable"
+
   - path: tests/harnesses/AotJsonContractProbe/AotJsonContractProbe.csproj
     classification: Test
     in_solution: true
@@ -1724,6 +1845,27 @@ projects:
     category: NativeAOT
     framework_owner: Dispatch
     notes: "Executable NativeAOT handler activation contract probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/AotDefaultsProbe/AotDefaultsProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT probe: defaults reached without opt-in (event serializer requirement, streaming handler registration, validation property rooting, typed notification dispatch); not independently xUnit discoverable"
+
+  - path: tests/harnesses/TypedDispatchAotProbe/TypedDispatchAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT probe: generated typed dispatch plan, cross-assembly messages; not independently xUnit discoverable"
+
+  - path: tests/harnesses/TypedDispatchAotProbe.Contracts/TypedDispatchAotProbe.Contracts.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Contracts library for TypedDispatchAotProbe (messages declared outside the handler assembly)"
 
   - path: tests/harnesses/SqlServerScheduleProcessProbe/SqlServerScheduleProcessProbe.csproj
     classification: Test
@@ -1752,6 +1894,76 @@ projects:
     category: NativeAOT
     framework_owner: Excalibur
     notes: "Executable Elasticsearch outbox probe; solution membership is not Native publish or real-provider runtime certification"
+
+  - path: tests/harnesses/ConsumerTypeJsonAotProbe/ConsumerTypeJsonAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable probe for consumer-type JSON in the SQL Server dead-letter queue and Elasticsearch schema registration; run by hand against real containers, not wired to a workflow"
+
+  - path: tests/harnesses/OpenSearchDocumentAotProbe/OpenSearchDocumentAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable probe recording what the OpenSearch package stores and reads on a Native AOT host; the package declares itself not AOT compatible, so this is a measurement and not a compatibility claim; run by hand against a real container, not wired to a workflow"
+
+  - path: tests/harnesses/SagaCompensationAotProbe/SagaCompensationAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable probe for attribute-declared saga steps on a host without dynamic code: the starting message is dispatched through the dispatcher and the saga coordinator over a saga store keeping source-generated JSON, three steps complete in four saves, and a failed third step undoes step two then step one; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/PersonalDataEncryptionAotProbe/PersonalDataEncryptionAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable probe for personal-data encryption at rest on a host without dynamic code: a stored event and a stored snapshot do not hold a personal member's value, a type whose personal member cannot be encrypted is refused at start-up and at the write by name, and a type with no personal data is stored byte for byte; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/AgentToolsAotProbe/AgentToolsAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable probe for agent tools on a host without dynamic code: the strict argument refusals, enum handling, identity and the sanitized failure all run natively over a JSON context that declares no options, and the first schema build time is printed; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/ContractVersionAotProbe/ContractVersionAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable probe for contract-version checking on a host without dynamic code: which version sources refuse an unsupported event, and that the property convention is reported once; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/HandlerPromotionTrimProbe/HandlerPromotionTrimProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable probe published trimmed and not ahead-of-time compiled: with stateless-handler promotion on, a handler holding per-message state keeps one instance per dispatch and a stateless one is shared; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/EndpointRegistrationAotProbe/EndpointRegistrationAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable Native AOT web application that maps Dispatch endpoints through the JSON body helper and the binder overloads, serves them on loopback and calls each over HTTP, and checks that a type with no JSON metadata is refused by name; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/GcsColdStoreAotRefusalProbe/GcsColdStoreAotRefusalProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable probe checking that the Google Cloud Storage cold store, which is not supported under Native AOT, is reported by the publish and refuses to register by name on a host without dynamic code; run by hand, not wired to a workflow"
+
+  - path: tests/harnesses/WholeAssemblyTrimAnalysisProbe/WholeAssemblyTrimAnalysisProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Publishes the listed framework assemblies rooted whole under Native AOT; its output is the list of trim and AOT diagnostics on framework types. Run by hand, not wired to a workflow; currently reports diagnostics"
 
   - path: tests/harnesses/CacheInvalidationAotProbe/CacheInvalidationAotProbe.csproj
     classification: Test
@@ -2038,6 +2250,18 @@ projects:
     category: Unit
     framework_owner: Excalibur
 
+  - path: tests/unit/Excalibur.Dispatch.AgentTools.NewestAbstractions.Tests/Excalibur.Dispatch.AgentTools.NewestAbstractions.Tests.csproj
+    classification: Test
+    in_solution: true
+    category: Unit
+    framework_owner: Dispatch
+
+  - path: tests/unit/Excalibur.Dispatch.AgentTools.Tests/Excalibur.Dispatch.AgentTools.Tests.csproj
+    classification: Test
+    in_solution: true
+    category: Unit
+    framework_owner: Dispatch
+
   - path: tests/unit/Excalibur.Dispatch.Compat.MediatR.Tests.DupFixtures/Excalibur.Dispatch.Compat.MediatR.Tests.DupFixtures.csproj
     classification: Test
     in_solution: true
@@ -2069,6 +2293,18 @@ projects:
     framework_owner: Excalibur
 
   - path: tests/unit/Excalibur.Dispatch.Hosting.AspNetCore.Tests/Excalibur.Dispatch.Hosting.AspNetCore.Tests.csproj
+    classification: Test
+    in_solution: true
+    category: Unit
+    framework_owner: Excalibur
+
+  - path: tests/unit/Excalibur.Dispatch.Hosting.Grpc.Tests/Excalibur.Dispatch.Hosting.Grpc.Tests.csproj
+    classification: Test
+    in_solution: true
+    category: Unit
+    framework_owner: Excalibur
+
+  - path: tests/unit/Excalibur.Dispatch.Aspire.Tests/Excalibur.Dispatch.Aspire.Tests.csproj
     classification: Test
     in_solution: true
     category: Unit
@@ -2213,6 +2449,18 @@ projects:
     framework_owner: Excalibur
 
   - path: tests/property/Excalibur.EventSourcing.Properties/Excalibur.EventSourcing.Properties.csproj
+    classification: Test
+    in_solution: true
+    category: Property
+    framework_owner: Excalibur
+
+  - path: tests/property/Excalibur.Dispatch.AgentTools.Properties/Excalibur.Dispatch.AgentTools.Properties.csproj
+    classification: Test
+    in_solution: true
+    category: Property
+    framework_owner: Dispatch
+
+  - path: tests/property/Excalibur.Workflows.Properties/Excalibur.Workflows.Properties.csproj
     classification: Test
     in_solution: true
     category: Property

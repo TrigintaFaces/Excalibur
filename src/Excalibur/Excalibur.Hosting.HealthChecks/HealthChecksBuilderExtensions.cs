@@ -53,10 +53,6 @@ public static class MemoryHealthChecksBuilderExtensions
 	/// <param name="configuration"> The configuration section to bind to <see cref="MemoryHealthCheckOptions"/>. </param>
 	/// <returns> The configured <see cref="IHealthChecksBuilder" /> for chaining additional health checks. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="healthChecks" /> or <paramref name="configuration"/> is null. </exception>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IHealthChecksBuilder AddMemoryHealthChecks(
 		this IHealthChecksBuilder healthChecks,
 		IConfiguration configuration)

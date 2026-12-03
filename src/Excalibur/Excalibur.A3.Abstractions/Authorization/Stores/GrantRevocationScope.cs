@@ -6,7 +6,8 @@ namespace Excalibur.A3.Authorization;
 /// <summary>Explicit tenant or estate-wide scope for revoking a user's grants.</summary>
 public sealed record GrantRevocationScope
 {
-	/// <summary>Initializes an explicit tenant or all-tenants scope.</summary>
+	/// <summary>Initializes an explicit tenant or all-tenants scope without normalizing tenant identity.</summary>
+	/// <exception cref="ArgumentException">The scope is ambiguous, or the tenant is blank or exceeds 64 characters.</exception>
 	/// <param name="tenantId">Exact tenant identifier, or null for an explicitly all-tenants scope.</param>
 	/// <param name="isAllTenants">Must be explicitly true when no tenant is supplied.</param>
 	public GrantRevocationScope(string? tenantId, bool isAllTenants = false)
@@ -18,9 +19,9 @@ public sealed record GrantRevocationScope
 		if (tenantId is not null)
 		{
 			ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-			if (!string.Equals(tenantId, tenantId.Trim(), StringComparison.Ordinal))
+			if (tenantId.Length > Excalibur.Dispatch.TenantId.MaxLength)
 			{
-				throw new ArgumentException("Identifiers must not contain leading or trailing whitespace.", nameof(tenantId));
+				throw new ArgumentException($"Tenant identifiers must not exceed {Excalibur.Dispatch.TenantId.MaxLength} characters.", nameof(tenantId));
 			}
 		}
 		TenantId = tenantId;
@@ -32,16 +33,14 @@ public sealed record GrantRevocationScope
 	public string? TenantId { get; }
 	/// <summary>Gets the explicit scope covering every tenant.</summary>
 	public static GrantRevocationScope AllTenants { get; } = new(null, isAllTenants: true);
-	/// <summary>Creates a scope covering exactly one tenant.</summary>
+	/// <summary>Creates a scope covering exactly one tenant, preserving its ordinal value including whitespace.</summary>
+	/// <exception cref="ArgumentException">The tenant is blank or exceeds 64 characters.</exception>
 	/// <param name="tenantId">The exact tenant identifier.</param>
 	/// <returns>The tenant scope.</returns>
 	public static GrantRevocationScope ForTenant(string tenantId)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-		if (!string.Equals(tenantId, tenantId.Trim(), StringComparison.Ordinal))
-		{
-			throw new ArgumentException("Identifiers must not contain leading or trailing whitespace.", nameof(tenantId));
-		}
+
 		return new(tenantId);
 	}
 }

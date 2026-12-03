@@ -42,11 +42,11 @@ public record CreateOrderCommand(string ProductId, int Quantity) : IDispatchActi
 // Handler creates order directly
 public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
-    public Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken ct)
+    public ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken ct)
     {
         var orderId = Guid.NewGuid();
         // Direct persistence or API call
-        return Task.FromResult(orderId);
+        return ValueTask.FromResult(orderId);
     }
 }
 ```
@@ -62,7 +62,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
     private readonly IDispatcher _dispatcher;
 
-    public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken ct)
     {
         var orderId = Guid.NewGuid();
         // Persist order...
@@ -124,7 +124,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken ct)
     {
         var order = new Order(Guid.NewGuid(), action.ProductId, action.Quantity);
         await _repository.SaveAsync(order, ct);

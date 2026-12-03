@@ -28,12 +28,20 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 	// CA2213: DI-injected channel is owned by the container.
 	[SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
 		Justification = "RabbitMQ channel is injected via DI and owned by the container.")]
-	private readonly IChannel _channel;
+	private readonly bool _hasDeadLetterExchange;
+	private readonly TimeProvider _timeProvider;
+	private readonly Func<CancellationToken, Task<IChannel>>? _channelFactory;
+	private readonly Func<IChannel, CancellationToken, Task>? _ensureTopology;
+	private readonly SemaphoreSlim _channelGate = new(1, 1);
+	private IChannel _channel;
+	private long _channelGeneration;
+	private volatile bool _topologyEnsured;
 
 	private readonly string _queueName;
 	private readonly ILogger _logger;
 	private readonly int? _maxPayloadBytes;
-	private readonly ConcurrentDictionary<string, ulong> _deliveryTagCache = new(StringComparer.Ordinal);
+	// A delivery tag means something only on the channel that issued it, so each receipt keeps its channel.
+	private readonly ConcurrentDictionary<string, (IChannel Channel, ulong Tag)> _deliveryTagCache = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// Maximum unsettled messages tracked in the delivery tag cache.
@@ -55,13 +63,30 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 	/// The maximum inbound-payload length in bytes enforced before body materialization, or
 	/// <see langword="null"/> to opt out (unbounded). Defaults to 4 MiB.
 	/// </param>
+	/// <param name="hasDeadLetterExchange">
+	/// Whether the queue is declared with a dead-letter exchange, so a nack without requeue keeps a copy.
+	/// </param>
+	/// <param name="timeProvider">The clock that paces a requeue. Defaults to the system clock.</param>
+	/// <param name="channelFactory">
+	/// Opens a replacement channel when the current one has closed: the broker closes a channel on a refused
+	/// operation, such as polling a queue that does not exist yet. Without it a closed channel stays closed.
+	/// </param>
+	/// <param name="ensureTopology">Declares the transport's topology on the channel before the first poll.</param>
 	public RabbitMqTransportReceiver(
 		IChannel channel,
 		string source,
 		string queueName,
 		ILogger<RabbitMqTransportReceiver> logger,
-		int? maxPayloadBytes = PayloadSizeGuard.DefaultMaxPayloadBytes)
+		int? maxPayloadBytes = PayloadSizeGuard.DefaultMaxPayloadBytes,
+		bool hasDeadLetterExchange = false,
+		TimeProvider? timeProvider = null,
+		Func<CancellationToken, Task<IChannel>>? channelFactory = null,
+		Func<IChannel, CancellationToken, Task>? ensureTopology = null)
 	{
+		_channelFactory = channelFactory;
+		_ensureTopology = ensureTopology;
+		_hasDeadLetterExchange = hasDeadLetterExchange;
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_channel = channel ?? throw new ArgumentNullException(nameof(channel));
 		Source = source ?? throw new ArgumentNullException(nameof(source));
 		_queueName = queueName ?? throw new ArgumentNullException(nameof(queueName));
@@ -83,13 +108,14 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 				return [];
 			}
 
+			var (channel, generation) = await GetOpenChannelAsync(cancellationToken).ConfigureAwait(false);
 			var messages = new List<TransportReceivedMessage>();
 			var boundedMaxMessages = Math.Min(maxMessages, _maxBatchSize);
 			var waitDeadline = DateTimeOffset.UtcNow + DefaultMaxBatchWait;
 
 			while (messages.Count < boundedMaxMessages && !cancellationToken.IsCancellationRequested)
 			{
-				var result = await _channel.BasicGetAsync(_queueName, autoAck: false, cancellationToken)
+				var result = await channel.BasicGetAsync(_queueName, autoAck: false, cancellationToken)
 					.ConfigureAwait(false);
 
 				if (result == null)
@@ -106,7 +132,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 				TransportReceivedMessage received;
 				try
 				{
-					received = ConvertToReceivedMessage(result);
+					received = ConvertToReceivedMessage(result, channel, generation);
 				}
 				catch (PayloadTooLargeException ex)
 				{
@@ -116,7 +142,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 					// continue the batch, rather than letting the throw abort the batch and orphan the message.
 					LogPayloadTooLargeRejected(Source, result.Body.Length, ex);
 					using var nackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-					await _channel.BasicNackAsync(result.DeliveryTag, multiple: false, requeue: false, nackCts.Token)
+					await channel.BasicNackAsync(result.DeliveryTag, multiple: false, requeue: false, nackCts.Token)
 						.ConfigureAwait(false);
 					continue;
 				}
@@ -142,12 +168,12 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 		try
 		{
 			var receiptHandle = GetReceiptHandle(message);
-			if (_deliveryTagCache.TryRemove(receiptHandle, out var deliveryTag))
+			if (_deliveryTagCache.TryRemove(receiptHandle, out var delivery))
 			{
 				// Ack must complete even during shutdown to prevent redelivery;
 				// use dedicated timeout instead of caller's cancellation token
 				using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-				await _channel.BasicAckAsync(deliveryTag, multiple: false, ackCts.Token)
+				await delivery.Channel.BasicAckAsync(delivery.Tag, multiple: false, ackCts.Token)
 					.ConfigureAwait(false);
 				LogMessageAcknowledged(message.Id, Source);
 			}
@@ -172,12 +198,19 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 		try
 		{
 			var receiptHandle = GetReceiptHandle(message);
-			if (_deliveryTagCache.TryRemove(receiptHandle, out var deliveryTag))
+			if (_deliveryTagCache.TryRemove(receiptHandle, out var delivery))
 			{
+				// The receipt is owned from here, so a concurrent settlement of the same delivery is refused
+				// while the requeue waits its backoff.
+				if (requeue)
+				{
+					await PaceRequeueAsync(message, cancellationToken).ConfigureAwait(false);
+				}
+
 				// Reject must complete even during shutdown to prevent redelivery;
 				// use dedicated timeout instead of caller's cancellation token
 				using var rejectCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-				await _channel.BasicNackAsync(deliveryTag, multiple: false, requeue: requeue, rejectCts.Token)
+				await delivery.Channel.BasicNackAsync(delivery.Tag, multiple: false, requeue: requeue, rejectCts.Token)
 					.ConfigureAwait(false);
 
 				if (requeue)
@@ -211,10 +244,32 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 			Retryability = SettlementRetryability.Permanent,
 		};
 
+	/// <summary>
+	/// Waits the redelivery backoff before a requeue: the broker cannot delay a redelivery, so an immediate
+	/// requeue replays a failing message at full speed. A cancelled caller ends the wait and the requeue
+	/// proceeds at once, so the message is never left unsettled by the wait.
+	/// </summary>
+	private async Task PaceRequeueAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
+	{
+		try
+		{
+			await Task.Delay(RedeliveryBackoff.For(message.DeliveryCount), _timeProvider, cancellationToken).ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+		}
+	}
+
 	/// <inheritdoc />
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// A nack without requeue reaches the dead-letter exchange only when one is configured. Only quorum queues count deliveries, so the count is not reliable on every queue.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = _hasDeadLetterExchange, ReportsDeliveryCount = false, PacesRedelivery = true };
+		}
+
 		if (serviceType == typeof(IChannel))
 		{
 			return _channel;
@@ -224,29 +279,94 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 	}
 
 	/// <inheritdoc />
-	public ValueTask DisposeAsync()
+	public async ValueTask DisposeAsync()
 	{
 		if (_disposed)
 		{
-			return ValueTask.CompletedTask;
+			return;
 		}
 
 		_disposed = true;
 		_deliveryTagCache.Clear();
+
+		// A receiver given a factory opened its own channels and closes the current one; a channel passed in alone is
+		// the caller's.
+		if (_channelFactory is not null)
+		{
+			try
+			{
+				await _channel.DisposeAsync().ConfigureAwait(false);
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				LogReceiveError(Source, ex);
+			}
+		}
+
+		_channelGate.Dispose();
 		LogDisposed(Source);
 		GC.SuppressFinalize(this);
-		return ValueTask.CompletedTask;
 	}
 
-	private TransportReceivedMessage ConvertToReceivedMessage(BasicGetResult result)
+	/// <summary>
+	/// Returns an open channel, replacing one the broker closed, and declares the topology before the first poll.
+	/// A delivery received on a replaced channel can no longer be settled: its tag belonged to that channel, and the
+	/// broker redelivers it when the channel closes.
+	/// </summary>
+	private async Task<(IChannel Channel, long Generation)> GetOpenChannelAsync(CancellationToken cancellationToken)
+	{
+		if (_channel.IsOpen && _topologyEnsured)
+		{
+			return (_channel, Interlocked.Read(ref _channelGeneration));
+		}
+
+		await _channelGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			if (!_channel.IsOpen && _channelFactory is not null)
+			{
+				LogChannelReplaced(Source, _channel.CloseReason?.ReplyText ?? "closed");
+				var replaced = _channel;
+				_channel = await _channelFactory(cancellationToken).ConfigureAwait(false);
+				_ = Interlocked.Increment(ref _channelGeneration);
+
+				// This receiver opened it, so it closes it; its deliveries fail to settle and are redelivered.
+				try
+				{
+					await replaced.DisposeAsync().ConfigureAwait(false);
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					LogReceiveError(Source, ex);
+				}
+			}
+
+			if (!_topologyEnsured && _ensureTopology is not null && _channel.IsOpen)
+			{
+				// A consumer-only service polls before anything has published, so the receiver declares its own
+				// queue rather than finding it absent.
+				await _ensureTopology(_channel, cancellationToken).ConfigureAwait(false);
+			}
+
+			_topologyEnsured = true;
+			return (_channel, Interlocked.Read(ref _channelGeneration));
+		}
+		finally
+		{
+			_ = _channelGate.Release();
+		}
+	}
+
+	private TransportReceivedMessage ConvertToReceivedMessage(BasicGetResult result, IChannel channel, long generation)
 	{
 		// Defense-in-depth DoS guard: reject an oversized payload BEFORE materializing the body
 		// (result.Body.ToArray() below). Fail-closed — throws PayloadTooLargeException, which the receive
 		// loop catches to nack the poison message (no requeue); it never truncates or silently drops.
 		PayloadSizeGuard.EnsureWithinLimit(result.Body.Length, _maxPayloadBytes);
 
-		var receiptHandle = $"rabbitmq:{result.DeliveryTag}";
-		_deliveryTagCache[receiptHandle] = result.DeliveryTag;
+		// Tags restart on every channel, so the handle names the channel generation too.
+		var receiptHandle = $"rabbitmq:{generation}:{result.DeliveryTag}";
+		_deliveryTagCache[receiptHandle] = (channel, result.DeliveryTag);
 
 		// Warn if unsettled message count is growing beyond expected bounds.
 		// This cache is bounded by consumer behavior (settled on ack/reject),
@@ -272,12 +392,13 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 		return new TransportReceivedMessage
 		{
 			Id = result.BasicProperties.MessageId ?? receiptHandle,
+			MessageId = RabbitMqDeliveryIdentity.MessageId(result.BasicProperties),
 			Body = result.Body.ToArray(),
 			ContentType = result.BasicProperties.ContentType,
 			MessageType = result.BasicProperties.Type,
 			CorrelationId = result.BasicProperties.CorrelationId,
 			Subject = properties.TryGetValue("subject", out var subj) ? subj as string : null,
-			DeliveryCount = result.Redelivered ? 2 : 1,
+			DeliveryCount = RabbitMqDeliveryIdentity.DeliveryCount(result.BasicProperties, result.Redelivered),
 			EnqueuedAt = result.BasicProperties.Timestamp.UnixTime > 0
 				? DateTimeOffset.FromUnixTimeSeconds(result.BasicProperties.Timestamp.UnixTime)
 				: DateTimeOffset.UtcNow,
@@ -306,6 +427,10 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 	[LoggerMessage(RabbitMqEventId.TransportReceiverMessageReceived, LogLevel.Debug,
 		"RabbitMQ transport receiver: message {MessageId} received from {Source}")]
 	private partial void LogMessageReceived(string messageId, string source);
+
+	[LoggerMessage(RabbitMqEventId.TransportReceiverChannelReplaced, LogLevel.Warning,
+		"RabbitMQ transport receiver for {Source}: the channel was closed ({Reason}); opened a new one. Deliveries received on the closed channel are redelivered by the broker.")]
+	private partial void LogChannelReplaced(string source, string reason);
 
 	[LoggerMessage(RabbitMqEventId.TransportReceiverReceiveError, LogLevel.Error,
 		"RabbitMQ transport receiver: failed to receive messages from {Source}")]

@@ -4,14 +4,9 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.Observability;
-
-using Microsoft.Extensions.Options;
 
 namespace Excalibur.EventSourcing.InMemory;
 
@@ -38,20 +33,26 @@ namespace Excalibur.EventSourcing.InMemory;
 /// </list>
 /// </para>
 /// </remarks>
-internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEventStoreVersionProbe
+internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEventStoreVersionProbe, IEventStoreStreamReader
 {
 	private readonly ConcurrentDictionary<(string TenantId, string AggregateId, string AggregateType), List<StoredEvent>> _events = new();
 	private readonly ConcurrentDictionary<(string TenantId, string EventId), StoredEvent> _eventsById = new();
+	private readonly Dictionary<(string TenantId, string FirstEventId), AppendReceipt> _appendReceipts = new();
+
+	// Carries the allocated global positions, not just the version. A retry landing on AlreadyCommitted
+	// must state the same positions the original append stated: a consumer testing their own
+	// read-your-writes retry against this store would otherwise get no position to wait for, while a
+	// relational store would give them one -- so their test would pass against the single implementation
+	// that cannot exhibit the behaviour they are testing.
+	private sealed record AppendReceipt(
+		(string TenantId, string AggregateId, string AggregateType) Stream,
+		string[] EventIds,
+		long Version,
+		long FirstPosition,
+		long LastPosition);
 	private readonly Lock _lock = new();
 	private readonly ITenantContext _tenantContext;
 	private long _position;
-	private readonly JsonSerializerOptions _jsonOptions;
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="InMemoryEventStore"/> class.
@@ -69,28 +70,11 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 	/// one would stop being visible under the other with nothing raised.
 	/// </para>
 	/// </param>
-	/// <param name="options">
-	/// The host's store configuration, supplying the optional source-generated event type-info resolver
-	/// (<see cref="InMemoryEventStoreOptions.EventTypeInfoResolver"/>). Optional: omitted, or carrying no
-	/// resolver, the store serializes through the reflection-based serializer exactly as before, so a
-	/// caller that constructs the store directly is unaffected.
-	/// </param>
 	/// <exception cref="ArgumentNullException"><paramref name="tenantContext"/> is <see langword="null"/>.</exception>
-	public InMemoryEventStore(ITenantContext tenantContext, IOptions<InMemoryEventStoreOptions>? options = null)
+	public InMemoryEventStore(ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(tenantContext);
-
 		_tenantContext = tenantContext;
- _jsonOptions = Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions();
- _jsonOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
-
- // The resolver supplies type METADATA only. It is attached to the canonical options rather than
- // replacing them, so the naming policy, string-enum representation and null handling that fix the
- // stored wire format stay the store's own and apply to whichever resolver is in use -- events written
- // with a resolver are byte-identical to events written without one.
- _hasEventTypeInfoResolver = Excalibur.Dispatch.EventSerializationDefaults.TryApplyTypeInfoResolver(
- _jsonOptions,
- options?.Value?.EventTypeInfoResolver);
 	}
 
 	/// <summary>
@@ -147,41 +131,69 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 	/// something a separate type should have to know.
 	/// </para>
 	/// <para>
-	/// Events are held per stream, so a global read flattens and sorts. That is linear in the store's
-	/// size, which is acceptable precisely because this store is an in-memory one -- it exists for tests,
-	/// samples and single-process hosts, and a consumer whose stream is large enough for this to matter
-	/// needs a persistent provider for other reasons already.
+	/// Events are held per stream, so a global read scans the store while retaining only the earliest
+	/// requested matches. Selection memory is bounded by the page size; scanning time still depends
+	/// on the retained history. Only the selected events' payload buffers are copied for the caller.
 	/// </para>
 	/// </remarks>
-	/// <param name="fromPosition">The inclusive position to start reading at.</param>
+	/// <param name="fromPosition">The exclusive lower position bound.</param>
 	/// <param name="maxCount">The maximum number of events to return.</param>
 	/// <param name="eventType">When supplied, only events of this type are returned.</param>
-	internal IReadOnlyList<StoredEvent> ReadGlobalStream(long fromPosition, int maxCount, string? eventType)
+	internal IReadOnlyList<PositionedEvent> ReadGlobalStream(long fromPosition, int maxCount, string? eventType)
 	{
-		var matched = new List<StoredEvent>();
+		ArgumentOutOfRangeException.ThrowIfNegative(maxCount);
+		if (maxCount == 0) { return Array.Empty<PositionedEvent>(); }
+		// Reverse priority keeps the latest selected position at the root, ready for eviction.
+		// Grow from actual matches: an arbitrarily large requested limit must not allocate eagerly.
+		var selected = new PriorityQueue<StoredEvent, long>(Comparer<long>.Create(static (left, right) => right.CompareTo(left)));
 
 		lock (_lock)
 		{
-			foreach (var stream in _events.Values)
+			// Values creates a snapshot of every stream. Enumerate entries to avoid that allocation.
+			foreach (var entry in _events)
 			{
+				var stream = entry.Value;
 				lock (stream)
 				{
 					foreach (var stored in stream)
 					{
-						if (stored.GlobalPosition > fromPosition
+						// Every row this store holds was given its position by the append, so it is never absent.
+						var position = stored.GlobalPosition!.Value;
+						if (position > fromPosition
 							&& (eventType is null || string.Equals(stored.EventType, eventType, StringComparison.Ordinal)))
 						{
-							matched.Add(stored);
+							if (selected.Count < maxCount)
+							{
+								selected.Enqueue(stored, position);
+							}
+							else
+							{
+								_ = selected.EnqueueDequeue(stored, position);
+							}
 						}
 					}
 				}
 			}
 		}
 
-		matched.Sort(static (left, right) => left.GlobalPosition.CompareTo(right.GlobalPosition));
+		// The max heap drains in descending order; fill backward to return ascending positions.
+		var page = new PositionedEvent[selected.Count];
+		for (var index = page.Length - 1; index >= 0; index--)
+		{
+			var row = DetachBuffers(selected.Dequeue());
+			page[index] = new PositionedEvent(row.GlobalPosition!.Value, row);
+		}
 
-		return matched.Count <= maxCount ? matched : matched.GetRange(0, maxCount);
+		return page;
 	}
+
+	// The record is immutable, but its byte arrays are not. Each read owns its buffers,
+	// including tombstones, so consumers cannot alter persisted history or sibling reads.
+	private static StoredEvent DetachBuffers(StoredEvent stored) => stored with
+	{
+		EventData = stored.EventData?.ToArray(),
+		Metadata = stored.Metadata?.ToArray(),
+	};
 
 	/// <summary>
 	/// Gets the highest global position allocated by this store, or 0 when nothing has been appended.
@@ -203,17 +215,92 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		if (!_events.TryGetValue(GetKey(aggregateId, aggregateType), out var events))
-		{
-			return new ValueTask<long>(-1L);
-		}
+        return ValueTask.FromResult(GetStreamHead(GetKey(aggregateId, aggregateType), cancellationToken));
+    }
 
-		lock (events)
-		{
-			// Appends are version-ordered, so the last entry is the maximum -- no scan.
-			return new ValueTask<long>(events.Count == 0 ? -1L : events[^1].Version);
-		}
-	}
+    /// <inheritdoc />
+    public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+        CancellationToken cancellationToken)
+    {
+        AuthorizeStream(tenant, aggregateId, aggregateType, cancellationToken);
+        return ValueTask.FromResult(GetStreamHead((tenant.TenantId, aggregateId, aggregateType), cancellationToken));
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+        string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(afterVersion, -1L);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxCount, 0);
+        AuthorizeStream(tenant, aggregateId, aggregateType, cancellationToken);
+        if (afterVersion == long.MaxValue
+            || !_events.TryGetValue((tenant.TenantId, aggregateId, aggregateType), out var events))
+        {
+            return ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+        }
+
+        lock (events)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var start = FindFirstVersionAfter(events, afterVersion);
+            var count = Math.Min(maxCount, events.Count - start);
+            var page = new StoredEvent[count];
+            var expected = afterVersion;
+            for (var index = 0; index < count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = events[start + index];
+                if (expected == long.MaxValue || row.Version != expected + 1
+                    || !string.Equals(row.TenantId, tenant.TenantId, StringComparison.Ordinal)
+                    || !string.Equals(row.AggregateId, aggregateId, StringComparison.Ordinal)
+                    || !string.Equals(row.AggregateType, aggregateType, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("The event stream cannot establish the requested contiguous tenant-bound prefix.");
+                }
+                page[index] = DetachBuffers(row);
+                expected = row.Version;
+            }
+            return ValueTask.FromResult<IReadOnlyList<StoredEvent>>(page);
+        }
+    }
+
+    private void AuthorizeStream(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!KeyedTenantPartition.FromContext(_tenantContext).Equals(tenant))
+        {
+            throw new InvalidOperationException("The requested stream is outside the reader's authorized tenant.");
+        }
+        // Authorization can invoke consumer context code. Addressing below uses only the explicit key.
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private long GetStreamHead((string TenantId, string AggregateId, string AggregateType) key, CancellationToken cancellationToken)
+    {
+        if (!_events.TryGetValue(key, out var events)) { return -1; }
+        lock (events)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return events.Count == 0 ? -1 : events[^1].Version;
+        }
+    }
+
+    private static int FindFirstVersionAfter(List<StoredEvent> events, long afterVersion)
+    {
+        var start = 0;
+        var end = events.Count;
+        while (start < end)
+        {
+            var middle = start + ((end - start) / 2);
+            if (events[middle].Version <= afterVersion) { start = middle + 1; }
+            else { end = middle; }
+        }
+        return start;
+    }
 
 	/// <inheritdoc/>
 	public ValueTask<IReadOnlyList<StoredEvent>> LoadAsync(
@@ -249,26 +336,18 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  // Return all events - they're already sorted by version
  _ = (activity?.SetTag(EventSourcingTags.EventCount, events.Count));
  activity.SetOperationResult(EventSourcingTagValues.Success);
- return new ValueTask<IReadOnlyList<StoredEvent>>(events.ToArray());
+ var allEvents = new StoredEvent[events.Count];
+ for (var index = 0; index < events.Count; index++)
+ {
+ allEvents[index] = DetachBuffers(events[index]);
+ }
+ return new ValueTask<IReadOnlyList<StoredEvent>>(allEvents);
  }
 
  // Find the upper bound without adding to fromVersion, which may be long.MaxValue.
  // Appends assign increasing storage versions; erasure preserves those versions.
  // Keep the stream lock through both the search and the copy.
- var startIndex = 0;
- var endIndex = events.Count;
- while (startIndex < endIndex)
- {
- var middleIndex = startIndex + ((endIndex - startIndex) / 2);
- if (events[middleIndex].Version <= fromVersion)
- {
- startIndex = middleIndex + 1;
- }
- else
- {
- endIndex = middleIndex;
- }
- }
+ var startIndex = FindFirstVersionAfter(events, fromVersion);
 
  // A failed append can leave an existing empty stream. Preserve its fresh empty
  // array path below, separately from an exhausted nonempty stream's shared empty.
@@ -283,7 +362,10 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  // Copy range from startIndex to end - avoids LINQ Where/OrderBy/ToList allocations
  var count = events.Count - startIndex;
  var result = new StoredEvent[count];
- events.CopyTo(startIndex, result, 0, count);
+ for (var index = 0; index < count; index++)
+ {
+ result[index] = DetachBuffers(events[startIndex + index]);
+ }
 
  _ = (activity?.SetTag(EventSourcingTags.EventCount, count));
  activity.SetOperationResult(EventSourcingTagValues.Success);
@@ -300,14 +382,14 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 	}
 
 	/// <inheritdoc/>
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
- Justification = "InMemoryEventStore is a test/dev store. SerializeEvent and SerializeMetadata use reflection-based JSON serialization by design.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode",
- Justification = "InMemoryEventStore is a test/dev store. SerializeEvent and SerializeMetadata use reflection-based JSON serialization by design.")]
+	/// <exception cref="ArgumentException">
+	/// The batch contains null events, blank or duplicate event identities, or identities already owned
+	/// by a different ordered batch or stream in this tenant. Nothing is appended.
+	/// </exception>
 	public ValueTask<AppendResult> AppendAsync(
  string aggregateId,
  string aggregateType,
- IEnumerable<IDomainEvent> events,
+ IEnumerable<EventData> events,
  long expectedVersion,
  CancellationToken cancellationToken)
 	{
@@ -316,9 +398,20 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 		ArgumentNullException.ThrowIfNull(events);
  cancellationToken.ThrowIfCancellationRequested();
 
- // Performance optimization: - avoid ToList() when possible
- // If already a collection with Count, use directly; otherwise materialize once
- var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+ // Snapshot membership and identities once. The receipt and stored rows must use the same IDs,
+ // even when a caller supplies a collection with changing enumeration.
+ IReadOnlyList<EventData> eventList = events.ToArray();
+ var eventIds = new string[eventList.Count];
+ var distinctIds = new HashSet<string>(StringComparer.Ordinal);
+ for (var index = 0; index < eventList.Count; index++)
+ {
+ var eventId = eventList[index]?.EventId;
+ if (string.IsNullOrWhiteSpace(eventId) || !distinctIds.Add(eventId))
+ {
+ throw new ArgumentException("Events must have distinct, nonblank identities and cannot contain null elements.", nameof(events));
+ }
+ eventIds[index] = eventId;
+ }
 
  if (eventList.Count == 0)
  {
@@ -335,6 +428,14 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 
  lock (_lock)
  {
+ // Reconcile ownership before OCC: retrying at the current head must not append the batch again.
+ // A final ID alone cannot witness a batch: [A,B] does not prove that [C,B] was ever written.
+ if (ReconcileBatch(key, eventIds, nameof(events)) is { } priorAppend)
+ {
+ activity.SetOperationResult(EventSourcingTagValues.Success);
+ return new ValueTask<AppendResult>(priorAppend);
+ }
+
  // Get or create event list for this aggregate
  var aggregateEvents = _events.GetOrAdd(key, _ => new List<StoredEvent>());
 
@@ -348,91 +449,62 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 
  if (currentVersion != expectedVersion)
  {
- // ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING.
- //
- // A moved version says somebody wrote here; it does not say WHO. Another writer took our version,
- // or we took it ourselves and the caller retried without learning it had succeeded. Both move the
- // stream identically, so answering from the version reports a durably present append as a
- // concurrency conflict -- and the documented remedy for a conflict is reload-and-retry, which
- // appends the same business event again at the NEXT version, where nothing can catch it. Every
- // replay then applies it twice.
- //
- // This store is the reference the provider suites are read against, so it must not be the one
- // teaching the wrong contract.
- // KEYED BY IDENTITY, NOT BY SLOT, and the difference is a genuine false negative rather than a
- // style choice. A slot-keyed probe asks "is our event at the version we expected", which is blind
- // to an append that committed at SOME OTHER version -- it reads that as absent and returns a
- // conflict, reopening the duplicate hole the probe exists to close. MongoDbEventStore's own probe
- // says so in as many words, and this store is the reference the provider suites are read against,
- // so a weakness here makes every other provider's arm look stronger than it is.
- //
- // WITNESS THE LAST EVENT, NOT THE FIRST. A probe that finds the first and then reports
- // expectedVersion + count would claim the whole batch from whatever prefix happened to be
- // present. The append below prepares every row before mutating anything and runs under this same
- // lock, so it is all-or-nothing: the last event present implies every earlier one is too.
- var ourLastEventId = eventList.LastOrDefault()?.EventId;
-
- if (!string.IsNullOrWhiteSpace(ourLastEventId))
- {
-  // Report the version the batch ACTUALLY reached, read from the row, rather than the arithmetic
-  // expectedVersion + count -- which is only correct when it landed exactly where we expected, and
-  // the whole point of an identity probe is that it may not have.
-  for (var i = aggregateEvents.Count - 1; i >= 0; i--)
-  {
-   if (!string.Equals(aggregateEvents[i].EventId, ourLastEventId, StringComparison.Ordinal))
-   {
-    continue;
-   }
-
-   activity.SetOperationResult(EventSourcingTagValues.Success);
-
-   // RECOGNISED, not written by this call. Reporting plain success here would be true about the
-   // append and silently false about the call: these rows are durable, but they are a prior
-   // attempt's, and anything may have happened to them since -- an erasure included.
-   return new ValueTask<AppendResult>(
-    AppendResult.CreateAlreadyCommitted(aggregateEvents[i].Version, firstEventPosition: null, lastEventPosition: null));
-  }
- }
-
  // Concurrency conflict detected via return value (no exception)
  activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
  return new ValueTask<AppendResult>(AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion));
  }
 
- // SERIALIZE EVERYTHING FIRST, ALLOCATE SECOND, MUTATE THIRD. The ordering carries the
+ // PREPARE EVERYTHING FIRST, ALLOCATE SECOND, MUTATE THIRD. The ordering carries the
  // guarantee and is not stylistic.
  //
- // A lock provides mutual exclusion, not rollback. If serialization throws partway through
+ // A lock provides mutual exclusion, not rollback. If preparation throws partway through
  // a batch after the block has been reserved, the events written so far stay in the list,
  // the counter is never restored, and the remainder of the block becomes a permanent hole
  // -- exactly the defect the persistent providers use a transaction to make impossible.
  // The enclosing lock cannot stand in for that transaction, and an earlier comment here
  // claimed it could.
  //
- // Serialization is the only step that can throw, so hoisting it above the allocation makes
- // the partial-append state unrepresentable: nothing is reserved until every row exists, and
- // the steps after the allocation are list appends that cannot fail. This mirrors the
- // persistent providers, which build every row before taking the counter lock.
+ // Prepare every row and repeat admission before reserving positions. No consumer callbacks or
+ // ordinary validation run once mutation starts. As with the other in-memory collections, fatal
+ // allocation failures are not a recoverable transaction outcome.
  var version = currentVersion;
  var prepared = new List<StoredEvent>(eventList.Count);
+ var eventIndex = 0;
 
- foreach (var (@event, eventTypeName) in eventList.AsNamedEvents())
+ foreach (var @event in eventList)
  {
  version++;
 
+ // Copied: this store keeps the bytes, and the caller may reuse its buffers.
  prepared.Add(new StoredEvent(
- EventId: @event.EventId,
+ EventId: eventIds[eventIndex++],
  AggregateId: aggregateId,
  AggregateType: aggregateType,
- EventType: eventTypeName,
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
- EventData: SerializeEvent(@event, aggregateId, aggregateType),
- Metadata: @event.Metadata != null ? SerializeMetadata(@event.Metadata): null,
-#pragma warning restore IL2026, IL3050
+ EventType: @event.EventType,
+ EventData: @event.Data.ToArray(),
+ Metadata: @event.Metadata?.ToArray(),
  Version: version,
  Timestamp: @event.OccurredAt) { TenantId = key.TenantId });
  }
 
+ cancellationToken.ThrowIfCancellationRequested();
+ // Repeat admission immediately before allocating or mutating anything. Preparation runs no consumer
+ // code, so this recheck is a guard, not the mechanism; the lock is reentrant and cheap to re-verify.
+ if (ReconcileBatch(key, eventIds, nameof(events)) is { } nestedAppend)
+ {
+ activity.SetOperationResult(EventSourcingTagValues.Success);
+ return new ValueTask<AppendResult>(nestedAppend);
+ }
+ if (!_events.TryGetValue(key, out var canonicalEvents) || !ReferenceEquals(canonicalEvents, aggregateEvents))
+ {
+ throw new InvalidOperationException("The event store was cleared during the append. No events from this append were written.");
+ }
+ var admittedVersion = aggregateEvents.Count > 0 ? aggregateEvents[^1].Version : -1;
+ if (admittedVersion != expectedVersion)
+ {
+ activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
+ return new ValueTask<AppendResult>(AppendResult.CreateConcurrencyConflict(expectedVersion, admittedVersion));
+ }
  var firstPosition = Interlocked.Add(ref _position, eventList.Count) - eventList.Count + 1;
  var nextPosition = firstPosition;
 
@@ -446,6 +518,10 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  aggregateEvents.Add(storedEvent);
  _eventsById[(key.TenantId, storedEvent.EventId)] = storedEvent;
  }
+
+ _appendReceipts.Add(
+  (key.TenantId, eventIds[0]),
+  new AppendReceipt(key, eventIds, version, firstPosition, firstPosition + eventList.Count - 1));
 
  _ = (activity?.SetTag(EventSourcingTags.Version, version));
  activity.SetOperationResult(EventSourcingTagValues.Success);
@@ -465,6 +541,27 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  // would hide the defect behind a value that looks like an ordinary infrastructure fault.
  throw;
  }
+	}
+
+	// Called only while holding _lock. No consumer callbacks may run between final reconciliation
+	// and mutation. Receipts deliberately bind identities, not payload fingerprints or incarnations.
+	private AppendResult? ReconcileBatch(
+		(string TenantId, string AggregateId, string AggregateType) key, string[] eventIds, string parameterName)
+	{
+		if (_appendReceipts.TryGetValue((key.TenantId, eventIds[0]), out var receipt)
+			&& receipt.Stream == key && receipt.EventIds.AsSpan().SequenceEqual(eventIds))
+		{
+			return AppendResult.CreateAlreadyCommitted(
+				receipt.Version, receipt.FirstPosition, receipt.LastPosition);
+		}
+		foreach (var eventId in eventIds)
+		{
+			if (_eventsById.ContainsKey((key.TenantId, eventId)))
+			{
+				throw new ArgumentException("Event identities belong to a different ordered append batch or stream.", parameterName);
+			}
+		}
+		return null;
 	}
 
 	/// <summary>
@@ -545,6 +642,7 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  {
  _events.Clear();
  _eventsById.Clear();
+ _appendReceipts.Clear();
  _erasedAggregates.Clear();
  _position = 0;
  }
@@ -561,34 +659,4 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  return _eventsById.Count;
  }
 	}
-
-	/// <summary>
-	/// Serializes a domain event, resolving its type metadata from the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <remarks>
-	/// A domain event is a consumer type the framework cannot source-generate, so with no resolver the only
-	/// available path is the reflection-based serializer -- which works under the JIT and has nothing to fall
-	/// back on in a native-AOT application published with reflection-based serialization disabled. The
-	/// annotations therefore stay on this method: the reflection branch remains reachable, and saying
-	/// otherwise would be the claim, not the fix. A host that supplies a resolver takes the
-	/// <see cref="JsonTypeInfo"/> branch, which resolves nothing at run time.
-	/// </remarks>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeEvent(IDomainEvent @event, string? aggregateId, string? aggregateType) =>
-		_hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(@event, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(@event, @event.GetType(), _jsonOptions);
-
-	/// <summary>
-	/// Serializes event metadata, dispatching each value through the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
- _hasEventTypeInfoResolver
- ? Excalibur.Dispatch.EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
 }

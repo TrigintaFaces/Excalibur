@@ -1,0 +1,13 @@
+#nullable enable
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.CommandTimeoutSeconds.get -> int
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.CommandTimeoutSeconds.set -> void
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.ConnectionString.get -> string!
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.ConnectionString.set -> void
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.SchemaName.get -> string!
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.SchemaName.set -> void
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.SqlServerSignatureReplayStoreOptions() -> void
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.TableName.get -> string!
+Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions.TableName.set -> void
+Microsoft.Extensions.DependencyInjection.SqlServerSignatureReplayStoreServiceCollectionExtensions
+static Microsoft.Extensions.DependencyInjection.SqlServerSignatureReplayStoreServiceCollectionExtensions.AddSqlServerSignatureReplayStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Security.SqlServer.SqlServerSignatureReplayStoreOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

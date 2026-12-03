@@ -14,10 +14,10 @@ namespace Excalibur.Dispatch.Tests.Messaging.Validation.Context;
 public sealed class ContextValidationResultShould
 {
 	[Fact]
-	public void HaveDefaultValidState()
+	public void HaveNoReasonFieldsOrDetails_WhenValid()
 	{
 		// Arrange & Act
-		var result = new ContextValidationResult();
+		var result = ContextValidationResult.Success();
 
 		// Assert
 		result.IsValid.ShouldBeTrue();
@@ -29,13 +29,13 @@ public sealed class ContextValidationResultShould
 	}
 
 	[Fact]
-	public void HaveTimestampByDefault()
+	public void StampTheMomentItWasProduced()
 	{
 		// Arrange
 		var before = DateTimeOffset.UtcNow;
 
 		// Act
-		var result = new ContextValidationResult();
+		var result = ContextValidationResult.Failure("Missing required field");
 		var after = DateTimeOffset.UtcNow;
 
 		// Assert
@@ -43,104 +43,51 @@ public sealed class ContextValidationResultShould
 		result.ValidationTimestamp.ShouldBeLessThanOrEqualTo(after);
 	}
 
+	// The arms that stood here set IsValid, FailureReason, the field lists, the details, the timestamp
+	// and the severity on a result after it was built, which is how "valid, with a failure reason" could
+	// be produced. Those members are no longer assignable; what replaces the arms is that a valid result
+	// cannot be given a problem afterwards either, and that an invalid one cannot be built without a reason.
 	[Fact]
-	public void AllowSettingIsValid()
+	public void RefuseAProblemAddedToAValidResult()
 	{
-		// Arrange
-		var result = new ContextValidationResult();
+		var result = ContextValidationResult.Success();
 
-		// Act
-		result.IsValid = false;
+		Should.Throw<NotSupportedException>(() => result.MissingFields.Add("CorrelationId"));
+		Should.Throw<NotSupportedException>(() => result.CorruptedFields.Add("Timestamp"));
+		Should.Throw<NotSupportedException>(() => result.Details["validatorName"] = "ContextValidator");
+		result.IsValid.ShouldBeTrue();
+		result.MissingFields.ShouldBeEmpty();
+		result.CorruptedFields.ShouldBeEmpty();
+		result.Details.ShouldBeEmpty();
+	}
 
-		// Assert
+	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public void RefuseAFailureWithoutAReason(string? reason)
+	{
+		var details = new Dictionary<string, object?>(StringComparer.Ordinal);
+
+		Should.Throw<ArgumentException>(() => ContextValidationResult.Failure(reason!));
+		Should.Throw<ArgumentException>(() => ContextValidationResult.FailureWithFields(reason!, ["Field1"]));
+		Should.Throw<ArgumentException>(() => ContextValidationResult.FailureWithDetails(
+			reason!, ["Field1"], null, details, ValidationSeverity.Error));
+	}
+
+	[Fact]
+	public void CarryMissingAndCorruptedFields_WhenInvalid()
+	{
+		var result = ContextValidationResult.FailureWithFields(
+			"Fields are wrong",
+			missingFields: ["CorrelationId", "MessageId"],
+			corruptedFields: ["Timestamp", "Version"],
+			ValidationSeverity.Critical);
+
 		result.IsValid.ShouldBeFalse();
-	}
-
-	[Fact]
-	public void AllowSettingFailureReason()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-
-		// Act
-		result.FailureReason = "Missing required field";
-
-		// Assert
-		result.FailureReason.ShouldBe("Missing required field");
-	}
-
-	[Fact]
-	public void AllowAddingMissingFields()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-
-		// Act
-		result.MissingFields.Add("CorrelationId");
-		result.MissingFields.Add("MessageId");
-
-		// Assert
-		result.MissingFields.Count.ShouldBe(2);
-		result.MissingFields.ShouldContain("CorrelationId");
-		result.MissingFields.ShouldContain("MessageId");
-	}
-
-	[Fact]
-	public void AllowAddingCorruptedFields()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-
-		// Act
-		result.CorruptedFields.Add("Timestamp");
-		result.CorruptedFields.Add("Version");
-
-		// Assert
-		result.CorruptedFields.Count.ShouldBe(2);
-		result.CorruptedFields.ShouldContain("Timestamp");
-		result.CorruptedFields.ShouldContain("Version");
-	}
-
-	[Fact]
-	public void AllowAddingDetails()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-
-		// Act
-		result.Details["validatorName"] = "ContextValidator";
-		result.Details["executionTime"] = 42;
-
-		// Assert
-		result.Details.Count.ShouldBe(2);
-		result.Details["validatorName"].ShouldBe("ContextValidator");
-		result.Details["executionTime"].ShouldBe(42);
-	}
-
-	[Fact]
-	public void AllowSettingValidationTimestamp()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-		var customTimestamp = new DateTimeOffset(2026, 1, 15, 12, 0, 0, TimeSpan.Zero);
-
-		// Act
-		result.ValidationTimestamp = customTimestamp;
-
-		// Assert
-		result.ValidationTimestamp.ShouldBe(customTimestamp);
-	}
-
-	[Fact]
-	public void AllowSettingSeverity()
-	{
-		// Arrange
-		var result = new ContextValidationResult();
-
-		// Act
-		result.Severity = ValidationSeverity.Critical;
-
-		// Assert
+		result.FailureReason.ShouldBe("Fields are wrong");
+		result.MissingFields.ShouldBe(["CorrelationId", "MessageId"]);
+		result.CorruptedFields.ShouldBe(["Timestamp", "Version"]);
 		result.Severity.ShouldBe(ValidationSeverity.Critical);
 	}
 
@@ -281,18 +228,15 @@ public sealed class ContextValidationResultShould
 	}
 
 	[Fact]
-	public void SupportObjectInitializer()
+	public void CarryEverythingAFailureCanState_ThroughFailureWithDetails()
 	{
 		// Arrange & Act
-		var result = new ContextValidationResult
-		{
-			IsValid = false,
-			FailureReason = "Custom failure",
-			Severity = ValidationSeverity.Warning,
-			MissingFields = ["Field1"],
-			CorruptedFields = ["Field2"],
-			Details = new Dictionary<string, object?>(StringComparer.Ordinal) { ["key"] = "value" },
-		};
+		var result = ContextValidationResult.FailureWithDetails(
+			"Custom failure",
+			missingFields: ["Field1"],
+			corruptedFields: ["Field2"],
+			new Dictionary<string, object?>(StringComparer.Ordinal) { ["key"] = "value" },
+			ValidationSeverity.Warning);
 
 		// Assert
 		result.IsValid.ShouldBeFalse();

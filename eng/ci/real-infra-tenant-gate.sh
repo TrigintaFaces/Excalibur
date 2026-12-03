@@ -151,7 +151,7 @@ fi
 # incomplete run is skipped precisely when the evidence for it appears EARLY in a large output. That
 # is fail-open, and $output is a full `dotnet test` capture over a .slnf, which is routinely multi-MB.
 # A herestring has no producer process to kill, so grep's only reachable exits are 0 and 1.
-# Same fix, same reason, as eng/ci/staged-secret-scan.sh:127 and eng/ci/assert-tests-executed.sh.
+# Same fix, same reason, as eng/ci/assert-tests-executed.sh.
 if grep -qE 'test source file .* was not found|could not be found\.' <<<"$output"; then
     err "REFUSE: an assembly in '${SLNF}' was not present to run, so this gate evaluated an INCOMPLETE set. Build the filter's projects before invoking it; a missing assembly is not a passing one."
     exit $EXIT_REFUSE

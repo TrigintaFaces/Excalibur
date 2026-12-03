@@ -4,7 +4,6 @@
 using System.Reflection;
 
 using Excalibur.Saga.SqlServer;
-using Excalibur.Saga.SqlServer.DependencyInjection;
 
 using Microsoft.Extensions.Logging;
 

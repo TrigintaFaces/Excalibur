@@ -790,13 +790,15 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenant = ResolveTenantTerm();
 		var hasTenantColumn = await EnsureSchemaAsync(tenant, cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND tenant_id = @TenantId" : string.Empty;
-		// The term is ADDITIONAL to the tenant/existence predicates, never a replacement: a caller whose
-		// lease lapsed presents the term it lost, which matches no row (the row's term has already moved
-		// on to whoever reclaimed it), so this UPDATE affects 0 rows and CompleteAsync reports false.
+		// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed
+		// mark is recorded by whoever finishes and never undone. Clearing the lease leaves a successor no term
+		// its own failure could match; an already-processed row keeps its first processed_at.
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET status = @ProcessedStatus, processed_at = @ProcessedAt, last_attempt_at = @ProcessedAt, last_error = NULL
-		           WHERE message_id = @MessageId AND handler_type = @HandlerType AND lease_expires_at = @Lease{tenantPredicate}
+		           SET processed_at = CASE WHEN status = @ProcessedStatus THEN processed_at ELSE @ProcessedAt END,
+		           	last_attempt_at = CASE WHEN status = @ProcessedStatus THEN last_attempt_at ELSE @ProcessedAt END,
+		           	status = @ProcessedStatus, last_error = NULL, lease_expires_at = NULL
+		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           """;
 
 		await using var connection = await OpenConnectionAsync(tenant, cancellationToken).ConfigureAwait(false);
@@ -809,7 +811,6 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 				HandlerType = handlerType,
 				ProcessedStatus = (int)InboxStatus.Processed,
 				ProcessedAt = DateTimeOffset.UtcNow,
-				Lease = FromLeaseToken(lease),
 				TenantId = tenant.Term
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
@@ -823,7 +824,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		}
 		else
 		{
-			_logger.LogDebug("Lease-complete denied (stale term) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			_logger.LogDebug("Lease-complete found no entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
 		}
 
 		return affected > 0;

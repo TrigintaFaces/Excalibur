@@ -4,15 +4,15 @@
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
-using Elastic.Clients.Elasticsearch.QueryDsl;
 
 namespace Excalibur.Data.ElasticSearch.Internal;
 
 /// <summary>
 /// Default <see cref="IMigrationHistoryStore"/> implementation that
-/// forwards to <c>_inner.IndexAsync</c>, <c>_inner.SearchAsync</c>, and
-/// <c>_inner.Indices.ExistsAsync</c> / <c>CreateAsync</c> on a real
-/// <see cref="ElasticsearchClient"/>.
+/// forwards to <c>_inner.Indices.ExistsAsync</c> / <c>CreateAsync</c> on a real
+/// <see cref="ElasticsearchClient"/> and stores and reads the history document
+/// through <see cref="ManagementDocumentTransport"/>, as JSON this package
+/// serializes itself.
 /// </summary>
 internal sealed class MigrationHistoryStoreAdapter : IMigrationHistoryStore
 {
@@ -46,13 +46,9 @@ internal sealed class MigrationHistoryStoreAdapter : IMigrationHistoryStore
 			ResultJson = record.ResultJson,
 		};
 
-		var response = await _inner.IndexAsync(
-				document,
-				idx => idx.Index(indexName).Id(documentId),
-				cancellationToken)
+		return await ManagementDocumentTransport
+			.IndexAsync(_inner, indexName, documentId, document, ProjectionManagementJsonContext.Default.MigrationHistoryDocument, cancellationToken)
 			.ConfigureAwait(false);
-
-		return response.IsValidResponse;
 	}
 
 	/// <inheritdoc/>
@@ -64,23 +60,28 @@ internal sealed class MigrationHistoryStoreAdapter : IMigrationHistoryStore
 		ArgumentException.ThrowIfNullOrWhiteSpace(indexName);
 		ArgumentException.ThrowIfNullOrWhiteSpace(projectionType);
 
-#pragma warning disable CS8604 // Elastic API nullability annotations are overly strict
-		var response = await _inner.SearchAsync<MigrationHistoryDocument>(
-				s => s.Index(indexName)
-					.Size(1000)
-					.Query(q => q.Term(t => t.Field("projectionType").Value(projectionType)))
-					.Sort(s => s.Field(f => f.Field("recordedAt").Order(SortOrder.Desc))),
+		var documents = await ManagementDocumentTransport
+			.SearchAsync(
+				_inner,
+				indexName,
+				writer =>
+				{
+					writer.WriteNumber("size", 1000);
+					writer.WritePropertyName("query");
+					ManagementDocumentTransport.WriteTermQuery(writer, "projectionType", projectionType);
+					ManagementDocumentTransport.WriteSort(writer, "recordedAt", descending: true);
+				},
+				ProjectionManagementJsonContext.Default.MigrationHistoryDocument,
 				cancellationToken)
 			.ConfigureAwait(false);
-#pragma warning restore CS8604
 
-		if (!response.IsValidResponse || response.Documents is null)
+		if (documents is null)
 		{
 			return [];
 		}
 
-		var results = new List<MigrationHistoryRecord>(response.Documents.Count);
-		foreach (var doc in response.Documents)
+		var results = new List<MigrationHistoryRecord>(documents.Count);
+		foreach (var doc in documents)
 		{
 			results.Add(new MigrationHistoryRecord
 			{
@@ -135,7 +136,7 @@ internal sealed class MigrationHistoryStoreAdapter : IMigrationHistoryStore
 		};
 	}
 
-	private sealed class MigrationHistoryDocument
+	internal sealed class MigrationHistoryDocument
 	{
 		public string ProjectionType { get; init; } = string.Empty;
 

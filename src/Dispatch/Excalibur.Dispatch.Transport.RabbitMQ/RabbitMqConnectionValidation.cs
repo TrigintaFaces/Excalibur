@@ -11,21 +11,41 @@ internal static class RabbitMqConnectionValidation
 	/// <summary>Validates structural input and the existing explicit-URI credential policy.</summary>
 	/// <param name="connection">The same connection options read by the factory.</param>
 	/// <param name="transportName">The transport whose configuration is being checked.</param>
+	/// <param name="connectionNamePending">
+	/// <see langword="true"/> when the transport names a connection string that has not been resolved yet, in
+	/// which case the connection-input checks are deferred to the call made once it has been resolved.
+	/// </param>
 	/// <exception cref="ArgumentNullException">Thrown when connection is null.</exception>
 	/// <exception cref="OptionsValidationException">Thrown when the live connection input is invalid.</exception>
-	internal static void Validate(RabbitMQConnectionOptions connection, string transportName)
+	internal static void Validate(
+		RabbitMQConnectionOptions connection,
+		string transportName,
+		bool connectionNamePending = false)
 	{
 		ArgumentNullException.ThrowIfNull(connection);
 
-		var failure = GetFailure(connection);
+		var failure = GetFailure(connection, connectionNamePending);
 		if (failure is not null)
 		{
 			throw new OptionsValidationException(transportName, typeof(RabbitMQConnectionOptions), [failure]);
 		}
 	}
 
-	private static string? GetFailure(RabbitMQConnectionOptions connection)
+	private static string? GetFailure(RabbitMQConnectionOptions connection, bool connectionNamePending)
 	{
+		// A connection NAME that has not been resolved yet defers the whole check. This method runs twice:
+		// once eagerly while the transport is being registered, where no IConfiguration exists and the name
+		// cannot be resolved, and again when the connection factory is built, where it HAS been resolved
+		// into ConnectionString and the full URI and credential checks below DO run on it. Returning a
+		// failure here for an unresolved name would reject a correct configuration at the earlier call.
+		//
+		// The flag is an explicit PARAMETER rather than a property read, because the name lives on the
+		// parent transport options: it says where to fetch a connection, not what the connection is.
+		if (connectionNamePending && string.IsNullOrEmpty(connection.ConnectionString))
+		{
+			return null;
+		}
+
 		if (string.IsNullOrEmpty(connection.ConnectionString))
 		{
 			if (string.IsNullOrWhiteSpace(connection.HostName))

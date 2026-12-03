@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Excalibur.EventSourcing;
@@ -22,7 +23,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var orderId = Guid.NewGuid();
 
@@ -54,7 +55,7 @@ public sealed class AddOrderItemHandler : IActionHandler<AddOrderItemCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(AddOrderItemCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(AddOrderItemCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"[AddOrderItemHandler] Adding item to order {action.OrderId}");
 		Console.WriteLine($"  Product: {action.ProductId}, Quantity: {action.Quantity}");
@@ -89,7 +90,7 @@ public sealed class ConfirmOrderHandler : IActionHandler<ConfirmOrderCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(ConfirmOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(ConfirmOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"[ConfirmOrderHandler] Confirming order {action.OrderId}");
 
@@ -121,7 +122,7 @@ public sealed class ShipOrderHandler : IActionHandler<ShipOrderCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(ShipOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(ShipOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"[ShipOrderHandler] Shipping order {action.OrderId}");
 		Console.WriteLine($"  Tracking: {action.TrackingNumber}");
@@ -154,7 +155,7 @@ public sealed class GetOrderHandler : IDocumentHandler<GetOrderQuery>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(GetOrderQuery document, CancellationToken cancellationToken)
+	public async Task HandleAsync(GetOrderQuery document, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"[GetOrderHandler] Loading order {document.OrderId}");
 

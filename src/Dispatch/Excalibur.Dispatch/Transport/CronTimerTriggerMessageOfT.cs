@@ -26,16 +26,16 @@ namespace Excalibur.Dispatch.Transport;
 /// services.AddCronTimerTransport&lt;HourlyCleanupTimer&gt;("0 * * * *");
 ///
 /// // Handler receives ONLY HourlyCleanupTimer events
-/// public class HourlyCleanupHandler : IMessageHandler&lt;CronTimerTriggerMessage&lt;HourlyCleanupTimer&gt;&gt;
+/// public class HourlyCleanupHandler : IEventHandler&lt;CronTimerTriggerMessage&lt;HourlyCleanupTimer&gt;&gt;
 /// {
-///     public Task HandleAsync(
+///     public ValueTask HandleAsync(
 ///         CronTimerTriggerMessage&lt;HourlyCleanupTimer&gt; message,
-///         IDispatchContext context,
+///         IMessageContext context,
 ///         CancellationToken cancellationToken)
 ///     {
 ///         // No need to check TimerName - this handler only gets HourlyCleanupTimer events
 ///         Console.WriteLine($"Timer type: {message.TimerType.Name}"); // "HourlyCleanupTimer"
-///         return Task.CompletedTask;
+///         return ValueTask.CompletedTask;
 ///     }
 /// }
 /// </code>

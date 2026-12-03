@@ -29,6 +29,42 @@ WarmPath fixture and supports a scoped before/after finding only. It cannot repl
 typed-query rows or establish a current competitive ranking. The linked report records
 commands, source hashes, uncertainty, raw evidence and separate NativeAOT correctness checks.
 
+## Current observations, 2 December 2026
+
+Three independent `MediatRWarmPathComparisonBenchmarks` processes per fixture. BenchmarkDotNet 0.15.8,
+warm-path job, in-process emit toolchain; .NET 10.0.15 / SDK 10.0.404, x64 RyuJIT, Intel Core i9-14900K,
+Windows 11 build 26300.9974. The default registration is measured — `AddDispatch()` with no
+`IMessageContextAccessor`, and `Transient` handlers except where singleton promotion is named. Each query
+uses ID `123` and returns `246`.
+
+| Fixture | Median process mean | Process-mean range | Allocation |
+|---|---:|---:|---:|
+| Dispatch single command | ~76 ns | 74.22–77.82 ns | 48 B/op |
+| Dispatch single command, context-less 2-arg | ~78 ns | 77.42–77.78 ns | 48 B/op |
+| Dispatch single command, singleton promotion configured | ~63 ns | 63.05–70.58 ns | 24 B/op |
+| Dispatch single command, strict direct-local | **inconclusive** | 71.35–143.3 ns | 48 B/op |
+| MediatR 12.5.0 single command | ~34 ns | 33.68–34.44 ns | 152 B/op |
+| Dispatch typed query, default pipeline | ~90 ns | 90.23–96.97 ns | 48 B/op |
+| Dispatch typed query, context-less 2-arg | ~91 ns | 91.04–91.92 ns | 48 B/op |
+| Dispatch typed query, singleton promotion configured | ~76 ns | 73.87–77.12 ns | 24 B/op |
+| MediatR 12.5.0 query | ~34 ns | 34.40–35.31 ns | 224 B/op |
+
+MediatR shows lower latency and higher allocation than Dispatch in both fixtures; that is what these
+figures say and it is not qualified away here. Dispatch returns an `IMessageResult` /
+`IMessageResult<int>` envelope where MediatR returns `Unit` / `int`. The strict direct-local command
+profile spans a factor of two between processes, so **no median is published for it** — a single number
+there would conceal the spread rather than summarise it.
+
+**Comparing with the October tables below: allocation yes, latency no.** MediatR 12.5.0 is the same
+pinned version in both epochs and allocated byte-identical 152 B and 224 B in each, which is what makes
+the allocation comparison sound — Dispatch's command allocation fell from 96 B to 48 B, and its typed
+query from 288 B to 48 B. That same unchanged peer moved by up to 35% in *latency* between the epochs,
+because the runtime moved from 10.0.12 to 10.0.15, so no latency difference is attributable to this
+framework rather than to the runtime beneath it.
+
+Per-process figures, binary hashes and the exact commands:
+[proof sheet](https://github.com/TrigintaFaces/Excalibur/blob/main/benchmarks/baselines/net10.0/dispatch-local-overhead-20261202/README.md).
+
 ## Historical command observations, 19 October 2026 {/* #current-command-observations-19-october-2026 */}
 
 Three independent original warm-path processes measured the single-command pair

@@ -69,6 +69,29 @@ to zero after every fixture cleanup. These controls are not assertions on every
 timed invocation and do not establish a bound on all shared-state memory; fencing
 history remains retained.
 
+## SQL event-store fixtures
+
+`SqlServerEventStoreBenchmarks` and `SqlServerConcurrentAppendBenchmarks` require
+`BENCHMARK_SQL_CONNECTIONSTRING` pointing to a disposable SQL Server database.
+Both provision from the provider's embedded canonical scripts through the same
+benchmark helper, with the SQL SET options required by indexed computed columns.
+The login needs schema/table creation permission.
+
+The general fixture owns a uniquely named schema and cleans up its own objects.
+The concurrent fixture retains `dispatch.ConcurrentAppendEvents` and its position
+counter between waves/runs; dispose of its dedicated database separately. Start
+with a fresh database after schema changes. Reusing a database requires the complete
+canonical benchmark schema, including its counter and seeded row; setup does not
+repair missing objects around an existing event table. A retained concurrent table without
+`TenantIdLength` is rejected with fresh-database guidance, not migrated or dropped.
+That check detects this known stale shape; it is not a general schema compatibility
+validator. Canonical creation scripts are not rerunnable against existing objects.
+
+The concurrent fixture renames the canonical event table, counter, constraints and
+indexes together. Its iteration checks verify actual persisted writes. Functional
+validation runs, including reduced BenchmarkDotNet lifecycles in tests, do not
+replace the controlled performance campaign or establish NativeAOT performance.
+
 ## SQL saga fixture
 
 `Excalibur.Benchmarks.Saga.SqlServerSagaStoreBenchmarks` requires a nonblank

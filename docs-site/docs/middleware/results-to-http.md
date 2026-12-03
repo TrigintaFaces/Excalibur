@@ -25,11 +25,11 @@ When using ASP.NET Core Minimal APIs, Dispatch provides terminal operators that 
 
 | Method | Input | HTTP Response |
 |--------|-------|---------------|
-| `ToApiResult()` | `Task<IMessageResult>` | 202 Accepted |
-| `ToApiResult<T>()` | `Task<IMessageResult<T>>` | 200 OK with value |
-| `ToNoContentResult()` | `IMessageResult` or `Task<IMessageResult>` | 204 No Content |
-| `ToCreatedResult<T>(location)` | `IMessageResult<T>` or `Task<IMessageResult<T>>` | 201 Created with location |
-| `ToCreatedResult<T>(factory)` | `Task<IMessageResult<T>>` | 201 Created with dynamic location |
+| `ToApiResult()` | `ValueTask<IMessageResult>` or `Task<IMessageResult>` | 202 Accepted |
+| `ToApiResult<T>()` | `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 200 OK with value |
+| `ToNoContentResult()` | `IMessageResult`, `ValueTask<IMessageResult>` or `Task<IMessageResult>` | 204 No Content |
+| `ToCreatedResult<T>(location)` | `IMessageResult<T>`, `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 201 Created with location |
+| `ToCreatedResult<T>(factory)` | `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 201 Created with dynamic location |
 | `ToHttpResult()` | `IMessageResult` or `IMessageResult<T>` | 202 Accepted or 200 OK (sync) |
 
 All methods share a ProblemDetails-aware failure mapping:
@@ -117,7 +117,7 @@ app.MapGet("/orders/{id}", async (Guid id, IDispatcher dispatcher, CancellationT
 });
 ```
 
-The async variants accept `Task<IMessageResult>` and enable full pipeline chaining:
+The async variants accept the dispatcher's `ValueTask` result (and a `Task<IMessageResult>`) and enable full pipeline chaining:
 
 ```csharp
 app.MapGet("/orders/{id}", (Guid id, IDispatcher dispatcher, CancellationToken ct) =>

@@ -3,6 +3,7 @@
 
 #pragma warning disable CA2012 // Use ValueTasks correctly - FakeItEasy .Returns() stores ValueTask
 
+using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Transport;
@@ -35,8 +36,9 @@ public sealed class DispatcherOptimizationShould
 
 	private Dispatcher CreateSut(
 		IDispatchMiddlewareInvoker? invoker = null,
-		FinalDispatchHandler? handler = null) =>
-		new(invoker ?? A.Fake<IDispatchMiddlewareInvoker>(), handler ?? _finalHandler);
+		FinalDispatchHandler? handler = null,
+		IServiceProvider? serviceProvider = null) =>
+		new(invoker ?? A.Fake<IDispatchMiddlewareInvoker>(), handler ?? _finalHandler, serviceProvider: serviceProvider);
 
 	/// <summary>
 	/// Creates a genuinely async <see cref="ValueTask{T}"/> using a <see cref="TaskCompletionSource{T}"/>
@@ -431,7 +433,9 @@ public sealed class DispatcherOptimizationShould
 			.Invokes(_ => capturedDuringMiddleware = MessageContextHolder.Current)
 			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
-		var sut = CreateSut(invoker);
+		// The ambient context is published only on a host that registered the accessor.
+		await using var host = new ServiceCollection().AddMessageContextAccessor().BuildServiceProvider();
+		var sut = CreateSut(invoker, serviceProvider: host);
 		var message = A.Fake<IDispatchMessage>();
 		var dispatchContext = new MessageContext();
 
@@ -505,7 +509,7 @@ public sealed class DispatcherOptimizationShould
 
 		// Act & Assert: throws OCE because ReturnCancelledResult is false
 		await Should.ThrowAsync<OperationCanceledException>(
-			() => sut.DispatchAsync(message, context, cts.Token));
+			() => sut.DispatchAsync(message, context, cts.Token).AsTask());
 	}
 
 	[Fact]

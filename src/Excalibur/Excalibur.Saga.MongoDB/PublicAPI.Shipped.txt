@@ -20,6 +20,10 @@ Excalibur.Saga.MongoDB.MongoDbSagaOptions.MaxPoolSize.set -> void
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.MongoDbSagaOptions() -> void
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.ServerSelectionTimeoutSeconds.get -> int
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.ServerSelectionTimeoutSeconds.set -> void
+Excalibur.Saga.MongoDB.MongoDbSagaOptions.TimeoutCollectionName.get -> string!
+Excalibur.Saga.MongoDB.MongoDbSagaOptions.TimeoutCollectionName.set -> void
+Excalibur.Saga.MongoDB.MongoDbSagaOptions.TimeoutLeaseSeconds.get -> int
+Excalibur.Saga.MongoDB.MongoDbSagaOptions.TimeoutLeaseSeconds.set -> void
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.UseSsl.get -> bool
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.UseSsl.set -> void
 Excalibur.Saga.MongoDB.MongoDbSagaOptions.Validate() -> void

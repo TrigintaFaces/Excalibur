@@ -68,7 +68,7 @@ namespace Excalibur.Testing.Conformance;
 /// </example>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores",
 	Justification = "Test method naming convention")]
-public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
+public abstract partial class ErasureStoreConformanceTestKit : ConformanceTestKit
 {
 	/// <summary>
 	/// Creates a fresh erasure store instance for testing.
@@ -515,7 +515,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
-		var scheduledTime = DateTimeOffset.UtcNow.AddDays(7);
+		var scheduledTime = DueForExecution;
 
 		await store.SaveRequestAsync(request, scheduledTime, CancellationToken.None).ConfigureAwait(false);
 
@@ -563,7 +563,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
-		var scheduledTime = DateTimeOffset.UtcNow.AddDays(7);
+		var scheduledTime = DueForExecution;
 
 		await store.SaveRequestAsync(request, scheduledTime, CancellationToken.None).ConfigureAwait(false);
 
@@ -621,6 +621,72 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
+	/// Verifies that a scheduled request cannot be claimed before its grace period has elapsed, and that it
+	/// can be once it has.
+	/// </summary>
+	public virtual async Task ClaimForExecutionAsync_InsideTheGracePeriod_ShouldBeRefusedAsNotDue()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		// SAFETY. A request whose grace period has not elapsed must not be claimable. The grace period is the
+		// window in which an erasure can still be cancelled; a claim granted inside it lets the caller destroy
+		// keys while a cancellation is still owed, after which the cancellation can no longer succeed.
+		var notYetDue = CreateErasureRequest();
+		await store.SaveRequestAsync(notYetDue, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var refused = await store.ClaimForExecutionAsync(
+			notYetDue.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (refused.Outcome != ErasureClaimOutcome.NotDue)
+		{
+			throw new TestFixtureAssertionException(
+				$"A request scheduled seven days from now must be refused as NotDue; the store answered "
+				+ $"{refused.Outcome}. Granting it lets a caller destroy keys inside the grace period.");
+		}
+
+		if (refused.ClaimIdentity is not null)
+		{
+			throw new TestFixtureAssertionException("A refused claim must carry no identity.");
+		}
+
+		var stillScheduled = await store.GetStatusAsync(notYetDue.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (stillScheduled?.Status != ErasureRequestStatus.Scheduled)
+		{
+			throw new TestFixtureAssertionException(
+				$"A NotDue refusal must leave the request Scheduled, so it can still be cancelled; it is now "
+				+ $"{stillScheduled?.Status}.");
+		}
+
+		// LIVENESS. The same store must still grant a request whose scheduled time has passed, or a store
+		// that refuses every claim would satisfy the arm above.
+		var due = CreateErasureRequest();
+		await store.SaveRequestAsync(due, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var granted = await store.ClaimForExecutionAsync(
+			due.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (granted.Outcome != ErasureClaimOutcome.Granted)
+		{
+			throw new TestFixtureAssertionException(
+				$"A request whose scheduled time has passed must be granted; the store answered {granted.Outcome}.");
+		}
+	}
+
+	/// <summary>
+	/// A scheduled-execution instant already in the past, for arms that claim the request they file.
+	/// </summary>
+	/// <remarks>
+	/// A store refuses to claim a request inside its grace period, so an arm that needs custody must file
+	/// the request as already due.
+	/// </remarks>
+	protected static DateTimeOffset DueForExecution => DateTimeOffset.UtcNow.AddMinutes(-5);
+
+	/// <summary>
 	/// Verifies that custody is EXCLUSIVE: of two callers that both try to claim the same scheduled
 	/// request, exactly one is granted it.
 	/// </summary>
@@ -639,7 +705,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var first = await store.ClaimForExecutionAsync(
@@ -723,7 +789,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
@@ -749,6 +815,415 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ "Scheduled is the state the claim succeeds from, so writing it over InProgress offers "
 				+ "the request to a second caller while the first is still erasing the subject: both "
 				+ "complete, and both sign a certificate.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a legal hold cannot be written over a request that has already reached
+	/// <see cref="ErasureRequestStatus.Completed" />.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A write of <c>BlockedByLegalHold</c> deliberately bypasses the claim fence, because a hold recorded
+	/// while an executor holds the claim MUST land or the hold is silently dropped. That exemption is
+	/// correct and this arm does not challenge it. What the exemption must NOT also bypass is
+	/// TERMINALITY.
+	/// </para>
+	/// <para>
+	/// The route this binds is two legal steps composing into a forbidden one. <c>Completed</c> is refused
+	/// as a source for <c>Scheduled</c>, and correctly so. But nothing refused <c>Completed</c> as a source
+	/// for <c>BlockedByLegalHold</c>, and <c>BlockedByLegalHold</c> is a permitted source for
+	/// <c>Scheduled</c> — that is how a hold is released and it must stay permitted. So a hold written over
+	/// a finished request LAUNDERED a terminal status into a resettable one, and the legitimate release
+	/// path then re-offered it. The request is claimed again, erased again, and a SECOND completion
+	/// certificate is written for one erasure. A signed certificate is evidence a consumer hands an
+	/// auditor, so the duplicate is an authenticated false statement about what happened.
+	/// </para>
+	/// <para>
+	/// Neither step is wrong on its own, which is why no single-step transition table detects this and why
+	/// a store can hold a correct table and still admit it. The property is one of the relation's CLOSURE,
+	/// not of any pair in it.
+	/// </para>
+	/// <para>
+	/// A hold over a finished erasure also cannot DO anything: the keys are destroyed and the records are
+	/// gone, so there is nothing left for the hold to withhold. Refusing it costs the controller no
+	/// capability.
+	/// </para>
+	/// <para>
+	/// Its liveness twin is <see cref="UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand" />.
+	/// Without that twin a store could pass this arm by refusing every hold that meets a non-resettable
+	/// status, which would break the exemption this arm exists to preserve.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		// DRIVEN TO Completed THROUGH THE REAL COMPLETION PATH, not by writing the status directly.
+		// RecordCompletionAsync is what sets CompletedAt and the certificate id alongside the status, so a
+		// request completed any other way would not be in the state this arm is about.
+		var completed = await store.RecordCompletionAsync(
+				request.RequestId, keysDeleted: 3, recordsAffected: 30, Guid.NewGuid(), identity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (completed != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				"This arm's PREMISE failed rather than its assertion: the request could not be driven to "
+				+ $"Completed, because RecordCompletionAsync answered {completed}. Nothing about the hold "
+				+ "has been tested. Fix the fixture before reading this as a pass or a failure.");
+		}
+
+		// NO IDENTITY IS PRESENTED, deliberately, and it is the realistic shape: a compliance officer
+		// recording a hold holds no execution claim. It also keeps the claim fence out of the question,
+		// because the exemption lets a hold through it — so only terminality can answer this write.
+		var held = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.BlockedByLegalHold, expectedStatus: null,
+				"hold raised after completion", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		// The resulting status is asserted as well as the return value: a store that reports a refusal and
+		// writes anyway is the worst outcome of the three, because the caller is told it was refused.
+		if (held == ErasureWriteOutcome.Applied || status?.Status != ErasureRequestStatus.Completed)
+		{
+			throw new TestFixtureAssertionException(
+				"A legal hold must not be written over a COMPLETED request, and must leave the status "
+				+ $"Completed. This store returned {held} and left the status {status?.Status}. "
+				+ "BlockedByLegalHold is a permitted source for Scheduled, so admitting it here turns a "
+				+ "terminal request back into a resettable one: the erasure is re-offered, executed a "
+				+ "second time, and a second completion certificate is signed for one erasure.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a request which already holds a completion certificate is never re-offered for
+	/// execution, WHATEVER status it currently carries.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the arm that generalises
+	/// <see cref="UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused" />, and it exists because
+	/// that arm is not enough on its own. The legal hold was never the hole. The mechanism is that ANY
+	/// target which is unconditional and not itself terminal is a one-step exit from the terminal set, and
+	/// the hold is only one of several: <c>Failed</c>, <c>PartiallyCompleted</c> and
+	/// <c>CompletedExceptConcurrentWrites</c> are all unconditional and all absent from the owned-or-terminal
+	/// set. So a provider can refuse the hold route and still admit
+	/// <c>Completed -> Failed -> Scheduled</c>, which needs no hold, no exemption, and two ordinary
+	/// supervisor writes.
+	/// </para>
+	/// <para>
+	/// <b>And that route cannot be closed by forbidding its second step.</b> Resetting a genuinely failed
+	/// request to <c>Scheduled</c> is how a transient failure is ever retried, and
+	/// <see cref="UpdateStatusAsync_ResetToScheduledOfAFailedRequest_ShouldSucceed" /> positively requires
+	/// it. The only thing that separates "failed, retry it" from "completed, then relabelled failed" is
+	/// what happened BEFORE the current status — which is history, and no predicate over the status pair
+	/// can see it.
+	/// </para>
+	/// <para>
+	/// So the invariant is stated over the EVIDENCE instead: a request that already has a completion
+	/// certificate is never re-offered. That is the property the certificate guarantee actually needs — at
+	/// most one certificate per request — expressed as a durable, monotone fact rather than as a set of
+	/// statuses, and it closes every laundering route at once because it never consults the status at all.
+	/// It also leaves the retry path intact: a request that <c>Failed</c> with nothing succeeding has no
+	/// certificate, because the certificate is persisted only when something succeeded.
+	/// </para>
+	/// <para>
+	/// The fixture drives the request to <c>Completed</c> and then relabels it <c>Failed</c> — a status a
+	/// supervisor may legitimately write — so the arm binds the general property and not the hold.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		var completed = await store.RecordCompletionAsync(
+				request.RequestId, keysDeleted: 5, recordsAffected: 50, Guid.NewGuid(), identity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (completed != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				"This arm's PREMISE failed rather than its assertion: the request could not be driven to "
+				+ $"Completed, because RecordCompletionAsync answered {completed}. Nothing has been tested.");
+		}
+
+		// NO LEGAL HOLD ANYWHERE IN THIS ROUTE. Failed is an ordinary unconditional outcome a supervisor
+		// may write, and it is absent from the owned-or-terminal set, so it is a one-step exit from
+		// terminality that a hold-specific guard does not see.
+		_ = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.Failed, expectedStatus: null,
+				"relabelled after completion", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var reoffered = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.Scheduled, expectedStatus: null,
+				"retry", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (reoffered == ErasureWriteOutcome.Applied || status?.Status == ErasureRequestStatus.Scheduled)
+		{
+			throw new TestFixtureAssertionException(
+				"A request that already holds a completion certificate must never be re-offered for "
+				+ $"execution. This store returned {reoffered} and left the status {status?.Status}. The "
+				+ "route used no legal hold: Completed was relabelled Failed, which a supervisor may do, "
+				+ "and Failed is resettable because that is how a transient failure is retried. Only the "
+				+ "EXISTENCE OF THE CERTIFICATE distinguishes the two cases, so the refusal has to rest on "
+				+ "that rather than on the status pair. Admitting it re-executes a finished erasure and "
+				+ "signs a second certificate over one erasure.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a PARTIALLY completed erasure can still be re-offered, so the personal data it did
+	/// not reach is eventually erased.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The LIVENESS twin of <see cref="UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused" />,
+	/// and it exists because the obvious reading of that arm is too strong. A partial erasure DOES hold a
+	/// certificate — the framework persists one whenever any work succeeded, precisely so a partial outcome
+	/// is evidenced rather than merely logged — so a guard keyed on "any certificate exists" refuses to
+	/// re-offer it, and the records the pass could not reach are then never erased by anybody.
+	/// </para>
+	/// <para>
+	/// That failure direction is the opposite of the duplicate-certificate one and it is not obviously
+	/// less serious: one re-erases data that is already gone, the other leaves a data subject's records in
+	/// place after they asked for erasure. A guard has to separate them, and the discriminator is whether
+	/// the erasure is FINISHED rather than whether evidence exists — two certificates for one request are
+	/// legitimate when the first attests a partial outcome and the second the completion.
+	/// </para>
+	/// <para>
+	/// So the marker is the completion instant, written only by the genuinely final completion path, and
+	/// never by a partial one. A store that keys its refusal on certificate existence instead passes the
+	/// safety twin and fails this arm.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateStatusAsync_ReOfferingAPartiallyCompletedRequest_ShouldSucceed()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		// A certificate FOR THIS REQUEST, which is what makes this arm non-vacuous: without it the arm
+		// passes under a certificate-keyed guard as well as a completion-keyed one and distinguishes
+		// nothing. The service writes one exactly here — whenever some work succeeded and a location was
+		// left uncovered — so a partial outcome is evidenced rather than merely logged. The request is NOT
+		// completed: nothing sets a completion instant on this path.
+		await GetCertificateStore(store)
+			.SaveCertificateAsync(CreateErasureCertificate(requestId: request.RequestId), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var partial = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.PartiallyCompleted, expectedStatus: null,
+				"one location uncovered", identity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (partial != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				"This arm's PREMISE failed rather than its assertion: the request could not be put into "
+				+ $"PartiallyCompleted, because the store answered {partial}. Nothing has been tested.");
+		}
+
+		var reoffered = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.Scheduled, expectedStatus: null,
+				"retry the uncovered locations", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (reoffered != ErasureWriteOutcome.Applied || status?.Status != ErasureRequestStatus.Scheduled)
+		{
+			throw new TestFixtureAssertionException(
+				"A PARTIALLY completed erasure must remain re-offerable, and this store answered "
+				+ $"{reoffered} leaving the status {status?.Status}. A partial erasure carries a "
+				+ "certificate for the work that DID succeed, so a refusal keyed on certificate existence "
+				+ "strands it: the locations the pass could not reach are then never erased by anybody, "
+				+ "which is a data subject's erasure request going unfulfilled. The refusal must key on "
+				+ "whether the erasure FINISHED, not on whether evidence exists.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a legal hold DOES land on a request an executor currently owns.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The LIVENESS twin of <see cref="UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused" />,
+	/// and the arm that stops its fix from over-refusing. A hold recorded while an executor holds the claim
+	/// MUST land. Withholding an erasure is recoverable by releasing the hold; destroying records the
+	/// controller has asserted a legal basis to retain is not, so the asymmetry is resolved in favour of
+	/// the hold landing.
+	/// </para>
+	/// <para>
+	/// Without this arm, a store could satisfy the safety twin by refusing a hold over anything that is not
+	/// freely resettable — which would include the claimed, mid-run request that is the single most
+	/// important case for a hold to reach.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		// Claimed and NOT completed, so the request is OWNED — an executor is mid-run. This is the state a
+		// hold most needs to reach, and the one the claim fence would refuse without the exemption.
+		_ = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		var held = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.BlockedByLegalHold, expectedStatus: null,
+				"hold raised mid-run", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (held != ErasureWriteOutcome.Applied || status?.Status != ErasureRequestStatus.BlockedByLegalHold)
+		{
+			throw new TestFixtureAssertionException(
+				"A legal hold raised while an executor owns the request MUST land, and must leave the "
+				+ $"status BlockedByLegalHold. This store returned {held} and left the status "
+				+ $"{status?.Status}. A dropped hold lets the run complete over records the controller "
+				+ "asserted a legal basis to retain, which is the one outcome this subsystem may never "
+				+ "produce.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a request finished as <c>CompletedExceptConcurrentWrites</c> is never re-offered, in
+	/// ONE step, with no relabelling in between.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// WHY THIS IS NOT A DUPLICATE of
+	/// <see cref="UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused" />, stated as two
+	/// MEASURED mutants rather than as reasoning, because the first mutant anyone reaches for does not
+	/// discriminate and would suggest this arm is redundant:
+	/// </para>
+	/// <para>
+	/// DELETE the history guard outright and BOTH arms go red — so that mutant proves this arm is alive
+	/// and proves nothing about whether it is needed. The mutant that separates them keys terminality on
+	/// CERTIFICATE EXISTENCE instead of on the completion instant: the certified arm then still PASSES,
+	/// because that route really does leave a certificate, while this arm FAILS. A request finished as
+	/// <c>CompletedExceptConcurrentWrites</c> is finished through this very member and no certificate is
+	/// written, so a provider keying on evidence-exists re-executes it. This arm is the only safety arm
+	/// in the kit that catches that, and the liveness twin
+	/// <see cref="UpdateStatusAsync_ReOfferingAPartiallyCompletedRequest_ShouldSucceed" /> catches the
+	/// same mutant from the other direction.
+	/// </para>
+	/// <para>
+	/// The routes also differ in length, which is what makes the above possible. The certified arm needs
+	/// TWO steps — it relabels <c>Completed</c> to <c>Failed</c> first — because <c>Completed</c> sits in
+	/// the forbidden-prior set for <c>Scheduled</c>, so the status partition refuses the direct write and
+	/// the history term is never reached. This arm is a SINGLE step.
+	/// </para>
+	/// <para>
+	/// <c>CompletedExceptConcurrentWrites</c> is different, and deliberately so. It is NOT in that
+	/// forbidden-prior set, because excluding it is what lets a legal hold land on a request in this state
+	/// — withholding an erasure is recoverable, destroying held records is not. So the partition ADMITS
+	/// this write, and the only thing standing between a finished erasure and a second execution is the
+	/// history guard reading the completion instant. A provider that drops that one term still passes
+	/// every other arm in this kit.
+	/// </para>
+	/// <para>
+	/// The instant is set by the write itself: all three shipped providers stamp the completion instant
+	/// when the status becomes <c>CompletedExceptConcurrentWrites</c>, and leave it alone when it is
+	/// already set. That is what makes this cell reachable in a single step at all, and the arm asserts
+	/// the premise explicitly rather than assuming it.
+	/// </para>
+	/// <para>
+	/// FIXTURE-STATE NOTE. The row this arm asserts against EXISTS and carries a completion instant. An
+	/// arm using a fresh request id would only ever produce the not-found path, where a provider with the
+	/// guard and a provider without it return the same answer.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateStatusAsync_ReOfferingARequestFinishedExceptConcurrentWrites_ShouldBeRefused()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		// The write that FINISHES the request and stamps the completion instant in the same statement.
+		var finished = await store.UpdateStatusAsync(
+				request.RequestId,
+				ErasureRequestStatus.CompletedExceptConcurrentWrites,
+				expectedStatus: null,
+				"finished; some rows were being written concurrently",
+				identity,
+				CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (finished != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				"This arm's PREMISE failed rather than its assertion: the request could not be driven to "
+				+ $"CompletedExceptConcurrentWrites, because UpdateStatusAsync answered {finished}. "
+				+ "Nothing has been tested, and the refusal below has NOT been shown.");
+		}
+
+		var finishedStatus = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (finishedStatus?.CompletedAt is null)
+		{
+			throw new TestFixtureAssertionException(
+				"This arm's PREMISE failed rather than its assertion: writing "
+				+ "CompletedExceptConcurrentWrites left no completion instant, so the state this arm "
+				+ "exists to test was never constructed and the refusal below would prove nothing. A "
+				+ "provider that finishes a request without recording WHEN has lost the only monotone "
+				+ "fact the history guard can read — the status field is not monotone and cannot carry "
+				+ "terminality on its own.");
+		}
+
+		// ONE step, no relabel. The partition admits this write; only the history guard refuses it.
+		var reoffered = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.Scheduled, expectedStatus: null,
+				"retry", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (reoffered == ErasureWriteOutcome.Applied || status?.Status == ErasureRequestStatus.Scheduled)
+		{
+			throw new TestFixtureAssertionException(
+				"A request finished as CompletedExceptConcurrentWrites must never be re-offered for "
+				+ $"execution. This store returned {reoffered} and left the status {status?.Status}. "
+				+ "CompletedExceptConcurrentWrites is deliberately absent from the forbidden-prior set "
+				+ "for Scheduled so a legal hold can still land on it, which means the status partition "
+				+ "ADMITS this write and the refusal rests entirely on the completion instant. A provider "
+				+ "omitting the history term passes every other arm in this kit and re-executes a "
+				+ "finished erasure here, signing a second certificate over one erasure.");
 		}
 	}
 
@@ -834,7 +1309,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
@@ -883,7 +1358,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
@@ -929,7 +1404,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
@@ -1327,7 +1802,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var superseded = await store.ClaimForExecutionAsync(
@@ -1409,7 +1884,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var claim = await store.ClaimForExecutionAsync(
@@ -1456,7 +1931,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var claim = await store.ClaimForExecutionAsync(
@@ -1514,7 +1989,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
-		var scheduledTime = DateTimeOffset.UtcNow.AddDays(7);
+		var scheduledTime = DueForExecution;
 		var certificateId = Guid.NewGuid();
 
 		await store.SaveRequestAsync(request, scheduledTime, CancellationToken.None).ConfigureAwait(false);
@@ -1603,8 +2078,11 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
+
+		// Every write below presents the claim, because each is refused without the one the request carries.
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
 
 		// Guard: a request that has destroyed nothing reports an empty set rather than null, or the
 		// assertions below could pass over a store that never returns anything.
@@ -1617,15 +2095,15 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ (before is null ? "no request at all." : $"{before.DestroyedKeyHandles.Count} handle(s)."));
 		}
 
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-a", "gen-a", CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-a", "gen-a", claim, CancellationToken.None)
 			.ConfigureAwait(false);
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-b", "gen-b", CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-b", "gen-b", claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		// Idempotent on the GENERATION: a retry re-records the same generation the store already holds. Note
 		// that this is the SAME generation, not merely the same handle -- two different generations at one
 		// handle are two destructions and must both be kept, which the dedicated arm below covers.
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-a", "gen-a", CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key-a", "gen-a", claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var after = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
@@ -1666,7 +2144,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 
 		try
 		{
-			await store.RecordKeyDestroyedAsync(nonExistentId, "subject-key", "gen-a", CancellationToken.None)
+			await store.RecordKeyDestroyedAsync(nonExistentId, "subject-key", "gen-a", "an-identity-no-claim-minted", CancellationToken.None)
 				.ConfigureAwait(false);
 		}
 		catch (KeyNotFoundException)
@@ -1692,12 +2170,15 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
 
-		await store.RecordKeyDestroyedAsync(request.RequestId, "Subject-Key", "gen-upper", CancellationToken.None)
+		// Every write below presents the claim, because each is refused without the one the request carries.
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		await store.RecordKeyDestroyedAsync(request.RequestId, "Subject-Key", "gen-upper", claim, CancellationToken.None)
 			.ConfigureAwait(false);
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", "gen-lower", CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", "gen-lower", claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
@@ -1741,8 +2222,11 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var ledger = RequireLedger(store);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
+
+		// Every write below presents the claim, because each is refused without the one the request carries.
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
 
 		// Unique per run, so a shared database cannot let an earlier run's rows satisfy this arm. The ledger is
 		// keyed on (handle, generation) and is deliberately not scoped by request, so a fixed literal here
@@ -1760,9 +2244,9 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ "true for an unrecorded generation would produce a tombstone over live personal data.");
 		}
 
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", first, CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", first, claim, CancellationToken.None)
 			.ConfigureAwait(false);
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", second, CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", second, claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var firstRecorded = await ledger.IsGenerationDestroyedAsync("subject-key", first, CancellationToken.None)
@@ -1811,8 +2295,10 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var ledger = RequireLedger(store);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
+
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
 
 		// ONE generation at TWO handles -- exactly what a provider deriving its generations produces, and the
 		// state the composite key exists to keep separate. Unique per run so an earlier execution's rows cannot
@@ -1834,7 +2320,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		}
 
 		await store.RecordKeyDestroyedAsync(
-				request.RequestId, destroyedHandle, sharedGeneration, CancellationToken.None)
+				request.RequestId, destroyedHandle, sharedGeneration, claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var destroyedReported = await ledger
@@ -1882,12 +2368,15 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var ledger = RequireLedger(store);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
+
+		// Every write below presents the claim, because each is refused without the one the request carries.
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
 
 		var generation = $"gen-staged-{Guid.NewGuid():N}";
 
-		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", generation, CancellationToken.None)
+		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", generation, claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		// The stage must be readable back -- otherwise this arm is satisfied by a store that drops the write,
@@ -1935,15 +2424,18 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
 
-		await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
 			.ConfigureAwait(false);
+
+		// Every write below presents the claim, because each is refused without the one the request carries.
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
 
 		var recorded = $"gen-recorded-{Guid.NewGuid():N}";
 		var stillStaged = $"gen-pending-{Guid.NewGuid():N}";
 
-		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", recorded, CancellationToken.None)
+		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", recorded, claim, CancellationToken.None)
 			.ConfigureAwait(false);
-		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", stillStaged, CancellationToken.None)
+		await store.StageKeyDestructionAsync(request.RequestId, "subject-key", stillStaged, claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		// Guard: both are staged before anything is recorded, or the assertions below could pass over a store
@@ -1959,7 +2451,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ $"would make the assertions below meaningless. Got: {string.Join(", ", staged)}");
 		}
 
-		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", recorded, CancellationToken.None)
+		await store.RecordKeyDestroyedAsync(request.RequestId, "subject-key", recorded, claim, CancellationToken.None)
 			.ConfigureAwait(false);
 
 		var after = await store.GetStagedKeyGenerationsAsync(request.RequestId, "subject-key", CancellationToken.None)
@@ -1984,6 +2476,736 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ $"clearing it early makes that destruction permanently unrecordable. Got: {string.Join(", ", after)}");
 		}
 	}
+
+	/// <summary>
+	/// Claims a due request with a claim that has already lapsed, then has a successor take it over.
+	/// </summary>
+	/// <returns>The superseded identity and the identity now holding the request.</returns>
+	/// <remarks>
+	/// A zero claim duration is the only lever a provider-agnostic arm has to build a superseded claim without
+	/// a clock. Each step is asserted, because an arm that never reached the superseded state would pass every
+	/// refusal below by presenting an identity that was simply never granted.
+	/// </remarks>
+	private static async Task<(string Superseded, string Holder)> SupersedeForArmAsync(IErasureStore store, Guid requestId)
+	{
+		var superseded = await store.ClaimForExecutionAsync(
+				requestId, ErasureRequestStatus.Scheduled, TimeSpan.Zero, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (superseded.Outcome != ErasureClaimOutcome.Granted || string.IsNullOrEmpty(superseded.ClaimIdentity))
+		{
+			throw new TestFixtureAssertionException(
+				$"The first claim must be granted with an identity; the store answered {superseded.Outcome}.");
+		}
+
+		var holder = await SucceedForArmAsync(store, requestId).ConfigureAwait(false);
+
+		if (string.Equals(superseded.ClaimIdentity, holder, StringComparison.Ordinal))
+		{
+			throw new TestFixtureAssertionException(
+				"A re-claim must mint a FRESH identity. This store reused the first one, so a superseded writer "
+				+ "still compares equal and no write below could be refused.");
+		}
+
+		return (superseded.ClaimIdentity, holder);
+	}
+
+	/// <summary>Takes over a request whose current claim has lapsed.</summary>
+	private static async Task<string> SucceedForArmAsync(IErasureStore store, Guid requestId)
+	{
+		var holder = await store.ClaimForExecutionAsync(
+				requestId, ErasureRequestStatus.InProgress, TimeSpan.FromMinutes(5), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (holder.Outcome != ErasureClaimOutcome.Granted || string.IsNullOrEmpty(holder.ClaimIdentity))
+		{
+			throw new TestFixtureAssertionException(
+				"A request whose claim has LAPSED must be re-claimable; the store answered "
+				+ $"{holder.Outcome}. Without this the arm never reaches the superseded state it tests.");
+		}
+
+		return holder.ClaimIdentity;
+	}
+
+	/// <summary>
+	/// Verifies that a superseded claim cannot stage a key for destruction, and that the holder still can.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// SAFETY: the staged row is the commit of a decision to destroy a key. An executor paused past its lease
+	/// resumes not knowing a successor has the request; if this write is not refused it stages and then
+	/// destroys whatever the handle holds by then. The refusal must also leave NOTHING staged, or the refused
+	/// executor's intent would later be recorded as a destruction that the holder never performed.
+	/// </para>
+	/// <para>
+	/// LIVENESS: a store that refuses every staging passes the first half and erases nothing, so the holder's
+	/// staging must still apply.
+	/// </para>
+	/// </remarks>
+	public virtual async Task StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var (superseded, holder) = await SupersedeForArmAsync(store, request.RequestId).ConfigureAwait(false);
+		var generation = $"gen-{Guid.NewGuid():N}";
+
+		var refused = await store
+			.StageKeyDestructionAsync(request.RequestId, "subject-key", generation, superseded, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (refused != ErasureJournalWriteOutcome.ClaimLost)
+		{
+			throw new TestFixtureAssertionException(
+				$"Staging a key for destruction with a superseded claim must be refused as ClaimLost; got {refused}. "
+				+ "An executor that lost the request would stage and then destroy a key the holder is responsible for.");
+		}
+
+		var afterRefusal = await store
+			.GetStagedKeyGenerationsAsync(request.RequestId, "subject-key", CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (afterRefusal.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A refused staging must leave nothing staged. This store reported the refusal and wrote the row "
+				+ $"anyway: {string.Join(", ", afterRefusal)}");
+		}
+
+		var applied = await store
+			.StageKeyDestructionAsync(request.RequestId, "subject-key", generation, holder, CancellationToken.None)
+			.ConfigureAwait(false);
+		var afterHolder = await store
+			.GetStagedKeyGenerationsAsync(request.RequestId, "subject-key", CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (applied != ErasureJournalWriteOutcome.Applied || !afterHolder.Contains(generation, StringComparer.Ordinal))
+		{
+			throw new TestFixtureAssertionException(
+				$"The holder of the request must still be able to stage a key; got {applied} and "
+				+ $"[{string.Join(", ", afterHolder)}]. A store that refuses every staging erases nothing.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a superseded claim still records a destruction THIS REQUEST staged, is told
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/> all the same, and records nothing it did not stage.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// LIVENESS: an executor that staged a generation, was told by the key provider that it is destroyed, and
+	/// then lost its claim is the only holder of that answer. A store that refuses its record loses a
+	/// destruction no later pass can recover when the key provider cannot be asked again, and the request can
+	/// never complete.
+	/// </para>
+	/// <para>
+	/// SAFETY, two halves. The answer must still be ClaimLost, which is what stops the superseded executor
+	/// before its next key. And a superseded claim must write NOTHING for a generation this request never
+	/// staged: the staged intent is the only thing that entitles a caller without the claim to write.
+	/// </para>
+	/// </remarks>
+	public virtual async Task RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var ledger = RequireLedger(store);
+		var request = CreateErasureRequest();
+		var handle = $"handle-{Guid.NewGuid():N}";
+		var generation = $"gen-{Guid.NewGuid():N}";
+		var neverStaged = $"gen-{Guid.NewGuid():N}";
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var first = await store.ClaimForExecutionAsync(
+				request.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.Zero, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (first.Outcome != ErasureClaimOutcome.Granted || string.IsNullOrEmpty(first.ClaimIdentity))
+		{
+			throw new TestFixtureAssertionException(
+				$"The first claim must be granted with an identity; the store answered {first.Outcome}.");
+		}
+
+		// Staged while the first claim is still the one the request carries, as an executor does before it
+		// destroys. A lapsed claim nobody superseded still holds the request.
+		var staged = await store
+			.StageKeyDestructionAsync(request.RequestId, handle, generation, first.ClaimIdentity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (staged != ErasureJournalWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				$"A lapsed claim that nobody superseded must still stage; got {staged}. A lapse does not revoke.");
+		}
+
+		var holder = await SucceedForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		var unstaged = await store
+			.RecordKeyDestroyedAsync(request.RequestId, handle, neverStaged, first.ClaimIdentity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (unstaged != ErasureJournalWriteOutcome.ClaimLost
+			|| await ledger.IsGenerationDestroyedAsync(handle, neverStaged, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				"A superseded claim must write no destruction record for a generation this request never staged, "
+				+ $"and must be answered ClaimLost; got {unstaged}. Without the claim, the staged intent is the only "
+				+ "thing that entitles a caller to write, and a record without one is a destruction nobody decided.");
+		}
+
+		var superseded = await store
+			.RecordKeyDestroyedAsync(request.RequestId, handle, generation, first.ClaimIdentity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (superseded != ErasureJournalWriteOutcome.ClaimLost)
+		{
+			throw new TestFixtureAssertionException(
+				$"Recording a destruction with a superseded claim must be answered ClaimLost; got {superseded}. "
+				+ "That answer is how a superseded executor learns to stop before its next key.");
+		}
+
+		if (!await ledger.IsGenerationDestroyedAsync(handle, generation, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				"A superseded claim must still record a destruction this request staged. The executor that lost "
+				+ "the claim was told by the key provider that the material is gone and nobody else was; a store "
+				+ "that refuses the record loses that destruction for good.");
+		}
+
+		var applied = await store
+			.RecordKeyDestroyedAsync(request.RequestId, handle, generation, holder, CancellationToken.None)
+			.ConfigureAwait(false);
+		var cleared = await store.GetStagedKeyGenerationsAsync(request.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (applied != ErasureJournalWriteOutcome.Applied || cleared.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"The holder recording the same pair must be answered Applied and leave no intent; got {applied}, "
+				+ $"with [{string.Join(", ", cleared)}] still staged.");
+		}
+	}
+	/// <summary>
+	/// Verifies that a request's per-handle outcomes are kept, that the latest one stands for each handle, and
+	/// that a superseded claim cannot write one.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// LIVENESS: the erasure service completes a request only when every handle it enumerated is recorded as
+	/// Destroyed or Absent on the request's record, so a store that drops outcomes makes completion unreachable, and one that keeps the
+	/// FIRST outcome for a handle leaves it awaiting for ever after the provider has confirmed it.
+	/// </para>
+	/// <para>
+	/// SAFETY: a superseded executor must not settle a handle on a request somebody else holds.
+	/// </para>
+	/// <para>
+	/// The handle carries a quote, a backslash and a space on purpose. A handle is consumer-supplied through
+	/// the data inventory, and a store that builds its stored form by concatenation corrupts the record for
+	/// exactly such a handle.
+	/// </para>
+	/// </remarks>
+	public virtual async Task RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+		const string AwkwardHandle = "handle \"quoted\" \\ and 'spaced'";
+		const string PlainHandle = "handle-plain";
+		const string Detail = "The key provider cannot report whether the staged generation is irrecoverable.";
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var before = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
+
+		if (before is null || before.HandleOutcomes.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A request that has enumerated no handle must report an empty outcome list, never null.");
+		}
+
+		var first = await store.ClaimForExecutionAsync(
+				request.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.Zero, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (first.Outcome != ErasureClaimOutcome.Granted || string.IsNullOrEmpty(first.ClaimIdentity))
+		{
+			throw new TestFixtureAssertionException(
+				$"The first claim must be granted with an identity; the store answered {first.Outcome}.");
+		}
+
+		foreach (var outcome in new[]
+		{
+			new ErasureHandleOutcome(AwkwardHandle, ErasureHandleDisposition.AwaitingProviderDestruction, null),
+			new ErasureHandleOutcome(PlainHandle, ErasureHandleDisposition.Absent, null),
+			new ErasureHandleOutcome(AwkwardHandle, ErasureHandleDisposition.Destroyed, null),
+		})
+		{
+			var written = await store
+				.RecordHandleOutcomeAsync(request.RequestId, outcome, first.ClaimIdentity, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (written != ErasureJournalWriteOutcome.Applied)
+			{
+				throw new TestFixtureAssertionException(
+					$"The holder of the request must be able to record a handle outcome; got {written}.");
+			}
+		}
+
+		var recorded = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
+		var expected = new[]
+		{
+			new ErasureHandleOutcome(AwkwardHandle, ErasureHandleDisposition.Destroyed, null),
+			new ErasureHandleOutcome(PlainHandle, ErasureHandleDisposition.Absent, null),
+		};
+
+		if (recorded is null || !recorded.HandleOutcomes.SequenceEqual(expected))
+		{
+			throw new TestFixtureAssertionException(
+				"Each handle must report its LATEST outcome, once, in the order the handles were first recorded. "
+				+ $"Got: {(recorded is null ? "no request" : string.Join("; ", recorded.HandleOutcomes))}");
+		}
+
+		var holder = await SucceedForArmAsync(store, request.RequestId).ConfigureAwait(false);
+		var unconfirmable = new ErasureHandleOutcome(PlainHandle, ErasureHandleDisposition.CannotBeConfirmed, Detail);
+
+		var refused = await store
+			.RecordHandleOutcomeAsync(request.RequestId, unconfirmable, first.ClaimIdentity, CancellationToken.None)
+			.ConfigureAwait(false);
+		var afterRefusal = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
+
+		if (refused != ErasureJournalWriteOutcome.ClaimLost
+			|| afterRefusal is null
+			|| !afterRefusal.HandleOutcomes.SequenceEqual(expected))
+		{
+			throw new TestFixtureAssertionException(
+				$"A superseded claim must be refused as ClaimLost and must change nothing; got {refused}.");
+		}
+
+		var applied = await store
+			.RecordHandleOutcomeAsync(request.RequestId, unconfirmable, holder, CancellationToken.None)
+			.ConfigureAwait(false);
+		var afterHolder = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
+
+		if (applied != ErasureJournalWriteOutcome.Applied
+			|| afterHolder is null
+			|| !afterHolder.HandleOutcomes.SequenceEqual([expected[0], unconfirmable]))
+		{
+			throw new TestFixtureAssertionException(
+				$"The holder must be able to settle a handle, detail included; got {applied} and "
+				+ $"{(afterHolder is null ? "no request" : string.Join("; ", afterHolder.HandleOutcomes))}");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a staged intent is readable from another erasure request of the SAME data subject, is not
+	/// readable from a request of a different one, and is cleared for the whole subject once recorded.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// LIVENESS: a handle one request scheduled for destruction is deleted-but-recoverable when the next
+	/// request of the same subject reaches it, so that request can read no generation of its own. If it cannot
+	/// see the earlier intent it has nothing to record once the material is gone and can never complete.
+	/// </para>
+	/// <para>
+	/// SAFETY: a staged generation is a backend token for live material, so widening the read to the subject
+	/// must not widen it to anybody else's. A store that answers every request with every intent passes the
+	/// first half.
+	/// </para>
+	/// </remarks>
+	public virtual async Task GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var subject = $"user-{Guid.NewGuid():N}";
+		var earlier = CreateErasureRequest(dataSubjectId: subject);
+		var later = CreateErasureRequest(dataSubjectId: subject);
+		var stranger = CreateErasureRequest();
+		var handle = $"handle-{Guid.NewGuid():N}";
+		var generation = $"gen-{Guid.NewGuid():N}";
+
+		foreach (var request in new[] { earlier, later, stranger })
+		{
+			await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+		}
+
+		var earlierClaim = await ClaimForArmAsync(store, earlier.RequestId).ConfigureAwait(false);
+		var staged = await store
+			.StageKeyDestructionAsync(earlier.RequestId, handle, generation, earlierClaim, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (staged != ErasureJournalWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException($"The earlier request must stage its key; got {staged}.");
+		}
+
+		var seenByLater = await store.GetStagedKeyGenerationsAsync(later.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (!seenByLater.SequenceEqual([generation]))
+		{
+			throw new TestFixtureAssertionException(
+				"A later request of the same data subject must see the generation an earlier request staged at "
+				+ $"the handle. Got: [{string.Join(", ", seenByLater)}]. Without it the later request has nothing "
+				+ "to record once the material is gone.");
+		}
+
+		var seenByStranger = await store
+			.GetStagedKeyGenerationsAsync(stranger.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (seenByStranger.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A request of a DIFFERENT data subject must not see another subject's staged generation. Got: "
+				+ $"[{string.Join(", ", seenByStranger)}]");
+		}
+
+		var laterClaim = await ClaimForArmAsync(store, later.RequestId).ConfigureAwait(false);
+		var recorded = await store
+			.RecordKeyDestroyedAsync(later.RequestId, handle, generation, laterClaim, CancellationToken.None)
+			.ConfigureAwait(false);
+		var leftForEarlier = await store
+			.GetStagedKeyGenerationsAsync(earlier.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (recorded != ErasureJournalWriteOutcome.Applied || leftForEarlier.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				"Once the later request records the destruction, the earlier request's intent for that same "
+				+ $"generation is redundant and must be cleared; got {recorded} with "
+				+ $"[{string.Join(", ", leftForEarlier)}] still staged.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that every key journal write is refused for an identity whose claim a status write CLEARED,
+	/// not only for one a later claim replaced.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// SAFETY: a legal-hold block written over a claimed request clears the claim. The executor that held it
+	/// does not know, and its next journal write presents the old identity against a request that now carries
+	/// none. A store that refuses only when it finds a DIFFERENT identity admits that write, and the executor
+	/// stages and destroys a key on a request a hold has just blocked.
+	/// </para>
+	/// <para>
+	/// LIVENESS is the precondition, asserted: the same identity stages successfully before the block.
+	/// </para>
+	/// </remarks>
+	public virtual async Task KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var ledger = RequireLedger(store);
+		var request = CreateErasureRequest();
+		var handle = $"handle-{Guid.NewGuid():N}";
+		var generation = $"gen-{Guid.NewGuid():N}";
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var claim = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+		var whileHeld = await store
+			.StageKeyDestructionAsync(request.RequestId, "held-handle", "held-generation", claim, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (whileHeld != ErasureJournalWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				$"The holder must stage before the block; got {whileHeld}. Without it the refusals below prove "
+				+ "nothing about the block.");
+		}
+
+		var blocked = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.BlockedByLegalHold, expectedStatus: null,
+				"Legal hold active", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (blocked != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException($"The legal-hold block must be admitted; got {blocked}.");
+		}
+
+		var stagedAfter = await store
+			.StageKeyDestructionAsync(request.RequestId, handle, generation, claim, CancellationToken.None)
+			.ConfigureAwait(false);
+		var staged = await store.GetStagedKeyGenerationsAsync(request.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (stagedAfter != ErasureJournalWriteOutcome.ClaimLost || staged.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"Staging with an identity whose claim was CLEARED must be refused as ClaimLost and stage nothing; "
+				+ $"got {stagedAfter} with [{string.Join(", ", staged)}]. The request carries no claim at all now, "
+				+ "and a store that only refuses a DIFFERENT identity lets a blocked request's key be destroyed.");
+		}
+
+		var recordedAfter = await store
+			.RecordKeyDestroyedAsync(request.RequestId, handle, generation, claim, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (recordedAfter != ErasureJournalWriteOutcome.ClaimLost
+			|| await ledger.IsGenerationDestroyedAsync(handle, generation, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				$"Recording an unstaged destruction with a cleared claim must be answered ClaimLost and write "
+				+ $"nothing; got {recordedAfter}.");
+		}
+
+		var outcomeAfter = await store
+			.RecordHandleOutcomeAsync(
+				request.RequestId,
+				new ErasureHandleOutcome(handle, ErasureHandleDisposition.Destroyed, null),
+				claim,
+				CancellationToken.None)
+			.ConfigureAwait(false);
+		var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None).ConfigureAwait(false);
+
+		if (outcomeAfter != ErasureJournalWriteOutcome.ClaimLost || status is null || status.HandleOutcomes.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"Recording a handle outcome with a cleared claim must be refused as ClaimLost and change nothing; "
+				+ $"got {outcomeAfter}.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that the staged read is scoped to the TENANT as well as to the data subject.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// SAFETY: the same subject identifier can exist under two tenants, and they are two different people's
+	/// data. A staged generation is a backend token for live material, so a read that joins on the subject
+	/// alone hands one tenant another tenant's token, and a caller that records what it reads writes a
+	/// destruction record for material it never destroyed.
+	/// </para>
+	/// <para>
+	/// LIVENESS: within the owning tenant the staged generation is read back.
+	/// </para>
+	/// </remarks>
+	public virtual async Task GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant()
+	{
+		const string Arm = nameof(GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant);
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		using var firstScope = BeginOwnerScope(FirstOwner);
+		if (firstScope is null)
+		{
+			SkipArm(
+				Arm,
+				capability: null,
+				"the suite does not override BeginOwnerScope, so this store resolves no named tenant and the same "
+				+ "subject cannot be filed under two owners. Tenant scoping of staged generations is UNVERIFIED "
+				+ "for this store.");
+			return;
+		}
+
+		RecordArmExecuted(Arm);
+
+		var subject = $"user-{Guid.NewGuid():N}";
+		var handle = $"handle-{Guid.NewGuid():N}";
+		var generation = $"gen-{Guid.NewGuid():N}";
+		var mine = CreateErasureRequest(dataSubjectId: subject);
+
+		await store.SaveRequestAsync(mine, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+		var claim = await ClaimForArmAsync(store, mine.RequestId).ConfigureAwait(false);
+		var staged = await store
+			.StageKeyDestructionAsync(mine.RequestId, handle, generation, claim, CancellationToken.None)
+			.ConfigureAwait(false);
+		var seenByOwner = await store.GetStagedKeyGenerationsAsync(mine.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (staged != ErasureJournalWriteOutcome.Applied || !seenByOwner.SequenceEqual([generation]))
+		{
+			throw new TestFixtureAssertionException(
+				$"The owning tenant must read back what it staged; got {staged} and [{string.Join(", ", seenByOwner)}].");
+		}
+
+		using var secondScope = BeginOwnerScope(SecondOwner);
+		if (secondScope is null)
+		{
+			throw new TestFixtureAssertionException(
+				"BeginOwnerScope returned a scope for one tenant and null for another.");
+		}
+
+		var theirs = CreateErasureRequest(dataSubjectId: subject);
+		await store.SaveRequestAsync(theirs, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+
+		var seenByOtherTenant = await store
+			.GetStagedKeyGenerationsAsync(theirs.RequestId, handle, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (seenByOtherTenant.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				"A request of the same subject identifier under ANOTHER tenant must not see this tenant's staged "
+				+ $"generation. Got: [{string.Join(", ", seenByOtherTenant)}]. They are different people's data.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that every key journal write raises <see cref="KeyNotFoundException"/> for a request that does
+	/// not exist, rather than answering with a value.
+	/// </summary>
+	/// <remarks>
+	/// A missing request is not a lost claim. A store that answers ClaimLost for it tells the executor that
+	/// another instance has the request, and the executor stands down from a request nobody holds; one that
+	/// answers Applied lets it destroy a key believing the generation is on file.
+	/// </remarks>
+	public virtual async Task KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var missing = GenerateRequestId();
+		var claim = $"claim-{Guid.NewGuid():N}";
+
+		var writes = new (string Name, Func<Task> Write)[]
+		{
+			("StageKeyDestructionAsync", () => store.StageKeyDestructionAsync(
+				missing, "handle", "generation", claim, CancellationToken.None)),
+			("RecordKeyDestroyedAsync", () => store.RecordKeyDestroyedAsync(
+				missing, "handle", "generation", claim, CancellationToken.None)),
+			("RecordHandleOutcomeAsync", () => store.RecordHandleOutcomeAsync(
+				missing,
+				new ErasureHandleOutcome("handle", ErasureHandleDisposition.Absent, null),
+				claim,
+				CancellationToken.None)),
+		};
+
+		foreach (var (name, write) in writes)
+		{
+			try
+			{
+				await write().ConfigureAwait(false);
+			}
+			catch (KeyNotFoundException)
+			{
+				continue;
+			}
+
+			throw new TestFixtureAssertionException(
+				$"{name} must throw KeyNotFoundException for a request that does not exist. It returned a value, "
+				+ "which reports a request nobody filed as either written or taken over.");
+		}
+	}
+
+	/// <summary>
+	/// Gets a value indicating whether the store under test presents the hold-ordered staging of a key's
+	/// destruction decision. Declared by the suite so that a store which silently stops presenting it fails
+	/// instead of passing with the arm unexercised.
+	/// </summary>
+	/// <value><see langword="false"/> unless a suite for one of the framework's SQL stores overrides it.</value>
+	protected virtual bool PresentsHoldOrderedStaging => false;
+
+	/// <summary>
+	/// Verifies the hold-ordered staging: a hold stages nothing, a lost claim stages nothing, the hold read
+	/// runs exactly once, and an unheld holder stages.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// SAFETY: under a hold nothing may be staged, and under a lost claim nothing may be staged. The hold
+	/// read must run EXACTLY ONCE per decision: a store that reads it twice can act on two different answers,
+	/// and one that never reads it orders nothing.
+	/// </para>
+	/// <para>
+	/// LIVENESS: a holder with no hold in force stages. A store that answers Held for everything is safe and
+	/// erases nothing.
+	/// </para>
+	/// <para>
+	/// When the suite declares the capability absent, the arm asserts exactly that and exercises nothing
+	/// else. An arm count therefore says nothing about whether this capability was covered; the suite's
+	/// declaration does.
+	/// </para>
+	/// </remarks>
+	public virtual async Task HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var ordered = store.GetService(typeof(IHoldOrderedKeyDestructionStore)) as IHoldOrderedKeyDestructionStore;
+
+		if (!PresentsHoldOrderedStaging)
+		{
+			if (ordered is not null)
+			{
+				throw new TestFixtureAssertionException(
+					$"{store.GetType().Name} presents hold-ordered staging but its suite declares it does not, so "
+					+ "the capability would ship unexercised. Override PresentsHoldOrderedStaging.");
+			}
+
+			return;
+		}
+
+		if (ordered is null)
+		{
+			throw new TestFixtureAssertionException(
+				$"The suite declares that {store.GetType().Name} presents hold-ordered staging, and it does not.");
+		}
+
+		var request = CreateErasureRequest();
+		var handle = $"handle-{Guid.NewGuid():N}";
+		var generation = $"gen-{Guid.NewGuid():N}";
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+		var (superseded, holder) = await SupersedeForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		async Task<(HoldOrderedStageOutcome Outcome, int HoldReads, IReadOnlyList<string> Staged)> DecideAsync(
+			string claim, bool held)
+		{
+			var reads = 0;
+			var outcome = await ordered
+				.StageKeyDestructionUnlessHeldAsync(
+					request.RequestId,
+					handle,
+					generation,
+					claim,
+					null,
+					_ =>
+					{
+						reads++;
+						return Task.FromResult(held);
+					},
+					CancellationToken.None)
+				.ConfigureAwait(false);
+			var staged = await store.GetStagedKeyGenerationsAsync(request.RequestId, handle, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			return (outcome, reads, staged);
+		}
+
+		var underHold = await DecideAsync(holder, held: true).ConfigureAwait(false);
+
+		if (underHold.Outcome != HoldOrderedStageOutcome.Held || underHold.Staged.Count != 0 || underHold.HoldReads != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"Under a hold the decision must be Held, stage nothing and read the hold once; got "
+				+ $"{underHold.Outcome}, [{string.Join(", ", underHold.Staged)}], {underHold.HoldReads} read(s).");
+		}
+
+		// PRECEDENCE: the hold is read before the claim is tested, so a superseded caller under a hold is told
+		// about the hold.
+		var lostUnderHold = await DecideAsync(superseded, held: true).ConfigureAwait(false);
+
+		if (lostUnderHold.Outcome != HoldOrderedStageOutcome.Held || lostUnderHold.Staged.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"A superseded claim under a hold must be answered Held and stage nothing; got {lostUnderHold.Outcome}.");
+		}
+
+		var lost = await DecideAsync(superseded, held: false).ConfigureAwait(false);
+
+		if (lost.Outcome != HoldOrderedStageOutcome.ClaimLost || lost.Staged.Count != 0 || lost.HoldReads != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"A superseded claim must be answered ClaimLost, stage nothing and still read the hold once; got "
+				+ $"{lost.Outcome}, [{string.Join(", ", lost.Staged)}], {lost.HoldReads} read(s).");
+		}
+
+		var decided = await DecideAsync(holder, held: false).ConfigureAwait(false);
+
+		if (decided.Outcome != HoldOrderedStageOutcome.Staged
+			|| !decided.Staged.SequenceEqual([generation])
+			|| decided.HoldReads != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"The holder with no hold in force must stage, reading the hold once; got {decided.Outcome}, "
+				+ $"[{string.Join(", ", decided.Staged)}], {decided.HoldReads} read(s).");
+		}
+	}
+
 
 	/// <summary>
 	/// Resolves the destruction ledger from the store under test, failing the arm if the store has none.
@@ -2070,8 +3292,8 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		// CONFIRMED, exactly as the write path confirms after the key is created. Without this the rows
 		// stay PENDING, which is a different property with its own arm below -- this arm is about whether
 		// the enumeration is complete.
-		await ledger.MarkMintedAsync(plainHandle, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(classHandle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(plainHandle, 0, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(classHandle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var handles = await ledger.ListHandlesAsync(FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 
@@ -2138,8 +3360,8 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		await ledger.RecordMintIntentAsync(firstOwnersHandle, FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 		await ledger.RecordMintIntentAsync(secondOwnersHandle, SecondOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 
-		await ledger.MarkMintedAsync(firstOwnersHandle, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(secondOwnersHandle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(firstOwnersHandle, 0, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(secondOwnersHandle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var firstOwnersHandles = await ledger.ListHandlesAsync(FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 
@@ -2202,7 +3424,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var handle = NewHandle();
 
 		await ledger.RecordMintIntentAsync(handle, MixedCaseOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(handle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(handle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var asRecorded = await ledger.ListHandlesAsync(
 			MixedCaseOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
@@ -2226,19 +3448,33 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 				+ "column declared without a binary collation fails here.");
 		}
 
-		// THE PADDED OWNER, which is the case the earlier revision of this arm left untested while its name
-		// and its two preceding assertions were all about the owner. It is the one that matters most on SQL
-		// Server: the ANSI trailing-blank rule applies to `=` on NVARCHAR, so whether a binary collation
-		// suppresses it is a behavioural question no schema can answer by inspection.
-		var underAPaddedOwner = await ledger.ListHandlesAsync(
-			new TenantId(MixedCaseOwner + " "), subject, CancellationToken.None).ConfigureAwait(false);
-
-		if (underAPaddedOwner is not null && underAPaddedOwner.Minted.Contains(handle))
+		// THE PADDED OWNER IS NOW INEXPRESSIBLE, AND THAT IS A STRONGER GUARANTEE THAN THE ONE THIS ARM USED
+		// TO PROBE FOR. The earlier revision asked the STORE whether a trailing space on the owner folded into
+		// a different owner -- the right question while a padded owner could be constructed, because the ANSI
+		// trailing-blank rule applies to `=` on NVARCHAR and no schema inspection answers it.
+		//
+		// TenantId now refuses leading and trailing whitespace at construction, so no caller -- ours or a
+		// consumer's -- can hand this ledger a padded owner through any overload that takes one. The property
+		// the old probe defended therefore holds by construction rather than by each store implementing a
+		// comparison correctly, which is what this suite should prefer: a store cannot fold a value it can
+		// never receive.
+		//
+		// The assertion moves to the boundary rather than disappearing. Deleting it outright would leave the
+		// suite silent about the owner-padding case, and silence reads as "not considered" to whoever next
+		// extends a store.
+		try
 		{
+			_ = new TenantId(MixedCaseOwner + " ");
+
 			throw new TestFixtureAssertionException(
-				"A handle was enumerated for an OWNER with a trailing space. A padded owner is a different "
-				+ "owner, and on several collations a padded comparison is the DEFAULT -- so a store that "
-				+ "pads enumerates, and an erasure then destroys, handles belonging to somebody else.");
+				"A padded owner identifier was CONSTRUCTED. This suite relies on a padded owner being "
+				+ "impossible to express, because a store that pads would otherwise enumerate -- and an erasure "
+				+ "then destroy -- handles belonging to somebody else. If the construction guard has been "
+				+ "relaxed, the store-side probe this replaced must be restored before that happens.");
+		}
+		catch (ArgumentException)
+		{
+			// Expected: the owner cannot carry padding, so the store is never asked to compare one.
 		}
 
 		var underAPaddedToken = await ledger.ListHandlesAsync(
@@ -2291,7 +3527,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 
 		await ledger.RecordMintIntentAsync(handle, FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 		await ledger.RecordMintIntentAsync(handle, FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(handle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(handle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var handles = await ledger.ListHandlesAsync(FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
 
@@ -2349,7 +3585,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var handle = NewHandle();
 
 		await ledger.RecordMintIntentAsync(handle, FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(handle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(handle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var refused = false;
 		try
@@ -2483,7 +3719,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 
 		// Only one of the two is confirmed, so the arm binds the SPLIT rather than merely that both sets
 		// are populated -- a store that put every row in one set would otherwise pass.
-		await ledger.MarkMintedAsync(confirmedHandle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(confirmedHandle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var snapshot = await ledger.ListHandlesAsync(
 			FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
@@ -2562,8 +3798,8 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var handle = NewHandle();
 
 		await ledger.RecordMintIntentAsync(handle, FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(handle, CancellationToken.None).ConfigureAwait(false);
-		await ledger.MarkMintedAsync(handle, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(handle, 0, CancellationToken.None).ConfigureAwait(false);
+		await ledger.MarkMintedAsync(handle, 0, CancellationToken.None).ConfigureAwait(false);
 
 		var snapshot = await ledger.ListHandlesAsync(
 			FirstOwnerId, subject, CancellationToken.None).ConfigureAwait(false);
@@ -2571,16 +3807,16 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		if (snapshot.Minted.Count != 1 || snapshot.PendingMint.Count != 0)
 		{
 			throw new TestFixtureAssertionException(
-				"Confirming one mint twice did not leave exactly one minted row and no pending row. The "
-				+ "confirmation is fail-open and therefore retried, so a second confirmation must be a "
-				+ "no-op.");
+				"Confirming one mint twice did not leave exactly one minted row and no pending row. A "
+				+ "write for the same subject confirms the same handle again, so a second confirmation "
+				+ "must be a no-op.");
 		}
 
 		var refused = false;
 
 		try
 		{
-			await ledger.MarkMintedAsync(NewHandle(), CancellationToken.None).ConfigureAwait(false);
+			await ledger.MarkMintedAsync(NewHandle(), 0, CancellationToken.None).ConfigureAwait(false);
 		}
 		catch (InvalidOperationException)
 		{
@@ -2759,7 +3995,7 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var request = CreateErasureRequest();
-		var scheduledTime = DateTimeOffset.UtcNow.AddDays(7);
+		var scheduledTime = DueForExecution;
 
 		await store.SaveRequestAsync(request, scheduledTime, CancellationToken.None).ConfigureAwait(false);
 
@@ -2908,10 +4144,10 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 
 		var scheduledRequest = CreateErasureRequest();
-		await store.SaveRequestAsync(scheduledRequest, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None).ConfigureAwait(false);
+		await store.SaveRequestAsync(scheduledRequest, DueForExecution, CancellationToken.None).ConfigureAwait(false);
 
 		var completedRequest = CreateErasureRequest();
-		await store.SaveRequestAsync(completedRequest, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None).ConfigureAwait(false);
+		await store.SaveRequestAsync(completedRequest, DueForExecution, CancellationToken.None).ConfigureAwait(false);
 
 		var completedClaim = await store.ClaimForExecutionAsync(
 				completedRequest.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), CancellationToken.None)
@@ -3475,6 +4711,23 @@ public abstract class ErasureStoreConformanceTestKit : ConformanceTestKit
 	/// <see cref="ErasureCertificateVerificationResult.SignatureMismatch"/> on a compliance record, which
 	/// reads to whoever runs it as though their evidence was interfered with. A store that cannot round-trip
 	/// a payload byte-for-byte cannot hold signed certificates at all.
+	/// </para>
+	/// <para>
+	/// <b>This arm is only as strong as your store's read path, and for one shape it proves nothing.</b> A
+	/// store that keeps the certificate object itself -- an in-memory dictionary holding the instance by
+	/// reference -- returns the same object it was given, so the signature recomputes over a payload that
+	/// was never serialized. The arm passes by identity rather than by preservation, and it cannot fail. It
+	/// is live for any store that actually writes the payload somewhere and reads it back, which is every
+	/// persistent store; treat a pass from an in-process fixture as establishing nothing about this
+	/// property.
+	/// </para>
+	/// <para>
+	/// <b>And note what it does NOT cover.</b> If your store ALSO writes individual claims into their own
+	/// indexed columns for querying, this arm says nothing about those: it reads back whatever your read
+	/// path returns, and a read path that restores the payload whole -- which is the right design, because
+	/// a hand-written projection has to agree with the serializer forever -- never consults them. Those
+	/// columns are yours to verify, because only you know they exist. This kit tests the four methods on
+	/// the interface, and a store with no columns at all is a legitimate implementation of it.
 	/// </para>
 	/// <para>
 	/// The timestamps in the fixture carry sub-microsecond precision on purpose: a column type that cannot

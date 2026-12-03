@@ -35,7 +35,7 @@ internal sealed class SagaTimeoutFailureDelivery(
         foreach (var entry in _pending.ToArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using var tenant = TenantContextHolder.BeginScope(entry.Value.Observation.OriginalClaim.Timeout.TenantId);
+            using var tenant = TenantContextHolder.BeginStoredScope(entry.Value.Observation.OriginalClaim.Timeout.TenantId);
             await TryPersistAsync(entry.Key, entry.Value, null, cancellationToken).ConfigureAwait(false);
         }
     }

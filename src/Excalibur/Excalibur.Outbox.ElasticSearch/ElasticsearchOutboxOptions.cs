@@ -20,13 +20,6 @@ public sealed class ElasticsearchOutboxOptions
 	public string IndexName { get; set; } = "excalibur-outbox";
 
 	/// <summary>
-	/// Gets or sets the default batch size for retrieving unsent messages.
-	/// </summary>
-	/// <value>The default batch size. Defaults to 100.</value>
-	[Range(1, 10000)]
-	public int DefaultBatchSize { get; set; } = 100;
-
-	/// <summary>
 	/// Gets or sets the refresh policy applied after index WRITE operations.
 	/// </summary>
 	/// <value>
@@ -88,4 +81,22 @@ public sealed class ElasticsearchOutboxOptions
 	/// concurrency tokens, so two pollers sharing an identifier still receive disjoint batches.
 	/// </remarks>
 	public string? ProcessorId { get; set; }
+
+	/// <summary>
+	/// Gets or sets the JSON metadata for the application types this store is given as message header values,
+	/// used where reflection-based serialization is unavailable (a trimmed or Native AOT host).
+	/// </summary>
+	/// <value>
+	/// A resolver that covers every application type placed in a message's headers, typically a source-generated
+	/// <see cref="System.Text.Json.Serialization.JsonSerializerContext"/>; <see langword="null"/> by default.
+	/// </value>
+	/// <remarks>
+	/// Strings, booleans, numbers, dates, GUIDs, JSON values and dictionaries or lists of those need no metadata
+	/// from you. A header value of any other type is the application's, so the framework cannot generate its
+	/// metadata. Where reflection is available it is used and this property is not consulted, so what is stored
+	/// does not change. Where it is not, a header value whose type this resolver does not cover is refused with
+	/// a <see cref="NotSupportedException"/> naming the type, and nothing is stored. Property names are written
+	/// in camel case and null values are omitted either way.
+	/// </remarks>
+	public System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? HeaderTypeInfoResolver { get; set; }
 }

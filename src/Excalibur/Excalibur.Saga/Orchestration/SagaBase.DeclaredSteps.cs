@@ -1,0 +1,296 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+
+using Excalibur.Saga.Diagnostics;
+
+using Microsoft.Extensions.Logging;
+
+namespace Excalibur.Saga.Orchestration;
+
+/// <content>
+/// Declared steps: what a saga declares by attribute or by overriding <see cref="DeclareSteps"/>, and the
+/// runner that executes them on the same compensation path as <see cref="RegisterCompensation"/>.
+/// </content>
+public abstract partial class SagaBase<TSagaState>
+{
+	// Read once per instance, on first use rather than in the constructor: a virtual call from a base
+	// constructor would run the override before the derived constructor has assigned its fields.
+	private SagaStepDeclarations? _declaredSteps;
+
+	// The step names whose compensation came from a declaration. RegisterCompensation refuses these.
+	private HashSet<string>? _declaredCompensations;
+
+	/// <summary>
+	/// Declares this saga's steps, in the order they run.
+	/// </summary>
+	/// <param name="steps">The collection to add each step to.</param>
+	/// <remarks>
+	/// The source generator overrides this for a <see langword="partial"/> saga whose methods carry
+	/// <c>[SagaStep]</c> and <c>[SagaCompensation]</c>, binding each method as a delegate, so nothing is
+	/// looked up by name at run time. Override it by hand to declare steps without the attributes. The
+	/// default declares nothing.
+	/// </remarks>
+	protected virtual void DeclareSteps(SagaStepDeclarations steps)
+	{
+	}
+
+	/// <summary>
+	/// Runs the declared steps that have not completed, in order, and compensates the completed steps in
+	/// reverse when one fails.
+	/// </summary>
+	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+	/// <returns>
+	/// <see cref="SagaStepsOutcome.Completed"/> when every declared step has completed;
+	/// <see cref="SagaStepsOutcome.Compensated"/> when a step failed and every owed compensating action
+	/// has succeeded.
+	/// </returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when the saga declares no steps, or when a step's compensation is both declared and
+	/// registered with <see cref="RegisterCompensation"/>.
+	/// </exception>
+	/// <exception cref="NotSupportedException">
+	/// Thrown when the saga runs under the atomic saga profile.
+	/// </exception>
+	/// <exception cref="AggregateException">
+	/// Thrown when a step failed and one or more compensating actions failed too. The actions that did not
+	/// succeed stay recorded as owed.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// A step that returns is recorded in the state's <c>DeclaredStepsCompleted</c>, and in
+	/// <c>PendingCompensations</c> when it declares a compensating action. A step recorded as completed
+	/// is not run again by a later call.
+	/// </para>
+	/// <para>
+	/// When a step throws and at least one compensating action is owed, the owed actions run through
+	/// <see cref="CompensateAsync"/>, most recent step first, and the failure is logged. From then on the
+	/// state's <c>CompensationStarted</c> is set and <b>no call runs a forward step again</b>: a later
+	/// call only continues the actions still owed. Everything the state owes is compensated, including an
+	/// obligation recorded with <see cref="RecordPendingCompensation"/> on an earlier event. When a step
+	/// throws and nothing is owed, its exception propagates unchanged and the failed step is not recorded;
+	/// steps that completed before it in the same call stay recorded in memory.
+	/// </para>
+	/// <para>
+	/// A step declared with a time limit is cancelled when the limit passes and is then treated as
+	/// failed. The limit is cooperative: a step that ignores its cancellation token is not interrupted.
+	/// Cancellation of <paramref name="cancellationToken"/> itself is never treated as a step failure.
+	/// </para>
+	/// <para>
+	/// <b>Each step is recorded before it runs.</b> The state is saved with the step named in
+	/// <c>DeclaredStepStarted</c> before the step executes, saved again before the first compensating
+	/// action, and saved when the handler ends: one save per step more than a handler that runs no steps.
+	/// A run that stops with a step in flight leaves that record behind, and the next run does not execute
+	/// the step again. It treats the step as possibly completed and compensates it with the steps before
+	/// it. A compensating action therefore runs <b>at least once</b>, must be idempotent, and <b>must
+	/// tolerate a step whose work never happened</b>.
+	/// </para>
+	/// <para>
+	/// These saves are made when the saga runs through the saga coordinator on the state-only profile.
+	/// Under the atomic profile this method throws <see cref="NotSupportedException"/>: that profile
+	/// commits once per delivery and cannot record a step before it runs.
+	/// </para>
+	/// </remarks>
+	protected async Task<SagaStepsOutcome> RunStepsAsync(CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
+		var steps = EnsureStepsDeclared().Steps;
+		if (steps.Count == 0)
+		{
+			throw new InvalidOperationException(
+				$"Saga type '{GetType().Name}' declares no steps. Mark the step methods with [SagaStep] on a "
+				+ "partial saga class, or override DeclareSteps.");
+		}
+
+		// The atomic profile commits a saga's state once per delivery, together with the messages that
+		// delivery prepared, and offers no save while a handler runs. Declared steps need one before every
+		// step, so there they are refused rather than run without the record that makes them safe.
+		if (StateCheckpoint is null && AtomicEmissionPreparer is not null)
+		{
+			throw new NotSupportedException(
+				$"Saga type '{GetType().Name}' runs declared steps under the atomic saga profile, which cannot "
+				+ "store that a step is starting before it runs. Use the state-only profile for a saga that "
+				+ "declares steps, or register and run its compensations with RegisterCompensation and "
+				+ "CompensateAsync.");
+		}
+
+		// Compensation began on an earlier run, possibly in another process. Only what is still owed
+		// runs; a forward step never does.
+		if (State.CompensationStarted)
+		{
+			await CompensateAsync(cancellationToken).ConfigureAwait(false);
+			return SagaStepsOutcome.Compensated;
+		}
+
+		// AN EARLIER RUN STORED THAT THIS STEP WAS STARTING AND NEVER STORED THAT IT FINISHED. Its process
+		// stopped, or its save was refused, with the step in flight. Whether the step did its work cannot
+		// be known from here, so it is treated as possibly done: its undo is owed with the others, and
+		// the step is not run again. This is why an undo must tolerate a step whose work never happened.
+		if (State.DeclaredStepStarted is { } unconfirmed)
+		{
+			State.DeclaredStepStarted = null;
+			LogUnconfirmedStepCompensating(Logger, State.SagaId, unconfirmed);
+
+			foreach (var step in steps)
+			{
+				if (step.Compensate is not null && string.Equals(step.Name, unconfirmed, StringComparison.Ordinal))
+				{
+					State.RecordPendingCompensation(unconfirmed);
+				}
+			}
+
+			// With nothing owed there is no pass to record it, so it is recorded here: the saga does not
+			// go forward again from a step that may already have happened.
+			State.CompensationStarted = State.CompensationStarted || State.PendingCompensations.Count == 0;
+			await CompensateAsync(cancellationToken).ConfigureAwait(false);
+			return SagaStepsOutcome.Compensated;
+		}
+
+		foreach (var step in steps)
+		{
+			if (State.DeclaredStepsCompleted.Contains(step.Name))
+			{
+				continue;
+			}
+
+			// WRITE-AHEAD. The store learns that the step is starting before the step can do anything. A
+			// step that did its work in a run that then stopped is therefore never unrecorded: the next run
+			// finds it here and compensates it. This save also stores the completion of the step before it.
+			State.DeclaredStepStarted = step.Name;
+			if (StateCheckpoint is { } beforeStep)
+			{
+				await beforeStep(cancellationToken).ConfigureAwait(false);
+			}
+
+			try
+			{
+				await ExecuteStepAsync(step, cancellationToken).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+			{
+				// Cancelled mid-step: the step stays recorded as started, and the next run compensates it.
+				throw;
+			}
+#pragma warning disable CA1031 // The failure is logged and answered by compensating, or rethrown below when nothing is owed.
+			catch (Exception ex)
+#pragma warning restore CA1031
+			{
+				// It threw in this process, so it is known not to have completed: it is not compensated.
+				State.DeclaredStepStarted = null;
+
+				if (State.PendingCompensations.Count != 0)
+				{
+					LogStepFailedStartingCompensation(Logger, ex, State.SagaId, step.Name);
+					await CompensateAsync(cancellationToken).ConfigureAwait(false);
+					return SagaStepsOutcome.Compensated;
+				}
+
+				// Nothing is owed, so the failure propagates as a throwing handler's does and the delivery
+				// is offered again. The stored record that the step was starting is withdrawn first, or
+				// that redelivery would compensate instead of trying the step again. If the withdrawal
+				// cannot be stored the record stays, which errs toward compensating.
+				if (StateCheckpoint is { } afterFailure)
+				{
+					try
+					{
+						await afterFailure(CancellationToken.None).ConfigureAwait(false);
+					}
+#pragma warning disable CA1031 // The step's own failure is the one to report.
+					catch (Exception)
+#pragma warning restore CA1031
+					{
+					}
+				}
+
+				throw;
+			}
+
+			// Recorded only after the step returned.
+			State.DeclaredStepStarted = null;
+			State.DeclaredStepsCompleted.Add(step.Name);
+			if (step.Compensate is not null)
+			{
+				State.RecordPendingCompensation(step.Name);
+			}
+		}
+
+		return SagaStepsOutcome.Completed;
+	}
+
+	private async Task ExecuteStepAsync(SagaStepDeclarations.Step step, CancellationToken cancellationToken)
+	{
+		if (step.Timeout == TimeSpan.Zero)
+		{
+			await step.Execute(cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
+		using var limit = new CancellationTokenSource(step.Timeout, _clock);
+		using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
+
+		try
+		{
+			await step.Execute(linked.Token).ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+		{
+			throw new TimeoutException($"Saga step '{step.Name}' did not finish within {step.Timeout}.");
+		}
+	}
+
+	/// <summary>
+	/// Reads the declarations once and puts each declared compensating action where
+	/// <see cref="CompensateAsync"/> looks actions up, so both ways of declaring run on one path.
+	/// </summary>
+	private SagaStepDeclarations EnsureStepsDeclared()
+	{
+		if (_declaredSteps is not null)
+		{
+			return _declaredSteps;
+		}
+
+		var declarations = new SagaStepDeclarations();
+		DeclareSteps(declarations);
+
+		HashSet<string>? declared = null;
+		foreach (var step in declarations.Steps)
+		{
+			if (step.Compensate is null)
+			{
+				continue;
+			}
+
+			if (_compensations.ContainsKey(step.Name))
+			{
+				throw DeclaredBothWays(step.Name);
+			}
+
+			_ = (declared ??= new HashSet<string>(StringComparer.Ordinal)).Add(step.Name);
+		}
+
+		foreach (var step in declarations.Steps)
+		{
+			if (step.Compensate is not null)
+			{
+				_compensations.Add(step.Name, step.Compensate);
+			}
+		}
+
+		_declaredCompensations = declared;
+		return _declaredSteps = declarations;
+	}
+
+	private InvalidOperationException DeclaredBothWays(string stepName) =>
+		new($"Saga type '{GetType().Name}' declares the compensating action for step '{stepName}' and also "
+			+ "registers one with RegisterCompensation. Declare it one way: which of the two would run is "
+			+ "otherwise decided by the order they were read in.");
+
+	[LoggerMessage(SagaEventId.SagaStepCompensating, LogLevel.Warning,
+		"Saga {SagaId} step {StepName} was recorded as starting by a run that never recorded it finishing; "
+		+ "treating it as possibly completed and compensating")]
+	private static partial void LogUnconfirmedStepCompensating(ILogger logger, Guid sagaId, string stepName);
+
+	[LoggerMessage(SagaEventId.SagaStepFailedStartingCompensation, LogLevel.Warning,
+		"Saga {SagaId} step {StepName} failed; compensating the completed steps in reverse order")]
+	private static partial void LogStepFailedStartingCompensation(ILogger logger, Exception exception, Guid sagaId, string stepName);
+}

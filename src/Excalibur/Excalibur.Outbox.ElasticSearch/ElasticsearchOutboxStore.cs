@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Elastic.Clients.Elasticsearch;
-using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Excalibur.Data.ElasticSearch.Diagnostics;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.Data.ElasticSearch.Persistence;
 using Excalibur.Dispatch;
 
@@ -23,6 +25,14 @@ namespace Excalibur.Outbox.ElasticSearch;
 /// <para>
 /// Uses ES document ID = message ID for direct access.
 /// Messages are sorted by priority and creation time for ordered retrieval.
+/// </para>
+/// <para>
+/// The store serializes its own document with generated metadata and sends and reads it through the client's
+/// transport, so what is stored and read does not depend on how the client was built and is the same on a
+/// trimmed or ahead-of-time compiled host. Header values may be strings, booleans, numbers, dates, GUIDs, JSON
+/// values and dictionaries or lists of those; on a host without reflection-based serialization any other value
+/// type needs metadata from <see cref="ElasticsearchOutboxOptions.HeaderTypeInfoResolver"/>, and without it is
+/// refused with a <see cref="NotSupportedException"/> naming it, with nothing stored.
 /// </para>
 /// <para>
 /// <b>Tenancy: the discriminator is carried on the document, never applied as a filter.</b> Each staged
@@ -50,12 +60,16 @@ namespace Excalibur.Outbox.ElasticSearch;
 		+ "the store unattested, which makes row-discriminator multi-tenancy refuse every host that selects "
 		+ "this provider for a store that implements the mechanism the gate requires. Refactoring the coupling "
 		+ "itself is a separate concern from declaring a mechanism the store already implements.")]
-public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, ITenantPartitionedStore, IAsyncDisposable, IOutboxPayloadTransformStore
+public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, ITenantPartitionedStore, IAsyncDisposable, IOutboxPayloadTransformStore, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds);
+
 	private readonly ElasticsearchClient _client;
 	private readonly ElasticsearchOutboxOptions _options;
 	private readonly ILogger<ElasticsearchOutboxStore> _logger;
 	private readonly TimeProvider _timeProvider;
+	private readonly JsonTypeInfo<ElasticsearchOutboxDocument> _documentJson;
 
 	/// <summary>
 	/// Bound on compare-and-swap re-reads for a terminal transition. Each retry re-reads the document
@@ -64,6 +78,14 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	private const int TerminalTransitionMaxRetries = 5;
 
 	private string? _resolvedProcessorId;
+
+	// Set once the index has been created or its mapping checked. Read before every operation, so that nothing
+	// is read from or written to an index the store has not accepted; after the first success that is one
+	// field read.
+	private volatile bool _indexReady;
+
+	// The check in flight, when there is one. Callers that arrive during it wait for it instead of racing it.
+	private Task? _indexCheck;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ElasticsearchOutboxStore"/> class.
@@ -92,33 +114,37 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_timeProvider = timeProvider ?? TimeProvider.System;
+		_documentJson = _options.HeaderTypeInfoResolver is { } headerTypes
+			? ElasticsearchOutboxJson.Create(headerTypes)
+			: ElasticsearchOutboxJson.Document;
 	}
 
 	/// <inheritdoc/>
 	public async ValueTask StageMessageAsync(OutboundMessage message, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(message);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		var doc = ToDocument(message);
 
-		var response = await _client.IndexAsync(
+		var response = await FrameworkDocumentTransport.CreateAsync(
+			_client,
+			_options.IndexName,
+			message.Id,
 			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(message.Id)
-				.OpType(OpType.Create)
-				.Refresh(GetRefresh()),
+			_documentJson,
+			RefreshQuery,
+			configuration: null,
 			cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		if (!response.Success)
 		{
-			if (response.ElasticsearchServerError?.Status == 409)
+			if (response.StatusCode == 409)
 			{
 				throw new InvalidOperationException($"Outbox message already exists with ID '{message.Id}'.");
 			}
 
-			throw new InvalidOperationException(
-				$"Failed to stage outbox message: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+			throw new InvalidOperationException($"Failed to stage outbox message: {response.DebugInformation}");
 		}
 
 		LogMessageStaged(message.Id, message.MessageType, message.Destination);
@@ -212,112 +238,74 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	public async ValueTask<IEnumerable<OutboundMessage>> GetUnsentMessagesAsync(int batchSize, CancellationToken cancellationToken)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
-		// No dispatcher-side clock is read anywhere in this method. Every one of the four clauses below, and
-		// the claim that follows them, is decided on the Elasticsearch node's clock.
+		// No dispatcher-side clock is read anywhere in this method. Every clause below, and the claim that follows
+		// them, is decided on the Elasticsearch node's clock: "now" is date math the node resolves itself. A lease, a
+		// retry floor and a schedule are each stamped by one machine and judged by whichever dispatcher next polls,
+		// so a caller-computed bound would compare two machines that have no reason to agree. These clauses only
+		// narrow the candidates; the claim below re-decides the lease authoritatively.
+		var hits = await OutboxDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			body =>
+			{
+				body.WriteNumber("size", batchSize);
 
-		// Claimable = no lease was ever stamped, or the previous holder's lease has expired.
-		//
-		// "now" here is date math Elasticsearch resolves on its OWN clock, not a value this process
-		// computed. This clause only narrows the candidates — the claim below re-decides it authoritatively
-		// — but it is the node's clock for the same reason the claim is: a lease is stamped by one
-		// dispatcher and judged by another, and the two machines have no reason to agree.
-		var claimable = new BoolQuery
-		{
-			Should =
-			[
-				new BoolQuery { MustNot = [new ExistsQuery { Field = new Field("leaseExpiresAt") }] },
-				new BoolQuery { Must = [new DateRangeQuery("leaseExpiresAt") { Lte = (DateMath)"now" }] },
-			],
-			MinimumShouldMatch = 1,
-		};
+				// Required: the claim compare-and-swaps on these tokens, so the search must return them.
+				body.WriteBoolean("seq_no_primary_term", true);
+				body.WriteStartArray("sort");
+				WriteAscending(body, "priority");
+				WriteAscending(body, "createdAt");
+				body.WriteEndArray();
+				body.WriteStartObject("query");
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
 
-		// Past its failure-anchored floor = never failed, or the floor stamped at the failure instant has
-		// elapsed. This is what keeps a retry from hot-looping without making a failure terminal: the message
-		// is withheld for the floor and then returns to the claimable set on its own.
-		//
-		// "now" is date math Elasticsearch resolves on its OWN clock, for the same reason the lease clause
-		// above does. The floor is stamped by the dispatcher that observed the failure and read back by
-		// whichever dispatcher next polls, so a caller-computed bound would compare two machines that have no
-		// reason to agree: a dispatcher running fast would treat a live floor as elapsed and retry inside it,
-		// and a dispatcher running slow would withhold a message whose floor had genuinely passed. The stamp
-		// is now written on the node's clock too — see the non-success transition script — so both sides of
-		// this comparison come from one machine.
-		var pastFloor = new BoolQuery
-		{
-			Should =
-			[
-				new BoolQuery { MustNot = [new ExistsQuery { Field = new Field("nextAttemptAt") }] },
-				new BoolQuery { Must = [new DateRangeQuery("nextAttemptAt") { Lte = (DateMath)"now" }] },
-			],
-			MinimumShouldMatch = 1,
-		};
+				// Deliverable = staged (never attempted), failed below the retry ceiling (attempted, still owed
+				// at-least-once delivery), or partially failed (at least one transport still failed, so the work is
+				// outstanding). A store that only ever re-claims Staged withholds a failed message forever, which
+				// reads as a well-behaved backoff and is actually a silent drop. Sent, Sending and DeadLettered are
+				// terminal and never claimed.
+				body.WriteStartObject();
+				body.WriteStartObject("bool");
+				body.WriteStartArray("should");
+				WriteStatusTerm(body, OutboxStatus.Staged);
+				WriteStatusTerm(body, OutboxStatus.Failed);
+				WriteStatusTerm(body, OutboxStatus.PartiallyFailed);
+				body.WriteEndArray();
+				body.WriteNumber("minimum_should_match", 1);
+				body.WriteEndObject();
+				body.WriteEndObject();
 
-		// Deliverable = staged (never attempted) or failed below the retry ceiling (attempted, still owed
-		// at-least-once delivery). Failed belongs here: a store that only ever re-claims Staged withholds a
-		// failed message forever, which reads as a well-behaved backoff and is actually a silent drop.
-		// Sent, Sending and DeadLettered are terminal and never claimed.
-		var deliverable = new BoolQuery
-		{
-			Should =
-			[
-				new TermQuery { Field = "status", Value = (int)OutboxStatus.Staged },
-				new TermQuery { Field = "status", Value = (int)OutboxStatus.Failed },
+				// Due = unscheduled, or scheduled for a time that has arrived.
+				WriteAbsentOrReached(body, "scheduledAt");
 
-				// A message with delivery work outstanding is claimable; one with none is not. Partially
-				// failed means at least one transport still failed, so the work IS outstanding and the
-				// message must be re-drained. Omitting it here stranded such a message permanently, while
-				// the relational stores re-drain it -- the same property, reached by their own idiom.
-				new TermQuery { Field = "status", Value = (int)OutboxStatus.PartiallyFailed },
-			],
-			MinimumShouldMatch = 1,
-		};
+				// Claimable = no lease was ever stamped, or the previous holder's lease has expired.
+				WriteAbsentOrReached(body, "leaseExpiresAt");
 
-		// Due = unscheduled, or scheduled for a time that has arrived. Resolved on the node's clock like its
-		// two siblings: a schedule is an absolute instant a producer chose, judged by whichever dispatcher
-		// happens to poll, so a dispatcher running ahead would release a scheduled message early.
-		var due = new BoolQuery
-		{
-			Should =
-			[
-				new BoolQuery { MustNot = [new ExistsQuery { Field = new Field("scheduledAt") }] },
-				new BoolQuery { Must = [new DateRangeQuery("scheduledAt") { Lte = (DateMath)"now" }] },
-			],
-			MinimumShouldMatch = 1,
-		};
+				// Past its failure-anchored floor = never failed, or the floor stamped at the failure instant has
+				// elapsed. This is what keeps a retry from hot-looping without making a failure terminal: the message
+				// is withheld for the floor and then returns to the claimable set on its own.
+				WriteAbsentOrReached(body, "nextAttemptAt");
 
-		var searchRequest = new SearchRequest(_options.IndexName)
-		{
-			Size = batchSize,
-
-			// Required: the claim compare-and-swaps on these tokens, so the search must return them.
-			SeqNoPrimaryTerm = true,
-			Sort =
-			[
-				new SortOptions { Field = new FieldSort("priority") { Order = SortOrder.Asc } },
-				new SortOptions { Field = new FieldSort("createdAt") { Order = SortOrder.Asc } },
-			],
-			Query = new BoolQuery { Must = [deliverable, due, claimable, pastFloor] },
-		};
-
-		var response = await _client.SearchAsync<ElasticsearchOutboxDocument>(
-			searchRequest, cancellationToken).ConfigureAwait(false);
-
-		if (!response.IsValidResponse)
-		{
-			return [];
-		}
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
+			},
+			_documentJson,
+			cancellationToken).ConfigureAwait(false);
 
 		var leaseTimeoutMs = (long)TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds).TotalMilliseconds;
 		var owner = GetProcessorId();
 		var claimed = new List<OutboundMessage>();
 
-		foreach (var hit in response.Hits)
+		foreach (var hit in hits)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 
 			// A hit without concurrency tokens cannot be claimed safely - skip it rather than blind-write.
-			if (hit.Source is null || hit.SeqNo is null || hit.PrimaryTerm is null)
+			if (hit.SeqNo is null || hit.PrimaryTerm is null)
 			{
 				continue;
 			}
@@ -359,13 +347,14 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	public async ValueTask MarkSentAsync(string messageId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		for (var attempt = 0; attempt < TerminalTransitionMaxRetries; attempt++)
 		{
-			var get = await _client.GetAsync<ElasticsearchOutboxDocument>(
-				_options.IndexName, messageId, cancellationToken).ConfigureAwait(false);
+			var get = await OutboxDocumentTransport.GetAsync(
+				_client, _options.IndexName, messageId, _documentJson, cancellationToken).ConfigureAwait(false);
 
-			if (!get.IsValidResponse || !get.Found || get.Source is null)
+			if (get.Source is null)
 			{
 				throw new InvalidOperationException($"Outbox message not found with ID '{messageId}'.");
 			}
@@ -509,33 +498,41 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		int batchSize,
 		CancellationToken cancellationToken)
 	{
-		var mustClauses = new List<Query>
-		{
-			new TermQuery { Field = "status", Value = (int)OutboxStatus.Failed },
-		};
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var hits = await OutboxDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			body =>
+			{
+				body.WriteNumber("size", batchSize);
+				body.WriteStartObject("query");
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteStatusTerm(body, OutboxStatus.Failed);
+				if (maxRetries > 0)
+				{
+					body.WriteStartObject();
+					body.WriteStartObject("range");
+					body.WriteStartObject("retryCount");
+					body.WriteNumber("lt", maxRetries);
+					body.WriteEndObject();
+					body.WriteEndObject();
+					body.WriteEndObject();
+				}
 
-		if (maxRetries > 0)
-		{
-			mustClauses.Add(new NumberRangeQuery("retryCount") { Lt = maxRetries });
-		}
+				if (olderThan.HasValue)
+				{
+					WriteRange(body, "lastAttemptAt", "lt", Instant(olderThan.Value));
+				}
 
-		if (olderThan.HasValue)
-		{
-			mustClauses.Add(new DateRangeQuery("lastAttemptAt") { Lt = (DateMath)olderThan.Value.DateTime });
-		}
-
-		var response = await _client.SearchAsync<ElasticsearchOutboxDocument>(s => s
-			.Index(_options.IndexName)
-			.Size(batchSize)
-			.Query(q => q.Bool(b => b.Must(mustClauses.ToArray()))),
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
+			},
+			_documentJson,
 			cancellationToken).ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
-		{
-			return [];
-		}
-
-		return response.Documents.Select(FromDocument);
+		return hits.Select(static hit => FromDocument(hit.Source));
 	}
 
 	/// <inheritdoc/>
@@ -544,62 +541,62 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		int batchSize,
 		CancellationToken cancellationToken)
 	{
-		var searchRequest = new SearchRequest(_options.IndexName)
-		{
-			Size = batchSize,
-			Query = new BoolQuery
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		var hits = await OutboxDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			body =>
 			{
-				Must =
-				[
-					new ExistsQuery { Field = new Field("scheduledAt") },
-					new DateRangeQuery("scheduledAt") { Lte = (DateMath)scheduledBefore.DateTime },
-					new TermQuery { Field = "status", Value = (int)OutboxStatus.Staged },
-				],
+				body.WriteNumber("size", batchSize);
+				body.WriteStartObject("query");
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteExists(body, "scheduledAt");
+				WriteRange(body, "scheduledAt", "lte", Instant(scheduledBefore));
+				WriteStatusTerm(body, OutboxStatus.Staged);
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
 			},
-		};
+			_documentJson,
+			cancellationToken).ConfigureAwait(false);
 
-		var response = await _client.SearchAsync<ElasticsearchOutboxDocument>(
-			searchRequest, cancellationToken).ConfigureAwait(false);
-
-		if (!response.IsValidResponse)
-		{
-			return [];
-		}
-
-		return response.Documents.Select(FromDocument);
+		return hits.Select(static hit => FromDocument(hit.Source));
 	}
 
 	/// <inheritdoc/>
 	public async ValueTask<int> CleanupAllTenantsSentMessagesAsync(DateTimeOffset olderThan, int batchSize, CancellationToken cancellationToken)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		// Bounded cleanup: delete ONLY Sent documents whose sentAt is strictly older than the cutoff,
 		// on the CONFIGURED index. Previously this issued a MatchAll DeleteByQuery against a hardcoded
 		// "excalibur-outbox" index literal, deleting the entire live outbox (Staged + recent Sent
 		// included) regardless of olderThan — a data-loss bug (FR MS-A1). The status + sentAt-range
 		// predicate makes "delete an unsent or recent document" inexpressible by this path.
-		var deleteRequest = new DeleteByQueryRequest(_options.IndexName)
-		{
-			// The caller's batch size is a hard ceiling on how many documents one call may remove, not a
-			// hint. Without it the delete-by-query removes every matching document in a single pass, so a
-			// retention sweep sized to bound its own blast radius does not get the bound it asked for.
-			// Remaining documents are removed by the next sweep.
-			MaxDocs = batchSize,
-			Query = new BoolQuery
+		var deleted = (int)await OutboxDocumentTransport.NumberAsync(
+			_client,
+			$"/{Uri.EscapeDataString(_options.IndexName)}/_delete_by_query",
+			"deleted",
+			body =>
 			{
-				Must =
-				[
-					new TermQuery { Field = "status", Value = (int)OutboxStatus.Sent },
-					new DateRangeQuery("sentAt") { Lt = (DateMath)olderThan.UtcDateTime },
-				],
+				// The caller's batch size is a hard ceiling on how many documents one call may remove, not a
+				// hint. Without it the delete-by-query removes every matching document in a single pass, so a
+				// retention sweep sized to bound its own blast radius does not get the bound it asked for.
+				// Remaining documents are removed by the next sweep.
+				body.WriteNumber("max_docs", batchSize);
+				body.WriteStartObject("query");
+				body.WriteStartObject("bool");
+				body.WriteStartArray("must");
+				WriteStatusTerm(body, OutboxStatus.Sent);
+				WriteRange(body, "sentAt", "lt", Instant(olderThan));
+				body.WriteEndArray();
+				body.WriteEndObject();
+				body.WriteEndObject();
 			},
-		};
+			cancellationToken).ConfigureAwait(false);
 
-		var response = await _client.DeleteByQueryAsync(
-			deleteRequest, cancellationToken).ConfigureAwait(false);
-
-		var deleted = (int)(response.Deleted ?? 0);
 		LogMessagesCleanedUp(deleted, olderThan);
 		return deleted;
 	}
@@ -607,6 +604,7 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	/// <inheritdoc/>
 	public async ValueTask<OutboxStatistics> GetAllTenantsStatisticsAsync(CancellationToken cancellationToken)
 	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 		var now = _timeProvider.GetUtcNow();
 
 		// THE READ REFRESHES, AND IT DOES SO REGARDLESS OF THE WRITE POLICY. Every count below is computed
@@ -622,38 +620,21 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		// honest fix and the cheap one: this is a monitoring query, and the alternative taxes every dispatch
 		// to serve it. A failure to refresh is not fatal -- the counts are then merely as stale as they were
 		// before -- so it is not allowed to take down the statistics call.
-		_ = await _client.Indices.RefreshAsync(_options.IndexName, cancellationToken).ConfigureAwait(false);
+		await OutboxDocumentTransport.RefreshAsync(_client, _options.IndexName, cancellationToken).ConfigureAwait(false);
 
 		// Compute statistics with server-side counts and a single oldest-document lookup per status,
 		// rather than materializing up to 10k documents into memory and aggregating client-side.
-		var staged = await CountAsync(
-			new TermQuery { Field = "status", Value = (int)OutboxStatus.Staged }, cancellationToken).ConfigureAwait(false);
-		var sent = await CountAsync(
-			new TermQuery { Field = "status", Value = (int)OutboxStatus.Sent }, cancellationToken).ConfigureAwait(false);
-		var failed = await CountAsync(
-			new TermQuery { Field = "status", Value = (int)OutboxStatus.Failed }, cancellationToken).ConfigureAwait(false);
+		var staged = await CountAsync(static body => WriteStatusTerm(body, OutboxStatus.Staged), cancellationToken).ConfigureAwait(false);
+		var sent = await CountAsync(static body => WriteStatusTerm(body, OutboxStatus.Sent), cancellationToken).ConfigureAwait(false);
+		var failed = await CountAsync(static body => WriteStatusTerm(body, OutboxStatus.Failed), cancellationToken).ConfigureAwait(false);
 		var scheduled = await CountAsync(
-			new BoolQuery
-			{
-				Must =
-				[
-					new TermQuery { Field = "status", Value = (int)OutboxStatus.Staged },
-					new ExistsQuery { Field = new Field("scheduledAt") },
-				],
-			},
+			static body => WriteStagedAnd(body, static clause => WriteExists(clause, "scheduledAt")),
 			cancellationToken).ConfigureAwait(false);
 
 		// In-flight = staged with a live (unexpired) lease. This was previously hardcoded to zero, which
 		// was accurate only because no claim existed; now that a claim leases the message, report it.
 		var sending = await CountAsync(
-			new BoolQuery
-			{
-				Must =
-				[
-					new TermQuery { Field = "status", Value = (int)OutboxStatus.Staged },
-					new DateRangeQuery("leaseExpiresAt") { Gt = (DateMath)now.UtcDateTime },
-				],
-			},
+			body => WriteStagedAnd(body, clause => WriteRange(clause, "leaseExpiresAt", "gt", Instant(now))),
 			cancellationToken).ConfigureAwait(false);
 
 		var oldestStaged = await GetOldestCreatedAtAsync(OutboxStatus.Staged, cancellationToken).ConfigureAwait(false);
@@ -673,14 +654,19 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	}
 
 	/// <summary>
-	/// Returns the server-side document count matching <paramref name="query"/> without materializing documents.
+	/// Returns the server-side document count matching the query without materializing documents.
 	/// </summary>
-	private async ValueTask<int> CountAsync(Query query, CancellationToken cancellationToken)
-	{
-		var request = new CountRequest(_options.IndexName) { Query = query };
-		var response = await _client.CountAsync(request, cancellationToken).ConfigureAwait(false);
-		return response.IsValidResponse ? (int)response.Count : 0;
-	}
+	private async ValueTask<int> CountAsync(Action<Utf8JsonWriter> writeQuery, CancellationToken cancellationToken) =>
+		(int)await OutboxDocumentTransport.NumberAsync(
+			_client,
+			$"/{Uri.EscapeDataString(_options.IndexName)}/_count",
+			"count",
+			body =>
+			{
+				body.WritePropertyName("query");
+				writeQuery(body);
+			},
+			cancellationToken).ConfigureAwait(false);
 
 	/// <summary>
 	/// Returns the creation timestamp of the oldest document in the given status, fetching only that
@@ -688,39 +674,153 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	/// </summary>
 	private async ValueTask<DateTimeOffset?> GetOldestCreatedAtAsync(OutboxStatus status, CancellationToken cancellationToken)
 	{
-		var request = new SearchRequest<ElasticsearchOutboxDocument>(_options.IndexName)
-		{
-			Size = 1,
-			Query = new TermQuery { Field = "status", Value = (int)status },
-			Sort = [new SortOptions { Field = new FieldSort("createdAt") { Order = SortOrder.Asc } }],
-		};
+		var hits = await OutboxDocumentTransport.SearchAsync(
+			_client,
+			_options.IndexName,
+			body =>
+			{
+				body.WriteNumber("size", 1);
+				body.WritePropertyName("query");
+				WriteStatusTerm(body, status);
+				body.WriteStartArray("sort");
+				WriteAscending(body, "createdAt");
+				body.WriteEndArray();
+			},
+			_documentJson,
+			cancellationToken).ConfigureAwait(false);
 
-		var response = await _client.SearchAsync<ElasticsearchOutboxDocument>(request, cancellationToken).ConfigureAwait(false);
-		if (!response.IsValidResponse)
-		{
-			return null;
-		}
-
-		var oldest = response.Documents.FirstOrDefault();
-		return oldest is null ? null : oldest.CreatedAt;
+		return hits.Count > 0 ? hits[0].Source.CreatedAt : null;
 	}
 
 	/// <summary>
-	/// Maps the configured write-refresh policy onto the client's own refresh argument.
+	/// Creates the index with the store's mapping, or checks the mapping of one that exists, before the first
+	/// operation of any kind against it.
 	/// </summary>
-	/// <remarks>
-	/// Total over the enumeration by construction: every declared member has a case, and a value outside the
-	/// enumeration cannot be produced by a caller assigning the property. The string form this replaced had
-	/// no such totality -- it compared ordinally against two literals and quietly used the fall-through for
-	/// everything else, so a typo configured a policy the consumer never chose.
-	/// </remarks>
-	private Refresh GetRefresh() =>
+	/// <exception cref="InvalidOperationException">
+	/// The index exists with a mapping the store did not give it, or Elasticsearch could not be asked. Nothing is
+	/// written to or read from an index the store has not accepted, and the check is made again on the next call.
+	/// </exception>
+	private async ValueTask EnsureIndexAsync(CancellationToken cancellationToken)
+	{
+		while (!_indexReady)
+		{
+			var mine = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			if (Interlocked.CompareExchange(ref _indexCheck, mine.Task, null) is { } inFlight)
+			{
+				// Another caller is creating or checking the index. A request sent to an index that is still being
+				// created is refused, so wait for that caller and then look again; if it failed, this one tries.
+				await inFlight.WaitAsync(cancellationToken).ConfigureAwait(false);
+				continue;
+			}
+
+			try
+			{
+				if (await OutboxIndex.EnsureAsync(_client, _options.IndexName, cancellationToken).ConfigureAwait(false) is { } unusable)
+				{
+					throw new InvalidOperationException(unusable);
+				}
+
+				_indexReady = true;
+			}
+			finally
+			{
+				Volatile.Write(ref _indexCheck, null);
+				mine.SetResult();
+			}
+		}
+	}
+
+	// The refresh policy, as the query-string term the document writes carry. Total over the enumeration by
+	// construction: every declared member has a case, and a value outside the enumeration cannot be produced by a
+	// caller assigning the property.
+	private string RefreshQuery =>
 		_options.RefreshPolicy switch
 		{
-			ElasticsearchRefreshPolicy.Immediate => Refresh.True,
-			ElasticsearchRefreshPolicy.None => Refresh.False,
-			_ => Refresh.WaitFor,
+			ElasticsearchRefreshPolicy.Immediate => "refresh=true",
+			ElasticsearchRefreshPolicy.None => "refresh=false",
+			_ => "refresh=wait_for",
 		};
+
+	// The query string of a conditional write: the concurrency tokens the caller read, then the refresh policy.
+	private string CasQuery(long? seqNo, long? primaryTerm) =>
+		seqNo is null || primaryTerm is null
+			? RefreshQuery
+			: string.Create(CultureInfo.InvariantCulture, $"if_seq_no={seqNo}&if_primary_term={primaryTerm}&{RefreshQuery}");
+
+	// A caller-supplied instant as Elasticsearch compares it: the UTC instant, whatever offset it arrived with.
+	private static string Instant(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+	private static void WriteStatusTerm(Utf8JsonWriter writer, OutboxStatus status)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("term");
+		writer.WriteNumber("status", (int)status);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	private static void WriteExists(Utf8JsonWriter writer, string field)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("exists");
+		writer.WriteString("field", field);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	// A range clause over a date field; the bound is date math or an ISO-8601 instant.
+	private static void WriteRange(Utf8JsonWriter writer, string field, string comparison, string bound)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("range");
+		writer.WriteStartObject(field);
+		writer.WriteString(comparison, bound);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	// The field was never stamped, or the instant it holds has arrived on the node's own clock.
+	private static void WriteAbsentOrReached(Utf8JsonWriter writer, string field)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("bool");
+		writer.WriteStartArray("should");
+		writer.WriteStartObject();
+		writer.WriteStartObject("bool");
+		writer.WriteStartArray("must_not");
+		WriteExists(writer, field);
+		writer.WriteEndArray();
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+		WriteRange(writer, field, "lte", "now");
+		writer.WriteEndArray();
+		writer.WriteNumber("minimum_should_match", 1);
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	// Staged, and whatever the second clause requires.
+	private static void WriteStagedAnd(Utf8JsonWriter writer, Action<Utf8JsonWriter> clause)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject("bool");
+		writer.WriteStartArray("must");
+		WriteStatusTerm(writer, OutboxStatus.Staged);
+		clause(writer);
+		writer.WriteEndArray();
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
+
+	private static void WriteAscending(Utf8JsonWriter writer, string field)
+	{
+		writer.WriteStartObject();
+		writer.WriteStartObject(field);
+		writer.WriteString("order", "asc");
+		writer.WriteEndObject();
+		writer.WriteEndObject();
+	}
 
 	private static ElasticsearchOutboxDocument ToDocument(OutboundMessage message) =>
 		new()
@@ -871,10 +971,10 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		TryScriptedWriteWithCasAsync(
 			messageId,
 			ClaimLeaseScript,
-			new Dictionary<string, object>(StringComparer.Ordinal)
+			parameters =>
 			{
-				["leaseMs"] = leaseTimeoutMs,
-				["owner"] = owner,
+				parameters.WriteNumber("leaseMs", leaseTimeoutMs);
+				parameters.WriteString("owner", owner);
 			},
 			seqNo,
 			primaryTerm,
@@ -893,7 +993,7 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	/// </remarks>
 	/// <param name="messageId">The document to write.</param>
 	/// <param name="script">The painless source.</param>
-	/// <param name="parameters">The script parameters.</param>
+	/// <param name="writeParameters">Writes the script parameters.</param>
 	/// <param name="seqNo">The sequence number the caller read.</param>
 	/// <param name="primaryTerm">The primary term the caller read.</param>
 	/// <param name="operation">The operation named in the failure message.</param>
@@ -906,39 +1006,36 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 	private async Task<bool> TryScriptedWriteWithCasAsync(
 		string messageId,
 		string script,
-		Dictionary<string, object> parameters,
+		Action<Utf8JsonWriter> writeParameters,
 		long? seqNo,
 		long? primaryTerm,
 		string operation,
 		CancellationToken cancellationToken)
 	{
-		var response = await _client.UpdateAsync<ElasticsearchOutboxDocument, ElasticsearchOutboxDocument>(
+		var response = await OutboxDocumentTransport.UpdateByScriptAsync(
+			_client,
 			_options.IndexName,
 			messageId,
-			u => u
-				.Script(sc => sc
-					.Source(script)
-					.Params(parameters))
-				.IfSeqNo(seqNo)
-				.IfPrimaryTerm(primaryTerm)
-				.Refresh(GetRefresh()),
+			script,
+			writeParameters,
+			CasQuery(seqNo, primaryTerm),
 			cancellationToken).ConfigureAwait(false);
 
-		if (response.IsValidResponse)
+		if (response.Success)
 		{
 			// noop = the script evaluated its guard and declined. Anything else means it wrote.
-			return response.Result != Result.NoOp;
+			return response.Result != "noop";
 		}
 
 		// 409 = the document changed between the caller's read and here. 404 = it is gone, which the store
 		// contract treats as a silent no-op rather than an error.
-		if (response.ElasticsearchServerError?.Status is 409 or 404)
+		if (response.StatusCode is 409 or 404)
 		{
 			return false;
 		}
 
 		throw new InvalidOperationException(
-			$"Failed to {operation} outbox message '{messageId}': {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+			$"Failed to {operation} outbox message '{messageId}': {response.DebugInformation}");
 	}
 
 	/// <summary>
@@ -967,29 +1064,28 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 				$"Cannot safely update outbox message '{messageId}': the read returned no concurrency tokens.");
 		}
 
-		var response = await _client.IndexAsync(
+		var response = await FrameworkDocumentTransport.WriteAsync(
+			_client,
+			_options.IndexName,
+			messageId,
 			doc,
-			idx => idx
-				.Index(_options.IndexName)
-				.Id(messageId)
-				.IfSeqNo(seqNo)
-				.IfPrimaryTerm(primaryTerm)
-				.Refresh(GetRefresh()),
+			_documentJson,
+			CasQuery(seqNo, primaryTerm),
+			configuration: null,
 			cancellationToken).ConfigureAwait(false);
 
-		if (response.IsValidResponse)
+		if (response.Success)
 		{
 			return true;
 		}
 
 		// 409 = the document changed since our read. The caller decides whether to retry or stand down.
-		if (response.ElasticsearchServerError?.Status == 409)
+		if (response.StatusCode == 409)
 		{
 			return false;
 		}
 
-		throw new InvalidOperationException(
-			$"Failed to update outbox document: {response.ElasticsearchServerError?.Error?.Reason ?? "Unknown error"}");
+		throw new InvalidOperationException($"Failed to update outbox document: {response.DebugInformation}");
 	}
 
 	/// <summary>
@@ -1033,12 +1129,14 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 		int? floorSeconds,
 		CancellationToken cancellationToken)
 	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+
 		for (var attempt = 0; attempt < TerminalTransitionMaxRetries; attempt++)
 		{
-			var get = await _client.GetAsync<ElasticsearchOutboxDocument>(
-				_options.IndexName, messageId, cancellationToken).ConfigureAwait(false);
+			var get = await OutboxDocumentTransport.GetAsync(
+				_client, _options.IndexName, messageId, _documentJson, cancellationToken).ConfigureAwait(false);
 
-			if (!get.IsValidResponse || !get.Found || get.Source is null)
+			if (get.Source is null)
 			{
 				// Absent - the message may have been cleaned up. Silent, per the store contract.
 				return OutboxCompletionOutcome.MessageNotFound;
@@ -1075,18 +1173,18 @@ public sealed partial class ElasticsearchOutboxStore : IClaimScopedOutboxStore, 
 
 			// The script releases the lease as well, so the message is not counted in-flight. What governs
 			// the next claim is the floor it stamps, not a lingering lease.
-			var parameters = new Dictionary<string, object>(StringComparer.Ordinal)
-			{
-				["status"] = status,
-				["lastError"] = lastError,
-				["retryCount"] = monotonicRetryCount ?? -1,
-				["floorMs"] = floorSeconds is { } f ? (long)TimeSpan.FromSeconds(f).TotalMilliseconds : -1L,
-			};
+			var floorMs = floorSeconds is { } f ? (long)TimeSpan.FromSeconds(f).TotalMilliseconds : -1L;
 
 			if (await TryScriptedWriteWithCasAsync(
 					messageId,
 					NonSuccessTransitionScript,
-					parameters,
+					parameters =>
+					{
+						parameters.WriteNumber("status", status);
+						parameters.WriteString("lastError", lastError);
+						parameters.WriteNumber("retryCount", monotonicRetryCount ?? -1);
+						parameters.WriteNumber("floorMs", floorMs);
+					},
 					get.SeqNo,
 					get.PrimaryTerm,
 					"transition",

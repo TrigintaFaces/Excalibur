@@ -41,16 +41,6 @@ public sealed class SecurityCompositionIsOptInPerFeatureShould
 	}
 
 	[Fact]
-	public void ComposeOnlyRateLimiting_WhenOnlyRateLimitingIsNamed()
-	{
-		var services = Host();
-
-		_ = services.AddDispatchSecurityMiddleware(options => options.RateLimiting.EnableRateLimiting = true);
-
-		MiddlewareIn(services).ShouldBe([typeof(RateLimitingMiddleware)]);
-	}
-
-	[Fact]
 	public void ComposeNothing_WhenTheDelegateNamesNothing()
 	{
 		var services = Host();

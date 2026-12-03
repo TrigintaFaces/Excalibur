@@ -54,7 +54,7 @@ public sealed class TypedDispatchPreservesResultDispositionShould
 		return new Dispatcher(invoker, finalHandler);
 	}
 
-	private static Task<IMessageResult<string>> DispatchAsync(IMessageResult pipelineResult) =>
+	private static ValueTask<MessageResult<string>> DispatchAsync(IMessageResult pipelineResult) =>
 		CreateSut(pipelineResult).DispatchAsync<ProbeQuery, string>(
 			new ProbeQuery(),
 			new MessageContext(),

@@ -86,8 +86,7 @@ public sealed class RoutingDecisionAccessorShould
 		fromFastPath.ShouldBeSameAs(TestDecision);
 
 		// The Features dictionary is NOT populated (C.1 dual-write elimination saves ~80B)
-		var fromSlowPath = context.GetRoutingDecision();
-		fromSlowPath.ShouldBeNull("Features dictionary is not written for MessageContext -- use GetRoutingDecisionFast");
+		context.GetRoutingFeature().ShouldBeNull("Features dictionary is not written for MessageContext");
 	}
 
 	[Fact]
@@ -233,7 +232,7 @@ public sealed class RoutingDecisionAccessorShould
 	#region Public Extension Interop
 
 	[Fact]
-	public void PublicGetRoutingDecision_ShouldReturnNull_WhenSetViaInternalAccessor_ForMessageContext()
+	public void PublicGetRoutingDecision_ReturnsTheDispatchersDecision_WhenSetViaInternalAccessor_ForMessageContext()
 	{
 		// Arrange
 		var message = A.Fake<IDispatchMessage>();
@@ -243,12 +242,12 @@ public sealed class RoutingDecisionAccessorShould
 		// Set via internal accessor (only writes CachedRoutingDecision, not Features dict)
 		RoutingDecisionAccessor.SetRoutingDecision(context, TestDecision);
 
-		// Act -- retrieve via public extension method (reads Features dict, which is NOT populated)
+		// Act -- retrieve via the public extension method a consumer's middleware calls
 		var publicResult = context.GetRoutingDecision();
 
-		// Assert -- public path returns null because C.1 eliminated the dual-write
-		// The internal fast path (GetRoutingDecisionFast) is the correct read path
-		publicResult.ShouldBeNull();
+		// Assert -- the public read sees what the dispatcher decided. It used to read only the Features
+		// dictionary, which the dispatcher no longer writes, so every consumer middleware saw null.
+		publicResult.ShouldBeSameAs(TestDecision);
 		RoutingDecisionAccessor.GetRoutingDecisionFast(context).ShouldBeSameAs(TestDecision);
 	}
 

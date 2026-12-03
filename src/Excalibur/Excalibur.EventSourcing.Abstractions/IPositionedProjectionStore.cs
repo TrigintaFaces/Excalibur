@@ -60,6 +60,18 @@ public enum ProjectionAdvanceOutcome
 	/// </para>
 	/// </remarks>
 	Unplaceable,
+
+	/// <summary>
+	/// The write carried a rebuild fencing token lower than the one this destination has recorded, so nothing
+	/// was written.
+	/// </summary>
+	/// <remarks>
+	/// Returned only by the fenced overload of
+	/// <see cref="IPositionedProjectionStore{TProjection}.UpsertAtPositionAsync(string, TProjection, long?, long, long, System.Threading.CancellationToken)"/>.
+	/// A newer rebuild has cleared the destination, so the writer is a stale rebuild and must stop: retrying cannot
+	/// succeed, and its fold may rest on a row the newer rebuild removed.
+	/// </remarks>
+	Fenced,
 }
 
 /// <summary>
@@ -287,7 +299,7 @@ public interface IPositionedProjectionStore<TProjection> : IProjectionStore<TPro
 	/// <para>
 	/// <b>THE ROW THIS WRITES IS A DEAD END UNTIL IT IS REBUILT, and that is the contract rather than a
 	/// defect.</b> It carries no position, so no positioned write can advance it --
-	/// <see cref="UpsertAtPositionAsync"/> refuses it with
+	/// <see cref="UpsertAtPositionAsync(string, TProjection, long?, long, CancellationToken)"/> refuses it with
 	/// <see cref="ProjectionAdvanceOutcome.Unplaceable"/> -- and no re-fold can take it either, because
 	/// <see cref="RefoldAtPositionAsync"/> matches against a position this row does not have and answers
 	/// <see cref="ProjectionRefoldOutcome.RequiresRebuild"/>. The single way to bring the row back under
@@ -370,6 +382,44 @@ public interface IPositionedProjectionStore<TProjection> : IProjectionStore<TPro
 		CancellationToken cancellationToken);
 
 	/// <summary>
+	/// Performs <see cref="UpsertAtPositionAsync(string, TProjection, long?, long, CancellationToken)"/> on behalf of
+	/// an in-place rebuild, refusing it when the destination has recorded a newer rebuild fencing token.
+	/// </summary>
+	/// <param name="id">The projection identifier.</param>
+	/// <param name="projection">The folded state.</param>
+	/// <param name="expectedPosition">The position read with the state, or <see langword="null"/> for an absent row.</param>
+	/// <param name="newPosition">The position of the last event folded into <paramref name="projection"/>.</param>
+	/// <param name="fencingToken">The fencing token of the rebuild tenure performing the write.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>
+	/// <see cref="ProjectionAdvanceOutcome.Fenced"/> when the destination has recorded a token higher than
+	/// <paramref name="fencingToken"/>; otherwise exactly what the unfenced overload returns.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// The comparison with the destination's fence (the record <see cref="ClearAsync"/> keeps) and the write happen in
+	/// one statement or transaction, and a concurrent clear cannot take effect between them. A write the fence admits
+	/// is either removed by a later clear or happens after it. A rebuild that stalled past its tenure therefore cannot
+	/// write into a destination that a newer rebuild has cleared. A write with an equal or higher token is admitted, and
+	/// the fence is not advanced by a write.
+	/// </para>
+	/// <para>
+	/// Only the in-place rebuild calls this. The live apply path calls the unfenced overload and pays nothing for the
+	/// fence.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="ArgumentOutOfRangeException">As for the unfenced overload.</exception>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken);
+
+	/// <summary>
 	/// Rewrites a projection's state at the position it ALREADY holds, without advancing it.
 	/// </summary>
 	/// <param name="id">The projection identifier.</param>
@@ -391,7 +441,7 @@ public interface IPositionedProjectionStore<TProjection> : IProjectionStore<TPro
 	/// </para>
 	/// <para>
 	/// <b>It is not a general "replace the state" operation and must not be used as one.</b> Advancing
-	/// a projection with new events is <see cref="UpsertAtPositionAsync"/>; that operation refuses a
+	/// a projection with new events is <see cref="UpsertAtPositionAsync(string, TProjection, long?, long, CancellationToken)"/>; that operation refuses a
 	/// non-advancing write precisely to reject a redelivered batch, and this one exists only because
 	/// that refusal is wrong when the stream beneath the position was rewritten.
 	/// </para>
@@ -442,7 +492,7 @@ public interface IPositionedProjectionStore<TProjection> : IProjectionStore<TPro
 	/// <b>Why this exists as its own member.</b> A caller that folded from empty needs no expected
 	/// position -- there is no prior prefix for its state to be conditional on. That licence used to be
 	/// borrowed by passing a null expected position to
-	/// <see cref="UpsertAtPositionAsync"/>, which ALSO let callers who had folded onto EXISTING state
+	/// <see cref="UpsertAtPositionAsync(string, TProjection, long?, long, CancellationToken)"/>, which ALSO let callers who had folded onto EXISTING state
 	/// claim it. Those callers cannot know what prefix the stored state covered, so the position they
 	/// stamped could assert a prefix the state did not hold -- silently, and indistinguishably from a
 	/// correct advance. Giving the one legitimate caller its own signature is what makes the illegitimate
@@ -476,4 +526,66 @@ public interface IPositionedProjectionStore<TProjection> : IProjectionStore<TPro
 		TProjection projection,
 		long newPosition,
 		CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Removes every live projection row within this store's tenant boundary and physical generation,
+	/// keeping every retirement marker.
+	/// </summary>
+	/// <param name="fencingToken">
+	/// The fencing token of the leadership tenure the caller holds, or <see langword="null"/> when the caller
+	/// holds none. A non-null token is compared with the highest token this destination has recorded, in the
+	/// same statement or transaction as the delete.
+	/// </param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>
+	/// <see langword="true"/> when the rows were removed; <see langword="false"/> when the clear was refused
+	/// because this destination has recorded a higher fencing token, in which case nothing was removed.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// <b>What this is for.</b> An in-place rebuild clears its destination before it folds, so every row the
+	/// destination holds afterwards was written by that rebuild. That is what lets an interrupted rebuild
+	/// resume: a resumed fold loads a row, skips the events at or below its position and folds the rest,
+	/// which is correct only when the row is the rebuild's own work.
+	/// </para>
+	/// <para>
+	/// <b>Fencing.</b> A rebuild that lost its tenure can still reach this call late, after a newer rebuild
+	/// has cleared the destination and written rows. A non-null <paramref name="fencingToken"/> lower than the
+	/// highest one recorded for this destination is refused, and the destination records the highest token
+	/// it has accepted. A token equal to the recorded one is accepted. A <see langword="null"/> token is
+	/// neither checked nor recorded.
+	/// </para>
+	/// <para>
+	/// <b>Retirement survives.</b> A key retired by <see cref="IProjectionStore{TProjection}.DeleteAsync"/>
+	/// stays retired after a clear, so a rebuild cannot recreate it. Removing the marker would be a reset, and
+	/// a reset is a new physical generation. After a clear, <see cref="GetWithPositionAsync"/> answers an
+	/// ordinary missing row for every key that was not retired. The fence record is held as a retired key,
+	/// so reads, queries and counts never see it.
+	/// </para>
+	/// <para>
+	/// <b>Scope.</b> A tenant-partitioned or tenant-routing store clears only the current tenant's rows and
+	/// keeps a fence per tenant partition; an estate-wide store clears its whole destination. Nothing outside
+	/// this destination is touched. Clearing a destination with no live rows succeeds and changes nothing.
+	/// </para>
+	/// <para>
+	/// <b>No other writer may run.</b> A rebuild's own writes go through the fenced overload of
+	/// <see cref="UpsertAtPositionAsync(string, TProjection, long?, long, long, CancellationToken)"/>, so a stale rebuild
+	/// is refused there too. A live writer is not fenced, so stop the projection's processor first; the in-place rebuild
+	/// requires that.
+	/// </para>
+	/// </remarks>
+	Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Reads the highest rebuild fencing token this destination has recorded, from the record
+	/// <see cref="ClearAsync"/> keeps.
+	/// </summary>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>The recorded token, or <see langword="null"/> when no fenced clear has run against this destination.</returns>
+	/// <remarks>
+	/// A strongly consistent read: a token recorded by a clear that has returned is observed. An in-place rebuild reads
+	/// it after releasing its progress and reports completion only when no newer clear has run since its own, so it never
+	/// reports a destination complete that another rebuild has cleared. Scoped like <see cref="ClearAsync"/>.
+	/// </remarks>
+	Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken);
 }

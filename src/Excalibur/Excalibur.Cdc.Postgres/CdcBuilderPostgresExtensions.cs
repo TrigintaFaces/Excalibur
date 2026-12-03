@@ -12,8 +12,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
+using Excalibur.Cdc.Postgres;
 
-namespace Excalibur.Cdc.Postgres;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Postgres CDC provider on <see cref="ICdcBuilder"/>.
@@ -310,7 +311,7 @@ public static class CdcBuilderPostgresExtensions
 			var failureClassifier = sp.GetService<Excalibur.Dispatch.IMessageFailureClassifier>();
 
 			return new PostgresCdcProcessor(
-				Options.Create(optionsValue),
+				Microsoft.Extensions.Options.Options.Create(optionsValue),
 				stateStore,
 				logger,
 				fatalErrorOptions,

@@ -143,7 +143,6 @@ Excalibur.Domain.Model.HistoricEvent.HistoricEvent(Excalibur.Dispatch.IDomainEve
 Excalibur.Domain.Model.HistoricEvent.Version.get -> long
 Excalibur.Domain.Model.HistoricEvent.Version.init -> void
 Excalibur.Domain.Model.IAggregateRoot
-Excalibur.Domain.Model.IAggregateRoot.ApplyEvent(Excalibur.Dispatch.IDomainEvent! eventData) -> void
 Excalibur.Domain.Model.IAggregateRoot.GetService(System.Type! serviceType) -> object?
 Excalibur.Domain.Model.IAggregateRoot.GetUncommittedEvents() -> System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>!
 Excalibur.Domain.Model.IAggregateRoot.Id.get -> string!

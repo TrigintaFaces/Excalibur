@@ -403,16 +403,6 @@ public sealed class MessageContextBuilderDepthShould
 	}
 
 	[Fact]
-	public void DefaultResultIsNull()
-	{
-		// Arrange & Act
-		var context = new MessageContextBuilder().Build();
-
-		// Assert
-		context.Result.ShouldBeNull();
-	}
-
-	[Fact]
 	public void DefaultValidationPassedIsFalse()
 	{
 		// Arrange & Act
@@ -435,19 +425,6 @@ public sealed class MessageContextBuilderDepthShould
 	#endregion
 
 	#region Mutable Properties After Build
-
-	[Fact]
-	public void AllowSettingResultAfterBuild()
-	{
-		// Arrange
-		var context = new MessageContextBuilder().Build();
-
-		// Act
-		context.Result = "some-result";
-
-		// Assert
-		context.Result.ShouldBe("some-result");
-	}
 
 	[Fact]
 	public void AllowSettingProcessingAttemptsAfterBuild()

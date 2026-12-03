@@ -242,12 +242,14 @@ public sealed class DataProtectionEncryptionDepthShould : IDisposable
 		// Act
 		await sut.EncryptMessageAsync("test", context, CancellationToken.None);
 
-		// Assert — purpose string contains all parts
+		// Assert — the purpose isolates by tenant and purpose, and does NOT carry the logical key id or version:
+		// the key ring versions keys itself, and a key id in the purpose made every rotation strand the payloads
+		// protected before it.
 		capturedPurpose.ShouldNotBeNull();
 		capturedPurpose.ShouldContain("Tenant:tenant-xyz");
 		capturedPurpose.ShouldContain("Purpose:audit-log");
-		capturedPurpose.ShouldContain("Key:key-123");
-		capturedPurpose.ShouldContain("Version:5");
+		capturedPurpose.ShouldNotContain("Key:key-123");
+		capturedPurpose.ShouldNotContain("Version:5");
 	}
 
 	[Fact]

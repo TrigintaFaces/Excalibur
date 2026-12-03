@@ -23,6 +23,20 @@ public sealed class GlobalStreamProjectionOptions
 	[Range(1, 100000)]
 	public int CheckpointInterval { get; set; } = 100;
 
+	/// <summary>
+	/// Gets or sets what the <c>TState</c> handed to the projection is, which decides whether resuming
+	/// from a durable checkpoint is correct. Has no default and must be declared.
+	/// </summary>
+	/// <value>The declared shape of the projection state; refused at startup while left undeclared.</value>
+	/// <remarks>
+	/// The host restores its POSITION from the checkpoint store but always constructs a FRESH
+	/// <c>TState</c>. For an accumulator that silently discards every event before the resume point; for
+	/// process-local scratch it is correct and replaying instead would repeat durable effects. Both
+	/// readings are legitimate and each is silently wrong under the other's behaviour, so the host refuses
+	/// to guess. See <see cref="GlobalStreamProjectionStateDurability" />.
+	/// </remarks>
+	public GlobalStreamProjectionStateDurability StateDurability { get; set; }
+
 	/// <summary>The default logical subscription name.</summary>
 	/// <remarks>Cooperating built-in processors may share it only with an identical bound definition. Choose an explicit stable name for each independent subscription.</remarks>
 	public const string DefaultProjectionName = "AsyncProjectionProcessingHost";

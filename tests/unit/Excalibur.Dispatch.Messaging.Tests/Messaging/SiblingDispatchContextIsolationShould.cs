@@ -49,10 +49,10 @@ public sealed class SiblingDispatchContextIsolationShould(ITestOutputHelper outp
 	/// <summary>Declares no context, so it stays ultra-local fast-path eligible.</summary>
 	private sealed class FanOutHandler(IDispatcher dispatcher, Probe probe) : IActionHandler<FanOutAction>
 	{
-		public async Task HandleAsync(FanOutAction action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(FanOutAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			var a = DispatcherContextExtensions.DispatchAsync(dispatcher, new ChildAction("A"), cancellationToken);
-			var b = DispatcherContextExtensions.DispatchAsync(dispatcher, new ChildAction("B"), cancellationToken);
+			var a = DispatcherContextExtensions.DispatchAsync(dispatcher, new ChildAction("A"), cancellationToken).AsTask();
+			var b = DispatcherContextExtensions.DispatchAsync(dispatcher, new ChildAction("B"), cancellationToken).AsTask();
 			_ = await Task.WhenAll(a, b).ConfigureAwait(false);
 		}
 	}
@@ -63,7 +63,7 @@ public sealed class SiblingDispatchContextIsolationShould(ITestOutputHelper outp
 	/// </summary>
 	private sealed class ChildHandler(Probe probe) : IActionHandler<ChildAction>
 	{
-		public async Task HandleAsync(ChildAction action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(ChildAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			probe.Ran.Add(action.Label);
 
@@ -85,6 +85,7 @@ public sealed class SiblingDispatchContextIsolationShould(ITestOutputHelper outp
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
 		_ = services.AddTransient<IActionHandler<FanOutAction>, FanOutHandler>();
 		_ = services.AddTransient<IActionHandler<ChildAction>, ChildHandler>();

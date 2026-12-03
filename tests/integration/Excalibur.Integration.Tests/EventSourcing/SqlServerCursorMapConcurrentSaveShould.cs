@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.Data.EventStore;
 using Excalibur.Integration.Tests.Data.DeadLetter;
 
 using Microsoft.Data.SqlClient;
@@ -59,7 +60,8 @@ public sealed class SqlServerCursorMapConcurrentSaveShould(SqlServerContainerFix
 	[Fact]
 	public async Task RecordTheCheckpointWhenSeveralProjectorsSaveTheSameCursorAtOnce()
 	{
-		var connectionFactory = await CreateProvisionedFactoryAsync();
+		await using var database = await CreateProvisionedDatabaseAsync();
+        Func<SqlConnection> connectionFactory = () => new SqlConnection(database.ConnectionString);
 		var store = new SqlServerCursorMapStore(
 			connectionFactory,
 			NullLogger<SqlServerCursorMapStore>.Instance,
@@ -99,7 +101,8 @@ public sealed class SqlServerCursorMapConcurrentSaveShould(SqlServerContainerFix
 
 			// Liveness, checked every round: the contended save must have actually recorded something,
 			// and it must be one of the positions a saver wrote.
-			var stored = await ReadPositionAsync(connectionFactory, streamId);
+			var cursors = await store.GetCursorMapAsync(ProjectionName, TestContext.Current.CancellationToken);
+            long? stored = cursors.TryGetValue(streamId, out var value) ? value : null;
 			stored.ShouldNotBeNull(
 				$"round {round}: {ConcurrentSavers} projectors checkpointed this cursor and no row exists, "
 				+ "so every save was lost");
@@ -117,48 +120,11 @@ public sealed class SqlServerCursorMapConcurrentSaveShould(SqlServerContainerFix
 			+ (failures.Count > 0 ? failures[0].Message : "none"));
 	}
 
-	private async Task<Func<SqlConnection>> CreateProvisionedFactoryAsync()
-	{
-		fixture.DockerAvailable.ShouldBeTrue(
-			fixture.InitializationError ?? "SQL Server container must be available - this lock is never skipped.");
+    private Task<SqlServerIdentityTestDatabase> CreateProvisionedDatabaseAsync()
+    {
+        fixture.DockerAvailable.ShouldBeTrue(
+            fixture.InitializationError ?? "SQL Server is required; never skip this control.");
+        return SqlServerIdentityTestDatabase.CreateAsync(fixture.ConnectionString);
+    }
 
-		var connectionString = fixture.ConnectionString;
-
-		await using (var connection = new SqlConnection(connectionString))
-		{
-			await connection.OpenAsync(TestContext.Current.CancellationToken);
-			await using var command = connection.CreateCommand();
-
-			// From the DDL published in the store's own XML docs, so this exercises the store's statements
-			// against the shipped schema rather than one the test invented.
-			command.CommandText =
-				"IF OBJECT_ID('ProjectionCursorMaps', 'U') IS NULL "
-				+ "CREATE TABLE ProjectionCursorMaps ("
-				+ "    TenantId NVARCHAR(256) NOT NULL,"
-				+ "    ProjectionName NVARCHAR(256) NOT NULL,"
-				+ "    StreamId NVARCHAR(256) NOT NULL,"
-				+ "    Position BIGINT NOT NULL,"
-				+ "    CONSTRAINT PK_ProjectionCursorMaps PRIMARY KEY (TenantId, ProjectionName, StreamId));";
-			_ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-		}
-
-		return () => new SqlConnection(connectionString);
-	}
-
-	private static async Task<long?> ReadPositionAsync(Func<SqlConnection> connectionFactory, string streamId)
-	{
-		await using var connection = connectionFactory();
-		await connection.OpenAsync(TestContext.Current.CancellationToken);
-		await using var command = connection.CreateCommand();
-
-		command.CommandText =
-			"SELECT Position FROM ProjectionCursorMaps "
-			+ "WHERE TenantId = @TenantId AND ProjectionName = @ProjectionName AND StreamId = @StreamId;";
-		_ = command.Parameters.AddWithValue("@TenantId", TenantId);
-		_ = command.Parameters.AddWithValue("@ProjectionName", ProjectionName);
-		_ = command.Parameters.AddWithValue("@StreamId", streamId);
-
-		var result = await command.ExecuteScalarAsync(TestContext.Current.CancellationToken);
-		return result is null or DBNull ? null : Convert.ToInt64(result, System.Globalization.CultureInfo.InvariantCulture);
-	}
 }

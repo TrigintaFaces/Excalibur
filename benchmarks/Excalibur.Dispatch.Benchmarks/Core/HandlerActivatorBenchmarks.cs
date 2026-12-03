@@ -172,10 +172,10 @@ public class HandlerActivatorBenchmarks
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestCommand command, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = command.Id;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

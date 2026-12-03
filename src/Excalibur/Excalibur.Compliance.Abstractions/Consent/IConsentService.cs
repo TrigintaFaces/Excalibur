@@ -98,12 +98,6 @@ public sealed record ConsentRecord
 public sealed class ConsentOptions
 {
 	/// <summary>
-	/// Gets or sets a value indicating whether explicit consent is required for all processing purposes.
-	/// Default: true (recommended for GDPR compliance).
-	/// </summary>
-	public bool RequireExplicitConsent { get; set; } = true;
-
-	/// <summary>
 	/// Gets or sets the default expiration period in days for consent records.
 	/// Zero means consent does not expire automatically.
 	/// Default: 365 days.

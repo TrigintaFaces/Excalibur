@@ -41,6 +41,18 @@ package:
   tenant on Cosmos DB, DynamoDB, Firestore, or MongoDB were filed under a reserved literal that is part of
   the partition key or document id. Correcting one is a delete-and-reinsert. Each provider stores grants in
   two containers, and the guide names both.
+- **[Handlers receive the message context](version-upgrades.md#pending-changes-after-alpha21)** --
+  `HandleAsync` on every dispatch handler gains an `IMessageContext context` parameter immediately before the
+  cancellation token. Every handler, and every test that calls one directly, stops compiling until the parameter
+  is added; a handler that does not need it can ignore it. Sagas, projection handlers, change-data-capture
+  handlers and pipeline behaviors keep their signatures.
+- **[Handlers return `ValueTask`](handlers-return-valuetask.md)** -- `IActionHandler` and `IEventHandler` return
+  `ValueTask` / `ValueTask<TResult>`. Every handler stops compiling until its return type changes; the change is
+  mechanical and the guide lists each form. This lands together with the context parameter above, so a handler
+  usually changes both at once.
+- **[The dispatcher returns `ValueTask` and `MessageResult<T>`](dispatcher-returns-valuetask.md)** -- `IDispatcher.DispatchAsync`
+  and its convenience overloads return `ValueTask`, and a typed dispatch returns the `MessageResult<T>` value type.
+  Awaiting callers compile unchanged; code that stores or combines dispatches, and fakes of `IDispatcher`, change.
 - **[The default pipeline no longer seats middleware](default-pipeline-is-empty.md)** -- `AddDispatch()`
   used to add four middleware to every host; it now adds none, and you name the ones you want. **Almost
   every host is unaffected.** The one population that must act is narrow and specific: a host that
@@ -48,6 +60,7 @@ package:
   error text said a store registration alone was enough. Hosts that call `UseOutbox()` are unaffected,
   and hosts with no store were already failing the same way before this change.
 - **[Global-stream reads stop at the first gap](global-stream-reads-stop-at-gaps.md)** -- a read of the global event stream now returns only the contiguous run from your position. This closes a silent event-skip, and introduces a stall you need to be able to recognise: a subscriber sitting on a permanently absent position stops advancing and the host still looks healthy. Read this if you run global-stream projections or subscriptions, or if you archived events on an older version.
+- **[Global positions are reported only where they are measured](global-positions-are-measured-or-null.md)** -- `StoredEvent.GlobalPosition` is `long?` and is `null` where the store assigns no position, the global-stream read returns `PositionedEvent`, and MongoDB no longer reports positions on append. Read this if you read positions from loaded events, implement `IGlobalStreamQuery`, or recover positioned projections.
 - **[Firestore and Elasticsearch inbox keys change shape](inbox-document-id-rekey.md)** -- The document id
   identifying an inbox entry is composed differently, so entries written by an earlier version are not found
   by this one. Drain the inbox before upgrading, or re-key the existing entries.
@@ -68,8 +81,9 @@ One change needs a schema column before the store will run at all:
   updating a hold a compare-and-set, closing a lost update that could release a hold someone had just extended
   and let the next erasure destroy the records it protected. **Both shipped create scripts carry the column, so
   a freshly provisioned database is already correct.** A compliance database provisioned *before* it fails at
-  startup naming the missing column, and **no `ALTER` script ships** -- `AutoCreateSchema` will not repair an
-  existing table, because that path only creates tables that are absent. Re-provision, or add the column
+  startup naming the missing column, and **no `ALTER` script ships** -- `AutoCreateSchema` will not add this
+  column, because that path creates absent tables and missing indexes but never alters a column
+  on a table that already exists. Re-provision, or add the column
   yourself. **Only hosts using legal holds are affected**, and a custom `ILegalHoldStore` needs code changes as
   well as schema: the method signature did not change, so it still compiles while keeping the lost update.
 
@@ -122,12 +136,61 @@ One change removes a configuration key, and a host that still sets it is refused
 One change is a compile-level break in code that reads an append's returned version, and it touches no
 stored data:
 
-- **[An append result states its outcome](append-result-outcome.md)** -- `AppendResult` and
-  `CloudAppendResult` gained an `Outcome` discriminator, so a recognised retry is no longer
+- **[An append result states its outcome](append-result-outcome.md)** -- `AppendResult` gained an
+  `Outcome` discriminator, so a recognised retry is no longer
   indistinguishable from a fresh write. **`Success` is unchanged**, so a host that only asks *did it work*
   needs no change. What stops compiling is a `long` receiving `NextExpectedVersion`, which is now `long?`.
   A conflict still reports the **measured** actual version and reports `null` only where no version read
   succeeded -- read the note before adding a null branch, because the two failures differ.
+
+One change is a pure rename with identical signatures, and it touches no stored data:
+
+- **[Archive tombstoning renamed](archive-tombstoning-renamed.md)** -- `DeleteEventsUpToVersionAsync`
+  became `TombstoneArchivedEventsUpToVersionAsync`, and the SQL Server and PostgreSQL
+  `DeleteEventsUpToVersionRequest` types became `TombstoneArchivedEventsRequest`. Every parameter list is
+  unchanged, so it is a find-and-replace -- but it is a compile break, and the page also disambiguates
+  **archive** tombstoning (payload moved to cold storage, data retrievable) from **erasure**
+  tombstoning (data destroyed), which share a word and mean opposite things.
+
+One change renames metric instruments, so it reaches your dashboards rather than your compiler:
+
+- **[Transport metrics are OTel-conventional](transport-metrics-are-otel-conventional.md)** --
+  `dispatch.transport.messages_sent_total`, `messages_received_total`, `send.duration` and
+  `receive.duration` are replaced by the single semantic-convention histogram
+  `messaging.client.operation.duration`, tagged with `messaging.operation.name`. **The unit changed from
+  milliseconds to seconds**, so a latency threshold carried over must be divided by 1000. Nothing in your
+  code stops compiling; a panel or alert on a removed name simply reports no data, which looks identical
+  to a transport that has stopped sending. `TransportMeter`'s nine `public static Record*` methods also
+  left the public surface -- subscribe with `AddTransportMetrics()` instead. Five instruments
+  (`errors_total`, `pending_messages`, `connection_status`, `starts_total`, `stops_total`) are unchanged.
+
+One change moves NUMERIC values on a published enum, and it is the only one here that can fail silently:
+
+- **[Rate-limit algorithm unified](rate-limit-algorithm-unified.md)** -- `MiddlewareRateLimitAlgorithm`
+  and `Excalibur.Security.RateLimitAlgorithm` were two public enums naming the same four algorithms with
+  DIFFERENT numbers, so `1` meant *sliding window* to one subsystem and *token bucket* to the other. They
+  are now one enum, `Excalibur.Dispatch.Resilience.RateLimitAlgorithm`. Member names did not change, so
+  configuring by name needs only a `using`. **Configuring by NUMBER against the dispatch middleware
+  changed meaning** -- every value shifts up by one, and a stale number is still a valid member naming a
+  different algorithm, so nothing errors. The page carries the remap table and recommends names over
+  numbers.
+
+One change moves handler interfaces and provider builder extensions so one `using` reaches each:
+
+- **[Handler and builder namespaces](handler-and-builder-namespaces.md)** -- handler interfaces moved
+  from `Excalibur.Dispatch.Delivery` to `Excalibur.Dispatch`, and provider `Use*` extensions on framework
+  builders moved to `Microsoft.Extensions.DependencyInjection`. Add `using Excalibur.Dispatch;` where a
+  handler name no longer resolves; delete `using Excalibur.Saga.{Oracle,Postgres,SqlServer}.DependencyInjection;`.
+
+One change moves published members from extension methods onto the interface they extend:
+
+- **[Builder methods moved](builder-extension-methods-moved.md)** -- 22 methods across seven provider
+  builders were extension methods on a PUBLIC builder interface whose bodies cast the receiver to the
+  package's own INTERNAL implementation, so implementing the interface yourself compiled and then threw
+  `InvalidCastException` from inside our code. They are now interface members. **Calling them is
+  unchanged** -- an extension and an instance method are invoked identically, so a rebuild suffices.
+  Implementing one of those interfaces now requires the moved members, which is the same requirement
+  arriving at compile time instead of at runtime. The seven `...BuilderExtensions` classes are removed.
 
 One change lands in your own test project rather than in your application, and it touches no stored data:
 
@@ -166,6 +229,18 @@ One change requires a schema migration before your application will start, and o
   naming the members to add — that is the case that tells you. If it does not wire the guard, the new arms
   **silently never run** and your suite stays green over checks that did not execute, which is why the note
   recommends wiring the guard on every derived suite.
+
+Three paths stopped answering a question by scanning every loaded assembly:
+
+- **[Discovery is declared, not ambient](cached-and-streaming-discovery-is-declared.md)** -- The caching
+  middleware reconstructs a cached value as the response type your message declares rather than as the type
+  named on the cache entry, the cache entry's serializer never resolves the stored type name,
+  and the streaming-handler health check reports handlers it resolved from the service provider rather than
+  handler types it found compiled into a loaded assembly. **If you cache values of your declared response
+  type and you register your streaming handlers, nothing changes.** The two cases that do: a polymorphic
+  cached value stored as a concrete type under an interface or abstract response type is no longer served
+  (the dispatch falls through to the handler), and a deployment that registered no streaming handler now
+  reports Degraded instead of Healthy. Each path keeps the scan as an explicit opt-in.
 
 One change is a compile error only for hosts that write their own key-management provider:
 
@@ -277,6 +352,8 @@ Also see **[Migrating to .NET 10](net10-only.md)** if your projects are not yet 
 - **[From MediatR](from-mediatr.md)** -- Drop-in compatibility shim (`Excalibur.Dispatch.Compat.MediatR`) for a mechanical namespace-swap migration with Roslyn code-fixes (`EXMIG####`), plus the canonical-API rewrite path for request/response and notification patterns.
 - **[From MassTransit](from-masstransit.md)** -- Migrate consumers, sagas, and transport configuration to Dispatch equivalents.
 - **[From NServiceBus](from-nservicebus.md)** -- Migrate handlers, sagas, and pipeline behaviors to the Dispatch model.
+- **[From Wolverine](from-wolverine.md)** -- Replace convention-based handlers and `IMessageBus` with handler interfaces, `IDispatcher`, `ICascade` results and middleware, and drop the code-generation step for Native AOT.
+- **[From Brighter](from-brighter.md)** -- Replace `RequestHandlerAsync<T>`, the command processor and handler attributes with handler interfaces, `IDispatcher` and middleware.
 - **[From ASP.NET Eventing Proposal](from-aspnet-eventing-proposal.md)** -- Migrate from the ASP.NET eventing proposal pattern.
 
 ## Framework Migrations

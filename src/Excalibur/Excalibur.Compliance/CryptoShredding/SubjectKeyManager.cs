@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using Excalibur.Compliance.Diagnostics;
 using Excalibur.Compliance.Erasure;
 using Excalibur.Dispatch;
-
-using Microsoft.Extensions.Logging;
 
 namespace Excalibur.Compliance.CryptoShredding;
 
@@ -25,7 +22,7 @@ namespace Excalibur.Compliance.CryptoShredding;
 /// and records attestation before destroying a subject's key through <see cref="IKeyManagementAdmin"/>.
 /// </para>
 /// </remarks>
-internal sealed partial class SubjectKeyManager : ISubjectKeyManager
+internal sealed class SubjectKeyManager : ISubjectKeyManager
 {
     private const string CryptoShredPurpose = "crypto-shred";
 
@@ -45,23 +42,10 @@ internal sealed partial class SubjectKeyManager : ISubjectKeyManager
     private readonly IKeyMintLedger _mintLedger;
 
     /// <summary>
-    /// The logger, required because a FAIL-OPEN step that cannot report is indistinguishable from one that
-    /// succeeded.
-    /// </summary>
-    /// <remarks>
-    /// Confirming a mint deliberately does not fail a consumer's personal-data write, so this log is the
-    /// only way a lost confirmation is ever noticed. Without it the ledger would quietly accumulate pending
-    /// rows and every erasure for those subjects would report a concurrent write with no trail explaining
-    /// why.
-    /// </remarks>
-    private readonly ILogger<SubjectKeyManager> _logger;
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="SubjectKeyManager"/> class.
     /// </summary>
     /// <param name="keyProvider">The key-management provider used to look up and create per-subject keys.</param>
     /// <param name="hasher">The data-subject hasher used to derive stable key handles.</param>
-    /// <param name="logger">The logger used to report a mint confirmation that could not be recorded.</param>
     /// <param name="mintLedger">
     /// The write-ahead mint ledger. It REPLACED the retention registry on this path: the handle is now
     /// derived with no registry read, and this ledger is the enumeration that makes that safe.
@@ -95,13 +79,11 @@ internal sealed partial class SubjectKeyManager : ISubjectKeyManager
     public SubjectKeyManager(
         IKeyManagementProvider keyProvider,
         IDataSubjectHasher hasher,
-        IKeyMintLedger mintLedger,
-        ILogger<SubjectKeyManager> logger)
+        IKeyMintLedger mintLedger)
     {
         _keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
         _hasher = hasher ?? throw new ArgumentNullException(nameof(hasher));
         _mintLedger = mintLedger ?? throw new ArgumentNullException(nameof(mintLedger));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <inheritdoc/>
@@ -168,7 +150,11 @@ internal sealed partial class SubjectKeyManager : ISubjectKeyManager
         // infrastructure fails OPEN is inapplicable. Failing open here mints a key that nothing will ever
         // enumerate, which is the catastrophic direction; a refused write is loud and recoverable. The
         // exception is therefore NOT caught.
-        await _mintLedger.RecordMintIntentAsync(
+        //
+        // THE SAME STEP TESTS THE SEAL AND READS THE SUBJECT'S EPOCH. An erasure that has sealed this subject
+        // refuses the provisioning here, by a named exception the caller can retry on, before anything is
+        // created. The epoch is carried to the validation below.
+        var sealEpoch = await _mintLedger.RecordMintIntentAsync(
             handle.Value,
             tenant,
             _hasher.HashDataSubjectId(subjectId),
@@ -182,8 +168,11 @@ internal sealed partial class SubjectKeyManager : ISubjectKeyManager
         // asked for a rotation, and a subject the design gives one key acquired a version per racing write --
         // on a backend that rotates by minting a new key, one whole key apiece.
         //
-        // CreateKeyIfAbsentAsync is a single operation whose lost race is a no-op yielding the winner's key,
-        // and which never rotates. It also THROWS rather than reporting failure in a result, which repairs
+        // CreateKeyIfAbsentAsync is a single operation which never rotates a key that is already there. On a
+        // backend with an atomic create a lost race is a no-op yielding the winner's key. On one without, calls
+        // that overlap while the key is absent may each create a version: every one stays resolvable, one is
+        // active and the others decrypt-only, and they may carry different generations. It also THROWS rather
+        // than reporting failure in a result, which repairs
         // the other half of the same defect: the discarded KeyRotationResult let a FAILED provisioning return
         // a key handle with no key behind it, so the real error surfaced later, somewhere else, as a missing
         // key. Key material comes from the provider's CSPRNG-backed backend, never from this adapter.
@@ -200,46 +189,21 @@ internal sealed partial class SubjectKeyManager : ISubjectKeyManager
             CryptoShredPurpose,
             cancellationToken).ConfigureAwait(false);
 
-        // CONFIRM THE MINT, AND THIS IS THE STEP THAT MAKES THE WRITE-AHEAD ROW USEFUL TO AN ERASURE.
+        // VALIDATE, AND ONLY THEN RETURN THE KEY. Between the intent above and this line an erasure may have
+        // sealed the subject, enumerated its keys and destroyed the generation the key store just returned.
+        // The store answers in one step whether the subject's epoch is the one read above AND the subject is
+        // unsealed; the epoch moves on every seal, so a seal that came and went is seen. On a refusal the
+        // same step abandons this writer's own pending intent, so nothing is left for an erasure to wait on.
         //
-        // The row above was written BEFORE the key existed, so it could not say whether the key was ever
-        // created. Between those two moments a write is invisible to both observables an erasure has: the
-        // ledger's handle set has not changed since the erasure read it, and the key material reads absent
-        // because it genuinely is not there yet. That state is OBSERVATIONALLY IDENTICAL to a writer that
-        // crashed between its row and its mint -- which is safe, and which an erasure correctly ignores. The
-        // two diverge only after the erasure has signed. So no amount of re-reading the handle set and no
-        // number of material probes can separate them; the row has to record which side of the mint it is
-        // on, and this call is what records it.
-        //
-        // FAIL-OPEN, which is the opposite of the intent write above and deliberately so. The intent write
-        // fails CLOSED because returning without a durable row would let a key exist that nothing
-        // enumerates. This one fails OPEN because a row left pending is conservative in the direction that
-        // matters: it withholds a clean certificate rather than granting one. Failing a consumer's
-        // personal-data write because a confirmation could not be recorded would trade a real write for a
-        // bookkeeping failure, and the key and the row both already exist.
-        //
-        // The cost of a lost confirmation is stated rather than hidden: erasures for this data subject
-        // report a concurrent write until some later mint at the same handle confirms the row. That is
-        // loud and recoverable, which is the trade this whole mechanism is making.
-        try
+        // FAIL-CLOSED, and this replaced a confirmation that failed open. A key returned without this answer
+        // may already have a destruction record, and the value encrypted under it would read back as erased.
+        // So a refusal returns NO key, and a failure to ask is thrown, not logged: both stop the write
+        // before anything is encrypted.
+        if (!await _mintLedger.MarkMintedAsync(keyId, sealEpoch, cancellationToken).ConfigureAwait(false))
         {
-            await _mintLedger.MarkMintedAsync(keyId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogMintConfirmationNotRecorded(keyId, ex);
+            throw SubjectSealedForErasureException.Overtaken(erasureRequestId: null);
         }
 
         return new SubjectKey(keyId, provisioned.Generation);
     }
-
-    [LoggerMessage(
-        ComplianceEventId.CryptoShreddingMintConfirmationNotRecorded,
-        LogLevel.Error,
-        "The key at handle {KeyHandle} was created but its mint confirmation could not be recorded, so the "
-        + "ledger row stays pending. The write SUCCEEDED and the key and the row both exist; the consequence "
-        + "is that erasures for this data subject report a concurrent write until a later mint at this handle "
-        + "confirms the row. Failing the write instead would trade a real personal-data write for a "
-        + "bookkeeping failure")]
-    private partial void LogMintConfirmationNotRecorded(string keyHandle, Exception exception);
 }

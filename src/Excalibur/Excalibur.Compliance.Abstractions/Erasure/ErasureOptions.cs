@@ -34,9 +34,41 @@ public sealed class ErasureOptions
 	public TimeSpan MaximumGracePeriod { get; set; } = TimeSpan.FromDays(30);
 
 	/// <summary>
-	/// Gets or sets whether to automatically discover personal data.
+	/// Gets or sets how long a request may wait for the deployment's retention views to converge before
+	/// it is recorded as awaiting that convergence rather than silently re-polled.
+	/// </summary>
+	/// <value>Seven days by default.</value>
+	/// <remarks>
+	/// <para>
+	/// <b>Measured from when the erasure was REQUESTED, not from when an instance first noticed it was
+	/// behind.</b> That is deliberate: a data subject's erasure deadline runs from their request, so this
+	/// bound and the controller's legal obligation share one clock instead of inventing a second one. It
+	/// also cannot be reset by a poll, because the request instant is written once at creation.
+	/// </para>
+	/// <para>
+	/// <b>Two constraints bind the value, and the default satisfies both with margin.</b> It must
+	/// comfortably exceed the longest plausible rolling deploy, because withholding DURING such a deploy
+	/// is the correct behaviour and must not be cut short. And it must sit far inside the statutory
+	/// response window, so that when it elapses a controller still has ample time to act. Erring long is
+	/// the safer direction: while withheld the request stays visible to anyone listing pending erasures,
+	/// so a long bound delays a report rather than losing anything, where a short one produces a
+	/// premature one.
+	/// </para>
+	/// </remarks>
+	public TimeSpan RetentionConvergenceWindow { get; set; } = TimeSpan.FromDays(7);
+
+
+	/// <summary>
+	/// Gets or sets whether an erasure runs the data-inventory step.
 	/// Default: true.
 	/// </summary>
+	/// <remarks>
+	/// This gates whether <c>IDataInventoryService.DiscoverAsync</c> is CALLED during an erasure. It does
+	/// not make locations discoverable: discovery reports the locations a consumer has REGISTERED, and a
+	/// store that was never registered is invisible to it whatever this is set to. Turning it off means an
+	/// erasure proceeds without consulting the inventory at all, so nothing establishes which locations
+	/// were covered -- leave it on unless another mechanism answers that question.
+	/// </remarks>
 	public bool EnableAutoDiscovery { get; set; } = true;
 
 	/// <summary>
@@ -55,47 +87,11 @@ public sealed class ErasureOptions
 	public bool KeyShredOnlyErasure { get; set; }
 
 	/// <summary>
-	/// Gets or sets whether to require verification before issuing certificate.
-	/// Default: true.
-	/// </summary>
-	public bool RequireVerification { get; set; } = true;
-
-	/// <summary>
 	/// Gets or sets the verification methods to use.
 	/// Default: AuditLog | KeyManagementSystem.
 	/// </summary>
 	public VerificationMethod VerificationMethods { get; set; } =
 		VerificationMethod.AuditLog | VerificationMethod.KeyManagementSystem;
-
-	/// <summary>
-	/// Gets or sets whether to notify data subject upon completion.
-	/// Default: true.
-	/// </summary>
-	public bool NotifyOnCompletion { get; set; } = true;
-
-	/// <summary>
-	/// Gets or sets whether to allow emergency immediate erasure (bypasses grace period).
-	/// Requires elevated permissions.
-	/// Default: false.
-	/// </summary>
-	public bool AllowImmediateErasure { get; set; }
-
-	/// <summary>
-	/// Gets or sets a value indicating whether this deployment operates no legal holds, so erasure may run
-	/// without a legal-hold service (default: <see langword="false"/>).
-	/// </summary>
-	/// <value>
-	/// <see langword="true"/> to declare that no legal holds exist and erasure need not consult any;
-	/// otherwise <see langword="false"/>.
-	/// </value>
-	/// <remarks>
-	/// Erasure skips the legal-hold check when no legal-hold service is registered. That is correct for a
-	/// deployment with no holds and irreversible for one that has them, so the absence must be declared
-	/// rather than inferred: with this left <see langword="false"/> and no legal-hold service registered,
-	/// startup fails instead of erasing past holds nobody checked. Setting it accepts that erasure requests
-	/// will not be blocked by any hold.
-	/// </remarks>
-	public bool OperatesNoLegalHolds { get; set; }
 
 	/// <summary>
 	/// Gets or sets retention-related options (certificate retention, signing keys).
@@ -119,18 +115,6 @@ public sealed class ErasureRetentionOptions
 	/// Default: 7 years (regulatory requirement).
 	/// </summary>
 	public TimeSpan CertificateRetentionPeriod { get; set; } = TimeSpan.FromDays(365 * 7);
-
-	/// <summary>
-	/// Gets or sets an identifier for the certificate signing key, for a host's own key-management
-	/// bookkeeping. <strong>The framework does not read it.</strong>
-	/// </summary>
-	/// <remarks>
-	/// Setting this does not select, fetch or rotate a key, and leaving it unset changes nothing.
-	/// Certificate signing uses the key bytes in <see cref="SigningKey"/> and only those; supply them
-	/// from your key-management system. This property is carried on the options so a host can record
-	/// which of its own keys those bytes came from.
-	/// </remarks>
-	public string? SigningKeyId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the HMAC-SHA256 signing key for certificate signatures.

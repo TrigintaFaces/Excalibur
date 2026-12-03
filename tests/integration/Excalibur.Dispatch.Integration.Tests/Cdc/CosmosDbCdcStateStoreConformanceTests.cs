@@ -1,6 +1,8 @@
 ﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Tests.Shared.Fixtures;
+
 using Excalibur.Cdc.CosmosDb;
 using Excalibur.Testing.Conformance;
 
@@ -33,6 +35,11 @@ public sealed class CosmosDbCdcContainerFixture : ContainerFixtureBase
 
 	private CosmosDbContainer? _container;
 	private CosmosClient? _client;
+	private CosmosClient? _stjClient;
+
+	/// <summary>Gets a client using System.Text.Json, as the change feed processors require.</summary>
+	public CosmosClient SystemTextJsonClient => _stjClient
+		?? throw new InvalidOperationException("Container not initialized");
 
 	/// <summary>
 	/// Gets the emulator-facing client handed to every store this suite builds.
@@ -67,9 +74,10 @@ public sealed class CosmosDbCdcContainerFixture : ContainerFixtureBase
 	{
 		_container = new CosmosDbBuilder()
 			// Pinned by digest, not tag: a tag is mutable, so a later run can silently receive a different
-			// image than the one this suite's evidence was measured on. Same digest already used by this
-			// project's CosmosDb EventStore telemetry fixture.
-			.WithImage("mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:a8b93e25520e999d867ed3949e7de7f4ff3ddab23ca95fa6f90230de5dd9729b")
+			// image than the one this suite's evidence was measured on. This is release vnext-EN20261123: the
+			// all-versions-and-deletes change feed is served from the October 2026 emulator onwards, and the
+			// July image this fixture used before delivers nothing for it.
+			.WithImage("mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:c274ac17c19a5f74dbadbc99f259bc49a8640a03f6789f54d7f76cbfc33ff6b6")
 			.WithName($"cosmosdb-cdc-conformance-{Guid.NewGuid():N}")
 			.WithCleanUp(true)
 			.Build();
@@ -83,6 +91,16 @@ public sealed class CosmosDbCdcContainerFixture : ContainerFixtureBase
 			.WithHttpClientFactory(() => _container.HttpClient)
 			.Build();
 
+		// The change feed processors read FeedIterator<JsonDocument>, which only a System.Text.Json client
+		// can materialise; the default client above is Newtonsoft.
+		_stjClient = new CosmosClientBuilder(_container.GetConnectionString())
+			.WithConnectionModeGateway()
+			.WithRequestTimeout(TimeSpan.FromSeconds(120))
+			.WithThrottlingRetryOptions(TimeSpan.FromSeconds(30), 9)
+			.WithHttpClientFactory(() => _container.HttpClient)
+			.WithSystemTextJsonSerializerOptions(new System.Text.Json.JsonSerializerOptions())
+			.Build();
+
 		// The store provisions its container but never its database -- it calls GetDatabase and creates only
 		// the container beneath it, so an absent database surfaces as a 404 from every arm. Creating it here
 		// is the fixture supplying what a real deployment supplies; a store that created databases would be
@@ -92,9 +110,9 @@ public sealed class CosmosDbCdcContainerFixture : ContainerFixtureBase
 		{
 			try
 			{
-				_ = await _client.CreateDatabaseIfNotExistsAsync(
+				_ = await CosmosTransientFailure.ExecuteAsync(() => _client.CreateDatabaseIfNotExistsAsync(
 					DatabaseId,
-					cancellationToken: cancellationToken).ConfigureAwait(false);
+					cancellationToken: cancellationToken)).ConfigureAwait(false);
 				break;
 			}
 			catch (CosmosException) when (attempt < DatabaseCreateAttempts)
@@ -112,6 +130,7 @@ public sealed class CosmosDbCdcContainerFixture : ContainerFixtureBase
 	protected override async Task DisposeContainerAsync(CancellationToken cancellationToken)
 	{
 		_client?.Dispose();
+		_stjClient?.Dispose();
 
 		if (_container is not null)
 		{

@@ -201,10 +201,41 @@ public interface IChangeFeedCheckpointStore
     // Returns the last persisted token, or null if none checkpointed yet.
     Task<string?> LoadAsync(string subscriptionId, CancellationToken cancellationToken);
 
-    // Persists the latest token, overwriting any prior value.
-    Task SaveAsync(string subscriptionId, string continuationToken, CancellationToken cancellationToken);
+    // Persists newContinuationToken only while the store still holds expectedContinuationToken
+    // (null = no checkpoint stored yet). Returns Superseded, having written nothing, otherwise.
+    Task<CheckpointAdvanceOutcome> AdvanceAsync(
+        string subscriptionId,
+        string? expectedContinuationToken,
+        string newContinuationToken,
+        CancellationToken cancellationToken);
 }
 ```
+
+`AdvanceAsync` is a compare-and-set, not a write. Two instances of one subscription, or one that paused
+and resumed, would otherwise replace a newer token with an older one, and every change between the two
+would be delivered again after the next restart. Your implementation must make the comparison and the
+write a single atomic step in the backing store (a conditional `UPDATE ... WHERE token = @expected`, a
+Redis script, an ETag-conditional replace) and compare tokens ordinally. `CheckpointAdvanceOutcome` is in
+the `Excalibur.EventSourcing.Subscriptions` namespace.
+
+`LoadAsync` must return exactly the token that was last accepted, with no trimming or other
+normalisation, and `null` (never an empty string) when nothing is stored. An expected token with nothing
+stored is `Superseded`; a new token equal to the expected one is accepted; an empty expected token is
+rejected with `ArgumentException`. No conformance kit ships for this contract, so test your store with
+several concurrent `AdvanceAsync` calls stating the same expected token: exactly one may be accepted.
+
+The checkpoint key identifies the reader: the database id and container id, and for
+`CosmosDbChangeFeedSubscription<TDocument>` also the document type. Subscriptions over one container
+with different document types keep separate checkpoints. Two subscriptions with the same identity are
+one reader.
+
+When a built-in subscription's advance is superseded, it logs an error, stops, and `ReadChangesAsync`
+throws `ChangeFeedCheckpointSupersededException` (an `InvalidOperationException` in
+`Excalibur.Data.CloudNative`, carrying the `CheckpointKey`): another reader holds the current position.
+It does not retry the write. The page it had just delivered was probably also delivered by the other
+reader, so handlers must be idempotent. Run one instance per subscription; if you run more, treat that
+exception as "another instance is active", and start (or, for the event-store subscription, re-create)
+the subscription to resume from the stored checkpoint.
 
 :::note Scope
 Durable continuation covers the **pull-model** change-feed subscriptions (the data provider, outbox,

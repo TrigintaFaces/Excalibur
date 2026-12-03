@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Messaging;
@@ -25,38 +26,21 @@ namespace Excalibur.Dispatch.Validation.Context;
 /// <param name="logger"> The logger for diagnostic output. </param>
 /// <param name="options"> Configuration options for the middleware. </param>
 /// <param name="customValidators"> Optional collection of custom validators. </param>
+/// <param name="meterFactory"> The container's meter factory; when null, no validation metrics are recorded. </param>
 public sealed partial class ContextValidationMiddleware(
 	IContextValidator contextValidator,
 	ILogger<ContextValidationMiddleware> logger,
 	IOptions<ContextValidationOptions> options,
-	IEnumerable<IContextValidator>? customValidators = null) : IDispatchMiddleware
+	IEnumerable<IContextValidator>? customValidators = null,
+	IMeterFactory? meterFactory = null) : IDispatchMiddleware
 {
 	private const string MetricsPrefix = "dispatch.context.validation";
-	private static readonly Meter Meter = new("Excalibur.Dispatch.Messaging.ContextValidation", "1.0.0");
+	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
+	// so its instruments are created once per factory (a startup cost), never once per message.
+	private static readonly ConditionalWeakTable<IMeterFactory, Instruments> InstrumentsByFactory = new();
 
-	/// <summary>
-	/// Metrics instruments.
-	/// </summary>
-	private static readonly Counter<long> ValidationSuccessCounter = Meter.CreateCounter<long>(
-		$"{MetricsPrefix}.success",
-		description: "Count of successful context validations");
-
-	private static readonly Counter<long> ValidationFailureCounter = Meter.CreateCounter<long>(
-		$"{MetricsPrefix}.failure",
-		description: "Count of failed context validations");
-
-	private static readonly Counter<long> FieldsMissingCounter = Meter.CreateCounter<long>(
-		$"{MetricsPrefix}.fields.missing",
-		description: "Count of missing required fields");
-
-	private static readonly Counter<long> FieldsCorruptedCounter = Meter.CreateCounter<long>(
-		$"{MetricsPrefix}.fields.corrupted",
-		description: "Count of corrupted fields detected");
-
-	private static readonly Histogram<double> ValidationDurationHistogram = Meter.CreateHistogram<double>(
-		$"{MetricsPrefix}.duration",
-		unit: "ms",
-		description: "Duration of context validation in milliseconds");
+	private readonly Instruments? _instruments =
+		meterFactory is null ? null : InstrumentsByFactory.GetValue(meterFactory, static factory => new Instruments(factory));
 
 	private readonly IContextValidator _contextValidator = contextValidator ?? throw new ArgumentNullException(nameof(contextValidator));
 	private readonly ILogger<ContextValidationMiddleware> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -125,7 +109,7 @@ public sealed partial class ContextValidationMiddleware(
 			LogContextValidationError(ex, context.MessageId ?? "unknown");
 
 			// Record failure metric
-			ValidationFailureCounter.Add(
+			_instruments?.Failure.Add(
 				1,
 				new KeyValuePair<string, object?>("reason", "exception"),
 				new KeyValuePair<string, object?>("exception_type", ex.GetType().Name));
@@ -165,14 +149,14 @@ public sealed partial class ContextValidationMiddleware(
 
 		var failureReason = MergeFailureReasons(first.FailureReason, second.FailureReason);
 
-		return new ContextValidationResult
-		{
-			IsValid = false,
-			FailureReason = failureReason,
-			MissingFields = [.. missingFields],
-			CorruptedFields = [.. corruptedFields],
-			Details = details,
-		};
+		// The merged result keeps the stricter of the two severities. It used to be built without one, which
+		// reported every merged failure as informational whatever its parts had said.
+		return ContextValidationResult.FailureWithDetails(
+			failureReason,
+			missingFields,
+			corruptedFields,
+			details,
+			first.Severity > second.Severity ? first.Severity : second.Severity);
 	}
 
 	private static string MergeFailureReasons(string? firstReason, string? secondReason)
@@ -196,25 +180,25 @@ public sealed partial class ContextValidationMiddleware(
 	/// <summary>
 	/// Records metrics for the validation operation.
 	/// </summary>
-	private static void RecordMetrics(ContextValidationResult result, double durationMs)
+	private void RecordMetrics(ContextValidationResult result, double durationMs)
 	{
 		// Record duration
-		ValidationDurationHistogram.Record(durationMs);
+		_instruments?.Duration.Record(durationMs);
 
 		if (result.IsValid)
 		{
-			ValidationSuccessCounter.Add(1);
+			_instruments?.Success.Add(1);
 		}
 		else
 		{
-			ValidationFailureCounter.Add(
+			_instruments?.Failure.Add(
 				1,
 				new KeyValuePair<string, object?>("reason", NormalizeFailureReason(result.FailureReason)));
 
 			// Record field-level metrics
 			if (result.MissingFields.Count > 0)
 			{
-				FieldsMissingCounter.Add(
+				_instruments?.FieldsMissing.Add(
 					result.MissingFields.Count,
 					new KeyValuePair<string, object?>(
 						"field_count_bucket",
@@ -223,7 +207,7 @@ public sealed partial class ContextValidationMiddleware(
 
 			if (result.CorruptedFields.Count > 0)
 			{
-				FieldsCorruptedCounter.Add(
+				_instruments?.FieldsCorrupted.Add(
 					result.CorruptedFields.Count,
 					new KeyValuePair<string, object?>(
 						"field_count_bucket",
@@ -317,8 +301,8 @@ public sealed partial class ContextValidationMiddleware(
 			string.Join(", ", result.MissingFields),
 			string.Join(", ", result.CorruptedFields));
 
-		// Log additional details if debug logging is enabled
-		if (result.Details.Count > 0)
+		// The details can carry the offending field values, so they are logged only when asked for.
+		if (_options.EnableDetailedDiagnostics && result.Details.Count > 0)
 		{
 			foreach (var detail in result.Details)
 			{
@@ -344,4 +328,32 @@ public sealed partial class ContextValidationMiddleware(
 	[LoggerMessage(MiddlewareEventId.ContextValidationError, LogLevel.Error,
 		"Context validation error for message {MessageId}")]
 	private partial void LogContextValidationError(Exception ex, string messageId);
+
+	private sealed class Instruments
+	{
+		[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+			Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+		internal Instruments(IMeterFactory meterFactory)
+		{
+			var meter = meterFactory.Create("Excalibur.Dispatch.Messaging.ContextValidation", "1.0.0");
+			Success = meter.CreateCounter<long>($"{MetricsPrefix}.success", description: "Count of successful context validations");
+			Failure = meter.CreateCounter<long>($"{MetricsPrefix}.failure", description: "Count of failed context validations");
+			FieldsMissing = meter.CreateCounter<long>($"{MetricsPrefix}.fields.missing", description: "Count of missing required fields");
+			FieldsCorrupted = meter.CreateCounter<long>($"{MetricsPrefix}.fields.corrupted", description: "Count of corrupted fields detected");
+			Duration = meter.CreateHistogram<double>(
+				$"{MetricsPrefix}.duration",
+				unit: "ms",
+				description: "Duration of context validation in milliseconds");
+		}
+
+		internal Counter<long> Success { get; }
+
+		internal Counter<long> Failure { get; }
+
+		internal Counter<long> FieldsMissing { get; }
+
+		internal Counter<long> FieldsCorrupted { get; }
+
+		internal Histogram<double> Duration { get; }
+	}
 }

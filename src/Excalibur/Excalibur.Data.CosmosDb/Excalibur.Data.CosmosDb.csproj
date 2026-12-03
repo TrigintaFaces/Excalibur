@@ -8,6 +8,7 @@
     <!-- AOT: NOT compatible. Microsoft.Azure.Cosmos uses reflection for document serialization. -->
     <IsAotCompatible>false</IsAotCompatible>
     <AzureCosmosDisableNewtonsoftJsonCheck>true</AzureCosmosDisableNewtonsoftJsonCheck>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.CosmosDb.Tests" />
@@ -15,11 +16,13 @@
     <InternalsVisibleTo Include="Excalibur.Cdc.CosmosDb" />
     <InternalsVisibleTo Include="Excalibur.Inbox.CosmosDb" />
     <InternalsVisibleTo Include="Excalibur.Saga.CosmosDb" />
-    <!-- the sibling Cosmos packages (EventSourcing.CosmosDb / Outbox.CosmosDb) share the
-         change-feed durability default via the PUBLIC AddCosmosDbChangeFeedDurabilityDefaults
-         registration contract — a deliberate, versioned cross-package surface, NOT InternalsVisibleTo
-         leakage. No production InternalsVisibleTo is needed here (the InMemory store itself stays
-         internal; only the registration entry point is public). -->
+    <!-- The sibling change-feed subscriptions share the internal ChangeFeedCheckpointCursor, so the
+         compare-and-set bookkeeping exists once. It is an implementation detail and stays internal. -->
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.CosmosDb" />
+    <InternalsVisibleTo Include="Excalibur.Outbox.CosmosDb" />
+    <!-- The same packages share the change-feed durability default via the PUBLIC
+         AddCosmosDbChangeFeedDurabilityDefaults registration contract; the InMemory store itself stays
+         internal and only the registration entry point is public. -->
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Cosmos" />

@@ -55,7 +55,7 @@ public sealed class DelegatingEventStoreShould
 	public async Task DelegateAppendAsync_ToInner()
 	{
 		// Arrange
-		var events = Array.Empty<IDomainEvent>();
+		var events = Array.Empty<Excalibur.EventSourcing.EventData>();
 		var expected = AppendResult.CreateSuccess(1, 0, 0);
 #pragma warning disable CA2012
 		A.CallTo(() => _inner.AppendAsync("agg-1", "type", events, 0L, A<CancellationToken>._))
@@ -193,7 +193,7 @@ public sealed class DelegatingEventStoreShould
 			new(Array.Empty<StoredEvent>());
 
 		public ValueTask<AppendResult> AppendAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events, long expectedVersion,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events, long expectedVersion,
 			CancellationToken cancellationToken) =>
 			new(AppendResult.CreateSuccess(1, 0, 0));
 	}
@@ -232,7 +232,7 @@ public sealed class DelegatingEventStoreShould
 			new(Array.Empty<StoredEvent>());
 
 		public ValueTask<AppendResult> AppendAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events, long expectedVersion,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events, long expectedVersion,
 			CancellationToken cancellationToken) =>
 			new(AppendResult.CreateSuccess(1, 0, 0));
 	}

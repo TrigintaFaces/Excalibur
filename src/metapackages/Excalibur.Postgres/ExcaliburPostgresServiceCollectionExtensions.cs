@@ -4,7 +4,6 @@
 using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Postgres;
-using Excalibur.Saga.Postgres.DependencyInjection;
 
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Middleware.Inbox;

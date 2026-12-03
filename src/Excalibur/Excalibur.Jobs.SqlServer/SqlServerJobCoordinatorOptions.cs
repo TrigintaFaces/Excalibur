@@ -21,20 +21,18 @@ public sealed class SqlServerJobCoordinatorOptions
 	public string SchemaName { get; set; } = "Jobs";
 
 	/// <summary>
-	/// Gets or sets the default lock timeout for distributed job locks.
-	/// </summary>
-	/// <value>The lock timeout. Defaults to 30 seconds.</value>
-	public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(30);
-
-	/// <summary>
 	/// Gets or sets the instance registration TTL for heartbeat-based expiry.
 	/// </summary>
 	/// <value>The instance TTL. Defaults to 5 minutes.</value>
 	public TimeSpan InstanceTtl { get; set; } = TimeSpan.FromMinutes(5);
 
 	/// <summary>
-	/// Gets or sets the completion record retention period.
+	/// Gets or sets how long a job completion record is kept.
 	/// </summary>
+	/// <remarks>
+	/// Each time a completion is reported, the coordinator first deletes the completion records older than
+	/// this period, so the completions table stays bounded by the reporting rate times the retention.
+	/// </remarks>
 	/// <value>The completion retention period. Defaults to 1 hour.</value>
 	public TimeSpan CompletionRetention { get; set; } = TimeSpan.FromHours(1);
 }

@@ -16,7 +16,23 @@ review by qualified legal and compliance professionals. See the [Compliance Disc
 
 Crypto-shredding erases personal data by destroying the key it was encrypted with rather than by overwriting every stored record. `Excalibur.Compliance` implements this at the **field level, per data subject**: each subject's `[PersonalData]` fields are encrypted under a dedicated per-subject key, and destroying that one key renders **every field encrypted under that key** permanently unrecoverable — while every other subject's data stays intact.
 
-This is the encryption/key layer that makes the right-to-erasure cheap: you do not have to visit and mutate every store that holds a subject's annotated fields. You erase the subject's key once, and every ciphertext produced under that key becomes undecryptable.
+The annotation alone does not encrypt anything. **`[PersonalData]` causes encryption on one path: an
+event written through the event store, once `AddEventSourcingCryptoShredding()` is registered**, and
+only for writable `string` and `byte[]` members of an event type that also declares a `[DataSubjectId]`.
+An event type whose `[PersonalData]` member cannot be encrypted — no `[DataSubjectId]` on the type, or
+a member of another type — is refused at start-up and at the write, naming the type and the member;
+`services.StorePersonalDataUnencrypted<TEvent>()` accepts storing that one type in the clear.
+
+| Path | `[PersonalData]` member at rest, with crypto-shredding registered |
+|---|---|
+| Event store | Encrypted per data subject, or refused by name, or accepted per type |
+| Snapshot store, outbox payload, inbox payload | Whole payload encrypted under one configured key, not a subject's |
+| Projection store | **In the clear.** Only `[EncryptedField]` and `[Sensitive]` members are encrypted, and only after `AddProjectionEncryption<T>()` |
+| Saga state, dead-letter stores, scheduled messages, cached results, claim-check payloads, materialized views, message headers and metadata, messages sent to a broker | **In the clear, and nothing refuses it** |
+| Anything you persist with your own code | **In the clear** |
+
+This is the encryption/key layer that makes the right-to-erasure cheap: you do not have to visit and mutate every store that holds a subject's annotated fields. You erase the subject's key once, and every ciphertext produced under that key becomes undecryptable. **Read models are the exception** — see
+[what crypto-shredding does not reach](#what-crypto-shredding-does-not-reach-your-read-models).
 
 :::info Scope of this capability
 This capability provides **per-subject field-level crypto-shredding**: the per-subject key lifecycle, the field encryptor, and the record-level field cryptor. Applying erasure across every persistence store your application uses (the store-application layer) is a separate concern — see [GDPR Erasure](./gdpr-erasure.md) for the orchestration, grace period, coverage model, and certificates.
@@ -51,9 +67,18 @@ Every registration below uses `TryAdd`, so a consumer registration wins.
 
 | Service | Role |
 |---------|------|
-| `ISubjectKeyManager` | Scoped. Resolves the key handle protecting a subject's data in a given retention scope, minting one if it does not exist. It does **not** destroy keys — destruction is an erasure operation, and `IErasureService` owns it so legal holds are honoured first. |
-| `IFieldEncryptor` | Scoped. Encrypts a single value under the key selected for a subject and a retention scope; decrypts an envelope. |
-| `SubjectFieldCryptor` | Scoped. Encrypts/decrypts all `[PersonalData]` fields of a record under the key selected for the record's data subject and the aggregate type it is stored inside. |
+| `ISubjectKeyManager` | Singleton. Resolves the key handle protecting a subject's data in a given retention scope, minting one if it does not exist. It does **not** destroy keys — destruction is an erasure operation, and `IErasureService` owns it so legal holds are honoured first. |
+| `IFieldEncryptor` | Singleton. Encrypts a single value under the key selected for a subject and a retention scope; decrypts an envelope. |
+| `SubjectFieldCryptor` | Singleton. Encrypts/decrypts all `[PersonalData]` fields of a record under the key selected for the record's data subject and the aggregate type it is stored inside. |
+:::note Why these three are singletons and not scoped
+They hold no per-request state: each resolves a key handle or transforms a value and keeps nothing
+between calls. Registering them scoped was a defect rather than a design — a singleton that
+composes them, such as an event store wrapped by the encrypting decorator, would then capture a
+scoped instance for the process lifetime, and a host with scope validation enabled (the default in
+Development) refuses to start at all. If you replace one of these with your own implementation,
+keep it stateless and register it singleton; a scoped replacement reintroduces that failure.
+:::
+
 | `IDataSubjectHasher` | Pseudonymizes raw subject identifiers before they reach the key store. **Registered by this call** — you supply the pepper through `Configure<DataSubjectHashingOptions>`. |
 | `IErasureRetentionRegistry` | The declared erasure retentions, which decide whether a value resolves to the subject's own key or to a retained record's key. Registered empty if you declare none, because an *absent* registry would be a second answer to the same question rather than a value meaning "none declared". |
 
@@ -167,7 +192,7 @@ and the default/untenanted pair. Its in-memory fixtures demonstrate the public f
 they do not establish durable recovery or cloud-provider behavior.
 - **`DecryptFieldsAsync`** reverses the process. A field whose key generation the **destruction ledger holds a record for** decrypts to `null` (a tombstone), leaving the rest of the record intact so an aggregate still loads with its non-personal fields. A key that merely cannot be found is not a tombstone — see [the read path](#fail-closed-field-protection) below.
 - **`EncryptFieldsAsync` is idempotent, so retrying a failed write is safe.** It mutates the record in place, so a write that fails *after* it returns leaves you holding a record whose fields are already envelopes. Calling it again on that same instance re-encrypts nothing: a field already carrying an envelope is left as it is, and the stored value still decrypts in a single pass to the original data. You do not have to reload the record or track whether encryption already ran before retrying a transient persistence fault. A field that carries **no** envelope is always encrypted, so a record written before you adopted this capability is protected on its next write rather than skipped.
-- A record whose type carries **no `[DataSubjectId]` property** is left untouched — per-subject protection is additive over any existing at-rest encryption. A record that **declares** a data subject whose identifier is null or blank is **rejected with an `EncryptionException`**: it has `[PersonalData]` fields and no key under which to protect them, so proceeding would persist plaintext personal data.
+- A record whose type carries **neither attribute** is left untouched. A record whose type carries `[PersonalData]` and **no `[DataSubjectId]` property**, or carries `[PersonalData]` on a member that is not a writable `string` or `byte[]`, is **rejected with an `EncryptionException`** naming the type and the member, unless the type was declared with `StorePersonalDataUnencrypted<T>()`. A record that **declares** a data subject whose identifier is null or blank is **rejected with an `EncryptionException`**: it has `[PersonalData]` fields and no key under which to protect them, so proceeding would persist plaintext personal data.
 
 Under the hood, `ISubjectKeyManager` mints per-subject keys as **AES-256-GCM** keys. Key material is always produced by the key-management provider's cryptographically-secure RNG — never from `Guid` or `Random`. Raw subject identifiers are pseudonymized through `IDataSubjectHasher` before they are used as key handles, so they never reach the key store.
 
@@ -337,6 +362,28 @@ public sealed class SubjectEraser(IErasureService erasure)
 `RequestErasureAsync` files the request and returns immediately. The returned `ErasureResult` carries `ScheduledExecutionTime` (when the configured grace period elapses) and, if the subject is under a legal hold, the `BlockingHold` that is holding the erasure. Execution is performed by the erasure scheduler, which is a **separate registration**: call `AddErasureScheduler()` alongside `AddGdprErasure(...)`. Without it, requests are persisted and scheduled and **never execute**. The scheduler runs the request once the grace period expires and no hold applies; destroying the subject's key is part of that execution. The subject's own key handle is destroyed **even when the data inventory does not enumerate it**, so the crypto-shred does not depend on inventory coverage.
 
 Because erasure is a single key destruction, every field and record encrypted under that subject's key becomes undecryptable at once — no per-record mutation is required for the encrypted values. Once destroyed, all data encrypted under that key is permanently unrecoverable. Fields written under a **declared retention's** handle are the exception, and they stay readable for the declared period; the erasure record names each retention that narrowed it, with its legal basis, justification and period.
+
+### What crypto-shredding does NOT reach: your read models
+
+**Destroying a subject's key does not render that subject's projection rows unreadable, and you must not
+design an erasure around the assumption that it does.** Projection field encryption resolves its key
+scoped by TENANT, while the shred handle is scoped by SUBJECT. A tenant key is shared with your other
+subjects and an erasure must not destroy it, so there is no key whose destruction makes one subject's
+projection row unreadable while everyone else's stays readable. Subject-scoped projection field
+encryption is a capability this framework does not have.
+
+Erasure reaches read models a different way, and it is narrower than shredding:
+
+- a projection keyed on the **aggregate id** is **cleared per aggregate** as part of the erasure;
+- a projection registered `TransactionalInline`, or any projection under a **selective** erasure scope,
+  is **not** cleared — it is NAMED in the erasure result, and a named projection is an error, so the
+  request cannot reach `Completed` while it stands;
+- an `Ephemeral` projection stores nothing and is replayed on demand, so a tombstoned stream already
+  yields a clean result.
+
+So the gap is real and it is never reported to you as success. Clearing the rows in the second bullet is
+yours to drive — see [GDPR Erasure](./gdpr-erasure.md) for the remedy and its caveats.
+
 
 ## What's Next
 

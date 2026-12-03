@@ -39,12 +39,41 @@ public sealed class AuthorizationWiringSurvivesChainingShould
 	}
 
 	[Fact]
+	public async Task FailStartupWhenASecondBuilderWiresAuthorizationWithTheFeatureDisabled()
+	{
+		// SAFETY, and the case the arm below does not reach. A convenience registration builds FIRST and
+		// sets DispatchBuilderState.IsBuilt, so the second AddDispatch returns before the
+		// registration-time guard in Build() ever runs. If the start-up validator is the real enforcement
+		// -- it reads the SHARED builder state, which the second builder wrote into -- this still fails
+		// loud. If it is not, authorization is silently dropped and a middleware that does not run looks
+		// exactly like one that ran and permitted.
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+		// The core middleware delegates to a consumer-supplied service; without one, startup is refused for that reason instead.
+		_ = services.AddSingleton(A.Fake<IAuthorizationService>());
+		_ = services.AddDefaultDispatchPipelines();
+		_ = services.AddDispatch(static d => d.WithOptions(static o => o.Features.EnableAuthorization = false))
+			.UseAuthorization();
+
+		using var provider = services.BuildServiceProvider();
+
+		var failure = await StartHostAsync(provider);
+
+		failure.ShouldNotBeNull(
+			"authorization was wired by a second builder while its feature is disabled, so the stage would "
+			+ "be dropped and authorization-required messages would reach handlers unauthorized");
+		failure.Message.ShouldContain("EnableAuthorization");
+	}
+
+	[Fact]
 	public async Task FailStartupWhenAuthorizationIsChainedOnWithTheFeatureDisabled()
 	{
 		// SAFETY. This is the arm that was RED: the middleware is added after the registration-time guard
 		// has already run, so nothing caught it and the misconfiguration reached a running host.
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		// The core middleware delegates to a consumer-supplied service; without one, startup is refused for that reason instead.
+		_ = services.AddSingleton(A.Fake<IAuthorizationService>());
 		_ = services.AddDispatch(static d => d.WithOptions(static o => o.Features.EnableAuthorization = false))
 			.UseAuthorization();
 
@@ -65,6 +94,8 @@ public sealed class AuthorizationWiringSurvivesChainingShould
 		// making every authorized composition unstartable.
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		// The core middleware delegates to a consumer-supplied service; without one, startup is refused for that reason instead.
+		_ = services.AddSingleton(A.Fake<IAuthorizationService>());
 		_ = services.AddDispatch(static d => d.WithOptions(static o => o.Features.EnableAuthorization = true))
 			.UseAuthorization();
 

@@ -52,6 +52,7 @@ public static class DispatchTelemetryServiceCollectionExtensions
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DispatchTelemetryOptions>, DispatchTelemetryOptionsValidator>());
 
 		// Register core telemetry components
+		_ = services.AddMetrics();
 		services.TryAddSingleton<IDispatchTelemetryProvider, DispatchTelemetryProvider>();
 
 		return services;
@@ -79,28 +80,11 @@ public static class DispatchTelemetryServiceCollectionExtensions
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DispatchTelemetryOptions>, DispatchTelemetryOptionsValidator>());
 
 		// Register core telemetry components
+		_ = services.AddMetrics();
 		services.TryAddSingleton<IDispatchTelemetryProvider, DispatchTelemetryProvider>();
 
 		return services;
 	}
-
-	/// <summary>
-	/// Adds Dispatch telemetry with production-optimized configuration.
-	/// </summary>
-	/// <param name="services"> The service collection to add services to. </param>
-	/// <returns> The service collection for chaining. </returns>
-	/// <exception cref="ArgumentNullException"> Thrown when services is null. </exception>
-	public static IServiceCollection AddDispatchTelemetryForProduction(this IServiceCollection services) =>
-		services.AddDispatchTelemetry(options => DispatchTelemetryOptions.CreateProductionProfile().CopyTo(options));
-
-	/// <summary>
-	/// Adds Dispatch telemetry with development-optimized configuration.
-	/// </summary>
-	/// <param name="services"> The service collection to add services to. </param>
-	/// <returns> The service collection for chaining. </returns>
-	/// <exception cref="ArgumentNullException"> Thrown when services is null. </exception>
-	public static IServiceCollection AddDispatchTelemetryForDevelopment(this IServiceCollection services) =>
-		services.AddDispatchTelemetry(options => DispatchTelemetryOptions.CreateDevelopmentProfile().CopyTo(options));
 
 	/// <summary>
 	/// Adds Dispatch telemetry with throughput-optimized configuration.

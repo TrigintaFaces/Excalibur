@@ -57,10 +57,10 @@ public sealed class ExcaliburSqlServerOptionsShould : UnitTestBase
     }
 
     [Fact]
-    public void HaveUseComplianceTrueByDefault()
+    public void HaveUseComplianceFalseByDefault()
     {
         var sut = new ExcaliburSqlServerOptions();
-        sut.UseCompliance.ShouldBeTrue();
+        sut.UseCompliance.ShouldBeFalse();
     }
 
     [Fact]

@@ -89,6 +89,10 @@ Excalibur.EventSourcing.CursorPagedResult<T>.TotalPages.get -> long
 Excalibur.EventSourcing.CursorPagedResult<T>.TotalRecords.get -> long
 Excalibur.EventSourcing.CursorPagedResult<T>.TotalRecords.init -> void
 Excalibur.EventSourcing.ErasedEventMarker
+Excalibur.EventSourcing.ErasedStreamException
+Excalibur.EventSourcing.ErasedStreamException.ErasedStreamException() -> void
+Excalibur.EventSourcing.ErasedStreamException.ErasedStreamException(string? message) -> void
+Excalibur.EventSourcing.ErasedStreamException.ErasedStreamException(string? message, System.Exception? innerException) -> void
 Excalibur.EventSourcing.ErasedStreamRepublicationException
 Excalibur.EventSourcing.ErasedStreamRepublicationException.ErasedStreamRepublicationException() -> void
 Excalibur.EventSourcing.ErasedStreamRepublicationException.ErasedStreamRepublicationException(string? message) -> void
@@ -100,6 +104,17 @@ Excalibur.EventSourcing.EventBatchTooLargeException.EventBatchTooLargeException(
 Excalibur.EventSourcing.EventBatchTooLargeException.EventBatchTooLargeException(string! message, System.Exception? innerException) -> void
 Excalibur.EventSourcing.EventBatchTooLargeException.EventBatchTooLargeException(string? paramName, int actualCount, int maxBatchSize, string! message) -> void
 Excalibur.EventSourcing.EventBatchTooLargeException.MaxBatchSize.get -> int
+Excalibur.EventSourcing.EventData
+Excalibur.EventSourcing.EventData.Data.get -> System.ReadOnlyMemory<byte>
+Excalibur.EventSourcing.EventData.EventData(string! eventId, string! eventType, System.DateTimeOffset occurredAt, System.ReadOnlyMemory<byte> data, System.ReadOnlyMemory<byte>? metadata) -> void
+Excalibur.EventSourcing.EventData.EventId.get -> string!
+Excalibur.EventSourcing.EventData.EventType.get -> string!
+Excalibur.EventSourcing.EventData.Metadata.get -> System.ReadOnlyMemory<byte>?
+Excalibur.EventSourcing.EventData.OccurredAt.get -> System.DateTimeOffset
+Excalibur.EventSourcing.EventDataEncoder
+Excalibur.EventSourcing.EventDataEncoder.Encode(Excalibur.Dispatch.IDomainEvent! domainEvent, string? aggregateId, string? aggregateType) -> Excalibur.EventSourcing.EventData!
+Excalibur.EventSourcing.EventDataEncoder.Encode(System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, string? aggregateId, string? aggregateType) -> System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.EventData!>!
+Excalibur.EventSourcing.EventDataEncoder.EventDataEncoder(Excalibur.Dispatch.IEventSerializer! serializer, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? typeInfoResolver = null) -> void
 Excalibur.EventSourcing.EventNotificationContext
 Excalibur.EventSourcing.EventNotificationContext.AggregateId.get -> string!
 Excalibur.EventSourcing.EventNotificationContext.AggregateId.init -> void
@@ -131,10 +146,10 @@ Excalibur.EventSourcing.EventStoreEventState.ArchivedAt.get -> System.DateTimeOf
 Excalibur.EventSourcing.EventStoreEventState.ArchivedAt.init -> void
 Excalibur.EventSourcing.EventStoreEventState.EventId.get -> string!
 Excalibur.EventSourcing.EventStoreEventState.EventId.init -> void
-Excalibur.EventSourcing.EventStoreEventState.EventStoreEventState(Excalibur.Dispatch.KeyedTenantPartition! Tenant, string! AggregateId, string! AggregateType, string! EventId, long Version, long GlobalPosition, string! EventType, System.DateTimeOffset Timestamp, System.DateTimeOffset? ArchivedAt) -> void
+Excalibur.EventSourcing.EventStoreEventState.EventStoreEventState(Excalibur.Dispatch.KeyedTenantPartition! Tenant, string! AggregateId, string! AggregateType, string! EventId, long Version, long? GlobalPosition, string! EventType, System.DateTimeOffset Timestamp, System.DateTimeOffset? ArchivedAt) -> void
 Excalibur.EventSourcing.EventStoreEventState.EventType.get -> string!
 Excalibur.EventSourcing.EventStoreEventState.EventType.init -> void
-Excalibur.EventSourcing.EventStoreEventState.GlobalPosition.get -> long
+Excalibur.EventSourcing.EventStoreEventState.GlobalPosition.get -> long?
 Excalibur.EventSourcing.EventStoreEventState.GlobalPosition.init -> void
 Excalibur.EventSourcing.EventStoreEventState.Tenant.get -> Excalibur.Dispatch.KeyedTenantPartition!
 Excalibur.EventSourcing.EventStoreEventState.Tenant.init -> void
@@ -161,13 +176,18 @@ Excalibur.EventSourcing.FilterOperator.LessThanOrEqual = 5 -> Excalibur.EventSou
 Excalibur.EventSourcing.FilterOperator.NotEquals = 1 -> Excalibur.EventSourcing.FilterOperator
 Excalibur.EventSourcing.FilterParser
 Excalibur.EventSourcing.IAggregateQuery<TAggregate>
+Excalibur.EventSourcing.IAotProjectionGenerationReaderFactory<TProjection>
+Excalibur.EventSourcing.IAotProjectionGenerationReaderFactory<TProjection>.OpenReader(string! destinationIdentity, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TProjection!>! typeInfo) -> Excalibur.EventSourcing.IProjectionGenerationReader<TProjection!>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.TypeInfo.get -> System.Text.Json.Serialization.Metadata.JsonTypeInfo<TProjection!>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.EventSourcing.IAotProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.EventSourcing.IAotProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.EventSourcing.IAsyncProjectionDestinationScope
+Excalibur.EventSourcing.IAsyncProjectionDestinationScope.GetScopeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
 Excalibur.EventSourcing.IAtomicMaterializedViewStore
 Excalibur.EventSourcing.IAtomicMaterializedViewStore.SaveViewAndPositionAsync<TView>(string! viewName, string! viewId, TView! view, long position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.EventSourcing.IAtomicMaterializedViewStore.SupportsAtomicWrites.get -> bool
@@ -179,6 +199,8 @@ Excalibur.EventSourcing.IColdEventStore.WriteAsync(Excalibur.Dispatch.KeyedTenan
 Excalibur.EventSourcing.IColdEventStoreMigration
 Excalibur.EventSourcing.IColdEventStoreMigration.ActivateTypedLayoutAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.IColdEventStoreMigration.MigrateAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.EventSourcing.IColdEventStoreRangeReader
+Excalibur.EventSourcing.IColdEventStoreRangeReader.ReadRangeAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, long afterVersion, long throughVersion, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.ICursorMapStore
 Excalibur.EventSourcing.ICursorMapStore.GetCursorMapAsync(string! projectionName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<string!, long>!>!
 Excalibur.EventSourcing.ICursorMapStore.ResetCursorMapAsync(string! projectionName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -190,17 +212,17 @@ Excalibur.EventSourcing.IDistinctValuesProjectionStore<TProjection>.DistinctValu
 Excalibur.EventSourcing.IEphemeralProjectionEngine
 Excalibur.EventSourcing.IEphemeralProjectionEngine.BuildAsync<TProjection>(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection!>!
 Excalibur.EventSourcing.IEventNotificationBroker
+Excalibur.EventSourcing.IEventNotificationBroker.NotifyAsync(System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>! events, Excalibur.EventSourcing.EventNotificationContext! context) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionCompletion>!
 Excalibur.EventSourcing.IEventNotificationHandler<TEvent>
 Excalibur.EventSourcing.IEventNotificationHandler<TEvent>.HandleAsync(TEvent event, Excalibur.EventSourcing.EventNotificationContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>
-Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>.DeleteAsync(TAggregate! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>.ExistsAsync(TKey aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>.GetByIdAsync(TKey aggregateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TAggregate?>!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>.SaveAsync(TAggregate! aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate, TKey>.SaveAsync(TAggregate! aggregate, string? expectedETag, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.SaveResult>!
 Excalibur.EventSourcing.IEventSourcedRepository<TAggregate>
 Excalibur.EventSourcing.IEventStore
-Excalibur.EventSourcing.IEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.IEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 Excalibur.EventSourcing.IEventStore.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.IEventStore.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.IEventStoreArchive
@@ -215,14 +237,11 @@ Excalibur.EventSourcing.IEventStoreAuthoritativeReader.ReadCurrentAsync(Excalibu
 Excalibur.EventSourcing.IEventStoreErasure
 Excalibur.EventSourcing.IEventStoreErasure.EraseEventsAsync(string! aggregateId, string! aggregateType, System.Guid erasureRequestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.EventSourcing.IEventStoreErasure.IsErasedAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.EventSourcing.IEventStoreStreamReader
+Excalibur.EventSourcing.IEventStoreStreamReader.GetHeadAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
+Excalibur.EventSourcing.IEventStoreStreamReader.LoadPageAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! aggregateId, string! aggregateType, long afterVersion, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.IEventStoreVersionProbe
 Excalibur.EventSourcing.IEventStoreVersionProbe.GetMaxVersionAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
-Excalibur.EventSourcing.IEventUpgrader
-Excalibur.EventSourcing.IEventUpgrader.CanUpgrade(string! eventType, int fromVersion) -> bool
-Excalibur.EventSourcing.IEventUpgrader.EventType.get -> string!
-Excalibur.EventSourcing.IEventUpgrader.FromVersion.get -> int
-Excalibur.EventSourcing.IEventUpgrader.ToVersion.get -> int
-Excalibur.EventSourcing.IEventUpgrader.Upgrade(object! oldEvent) -> object!
 Excalibur.EventSourcing.IExistsProjectionStore<TProjection>
 Excalibur.EventSourcing.IExistsProjectionStore<TProjection>.ExistsAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.EventSourcing.IImmutableProjectionHandler<TProjection, TEvent>
@@ -253,17 +272,30 @@ Excalibur.EventSourcing.IMigrator.RollbackAsync(string! targetMigrationId, Syste
 Excalibur.EventSourcing.IPageableProjectionStore<TProjection>
 Excalibur.EventSourcing.IPageableProjectionStore<TProjection>.QueryPagedAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, int pageNumber, int pageSize, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.PagedResult<TProjection!>!>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>
+Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.RebuildAtPositionAsync(string! id, TProjection! projection, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRebuildResult>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.EventSourcing.IPositionedProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.IProjectionDestinationIdentity
 Excalibur.EventSourcing.IProjectionDestinationIdentity.Identity.get -> string!
 Excalibur.EventSourcing.IProjectionDestinationScope
 Excalibur.EventSourcing.IProjectionDestinationScope.Scope.get -> string!
 Excalibur.EventSourcing.IProjectionEventHandler<TProjection, TEvent>
+Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>
+Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
+Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.DestinationScope.get -> string?
+Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
 Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.GetDestinationScopeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
+Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
+Excalibur.EventSourcing.IProjectionGenerationReaderFactory<TProjection>
+Excalibur.EventSourcing.IProjectionGenerationReaderFactory<TProjection>.OpenReader(string! destinationIdentity) -> Excalibur.EventSourcing.IProjectionGenerationReader<TProjection!>!
+Excalibur.EventSourcing.IProjectionGenerationRepoint
+Excalibur.EventSourcing.IProjectionGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Excalibur.EventSourcing.IProjectionGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.IProjectionProcessor
 Excalibur.EventSourcing.IProjectionProcessor.ProcessPendingAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionProcessingResult>!
 Excalibur.EventSourcing.IProjectionRecovery
@@ -277,11 +309,13 @@ Excalibur.EventSourcing.IProjectionStore<TProjection>.DeleteAsync(string! id, Sy
 Excalibur.EventSourcing.IProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
 Excalibur.EventSourcing.IProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
 Excalibur.EventSourcing.IProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.EventSourcing.IProjectionTenantBoundary
+Excalibur.EventSourcing.IProjectionTenantBoundary.Boundary.get -> Excalibur.EventSourcing.ProjectionTenantBoundary!
 Excalibur.EventSourcing.IProjectionVisibilityBarrier
 Excalibur.EventSourcing.IProjectionVisibilityBarrier.EnsureVisibleAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.ISnapshotManager
 Excalibur.EventSourcing.ISnapshotManager.CreateSnapshotAsync<TAggregate>(TAggregate aggregate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Domain.Model.ISnapshot!>!
-Excalibur.EventSourcing.ISnapshotManager.GetLatestSnapshotAsync(string! streamId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Domain.Model.ISnapshot?>!
+Excalibur.EventSourcing.ISnapshotManager.GetLatestSnapshotAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Domain.Model.ISnapshot?>!
 Excalibur.EventSourcing.ISnapshotManager.RestoreFromSnapshotAsync<TAggregate>(Excalibur.Domain.Model.ISnapshot! snapshot, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TAggregate>!
 Excalibur.EventSourcing.ISnapshotManager.SaveSnapshotAsync(string! streamId, Excalibur.Domain.Model.ISnapshot! snapshot, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.EventSourcing.ISnapshotSerializer
@@ -301,7 +335,16 @@ Excalibur.EventSourcing.ISnapshotUpgrader.FromVersion.get -> int
 Excalibur.EventSourcing.ISnapshotUpgrader.ToVersion.get -> int
 Excalibur.EventSourcing.ISnapshotUpgrader.Upgrade(byte[]! oldSnapshotData) -> byte[]!
 Excalibur.EventSourcing.ITransactionalEventStore
-Excalibur.EventSourcing.ITransactionalEventStore.AppendWithOutboxStagingAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Func<System.Data.IDbTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! stageOutbox, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.ITransactionalEventStore.AppendWithOutboxStagingAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Func<System.Data.IDbTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! stageOutbox, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.ITransactionalProjectionCoordinator
+Excalibur.EventSourcing.ITransactionalProjectionCoordinator.AppendAsync(Excalibur.EventSourcing.IEventStore! eventStore, string! aggregateId, string! aggregateType, System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>! events, System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.EventData!>! eventData, long expectedVersion, System.Func<Excalibur.EventSourcing.StoredEvent!, Excalibur.Dispatch.IDomainEvent!>! deserialize, System.Func<System.Data.IDbTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? stageOutbox, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.ITransactionalProjectionCoordinator.Handles(string! aggregateType) -> bool
+Excalibur.EventSourcing.ITransactionalProjectionEventStore
+Excalibur.EventSourcing.ITransactionalProjectionEventStore.AppendWithProjectionsAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Func<Excalibur.EventSourcing.ProjectionTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! apply, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>
+Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.Serialize(TProjection! projection) -> string!
+Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.Serialize(TProjection! projection, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TProjection!>! typeInfo) -> string!
+Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.WriteAsync(Excalibur.EventSourcing.ProjectionTransaction! transaction, string! aggregateId, string! aggregateType, string! json, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.EventSourcing.InlineProjectionWait
 Excalibur.EventSourcing.MaterializedViewPoisonEventException
 Excalibur.EventSourcing.MaterializedViewPoisonEventException.EventId.get -> string?
@@ -348,8 +391,13 @@ Excalibur.EventSourcing.ParsedFilter.Operator.init -> void
 Excalibur.EventSourcing.ParsedFilter.ParsedFilter(string! PropertyName, Excalibur.EventSourcing.FilterOperator Operator) -> void
 Excalibur.EventSourcing.ParsedFilter.PropertyName.get -> string!
 Excalibur.EventSourcing.ParsedFilter.PropertyName.init -> void
+Excalibur.EventSourcing.PositionedEvent
+Excalibur.EventSourcing.PositionedEvent.Event.get -> Excalibur.EventSourcing.StoredEvent!
+Excalibur.EventSourcing.PositionedEvent.GlobalPosition.get -> long
+Excalibur.EventSourcing.PositionedEvent.PositionedEvent(long globalPosition, Excalibur.EventSourcing.StoredEvent! storedEvent) -> void
 Excalibur.EventSourcing.ProjectionAdvanceOutcome
 Excalibur.EventSourcing.ProjectionAdvanceOutcome.Applied = 0 -> Excalibur.EventSourcing.ProjectionAdvanceOutcome
+Excalibur.EventSourcing.ProjectionAdvanceOutcome.Fenced = 4 -> Excalibur.EventSourcing.ProjectionAdvanceOutcome
 Excalibur.EventSourcing.ProjectionAdvanceOutcome.Superseded = 1 -> Excalibur.EventSourcing.ProjectionAdvanceOutcome
 Excalibur.EventSourcing.ProjectionAdvanceOutcome.Unplaceable = 3 -> Excalibur.EventSourcing.ProjectionAdvanceOutcome
 Excalibur.EventSourcing.ProjectionAdvanceOutcome.Vanished = 2 -> Excalibur.EventSourcing.ProjectionAdvanceOutcome
@@ -360,11 +408,31 @@ Excalibur.EventSourcing.ProjectionAdvanceResult.Outcome.get -> Excalibur.EventSo
 Excalibur.EventSourcing.ProjectionAdvanceResult.Outcome.init -> void
 Excalibur.EventSourcing.ProjectionAdvanceResult.ProjectionAdvanceResult() -> void
 Excalibur.EventSourcing.ProjectionAdvanceResult.ProjectionAdvanceResult(Excalibur.EventSourcing.ProjectionAdvanceOutcome Outcome, long? CurrentPosition) -> void
+Excalibur.EventSourcing.ProjectionAttestation
+Excalibur.EventSourcing.ProjectionAttestation.CoveredMembers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Guid>!
+Excalibur.EventSourcing.ProjectionAttestation.CoveredMembers.init -> void
+Excalibur.EventSourcing.ProjectionAttestation.ProjectionAttestation(string! SubscriptionName, string! RosterIdentity, long ThroughPosition, System.Collections.Generic.IReadOnlyDictionary<string!, System.Guid>! CoveredMembers) -> void
+Excalibur.EventSourcing.ProjectionAttestation.RosterIdentity.get -> string!
+Excalibur.EventSourcing.ProjectionAttestation.RosterIdentity.init -> void
+Excalibur.EventSourcing.ProjectionAttestation.SubscriptionName.get -> string!
+Excalibur.EventSourcing.ProjectionAttestation.SubscriptionName.init -> void
+Excalibur.EventSourcing.ProjectionAttestation.ThroughPosition.get -> long
+Excalibur.EventSourcing.ProjectionAttestation.ThroughPosition.init -> void
+Excalibur.EventSourcing.ProjectionCompletion
+Excalibur.EventSourcing.ProjectionCompletion.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
+Excalibur.EventSourcing.ProjectionCompletion.Attestation.init -> void
+Excalibur.EventSourcing.ProjectionCompletion.Freshness.get -> Excalibur.EventSourcing.ProjectionFreshness
+Excalibur.EventSourcing.ProjectionCompletion.Freshness.init -> void
+Excalibur.EventSourcing.ProjectionCompletion.ProjectionCompletion() -> void
+Excalibur.EventSourcing.ProjectionCompletion.ProjectionCompletion(Excalibur.EventSourcing.ProjectionFreshness Freshness, Excalibur.EventSourcing.ProjectionAttestation? Attestation = null) -> void
 Excalibur.EventSourcing.ProjectionContext
 Excalibur.EventSourcing.ProjectionContext.AggregateId.get -> string!
 Excalibur.EventSourcing.ProjectionContext.GlobalPosition.get -> long?
 Excalibur.EventSourcing.ProjectionContext.IsReplay.get -> bool
 Excalibur.EventSourcing.ProjectionContext.ProjectionContext(bool isReplay, long? globalPosition, string! aggregateId) -> void
+Excalibur.EventSourcing.ProjectionDestinationKind
+Excalibur.EventSourcing.ProjectionDestinationKind.Positioned = 0 -> Excalibur.EventSourcing.ProjectionDestinationKind
+Excalibur.EventSourcing.ProjectionDestinationKind.Transactional = 1 -> Excalibur.EventSourcing.ProjectionDestinationKind
 Excalibur.EventSourcing.ProjectionFilterBuilder
 Excalibur.EventSourcing.ProjectionFilterBuilder.Build() -> System.Collections.Generic.IDictionary<string!, object!>!
 Excalibur.EventSourcing.ProjectionFilterBuilder.ProjectionFilterBuilder() -> void
@@ -390,6 +458,7 @@ Excalibur.EventSourcing.ProjectionHaltReason.EventUndeserializable = 2 -> Excali
 Excalibur.EventSourcing.ProjectionHaltReason.None = 0 -> Excalibur.EventSourcing.ProjectionHaltReason
 Excalibur.EventSourcing.ProjectionHaltReason.PrefixUnavailable = 1 -> Excalibur.EventSourcing.ProjectionHaltReason
 Excalibur.EventSourcing.ProjectionHaltReason.ProjectionFaulted = 3 -> Excalibur.EventSourcing.ProjectionHaltReason
+Excalibur.EventSourcing.ProjectionHaltReason.SubscriptionMembersNotHosted = 5 -> Excalibur.EventSourcing.ProjectionHaltReason
 Excalibur.EventSourcing.ProjectionHandlerContext
 Excalibur.EventSourcing.ProjectionHandlerContext.AggregateId.get -> string!
 Excalibur.EventSourcing.ProjectionHandlerContext.AggregateType.get -> string!
@@ -403,6 +472,7 @@ Excalibur.EventSourcing.ProjectionMode
 Excalibur.EventSourcing.ProjectionMode.Async = 0 -> Excalibur.EventSourcing.ProjectionMode
 Excalibur.EventSourcing.ProjectionMode.Ephemeral = 1 -> Excalibur.EventSourcing.ProjectionMode
 Excalibur.EventSourcing.ProjectionMode.Inline = 2 -> Excalibur.EventSourcing.ProjectionMode
+Excalibur.EventSourcing.ProjectionMode.TransactionalInline = 3 -> Excalibur.EventSourcing.ProjectionMode
 Excalibur.EventSourcing.ProjectionPosition
 Excalibur.EventSourcing.ProjectionPosition.ExpectedPositionOrNull.get -> long?
 Excalibur.EventSourcing.ProjectionPosition.Kind.get -> Excalibur.EventSourcing.ProjectionPositionKind
@@ -411,6 +481,7 @@ Excalibur.EventSourcing.ProjectionPosition.ToStored() -> long
 Excalibur.EventSourcing.ProjectionPosition.Value.get -> long
 Excalibur.EventSourcing.ProjectionPositionKind
 Excalibur.EventSourcing.ProjectionPositionKind.Positioned = 1 -> Excalibur.EventSourcing.ProjectionPositionKind
+Excalibur.EventSourcing.ProjectionPositionKind.Retired = 3 -> Excalibur.EventSourcing.ProjectionPositionKind
 Excalibur.EventSourcing.ProjectionPositionKind.Unnumbered = 2 -> Excalibur.EventSourcing.ProjectionPositionKind
 Excalibur.EventSourcing.ProjectionPositionKind.Unplaceable = 0 -> Excalibur.EventSourcing.ProjectionPositionKind
 Excalibur.EventSourcing.ProjectionProcessingOutcome
@@ -421,6 +492,8 @@ Excalibur.EventSourcing.ProjectionProcessingOutcome.Contested = 2 -> Excalibur.E
 Excalibur.EventSourcing.ProjectionProcessingOutcome.Halted = 3 -> Excalibur.EventSourcing.ProjectionProcessingOutcome
 Excalibur.EventSourcing.ProjectionProcessingOutcome.NotLeader = 1 -> Excalibur.EventSourcing.ProjectionProcessingOutcome
 Excalibur.EventSourcing.ProjectionProcessingResult
+Excalibur.EventSourcing.ProjectionProcessingResult.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
+Excalibur.EventSourcing.ProjectionProcessingResult.Attestation.init -> void
 Excalibur.EventSourcing.ProjectionProcessingResult.EventsApplied.get -> long
 Excalibur.EventSourcing.ProjectionProcessingResult.EventsApplied.init -> void
 Excalibur.EventSourcing.ProjectionProcessingResult.HaltReason.get -> Excalibur.EventSourcing.ProjectionHaltReason
@@ -463,6 +536,22 @@ Excalibur.EventSourcing.ProjectionSessionOptions.PollInterval.get -> System.Time
 Excalibur.EventSourcing.ProjectionSessionOptions.PollInterval.set -> void
 Excalibur.EventSourcing.ProjectionSessionOptions.ProjectionSessionOptions() -> void
 Excalibur.EventSourcing.ProjectionStoreExtensions
+Excalibur.EventSourcing.ProjectionTenantBoundary
+Excalibur.EventSourcing.ProjectionTenantBoundary.TenantId.get -> string?
+Excalibur.EventSourcing.ProjectionTransaction
+Excalibur.EventSourcing.ProjectionTransaction.History.get -> System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!
+Excalibur.EventSourcing.ProjectionTransaction.History.init -> void
+Excalibur.EventSourcing.ProjectionTransaction.ProjectionTransaction(System.Data.IDbTransaction! Transaction, System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>! History, string! TenantId, string! SourceIdentity) -> void
+Excalibur.EventSourcing.ProjectionTransaction.SourceIdentity.get -> string!
+Excalibur.EventSourcing.ProjectionTransaction.SourceIdentity.init -> void
+Excalibur.EventSourcing.ProjectionTransaction.TenantId.get -> string!
+Excalibur.EventSourcing.ProjectionTransaction.TenantId.init -> void
+Excalibur.EventSourcing.ProjectionTransaction.Transaction.get -> System.Data.IDbTransaction!
+Excalibur.EventSourcing.ProjectionTransaction.Transaction.init -> void
+Excalibur.EventSourcing.ProjectionVersionAttribute
+Excalibur.EventSourcing.ProjectionVersionAttribute.ProjectionVersionAttribute(int version) -> void
+Excalibur.EventSourcing.ProjectionVersionAttribute.Version.get -> int
+Excalibur.EventSourcing.ProjectionVersionConvention
 Excalibur.EventSourcing.QueryOptions
 Excalibur.EventSourcing.QueryOptions.Descending.get -> bool
 Excalibur.EventSourcing.QueryOptions.Descending.init -> void
@@ -473,8 +562,9 @@ Excalibur.EventSourcing.QueryOptions.Skip.get -> int?
 Excalibur.EventSourcing.QueryOptions.Skip.init -> void
 Excalibur.EventSourcing.QueryOptions.Take.get -> int?
 Excalibur.EventSourcing.QueryOptions.Take.init -> void
-Excalibur.EventSourcing.ResolvedEventPayload
 Excalibur.EventSourcing.SaveResult
+Excalibur.EventSourcing.SaveResult.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
+Excalibur.EventSourcing.SaveResult.Attestation.init -> void
 Excalibur.EventSourcing.SaveResult.CommittedVersion.get -> long
 Excalibur.EventSourcing.SaveResult.CommittedVersion.init -> void
 Excalibur.EventSourcing.SaveResult.Projections.get -> Excalibur.EventSourcing.ProjectionFreshness
@@ -490,13 +580,13 @@ Excalibur.EventSourcing.SnapshotDecisionContext.AggregateType.get -> string!
 Excalibur.EventSourcing.SnapshotDecisionContext.AggregateType.init -> void
 Excalibur.EventSourcing.SnapshotDecisionContext.CurrentVersion.get -> long
 Excalibur.EventSourcing.SnapshotDecisionContext.CurrentVersion.init -> void
-Excalibur.EventSourcing.SnapshotDecisionContext.EventsSinceSnapshot.get -> int
+Excalibur.EventSourcing.SnapshotDecisionContext.EventsSinceSnapshot.get -> long
 Excalibur.EventSourcing.SnapshotDecisionContext.EventsSinceSnapshot.init -> void
 Excalibur.EventSourcing.SnapshotDecisionContext.LastSnapshotTimestamp.get -> System.DateTimeOffset?
 Excalibur.EventSourcing.SnapshotDecisionContext.LastSnapshotTimestamp.init -> void
 Excalibur.EventSourcing.SnapshotDecisionContext.LastSnapshotVersion.get -> long?
 Excalibur.EventSourcing.SnapshotDecisionContext.LastSnapshotVersion.init -> void
-Excalibur.EventSourcing.SnapshotDecisionContext.SnapshotDecisionContext(string! AggregateId, string! AggregateType, long CurrentVersion, long? LastSnapshotVersion, System.DateTimeOffset? LastSnapshotTimestamp, int EventsSinceSnapshot) -> void
+Excalibur.EventSourcing.SnapshotDecisionContext.SnapshotDecisionContext(string! AggregateId, string! AggregateType, long CurrentVersion, long? LastSnapshotVersion, System.DateTimeOffset? LastSnapshotTimestamp, long EventsSinceSnapshot) -> void
 Excalibur.EventSourcing.StoredEvent
 Excalibur.EventSourcing.StoredEvent.AggregateId.get -> string!
 Excalibur.EventSourcing.StoredEvent.AggregateId.init -> void
@@ -510,7 +600,7 @@ Excalibur.EventSourcing.StoredEvent.EventId.get -> string!
 Excalibur.EventSourcing.StoredEvent.EventId.init -> void
 Excalibur.EventSourcing.StoredEvent.EventType.get -> string!
 Excalibur.EventSourcing.StoredEvent.EventType.init -> void
-Excalibur.EventSourcing.StoredEvent.GlobalPosition.get -> long
+Excalibur.EventSourcing.StoredEvent.GlobalPosition.get -> long?
 Excalibur.EventSourcing.StoredEvent.GlobalPosition.init -> void
 Excalibur.EventSourcing.StoredEvent.Metadata.get -> byte[]?
 Excalibur.EventSourcing.StoredEvent.Metadata.init -> void
@@ -530,6 +620,7 @@ Excalibur.EventSourcing.ViewPositionSaveOutcome
 Excalibur.EventSourcing.ViewPositionSaveOutcome.Advanced = 0 -> Excalibur.EventSourcing.ViewPositionSaveOutcome
 Excalibur.EventSourcing.ViewPositionSaveOutcome.RefusedAsStale = 1 -> Excalibur.EventSourcing.ViewPositionSaveOutcome
 const Excalibur.EventSourcing.ErasedEventMarker.EventType = "$erased" -> string!
+const Excalibur.EventSourcing.ProjectionPosition.RetiredSentinel = -3 -> long
 const Excalibur.EventSourcing.ProjectionPosition.UnnumberedSentinel = -1 -> long
 const Excalibur.EventSourcing.ProjectionPosition.UnplaceableSentinel = -2 -> long
 override Excalibur.EventSourcing.ProjectionPosition.ToString() -> string!
@@ -554,85 +645,14 @@ static Excalibur.EventSourcing.MigrationResult.Succeeded(System.Collections.Gene
 static Excalibur.EventSourcing.ProjectionContext.Replay(long globalPosition, string! aggregateId) -> Excalibur.EventSourcing.ProjectionContext!
 static Excalibur.EventSourcing.ProjectionPosition.At(long position) -> Excalibur.EventSourcing.ProjectionPosition
 static Excalibur.EventSourcing.ProjectionPosition.FromStored(long? stored) -> Excalibur.EventSourcing.ProjectionPosition
+static Excalibur.EventSourcing.ProjectionPosition.Retired.get -> Excalibur.EventSourcing.ProjectionPosition
 static Excalibur.EventSourcing.ProjectionPosition.Unnumbered.get -> Excalibur.EventSourcing.ProjectionPosition
 static Excalibur.EventSourcing.ProjectionPosition.Unplaceable.get -> Excalibur.EventSourcing.ProjectionPosition
 static Excalibur.EventSourcing.ProjectionStoreExtensions.DistinctValuesAsync<TProjection>(this Excalibur.EventSourcing.IProjectionStore<TProjection!>! store, string! propertyName, System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<object!>!>!
 static Excalibur.EventSourcing.ProjectionStoreExtensions.ExistsAsync<TProjection>(this Excalibur.EventSourcing.IProjectionStore<TProjection!>! store, string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Excalibur.EventSourcing.ProjectionStoreExtensions.QueryCursorAsync<TProjection>(this Excalibur.EventSourcing.IProjectionStore<TProjection!>! store, System.Collections.Generic.IDictionary<string!, object!>? filters, string? cursor, int pageSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.CursorPagedResult<TProjection!>?>!
 static Excalibur.EventSourcing.ProjectionStoreExtensions.QueryPagedAsync<TProjection>(this Excalibur.EventSourcing.IProjectionStore<TProjection!>! store, System.Collections.Generic.IDictionary<string!, object!>? filters, int pageNumber, int pageSize, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.PagedResult<TProjection!>!>!
-static Excalibur.EventSourcing.QueryOptions.Default.get -> Excalibur.EventSourcing.QueryOptions!
-static Excalibur.EventSourcing.ResolvedEventPayload.Serialize(Excalibur.Dispatch.IDomainEvent! domainEvent, System.Text.Json.JsonSerializerOptions! jsonOptions, string? aggregateId, string? aggregateType) -> byte[]!
-Excalibur.EventSourcing.IProjectionGenerationRepoint
-Excalibur.EventSourcing.IProjectionGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
-Excalibur.EventSourcing.IProjectionGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.EventSourcing.ProjectionHaltReason.SubscriptionMembersNotHosted = 5 -> Excalibur.EventSourcing.ProjectionHaltReason
-Excalibur.EventSourcing.ProjectionVersionAttribute
-Excalibur.EventSourcing.ProjectionVersionAttribute.ProjectionVersionAttribute(int version) -> void
-Excalibur.EventSourcing.ProjectionVersionAttribute.Version.get -> int
-Excalibur.EventSourcing.ProjectionVersionConvention
-static Excalibur.EventSourcing.ProjectionVersionConvention.Qualify(string! destinationName, System.Type! projectionType, char separator) -> string!
-Excalibur.EventSourcing.IEventNotificationBroker.NotifyAsync(System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>! events, Excalibur.EventSourcing.EventNotificationContext! context) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionCompletion>!
-Excalibur.EventSourcing.ProjectionAttestation
-Excalibur.EventSourcing.ProjectionAttestation.SubscriptionName.get -> string!
-Excalibur.EventSourcing.ProjectionAttestation.SubscriptionName.init -> void
-Excalibur.EventSourcing.ProjectionAttestation.RosterIdentity.get -> string!
-Excalibur.EventSourcing.ProjectionAttestation.RosterIdentity.init -> void
-Excalibur.EventSourcing.ProjectionAttestation.ThroughPosition.get -> long
-Excalibur.EventSourcing.ProjectionAttestation.ThroughPosition.init -> void
-Excalibur.EventSourcing.ProjectionAttestation.CoveredMembers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Guid>!
-Excalibur.EventSourcing.ProjectionAttestation.CoveredMembers.init -> void
-Excalibur.EventSourcing.ProjectionAttestation.ProjectionAttestation(string! SubscriptionName, string! RosterIdentity, long ThroughPosition, System.Collections.Generic.IReadOnlyDictionary<string!, System.Guid>! CoveredMembers) -> void
-Excalibur.EventSourcing.ProjectionCompletion
-Excalibur.EventSourcing.ProjectionCompletion.Freshness.get -> Excalibur.EventSourcing.ProjectionFreshness
-Excalibur.EventSourcing.ProjectionCompletion.Freshness.init -> void
-Excalibur.EventSourcing.ProjectionCompletion.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
-Excalibur.EventSourcing.ProjectionCompletion.Attestation.init -> void
-Excalibur.EventSourcing.ProjectionCompletion.ProjectionCompletion(Excalibur.EventSourcing.ProjectionFreshness Freshness, Excalibur.EventSourcing.ProjectionAttestation? Attestation = null) -> void
-Excalibur.EventSourcing.ProjectionCompletion.ProjectionCompletion() -> void
-Excalibur.EventSourcing.SaveResult.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
-Excalibur.EventSourcing.SaveResult.Attestation.init -> void
-Excalibur.EventSourcing.ProjectionProcessingResult.Attestation.get -> Excalibur.EventSourcing.ProjectionAttestation?
-Excalibur.EventSourcing.ProjectionProcessingResult.Attestation.init -> void
-Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>
-Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
-Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
-Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
-Excalibur.EventSourcing.IProjectionGenerationReaderFactory<TProjection>
-Excalibur.EventSourcing.IProjectionGenerationReaderFactory<TProjection>.OpenReader(string! destinationIdentity) -> Excalibur.EventSourcing.IProjectionGenerationReader<TProjection!>!
-Excalibur.EventSourcing.IAotProjectionGenerationReaderFactory<TProjection>
-Excalibur.EventSourcing.IAotProjectionGenerationReaderFactory<TProjection>.OpenReader(string! destinationIdentity, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TProjection!>! typeInfo) -> Excalibur.EventSourcing.IProjectionGenerationReader<TProjection!>!
-Excalibur.EventSourcing.IProjectionGenerationReader<TProjection>.DestinationScope.get -> string?
-Excalibur.EventSourcing.IAsyncProjectionDestinationScope
-Excalibur.EventSourcing.IAsyncProjectionDestinationScope.GetScopeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
-Excalibur.EventSourcing.IProjectionTenantBoundary
-Excalibur.EventSourcing.IProjectionTenantBoundary.Boundary.get -> Excalibur.EventSourcing.ProjectionTenantBoundary!
-Excalibur.EventSourcing.ProjectionTenantBoundary
-Excalibur.EventSourcing.ProjectionTenantBoundary.TenantId.get -> string?
 static Excalibur.EventSourcing.ProjectionTenantBoundary.EstateWide.get -> Excalibur.EventSourcing.ProjectionTenantBoundary!
 static Excalibur.EventSourcing.ProjectionTenantBoundary.Partition(string! tenantId) -> Excalibur.EventSourcing.ProjectionTenantBoundary!
-Excalibur.EventSourcing.ProjectionPositionKind.Retired = 3 -> Excalibur.EventSourcing.ProjectionPositionKind
-const Excalibur.EventSourcing.ProjectionPosition.RetiredSentinel = -3 -> long
-static Excalibur.EventSourcing.ProjectionPosition.Retired.get -> Excalibur.EventSourcing.ProjectionPosition
-Excalibur.EventSourcing.ITransactionalProjectionCoordinator
-Excalibur.EventSourcing.ITransactionalProjectionCoordinator.AppendAsync(Excalibur.EventSourcing.IEventStore! eventStore, string! aggregateId, string! aggregateType, System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Func<Excalibur.EventSourcing.StoredEvent!, Excalibur.Dispatch.IDomainEvent!>! deserialize, System.Func<System.Data.IDbTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? stageOutbox, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
-Excalibur.EventSourcing.ITransactionalProjectionCoordinator.Handles(string! aggregateType) -> bool
-Excalibur.EventSourcing.ITransactionalProjectionEventStore
-Excalibur.EventSourcing.ITransactionalProjectionEventStore.AppendWithProjectionsAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Func<Excalibur.EventSourcing.ProjectionTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! apply, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
-Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>
-Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.Serialize(TProjection! projection) -> string!
-Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.Serialize(TProjection! projection, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TProjection!>! typeInfo) -> string!
-Excalibur.EventSourcing.ITransactionalProjectionStore<TProjection>.WriteAsync(Excalibur.EventSourcing.ProjectionTransaction! transaction, string! aggregateId, string! aggregateType, string! json, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
-Excalibur.EventSourcing.ProjectionMode.TransactionalInline = 3 -> Excalibur.EventSourcing.ProjectionMode
-Excalibur.EventSourcing.ProjectionTransaction
-Excalibur.EventSourcing.ProjectionTransaction.History.get -> System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!
-Excalibur.EventSourcing.ProjectionTransaction.History.init -> void
-Excalibur.EventSourcing.ProjectionTransaction.ProjectionTransaction(System.Data.IDbTransaction! Transaction, System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>! History, string! TenantId, string! SourceIdentity) -> void
-Excalibur.EventSourcing.ProjectionTransaction.SourceIdentity.get -> string!
-Excalibur.EventSourcing.ProjectionTransaction.SourceIdentity.init -> void
-Excalibur.EventSourcing.ProjectionTransaction.TenantId.get -> string!
-Excalibur.EventSourcing.ProjectionTransaction.TenantId.init -> void
-Excalibur.EventSourcing.ProjectionTransaction.Transaction.get -> System.Data.IDbTransaction!
-Excalibur.EventSourcing.ProjectionTransaction.Transaction.init -> void
-Excalibur.EventSourcing.ProjectionDestinationKind
-Excalibur.EventSourcing.ProjectionDestinationKind.Positioned = 0 -> Excalibur.EventSourcing.ProjectionDestinationKind
-Excalibur.EventSourcing.ProjectionDestinationKind.Transactional = 1 -> Excalibur.EventSourcing.ProjectionDestinationKind
+static Excalibur.EventSourcing.ProjectionVersionConvention.Qualify(string! destinationName, System.Type! projectionType, char separator) -> string!
+static Excalibur.EventSourcing.QueryOptions.Default.get -> Excalibur.EventSourcing.QueryOptions!

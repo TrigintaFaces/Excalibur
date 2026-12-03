@@ -364,14 +364,14 @@ public sealed class DocumentationExamplesShould
 	// Getting Started handler examples
 	private sealed class CreateOrderTestHandler : IActionHandler<CreateOrderTestAction>
 	{
-		public Task HandleAsync(CreateOrderTestAction action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(CreateOrderTestAction action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	private sealed class GetOrderTestHandler : IActionHandler<GetOrderTestAction, TestOrder>
 	{
-		public Task<TestOrder> HandleAsync(GetOrderTestAction action, CancellationToken cancellationToken)
-			=> Task.FromResult(new TestOrder { Id = action.OrderId });
+		public ValueTask<TestOrder> HandleAsync(GetOrderTestAction action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.FromResult(new TestOrder { Id = action.OrderId });
 	}
 
 	#endregion

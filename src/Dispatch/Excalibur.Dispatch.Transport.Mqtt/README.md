@@ -14,8 +14,10 @@ mapping and MQTT-5 request/reply.
 ## Capability notes (honest boundary)
 
 MQTT is pub/sub, not a competing-consumer broker: without MQTT-5 shared subscriptions every subscriber
-receives every message (`UseSharedSubscription` opts in on a supporting broker). Exactly-once delivery
-requires QoS 2; ordering and exactly-once are not guaranteed under QoS 0/1.
+receives every message (`UseSharedSubscription` opts in on a supporting broker). QoS 2 is the protocol's
+exactly-once handshake between client and broker; it does not make handling a message exactly-once, so
+handlers must be idempotent. A receiver requires QoS 1 or 2: under QoS 0 the broker gets no
+acknowledgement and a rejected message is discarded rather than redelivered. Ordering is not guaranteed.
 
 ## CloudEvents
 

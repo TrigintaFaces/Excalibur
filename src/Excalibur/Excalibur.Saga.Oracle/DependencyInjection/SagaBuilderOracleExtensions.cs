@@ -15,8 +15,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Oracle.ManagedDataAccess.Client;
+using Excalibur.Saga.Oracle;
+using Excalibur.Saga;
 
-namespace Excalibur.Saga.Oracle.DependencyInjection;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Oracle saga stores on <see cref="ISagaBuilder"/>.

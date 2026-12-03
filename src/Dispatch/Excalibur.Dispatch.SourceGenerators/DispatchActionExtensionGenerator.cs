@@ -200,7 +200,7 @@ public sealed class DispatchActionExtensionGenerator : IIncrementalGenerator
 		_ = sb.AppendLine($"\t/// Dispatches a <see cref=\"{EscapeXml(action.MessageTypeFullName)}\"/> with compile-time type inference.");
 		_ = sb.AppendLine($"\t/// </summary>");
 		_ = sb.AppendLine($"\t[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-		_ = sb.AppendLine($"\tpublic static Task<IMessageResult<{action.ResponseTypeFullName}>> DispatchAsync(");
+		_ = sb.AppendLine($"\tpublic static ValueTask<MessageResult<{action.ResponseTypeFullName}>> DispatchAsync(");
 		_ = sb.AppendLine($"\t\tthis IDispatcher dispatcher,");
 		_ = sb.AppendLine($"\t\t{action.MessageTypeFullName} message,");
 		_ = sb.AppendLine($"\t\tCancellationToken cancellationToken)");
@@ -216,7 +216,7 @@ public sealed class DispatchActionExtensionGenerator : IIncrementalGenerator
 		_ = sb.AppendLine($"\t/// Dispatches a <see cref=\"{EscapeXml(action.MessageTypeFullName)}\"/> with explicit context and compile-time type inference.");
 		_ = sb.AppendLine($"\t/// </summary>");
 		_ = sb.AppendLine($"\t[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-		_ = sb.AppendLine($"\tpublic static Task<IMessageResult<{action.ResponseTypeFullName}>> DispatchAsync(");
+		_ = sb.AppendLine($"\tpublic static ValueTask<MessageResult<{action.ResponseTypeFullName}>> DispatchAsync(");
 		_ = sb.AppendLine($"\t\tthis IDispatcher dispatcher,");
 		_ = sb.AppendLine($"\t\t{action.MessageTypeFullName} message,");
 		_ = sb.AppendLine($"\t\tIMessageContext context,");

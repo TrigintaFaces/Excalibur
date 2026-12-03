@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics;
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
@@ -45,51 +44,41 @@ public sealed class WorkflowDurableTimerReplayShould
         const string instanceId = "inst-timer-crash-resume";
 
         // Phase 1 — start: the body parks on the durable timer. The clock is at T0 (7 days short of due),
-        // so the timer must WAIT — the body must not pass it, and no TimerFired may be journaled.
-        using var crashCts = new CancellationTokenSource();
-        var firstRun = Task.Run(async () =>
-        {
-            await using var scope = provider.CreateAsyncScope();
-            var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await executor.StartAsync(WorkflowName, instanceId, "acct-1", crashCts.Token);
-        });
-
-        // Wait until TimerCreated is durably journaled (the body has reached and persisted the timer).
-        await WaitUntilAsync(
-            async () => await CountJournaledAsync(journal, instanceId, nameof(TimerCreated)) == 1,
-            "the durable timer's TimerCreated should be journaled");
-
-        // Binds invariant 1 (waits until due / no fire-immediately): the parked timer has NOT fired and the
-        // body has NOT advanced past it while the clock is short of the due instant.
-        (await CountJournaledAsync(journal, instanceId, nameof(TimerFired)))
-            .ShouldBe(0, "a durable timer must WAIT until its due time, not fire immediately");
-        counter.Count.ShouldBe(0, "the workflow body must be parked on the durable timer, not past it");
-
-        // Kill mid-window — a process crash before the timer fires (cancel the in-flight wait). StartAsync
-        // does not catch, so no WorkflowCompleted is journaled: the instance stays durably mid-flight.
-        await crashCts.CancelAsync();
-        await Should.ThrowAsync<OperationCanceledException>(() => firstRun);
-
-        // Durably mid-flight after the crash: TimerCreated persisted, TimerFired NOT.
-        (await CountJournaledAsync(journal, instanceId, nameof(TimerCreated))).ShouldBe(1);
-        (await CountJournaledAsync(journal, instanceId, nameof(TimerFired))).ShouldBe(0);
-
-        // Phase 2 — process restart: a FRESH executor resumes the SAME durable journal. Advance the clock
-        // past the due time anchored to the journaled TimerCreated instant (survives restart).
-        timeProvider.Advance(TimerDelay + TimeSpan.FromDays(1));
+        // so the timer must WAIT: the episode journals TimerCreated, records the due time in the index
+        // and ENDS. StartAsync returns; nothing waits in process.
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
             await executor.StartAsync(WorkflowName, instanceId, "acct-1", CancellationToken.None);
+            (await executor.GetStatusAsync(instanceId, CancellationToken.None)).ShouldBe(WorkflowStatus.Running);
+        }
+
+        (await CountJournaledAsync(journal, instanceId, nameof(TimerCreated))).ShouldBe(1);
+        (await CountJournaledAsync(journal, instanceId, nameof(TimerFired)))
+            .ShouldBe(0, "a durable timer must WAIT until its due time, not fire immediately");
+        counter.Count.ShouldBe(0, "the workflow body must be parked on the durable timer, not past it");
+
+        // Before it is due, the pump has nothing to resume (safety: no early fire).
+        timeProvider.Advance(TimerDelay - TimeSpan.FromMinutes(1));
+        (await provider.ResumeDueAsync()).ShouldBe(0, "an instance whose timer is not due is not claimed");
+        (await CountJournaledAsync(journal, instanceId, nameof(TimerFired))).ShouldBe(0);
+
+        // Once due by the store's clock, the pump resumes it (liveness): the replay reaches the timer,
+        // finds it due, fires it once and runs the body past it.
+        timeProvider.Advance(TimeSpan.FromMinutes(2));
+        (await provider.ResumeDueAsync()).ShouldBe(1, "the instance is due and is resumed");
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
             (await executor.GetStatusAsync(instanceId, CancellationToken.None))
                 .ShouldBe(WorkflowStatus.Completed);
         }
 
-        // LOAD-BEARING (invariant 2): across the crash + restart the durable timer fired EXACTLY ONCE and the
-        // body ran past it exactly once. An in-memory-only impl loses the journal on restart -> re-waits
-        // (never completes with the clock advanced) or double-fires (TimerFired == 2) -> RED.
+        // A later tick finds nothing to do: the entry is terminal.
+        (await provider.ResumeDueAsync()).ShouldBe(0);
+
         (await CountJournaledAsync(journal, instanceId, nameof(TimerFired)))
-            .ShouldBe(1, "a durable timer must fire exactly once across a crash + restart");
+            .ShouldBe(1, "a durable timer must fire exactly once");
         counter.Count.ShouldBe(1, "the workflow body must advance past the timer exactly once");
     }
 
@@ -109,7 +98,8 @@ public sealed class WorkflowDurableTimerReplayShould
         services.AddSingleton(counter);
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             await context.CreateTimerAsync(TimerDelay, cancellationToken);
 
@@ -130,23 +120,6 @@ public sealed class WorkflowDurableTimerReplayShould
         // journal event's type name — a reliable discriminator for counting without deserialization.
         var stored = await journal.LoadAsync(instanceId, "WorkflowInstance", CancellationToken.None);
         return stored.Count(se => se.EventType.Contains(eventTypeName, StringComparison.Ordinal));
-    }
-
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition, string because)
-    {
-        // Poll a durable condition with a bounded timeout (deterministic, no fixed sleep).
-        var deadline = Stopwatch.StartNew();
-        while (deadline.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            if (await condition())
-            {
-                return;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new Xunit.Sdk.XunitException($"Timed out waiting: {because}.");
     }
 
     /// <summary>Counts real "past the timer" body executions (never increments while the timer is parked).</summary>

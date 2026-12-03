@@ -26,7 +26,7 @@ internal sealed class SqlServerInboxSchema(string tableName, int commandTimeoutS
 			FROM sys.indexes i
 			JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 			JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-			WHERE i.object_id = OBJECT_ID(@TableName) AND i.is_primary_key = 1
+			WHERE i.object_id = OBJECT_ID(@TableName) AND i.is_primary_key = 1 AND ic.key_ordinal > 0
 			ORDER BY ic.key_ordinal
 			""", connection, transaction))
 		{
@@ -49,10 +49,52 @@ internal sealed class SqlServerInboxSchema(string tableName, int commandTimeoutS
 			var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
 			tenantNullable = value is bool nullable ? nullable : null;
 		}
+		if (requireTenant)
+		{
+			await VerifyTenantIdentityAsync(connection, transaction, primaryKeyColumns, cancellationToken).ConfigureAwait(false);
+			// The SQL-specific physical discriminator has been verified; the shared contract checks logical identity.
+			primaryKeyColumns.Remove("TenantIdLength");
+		}
 		var result = new Verified(InboxSchemaContract.Verify(tableName, requireTenant, primaryKeyColumns,
 			tenantNullable, "MessageId", "HandlerType", "TenantId"));
 		// Publish only complete successes. Concurrent first reads converge under the stable-schema contract.
 		return (Interlocked.CompareExchange(ref _verified, result, null) ?? result).HasTenantColumn;
+	}
+
+	private async Task VerifyTenantIdentityAsync(SqlConnection connection, SqlTransaction? transaction,
+		List<string> primaryKeyColumns, CancellationToken cancellationToken)
+	{
+		var valid = false;
+		await using var command = new SqlCommand("""
+			SELECT helper.definition
+			FROM sys.columns tenant
+			JOIN sys.computed_columns helper ON helper.object_id = tenant.object_id
+			WHERE tenant.object_id = OBJECT_ID(@TableName) AND tenant.name COLLATE Latin1_General_BIN2 = N'TenantId'
+			  AND tenant.system_type_id = 231 AND tenant.max_length = 128 AND tenant.is_nullable = 0
+			  AND tenant.collation_name = N'Latin1_General_BIN2'
+			  AND helper.name COLLATE Latin1_General_BIN2 = N'TenantIdLength' AND helper.is_persisted = 1
+			  AND helper.system_type_id = 56 AND helper.max_length = 4
+			""", connection, transaction);
+		command.CommandTimeout = commandTimeoutSeconds;
+		_ = command.Parameters.Add("@TableName", SqlDbType.NVarChar, 517);
+		command.Parameters["@TableName"].Value = tableName;
+		if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string definition)
+		{
+			// Accept only catalog forms emitted by the shipped DDL, never arbitrary computed expressions.
+			valid = string.Equals(definition, "(datalength([TenantId]))", StringComparison.Ordinal)
+				|| string.Equals(definition, "datalength([TenantId])", StringComparison.Ordinal);
+		}
+		if (!valid || primaryKeyColumns.Count != 4
+			|| !primaryKeyColumns.Contains("MessageId", StringComparer.Ordinal)
+			|| !primaryKeyColumns.Contains("HandlerType", StringComparer.Ordinal)
+			|| !primaryKeyColumns.Contains("TenantId", StringComparer.Ordinal)
+			|| !primaryKeyColumns.Contains("TenantIdLength", StringComparer.Ordinal))
+		{
+			throw new InvalidOperationException($"Multi-tenant inbox store: table {tableName} requires "
+				+ "TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL, a persisted computed "
+				+ "TenantIdLength AS DATALENGTH(TenantId), and PRIMARY KEY (MessageId, HandlerType, TenantId, TenantIdLength). "
+				+ "Apply the shipped multi-tenant inbox schema before processing messages.");
+		}
 	}
 
 	internal void VerifyEntryTenant(bool hasTenantColumn, string? tenantId) =>

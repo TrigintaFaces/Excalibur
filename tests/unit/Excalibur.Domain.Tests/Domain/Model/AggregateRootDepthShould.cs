@@ -177,7 +177,7 @@ public sealed class AggregateRootDepthShould
 		var aggregate = new TestAggregate();
 
 		// Act
-		aggregate.ApplyEvent(new TestEvent("id-1", "applied"));
+		aggregate.ApplyEventForTest(new TestEvent("id-1", "applied"));
 
 		// Assert
 		aggregate.LastValue.ShouldBe("applied");
@@ -196,8 +196,12 @@ public sealed class AggregateRootDepthShould
 		aggregate.AggregateType.ShouldBe(nameof(TestAggregate));
 	}
 
+	[MessageName("TestAggregate")]
 	private sealed class TestAggregate : AggregateRoot
 	{
+		// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
+		public void ApplyEventForTest(IDomainEvent eventData) => ApplyEvent(eventData);
+
 		public string? LastValue { get; private set; }
 
 		public TestAggregate() { }
@@ -220,12 +224,14 @@ public sealed class AggregateRootDepthShould
 		}
 	}
 
+	[MessageName("TestGuidAggregate")]
 	private sealed class TestGuidAggregate : AggregateRoot<Guid>
 	{
 		public void SetId(Guid id) => Id = id;
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
+	[MessageName("TestSnapshotAggregate")]
 	private sealed class TestSnapshotAggregate : AggregateRoot
 	{
 		protected override bool ApplyEventInternal(IDomainEvent @event) => @event switch

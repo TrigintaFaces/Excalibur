@@ -25,8 +25,8 @@ A concrete handler class implements a dispatch handler interface but is not decl
 // Warning DISP005: Handler 'CreateOrderHandler' should be declared 'sealed'
 public class CreateOrderHandler : IActionHandler<CreateOrder, OrderId>
 {
-    public Task<OrderId> HandleAsync(CreateOrder action, CancellationToken cancellationToken)
-        => Task.FromResult(new OrderId(Guid.NewGuid()));
+    public ValueTask<OrderId> HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
+        => ValueTask.FromResult(new OrderId(Guid.NewGuid()));
 }
 ```
 
@@ -35,8 +35,8 @@ public class CreateOrderHandler : IActionHandler<CreateOrder, OrderId>
 ```csharp
 public sealed class CreateOrderHandler : IActionHandler<CreateOrder, OrderId>
 {
-    public Task<OrderId> HandleAsync(CreateOrder action, CancellationToken cancellationToken)
-        => Task.FromResult(new OrderId(Guid.NewGuid()));
+    public ValueTask<OrderId> HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
+        => ValueTask.FromResult(new OrderId(Guid.NewGuid()));
 }
 ```
 

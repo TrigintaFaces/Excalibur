@@ -137,6 +137,63 @@ public sealed class FirestoreCdcStateStoreOptimisticConcurrencyIntegrationShould
 		_fixture = fixture;
 	}
 
+	// A position with NO update time is the beginning of the collection. Saved over a real watermark it
+	// rewinds the processor to the start, and the guard used to let it through because it compared update
+	// times only when BOTH positions had one. Reachable with two instances: one starts cold over an empty
+	// collection, the other confirms a real position, and the first then follows the documented "confirm
+	// after a batch that reports zero changes too".
+	// Mutant: require the incoming position to carry an update time before refusing -> this arm goes RED.
+	[Fact]
+	public async Task RejectAPositionWithNoUpdateTimeOverAStoredWatermark()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			"Docker/Firestore emulator must be available - the CDC state-store optimistic-concurrency guard "
+			+ "is a real-infra lock and must never be skipped.");
+
+		await using var store = new FirestoreCdcStateStore(
+			_fixture.Db,
+			_fixture.CollectionName,
+			NullLogger<FirestoreCdcStateStore>.Instance);
+
+		var processorName = $"proc-{Guid.NewGuid():N}";
+		var now = DateTimeOffset.UtcNow;
+		await store.SavePositionAsync(
+			processorName, FirestoreCdcPosition.FromUpdateTime(CollectionPath, now, "docNew"), TestContext.Current.CancellationToken);
+
+		_ = await Should.ThrowAsync<FirestoreStalePositionException>(
+			() => store.SavePositionAsync(
+				processorName, FirestoreCdcPosition.Beginning(CollectionPath), TestContext.Current.CancellationToken));
+
+		var stored = await store.GetPositionAsync(processorName, TestContext.Current.CancellationToken);
+		_ = stored.ShouldNotBeNull();
+		stored.UpdateTime.ShouldBe(now, "the refused save must leave the stored watermark where it was");
+		stored.LastDocumentId.ShouldBe("docNew");
+	}
+
+	// The counterweight: with nothing stored, the beginning position is the first save a cold processor
+	// makes, and it must be admitted. A guard that refused every position without an update time would stop
+	// a new processor from ever recording that it had started.
+	[Fact]
+	public async Task AdmitAPositionWithNoUpdateTimeWhenNothingIsStored()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			"Docker/Firestore emulator must be available - the CDC state-store optimistic-concurrency guard "
+			+ "is a real-infra lock and must never be skipped.");
+
+		await using var store = new FirestoreCdcStateStore(
+			_fixture.Db,
+			_fixture.CollectionName,
+			NullLogger<FirestoreCdcStateStore>.Instance);
+
+		var processorName = $"proc-{Guid.NewGuid():N}";
+		await store.SavePositionAsync(
+			processorName, FirestoreCdcPosition.Beginning(CollectionPath), TestContext.Current.CancellationToken);
+
+		var stored = await store.GetPositionAsync(processorName, TestContext.Current.CancellationToken);
+		_ = stored.ShouldNotBeNull();
+		stored.UpdateTime.ShouldBeNull();
+	}
+
 	[Fact]
 	public async Task RejectOlderWatermarkAndPreserveNewerStoredPosition()
 	{
@@ -199,6 +256,68 @@ public sealed class FirestoreCdcStateStoreOptimisticConcurrencyIntegrationShould
 		stored.UpdateTime.ShouldNotBeNull();
 		stored.UpdateTime!.Value.ShouldBe(baseline.AddMinutes(5));
 		stored.LastDocumentId.ShouldBe("docNext");
+	}
+
+	/// <summary>
+	/// Firestore gives every document in one commit the same update time, so the processor orders by
+	/// (update time, document id) and the store must compare the same pair. Comparing the time alone admits
+	/// a lower document id at an equal time, which moves the checkpoint backwards inside a batched write.
+	/// </summary>
+	[Fact]
+	public async Task RejectLowerDocumentIdAtTheSameUpdateTime()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			"Docker/Firestore emulator must be available - the CDC state-store optimistic-concurrency guard "
+			+ "is a real-infra lock and must never be skipped.");
+
+		await using var store = new FirestoreCdcStateStore(
+			_fixture.Db,
+			_fixture.CollectionName,
+			NullLogger<FirestoreCdcStateStore>.Instance);
+
+		var processorName = $"proc-{Guid.NewGuid():N}";
+		var commitTime = DateTimeOffset.UtcNow;
+		var ahead = FirestoreCdcPosition.FromUpdateTime(CollectionPath, commitTime, "doc-400");
+		var behind = FirestoreCdcPosition.FromUpdateTime(CollectionPath, commitTime, "doc-100");
+
+		await store.SavePositionAsync(processorName, ahead, TestContext.Current.CancellationToken);
+
+		_ = await Should.ThrowAsync<FirestoreStalePositionException>(
+			() => store.SavePositionAsync(processorName, behind, TestContext.Current.CancellationToken));
+
+		var stored = await store.GetPositionAsync(processorName, TestContext.Current.CancellationToken);
+		_ = stored.ShouldNotBeNull();
+		stored.LastDocumentId.ShouldBe("doc-400");
+	}
+
+	/// <summary>
+	/// Liveness partner: at an equal update time a higher document id is progress and must be admitted, as
+	/// must re-saving the identical position.
+	/// </summary>
+	[Fact]
+	public async Task AdmitHigherDocumentIdAndTheSamePositionAtTheSameUpdateTime()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			"Docker/Firestore emulator must be available - the CDC state-store optimistic-concurrency guard "
+			+ "is a real-infra lock and must never be skipped.");
+
+		await using var store = new FirestoreCdcStateStore(
+			_fixture.Db,
+			_fixture.CollectionName,
+			NullLogger<FirestoreCdcStateStore>.Instance);
+
+		var processorName = $"proc-{Guid.NewGuid():N}";
+		var commitTime = DateTimeOffset.UtcNow;
+		var first = FirestoreCdcPosition.FromUpdateTime(CollectionPath, commitTime, "doc-100");
+		var next = FirestoreCdcPosition.FromUpdateTime(CollectionPath, commitTime, "doc-400");
+
+		await store.SavePositionAsync(processorName, first, TestContext.Current.CancellationToken);
+		await store.SavePositionAsync(processorName, next, TestContext.Current.CancellationToken);
+		await store.SavePositionAsync(processorName, next, TestContext.Current.CancellationToken);
+
+		var stored = await store.GetPositionAsync(processorName, TestContext.Current.CancellationToken);
+		_ = stored.ShouldNotBeNull();
+		stored.LastDocumentId.ShouldBe("doc-400");
 	}
 }
 #pragma warning restore CA1812

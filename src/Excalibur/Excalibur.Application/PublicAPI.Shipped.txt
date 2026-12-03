@@ -126,7 +126,7 @@ Excalibur.Application.Requests.Validation.RulesFor<TRequest, TPart>.Validate(TRe
 Excalibur.Application.Requests.Validation.RulesFor<TRequest, TPart>.ValidateAsync(TRequest instance, System.Threading.CancellationToken cancellation) -> System.Threading.Tasks.Task<FluentValidation.Results.ValidationResult!>!
 Excalibur.Application.ValidationExtensions
 Microsoft.Extensions.DependencyInjection.ExcaliburApplicationServiceCollectionExtensions
-abstract Excalibur.Application.Requests.Jobs.JobHandlerBase<TRequest>.HandleAsync(TRequest action, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Application.Requests.Jobs.JobResult>!
+abstract Excalibur.Application.Requests.Jobs.JobHandlerBase<TRequest>.HandleAsync(TRequest action, Excalibur.Dispatch.IMessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Application.Requests.Jobs.JobResult>
 const Excalibur.Application.Cultures.DefaultCultureName = "en-US" -> string!
 const Excalibur.Application.ExcaliburHeaderNames.CorrelationId = "X-Correlation-Id" -> string!
 const Excalibur.Application.ExcaliburHeaderNames.ETag = "X-Etag" -> string!

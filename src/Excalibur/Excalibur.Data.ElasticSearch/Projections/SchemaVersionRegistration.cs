@@ -31,6 +31,12 @@ public sealed class SchemaVersionRegistration
 	/// <value>
 	/// The schema definition.
 	/// </value>
+	/// <remarks>
+	/// A <see cref="System.Text.Json.JsonElement"/>, a <see cref="System.Text.Json.JsonDocument"/> or a
+	/// <see cref="string"/> is stored without reflection-based serialization. Any other object is serialized by
+	/// reflection where that is available; on a trimmed or Native AOT host registering it throws
+	/// <see cref="NotSupportedException"/>.
+	/// </remarks>
 	public required object Schema { get; init; }
 
 	/// <summary>

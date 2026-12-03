@@ -43,6 +43,8 @@ public sealed class AccessReviewRevokeUnreviewedShould : UnitTestBase
 	private const int CampaignLeftOpenEventId = 3532;
 	private const int CampaignExpiredRevokedEventId = 3522;
 	private const int CampaignScopeUnresolvableEventId = 3533;
+	private const int PartlyReviewedEventId = 3534;
+	private const int ItemScopeUnresolvableEventId = 3535;
 
 	private static readonly AccessReviewScope DefaultScope = new(AccessReviewScopeType.AllGrants, null);
 
@@ -333,6 +335,125 @@ public sealed class AccessReviewRevokeUnreviewedShould : UnitTestBase
 		stored.ShouldNotBeNull();
 		stored.State.ShouldBe(AccessReviewState.Expired);
 	}
+
+	// ---- SAFETY: a partly reviewed campaign must not revoke what reviewers approved ----
+
+	/// <summary>
+	/// Two of five items were decided, and the campaign record carries only counts, so the policy cannot tell
+	/// an approved grant from an unreviewed one. Before the fix it revoked every grant in scope, approved ones
+	/// included, and then recorded the campaign as completed.
+	/// </summary>
+	[Fact]
+	public async Task RevokeNothingAndLeaveTheCampaignOpen_WhenSomeItemsWereDecided()
+	{
+		var expiresAt = DateTimeOffset.UtcNow.AddDays(-1);
+		var store = new InMemoryAccessReviewStore();
+		await store.SaveCampaignAsync(ExpiredRevokeCampaign(expiresAt, decidedItems: 2), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var grantStore = new RecordingGrantStore([SampleGrant()]);
+		await using var provider = BuildHost(store, grantStore);
+		var logger = new CapturingLogger<AccessReviewExpiryService>();
+
+		await RunSweepAsync(provider, logger,
+			() => logger.Entries.Any(e => e.EventId.Id is PartlyReviewedEventId or CampaignExpiredRevokedEventId))
+			.ConfigureAwait(false);
+
+		grantStore.Deleted.ShouldBeEmpty("a grant a reviewer may have approved must not be revoked");
+		await AssertCampaignStillOpenAsync(store, expiresAt).ConfigureAwait(false);
+	}
+
+	// ---- SAFETY + LIVENESS: with per-item decisions, exactly the undecided items are revoked ----
+
+	/// <summary>
+	/// One item approved, one undecided. The approved grant must survive and the undecided one must be
+	/// revoked, and only then is the campaign recorded as completed.
+	/// </summary>
+	[Fact]
+	public async Task RevokeExactlyTheUndecidedItems_WhenTheCampaignCarriesItsItems()
+	{
+		var expiresAt = DateTimeOffset.UtcNow.AddDays(-1);
+		var approved = G("user-1", "tenant-1", Excalibur.A3.Authorization.Grants.GrantType.Role, "Admin");
+		var undecided = G("user-2", "tenant-1", Excalibur.A3.Authorization.Grants.GrantType.Role, "Reader");
+		var store = new InMemoryAccessReviewStore();
+		await store.SaveCampaignAsync(
+			ExpiredRevokeCampaign(expiresAt, decidedItems: 1) with
+			{
+				TotalItems = 2,
+				Items =
+				[
+					new AccessReviewItem(approved.UserId, ScopeOf(approved), approved.GrantedOn, AccessReviewOutcome.Approved),
+					new AccessReviewItem(undecided.UserId, ScopeOf(undecided), undecided.GrantedOn, CurrentDecision: null),
+				],
+			},
+			CancellationToken.None).ConfigureAwait(false);
+
+		var grants = new RecordingGrantStore([approved, undecided]);
+		await using var provider = BuildHost(store, grants);
+		var logger = new CapturingLogger<AccessReviewExpiryService>();
+
+		await RunSweepAsync(provider, logger,
+			() => logger.Entries.Any(e => e.EventId.Id is CampaignExpiredRevokedEventId or PartlyReviewedEventId)).ConfigureAwait(false);
+
+		(await RemainingAsync(grants).ConfigureAwait(false)).ShouldBe(
+			["user-1|tenant-1|Role|Admin"],
+			customMessage: "the approved grant stays; the undecided one is revoked");
+		(await store.GetCampaignAsync("campaign-1", CancellationToken.None).ConfigureAwait(false))!.State
+			.ShouldBe(AccessReviewState.Expired);
+	}
+
+	/// <summary>
+	/// The campaign side and the grant store must agree on what an item's scope addresses. This fails if the
+	/// two diverge for any grant the store can hold, including a qualifier that contains the separator.
+	/// </summary>
+	[Fact]
+	public void AddressTheSameGrantFromAnItemScopeAsTheGrantStoreKey()
+	{
+		Grant[] grants =
+		[
+			.. Estate(),
+			G("user-3", "tenant-1", "Activity", "orders:read"),
+		];
+
+		foreach (var grant in grants)
+		{
+			AccessReviewGrantScope.TryParse(ScopeOf(grant), out var tenantId, out var grantType, out var qualifier)
+				.ShouldBeTrue();
+			(tenantId, grantType, qualifier).ShouldBe((grant.TenantId, grant.GrantType, grant.Qualifier));
+		}
+	}
+
+	/// <summary>
+	/// An undecided item naming a grant in another tenant is a malformed record: it revokes nothing anywhere,
+	/// and the campaign stays open rather than recording a completion.
+	/// </summary>
+	[Fact]
+	public async Task RevokeNothingAndLeaveTheCampaignOpen_WhenAnItemNamesAnotherTenant()
+	{
+		var expiresAt = DateTimeOffset.UtcNow.AddDays(-1);
+		var foreign = G("user-1", "tenant-2", Excalibur.A3.Authorization.Grants.GrantType.Role, "Admin");
+		var store = new InMemoryAccessReviewStore();
+		await store.SaveCampaignAsync(
+			ExpiredRevokeCampaign(expiresAt, decidedItems: 0) with
+			{
+				TotalItems = 1,
+				Items = [new AccessReviewItem(foreign.UserId, ScopeOf(foreign), foreign.GrantedOn, CurrentDecision: null)],
+			},
+			CancellationToken.None).ConfigureAwait(false);
+
+		var grants = new RecordingGrantStore(Estate());
+		await using var provider = BuildHost(store, grants);
+		var logger = new CapturingLogger<AccessReviewExpiryService>();
+
+		await RunSweepAsync(provider, logger,
+			() => logger.Entries.Any(e => e.EventId.Id is ItemScopeUnresolvableEventId or CampaignExpiredRevokedEventId)).ConfigureAwait(false);
+
+		grants.Deleted.ShouldBeEmpty();
+		await AssertCampaignStillOpenAsync(store, expiresAt).ConfigureAwait(false);
+	}
+
+	private static string ScopeOf(Grant grant) =>
+		new Excalibur.A3.Authorization.Grants.GrantScope(grant.TenantId, grant.GrantType, grant.Qualifier).ToString();
 
 	// ---- LIVENESS: a fully reviewed campaign has nothing to revoke and still completes ----
 

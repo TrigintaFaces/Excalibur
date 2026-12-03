@@ -89,7 +89,7 @@ public class MemoryOptimizationBenchmarks
 	/// Baseline: Standard dispatch with middleware.
 	/// </summary>
 	[Benchmark(Baseline = true)]
-	public Task<IMessageResult> StandardDispatch()
+	public ValueTask<IMessageResult> StandardDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -99,7 +99,7 @@ public class MemoryOptimizationBenchmarks
 	/// Dispatch through the builder-overload registration with the default context factory.
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult> PooledDispatch()
+	public ValueTask<IMessageResult> PooledDispatch()
 	{
 		var context = _pooledContextFactory.CreateContext();
 		return _pooledDispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -173,7 +173,7 @@ public class MemoryOptimizationBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -190,7 +190,7 @@ public class MemoryOptimizationBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _pooledContextFactory.CreateContext();
-			tasks[i] = _pooledDispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _pooledDispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -206,11 +206,11 @@ public class MemoryOptimizationBenchmarks
 
 	private sealed class TestCommandHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand command, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Minimal work
 			_ = command.OrderId;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

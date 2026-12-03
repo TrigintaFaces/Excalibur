@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 
 using Excalibur.Data.CosmosDb.Diagnostics;
+using Excalibur.EventSourcing.Subscriptions;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -56,13 +57,29 @@ internal sealed partial class InMemoryChangeFeedCheckpointStore : IChangeFeedChe
     }
 
     /// <inheritdoc />
-    public Task SaveAsync(string subscriptionId, string continuationToken, CancellationToken cancellationToken)
+    public Task<CheckpointAdvanceOutcome> AdvanceAsync(
+        string subscriptionId,
+        string? expectedContinuationToken,
+        string newContinuationToken,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(subscriptionId);
-        ArgumentNullException.ThrowIfNull(continuationToken);
+        ArgumentException.ThrowIfNullOrEmpty(newContinuationToken);
+        if (expectedContinuationToken is { Length: 0 })
+        {
+            throw new ArgumentException(
+                "An empty expected continuation token is not valid: pass null when no checkpoint is stored.",
+                nameof(expectedContinuationToken));
+        }
         cancellationToken.ThrowIfCancellationRequested();
-        _checkpoints[subscriptionId] = continuationToken;
-        return Task.CompletedTask;
+
+        // Each branch is one atomic dictionary operation: add only if absent, or replace only if the
+        // stored token still equals the expected one.
+        var advanced = expectedContinuationToken is null
+            ? _checkpoints.TryAdd(subscriptionId, newContinuationToken)
+            : _checkpoints.TryUpdate(subscriptionId, newContinuationToken, expectedContinuationToken);
+
+        return Task.FromResult(advanced ? CheckpointAdvanceOutcome.Advanced : CheckpointAdvanceOutcome.Superseded);
     }
 
     [LoggerMessage(

@@ -241,7 +241,16 @@ public sealed partial class SqlServerAtomicInboxSchemaContractShould
             primaryFailure.ShouldBeSameAs(logger.PrimaryFailure, "rollback cleanup must rethrow the same primary exception instance");
             if (primaryFailure is OperationCanceledException canceled)
             {
-                canceled.CancellationToken.ShouldBe(cancellation.Token);
+                // Deliberately NOT an identity check against cancellation.Token. The OCE is raised inside
+                // Microsoft.Data.SqlClient, not by our ThrowIfCancellationRequested, so the token it carries
+                // is the provider's own derived one -- which is why an identity assertion passed on Windows
+                // and failed on Linux, where SqlClient takes its managed network path. The else branch below
+                // already tolerates the provider surfacing a bare SqlException instead of an OCE at all, so
+                // demanding instance identity here contradicted this arm's own tolerance one branch over.
+                // What stays load-bearing: the exception carries a CANCELLED token, so a fabricated or
+                // masked cancellation still goes RED.
+                canceled.CancellationToken.IsCancellationRequested.ShouldBeTrue(
+                    "a cancellation failure must carry a cancelled token, not a default or live one");
             }
             else
             {

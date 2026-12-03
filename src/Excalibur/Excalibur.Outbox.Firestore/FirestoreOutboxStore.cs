@@ -307,23 +307,51 @@ public sealed partial class FirestoreOutboxStore : ICloudNativeOutboxStore, IClo
 			var query = _collection!
 				.WhereEqualTo("partitionKey", partitionKey.Value)
 				.WhereEqualTo("isPublished", false)
-				.OrderBy("createdAt")
-				.Limit(batchSize);
+				.OrderBy("createdAt");
 
-			var snapshot = await query.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-			var claimed = new List<CloudOutboxMessage>(snapshot.Documents.Count);
-
-			foreach (var candidate in snapshot.Documents)
+			// PAGED. The lease is not part of the query, so a page of candidates can be entirely leased by
+			// another claimant without being the end: stopping there would hide every unleased message
+			// behind it and limit a partition to one draining claimant per batch.
+			var claimed = new List<CloudOutboxMessage>(batchSize);
+			DocumentSnapshot? resumeAfter = null;
+			while (claimed.Count < batchSize)
 			{
-				cancellationToken.ThrowIfCancellationRequested();
+				var page = resumeAfter is null ? query.Limit(batchSize) : query.StartAfter(resumeAfter).Limit(batchSize);
+				var snapshot = await page.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
 
-				var message = await TryClaimOneAsync(candidate.Id, claimantId, leaseCutoff, cancellationToken)
-					.ConfigureAwait(false);
-
-				if (message is not null)
+				foreach (var candidate in snapshot.Documents)
 				{
-					claimed.Add(message);
+					cancellationToken.ThrowIfCancellationRequested();
+
+					// A candidate whose lease is live in this read is skipped without a transaction; one per
+					// leased document would make a second claimant's poll cost as much as the first one holds.
+					// This decides nothing in the claimant's favour: a candidate that LOOKS claimable is still
+					// re-read and re-tested inside the transaction.
+					var leasedAt = candidate.ContainsField("leasedAt") ? candidate.GetValue<string?>("leasedAt") : null;
+					if (!IsLeaseClaimable(leasedAt, leaseCutoff))
+					{
+						continue;
+					}
+
+					var message = await TryClaimOneAsync(candidate.Id, claimantId, leaseCutoff, cancellationToken)
+						.ConfigureAwait(false);
+
+					if (message is not null)
+					{
+						claimed.Add(message);
+						if (claimed.Count == batchSize)
+						{
+							break;
+						}
+					}
 				}
+
+				if (snapshot.Documents.Count < batchSize)
+				{
+					break; // a short page is the end of the partition's unpublished messages
+				}
+
+				resumeAfter = snapshot.Documents[^1];
 			}
 
 			LogOperationCompleted("ClaimPending");
@@ -630,6 +658,10 @@ public sealed partial class FirestoreOutboxStore : ICloudNativeOutboxStore, IClo
 	}
 
 	/// <inheritdoc/>
+	[System.Diagnostics.CodeAnalysis.SuppressMessage(
+		"Reliability",
+		"CA2000:Dispose objects before losing scope",
+		Justification = "Ownership of subscription transfers to caller on successful return; disposed on failure path.")]
 	public async Task<IChangeFeedSubscription<CloudOutboxMessage>> SubscribeToNewMessagesAsync(
 		IChangeFeedOptions? options,
 		CancellationToken cancellationToken)
@@ -638,10 +670,11 @@ public sealed partial class FirestoreOutboxStore : ICloudNativeOutboxStore, IClo
 
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
+		FirestoreOutboxListenerSubscription? subscription = null;
 
 		try
 		{
-			var subscription = new FirestoreOutboxListenerSubscription(
+			subscription = new FirestoreOutboxListenerSubscription(
 				_db!,
 				_options,
 				_logger);
@@ -652,6 +685,11 @@ public sealed partial class FirestoreOutboxStore : ICloudNativeOutboxStore, IClo
 		catch (Exception)
 		{
 			result = WriteStoreTelemetry.Results.Failure;
+			if (subscription is not null)
+			{
+				await subscription.DisposeAsync().ConfigureAwait(false);
+			}
+
 			throw;
 		}
 		finally

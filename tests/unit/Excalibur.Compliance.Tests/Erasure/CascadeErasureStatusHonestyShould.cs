@@ -63,7 +63,7 @@ public sealed class CascadeErasureStatusHonestyShould
 				A<ErasureRequest>.That.Matches(r => r.DataSubjectId == failed), A<CancellationToken>._))
 			.Returns(ErasureResult.Failed(Guid.NewGuid(), "downstream store unavailable"));
 
-		var options = new CascadeErasureOptions { IncludeRelatedRecords = true, RelationshipDepth = 2 };
+		var options = new CascadeErasureOptions { RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary, IncludeRelatedRecords = true, RelationshipDepth = 2 };
 
 		// Act
 		var result = await _sut.EraseWithCascadeAsync(primary, options, CancellationToken.None);

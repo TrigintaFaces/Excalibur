@@ -21,7 +21,7 @@ public sealed class ContextFlowMetricsShould : UnitTestBase
 	public ContextFlowMetricsShould()
 	{
 		_options = Microsoft.Extensions.Options.Options.Create(new ContextObservabilityOptions());
-		_metrics = new ContextFlowMetrics(_options);
+		_metrics = new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), _options);
 	}
 
 	protected override void Dispose(bool disposing)
@@ -40,7 +40,7 @@ public sealed class ContextFlowMetricsShould : UnitTestBase
 	public void ThrowArgumentNullException_WhenOptionsIsNull()
 	{
 		// Act & Assert
-		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics(null!));
+		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), null!));
 	}
 
 	[Fact]
@@ -50,7 +50,7 @@ public sealed class ContextFlowMetricsShould : UnitTestBase
 		var options = Microsoft.Extensions.Options.Options.Create(new ContextObservabilityOptions());
 
 		// Act
-		using var metrics = new ContextFlowMetrics(options);
+		using var metrics = new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), options);
 
 		// Assert
 		metrics.ShouldNotBeNull();
@@ -370,7 +370,7 @@ public sealed class ContextFlowMetricsShould : UnitTestBase
 	{
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new ContextObservabilityOptions());
-		var metrics = new ContextFlowMetrics(options);
+		var metrics = new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), options);
 
 		// Act & Assert - Should not throw
 		metrics.Dispose();

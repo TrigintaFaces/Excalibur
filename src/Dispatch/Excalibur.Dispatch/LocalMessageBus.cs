@@ -14,10 +14,13 @@ using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Exceptions;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Options.Configuration;
 using Excalibur.Dispatch.Transport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Excalibur.Dispatch.Messaging;
 
@@ -40,8 +43,10 @@ internal sealed partial class LocalMessageBus(
 	IHandlerInvoker invoker,
 	ILogger<LocalMessageBus> logger) : IMessageBus
 {
-	private const string ResultContextKey = "Dispatch:Result";
-	private const string CacheHitContextKey = "Dispatch:CacheHit";
+
+	// Null unless the host registered message upcasting, so a host without it pays one field test per dispatch.
+	private readonly IUpcastingPipeline? _upcasting =
+		provider.GetService(typeof(IUpcastingPipeline)) as IUpcastingPipeline;
 
 	// Internal concrete-typed access for performance: avoids IHandlerRegistryEntry → HandlerRegistryEntry casts
 	private readonly HandlerRegistry? _concreteRegistry = registry as HandlerRegistry;
@@ -49,28 +54,19 @@ internal sealed partial class LocalMessageBus(
 	private readonly FrozenDictionary<Type, HandlerRegistryEntry> _frozenHandlerEntryMap =
 		InitializeFrozenHandlerEntryMap(registry);
 
-	private readonly FrozenDictionary<Type, HandlerRegistryEntry[]> _frozenEventHandlersMap =
-		InitializeFrozenEventHandlersMap(registry);
-
-	private readonly FrozenDictionary<Type, EventDispatchPlan[]> _frozenEventDispatchPlanMap =
-		InitializeFrozenEventDispatchPlanMap(registry, logger);
-
-	private readonly FrozenDictionary<Type, DirectActionDispatchPlan> _frozenDirectActionPlanMap =
-		InitializeFrozenDirectActionPlanMap(registry, logger);
-
 	private readonly ConcurrentDictionary<Type, HandlerRegistryEntry> _handlerEntryCache = new();
 
-	private readonly ConcurrentDictionary<Type, HandlerRegistryEntry[]> _eventHandlersCache =
-		InitializeEventHandlersCache(registry);
+	// The one dispatch entry per message type: an action's slot or an event's ordered invokers. Built once on first
+	// use for every type the registry names; a type it does not name (a derived event with only base-type handlers)
+	// gets its slot on first use, in _lateSlots.
+	private FrozenDictionary<Type, DispatchSlot>? _slots;
+	private readonly ConcurrentDictionary<Type, DispatchSlot?> _lateSlots = new();
 
-	private readonly ConcurrentDictionary<Type, EventDispatchPlan[]?> _eventDispatchPlanCache = new();
+	// Read once: a container with no dispatch behaviour pays one field test per typed handler call and nothing else.
+	private readonly DispatchBehaviorRegistration[] _behaviors =
+		(provider.GetService(typeof(IEnumerable<DispatchBehaviorRegistration>)) as IEnumerable<DispatchBehaviorRegistration>)?.ToArray() ?? [];
 
-	// Populated lazily by TryGetDirectActionDispatchPlan: every entry the frozen map (_frozenDirectActionPlanMap)
-	// does not already shadow. Eagerly seeding it from the same registry entries used to build the frozen map
-	// was dead work -- the frozen map is checked first, so no type this cache could pre-populate is ever reached.
-	private readonly ConcurrentDictionary<Type, DirectActionDispatchPlan?> _directActionPlanCache = new();
 
-	private readonly ConcurrentDictionary<Type, PrecompiledDirectActionDispatchPlan?> _precompiledDirectActionPlanCache = new();
 	private readonly ConcurrentDictionary<Type, bool> _selfRegisteredHandlerCache = new();
 	private readonly ConcurrentDictionary<Type, bool> _singletonNoContextEligibilityCache = new();
 	private readonly ConcurrentDictionary<Type, object> _singletonNoContextHandlerCache = new();
@@ -79,13 +75,6 @@ internal sealed partial class LocalMessageBus(
 	private readonly ConcurrentDictionary<Type, ContextActivationPlan> _contextActivationPlanCache = new();
 	private readonly ConcurrentDictionary<Type, Func<object>> _noContextResolverCache = new();
 	private readonly ConcurrentDictionary<Type, Func<IMessageContext, IServiceProvider, object>> _contextResolverCache = new();
-
-	// PERF: ThreadStatic one-element cache for direct action dispatch plan lookups.
-	// Eliminates FrozenDictionary hash computation (~5-10ns) on repeated same-type dispatches.
-	[ThreadStatic] private static LocalMessageBus? s_cachedPlanBus;
-	[ThreadStatic] private static Type? s_cachedPlanType;
-	[ThreadStatic] private static DirectActionDispatchPlan s_cachedPlan;
-	[ThreadStatic] private static bool s_cachedPlanValid;
 
 	private readonly IServiceProviderIsService? _serviceProviderIsService =
 		provider.GetService(typeof(IServiceProviderIsService)) as IServiceProviderIsService;
@@ -102,48 +91,33 @@ internal sealed partial class LocalMessageBus(
 	private readonly ConcurrentDictionary<Type, bool> _messageRequiresScopeCache = new();
 	private readonly ConcurrentDictionary<Type, Type?> _eventScopeAnchorCache = new();
 
-	[ThreadStatic] private static LocalMessageBus? s_scopeReqBus;
-	[ThreadStatic] private static Type? s_scopeReqType;
-	[ThreadStatic] private static bool s_scopeReqValue;
-
 	private readonly IValueTaskHandlerInvoker? _valueTaskInvoker = invoker as IValueTaskHandlerInvoker;
 
-	private delegate bool DirectActionNoResponseSyncInvoker(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
-		CancellationToken cancellationToken,
-		out ValueTask pendingInvocation);
+	// Event handlers share the dispatch's scope, so they run one after another unless the consumer opts in.
+	private readonly bool _runEventHandlersConcurrently =
+		(provider.GetService(typeof(IOptions<DispatchOptions>)) as IOptions<DispatchOptions>)?.Value?.Features.RunEventHandlersConcurrently ?? false;
 
-	private delegate ValueTask DirectActionNoResponseAsyncInvoker(
+	internal delegate ValueTask DirectActionNoResponseAsyncInvoker(
 		LocalMessageBus bus,
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken);
 
-	private delegate bool DirectActionWithResponseSyncInvoker(
+	internal delegate ValueTask<object?> DirectActionWithResponseAsyncInvoker(
 		LocalMessageBus bus,
 		IDispatchAction action,
 		IMessageContext? context,
-		CancellationToken cancellationToken,
-		out object? result,
-		out ValueTask<object?> pendingInvocation);
-
-	private delegate ValueTask<object?> DirectActionWithResponseAsyncInvoker(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken);
 
-	private delegate ValueTask EventHandlerAsyncInvoker(
+	internal delegate ValueTask EventHandlerAsyncInvoker(
 		LocalMessageBus bus,
 		IDispatchEvent evt,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken);
 
-	[ThreadStatic] private static LocalMessageBus? s_cachedNoContextBus;
-	[ThreadStatic] private static Type? s_cachedNoContextHandlerType;
-	[ThreadStatic] private static Func<object>? s_cachedNoContextResolver;
 	private static readonly IMessageContext NoContextActivationContext = new MessageContext();
 
 	/// <summary>
@@ -152,19 +126,23 @@ internal sealed partial class LocalMessageBus(
 	/// <param name="action"> The action/command message to send for processing. </param>
 	/// <param name="context"> The message context containing routing, correlation, and processing information. </param>
 	/// <param name="cancellationToken"> Cancellation token to monitor for cancellation requests. </param>
-	/// <returns> A task that represents the asynchronous send operation. </returns>
+	/// <returns> The handler's response, or <see langword="null" /> for an action with none. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown when <paramref name="action" /> or <paramref name="context" /> is null. </exception>
 	/// <exception cref="InvalidOperationException"> Thrown when no handler is registered for the action type. </exception>
-	public Task SendAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public ValueTask<object?> SendAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
 
-		// Check if we already have a cached result
-		if (IsCacheHit(context) && HasContextResult(context))
+		// A staged cache hit is served without running the handler.
+		if (IsCacheHit(context) && StagedCacheHit.GetResult(context) is { } staged)
 		{
-			// Result is already in context from cache, no need to execute handler
-			return Task.CompletedTask;
+			return new ValueTask<object?>(staged);
+		}
+
+		if (_upcasting is not null)
+		{
+			action = (IDispatchAction)UpcastToCurrentVersion(action, context);
 		}
 
 		var messageType = action.GetType();
@@ -181,25 +159,15 @@ internal sealed partial class LocalMessageBus(
 			return SendScopedAsync(entry, action, context, cancellationToken);
 		}
 
-		var handler = ActivateHandler(entry.HandlerType, context);
-		var invocation = InvokeHandler(handler, action, cancellationToken);
+		var invocation = BehaviourSlot(messageType) is { } behaviourSlot
+			? behaviourSlot.InvokeObject(this, action, context, context, cancellationToken)
+			: InvokeHandler(ActivateHandler(entry.HandlerType, context), action, context, cancellationToken);
 		if (!entry.ExpectsResponse)
 		{
-			return AwaitNoResponseAsync(invocation);
+			return DiscardResponse(invocation);
 		}
 
-		if (invocation.IsCompletedSuccessfully)
-		{
-			var completedResult = invocation.Result;
-			if (completedResult != null)
-			{
-				context.Result = completedResult;
-			}
-
-			return Task.CompletedTask;
-		}
-
-		return AwaitWithResponseAsync(invocation, context);
+		return invocation.IsCompletedSuccessfully ? new ValueTask<object?>(invocation.Result) : invocation;
 	}
 
 	/// <summary>
@@ -242,26 +210,88 @@ internal sealed partial class LocalMessageBus(
 			"IMessageBus carries no ahead-of-time annotation, so this implementation cannot declare one without "
 			+ "diverging from the interface it implements. The requirement is declared on the registration that "
 			+ "composes this bus, which is where a consumer's compiler reads it.")]
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	internal Task PublishEventAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
 
-		var messageType = evt.GetType();
-		var handlers = GetEventHandlers(messageType);
-
-		if (handlers.Length == 0)
+		if (_upcasting is not null)
 		{
-			LogNoHandlersRegisteredForEvent(messageType.Name);
-			return;
+			evt = (IDispatchEvent)UpcastToCurrentVersion(evt, context);
 		}
 
-		var plans = GetEventDispatchPlans(messageType, handlers);
+		var messageType = evt.GetType();
+		var plans = GetEventSlot(messageType)?.Plans ?? [];
+
 		if (plans.Length == 0)
 		{
-			return;
+			LogNoHandlersRegisteredForEvent(messageType.Name);
+
+			// An event published in-process with no subscriber is a success. One that ARRIVED from a transport
+			// and has no handler is not: reporting success lets the receiver acknowledge, and so delete, a
+			// message nothing handled. The direction is read only here, so a handled event never pays for it.
+			return context.GetMessageDirection() == MessageDirection.Inbound
+				? UnhandledReceivedEvent
+				: Task.CompletedTask;
 		}
 
+		return PublishEventCoreAsync(messageType, evt, plans, context, cancellationToken);
+	}
+
+	/// <summary>
+	/// Returns <paramref name="message"/> at the latest version an upcaster is registered for, or as it is when
+	/// it is not versioned, already current, or has no registered path.
+	/// </summary>
+	/// <remarks>
+	/// Done here, where the handler is chosen, and not where a message is received: everything upstream of the
+	/// bus -- the inbox's deduplication key and attempt count among it -- has by then identified the message as
+	/// it arrived, so deploying a new version does not change the identity of a message already in flight. An
+	/// upcaster that throws fails the dispatch like a handler that throws.
+	/// </remarks>
+	private IDispatchMessage UpcastToCurrentVersion(IDispatchMessage message, IMessageContext context)
+	{
+		if (message is not IVersionedMessage versioned)
+		{
+			return message;
+		}
+
+		var latestVersion = _upcasting!.GetLatestVersion(versioned.MessageType);
+		if (latestVersion <= 0 || versioned.Version >= latestVersion)
+		{
+			return message;
+		}
+
+		var upcasted = _upcasting.Upcast(message);
+
+		// The same keys the bus decorator records, so observability reads one shape whichever applied.
+		context.Items["Dispatch:OriginalMessageType"] = message.GetType();
+		context.Items["Dispatch:UpcastedMessageType"] = upcasted.GetType();
+		context.Items["Dispatch:OriginalVersion"] = versioned.Version;
+		context.Items["Dispatch:UpcastedVersion"] = latestVersion;
+		return upcasted;
+	}
+
+	/// <summary>
+	/// What <see cref="PublishEventAsync"/> returns, by reference, for a received event no handler is registered
+	/// for. It is a completed task, so a caller that does not look for it sees what it saw before.
+	/// </summary>
+	internal static readonly Task UnhandledReceivedEvent = Task.FromResult(MessageDisposition.Unhandled);
+
+	/// <summary>The result reported for <see cref="UnhandledReceivedEvent"/>.</summary>
+	internal static readonly IMessageResult UnhandledReceivedEventResult = new BasicMessageResult(
+		succeeded: false,
+		errorMessage: "No handler is registered for the received event.",
+		disposition: MessageDisposition.Unhandled);
+
+	[UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "See PublishEventAsync, whose body this is.")]
+	[UnconditionalSuppressMessage("AOT", "IL3050", Justification = "See PublishEventAsync, whose body this is.")]
+	private async Task PublishEventCoreAsync(
+		Type messageType,
+		IDispatchEvent evt,
+		EventDispatchPlan[] plans,
+		IMessageContext context,
+		CancellationToken cancellationToken)
+	{
 		// ONE scope per published event, opened only when at least one handler requires one and shared by
 		// every handler for that event -- not one scope per handler. The resolver's precedence decides where
 		// it comes from (caller-supplied scope, then ambient, then freshly created); the first two are
@@ -353,12 +383,19 @@ internal sealed partial class LocalMessageBus(
 				this,
 				evt,
 				ResolvePlanContext(singlePlan, context, scopeOpen),
+				context,
 				cancellationToken);
 			if (!singleInvocation.IsCompletedSuccessfully)
 			{
 				await singleInvocation.ConfigureAwait(false);
 			}
 
+			return;
+		}
+
+		if (!_runEventHandlersConcurrently)
+		{
+			await PublishSequentiallyAsync(messageType, evt, plans, context, scopeOpen, cancellationToken).ConfigureAwait(false);
 			return;
 		}
 
@@ -379,6 +416,7 @@ internal sealed partial class LocalMessageBus(
 						this,
 						evt,
 						ResolvePlanContext(plan, context, scopeOpen),
+						context,
 						cancellationToken);
 					invocations[i] = invocation;
 				}
@@ -412,6 +450,49 @@ internal sealed partial class LocalMessageBus(
 			ArrayPool<ValueTask>.Shared.Return(invocations, clearArray: false);
 		}
 
+		ThrowFaults(messageType, faults);
+	}
+
+	/// <summary>
+	/// Runs each handler to completion before starting the next, so handlers sharing the dispatch's scope never
+	/// use a scoped service concurrently. Fault handling is the concurrent path's: every handler runs, and the
+	/// faults are surfaced by <see cref="ThrowFaults"/>.
+	/// </summary>
+	[RequiresUnreferencedCode("Event dispatch uses reflection-based dispatch plan resolution.")]
+	[RequiresDynamicCode("Event dispatch uses reflection-based dispatch plan resolution.")]
+	private async ValueTask PublishSequentiallyAsync(
+		Type messageType,
+		IDispatchEvent evt,
+		EventDispatchPlan[] plans,
+		IMessageContext context,
+		bool scopeOpen,
+		CancellationToken cancellationToken)
+	{
+		List<Exception>? faults = null;
+		for (var i = 0; i < plans.Length; i++)
+		{
+			var plan = plans[i];
+			try
+			{
+				var invocation = plan.Invoke(this, evt, ResolvePlanContext(plan, context, scopeOpen), context, cancellationToken);
+				if (!invocation.IsCompletedSuccessfully)
+				{
+					await invocation.ConfigureAwait(false);
+				}
+			}
+#pragma warning disable CA1031 // Fault-independence: collect each handler fault; rethrown aggregated below.
+			catch (Exception ex)
+			{
+				(faults ??= []).Add(ex);
+			}
+#pragma warning restore CA1031
+		}
+
+		ThrowFaults(messageType, faults);
+	}
+
+	private static void ThrowFaults(Type messageType, List<Exception>? faults)
+	{
 		if (faults is not null)
 		{
 			// A single fault surfaces as itself, not wrapped: the number of registered handlers must not
@@ -457,7 +538,7 @@ internal sealed partial class LocalMessageBus(
 		}
 
 		var handler = ActivateHandler(entry.HandlerType, context);
-		var invocation = InvokeHandler(handler, doc, cancellationToken);
+		var invocation = InvokeHandler(handler, doc, context, cancellationToken);
 		return AwaitNoResponseAsync(invocation);
 	}
 
@@ -467,9 +548,17 @@ internal sealed partial class LocalMessageBus(
 	/// <param name="action"> The action message to publish. </param>
 	/// <param name="context"> The message context containing routing, correlation, and processing information. </param>
 	/// <param name="cancellationToken"> Cancellation token to monitor for cancellation requests. </param>
-	/// <returns> A task that represents the asynchronous publish operation. </returns>
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
-		=> SendAsync(action, context, cancellationToken);
+	/// <returns> A success result carrying the handler's response, if it has one. </returns>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	{
+		var send = SendAsync(action, context, cancellationToken);
+		return send.IsCompletedSuccessfully
+			? new ValueTask<IMessageResult>(SimpleMessageResult.FromResponse(send.Result))
+			: AwaitResponseResultAsync(send);
+
+		static async ValueTask<IMessageResult> AwaitResponseResultAsync(ValueTask<object?> pending) =>
+			SimpleMessageResult.FromResponse(await pending.ConfigureAwait(false));
+	}
 
 	/// <summary>
 	/// Publishes a document message by delegating to the SendDocumentAsync method.
@@ -477,26 +566,79 @@ internal sealed partial class LocalMessageBus(
 	/// <param name="doc"> The document message to publish. </param>
 	/// <param name="context"> The message context containing routing, correlation, and processing information. </param>
 	/// <param name="cancellationToken"> Cancellation token to monitor for cancellation requests. </param>
-	/// <returns> A task that represents the asynchronous publish operation. </returns>
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
-		=> SendDocumentAsync(doc, context, cancellationToken);
+	/// <returns> A success result once the handler has completed. </returns>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		=> ToSuccessResult(SendDocumentAsync(doc, context, cancellationToken));
+
+	/// <summary>
+	/// Publishes an event message to all registered handlers; see <see cref="PublishEventAsync" />.
+	/// </summary>
+	/// <param name="evt"> The event message to publish to registered handlers. </param>
+	/// <param name="context"> The message context containing routing, correlation, and processing information. </param>
+	/// <param name="cancellationToken"> Cancellation token to monitor for cancellation requests. </param>
+	/// <returns> A success result once every handler has completed. </returns>
+	public ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	{
+		var published = PublishEventAsync(evt, context, cancellationToken);
+		return ReferenceEquals(published, UnhandledReceivedEvent)
+			? new ValueTask<IMessageResult>(UnhandledReceivedEventResult)
+			: ToSuccessResult(published);
+	}
+
+	private static ValueTask<IMessageResult> ToSuccessResult(Task completion)
+	{
+		return completion.IsCompletedSuccessfully
+			? new ValueTask<IMessageResult>(SimpleMessageResult.SuccessResult)
+			: AwaitAsync(completion);
+
+		static async ValueTask<IMessageResult> AwaitAsync(Task pending)
+		{
+			await pending.ConfigureAwait(false);
+			return SimpleMessageResult.SuccessResult;
+		}
+	}
 
 	/// <summary>
 	/// Builds the exception thrown when a message reaches the local bus with no handler registered for it.
 	/// </summary>
 	/// <param name="messageType"> The message type that has no registered handler. </param>
-	/// <returns> An exception naming the message type and both ways to register a handler for it. </returns>
+	/// <returns> An exception naming the message type and the ways to register a handler for it. </returns>
+	/// <remarks> Used where the action's result type is not known, so the message names both handler shapes. </remarks>
 	internal static HandlerNotRegisteredException CreateMissingHandlerException(Type messageType)
 	{
-		var isDocument = typeof(IDispatchDocument).IsAssignableFrom(messageType);
-		var kind = isDocument ? "document" : "action";
-		var handlerInterface = isDocument ? "IDocumentHandler" : "IActionHandler";
+		if (typeof(IDispatchDocument).IsAssignableFrom(messageType))
+		{
+			return CreateMissingHandlerException("document", messageType, $"IDocumentHandler<{messageType.Name}>");
+		}
 
-		return new HandlerNotRegisteredException(
-			$"No handler registered for {kind} '{messageType.FullName}'. " +
-			$"Did you forget to call services.AddDispatch(d => d.AddHandlersFromAssembly(typeof({messageType.Name}).Assembly))? " +
-			$"Alternatively, register the handler directly with services.AddTransient<{handlerInterface}<{messageType.Name}>, YourHandler>().");
+		return CreateMissingHandlerException(
+			"action",
+			messageType,
+			$"IActionHandler<{messageType.Name}> (IActionHandler<{messageType.Name}, TResult> when it returns a TResult)");
 	}
+
+	/// <summary>
+	/// Builds the exception thrown when an action whose result type is known has no registered handler.
+	/// </summary>
+	/// <param name="actionType"> The action type that has no registered handler. </param>
+	/// <param name="resultType"> The action's result type, or <see langword="null"/> when it returns none. </param>
+	/// <returns> An exception naming the action type and the handler interface with the right arity. </returns>
+	internal static HandlerNotRegisteredException CreateMissingHandlerException(Type actionType, Type? resultType) =>
+		CreateMissingHandlerException(
+			"action",
+			actionType,
+			resultType is null
+				? $"IActionHandler<{actionType.Name}>"
+				: $"IActionHandler<{actionType.Name}, {resultType.Name}>");
+
+	// The generated registration leads: a handler missing at run time is most often one trimming removed from
+	// under an assembly scan, so suggesting the scan first would point at the cause.
+	private static HandlerNotRegisteredException CreateMissingHandlerException(string kind, Type messageType, string handlerInterface) =>
+		new(
+			$"No handler registered for {kind} '{messageType.FullName}'. " +
+			"Register handlers with services.AddDispatch(d => d.AddDiscoveredHandlers()), the source-generated registration " +
+			$"that works trimmed and ahead-of-time compiled, or register this one directly as services.AddTransient<{handlerInterface}, YourHandler>(). " +
+			$"Assembly scanning, d.AddHandlersFromAssembly(typeof({messageType.Name}).Assembly), finds handlers only in an untrimmed application.");
 
 	/// <summary>
 	/// Determines whether a handler is registered for the supplied message type.
@@ -527,24 +669,12 @@ internal sealed partial class LocalMessageBus(
 		// singleton bus. Deterministic + cached; the root-resolvable hot path never enters here.
 		if (RequiresScope(actionType) && TryGetHandlerEntry(actionType, out var scopedEntry))
 		{
-			invocation = InvokeScopedObjectAsync(actionType, scopedEntry.HandlerType, action, context, cancellationToken);
+			invocation = InvokeScopedObjectAsync(actionType, scopedEntry.HandlerType, action, context, context, cancellationToken);
 			return true;
 		}
 
-		if (!TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (!TryGetActionSlot(actionType, out var resolvedPlan))
 		{
-			if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-			{
-				if (TryGetCachedDirectResult(context, precompiledPlan.ExpectsResponse, out var precompiledCachedResult))
-				{
-					invocation = new ValueTask<object?>(precompiledCachedResult);
-					return true;
-				}
-
-				invocation = precompiledPlan.Invoke(action, provider, context, cancellationToken);
-				return true;
-			}
-
 			invocation = default;
 			return false;
 		}
@@ -555,7 +685,7 @@ internal sealed partial class LocalMessageBus(
 			return true;
 		}
 
-		invocation = InvokePlan(resolvedPlan, action, context, cancellationToken);
+		invocation = resolvedPlan.InvokeObject(this, action, context, context, cancellationToken);
 		return true;
 	}
 
@@ -577,31 +707,12 @@ internal sealed partial class LocalMessageBus(
 		// singleton bus. Deterministic + cached; the root-resolvable hot path never enters here.
 		if (RequiresScope(actionType) && TryGetHandlerEntry(actionType, out var scopedEntry))
 		{
-			invocation = InvokeScopedNoResponseAsync(actionType, scopedEntry.HandlerType, action, context, cancellationToken);
+			invocation = InvokeScopedNoResponseAsync(actionType, scopedEntry.HandlerType, action, context, context, cancellationToken);
 			return true;
 		}
 
-		if (!TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (!TryGetActionSlot(actionType, out var resolvedPlan))
 		{
-			if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-			{
-				if (precompiledPlan.ExpectsResponse)
-				{
-					invocation = default;
-					return false;
-				}
-
-				if (TryGetCachedDirectResult(context, expectsResponse: false, out _))
-				{
-					invocation = ValueTask.CompletedTask;
-					return true;
-				}
-
-				var precompiledInvocation = precompiledPlan.Invoke(action, provider, context, cancellationToken);
-				invocation = AwaitNoResponseValueTaskAsync(precompiledInvocation);
-				return true;
-			}
-
 			invocation = default;
 			return false;
 		}
@@ -618,19 +729,13 @@ internal sealed partial class LocalMessageBus(
 			return true;
 		}
 
-		if (resolvedPlan.TryInvokeNoResponseSync is { } syncInvoker)
-		{
-			_ = syncInvoker(this, action, context, cancellationToken, out invocation);
-			return true;
-		}
-
-		if (resolvedPlan.InvokeNoResponseAsync is null)
+		if (resolvedPlan is not CommandSlot command)
 		{
 			invocation = default;
 			return false;
 		}
 
-		invocation = resolvedPlan.InvokeNoResponseAsync(this, action, context, cancellationToken);
+		invocation = command.Invoke(this, action, context, context, cancellationToken);
 		return true;
 	}
 
@@ -639,10 +744,11 @@ internal sealed partial class LocalMessageBus(
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool TryInvokeUltraLocal(
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask<object?> invocation)
 	{
-		return TryInvokeUltraLocal(action, cancellationToken, out invocation, out _);
+		return TryInvokeUltraLocal(action, handlerContext, cancellationToken, out invocation, out _);
 	}
 
 	[RequiresUnreferencedCode("Ultra-local typed dispatch uses reflection-based dispatch plan resolution.")]
@@ -650,6 +756,7 @@ internal sealed partial class LocalMessageBus(
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool TryInvokeUltraLocalTyped<TMessage, TResponse>(
 		TMessage action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask<TResponse?> invocation,
 		out bool requiresContext)
@@ -683,17 +790,18 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		if (typeof(IActionHandler<TMessage, TResponse>).IsAssignableFrom(entry.HandlerType))
+		// With behaviours registered the handler is called through its slot (InvokeTypedWithResponse), never directly.
+		if (_behaviors.Length == 0 && typeof(IActionHandler<TMessage, TResponse>).IsAssignableFrom(entry.HandlerType))
 		{
 			var handlerInstance = ResolveHandlerWithoutContext(entry.HandlerType);
-			var task = ((IActionHandler<TMessage, TResponse>)handlerInstance).HandleAsync(action, cancellationToken);
+			var task = ((IActionHandler<TMessage, TResponse>)handlerInstance).HandleAsync(action, handlerContext, cancellationToken);
 			invocation = task.IsCompletedSuccessfully
 				? new ValueTask<TResponse?>(GetCompletedTaskResult(task))
 				: AwaitTypedResponseAsync(task);
 			return true;
 		}
 
-		if (!TryInvokeUltraLocal(action, cancellationToken, out var fallbackInvocation, out requiresContext))
+		if (!TryInvokeUltraLocal(action, handlerContext, cancellationToken, out var fallbackInvocation, out requiresContext))
 		{
 			invocation = default;
 			return false;
@@ -714,6 +822,7 @@ internal sealed partial class LocalMessageBus(
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool TryInvokeUltraLocal(
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask<object?> invocation,
 		out bool requiresContext)
@@ -733,21 +842,8 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		if (!TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (!TryGetActionSlot(actionType, out var resolvedPlan))
 		{
-			if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-			{
-				requiresContext = ResolveRequiresContext(actionType, precompiledPlan.RequiresContext);
-				if (requiresContext)
-				{
-					invocation = default;
-					return false;
-				}
-
-				invocation = precompiledPlan.Invoke(action, provider, null, cancellationToken);
-				return true;
-			}
-
 			requiresContext = false;
 			invocation = default;
 			return false;
@@ -760,7 +856,7 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		invocation = InvokePlan(resolvedPlan, action, context: null, cancellationToken);
+		invocation = resolvedPlan.InvokeObject(this, action, null, handlerContext, cancellationToken);
 		return true;
 	}
 
@@ -769,10 +865,11 @@ internal sealed partial class LocalMessageBus(
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool TryInvokeUltraLocalNoResponse(
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask invocation)
 	{
-		return TryInvokeUltraLocalNoResponse(action, cancellationToken, out invocation, out _);
+		return TryInvokeUltraLocalNoResponse(action, handlerContext, cancellationToken, out invocation, out _);
 	}
 
 	[RequiresUnreferencedCode("Ultra-local no-response dispatch uses reflection-based dispatch plan resolution.")]
@@ -780,6 +877,7 @@ internal sealed partial class LocalMessageBus(
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool TryInvokeUltraLocalNoResponse(
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask invocation,
 		out bool requiresContext)
@@ -799,30 +897,8 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		if (!TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (!TryGetActionSlot(actionType, out var resolvedPlan))
 		{
-			if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-			{
-				if (precompiledPlan.ExpectsResponse)
-				{
-					requiresContext = false;
-					invocation = default;
-					return false;
-				}
-
-				requiresContext = ResolveRequiresContext(actionType, precompiledPlan.RequiresContext);
-				if (requiresContext)
-				{
-					invocation = default;
-					return false;
-				}
-
-
-				var precompiledInvocation = precompiledPlan.Invoke(action, provider, null, cancellationToken);
-				invocation = AwaitNoResponseValueTaskAsync(precompiledInvocation);
-				return true;
-			}
-
 			requiresContext = false;
 			invocation = default;
 			return false;
@@ -842,19 +918,13 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		if (resolvedPlan.TryInvokeNoResponseSync is { } syncInvoker)
-		{
-			_ = syncInvoker(this, action, context: null, cancellationToken, out invocation);
-			return true;
-		}
-
-		if (resolvedPlan.InvokeNoResponseAsync is null)
+		if (resolvedPlan is not CommandSlot command)
 		{
 			invocation = default;
 			return false;
 		}
 
-		invocation = resolvedPlan.InvokeNoResponseAsync(this, action, context: null, cancellationToken);
+		invocation = command.Invoke(this, action, null, handlerContext, cancellationToken);
 		return true;
 	}
 
@@ -871,6 +941,7 @@ internal sealed partial class LocalMessageBus(
 	internal bool TryInvokeUltraLocalNoResponseFast(
 		Type actionType,
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask invocation)
 	{
@@ -881,11 +952,11 @@ internal sealed partial class LocalMessageBus(
 		// singleton bus. Deterministic + cached; the root-resolvable hot path never enters here.
 		if (RequiresScope(actionType) && TryGetHandlerEntry(actionType, out var scopedEntry))
 		{
-			invocation = InvokeScopedNoResponseAsync(actionType, scopedEntry.HandlerType, action, context: null, cancellationToken);
+			invocation = InvokeScopedNoResponseAsync(actionType, scopedEntry.HandlerType, action, context: null, handlerContext, cancellationToken);
 			return true;
 		}
 
-		if (TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (TryGetActionSlot(actionType, out var resolvedPlan))
 		{
 			if (resolvedPlan.ExpectsResponse || resolvedPlan.RequiresContext)
 			{
@@ -893,33 +964,13 @@ internal sealed partial class LocalMessageBus(
 				return false;
 			}
 
-			if (resolvedPlan.TryInvokeNoResponseSync is { } syncInvoker)
-			{
-				_ = syncInvoker(this, action, context: null, cancellationToken, out invocation);
-				return true;
-			}
-
-			if (resolvedPlan.InvokeNoResponseAsync is null)
+			if (resolvedPlan is not CommandSlot command)
 			{
 				invocation = default;
 				return false;
 			}
 
-			invocation = resolvedPlan.InvokeNoResponseAsync(this, action, context: null, cancellationToken);
-			return true;
-		}
-
-		if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-		{
-			if (precompiledPlan.ExpectsResponse || ResolveRequiresContext(actionType, precompiledPlan.RequiresContext))
-			{
-				invocation = default;
-				return false;
-			}
-
-
-				var precompiledInvocation = precompiledPlan.Invoke(action, provider, null, cancellationToken);
-			invocation = AwaitNoResponseValueTaskAsync(precompiledInvocation);
+			invocation = command.Invoke(this, action, null, handlerContext, cancellationToken);
 			return true;
 		}
 
@@ -940,6 +991,7 @@ internal sealed partial class LocalMessageBus(
 	internal bool TryInvokeUltraLocalWithResponseFast(
 		Type actionType,
 		IDispatchAction action,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken,
 		out ValueTask<object?> invocation)
 	{
@@ -950,11 +1002,11 @@ internal sealed partial class LocalMessageBus(
 		// singleton bus. Deterministic + cached; the root-resolvable hot path never enters here.
 		if (RequiresScope(actionType) && TryGetHandlerEntry(actionType, out var scopedEntry))
 		{
-			invocation = InvokeScopedObjectAsync(actionType, scopedEntry.HandlerType, action, context: null, cancellationToken);
+			invocation = InvokeScopedObjectAsync(actionType, scopedEntry.HandlerType, action, context: null, handlerContext, cancellationToken);
 			return true;
 		}
 
-		if (TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (TryGetActionSlot(actionType, out var resolvedPlan))
 		{
 			if (!resolvedPlan.ExpectsResponse || resolvedPlan.RequiresContext)
 			{
@@ -962,37 +1014,7 @@ internal sealed partial class LocalMessageBus(
 				return false;
 			}
 
-			if (resolvedPlan.TryInvokeWithResponseSync is { } syncInvoker)
-			{
-				if (syncInvoker(this, action, context: null, cancellationToken, out var result, out var pendingInvocation))
-				{
-					invocation = new ValueTask<object?>(result);
-					return true;
-				}
-
-				invocation = pendingInvocation;
-				return true;
-			}
-
-			if (resolvedPlan.InvokeWithResponseAsync is null)
-			{
-				invocation = default;
-				return false;
-			}
-
-			invocation = resolvedPlan.InvokeWithResponseAsync(this, action, context: null, cancellationToken);
-			return true;
-		}
-
-		if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-		{
-			if (!precompiledPlan.ExpectsResponse || ResolveRequiresContext(actionType, precompiledPlan.RequiresContext))
-			{
-				invocation = default;
-				return false;
-			}
-
-			invocation = precompiledPlan.Invoke(action, provider, null, cancellationToken);
+			invocation = resolvedPlan.InvokeObject(this, action, null, handlerContext, cancellationToken);
 			return true;
 		}
 
@@ -1001,151 +1023,39 @@ internal sealed partial class LocalMessageBus(
 	}
 
 	/// <summary>
-	/// Resolves prevalidated ultra-local invokers for a direct action type.
+	/// Resolves the slot the direct-local path runs for an action type with no caller context: whether the action
+	/// has a response, whether its handler needs a context (a scoped handler always does), and the slot.
 	/// </summary>
-	[RequiresUnreferencedCode("Fast invoker resolution uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Fast invoker resolution uses reflection-based dispatch plan resolution.")]
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	internal bool TryGetUltraLocalFastInvokers(
+	[RequiresUnreferencedCode("Slot resolution uses reflection-based dispatch plan resolution.")]
+	[RequiresDynamicCode("Slot resolution uses reflection-based dispatch plan resolution.")]
+	internal bool TryGetDirectLocalSlot(
 		Type actionType,
 		out bool expectsResponse,
 		out bool requiresContext,
-		out Func<IDispatchAction, CancellationToken, ValueTask>? noResponseInvoker,
-		out Func<IDispatchAction, CancellationToken, ValueTask<object?>>? withResponseInvoker)
+		out HandlerSlot? slot)
 	{
 		ArgumentNullException.ThrowIfNull(actionType);
 
-		// Scoped handlers must resolve from a DI scope, not the root container captured by this singleton
-		// bus. Emit scope-aware invokers (each creates/borrows a scope per invocation); the root-resolvable
-		// hot path never enters here.
+		// A scoped handler resolves from the dispatch context's request scope, so it never takes the no-context path.
 		if (RequiresScope(actionType) && TryGetHandlerEntry(actionType, out var scopedEntry))
 		{
-			// Scoped handlers must route through the context-aware dispatch path (TryInvokeDirect*) so the
-			// dispatch context's request scope (IMessageContext.RequestServices) is honored and shared with
-			// the rest of the request. A cached no-context fast invoker would resolve from a fresh scope,
-			// breaking request-scope sharing. Reporting requiresContext opts out of that no-context fast
-			// path; the context path then prefers the context's request scope (else ambient, else fresh).
 			expectsResponse = scopedEntry.ExpectsResponse;
 			requiresContext = true;
-			noResponseInvoker = null;
-			withResponseInvoker = null;
+			slot = null;
 			return true;
 		}
 
-		if (TryGetDirectActionDispatchPlan(actionType, out var resolvedPlan))
+		if (TryGetActionSlot(actionType, out var plan))
 		{
-			expectsResponse = resolvedPlan.ExpectsResponse;
-			requiresContext = resolvedPlan.RequiresContext;
-
-			if (requiresContext)
-			{
-				noResponseInvoker = null;
-				withResponseInvoker = null;
-				return true;
-			}
-
-			if (expectsResponse)
-			{
-				if (resolvedPlan.TryInvokeWithResponseSync is { } syncInvoker)
-				{
-					withResponseInvoker = (action, cancellationToken) =>
-					{
-						if (resolvedPlan.RequiresContext)
-						{
-							return InvokeExportedWithContextAsync(action, cancellationToken);
-						}
-
-						return syncInvoker(this, action, context: null, cancellationToken, out var result, out var pendingInvocation)
-							? new ValueTask<object?>(result)
-							: pendingInvocation;
-					};
-					noResponseInvoker = null;
-					return true;
-				}
-
-				if (resolvedPlan.InvokeWithResponseAsync is { } asyncInvoker)
-				{
-					withResponseInvoker = (action, cancellationToken) => resolvedPlan.RequiresContext
-						? InvokeExportedWithContextAsync(action, cancellationToken)
-						: asyncInvoker(this, action, context: null, cancellationToken);
-					noResponseInvoker = null;
-					return true;
-				}
-
-				noResponseInvoker = null;
-				withResponseInvoker = null;
-				return true;
-			}
-
-			if (resolvedPlan.TryInvokeNoResponseSync is { } syncNoResponseInvoker)
-			{
-				noResponseInvoker = (action, cancellationToken) =>
-				{
-					if (resolvedPlan.RequiresContext)
-					{
-						return InvokeExportedNoResponseWithContext(action, cancellationToken);
-					}
-
-					_ = syncNoResponseInvoker(this, action, context: null, cancellationToken, out var pendingInvocation);
-					return pendingInvocation;
-				};
-				withResponseInvoker = null;
-				return true;
-			}
-
-			if (resolvedPlan.InvokeNoResponseAsync is { } asyncNoResponseInvoker)
-			{
-				noResponseInvoker = (action, cancellationToken) => resolvedPlan.RequiresContext
-					? InvokeExportedNoResponseWithContext(action, cancellationToken)
-					: asyncNoResponseInvoker(this, action, context: null, cancellationToken);
-				withResponseInvoker = null;
-				return true;
-			}
-
-			noResponseInvoker = null;
-			withResponseInvoker = null;
-			return true;
-		}
-
-		if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-		{
-			expectsResponse = precompiledPlan.ExpectsResponse;
-			requiresContext = ResolveRequiresContext(actionType, precompiledPlan.RequiresContext);
-			if (requiresContext)
-			{
-				noResponseInvoker = null;
-				withResponseInvoker = null;
-				return true;
-			}
-
-			if (expectsResponse)
-			{
-				withResponseInvoker = (action, cancellationToken) =>
-					ResolveRequiresContext(actionType, precompiledPlan.RequiresContext)
-						? InvokeExportedWithContextAsync(action, cancellationToken)
-						: precompiledPlan.Invoke(action, provider, null, cancellationToken);
-				noResponseInvoker = null;
-				return true;
-			}
-
-			noResponseInvoker = (action, cancellationToken) =>
-			{
-				if (ResolveRequiresContext(actionType, precompiledPlan.RequiresContext))
-				{
-					return InvokeExportedNoResponseWithContext(action, cancellationToken);
-				}
-
-				var precompiledInvocation = precompiledPlan.Invoke(action, provider, null, cancellationToken);
-				return AwaitNoResponseValueTaskAsync(precompiledInvocation);
-			};
-			withResponseInvoker = null;
+			expectsResponse = plan.ExpectsResponse;
+			requiresContext = plan.RequiresContext;
+			slot = requiresContext ? null : plan;
 			return true;
 		}
 
 		expectsResponse = false;
 		requiresContext = false;
-		noResponseInvoker = null;
-		withResponseInvoker = null;
+		slot = null;
 		return false;
 	}
 
@@ -1159,44 +1069,16 @@ internal sealed partial class LocalMessageBus(
 	{
 		ArgumentNullException.ThrowIfNull(actionType);
 
-		if (TryGetDirectActionDispatchPlan(actionType, out var runtimePlan))
+		if (TryGetActionSlot(actionType, out var runtimePlan))
 		{
 			expectsResponse = runtimePlan.ExpectsResponse;
 			requiresContext = runtimePlan.RequiresContext;
 			return true;
 		}
 
-		if (TryGetPrecompiledDirectActionDispatchPlan(actionType, out var precompiledPlan))
-		{
-			expectsResponse = precompiledPlan.ExpectsResponse;
-			requiresContext = ResolveRequiresContext(actionType, precompiledPlan.RequiresContext);
-			return true;
-		}
-
 		expectsResponse = false;
 		requiresContext = false;
 		return false;
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	// Exported delegates have no caller context parameter. Retained delegates therefore create
-	// an invocation-local context only after a late setter makes the original null-context plan invalid.
-	private ValueTask InvokeExportedNoResponseWithContext(IDispatchAction action, CancellationToken cancellationToken) =>
-		AwaitNoResponseValueTaskAsync(InvokeExportedWithContextAsync(action, cancellationToken));
-
-	private async ValueTask<object?> InvokeExportedWithContextAsync(IDispatchAction action, CancellationToken cancellationToken)
-	{
-		var factory = provider.GetService<IMessageContextFactory>() ?? new MessageContextFactory(provider);
-		var context = factory.CreateContext();
-		try
-		{
-			await SendAsync(action, context, cancellationToken).ConfigureAwait(false);
-			return context.Result;
-		}
-		finally
-		{
-			factory.Return(context);
-		}
 	}
 
 	internal bool RequiresLiveHandlerContext(Type actionType) => ResolveRequiresContext(actionType, false);
@@ -1216,140 +1098,101 @@ internal sealed partial class LocalMessageBus(
 		return HandlerActivator.RequiresContextInjection(entry.HandlerType);
 	}
 
-	[RequiresUnreferencedCode("Dispatch plan resolution may create typed invokers via reflection when not cached.")]
-	[RequiresDynamicCode("Dispatch plan resolution may create typed invokers via MakeGenericMethod when not cached.")]
+	/// <summary>
+	/// Gets the slot for an action type: from the slot table, or built on first use for a type it does not name.
+	/// </summary>
+	[RequiresUnreferencedCode("Slot resolution may create typed invokers via reflection when not cached.")]
+	[RequiresDynamicCode("Slot resolution may create typed invokers via MakeGenericMethod when not cached.")]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private bool TryGetDirectActionDispatchPlan(
-		Type actionType,
-		out DirectActionDispatchPlan resolvedPlan)
+	private bool TryGetActionSlot(Type actionType, [NotNullWhen(true)] out HandlerSlot? slot)
 	{
-		// PERF: ThreadStatic one-element cache for repeated same-type dispatches.
-		if (ReferenceEquals(s_cachedPlanBus, this) &&
-			ReferenceEquals(s_cachedPlanType, actionType) &&
-			s_cachedPlanValid)
-		{
-			resolvedPlan = s_cachedPlan;
-			return true;
-		}
-
-		if (_frozenDirectActionPlanMap.TryGetValue(actionType, out var frozen))
-		{
-			s_cachedPlanBus = this;
-			s_cachedPlanType = actionType;
-			s_cachedPlan = frozen;
-			s_cachedPlanValid = true;
-			resolvedPlan = frozen;
-			return true;
-		}
-
-		if (!_directActionPlanCache.TryGetValue(actionType, out var plan))
-		{
-			plan = CreateDirectActionDispatchPlan(actionType);
-			_ = _directActionPlanCache.TryAdd(actionType, plan);
-		}
-
-		if (plan is null)
-		{
-			resolvedPlan = default;
-			return false;
-		}
-
-		s_cachedPlanBus = this;
-		s_cachedPlanType = actionType;
-		s_cachedPlan = plan.Value;
-		s_cachedPlanValid = true;
-		resolvedPlan = plan.Value;
-		return true;
+		slot = GetSlot(actionType);
+		return slot is not null;
 	}
 
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private ValueTask<object?> InvokePlan(
-		in DirectActionDispatchPlan plan,
-		IDispatchAction action,
-		IMessageContext? context,
-		CancellationToken cancellationToken)
+	/// <summary>
+	/// Every registered event handler whose event type <paramref name="eventType"/> is assignable to: handlers for
+	/// the type itself, its base classes and its interfaces. Most-derived event types come first,
+	/// then base classes before interfaces, then by full name. Resolved once per event type and cached by the callers.
+	/// </summary>
+	private static HandlerRegistryEntry[] ResolveEventHandlers(IReadOnlyList<HandlerRegistryEntry> entries, Type eventType)
 	{
-		if (plan.ExpectsResponse)
+		List<HandlerRegistryEntry>? matched = null;
+		for (var i = 0; i < entries.Count; i++)
 		{
-			if (plan.TryInvokeWithResponseSync!(this, action, context, cancellationToken, out var result, out var pending))
+			var candidate = entries[i];
+			if (candidate.MessageType.IsAssignableFrom(eventType) &&
+				typeof(IDispatchEvent).IsAssignableFrom(candidate.MessageType))
 			{
-				return new ValueTask<object?>(result);
+				(matched ??= []).Add(candidate);
 			}
-
-			return pending;
 		}
 
-		if (plan.TryInvokeNoResponseSync!(this, action, context, cancellationToken, out var pendingNoResponse))
-		{
-			return new ValueTask<object?>(result: null);
-		}
-
-		return AwaitNoResponseAsObjectAsync(pendingNoResponse);
-	}
-
-	private HandlerRegistryEntry[] GetEventHandlers(Type messageType)
-	{
-		if (_frozenEventHandlersMap.TryGetValue(messageType, out var frozen))
-		{
-			return frozen;
-		}
-
-		if (_eventHandlersCache.TryGetValue(messageType, out var cached))
-		{
-			return cached;
-		}
-
-		if (registry is HandlerRegistry concreteRegistry &&
-			concreteRegistry.TryGetHandlerSnapshot(messageType, out var concreteEntries))
-		{
-			_ = _eventHandlersCache.TryAdd(messageType, concreteEntries);
-			return concreteEntries;
-		}
-
-		var allHandlers = GetConcreteEntries(registry);
-		if (allHandlers.Count == 0)
+		if (matched is null)
 		{
 			return [];
 		}
 
-		var matchingHandlers = new List<HandlerRegistryEntry>();
-		for (var i = 0; i < allHandlers.Count; i++)
+		if (matched.Count == 1)
 		{
-			var candidate = allHandlers[i];
-			if (candidate.MessageType == messageType)
+			return [matched[0]];
+		}
+
+		// A type has strictly more matched supertypes than any of its own supertypes, so ordering by that count
+		// (descending) puts the most-derived event types first. Ties are broken by base class before interface,
+		// then by full name, so the order does not depend on how the registry enumerates. The insertion sort is
+		// stable, so handlers for one event type keep the registry's order. Runs once per event type.
+		var ordered = matched.ToArray();
+		var rank = new int[ordered.Length];
+		for (var i = 0; i < ordered.Length; i++)
+		{
+			for (var j = 0; j < ordered.Length; j++)
 			{
-				matchingHandlers.Add(candidate);
+				var other = ordered[j].MessageType;
+				if (other != ordered[i].MessageType && other.IsAssignableFrom(ordered[i].MessageType))
+				{
+					rank[i]++;
+				}
 			}
 		}
 
-		if (matchingHandlers.Count == 0)
+		for (var i = 1; i < ordered.Length; i++)
 		{
-			return [];
+			var entry = ordered[i];
+			var entryRank = rank[i];
+			var k = i - 1;
+			while (k >= 0 && CompareEventHandlerOrder(entry.MessageType, entryRank, ordered[k].MessageType, rank[k]) < 0)
+			{
+				ordered[k + 1] = ordered[k];
+				rank[k + 1] = rank[k];
+				k--;
+			}
+
+			ordered[k + 1] = entry;
+			rank[k + 1] = entryRank;
 		}
 
-		HandlerRegistryEntry[] resolvedHandlers = [.. matchingHandlers];
-		_ = _eventHandlersCache.TryAdd(messageType, resolvedHandlers);
-		return resolvedHandlers;
+		return ordered;
 	}
 
-	[RequiresUnreferencedCode("Event dispatch plan resolution may create typed invokers via reflection.")]
-	[RequiresDynamicCode("Event dispatch plan resolution may create typed invokers via reflection.")]
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private EventDispatchPlan[] GetEventDispatchPlans(Type messageType, HandlerRegistryEntry[] handlers)
+	private static int CompareEventHandlerOrder(Type left, int leftRank, Type right, int rightRank)
 	{
-		if (_frozenEventDispatchPlanMap.TryGetValue(messageType, out var frozen))
+		if (leftRank != rightRank)
 		{
-			return frozen;
+			return rightRank.CompareTo(leftRank);
 		}
 
-		if (_eventDispatchPlanCache.TryGetValue(messageType, out var cached))
+		if (left == right)
 		{
-			return cached ?? [];
+			return 0;
 		}
 
-		var created = CreateEventDispatchPlans(handlers, logger);
-		_ = _eventDispatchPlanCache.TryAdd(messageType, created);
-		return created;
+		if (left.IsInterface != right.IsInterface)
+		{
+			return left.IsInterface ? 1 : -1;
+		}
+
+		return string.CompareOrdinal(left.FullName, right.FullName);
 	}
 
 	private static EventDispatchPlan[] CreateEventDispatchPlans(HandlerRegistryEntry[] handlers, ILogger logger)
@@ -1382,78 +1225,32 @@ internal sealed partial class LocalMessageBus(
 		return plans;
 	}
 
-	[RequiresDynamicCode("Creates direct action dispatch plans via reflection-based typed invoker construction.")]
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private DirectActionDispatchPlan? CreateDirectActionDispatchPlan(Type actionType)
+	/// <summary>
+	/// Builds the slot for an action handler: its typed invoker (the generated one, or under JIT one the bus closes),
+	/// composed with its behaviours; the untyped invoker only for a handler with no typed invoker.
+	/// </summary>
+	private HandlerSlot CreateActionSlot(HandlerRegistryEntry entry, HashSet<Type>? typed)
 	{
-		if (!TryGetHandlerEntry(actionType, out var entry))
-		{
-			return null;
-		}
-
-		return CreateRuntimeDirectActionDispatchPlan(entry, logger);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static DirectActionDispatchPlan CreateRuntimeDirectActionDispatchPlan(HandlerRegistryEntry entry, ILogger logger)
-	{
-		if (TryCreateTypedDirectActionDispatchPlan(entry, logger, out var typedPlan))
-		{
-			return typedPlan;
-		}
-
-		return new DirectActionDispatchPlan(
-			entry.HandlerType,
-			entry.ExpectsResponse,
-			RequiresStructuralContext: HandlerActivator.RequiresContextInjection(entry.HandlerType),
-			TryInvokeNoResponseSync: entry.ExpectsResponse ? null : CreateDirectActionNoResponseSyncInvoker(entry.HandlerType),
-			InvokeNoResponseAsync: entry.ExpectsResponse ? null : CreateDirectActionNoResponseAsyncInvoker(entry.HandlerType),
-			TryInvokeWithResponseSync: entry.ExpectsResponse ? CreateDirectActionWithResponseSyncInvoker(entry.HandlerType) : null,
-			InvokeWithResponseAsync: entry.ExpectsResponse ? CreateDirectActionWithResponseAsyncInvoker(entry.HandlerType) : null);
-	}
-
-	private static bool TryCreateTypedDirectActionDispatchPlan(
-		HandlerRegistryEntry entry,
-		ILogger logger,
-		out DirectActionDispatchPlan plan)
-	{
+		var structural = HandlerActivator.RequiresContextInjection(entry.HandlerType);
+		HandlerSlot slot;
 		if (!entry.ExpectsResponse)
 		{
-			if (!TryCreateTypedNoResponseAsyncInvoker(entry.MessageType, entry.HandlerType, logger, out var invokeNoResponseAsync))
-			{
-				plan = default;
-				return false;
-			}
-
-			plan = new DirectActionDispatchPlan(
-				HandlerType: entry.HandlerType,
-				ExpectsResponse: false,
-				RequiresStructuralContext: HandlerActivator.RequiresContextInjection(entry.HandlerType),
-				TryInvokeNoResponseSync: CreateDirectActionNoResponseSyncInvoker(invokeNoResponseAsync),
-				InvokeNoResponseAsync: invokeNoResponseAsync,
-				TryInvokeWithResponseSync: null,
-				InvokeWithResponseAsync: null);
-			return true;
+			slot = new CommandSlot(TryCreateTypedNoResponseAsyncInvoker(entry.MessageType, entry.HandlerType, logger, out var command)
+				? command
+				: CreateDirectActionNoResponseAsyncInvoker(entry.HandlerType));
 		}
-
-		// The response type is carried on the registry entry (set at registration, from a generic argument the
-		// composition root already named) rather than recovered by reflecting over MessageType's interfaces.
-		if (entry.ResponseType is not { } responseType ||
-			!TryCreateTypedWithResponseAsyncInvoker(entry.MessageType, entry.HandlerType, responseType, logger, out var invokeWithResponseAsync))
+		else if (entry.ResponseType is { } responseType &&
+			TryCreateTypedWithResponseAsyncInvoker(entry.MessageType, entry.HandlerType, responseType, logger, out var template))
 		{
-			plan = default;
-			return false;
+			slot = template.CreateSlot(BehaviorsFor(entry.MessageType), this, provider);
+			_ = typed?.Add(entry.MessageType);
+		}
+		else
+		{
+			slot = new ObjectResponseSlot(CreateDirectActionWithResponseAsyncInvoker(entry.HandlerType));
 		}
 
-		plan = new DirectActionDispatchPlan(
-			HandlerType: entry.HandlerType,
-			ExpectsResponse: true,
-			RequiresStructuralContext: HandlerActivator.RequiresContextInjection(entry.HandlerType),
-			TryInvokeNoResponseSync: null,
-			InvokeNoResponseAsync: null,
-			TryInvokeWithResponseSync: CreateDirectActionWithResponseSyncInvoker(invokeWithResponseAsync),
-			InvokeWithResponseAsync: invokeWithResponseAsync);
-		return true;
+		return slot.Bind(entry.HandlerType, entry.ExpectsResponse, structural);
 	}
 
 	[UnconditionalSuppressMessage(
@@ -1470,8 +1267,16 @@ internal sealed partial class LocalMessageBus(
 		ILogger logger,
 		out DirectActionNoResponseAsyncInvoker invoker)
 	{
-		// Building a typed invoker needs runtime code generation. Under AOT, decline so the caller
-		// falls back to the context-aware path, which dispatches through IHandlerInvoker (source-generated).
+		// The source-generated invoker for this exact pair is the plan on every runtime: it is the same closed
+		// generic the reflective branch below would build, without the runtime code generation.
+		if (PrecompiledDirectDispatchRegistry.TryGetTypedInvoker(actionType, handlerType, out DirectActionNoResponseAsyncInvoker? generated))
+		{
+			invoker = generated;
+			return true;
+		}
+
+		// Building a typed invoker for a pair the generator did not see needs runtime code generation. Under
+		// AOT, decline so the caller falls back to the untyped path through IHandlerInvoker.
 		if (!RuntimeFeature.IsDynamicCodeSupported)
 		{
 			invoker = null!;
@@ -1515,10 +1320,18 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType,
 		Type responseType,
 		ILogger logger,
-		out DirectActionWithResponseAsyncInvoker invoker)
+		out TypedActionTemplate invoker)
 	{
-		// Building a typed invoker needs runtime code generation. Under AOT, decline so the caller
-		// falls back to the context-aware path, which dispatches through IHandlerInvoker (source-generated).
+		// The source-generated invoker for this exact pair is the plan on every runtime: it is the same closed
+		// generic the reflective branch below would build, without the runtime code generation.
+		if (PrecompiledDirectDispatchRegistry.TryGetTypedInvoker(actionType, handlerType, out TypedActionTemplate? generated))
+		{
+			invoker = generated;
+			return true;
+		}
+
+		// Building a typed invoker for a pair the generator did not see needs runtime code generation. Under
+		// AOT, decline so the caller falls back to the untyped path through IHandlerInvoker.
 		if (!RuntimeFeature.IsDynamicCodeSupported)
 		{
 			invoker = null!;
@@ -1536,10 +1349,10 @@ internal sealed partial class LocalMessageBus(
 		try
 		{
 			var method = typeof(LocalMessageBus).GetMethod(
-				nameof(CreateTypedWithResponseAsyncInvokerCore),
+				nameof(CreateTypedActionTemplateCore),
 				BindingFlags.NonPublic | BindingFlags.Static)!;
 			var closed = method.MakeGenericMethod(actionType, handlerType, responseType);
-			invoker = (DirectActionWithResponseAsyncInvoker)closed.Invoke(obj: null, parameters: null)!;
+			invoker = (TypedActionTemplate)closed.Invoke(obj: null, parameters: null)!;
 			return true;
 		}
 		catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException and not AccessViolationException)
@@ -1564,8 +1377,16 @@ internal sealed partial class LocalMessageBus(
 		ILogger logger,
 		out EventHandlerAsyncInvoker invoker)
 	{
-		// Building a typed invoker needs runtime code generation. Under AOT, decline so the caller
-		// falls back to the context-aware path, which dispatches through IHandlerInvoker (source-generated).
+		// The source-generated invoker for this exact pair is the plan on every runtime: it is the same closed
+		// generic the reflective branch below would build, without the runtime code generation.
+		if (PrecompiledDirectDispatchRegistry.TryGetTypedInvoker(eventType, handlerType, out EventHandlerAsyncInvoker? generated))
+		{
+			invoker = generated;
+			return true;
+		}
+
+		// Building a typed invoker for a pair the generator did not see needs runtime code generation. Under
+		// AOT, decline so the caller falls back to the untyped path through IHandlerInvoker.
 		if (!RuntimeFeature.IsDynamicCodeSupported)
 		{
 			invoker = null!;
@@ -1596,125 +1417,25 @@ internal sealed partial class LocalMessageBus(
 		}
 	}
 
-	private static DirectActionNoResponseAsyncInvoker CreateTypedNoResponseAsyncInvokerCore<TAction, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
+	internal static DirectActionNoResponseAsyncInvoker CreateTypedNoResponseAsyncInvokerCore<TAction, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
 		where TAction : IDispatchAction
 		where THandler : IActionHandler<TAction>
 	{
-		return static (bus, action, context, cancellationToken) =>
-			bus.InvokeTypedNoResponse<TAction, THandler>(action, context, cancellationToken);
+		return static (bus, action, context, handlerContext, cancellationToken) =>
+			bus.InvokeTypedNoResponse<TAction, THandler>(action, context, handlerContext, cancellationToken);
 	}
 
-	private static DirectActionWithResponseAsyncInvoker CreateTypedWithResponseAsyncInvokerCore<TAction, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TResponse>()
+	internal static TypedActionTemplate CreateTypedActionTemplateCore<TAction, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TResponse>()
 		where TAction : IDispatchAction<TResponse>
 		where THandler : IActionHandler<TAction, TResponse>
-	{
-		return static (bus, action, context, cancellationToken) =>
-			bus.InvokeTypedWithResponse<TAction, THandler, TResponse>(action, context, cancellationToken);
-	}
+		=> new TypedActionTemplate<TAction, THandler, TResponse>();
 
-	private static EventHandlerAsyncInvoker CreateTypedEventAsyncInvokerCore<TEvent, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
+	internal static EventHandlerAsyncInvoker CreateTypedEventAsyncInvokerCore<TEvent, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
 		where TEvent : IDispatchEvent
 		where THandler : IEventHandler<TEvent>
 	{
-		return static (bus, evt, context, cancellationToken) =>
-			bus.InvokeTypedEvent<TEvent, THandler>(evt, context, cancellationToken);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private bool TryGetPrecompiledDirectActionDispatchPlan(
-		Type actionType,
-		out PrecompiledDirectActionDispatchPlan plan)
-	{
-		if (_precompiledDirectActionPlanCache.TryGetValue(actionType, out var cached))
-		{
-			if (cached is null)
-			{
-				plan = default;
-				return false;
-			}
-
-			plan = cached.Value;
-			return true;
-		}
-
-		var resolved = ResolvePrecompiledDirectActionDispatchPlan(actionType);
-		_ = _precompiledDirectActionPlanCache.TryAdd(actionType, resolved);
-		if (resolved is null)
-		{
-			plan = default;
-			return false;
-		}
-
-		plan = resolved.Value;
-		return true;
-	}
-
-	// Providers are discovered via PrecompiledDirectDispatchRegistry, which each consuming assembly's
-	// source-generated PrecompiledDirectActionDispatch class populates through a [ModuleInitializer] at
-	// module load. No reflection: the registration call site is ordinary, trimmer-visible code, so the
-	// generated type's absence is simply "nothing registered" rather than a silent reflective fallback.
-	private static PrecompiledDirectActionDispatchPlan? ResolvePrecompiledDirectActionDispatchPlan(Type actionType)
-	{
-		var providers = PrecompiledDirectDispatchRegistry.GetAll();
-		for (var index = 0; index < providers.Length; index++)
-		{
-			var provider = providers[index];
-			try
-			{
-				if (!provider.CanHandle(actionType))
-				{
-					continue;
-				}
-
-				if (!provider.TryGetMetadata(actionType, out var expectsResponse, out var requiresContext))
-				{
-					continue;
-				}
-
-				return new PrecompiledDirectActionDispatchPlan(
-					expectsResponse,
-					requiresContext,
-					provider.Invoke);
-			}
-			catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException and not AccessViolationException)
-			{
-				// Ignore broken generated providers and continue probing.
-			}
-		}
-
-		return null;
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static DirectActionNoResponseSyncInvoker CreateDirectActionNoResponseSyncInvoker(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		Type handlerType)
-	{
-		var asyncInvoker = CreateDirectActionNoResponseAsyncInvoker(handlerType);
-		return CreateDirectActionNoResponseSyncInvoker(asyncInvoker);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static DirectActionNoResponseSyncInvoker CreateDirectActionNoResponseSyncInvoker(
-		DirectActionNoResponseAsyncInvoker asyncInvoker)
-	{
-		return (
-			LocalMessageBus bus,
-			IDispatchAction action,
-			IMessageContext? context,
-			CancellationToken cancellationToken,
-			out ValueTask pendingInvocation) =>
-		{
-			var invocation = asyncInvoker(bus, action, context, cancellationToken);
-			if (invocation.IsCompletedSuccessfully)
-			{
-				pendingInvocation = default;
-				return true;
-			}
-
-			pendingInvocation = invocation;
-			return false;
-		};
+		return static (bus, evt, context, handlerContext, cancellationToken) =>
+			bus.InvokeTypedEvent<TEvent, THandler>(evt, context, handlerContext, cancellationToken);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1722,43 +1443,8 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
-		return (bus, action, context, cancellationToken) =>
-			bus.InvokeDirectActionNoResponse(handlerType, action, context, cancellationToken);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static DirectActionWithResponseSyncInvoker CreateDirectActionWithResponseSyncInvoker(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		Type handlerType)
-	{
-		var asyncInvoker = CreateDirectActionWithResponseAsyncInvoker(handlerType);
-		return CreateDirectActionWithResponseSyncInvoker(asyncInvoker);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static DirectActionWithResponseSyncInvoker CreateDirectActionWithResponseSyncInvoker(
-		DirectActionWithResponseAsyncInvoker asyncInvoker)
-	{
-		return (
-			LocalMessageBus bus,
-			IDispatchAction action,
-			IMessageContext? context,
-			CancellationToken cancellationToken,
-			out object? result,
-			out ValueTask<object?> pendingInvocation) =>
-		{
-			var invocation = asyncInvoker(bus, action, context, cancellationToken);
-			if (invocation.IsCompletedSuccessfully)
-			{
-				result = invocation.Result;
-				pendingInvocation = default;
-				return true;
-			}
-
-			result = null;
-			pendingInvocation = invocation;
-			return false;
-		};
+		return (bus, action, context, handlerContext, cancellationToken) =>
+			bus.InvokeDirectActionNoResponse(handlerType, action, context, handlerContext, cancellationToken);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1766,8 +1452,8 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
-		return (bus, action, context, cancellationToken) =>
-			bus.InvokeDirectAction(handlerType, action, context, cancellationToken);
+		return (bus, action, context, handlerContext, cancellationToken) =>
+			bus.InvokeDirectAction(handlerType, action, context, handlerContext, cancellationToken);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1775,8 +1461,8 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
-		return (bus, evt, context, cancellationToken) =>
-			bus.InvokeEventHandler(handlerType, evt, context, cancellationToken);
+		return (bus, evt, context, handlerContext, cancellationToken) =>
+			bus.InvokeEventHandler(handlerType, evt, context, handlerContext, cancellationToken);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1785,9 +1471,10 @@ internal sealed partial class LocalMessageBus(
 		Type handlerType,
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 	{
-		var invocation = InvokeDirectAction(handlerType, action, context, cancellationToken);
+		var invocation = InvokeDirectAction(handlerType, action, context, handlerContext, cancellationToken);
 		return AwaitNoResponseValueTaskAsync(invocation);
 	}
 
@@ -1797,12 +1484,13 @@ internal sealed partial class LocalMessageBus(
 		Type handlerType,
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 	{
 		var handler = context is null
 			? ResolveHandlerWithoutContext(handlerType)
 			: ActivateHandler(handlerType, context);
-		return InvokeHandler(handler, action, cancellationToken);
+		return InvokeHandler(handler, action, handlerContext, cancellationToken);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1811,12 +1499,13 @@ internal sealed partial class LocalMessageBus(
 		Type handlerType,
 		IDispatchEvent evt,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 	{
 		var handler = context is null
 			? ResolveHandlerWithoutContext(handlerType)
 			: ActivateHandler(handlerType, context);
-		var invocation = InvokeHandler(handler, evt, cancellationToken);
+		var invocation = InvokeHandler(handler, evt, handlerContext, cancellationToken);
 		return AwaitNoResponseValueTaskAsync(invocation);
 	}
 
@@ -1827,6 +1516,7 @@ internal sealed partial class LocalMessageBus(
 	THandler>(
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 		where TAction : IDispatchAction
 		where THandler : IActionHandler<TAction>
@@ -1834,20 +1524,42 @@ internal sealed partial class LocalMessageBus(
 		var handlerInstance = context is null
 			? ResolveHandlerWithoutContext(typeof(THandler))
 			: ActivateHandler(typeof(THandler), context);
-		var task = ((THandler)handlerInstance).HandleAsync((TAction)action, cancellationToken);
-		return task.IsCompletedSuccessfully
-			? ValueTask.CompletedTask
-			: new ValueTask(task);
+		return ConsumeIfCompleted(((THandler)handlerInstance).HandleAsync((TAction)action, handlerContext, cancellationToken));
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private ValueTask<object?> InvokeTypedWithResponse<
+	internal ValueTask<object?> InvokeTypedWithResponse<
 		TAction,
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 	THandler,
 		TResponse>(
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
+		CancellationToken cancellationToken)
+		where TAction : IDispatchAction<TResponse>
+		where THandler : IActionHandler<TAction, TResponse>
+	{
+		var task = _behaviors.Length != 0 && GetSlot(typeof(TAction)) is HandlerSlot<TResponse> { HasBehaviors: true } slot
+			? slot.Invoke(this, (TAction)action, context, handlerContext, cancellationToken)
+			: InvokeTypedHandler<TAction, THandler, TResponse>((TAction)action, context, handlerContext, cancellationToken);
+		return task.IsCompletedSuccessfully
+			? new ValueTask<object?>(GetCompletedTaskResult(task))
+			: AwaitTypedResponseAsObjectAsync(task);
+	}
+
+	/// <summary>
+	/// Runs the handler for <typeparamref name="TAction" /> and returns its response typed, without boxing.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal ValueTask<TResponse> InvokeTypedHandler<
+		TAction,
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
+	THandler,
+		TResponse>(
+		TAction action,
+		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 		where TAction : IDispatchAction<TResponse>
 		where THandler : IActionHandler<TAction, TResponse>
@@ -1855,10 +1567,109 @@ internal sealed partial class LocalMessageBus(
 		var handlerInstance = context is null
 			? ResolveHandlerWithoutContext(typeof(THandler))
 			: ActivateHandler(typeof(THandler), context);
-		var task = ((THandler)handlerInstance).HandleAsync((TAction)action, cancellationToken);
-		return task.IsCompletedSuccessfully
-			? new ValueTask<object?>(GetCompletedTaskResult(task))
-			: AwaitTypedResponseAsObjectAsync(task);
+		return ((THandler)handlerInstance).HandleAsync(action, handlerContext, cancellationToken);
+	}
+
+	/// <summary>
+	/// Gets the typed dispatch entry for <paramref name="actionType" />, or <see langword="null" /> when its
+	/// handler has no typed invoker (a handler the source generator did not see, under Native AOT).
+	/// </summary>
+	/// <param name="actionType"> The action type. </param>
+	/// <returns> The slot, or <see langword="null" />. </returns>
+	internal HandlerSlot? GetSlot(Type actionType) => GetDispatchSlot(actionType) as HandlerSlot;
+
+	/// <summary>
+	/// The slot to invoke an action through when dispatch behaviours are registered for it, or <see langword="null" />.
+	/// A behaviour is composed into its action's slot, so every path that reaches that action's handler has to go
+	/// through the slot: invoking the handler directly would run it without its behaviours.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private HandlerSlot? BehaviourSlot(Type actionType) =>
+		_behaviors.Length != 0 && GetSlot(actionType) is { HasBehaviors: true } slot ? slot : null;
+
+	private EventSlot? GetEventSlot(Type eventType) => GetDispatchSlot(eventType) as EventSlot;
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private DispatchSlot? GetDispatchSlot(Type messageType)
+	{
+		var slots = Volatile.Read(ref _slots) ?? InitializeSlots();
+		if (slots.TryGetValue(messageType, out var slot))
+		{
+			return slot;
+		}
+
+		return _lateSlots.GetOrAdd(messageType, static (type, bus) => bus.CreateLateSlot(type), this);
+	}
+
+	private DispatchSlot? CreateLateSlot(Type messageType)
+	{
+		if (typeof(IDispatchEvent).IsAssignableFrom(messageType))
+		{
+			var handlers = ResolveEventHandlers(GetConcreteEntries(registry), messageType);
+			return handlers.Length == 0 ? null : new EventSlot(CreateEventDispatchPlans(handlers, logger));
+		}
+
+		return typeof(IDispatchAction).IsAssignableFrom(messageType) && TryGetHandlerEntry(messageType, out var entry)
+			? CreateActionSlot(entry, typed: null)
+			: null;
+	}
+
+	private DispatchBehaviorRegistration[] BehaviorsFor(Type actionType)
+	{
+		if (_behaviors.Length == 0)
+		{
+			return [];
+		}
+
+		return Array.FindAll(_behaviors, behavior => behavior.MessageType == actionType);
+	}
+
+	private FrozenDictionary<Type, DispatchSlot> InitializeSlots()
+	{
+		PrecomputeSnapshots(registry);
+		var map = new Dictionary<Type, DispatchSlot>();
+		var typed = new HashSet<Type>();
+		var entries = GetConcreteEntries(registry);
+		for (var index = 0; index < entries.Count; index++)
+		{
+			var entry = entries[index];
+			var messageType = entry.MessageType;
+			if (map.ContainsKey(messageType))
+			{
+				continue;
+			}
+
+			if (typeof(IDispatchAction).IsAssignableFrom(messageType))
+			{
+				map.Add(messageType, CreateActionSlot(entry, typed));
+			}
+			else if (typeof(IDispatchEvent).IsAssignableFrom(messageType))
+			{
+				// Keyed by every concrete event type a handler names, with its handlers in delivery order.
+				map.Add(messageType, new EventSlot(CreateEventDispatchPlans(ResolveEventHandlers(entries, messageType), logger)));
+			}
+		}
+
+		// A behaviour with no typed slot to compose into would never run. Refuse it instead of skipping it silently.
+		foreach (var behavior in _behaviors)
+		{
+			if (!typed.Contains(behavior.MessageType))
+			{
+				throw new InvalidOperationException(
+					$"A dispatch behaviour is registered for {behavior.MessageType.FullName}, which has no registered handler "
+					+ "with a typed invoker. Register the action's handler; under Native AOT the handler must be one the "
+					+ "Excalibur.Dispatch source generator discovered.");
+			}
+		}
+
+		var frozen = map.ToFrozenDictionary();
+		return Interlocked.CompareExchange(ref _slots, frozen, null) ?? frozen;
+	}
+
+	/// <summary> An event type's dispatch entry: its handlers' invokers, in delivery order. </summary>
+	private sealed class EventSlot(EventDispatchPlan[] plans) : DispatchSlot
+	{
+		internal EventDispatchPlan[] Plans { get; } = plans;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1868,6 +1679,7 @@ internal sealed partial class LocalMessageBus(
 	THandler>(
 		IDispatchEvent evt,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 		where TEvent : IDispatchEvent
 		where THandler : IEventHandler<TEvent>
@@ -1875,36 +1687,20 @@ internal sealed partial class LocalMessageBus(
 		var handlerInstance = context is null
 			? ResolveHandlerWithoutContext(typeof(THandler))
 			: ActivateHandler(typeof(THandler), context);
-		var task = ((THandler)handlerInstance).HandleAsync((TEvent)evt, cancellationToken);
-		return task.IsCompletedSuccessfully
-			? ValueTask.CompletedTask
-			: new ValueTask(task);
+		return ConsumeIfCompleted(((THandler)handlerInstance).HandleAsync((TEvent)evt, handlerContext, cancellationToken));
 	}
 
 	/// <summary>
 	/// Returns whether the single handler for <paramref name="messageType"/> (an action or a document) must
 	/// be resolved from a dependency-injection scope rather than the root container captured by this
-	/// singleton bus. Deterministic and cached per message type; the warm path is a ThreadStatic compare so
-	/// the root-resolvable hot path (transient/singleton handlers) pays no dictionary lookup.
+	/// singleton bus. Deterministic and cached per message type.
 	/// </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private bool RequiresScope(Type messageType)
-	{
-		if (ReferenceEquals(s_scopeReqBus, this) && ReferenceEquals(s_scopeReqType, messageType))
-		{
-			return s_scopeReqValue;
-		}
-
-		var requiresScope = _messageRequiresScopeCache.GetOrAdd(
+	private bool RequiresScope(Type messageType) =>
+		_messageRequiresScopeCache.GetOrAdd(
 			messageType,
 			static (type, self) => self.ResolveMessageScopeVerdict(type),
 			this);
-
-		s_scopeReqBus = this;
-		s_scopeReqType = messageType;
-		s_scopeReqValue = requiresScope;
-		return requiresScope;
-	}
 
 	private bool ResolveMessageScopeVerdict(Type messageType)
 		=> TryGetHandlerEntry(messageType, out var entry) && _scopeResolver.RequiresScope(entry.HandlerType);
@@ -1973,8 +1769,13 @@ internal sealed partial class LocalMessageBus(
 				s.Context.RequestServices = scopedProvider;
 				try
 				{
+					if (s.Message is IDispatchAction action && s.Bus.BehaviourSlot(action.GetType()) is { } behaviourSlot)
+					{
+						return await behaviourSlot.InvokeObject(s.Bus, action, s.Context, s.Context, s.CancellationToken).ConfigureAwait(false);
+					}
+
 					var handler = s.Bus.ActivateHandler(s.HandlerType, s.Context);
-					return await s.Bus.InvokeHandler(handler, s.Message, s.CancellationToken).ConfigureAwait(false);
+					return await s.Bus.InvokeHandler(handler, s.Message, s.Context, s.CancellationToken).ConfigureAwait(false);
 				}
 				finally
 				{
@@ -1999,17 +1800,14 @@ internal sealed partial class LocalMessageBus(
 		IMessageContext Context,
 		CancellationToken CancellationToken);
 
-	private async Task SendScopedAsync(
+	private async ValueTask<object?> SendScopedAsync(
 		HandlerRegistryEntry entry,
 		IDispatchAction action,
 		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var result = await InvokeInScopeAsync(entry.HandlerType, action, context, cancellationToken).ConfigureAwait(false);
-		if (entry.ExpectsResponse && result is not null)
-		{
-			context.Result = result;
-		}
+		return entry.ExpectsResponse ? result : null;
 	}
 
 	private async Task SendDocumentScopedAsync(
@@ -2061,11 +1859,12 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType,
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
 		=> _scopeResolver.RunAsync(
 			handlerType,
 			PreferredScope(context),
-			new ScopedActionState(this, actionType, handlerType, action, context, cancellationToken),
+			new ScopedActionState(this, actionType, handlerType, action, context, handlerContext, cancellationToken),
 			// static: see PublishScopeState.
 			static async (scopedProvider, s) =>
 			{
@@ -2083,16 +1882,27 @@ internal sealed partial class LocalMessageBus(
 
 				try
 				{
-					// Prefer the source-generated precompiled plan (AOT-safe, no reflection), resolved from the
-					// scope provider; fall back to activator-based resolution (also from the scope) otherwise.
-					if (s.Bus.TryGetPrecompiledDirectActionDispatchPlan(s.ActionType, out var precompiledPlan) &&
-						!s.Bus.ResolveRequiresContext(s.ActionType, precompiledPlan.RequiresContext))
+					// Prefer the generated typed (message, handler) invoker (AOT-safe, no reflection). Invoked with the
+					// scoped context, so the handler resolves from the scope; fall back to activator-based resolution
+					// (also from the scope) for a handler the generator did not see.
+					if (PrecompiledDirectDispatchRegistry.TryGetTypedInvoker(s.ActionType, s.HandlerType, out TypedActionTemplate? withResponse))
 					{
-						return await precompiledPlan.Invoke(s.Action, scopedProvider, scopedContext, s.CancellationToken).ConfigureAwait(false);
+						return await withResponse.UntypedInvoker(s.Bus, s.Action, scopedContext, s.HandlerContext, s.CancellationToken).ConfigureAwait(false);
+					}
+
+					if (PrecompiledDirectDispatchRegistry.TryGetTypedInvoker(s.ActionType, s.HandlerType, out DirectActionNoResponseAsyncInvoker? noResponse))
+					{
+						await noResponse(s.Bus, s.Action, scopedContext, s.HandlerContext, s.CancellationToken).ConfigureAwait(false);
+						return null;
+					}
+
+					if (s.Bus.BehaviourSlot(s.ActionType) is { } behaviourSlot)
+					{
+						return await behaviourSlot.InvokeObject(s.Bus, s.Action, scopedContext, s.HandlerContext, s.CancellationToken).ConfigureAwait(false);
 					}
 
 					var handler = s.Bus.ActivateHandler(s.HandlerType, scopedContext);
-					return await s.Bus.InvokeHandler(handler, s.Action, s.CancellationToken).ConfigureAwait(false);
+					return await s.Bus.InvokeHandler(handler, s.Action, s.HandlerContext, s.CancellationToken).ConfigureAwait(false);
 				}
 				finally
 				{
@@ -2116,6 +1926,7 @@ internal sealed partial class LocalMessageBus(
 		Type HandlerType,
 		IDispatchAction Action,
 		IMessageContext? Context,
+		IMessageContext HandlerContext,
 		CancellationToken CancellationToken);
 
 	[RequiresUnreferencedCode("Falls back to reflection-based dispatch plan resolution when no precompiled plan covers the action.")]
@@ -2124,30 +1935,21 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType,
 		IDispatchAction action,
 		IMessageContext? context,
+		IMessageContext handlerContext,
 		CancellationToken cancellationToken)
-		=> _ = await InvokeScopedObjectAsync(actionType, handlerType, action, context, cancellationToken).ConfigureAwait(false);
+		=> _ = await InvokeScopedObjectAsync(actionType, handlerType, action, context, handlerContext, cancellationToken).ConfigureAwait(false);
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private object ResolveHandlerWithoutContext(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
-		if (ReferenceEquals(s_cachedNoContextBus, this) &&
-			ReferenceEquals(s_cachedNoContextHandlerType, handlerType) &&
-			s_cachedNoContextResolver is { } cachedResolver)
-		{
-			return cachedResolver();
-		}
-
 		if (!_noContextResolverCache.TryGetValue(handlerType, out var resolver))
 		{
 			resolver = BuildNoContextResolver(handlerType);
 			_ = _noContextResolverCache.TryAdd(handlerType, resolver);
 		}
 
-		s_cachedNoContextBus = this;
-		s_cachedNoContextHandlerType = handlerType;
-		s_cachedNoContextResolver = resolver;
 		return resolver();
 	}
 
@@ -2160,7 +1962,7 @@ internal sealed partial class LocalMessageBus(
 			return false;
 		}
 
-		result = context.Result ?? context.GetItem<object?>(ResultContextKey);
+		result = StagedCacheHit.GetResult(context);
 		if (expectsResponse)
 		{
 			return result is not null;
@@ -2170,34 +1972,8 @@ internal sealed partial class LocalMessageBus(
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static bool IsCacheHit(IMessageContext context)
-	{
-		if (context is MessageContext messageContext &&
-			messageContext.TryGetItemFast(CacheHitContextKey, out var fastValue) &&
-			fastValue is bool fastFlag)
-		{
-			return fastFlag;
-		}
+	private static bool IsCacheHit(IMessageContext context) => StagedCacheHit.IsCacheHit(context);
 
-		return context.GetItem(CacheHitContextKey, false);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static bool HasContextResult(IMessageContext context)
-	{
-		if (context.Result is not null)
-		{
-			return true;
-		}
-
-		if (context is MessageContext messageContext &&
-			messageContext.TryGetItemFast(ResultContextKey, out var fastValue))
-		{
-			return fastValue is not null;
-		}
-
-		return context.GetItem<object?>(ResultContextKey) is not null;
-	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private object ActivateHandler(
@@ -2206,21 +1982,36 @@ internal sealed partial class LocalMessageBus(
 		IMessageContext context)
 	{
 		var requestProvider = context.RequestServices;
-		var activationProvider = requestProvider ?? provider;
 		if (!_contextResolverCache.TryGetValue(handlerType, out var resolver))
 		{
 			resolver = BuildContextResolver(handlerType);
 			_ = _contextResolverCache.TryAdd(handlerType, resolver);
 		}
 
+		// The root activates the handler in exactly three cases, each decided by a reference comparison: the
+		// context carries no provider, it carries the root, or it carries the placeholder a MessageContext
+		// built without a provider is given. The placeholder resolves nothing by construction, and it is the
+		// default context's provider, so attempting it first would throw and catch on every message.
+		//
+		// The placeholder is recognised by IDENTITY, never by asking the provider about itself. What a
+		// provider answers to IServiceProviderIsService is that container's own business: one that answers
+		// false for IServiceProvider can still hold the handler and its scoped dependencies, and sending it to
+		// the root would activate them from the wrong lifetime with no error.
+		if (requestProvider is null
+			|| ReferenceEquals(requestProvider, provider)
+			|| ReferenceEquals(requestProvider, MessageContext.SharedEmptyServiceProvider))
+		{
+			return resolver(context, provider);
+		}
+
+		// Every other provider is attempted first, with the root as the fallback. This is the only activation
+		// path that can throw, and it is reached only when the context carries a provider that might hold the
+		// handler.
 		try
 		{
-			return resolver(context, activationProvider);
+			return resolver(context, requestProvider);
 		}
-		catch (InvalidOperationException ex) when (
-			requestProvider is not null &&
-			!ReferenceEquals(requestProvider, provider) &&
-			LooksLikeMissingServiceResolution(ex))
+		catch (InvalidOperationException ex) when (LooksLikeMissingServiceResolution(ex))
 		{
 			return resolver(context, provider);
 		}
@@ -2239,6 +2030,11 @@ internal sealed partial class LocalMessageBus(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
+		if (_concreteRegistry?.TryGetRegisteredService(handlerType, out var registered) == true)
+		{
+			return () => registered.Instance ?? provider.GetRequiredService(registered.ServiceType);
+		}
+
 		var activationPlan = GetNoContextActivationPlan(handlerType);
 		return activationPlan.Mode switch
 		{
@@ -2250,11 +2046,34 @@ internal sealed partial class LocalMessageBus(
 		};
 	}
 
+	private static object ApplyContext(object handler, IMessageContext context)
+	{
+		if (handler is IMessageContextAware aware)
+		{
+			aware.SetContext(context);
+		}
+		else if (HandlerActivatorRegistry.TryGetContextSetter(handler.GetType(), out var setter))
+		{
+			setter!(handler, context);
+		}
+
+		return handler;
+	}
+
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private Func<IMessageContext, IServiceProvider, object> BuildContextResolver(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
+		// A handler registered as an instance or by a factory is the registered service itself; constructing the
+		// concrete type here would run a different object than the one the consumer registered.
+		if (_concreteRegistry?.TryGetRegisteredService(handlerType, out var registered) == true)
+		{
+			return (messageContext, activationProvider) => ApplyContext(
+				registered.Instance ?? activationProvider.GetRequiredService(registered.ServiceType),
+				messageContext);
+		}
+
 		var activationPlan = GetContextActivationPlan(handlerType);
 		return activationPlan.Mode switch
 		{
@@ -2551,11 +2370,13 @@ internal sealed partial class LocalMessageBus(
 		"Trimming",
 		"IL2070:'this' argument does not satisfy 'DynamicallyAccessedMemberTypes' in call to 'System.Type.GetFields'",
 		Justification =
-			"A shape probe whose only effect is to decline an optimisation. Fields trimming removed cannot be "
-			+ "read, and their absence makes the handler look stateless, so the worst outcome is that a handler "
-			+ "is promoted to a shared instance -- which is only reached when the scope resolver separately "
-			+ "agrees it may be shared. Requiring the fields be preserved would push a trim contract through "
-			+ "every caller in the handler-type flow to keep a heuristic exact.")]
+			"A shape probe whose only effect is to decline an optimisation. The IL trimmer removes a field only "
+			+ "when no instruction reads or writes it, and such a field cannot hold per-message state, so a "
+			+ "trimmed handler that carries state still reports the field that carries it; a published trimmed "
+			+ "application confirms that. Under Native AOT a field the handler uses can be absent from "
+			+ "reflection, and there the scope resolver refuses to share before this result is acted on. "
+			+ "Requiring the fields be preserved would push a trim contract through every caller in the "
+			+ "handler-type flow.")]
 	private static bool HasInstanceFields(Type handlerType)
 	{
 		var fields = handlerType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -2610,14 +2431,14 @@ internal sealed partial class LocalMessageBus(
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private ValueTask<object?> InvokeHandler(object handler, IDispatchMessage message, CancellationToken cancellationToken)
+	private ValueTask<object?> InvokeHandler(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		if (_valueTaskInvoker is not null)
 		{
-			return _valueTaskInvoker.InvokeValueTaskAsync(handler, message, cancellationToken);
+			return _valueTaskInvoker.InvokeValueTaskAsync(handler, message, context, cancellationToken);
 		}
 
-		return new ValueTask<object?>(invoker.InvokeAsync(handler, message, cancellationToken));
+		return new ValueTask<object?>(invoker.InvokeAsync(handler, message, context, cancellationToken));
 	}
 
 	private static FrozenDictionary<Type, HandlerRegistryEntry> InitializeFrozenHandlerEntryMap(IHandlerRegistry registry)
@@ -2646,101 +2467,12 @@ internal sealed partial class LocalMessageBus(
 			: map.ToFrozenDictionary();
 	}
 
-	private static FrozenDictionary<Type, HandlerRegistryEntry[]> InitializeFrozenEventHandlersMap(IHandlerRegistry registry)
-	{
-		var concreteEntries = GetConcreteEntries(registry);
-		if (concreteEntries.Count == 0)
-		{
-			return FrozenDictionary<Type, HandlerRegistryEntry[]>.Empty;
-		}
-
-		var grouped = new Dictionary<Type, List<HandlerRegistryEntry>>();
-		for (var index = 0; index < concreteEntries.Count; index++)
-		{
-			var entry = concreteEntries[index];
-			if (!typeof(IDispatchEvent).IsAssignableFrom(entry.MessageType))
-			{
-				continue;
-			}
-
-			if (!grouped.TryGetValue(entry.MessageType, out var handlers))
-			{
-				handlers = new List<HandlerRegistryEntry>();
-				grouped.Add(entry.MessageType, handlers);
-			}
-
-			handlers.Add(entry);
-		}
-
-		if (grouped.Count == 0)
-		{
-			return FrozenDictionary<Type, HandlerRegistryEntry[]>.Empty;
-		}
-
-		var resolved = new Dictionary<Type, HandlerRegistryEntry[]>(grouped.Count);
-		foreach (var pair in grouped)
-		{
-			resolved[pair.Key] = [.. pair.Value];
-		}
-
-		return resolved.ToFrozenDictionary();
-	}
-
-	private static FrozenDictionary<Type, EventDispatchPlan[]> InitializeFrozenEventDispatchPlanMap(IHandlerRegistry registry, ILogger logger)
-	{
-		var eventHandlers = InitializeFrozenEventHandlersMap(registry);
-		if (eventHandlers.Count == 0)
-		{
-			return FrozenDictionary<Type, EventDispatchPlan[]>.Empty;
-		}
-
-		var plans = new Dictionary<Type, EventDispatchPlan[]>(eventHandlers.Count);
-		foreach (var pair in eventHandlers)
-		{
-			plans[pair.Key] = CreateEventDispatchPlans(pair.Value, logger);
-		}
-
-		return plans.ToFrozenDictionary();
-	}
-
-	private static FrozenDictionary<Type, DirectActionDispatchPlan> InitializeFrozenDirectActionPlanMap(IHandlerRegistry registry, ILogger logger)
-	{
-		var entries = GetConcreteEntries(registry);
-		if (entries.Count == 0)
-		{
-			return FrozenDictionary<Type, DirectActionDispatchPlan>.Empty;
-		}
-
-		var plans = new Dictionary<Type, DirectActionDispatchPlan>(entries.Count);
-		for (var index = 0; index < entries.Count; index++)
-		{
-			var entry = entries[index];
-			if (!typeof(IDispatchAction).IsAssignableFrom(entry.MessageType))
-			{
-				continue;
-			}
-
-			if (plans.ContainsKey(entry.MessageType))
-			{
-				continue;
-			}
-
-			plans.Add(entry.MessageType, CreateRuntimeDirectActionDispatchPlan(entry, logger));
-		}
-
-		return plans.Count == 0
-			? FrozenDictionary<Type, DirectActionDispatchPlan>.Empty
-			: plans.ToFrozenDictionary();
-	}
-
-	private static ConcurrentDictionary<Type, HandlerRegistryEntry[]> InitializeEventHandlersCache(IHandlerRegistry registry)
+	private static void PrecomputeSnapshots(IHandlerRegistry registry)
 	{
 		if (registry is HandlerRegistry concreteRegistry)
 		{
 			concreteRegistry.PrecomputeSnapshots();
 		}
-
-		return new ConcurrentDictionary<Type, HandlerRegistryEntry[]>();
 	}
 
 	/// <summary>
@@ -2812,13 +2544,13 @@ internal sealed partial class LocalMessageBus(
 			_ = await pending.ConfigureAwait(false);
 	}
 
-	private static async ValueTask<object?> AwaitTypedResponseAsObjectAsync<TResponse>(Task<TResponse> invocation)
+	private static async ValueTask<object?> AwaitTypedResponseAsObjectAsync<TResponse>(ValueTask<TResponse> invocation)
 	{
 		return await invocation.ConfigureAwait(false);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static TResponse GetCompletedTaskResult<TResponse>(Task<TResponse> task)
+	private static TResponse GetCompletedTaskResult<TResponse>(ValueTask<TResponse> task)
 	{
 		// CA1849/RS0030: Safe synchronous access — only called when task.IsCompletedSuccessfully
 		// is true (see callers), so .Result never blocks or throws AggregateException.
@@ -2827,20 +2559,43 @@ internal sealed partial class LocalMessageBus(
 #pragma warning restore CA1849, RS0030
 	}
 
+	/// <summary>
+	/// A handler's <see cref="ValueTask"/> may be backed by a pooled source that must be consumed exactly once.
+	/// Callers on the fast paths drop a successfully completed task without awaiting it, so a completed one is
+	/// consumed here and replaced by the default (sourceless) value; a pending one is returned to be awaited.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static ValueTask ConsumeIfCompleted(ValueTask invocation)
+	{
+		if (!invocation.IsCompletedSuccessfully)
+		{
+			return invocation;
+		}
+
+#pragma warning disable CA1849, RS0030 // Guarded by IsCompletedSuccessfully: a result read that consumes the source, never a wait.
+		invocation.GetAwaiter().GetResult();
+#pragma warning restore CA1849, RS0030
+		return ValueTask.CompletedTask;
+	}
+
 	private static async ValueTask<object?> AwaitNoResponseAsObjectAsync(ValueTask invocation)
 	{
 		await invocation.ConfigureAwait(false);
 		return null;
 	}
 
-	private static async ValueTask<TResponse?> AwaitTypedResponseAsync<TResponse>(Task<TResponse> invocation)
+	private static async ValueTask<TResponse?> AwaitTypedResponseAsync<TResponse>(ValueTask<TResponse> invocation)
 	{
 		return await invocation.ConfigureAwait(false);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static TResponse? CastTypedResponse<TResponse>(object? value) =>
-		value is TResponse typed ? typed : default;
+	private static TResponse? CastTypedResponse<TResponse>(object? value) => value switch
+	{
+		null => default,
+		TResponse typed => typed,
+		_ => throw ResponseTypeMismatch.Create(value, typeof(TResponse)),
+	};
 
 	private static async ValueTask<TResponse?> AwaitObjectAsTypedResponseAsync<TResponse>(ValueTask<object?> invocation)
 	{
@@ -2848,41 +2603,23 @@ internal sealed partial class LocalMessageBus(
 		return CastTypedResponse<TResponse>(result);
 	}
 
-	private static async Task AwaitWithResponseAsync(ValueTask<object?> invocation, IMessageContext context)
+	private static ValueTask<object?> DiscardResponse(ValueTask<object?> invocation)
 	{
-		var result = await invocation.ConfigureAwait(false);
-		if (result != null)
+		if (invocation.IsCompletedSuccessfully)
 		{
-			context.Result = result;
+			// Reading a successful source-backed result is required for cleanup/recycling.
+			_ = invocation.Result;
+			return default;
+		}
+
+		return AwaitAsync(invocation);
+
+		static async ValueTask<object?> AwaitAsync(ValueTask<object?> pending)
+		{
+			_ = await pending.ConfigureAwait(false);
+			return null;
 		}
 	}
-
-	[UnconditionalSuppressMessage("Trimming", "IL2069",
-		Justification = "Handler types are registered at startup and preserved by the DI container.")]
-	private readonly record struct DirectActionDispatchPlan(
-		// param and field as well as property. Annotating only the generated property leaves the
-		// constructor parameter and its backing field unannotated, so the caller's annotated Type is
-		// stored somewhere trimming believes carries no requirement -- which is what IL2069 reports.
-		[param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		[property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		[field: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		Type HandlerType,
-		bool ExpectsResponse,
-		bool RequiresStructuralContext,
-		DirectActionNoResponseSyncInvoker? TryInvokeNoResponseSync,
-		DirectActionNoResponseAsyncInvoker? InvokeNoResponseAsync,
-		DirectActionWithResponseSyncInvoker? TryInvokeWithResponseSync,
-		DirectActionWithResponseAsyncInvoker? InvokeWithResponseAsync)
-	{
-		private readonly bool _structuralRequiresContext = RequiresStructuralContext;
-		private readonly HandlerActivatorRegistry.ContextSetterSlot _setterSlot = HandlerActivatorRegistry.GetContextSetterSlot(HandlerType);
-		public bool RequiresContext => _structuralRequiresContext || _setterSlot?.HasSetter == true;
-	}
-
-	private readonly record struct PrecompiledDirectActionDispatchPlan(
-		bool ExpectsResponse,
-		bool RequiresContext,
-		Func<IDispatchAction, IServiceProvider, IMessageContext?, CancellationToken, ValueTask<object?>> Invoke);
 
 	private enum NoContextActivationMode : byte
 	{

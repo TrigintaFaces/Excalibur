@@ -262,23 +262,107 @@ internal sealed class TransportReceivedMessageCloudEventDecoder(CloudEventBindin
 			Data = message.Body.IsEmpty ? null : message.Body.ToArray(),
 		};
 
+		// Every protocol binding maps datacontenttype to the transport's own content type in binary mode
+		// (HTTP, Kafka, AMQP, MQTT and Pub/Sub alike); a prefixed attribute, where a producer sends one, wins.
 		ApplyOptionalAttributes(
 			cloudEvent,
-			FindAttribute(message, "datacontenttype"),
+			FindAttribute(message, "datacontenttype") ?? message.ContentType,
 			FindAttribute(message, "subject"),
 			FindAttribute(message, "dataschema"),
 			FindAttribute(message, "time"));
 
+		ApplyBinaryExtensions(cloudEvent, message);
 		return cloudEvent;
 	}
 
 	/// <summary>
-	/// Resolves the declared spec version, falling back to the default when absent or unrecognised.
+	/// Copies every attribute the binding carries that is not a context attribute into the event as a
+	/// string-typed extension, so binary mode keeps what structured mode keeps.
 	/// </summary>
+	/// <remarks>
+	/// Binary mode carries no type information, so an extension arrives as its canonical string form, as the
+	/// protocol bindings specify. Under a prefixed binding a key carrying the prefix is a CloudEvents
+	/// attribute by declaration, so an invalid attribute name there is refused. Under the bare binding every
+	/// property is a candidate, and one whose name is not a valid attribute name is ordinary metadata and is
+	/// left alone.
+	/// </remarks>
+	private void ApplyBinaryExtensions(CloudEvent cloudEvent, TransportReceivedMessage message)
+	{
+		foreach (var (key, raw) in message.Properties)
+		{
+			if (raw is null || AttributeNameOf(key) is not { } name)
+			{
+				continue;
+			}
+
+			if (name is "specversion" or "data" || cloudEvent.GetAttribute(name) is not null)
+			{
+				// A context attribute, or an extension an earlier prefix already supplied.
+				continue;
+			}
+
+			if (!IsValidAttributeName(name))
+			{
+				if (_binding.Match == CloudEventAttributeMatch.Bare)
+				{
+					continue;
+				}
+
+				throw new InvalidOperationException(
+					$"The received message carries the binary-mode CloudEvents attribute '{key}', whose name is not a "
+					+ "valid CloudEvents attribute name (lowercase letters and digits only).");
+			}
+
+			cloudEvent[CloudEventAttribute.CreateExtension(name, CloudEventAttributeType.String)] = raw as string ?? raw.ToString()!;
+		}
+	}
+
+	private string? AttributeNameOf(string key)
+	{
+		if (_binding.Match == CloudEventAttributeMatch.Bare)
+		{
+			return key;
+		}
+
+		foreach (var prefix in _binding.AttributePrefixes)
+		{
+			if (key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal))
+			{
+				return key[prefix.Length..];
+			}
+		}
+
+		return null;
+	}
+
+	private static bool IsValidAttributeName(string name)
+	{
+		foreach (var c in name)
+		{
+			if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9')))
+			{
+				return false;
+			}
+		}
+
+		return name.Length > 0;
+	}
+
+	/// <summary>
+	/// Resolves the declared spec version, falling back to the default only when the attribute is absent.
+	/// </summary>
+	/// <remarks>
+	/// An unrecognised version is refused rather than read under the default, because the attribute set and
+	/// its meaning are defined per version: decoding a future version's event as 1.0 would report attributes
+	/// the producer did not mean.
+	/// </remarks>
 	private static CloudEventsSpecVersion ResolveSpecVersion(string? specVersion) =>
 		specVersion is null
 			? CloudEventsSpecVersion.Default
-			: CloudEventsSpecVersion.FromVersionId(specVersion) ?? CloudEventsSpecVersion.Default;
+			: CloudEventsSpecVersion.FromVersionId(specVersion)
+				?? throw new InvalidOperationException(
+					$"The received message declares CloudEvents specversion '{specVersion}', which this decoder does "
+					+ "not support.");
 
 	/// <summary>
 	/// Converts the source attribute to a URI, preserving it as a relative reference when it is not

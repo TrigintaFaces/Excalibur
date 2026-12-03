@@ -86,9 +86,11 @@ public static class ExcaliburHealthChecksApplicationExtensions
 			},
 		});
 
+		// Liveness reports the process only. Running dependency checks here makes an orchestrator
+		// restart every instance when a database or broker is down; readiness is where those show.
 		_ = app.UseHealthChecks("/.well-known/live", new HealthCheckOptions
 		{
-			Predicate = static _ => true,
+			Predicate = static _ => false,
 			ResponseWriter = static async (httpContext, _) =>
 			{
 				var response = "pong"u8.ToArray();

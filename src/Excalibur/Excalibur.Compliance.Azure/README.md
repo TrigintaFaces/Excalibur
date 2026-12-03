@@ -15,6 +15,13 @@ services.AddAzureKeyVaultKeyManagement(azure => azure
     .VaultUri(new Uri("https://my-vault.vault.azure.net/")));
 ```
 
+### Key wrapping trust boundary
+
+A wrapped data key records the versioned key URI that wrapped it. An unwrap uses that URI only when it
+names a version of the requested key in the configured `VaultUri`; any other URI is refused with
+`EncryptionErrorCode.AccessDenied`, so a stored row cannot aim an unwrap at another vault or key. The
+provider uses one credential for its lifetime and reuses one cryptography client per key version.
+
 ## Documentation
 
 See the [main documentation](https://github.com/TrigintaFaces/Excalibur) for detailed guides and API reference.

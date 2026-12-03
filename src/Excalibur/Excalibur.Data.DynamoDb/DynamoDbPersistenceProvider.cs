@@ -992,12 +992,38 @@ public sealed partial class DynamoDbPersistenceProvider : ICloudNativePersistenc
 	// a freshly generated id instead of the document's own: a batch Create never conflicted with the item it
 	// duplicated, a Replace or Upsert wrote a second item beside the one it targeted, and neither could be
 	// read back by its id.
+	/// <summary>
+	/// Resolves the document's own identity, refusing rather than inventing one.
+	/// </summary>
+	/// <remarks>
+	/// This used to fall back to <c> Guid.NewGuid() </c> when the document carried no usable identity.
+	/// The write then SUCCEEDED under an id the caller never had, so no later read, replace or delete by
+	/// the document's own identity could ever reach it -- a stored row orphaned at the moment it was
+	/// written, reported to the caller as success. Refusing is the only honest outcome: a fabricated
+	/// identity is not a recovery, it converts a loud failure into a silent one.
+	/// The two refusals are separated because the remedy differs -- add an identity property, versus
+	/// populate the one you have.
+	/// </remarks>
 	[RequiresUnreferencedCode("Reads the document's id property by reflection over its runtime type.")]
 	private static string GetDocumentId(object? document)
 	{
 		var type = document?.GetType();
-		var idProperty = type?.GetProperty("id") ?? type?.GetProperty("Id");
-		return idProperty?.GetValue(document)?.ToString() ?? Guid.NewGuid().ToString();
+		var idProperty = type?.GetProperty("id") ?? type?.GetProperty("Id")
+			?? throw new InvalidOperationException(
+				$"Document type '{type?.FullName ?? "<null>"}' has no 'Id' or 'id' property, so it has no identity "
+				+ "this provider can store it under. A document written under a generated identity cannot be read, "
+				+ "replaced or deleted by its own identity afterwards. Add an 'Id' property to the type.");
+
+		var value = idProperty.GetValue(document)?.ToString();
+		if (string.IsNullOrEmpty(value))
+		{
+			throw new InvalidOperationException(
+				$"Document type '{type?.FullName}' declares '{idProperty.Name}' but its value is null or empty, so "
+				+ "the document has no identity this provider can store it under. Populate the identity before "
+				+ "persisting.");
+		}
+
+		return value;
 	}
 
 	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]

@@ -17,7 +17,7 @@ namespace Excalibur.EventSourcing.Sqlite;
 /// <typeparam name="TProjection">Read model type.</typeparam>
 /// <remarks>Provision its dedicated schema explicitly.</remarks>
 public sealed class SqliteProjectionStore<TProjection> : IProjectionStore<TProjection>, ITransactionalProjectionStore<TProjection>, IPositionedProjectionStore<TProjection>,
-    IProjectionTenantBoundary, IProjectionDestinationIdentity where TProjection : class
+    IProjectionTenantBoundary, IProjectionDestinationIdentity, IProjectionSchemaProbe where TProjection : class
 {
     private readonly RelationalTransactionalProjectionStore<TProjection> _store;
     private readonly string _connectionString;
@@ -60,6 +60,25 @@ public sealed class SqliteProjectionStore<TProjection> : IProjectionStore<TProje
 
     ProjectionTenantBoundary IProjectionTenantBoundary.Boundary => ProjectionTenantBoundary.Partition(TenantScope.Scoped(_tenantContext.TenantId).TenantId);
     string IProjectionDestinationIdentity.Identity => "sqlite:" + _table;
+
+    ProjectionSchemaRequirement IProjectionSchemaProbe.SchemaRequirement => new(
+        "[" + _table + "]",
+        "LastAppliedPosition",
+        $"LastAppliedPosition INTEGER NOT NULL DEFAULT {ProjectionPosition.UnplaceableSentinel.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+        "SqliteProjectionSchema.CreateTransactionalTableScript");
+
+    async ValueTask<ProjectionTableState> IProjectionSchemaProbe.ProbeSchemaAsync(CancellationToken cancellationToken)
+    {
+        // pragma_table_info yields no rows for a table that does not exist, so one statement answers both
+        // questions. SQLite compares column names without regard to case, and so does this.
+        const string sql = "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pragma_table_info(@Table)) THEN 0 "
+            + "WHEN EXISTS (SELECT 1 FROM pragma_table_info(@Table) WHERE name = @Column COLLATE NOCASE) THEN 2 ELSE 1 END";
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = CreateCommand(connection, null, sql, [("Table", _table), ("Column", "LastAppliedPosition")]);
+        var state = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return (ProjectionTableState)Convert.ToInt32(state, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     /// <inheritdoc />
     [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
@@ -135,6 +154,13 @@ public sealed class SqliteProjectionStore<TProjection> : IProjectionStore<TProje
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
     public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, CancellationToken cancellationToken) =>
         _store.UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
+
+    /// <inheritdoc />
+    [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
+    [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
+    public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, TProjection projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+        _store.UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
     /// <inheritdoc />
     [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
@@ -145,6 +171,12 @@ public sealed class SqliteProjectionStore<TProjection> : IProjectionStore<TProje
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
     public Task<ProjectionRebuildResult> RebuildAtPositionAsync(string id, TProjection projection, long newPosition, CancellationToken cancellationToken) =>
         _store.RebuildAtPositionAsync(id, projection, newPosition, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => _store.ClearAsync(fencingToken, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => _store.GetRebuildFenceAsync(cancellationToken);
 
     private void ValidateTransaction(ProjectionTransaction transaction)
     {

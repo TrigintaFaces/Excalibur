@@ -18,13 +18,13 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	public DispatchTelemetryProviderShould()
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		_sut = new DispatchTelemetryProvider(options);
+		_sut = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	[Fact]
 	public void ThrowOnNullOptions()
 	{
-		Should.Throw<ArgumentNullException>(() => new DispatchTelemetryProvider(null!));
+		Should.Throw<ArgumentNullException>(() => new DispatchTelemetryProvider(null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	[Fact]
@@ -61,7 +61,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { EnableTracing = false });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var source = provider.GetActivitySource("TestComponent");
 
@@ -74,7 +74,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { EnableTracing = false });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var source1 = provider.GetActivitySource("TestComponent");
 		var source2 = provider.GetActivitySource("TestComponent");
@@ -116,7 +116,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { EnableMetrics = false });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var meter1 = provider.GetMeter("TestComponent");
 		var meter2 = provider.GetMeter("TestComponent");
@@ -130,7 +130,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 		var options = _sut.GetOptions();
 
 		options.ShouldNotBeNull();
-		options.ServiceName.ShouldBe("Excalibur.Dispatch");
+		options.ServiceVersion.ShouldBe("1.0.0");
 	}
 
 	[Fact]
@@ -138,7 +138,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { ServiceVersion = "2.0.0" });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var source = provider.GetActivitySource("TestComponent");
 

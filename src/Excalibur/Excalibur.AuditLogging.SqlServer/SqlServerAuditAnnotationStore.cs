@@ -54,7 +54,9 @@ internal sealed partial class SqlServerAuditAnnotationStore : IAuditAnnotationSt
 	/// </para>
 	/// </remarks>
 	private const string TenantJoinPredicate =
-		"COALESCE(ae.TenantId, @UntenantedSentinel) = @TenantId";
+		"COALESCE(ae.TenantId, @UntenantedSentinel) = @TenantId"
+		+ " AND DATALENGTH(COALESCE(ae.TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId)"
+		+ " AND CONVERT(VARBINARY(128), COALESCE(ae.TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 	private readonly SqlServerAuditAnnotationStoreOptions _options;
 	private readonly IServiceScopeFactory _scopeFactory;
@@ -315,13 +317,18 @@ internal sealed partial class SqlServerAuditAnnotationStore : IAuditAnnotationSt
 		// dedupe predicate — notes are not deduplicated — so the tenant term guards the write itself:
 		// the INSERT is conditional on the target event being in scope, and inserts nothing otherwise.
 		var sql = $@"
+			SET NOCOUNT ON;
+			DECLARE @Created TABLE (Id NVARCHAR(64) NOT NULL);
 			INSERT INTO {_options.FullyQualifiedTableName}
 				(Id, EventId, AnnotationType, Content, ActorId, CreatedAt, Visibility)
+			OUTPUT inserted.Id INTO @Created (Id)
 			SELECT @Id, @EventId, @AnnotationType, @Content, @ActorId, @CreatedAt, @Visibility
 			WHERE EXISTS (
 				SELECT 1 FROM {_options.FullyQualifiedEventsTableName} ae
 				WHERE ae.EventId = @EventId AND {TenantJoinPredicate}
-			)";
+			);
+			SELECT a.Id FROM {_options.FullyQualifiedTableName} a
+			INNER JOIN @Created c ON c.Id = a.Id;";
 
 		var parameters = new DynamicParameters();
 		parameters.Add("@Id", id);
@@ -334,15 +341,16 @@ internal sealed partial class SqlServerAuditAnnotationStore : IAuditAnnotationSt
 		parameters.Add("@TenantId", CurrentTenantTerm);
 		parameters.Add("@UntenantedSentinel", KeyedTenantPartition.Untenanted.TenantId);
 
-		await connection.ExecuteAsync(
+		var createdId = await connection.QuerySingleOrDefaultAsync<string>(
 				new CommandDefinition(sql, parameters,
 					commandTimeout: _options.CommandTimeoutSeconds,
 					cancellationToken: cancellationToken))
-			.ConfigureAwait(false);
+			.ConfigureAwait(false)
+			?? throw new InvalidOperationException("The audit event is unavailable for annotation.");
 
-		LogNoteAdded(eventId, id);
+		LogNoteAdded(eventId, createdId);
 
-		return new AuditAnnotationId(id);
+		return new AuditAnnotationId(createdId);
 	}
 
 	/// <inheritdoc />

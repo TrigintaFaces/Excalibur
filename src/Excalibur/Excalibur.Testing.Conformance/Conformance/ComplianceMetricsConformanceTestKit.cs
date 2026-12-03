@@ -37,12 +37,12 @@ namespace Excalibur.Testing.Conformance;
 /// throw on null inputs. Tests verify methods complete without exception.
 /// </para>
 /// <para>
-/// <strong>PARAMETERLESS CONSTRUCTOR:</strong> ComplianceMetrics requires no dependencies,
-/// making this the simplest conformance kit constructor.
+/// <strong>METER FACTORY:</strong> ComplianceMetrics takes its meter from an <see cref="System.Diagnostics.Metrics.IMeterFactory"/>;
+/// pass the container's factory, or any test factory that creates real meters.
 /// </para>
 /// <para>
-/// <strong>IDisposable:</strong> ComplianceMetrics implements IDisposable to cleanup the
-/// internal Meter. Tests MUST call Cleanup to properly dispose.
+/// <strong>IDisposable:</strong> ComplianceMetrics implements IDisposable; the meter itself belongs to
+/// the factory, so dispose the factory to release it.
 /// </para>
 /// </remarks>
 /// <example>
@@ -51,7 +51,7 @@ namespace Excalibur.Testing.Conformance;
 /// {
 ///     protected override IComplianceMetrics CreateMetrics()
 ///     {
-///         return new ComplianceMetrics();
+///         return new ComplianceMetrics(_meterFactory);
 ///     }
 /// }
 /// </code>
@@ -69,7 +69,7 @@ public abstract class ComplianceMetricsConformanceTestKit : ConformanceTestKit
 	/// </para>
 	/// <code>
 	/// protected override IComplianceMetrics CreateMetrics() =&gt;
-	///     new ComplianceMetrics();
+	///     new ComplianceMetrics(_meterFactory);
 	/// </code>
 	/// </remarks>
 	protected abstract IComplianceMetrics CreateMetrics();

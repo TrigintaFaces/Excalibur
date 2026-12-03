@@ -26,7 +26,7 @@ public sealed class RepositoryETagRehydrationShould
 	{
 		ISnapshot? snapshot = null;
 		var snapshots = A.Fake<ISnapshotManager>();
-		A.CallTo(() => snapshots.GetLatestSnapshotAsync(A<string>._, A<CancellationToken>._))
+		A.CallTo(() => snapshots.GetLatestSnapshotAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.ReturnsLazily(() => Task.FromResult(snapshot));
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
@@ -86,6 +86,7 @@ public sealed class RepositoryETagRehydrationShould
 	[MessageName("Tests.RepositoryETagChanged")]
 	internal sealed record TaggedValueChanged(string Value) : DomainEvent;
 
+	[MessageName("TaggedAggregate")]
 	internal sealed class TaggedAggregate : AggregateRoot<Guid>
 	{
 		public TaggedAggregate() { }

@@ -168,55 +168,55 @@ public class PipelineOrchestrationBenchmarks
 	// Test Handlers
 	private class TestActionHandler : IActionHandler<TestAction>
 	{
-		public Task HandleAsync(TestAction action, CancellationToken cancellationToken = default)
+		public ValueTask HandleAsync(TestAction action, IMessageContext context, CancellationToken cancellationToken = default)
 		{
 			_ = action.Value * 2;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler1 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler2 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.GetHashCode(StringComparison.Ordinal);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestEventHandler3 : IEventHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Data.ToUpperInvariant();
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private class TestQueryHandler : IActionHandler<TestQuery, string>
 	{
-		public Task<string> HandleAsync(TestQuery action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult($"Result-{action.Id}");
+			return ValueTask.FromResult($"Result-{action.Id}");
 		}
 	}
 
 	private class ContextAwareActionHandler : IActionHandler<ContextAwareAction>
 	{
-		public Task HandleAsync(ContextAwareAction action, CancellationToken cancellationToken = default)
+		public ValueTask HandleAsync(ContextAwareAction action, IMessageContext context, CancellationToken cancellationToken = default)
 		{
 			// Handler would normally read context data here
 			_ = action.RequestId.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

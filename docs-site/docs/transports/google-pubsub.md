@@ -75,6 +75,19 @@ services.Configure<GooglePubSubOptions>("google-pubsub", options =>
 });
 ```
 
+### CloudEvents by default
+
+With no CloudEvents registration, every message the message bus publishes is a binary-mode CloudEvent under the Pub/Sub binding: `ce-` attributes, with the data content type in the `content-type` attribute.
+The serialized payload is the body; the message id is the event id, the message name is the type and the
+destination is the source. Any CloudEvents-aware consumer can type and deduplicate it. To publish the plain
+message instead, opt out:
+
+```csharp
+services.Configure<GooglePubSubOptions>("google-pubsub", options => options.PublishCloudEventAttributes = false);
+```
+
+See [CloudEvents on transports](./index.md#transport-interfaces) for every transport.
+
 ### CloudEvents Configuration
 
 #### Via Transport Builder
@@ -92,7 +105,6 @@ services.AddGooglePubSubTransport("events", pubsub =>
               ce.UseOrderingKeys = true;
               ce.Transport.EnableCompression = true;
               ce.Transport.CompressionThreshold = 1024 * 1024; // 1MB
-              ce.Transport.MaxDecompressedBytes = 8 * 1024 * 1024; // optional; defaults to 4 MiB
           });
 });
 ```
@@ -100,11 +112,13 @@ services.AddGooglePubSubTransport("events", pubsub =>
 Bodies over `CompressionThreshold` are gzipped on publish and the algorithm is recorded in a message
 attribute, which the receive path reads to decompress them again.
 
-`MaxDecompressedBytes` bounds the *decompressed* size, which is a different quantity from the inbound
-limit: the compression ratio is chosen by whoever sent the message, so a payload small enough to accept
-on the wire can still expand to an arbitrarily large buffer. An over-limit message is rejected and
-settled as unprocessable, never truncated. It defaults to 4 MiB; raise it if your decompressed bodies
-are legitimately larger than that.
+`Subscriber.MaxPayloadBytes` on `GooglePubSubOptions` bounds the body twice: as it arrives, and again
+once decompressed. The second check matters because the compression ratio is chosen by whoever sent the
+message, so a payload small enough to accept on the wire can still expand to an arbitrarily large buffer.
+An over-limit message is rejected, never truncated: it is nacked so that it dead-letters when the
+subscription has a dead-letter policy, and acknowledged and dropped when it has none. The limit defaults
+to 10 MiB; set it through `ConfigureOptions(options => options.Subscriber.MaxPayloadBytes = ...)` if your
+decompressed bodies are legitimately larger than that.
 
 > **Fixed:** inbound decompression was previously not wired into the receive path, so a consumer who
 > enabled compression published messages this framework could not read back — the body reached

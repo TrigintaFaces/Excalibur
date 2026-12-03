@@ -31,7 +31,8 @@ public interface IAggregateBulkOperations<TAggregate, TKey>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>
 	/// A dictionary mapping aggregate identifiers to their loaded instances.
-	/// Aggregates that do not exist are omitted from the result.
+	/// An identifier that cannot be loaded is omitted from the result: one with no stream, and one whose stream
+	/// has been erased. The two are not distinguished here; load the identifier on its own to tell them apart.
 	/// </returns>
 	Task<IReadOnlyDictionary<TKey, TAggregate>> LoadManyAsync(
 		IEnumerable<TKey> aggregateIds,

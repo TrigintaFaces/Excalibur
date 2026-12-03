@@ -82,6 +82,12 @@
       "type": "computed",
       "value": "(Transport == \"googlepubsub\")"
     },
+    "IncludeGrpc": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Also expose the order actions as gRPC methods (Excalibur.Dispatch.Hosting.Grpc).",
+      "defaultValue": "false"
+    },
     "IncludeDocker": {
       "type": "parameter",
       "datatype": "bool",

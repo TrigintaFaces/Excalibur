@@ -30,8 +30,8 @@ namespace Excalibur.EventSourcing.Firestore;
 	"Maintainability",
 	"CA1506:Avoid excessive class coupling",
 	Justification = "Event store implementations inherently couple with many SDK and abstraction types.")]
-public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloudNativeProviderInfo,
-	ICloudNativeEventStoreChangeFeed, ICloudNativeEventStoreInfo, IEventStore, IAsyncDisposable
+public sealed partial class FirestoreEventStore : IEventStore, ICloudNativeProviderInfo,
+	ICloudNativeEventStoreChangeFeed, IAsyncDisposable
 {
 	/// <summary>
 	/// The leading segment every stream identifier this store writes carries, ahead of the owning tenant.
@@ -58,16 +58,6 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	private readonly ITenantContext _tenantContext;
 	private readonly SemaphoreSlim _initLock = new(1, 1);
 
-	// The single canonical event contract (camelCase + string-enum + null-ignore) shared by every event
-	// store. Using the default serializer here would write PascalCase / enum-as-number bodies that mis-read
-	// when loaded through the canonical read path (the cross-path fault).
-	private readonly JsonSerializerOptions _jsonOptions = EventSerializationDefaults.CreateCanonicalOptions();
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
 	private FirestoreDb? _db;
 	private volatile bool _initialized;
 
@@ -96,7 +86,6 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
 	}
 
 	/// <summary>
@@ -124,7 +113,6 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
 		_initialized = true;
 	}
 
@@ -176,7 +164,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	}
 
 	/// <inheritdoc />
-	public async Task<CloudEventLoadResult> LoadAsync(
+	internal async Task<CloudEventLoadResult> LoadAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -249,7 +237,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	}
 
 	/// <inheritdoc />
-	public async Task<CloudEventLoadResult> LoadFromVersionAsync(
+	internal async Task<CloudEventLoadResult> LoadFromVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -329,11 +317,11 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	/// <paramref name="events"/> contains more events than this store can append atomically.
 	/// </exception>
 	/// <inheritdoc/>
-	public async Task<CloudAppendResult> AppendAsync(
+	internal async Task<CloudAppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -343,11 +331,18 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var operationResult = WriteStoreTelemetry.Results.Success;
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-
-		var eventsList = events.ToList();
-		var correlationId = ExtractCorrelationId(eventsList);
-		var messageId = ExtractEventId(eventsList);
+		var streamId = BuildStreamId(aggregateType, aggregateId);
+        var eventsList = events.ToList();
+        var eventIds = new string[eventsList.Count];
+        for (var i = 0; i < eventsList.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(eventsList[i]);
+            eventIds[i] = eventsList[i].EventId;
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        _ = checked(expectedVersion + eventsList.Count);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		var messageId = ExtractEventId(eventIds);
 		if (eventsList.Count == 0)
 		{
 			WriteStoreTelemetry.RecordOperation(
@@ -359,18 +354,8 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 			return CloudAppendResult.CreateSuccess(expectedVersion, 0);
 		}
 
-		// Every event in an append is written inside ONE Firestore transaction, and Firestore hard-caps a
-		// transaction (and a batched write) at 500 operations, offering no larger atomic primitive. So an
-		// all-or-nothing append -- the IEventStore.AppendAsync contract -- is impossible beyond that limit.
-		// Reject at the boundary BEFORE the transaction opens rather than let the driver reject it midway:
-		// the driver's rejection is a permanent condition that no retry can clear, but it arrives as an
-		// exception this store would flatten into CreateFailure, which the contract reserves for faults that
-		// COULD succeed on retry. (A torn append is event-stream corruption, which event sourcing must never
-		// produce, and a consumer holding a torn stream cannot detect it: it has a prefix and no suffix, and
-		// every later read is consistent with a shorter history.) Unlike the other cloud providers this store
-		// offers no non-atomic opt-out path, so the guard is unconditional. MaxBatchSize lets a host lower the
-		// limit below 500, which Firestore's own guidance calls for when documents or their index entries are
-		// large enough to approach the 10 MiB per-transaction size cap.
+        // This provider bounds each atomic append by MaxBatchSize. Size and service limits
+        // can reject a smaller batch too; never split a caller's append into partial commits.
 		if (eventsList.Count > _options.MaxBatchSize)
 		{
 			throw new EventBatchTooLargeException(
@@ -380,7 +365,6 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 				$"Firestore atomic append is limited to {_options.MaxBatchSize} events per call; split the batch into appends of at most {_options.MaxBatchSize} events.");
 		}
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
 		LogAppendingEvents(streamId, eventsList.Count);
 
 		if (expectedVersion < 0)
@@ -409,8 +393,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 			var newVersion = expectedVersion;
 			var conflictDetected = false;
 			var alreadyCommittedByUs = false;
-			var conflictSlotOccupied = false;
-			var currentActualVersion = expectedVersion;
+			var uncertainOutcome = false;
 
 			// DISPATCHED THE MOMENT THE DRIVER IS CALLED, not at a commit we can see. RunTransactionAsync
 			// commits INTERNALLY, so from this line on a commit may have reached the server, and no fault
@@ -430,80 +413,78 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 				// the caller retries work that already landed.
 				conflictDetected = false;
 				alreadyCommittedByUs = false;
-				conflictSlotOccupied = false;
+				uncertainOutcome = false;
+                newVersion = expectedVersion;
 
-				// Optimistic-concurrency check by KEYED READS, never a transactional query.
-				//
-				// A transactional query locks the index range it scans, not merely the documents it
-				// returns. Because this query filtered on streamId and ordered by version, concurrent
-				// appends to DIFFERENT streams took overlapping range locks and aborted each other with
-				// "Transaction lock timeout" — 7 of 10 concurrent appends to distinct aggregates failed,
-				// even though distinct aggregates share no stream and cannot genuinely contend.
-				//
-				// Document ids are deterministic ("{streamId}:{version}"), so the same check is expressible
-				// as point reads, which lock exactly the documents named and nothing else:
-				//   - the slot AFTER the expected version must be empty (nobody appended past us), and
-				//   - the expected version itself must exist (the stream really is where we think it is).
-				// The actual version for the conflict report is resolved outside the transaction, the same
-				// way the AlreadyExists path below already does it.
-				var nextRef = _db!.Collection(_options.EventsCollectionName)
-					.Document($"{streamId}:{expectedVersion + 1}");
-				var nextSnapshot = await transaction.GetSnapshotAsync(nextRef, cancellationToken)
-					.ConfigureAwait(false);
-
-				if (nextSnapshot.Exists)
-				{
-					// THE SLOT IS OCCUPIED. THAT IS NOT THE QUESTION -- the question is BY WHOM.
-					//
-					// The driver re-runs this callback on a set of status codes it chooses, and some of them are
-					// lost-acknowledgement shapes: the commit reached the server and landed, and the response did
-					// not come back. That set is the DRIVER'S, not ours -- RunTransactionAsync below is called with
-					// no TransactionOptions, so the retry codes and the attempt count are library defaults that
-					// nothing here configures or reads. Our own transient list is a separate thing and must not be
-					// quoted as though it were the driver's. The argument needs only that at least one retried code
-					// can follow a landed commit, which Aborted and DeadlineExceeded both can. On the
-					// re-run this slot is occupied by THIS CALL'S OWN EVENT. Testing only .Exists reported that as a
-					// concurrency conflict, and the documented remedy for a conflict is reload-and-retry, which
-					// appends the same business event again at the NEXT version. Deterministic ids cannot prevent
-					// that, because the versions differ, and every replay then applies the event twice.
-					//
-					// So ask by identity. The document already carries the event id it was written with, and the
-					// snapshot is in hand, so this costs no extra round trip. SqlServerEventStore states the same
-					// rule for the same reason: ask whether OUR OWN events landed before classifying anything.
-					// ONE document settles it, and only one. A Firestore transaction is all-or-nothing and the batch
-					// is kept inside a single transaction, so if we committed then EVERY slot we wrote is ours -- the
-					// first therefore decides the whole batch, and the resulting version is arithmetic rather than
-					// another read. THAT ATOMICITY IS NOW LOAD-BEARING FOR CORRECTNESS, not merely for torn streams:
-					// a future non-atomic write path would break this probe without touching it.
-					var ourFirstEventId = eventsList.Count > 0 ? eventsList[0].EventId : null;
-					
-					// A blank event id is representable, so the probe is not always available. When it is not, fall
-					// back to the previous behaviour rather than claim a totality we do not have.
-					if (!string.IsNullOrWhiteSpace(ourFirstEventId)
-						&& nextSnapshot.TryGetValue<string>("eventId", out var occupantEventId)
-						&& string.Equals(occupantEventId, ourFirstEventId, StringComparison.Ordinal))
-					{
-						// Our own earlier attempt committed and its acknowledgement was lost. The events are
-						// durably present, so the honest report is success at the version the batch reached.
-						alreadyCommittedByUs = true;
-						newVersion = expectedVersion + eventsList.Count;
-						return;
-					}
-					
-					// Everything else is a conflict, and that includes the UNKNOWN case: occupied by a document whose
-					// event id is missing or unreadable (one written before this field existed, say). Conflict is the
-					// safe verdict there because its remedy -- reload and retry -- is conservative. Success is the
-					// branch that must never be reached by inference.
-					conflictDetected = true;
-					conflictSlotOccupied = true;
-					return;
-				}
+                // Only retries need every original slot. Fresh admission reads the first slot
+                // and predecessor; Create rejects an occupied later slot atomically.
+                var firstRef = _db!.Collection(_options.EventsCollectionName).Document($"{streamId}:{expectedVersion + 1}");
+                var firstRead = await transaction.GetAllSnapshotsAsync([firstRef], AppendWitnessFields, token).ConfigureAwait(false);
+                if (firstRead.Count != 1)
+                {
+                    uncertainOutcome = true;
+                    return;
+                }
+                if (firstRead[0].Exists)
+                {
+                    if (!firstRead[0].Reference.Equals(firstRef)
+                        || !MatchesStoredStream(firstRead[0], streamId, aggregateId, aggregateType, expectedVersion + 1))
+                    {
+                        throw new InvalidOperationException("The occupied append slot does not belong to the expected stream and version.");
+                    }
+                    var references = Enumerable.Range(0, eventIds.Length)
+                        .Select(i => _db!.Collection(_options.EventsCollectionName).Document($"{streamId}:{expectedVersion + i + 1}"))
+                        .ToArray();
+                    var snapshots = new List<DocumentSnapshot>(eventIds.Length) { firstRead[0] };
+                    if (eventIds.Length > 1)
+                    {
+                        snapshots.AddRange(await transaction.GetAllSnapshotsAsync(references.Skip(1), AppendWitnessFields, token).ConfigureAwait(false));
+                    }
+                    if (snapshots.Count != references.Length)
+                    {
+                        uncertainOutcome = true;
+                        return;
+                    }
+                    // A known different original batch cannot become this operation merely by
+                    // omitting its missing members. Missing metadata alone is not that proof.
+                    var differentBatch = snapshots.Any(snapshot => snapshot.Exists
+                        && snapshot.TryGetValue<long>("batchExpectedVersion", out var originalExpected)
+                        && snapshot.TryGetValue<long>("batchEventCount", out var originalCount)
+                        && (originalExpected != expectedVersion || originalCount != eventIds.Length));
+                    if (differentBatch)
+                    {
+                        conflictDetected = true;
+                        return;
+                    }
+                    if (snapshots.Any(static snapshot => !snapshot.Exists))
+                    {
+                        uncertainOutcome = true;
+                        return;
+                    }
+                    for (var i = 0; i < snapshots.Count; i++)
+                    {
+                        var snapshot = snapshots[i];
+                        if (!snapshot.Reference.Equals(references[i])
+                            || !MatchesStoredStream(snapshot, streamId, aggregateId, aggregateType, expectedVersion + i + 1)
+                            || string.IsNullOrWhiteSpace(eventIds[i])
+                            || !snapshot.TryGetValue<string>("eventId", out var id) || !string.Equals(id, eventIds[i], StringComparison.Ordinal)
+                            || !snapshot.TryGetValue<long>("batchExpectedVersion", out var originalExpected) || originalExpected != expectedVersion
+                            || !snapshot.TryGetValue<long>("batchEventCount", out var originalCount) || originalCount != eventIds.Length)
+                        {
+                            conflictDetected = true;
+                            return;
+                        }
+                    }
+                    alreadyCommittedByUs = true;
+                    newVersion = expectedVersion + eventIds.Length;
+                    return;
+                }
 
 				if (expectedVersion >= 0)
 				{
 					var expectedRef = _db!.Collection(_options.EventsCollectionName)
 						.Document($"{streamId}:{expectedVersion}");
-					var expectedSnapshot = await transaction.GetSnapshotAsync(expectedRef, cancellationToken)
+					var expectedSnapshot = await transaction.GetSnapshotAsync(expectedRef, token)
 						.ConfigureAwait(false);
 
 					if (!expectedSnapshot.Exists)
@@ -511,34 +492,38 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 						conflictDetected = true;
 						return;
 					}
+                    if (!MatchesStoredStream(expectedSnapshot, streamId, aggregateId, aggregateType, expectedVersion))
+                    {
+                        throw new InvalidOperationException("The predecessor does not belong to the expected stream and version.");
+                    }
 				}
 
 				// Append events
 				var version = expectedVersion;
-				foreach (var (evt, eventTypeName) in eventsList.AsNamedEvents())
+				foreach (var evt in eventsList)
 				{
 					version++;
 					var docId = $"{streamId}:{version}";
 					var docRef = _db!.Collection(_options.EventsCollectionName).Document(docId);
 
-#pragma warning disable IL2026, IL3050 // When JSON reflection is disabled, construction requires a consumer resolver; event and metadata serialization use its type information. Reflection fallback supports reflection-enabled hosts.
 					var data = new Dictionary<string, object>
 					{
-						["eventId"] = evt.EventId.ToString(),
+						["eventId"] = eventIds[(int)(version - expectedVersion - 1)],
+                        ["batchExpectedVersion"] = expectedVersion,
+                        ["batchEventCount"] = eventIds.Length,
 						["streamId"] = streamId,
 						["aggregateId"] = aggregateId,
 						["aggregateType"] = aggregateType,
-						["eventType"] = eventTypeName,
+						["eventType"] = evt.EventType,
 						["version"] = version,
 						["timestamp"] = evt.OccurredAt.ToString("O"),
-						["eventData"] = Convert.ToBase64String(SerializeEvent(evt, aggregateId, aggregateType))
+						["eventData"] = Convert.ToBase64String(evt.Data.Span)
 					};
 
-					if (evt.Metadata != null)
+					if (evt.Metadata is { } metadata)
 					{
-						data["metadata"] = Convert.ToBase64String(SerializeMetadata(evt.Metadata));
+						data["metadata"] = Convert.ToBase64String(metadata.Span);
 					}
-#pragma warning restore IL2026, IL3050
 
 					transaction.Create(docRef, data);
 				}
@@ -555,6 +540,13 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 				await RunAppendTransactionAsync(cancellationToken).ConfigureAwait(false);
 			}
 
+            if (uncertainOutcome)
+            {
+                operationResult = WriteStoreTelemetry.Results.Failure;
+                activity.SetOperationResult(EventSourcingTagValues.Failure);
+                return CloudAppendResult.CreateUnknown("The complete original append witness is unavailable.", 0, MessageFailureKind.Permanent);
+            }
+
 			if (alreadyCommittedByUs)
 			{
 				LogConcurrencyConflict(
@@ -563,53 +555,34 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 						+ $"at version {newVersion} from the durable documents rather than a concurrency conflict.");
 				activity.SetOperationResult(EventSourcingTagValues.Success);
 				operationResult = WriteStoreTelemetry.Results.Success;
-				return CloudAppendResult.CreateSuccess(newVersion, 0);
+
+				// ALREADY-COMMITTED, NOT PLAIN SUCCESS, and the distinction is the whole reason the outcome
+				// exists. The detection above is complete -- it asks by event identity whether OUR OWN earlier
+				// attempt committed -- and this line then reported it with the factory that means 'this call
+				// wrote these events'. Both are Success, so no caller branching on Success could tell them
+				// apart, which is exactly why this survived: the conformance arm asserted only Success until it
+				// was strengthened to assert the outcome, and it reddened on this line the first time it ran.
+				//
+				// It matters to a caller because the recognised outcome is what drives the erased-stream
+				// republication refusal: a retry whose events were since erased must not be re-published as a
+				// fresh append. Reporting Committed tells that caller a new append happened when none did.
+				return CloudAppendResult.CreateAlreadyCommitted(newVersion, 0);
 			}
 
-			if (conflictDetected)
-			{
-				LogConcurrencyConflict(streamId, $"Expected version {expectedVersion}");
-				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-				operationResult = WriteStoreTelemetry.Results.Conflict;
-
-				if (conflictSlotOccupied)
-				{
-					// The slot after ours is TAKEN, so the stream is at least expectedVersion + 1. That bound is
-					// PROVEN by the snapshot we already read -- it is a measurement, not an inference. It is still
-					// not what this field reports. The field is the version the stream is NOW at, and the value the
-					// next append must pass; a lower bound sent back in its place makes the caller reload to a point
-					// that may still be behind the tail, conflict again, and loop.
-					//
-					// So report NOTHING, which tells the caller to reload -- exactly what a bound would have made it
-					// do, minus the chance of reloading to the wrong place. The read that used to happen here sat
-					// inside the same try as the general provider-exception handler, so a failure in it discarded a
-					// verdict that had already been decided correctly; null keeps that fixed rather than re-opening
-					// it to buy a number.
-					return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, actualVersion: null, 0);
-				}
-
-				// The other branch: the EXPECTED slot is absent, so the stream is BEHIND the caller rather than
-				// ahead of it, and nothing proven so far says where it actually is. This is the only branch that
-				// needs a measurement. It fires on a stale caller, not on a race, so it is rare and uncontended.
-				currentActualVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-					.ConfigureAwait(false);
-				return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, currentActualVersion, 0);
-			}
+            if (conflictDetected)
+            {
+                operationResult = WriteStoreTelemetry.Results.Conflict;
+                activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
+                long? actual = null;
+                try { actual = await GetCurrentVersionForStreamAsync(streamId, cancellationToken).ConfigureAwait(false); }
+                catch (RpcException) { /* The transaction already established the failed precondition. */ }
+                return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, actual, 0);
+            }
 
 			_ = (activity?.SetTag(EventSourcingTags.Version, newVersion));
 			activity.SetOperationResult(EventSourcingTagValues.Success);
 			operationResult = WriteStoreTelemetry.Results.Success;
 			return CloudAppendResult.CreateSuccess(newVersion, 0);
-		}
-		catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
-		{
-			activity.RecordException(ex);
-			activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-			LogConcurrencyConflict(streamId, "Document already exists");
-			operationResult = WriteStoreTelemetry.Results.Conflict;
-			var currentVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-				.ConfigureAwait(false);
-			return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion, 0);
 		}
 		// NARROW BY DESIGN. This catches only the faults the provider's own driver raises, which is a
 		// closed set the driver defines -- not every exception, filtered down to those that must escape.
@@ -630,7 +603,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 				WriteStoreTelemetry.Providers.Firestore,
 				"append",
 				messageId,
-				correlationId);
+				correlationId: null);
 			_logger.LogError(ex, "Error appending events to stream {StreamId}", streamId);
 			// Failed states that nothing was written. Once RunTransactionAsync has been called the driver
 			// may have committed internally, so only the un-dispatched case can support that claim; the
@@ -669,7 +642,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	}
 
 	/// <inheritdoc />
-	public async Task<long> GetCurrentVersionAsync(
+	internal async Task<long> GetCurrentVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -678,9 +651,13 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		ArgumentNullException.ThrowIfNull(partitionKey);
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        var streamId = BuildStreamId(aggregateType, aggregateId);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        return await GetCurrentVersionForStreamAsync(streamId, cancellationToken).ConfigureAwait(false);
+    }
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
+    private async Task<long> GetCurrentVersionForStreamAsync(string streamId, CancellationToken cancellationToken)
+    {
 
 		var query = _db!.Collection(_options.EventsCollectionName)
 			.WhereEqualTo("streamId", streamId)
@@ -735,7 +712,7 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 	async ValueTask<AppendResult> IEventStore.AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -850,29 +827,22 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 			_ => MessageFailureKind.Permanent,
 		};
 
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
-	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
-		{
-			if (@event.CorrelationId is { } correlationId)
-			{
-				return correlationId;
-			}
-		}
+    private static readonly FieldMask AppendWitnessFields = new("streamId", "aggregateId", "aggregateType",
+        "eventId", "version", "batchExpectedVersion", "batchEventCount");
 
-		return null;
-	}
+    private static bool MatchesStoredStream(DocumentSnapshot snapshot, string streamId, string aggregateId, string aggregateType, long version) =>
+        snapshot.TryGetValue<string>("streamId", out var storedStream) && string.Equals(storedStream, streamId, StringComparison.Ordinal)
+        && snapshot.TryGetValue<string>("aggregateId", out var storedId) && string.Equals(storedId, aggregateId, StringComparison.Ordinal)
+        && snapshot.TryGetValue<string>("aggregateType", out var storedType) && string.Equals(storedType, aggregateType, StringComparison.Ordinal)
+        && snapshot.TryGetValue<long>("version", out var storedVersion) && storedVersion == version;
 
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
+	private static string? ExtractEventId(IEnumerable<string> eventIds)
 	{
-		foreach (var @event in events)
+		foreach (var eventId in eventIds)
 		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
+			if (!string.IsNullOrWhiteSpace(eventId))
 			{
-				return @event.EventId;
+				return eventId;
 			}
 		}
 
@@ -1075,32 +1045,4 @@ public sealed partial class FirestoreEventStore : ICloudNativeEventStore, ICloud
 				$"start the application again.");
 		}
 	}
-
-	/// <summary>
-	/// Serializes a domain event, resolving its type metadata from the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <param name="evt">The domain event to serialize.</param>
-	/// <param name="aggregateId">The stream the append targets, reported if the type is undeclared.</param>
-	/// <param name="aggregateType">The aggregate type the append targets, reported if undeclared.</param>
-	/// <returns>The UTF-8 encoded event payload.</returns>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeEvent(IDomainEvent evt, string? aggregateId, string? aggregateType) =>
-		_hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(evt, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(evt, evt.GetType(), _jsonOptions);
-
-	/// <summary>
-	/// Serializes event metadata, dispatching each value through the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <param name="metadata">The event metadata to serialize.</param>
-	/// <returns>The UTF-8 encoded metadata object.</returns>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
 }

@@ -75,7 +75,7 @@ internal static class ShippedComplianceSchema
 	}
 
 	/// <summary>Every embedded SQL Server provisioning script, in the order a consumer applies them.</summary>
-	private static IReadOnlyList<string> ShippedScriptsInOrder()
+	internal static IReadOnlyList<string> ShippedScriptsInOrder()
 	{
 		var assembly = Assembly.GetExecutingAssembly();
 		var names = Array.FindAll(
@@ -186,6 +186,10 @@ internal static class ShippedComplianceSchema
 			           WHERE parent_object_id = OBJECT_ID(N'[compliance].[DataInventoryRegistrations]')
 			             AND name = N'DF_DataInventoryRegistrations_TenantId')
 			    ALTER TABLE [compliance].[DataInventoryRegistrations] DROP CONSTRAINT [DF_DataInventoryRegistrations_TenantId];
+
+			IF EXISTS (SELECT * FROM sys.columns
+			           WHERE object_id = OBJECT_ID(N'[compliance].[DataInventoryRegistrations]') AND name = N'TenantIdLength')
+			    ALTER TABLE [compliance].[DataInventoryRegistrations] DROP COLUMN [TenantIdLength];
 
 			IF EXISTS (SELECT * FROM sys.columns
 			           WHERE object_id = OBJECT_ID(N'[compliance].[DataInventoryRegistrations]') AND name = N'TenantId')

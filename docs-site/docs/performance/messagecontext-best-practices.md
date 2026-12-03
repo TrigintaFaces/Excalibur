@@ -19,31 +19,40 @@ This guide covers performance optimization patterns for `IMessageContext` usage 
 
 | Access Method | Measured | Use Case |
 |---------------|----------|----------|
-| Core property (e.g., `CorrelationId`) | ~0.2 ns historically reported; unresolved | 8 core properties on the interface |
-| Feature extension (e.g., `GetTenantId()`) | 5.7-7.7 ns | Cross-cutting concerns via typed features |
-| Items dictionary (`GetItem<T>()`) | 4.3-4.9 ns | Transport-specific and user-defined data |
+| Core property (`CorrelationId`, `MessageId`) | 0.01-0.22 ns — at the resolution limit | Properties on the interface itself |
+| Feature extension (e.g., `GetTenantId()`) | 2.50-3.18 ns | Cross-cutting concerns via typed features |
+| Items dictionary (`Items["key"]`) | 2.40-3.97 ns | Transport-specific and user-defined data |
+| Typed item (`GetItem<T>()`) | 2.50-3.22 ns | The same storage, with a type check |
 
-Measured 2026-09-04, `MessageContextBenchmarks`, BenchmarkDotNet 0.15.8 in-process on .NET 10.0.11.
-These figures are a historical snapshot of that September code and runtime epoch;
-they have not been refreshed by the October benchmark campaign. In that measured
-workload, all three reported 0 B per operation. The core-property figure is under one CPU cycle and should be read as
-below what this benchmark can reliably resolve, rather than as evidence of a free operation.
+Measured 2026-12-02, `MessageContextBenchmarks`, BenchmarkDotNet 0.15.8 on .NET 10.0.15 /
+SDK 10.0.404, i9-14900K. Each figure is the median of three independent processes, each of which
+executed all 29 methods; the ranges span those three. **Every method allocated 0 B.** Per-process
+figures, binary hashes and the exact commands are in the
+[proof sheet](https://github.com/TrigintaFaces/Excalibur/blob/main/benchmarks/baselines/net10.0/message-context-20261202/README.md).
 
-In that historical workload, a raw `Items["key"]` read measured 5.7-6.9 ns and typed
-`GetItem<T>()` measured 4.3-4.9 ns, placing them in the same band as feature extensions.
-Those results do not establish their relative cost in the current release. Prefer
-features for type safety and intent rather than a speed claim from these figures.
+**Read the core-property figure as effectively free, not as a precise value.** At 3.2 GHz, 0.0088 ns
+is far below one cycle and one process reported exactly 0.0000 ns — these are field reads the JIT can
+hoist out of the measured loop. Do not compute a ratio against them.
+
+**The three non-trivial tiers sit within about 1.6x of each other**, so none of them is the reason a
+dispatch is slow. Choose features for type safety and intent, and the Items dictionary for
+transport-specific or user-defined data, rather than for a speed difference these figures do not
+support.
+
+The previous snapshot here was 2026-09-04 on .NET 10.0.11, where the feature and Items tiers measured
+5.7-7.7 ns and 5.7-6.9 ns. The runtime differs between the two epochs, so **the improvement is not
+attributed to framework changes** — see the proof sheet for why the direction is suggestive but
+unestablished.
 
 ### Core Properties (Direct on Interface)
 
-These 8 properties are on the interface and use direct property access:
+These 7 properties are on the interface and use direct property access:
 
 ```csharp
 context.MessageId           // string?
 context.CorrelationId       // string?
 context.CausationId         // string?
 context.Message             // IDispatchMessage?
-context.Result              // object?
 context.RequestServices     // IServiceProvider
 context.Items               // IDictionary<string, object>
 context.Features            // IDictionary<Type, object>

@@ -1,4 +1,24 @@
 #nullable enable
+Excalibur.Workflows.ActivityAttemptFailed
+Excalibur.Workflows.ActivityAttemptFailed.ActivityName.get -> string!
+Excalibur.Workflows.ActivityAttemptFailed.ActivityName.init -> void
+Excalibur.Workflows.ActivityAttemptFailed.Attempt.get -> int
+Excalibur.Workflows.ActivityAttemptFailed.Attempt.init -> void
+Excalibur.Workflows.ActivityAttemptFailed.Error.get -> string?
+Excalibur.Workflows.ActivityAttemptFailed.Error.init -> void
+Excalibur.Workflows.ActivityAttemptFailed.RetryAt.get -> System.DateTimeOffset
+Excalibur.Workflows.ActivityAttemptFailed.RetryAt.init -> void
+Excalibur.Workflows.ActivityAttemptFailed.StepOrdinal.get -> int
+Excalibur.Workflows.ActivityAttemptFailed.StepOrdinal.init -> void
+Excalibur.Workflows.ActivityAttemptStarted
+Excalibur.Workflows.ActivityAttemptStarted.ActivityName.get -> string!
+Excalibur.Workflows.ActivityAttemptStarted.ActivityName.init -> void
+Excalibur.Workflows.ActivityAttemptStarted.Attempt.get -> int
+Excalibur.Workflows.ActivityAttemptStarted.Attempt.init -> void
+Excalibur.Workflows.ActivityAttemptStarted.FencingToken.get -> long
+Excalibur.Workflows.ActivityAttemptStarted.FencingToken.init -> void
+Excalibur.Workflows.ActivityAttemptStarted.StepOrdinal.get -> int
+Excalibur.Workflows.ActivityAttemptStarted.StepOrdinal.init -> void
 Excalibur.Workflows.ActivityCompleted
 Excalibur.Workflows.ActivityCompleted.ActivityName.get -> string!
 Excalibur.Workflows.ActivityCompleted.ActivityName.init -> void
@@ -16,14 +36,39 @@ Excalibur.Workflows.ActivityFailed.StepOrdinal.init -> void
 Excalibur.Workflows.ActivityScheduled
 Excalibur.Workflows.ActivityScheduled.ActivityName.get -> string!
 Excalibur.Workflows.ActivityScheduled.ActivityName.init -> void
+Excalibur.Workflows.ActivityScheduled.FencingToken.get -> long
+Excalibur.Workflows.ActivityScheduled.FencingToken.init -> void
 Excalibur.Workflows.ActivityScheduled.StepOrdinal.get -> int
 Excalibur.Workflows.ActivityScheduled.StepOrdinal.init -> void
+Excalibur.Workflows.ChildWorkflowCompleted
+Excalibur.Workflows.ChildWorkflowCompleted.Error.get -> string?
+Excalibur.Workflows.ChildWorkflowCompleted.Error.init -> void
+Excalibur.Workflows.ChildWorkflowCompleted.ResultJson.get -> string?
+Excalibur.Workflows.ChildWorkflowCompleted.ResultJson.init -> void
+Excalibur.Workflows.ChildWorkflowCompleted.Status.get -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.ChildWorkflowCompleted.Status.init -> void
+Excalibur.Workflows.ChildWorkflowCompleted.StepOrdinal.get -> int
+Excalibur.Workflows.ChildWorkflowCompleted.StepOrdinal.init -> void
+Excalibur.Workflows.ChildWorkflowScheduled
+Excalibur.Workflows.ChildWorkflowScheduled.ChildInstanceId.get -> string!
+Excalibur.Workflows.ChildWorkflowScheduled.ChildInstanceId.init -> void
+Excalibur.Workflows.ChildWorkflowScheduled.InputJson.get -> string?
+Excalibur.Workflows.ChildWorkflowScheduled.InputJson.init -> void
+Excalibur.Workflows.ChildWorkflowScheduled.ParentClosePolicy.get -> Excalibur.Workflows.ParentClosePolicy
+Excalibur.Workflows.ChildWorkflowScheduled.ParentClosePolicy.init -> void
+Excalibur.Workflows.ChildWorkflowScheduled.StepOrdinal.get -> int
+Excalibur.Workflows.ChildWorkflowScheduled.StepOrdinal.init -> void
+Excalibur.Workflows.ChildWorkflowScheduled.WorkflowName.get -> string!
+Excalibur.Workflows.ChildWorkflowScheduled.WorkflowName.init -> void
 Excalibur.Workflows.IActivity<TInput, TOutput>
-Excalibur.Workflows.IActivity<TInput, TOutput>.ExecuteAsync(TInput input, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TOutput>
+Excalibur.Workflows.IActivity<TInput, TOutput>.ExecuteAsync(TInput input, Excalibur.Workflows.WorkflowActivityContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TOutput>
 Excalibur.Workflows.IWorkflowContext
 Excalibur.Workflows.IWorkflowContext.CallActivityAsync<TResult>(string! activityName, object! input, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResult>
+Excalibur.Workflows.IWorkflowContext.CallChildWorkflowAsync<TResult>(string! workflowName, object! input, Excalibur.Workflows.ParentClosePolicy parentClosePolicy, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResult>
+Excalibur.Workflows.IWorkflowContext.ContinueAsNewAsync(object! input, bool useLatestDefinition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Workflows.IWorkflowContext.CreateTimerAsync(System.TimeSpan delay, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Workflows.IWorkflowContext.NewGuidAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Guid>
+Excalibur.Workflows.IWorkflowContext.SetQueryHandler<TResult>(string! queryName, System.Func<TResult>! handler) -> void
 Excalibur.Workflows.IWorkflowContext.UtcNowAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.DateTimeOffset>
 Excalibur.Workflows.IWorkflowContext.WaitForSignalAsync<TResult>(string! signalName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResult>
 Excalibur.Workflows.IWorkflowExecutor
@@ -31,14 +76,37 @@ Excalibur.Workflows.IWorkflowExecutor.GetStateAsync(string! instanceId, System.T
 Excalibur.Workflows.IWorkflowExecutor.GetStatusAsync(string! instanceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Workflows.WorkflowStatus?>
 Excalibur.Workflows.IWorkflowExecutor.SignalAsync(string! instanceId, string! signalName, string! signalId, object! payload, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Workflows.IWorkflowExecutor.StartAsync(string! workflowName, string! instanceId, object! input, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Workflows.IWorkflowExecutor.TerminateAsync(string! instanceId, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Workflows.IWorkflowInstanceControl
+Excalibur.Workflows.IWorkflowInstanceControl.QueryAsync<TResult>(string! instanceId, string! queryName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<TResult>
+Excalibur.Workflows.IWorkflowInstanceControl.ResumeAsync(string! instanceId, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Workflows.IWorkflowInstanceControl.SuspendAsync(string! instanceId, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Workflows.IWorkflowInstanceIndex
+Excalibur.Workflows.IWorkflowInstanceIndex.ClaimDueAsync(string! owner, int max, System.TimeSpan lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.Workflows.WorkflowIndexClaim!>!>
+Excalibur.Workflows.IWorkflowInstanceIndex.CreateAndClaimAsync(Excalibur.Workflows.WorkflowIndexKey key, string! workflowName, string! owner, System.TimeSpan lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Workflows.WorkflowIndexClaim?>
+Excalibur.Workflows.IWorkflowInstanceIndex.ReleaseAsync(Excalibur.Workflows.WorkflowIndexClaim! claim, Excalibur.Workflows.WorkflowIndexRelease next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Workflows.IWorkflowInstanceIndex.RenewAsync(Excalibur.Workflows.WorkflowIndexClaim! claim, System.TimeSpan lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Excalibur.Workflows.IWorkflowInstanceIndex.ResumeAsync(Excalibur.Workflows.WorkflowIndexKey key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Workflows.IWorkflowInstanceIndex.WakeAsync(Excalibur.Workflows.WorkflowIndexKey key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Workflows.IWorkflowResumer
+Excalibur.Workflows.IWorkflowResumer.ResumeDueAsync(int max, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Workflows.IWorkflowSignalDurability
 Excalibur.Workflows.IWorkflowSignalInbox
 Excalibur.Workflows.IWorkflowSignalInbox.DrainAsync(string! instanceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.Workflows.WorkflowSignalEntry!>!>
+Excalibur.Workflows.IWorkflowSignalInbox.RemoveAsync(string! instanceId, System.Collections.Generic.IReadOnlyCollection<string!>? signalIds, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Workflows.IWorkflowSignalInbox.TryEnqueueAsync(string! instanceId, string! signalId, string! signalName, string? payloadJson, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Workflows.IWorkflowStoreAdmin
 Excalibur.Workflows.IWorkflowStoreAdmin.GetStatisticsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Workflows.WorkflowStoreStatistics!>
 Excalibur.Workflows.IWorkflowStoreAdmin.GetSummaryAsync(string! instanceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Workflows.WorkflowInstanceSummary?>
 Excalibur.Workflows.IWorkflowStoreAdmin.QueryWorkflowsAsync(Excalibur.Workflows.WorkflowQueryFilter! filter, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.Workflows.WorkflowInstanceSummary!>!>
+Excalibur.Workflows.ParentClosePolicy
+Excalibur.Workflows.ParentClosePolicy.Abandon = 1 -> Excalibur.Workflows.ParentClosePolicy
+Excalibur.Workflows.ParentClosePolicy.Terminate = 0 -> Excalibur.Workflows.ParentClosePolicy
+Excalibur.Workflows.SignalAwaited
+Excalibur.Workflows.SignalAwaited.SignalName.get -> string!
+Excalibur.Workflows.SignalAwaited.SignalName.init -> void
+Excalibur.Workflows.SignalAwaited.StepOrdinal.get -> int
+Excalibur.Workflows.SignalAwaited.StepOrdinal.init -> void
 Excalibur.Workflows.SignalReceived
 Excalibur.Workflows.SignalReceived.PayloadJson.get -> string?
 Excalibur.Workflows.SignalReceived.PayloadJson.init -> void
@@ -56,6 +124,19 @@ Excalibur.Workflows.TimerCreated.StepOrdinal.init -> void
 Excalibur.Workflows.TimerFired
 Excalibur.Workflows.TimerFired.StepOrdinal.get -> int
 Excalibur.Workflows.TimerFired.StepOrdinal.init -> void
+Excalibur.Workflows.WorkflowActivityContext
+Excalibur.Workflows.WorkflowActivityContext.Attempt.get -> int
+Excalibur.Workflows.WorkflowActivityContext.Attempt.init -> void
+Excalibur.Workflows.WorkflowActivityContext.Heartbeat() -> void
+Excalibur.Workflows.WorkflowActivityContext.IdempotencyKey.get -> string!
+Excalibur.Workflows.WorkflowActivityContext.IdempotencyKey.init -> void
+Excalibur.Workflows.WorkflowActivityContext.InstanceId.get -> string!
+Excalibur.Workflows.WorkflowActivityContext.InstanceId.init -> void
+Excalibur.Workflows.WorkflowActivityContext.StepOrdinal.get -> int
+Excalibur.Workflows.WorkflowActivityContext.StepOrdinal.init -> void
+Excalibur.Workflows.WorkflowActivityContext.TenantId.get -> string!
+Excalibur.Workflows.WorkflowActivityContext.TenantId.init -> void
+Excalibur.Workflows.WorkflowActivityContext.WorkflowActivityContext(string! TenantId, string! InstanceId, int StepOrdinal, int Attempt, string! IdempotencyKey) -> void
 Excalibur.Workflows.WorkflowAttribute
 Excalibur.Workflows.WorkflowAttribute.Name.get -> string?
 Excalibur.Workflows.WorkflowAttribute.Name.init -> void
@@ -63,12 +144,56 @@ Excalibur.Workflows.WorkflowAttribute.WorkflowAttribute() -> void
 Excalibur.Workflows.WorkflowCompleted
 Excalibur.Workflows.WorkflowCompleted.ResultJson.get -> string?
 Excalibur.Workflows.WorkflowCompleted.ResultJson.init -> void
+Excalibur.Workflows.WorkflowContinuedAsNew
+Excalibur.Workflows.WorkflowContinuedAsNew.DefinitionVersion.get -> int
+Excalibur.Workflows.WorkflowContinuedAsNew.DefinitionVersion.init -> void
+Excalibur.Workflows.WorkflowContinuedAsNew.InputJson.get -> string?
+Excalibur.Workflows.WorkflowContinuedAsNew.InputJson.init -> void
+Excalibur.Workflows.WorkflowContinuedAsNew.NewInstanceId.get -> string!
+Excalibur.Workflows.WorkflowContinuedAsNew.NewInstanceId.init -> void
 Excalibur.Workflows.WorkflowDiagnostics
+Excalibur.Workflows.WorkflowFailed
+Excalibur.Workflows.WorkflowFailed.Error.get -> string?
+Excalibur.Workflows.WorkflowFailed.Error.init -> void
 Excalibur.Workflows.WorkflowGuidCreated
 Excalibur.Workflows.WorkflowGuidCreated.StepOrdinal.get -> int
 Excalibur.Workflows.WorkflowGuidCreated.StepOrdinal.init -> void
 Excalibur.Workflows.WorkflowGuidCreated.Value.get -> string!
 Excalibur.Workflows.WorkflowGuidCreated.Value.init -> void
+Excalibur.Workflows.WorkflowIndexClaim
+Excalibur.Workflows.WorkflowIndexClaim.FencingToken.get -> long
+Excalibur.Workflows.WorkflowIndexClaim.FencingToken.init -> void
+Excalibur.Workflows.WorkflowIndexClaim.Key.get -> Excalibur.Workflows.WorkflowIndexKey
+Excalibur.Workflows.WorkflowIndexClaim.Key.init -> void
+Excalibur.Workflows.WorkflowIndexClaim.Owner.get -> string!
+Excalibur.Workflows.WorkflowIndexClaim.Owner.init -> void
+Excalibur.Workflows.WorkflowIndexClaim.StoreNow.get -> System.DateTimeOffset
+Excalibur.Workflows.WorkflowIndexClaim.StoreNow.init -> void
+Excalibur.Workflows.WorkflowIndexClaim.WakeSeqAtClaim.get -> long
+Excalibur.Workflows.WorkflowIndexClaim.WakeSeqAtClaim.init -> void
+Excalibur.Workflows.WorkflowIndexClaim.WorkflowIndexClaim(Excalibur.Workflows.WorkflowIndexKey Key, string! WorkflowName, string! Owner, long FencingToken, long WakeSeqAtClaim, System.DateTimeOffset StoreNow) -> void
+Excalibur.Workflows.WorkflowIndexClaim.WorkflowName.get -> string!
+Excalibur.Workflows.WorkflowIndexClaim.WorkflowName.init -> void
+Excalibur.Workflows.WorkflowIndexKey
+Excalibur.Workflows.WorkflowIndexKey.InstanceId.get -> string!
+Excalibur.Workflows.WorkflowIndexKey.InstanceId.init -> void
+Excalibur.Workflows.WorkflowIndexKey.TenantId.get -> string!
+Excalibur.Workflows.WorkflowIndexKey.TenantId.init -> void
+Excalibur.Workflows.WorkflowIndexKey.WorkflowIndexKey() -> void
+Excalibur.Workflows.WorkflowIndexKey.WorkflowIndexKey(string! TenantId, string! InstanceId) -> void
+Excalibur.Workflows.WorkflowIndexRelease
+Excalibur.Workflows.WorkflowIndexRelease.NextWakeAt.get -> System.DateTimeOffset?
+Excalibur.Workflows.WorkflowIndexRelease.NextWakeAt.init -> void
+Excalibur.Workflows.WorkflowIndexRelease.Outcome.get -> Excalibur.Workflows.WorkflowStatus?
+Excalibur.Workflows.WorkflowIndexRelease.Outcome.init -> void
+Excalibur.Workflows.WorkflowIndexRelease.Status.get -> Excalibur.Workflows.WorkflowIndexStatus
+Excalibur.Workflows.WorkflowIndexRelease.Status.init -> void
+Excalibur.Workflows.WorkflowIndexRelease.WorkflowIndexRelease() -> void
+Excalibur.Workflows.WorkflowIndexRelease.WorkflowIndexRelease(Excalibur.Workflows.WorkflowIndexStatus Status, System.DateTimeOffset? NextWakeAt) -> void
+Excalibur.Workflows.WorkflowIndexStatus
+Excalibur.Workflows.WorkflowIndexStatus.Active = 0 -> Excalibur.Workflows.WorkflowIndexStatus
+Excalibur.Workflows.WorkflowIndexStatus.Suspended = 2 -> Excalibur.Workflows.WorkflowIndexStatus
+Excalibur.Workflows.WorkflowIndexStatus.Terminal = 1 -> Excalibur.Workflows.WorkflowIndexStatus
 Excalibur.Workflows.WorkflowInstanceSummary
 Excalibur.Workflows.WorkflowInstanceSummary.CompletedAt.get -> System.DateTimeOffset?
 Excalibur.Workflows.WorkflowInstanceSummary.CompletedAt.init -> void
@@ -93,13 +218,25 @@ Excalibur.Workflows.WorkflowJournalEvent.OccurredAt.get -> System.DateTimeOffset
 Excalibur.Workflows.WorkflowJournalEvent.OccurredAt.init -> void
 Excalibur.Workflows.WorkflowJournalEvent.Version.get -> long
 Excalibur.Workflows.WorkflowJournalEvent.Version.init -> void
+Excalibur.Workflows.WorkflowNotRunningException
+Excalibur.Workflows.WorkflowNotRunningException.InstanceId.get -> string!
+Excalibur.Workflows.WorkflowNotRunningException.Status.get -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.WorkflowNotRunningException.WorkflowNotRunningException(string! instanceId, Excalibur.Workflows.WorkflowStatus status) -> void
 Excalibur.Workflows.WorkflowOptions
 Excalibur.Workflows.WorkflowOptions.CaptureActivityFailureDetails.get -> bool
 Excalibur.Workflows.WorkflowOptions.CaptureActivityFailureDetails.set -> void
+Excalibur.Workflows.WorkflowOptions.EngineErrorRetryDelay.get -> System.TimeSpan
+Excalibur.Workflows.WorkflowOptions.EngineErrorRetryDelay.set -> void
+Excalibur.Workflows.WorkflowOptions.LeaseDuration.get -> System.TimeSpan
+Excalibur.Workflows.WorkflowOptions.LeaseDuration.set -> void
+Excalibur.Workflows.WorkflowOptions.MaxConcurrentEpisodes.get -> int
+Excalibur.Workflows.WorkflowOptions.MaxConcurrentEpisodes.set -> void
 Excalibur.Workflows.WorkflowOptions.MaxReplayEvents.get -> int
 Excalibur.Workflows.WorkflowOptions.MaxReplayEvents.set -> void
 Excalibur.Workflows.WorkflowOptions.PayloadTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
 Excalibur.Workflows.WorkflowOptions.PayloadTypeInfoResolver.set -> void
+Excalibur.Workflows.WorkflowOptions.PollInterval.get -> System.TimeSpan
+Excalibur.Workflows.WorkflowOptions.PollInterval.set -> void
 Excalibur.Workflows.WorkflowOptions.WorkflowOptions() -> void
 Excalibur.Workflows.WorkflowQueryFilter
 Excalibur.Workflows.WorkflowQueryFilter.Skip.get -> int
@@ -110,6 +247,9 @@ Excalibur.Workflows.WorkflowQueryFilter.Take.get -> int
 Excalibur.Workflows.WorkflowQueryFilter.Take.init -> void
 Excalibur.Workflows.WorkflowQueryFilter.WorkflowName.get -> string?
 Excalibur.Workflows.WorkflowQueryFilter.WorkflowName.init -> void
+Excalibur.Workflows.WorkflowResumed
+Excalibur.Workflows.WorkflowResumed.Reason.get -> string!
+Excalibur.Workflows.WorkflowResumed.Reason.init -> void
 Excalibur.Workflows.WorkflowSignalEntry
 Excalibur.Workflows.WorkflowSignalEntry.PayloadJson.get -> string?
 Excalibur.Workflows.WorkflowSignalEntry.PayloadJson.init -> void
@@ -122,6 +262,10 @@ Excalibur.Workflows.WorkflowSignalEntry.SignalName.init -> void
 Excalibur.Workflows.WorkflowStarted
 Excalibur.Workflows.WorkflowStarted.DefinitionVersion.get -> int
 Excalibur.Workflows.WorkflowStarted.DefinitionVersion.init -> void
+Excalibur.Workflows.WorkflowStarted.InputJson.get -> string?
+Excalibur.Workflows.WorkflowStarted.InputJson.init -> void
+Excalibur.Workflows.WorkflowStarted.ParentInstanceId.get -> string?
+Excalibur.Workflows.WorkflowStarted.ParentInstanceId.init -> void
 Excalibur.Workflows.WorkflowStarted.WorkflowName.get -> string!
 Excalibur.Workflows.WorkflowStarted.WorkflowName.init -> void
 Excalibur.Workflows.WorkflowState
@@ -145,8 +289,12 @@ Excalibur.Workflows.WorkflowState.WorkflowName.get -> string!
 Excalibur.Workflows.WorkflowState.WorkflowName.init -> void
 Excalibur.Workflows.WorkflowStatus
 Excalibur.Workflows.WorkflowStatus.Completed = 1 -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.WorkflowStatus.ContinuedAsNew = 4 -> Excalibur.Workflows.WorkflowStatus
 Excalibur.Workflows.WorkflowStatus.Faulted = 2 -> Excalibur.Workflows.WorkflowStatus
 Excalibur.Workflows.WorkflowStatus.Running = 0 -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.WorkflowStatus.Suspended = 6 -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.WorkflowStatus.Terminated = 3 -> Excalibur.Workflows.WorkflowStatus
+Excalibur.Workflows.WorkflowStatus.Unreplayable = 5 -> Excalibur.Workflows.WorkflowStatus
 Excalibur.Workflows.WorkflowStoreStatistics
 Excalibur.Workflows.WorkflowStoreStatistics.Completed.get -> long
 Excalibur.Workflows.WorkflowStoreStatistics.Completed.init -> void
@@ -156,6 +304,12 @@ Excalibur.Workflows.WorkflowStoreStatistics.Running.get -> long
 Excalibur.Workflows.WorkflowStoreStatistics.Running.init -> void
 Excalibur.Workflows.WorkflowStoreStatistics.Total.get -> long
 Excalibur.Workflows.WorkflowStoreStatistics.Total.init -> void
+Excalibur.Workflows.WorkflowSuspended
+Excalibur.Workflows.WorkflowSuspended.Reason.get -> string!
+Excalibur.Workflows.WorkflowSuspended.Reason.init -> void
+Excalibur.Workflows.WorkflowTerminated
+Excalibur.Workflows.WorkflowTerminated.Reason.get -> string!
+Excalibur.Workflows.WorkflowTerminated.Reason.init -> void
 Excalibur.Workflows.WorkflowTimeRead
 Excalibur.Workflows.WorkflowTimeRead.StepOrdinal.get -> int
 Excalibur.Workflows.WorkflowTimeRead.StepOrdinal.init -> void

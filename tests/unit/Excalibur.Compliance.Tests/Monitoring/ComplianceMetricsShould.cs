@@ -7,7 +7,10 @@ namespace Excalibur.Compliance.Tests.Monitoring;
 [Trait("Component", "Compliance")]
 public sealed class ComplianceMetricsShould : IDisposable
 {
-	private readonly ComplianceMetrics _sut = new();
+	private readonly global::Tests.Shared.Helpers.TestMeterFactory _meterFactory = new();
+	private readonly ComplianceMetrics _sut;
+
+	public ComplianceMetricsShould() => _sut = new ComplianceMetrics(_meterFactory);
 
 	[Fact]
 	public void Have_correct_meter_name()
@@ -127,7 +130,7 @@ public sealed class ComplianceMetricsShould : IDisposable
 	[Fact]
 	public void Dispose_without_throwing()
 	{
-		var metrics = new ComplianceMetrics();
+		var metrics = new ComplianceMetrics(_meterFactory);
 
 		Should.NotThrow(() => metrics.Dispose());
 	}
@@ -135,7 +138,7 @@ public sealed class ComplianceMetricsShould : IDisposable
 	[Fact]
 	public void Handle_double_dispose_safely()
 	{
-		var metrics = new ComplianceMetrics();
+		var metrics = new ComplianceMetrics(_meterFactory);
 
 		metrics.Dispose();
 
@@ -145,5 +148,6 @@ public sealed class ComplianceMetricsShould : IDisposable
 	public void Dispose()
 	{
 		_sut.Dispose();
+		_meterFactory.Dispose();
 	}
 }

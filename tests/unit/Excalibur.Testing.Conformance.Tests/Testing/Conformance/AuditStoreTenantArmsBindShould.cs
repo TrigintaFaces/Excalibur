@@ -93,6 +93,8 @@ public sealed class AuditStoreTenantArmsBindShould
 	{
 		protected override IAuditStore CreateStore() => store;
 
+		protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => store;
+
 		public Task RunGetByIdTenantArmAsync() => GetByIdAsync_ForAnotherTenantsEvent_ShouldNotReturnIt();
 
 		// This probe drives exactly one arm, named above. The tamper hooks are unreachable from it, and are
@@ -168,7 +170,7 @@ public sealed class AuditStoreTenantArmsBindShould
 					: null);
 		}
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(query);
 
@@ -176,7 +178,7 @@ public sealed class AuditStoreTenantArmsBindShould
 				.Where(e => string.Equals(PartitionOf(e), AmbientPartition, StringComparison.Ordinal))
 				.ToList();
 
-			return Task.FromResult(scoped);
+			return Task.FromResult(new AuditPage(scoped, null));
 		}
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken)

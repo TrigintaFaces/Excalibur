@@ -50,7 +50,7 @@ Create `appsettings.json` with your infrastructure settings:
         "Topic": "events"
       },
       "rabbitmq": {
-        "ConnectionString": "amqp://guest:guest@localhost:5672",
+        "ConnectionString": "amqp://dispatch:dispatch@localhost:5672",
         "QueueName": "dispatch-events",
         "PrefetchCount": 10
       },
@@ -76,15 +76,40 @@ connection string and leaves that alone.
 
 Each provider is conditionally registered -- only providers with non-empty connection strings are activated.
 
-## Running the Sample
+## Provisioning SQL Server
+
+Create a fresh database matching `ConnectionStrings:EventStore` before starting the processor.
+Startup logs provisioning instructions; it does not create or upgrade SQL tables.
+From the repository root, run SQLCMD against that database (supply authentication appropriate to
+your server, for example `SQLCMDPASSWORD` with `-U` for SQL authentication):
 
 ```bash
-# Ensure infrastructure is running
-docker-compose up -d  # If using Docker for dependencies
-
-# Run the processor
-dotnet run --project samples/02-messaging-transports/MultiProviderQueueProcessor
+cd src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts
+sqlcmd -S localhost -d Dispatch_Events -E -b -i ../../../../samples/02-messaging-transports/MultiProviderQueueProcessor/sql/create-schema.sql
 ```
+
+The command above uses integrated authentication. The working directory matters: SQLCMD resolves
+`:r` includes there. The driver imports [canonical scripts](../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/)
+001–004 and 006 with the SQL SET options required by their indexes. Its CREATE statements require a fresh schema;
+they are not rerunnable and do not upgrade an older schema. Script 005 is a per-projection template and is omitted because
+this sample uses Elasticsearch projections. If you configure SQL projections, provision their named
+tables with `SqlServerProjectionSchema.CreateTableScript(configuredTableName)`.
+
+The sample does not use an outbox. Adding one requires its package's complete provisioning script;
+event-store provisioning alone does not create outbox tables.
+
+## Running the Sample
+
+Start SQL Server, Elasticsearch and the configured brokers using your infrastructure deployment.
+This sample does not include a Docker Compose file. Provision SQL as described above, then run
+from the repository root:
+
+```bash
+dotnet run --project samples/02-messaging-transports/MultiProviderQueueProcessor -p:BuildExamplesAndTests=true
+```
+
+This is a long-running processor; stop it with Ctrl+C. Schema provisioning and a successful build
+do not establish transport delivery guarantees or NativeAOT compatibility.
 
 ## Project Structure
 
@@ -100,7 +125,7 @@ MultiProviderQueueProcessor/
 ├── Handlers/
 │   └── OrderHandlers.cs            # Event handlers
 ├── Infrastructure/
-│   ├── DatabaseInitializer.cs      # Schema setup
+│   ├── DatabaseInitializer.cs      # SQL guidance and Elasticsearch setup
 │   └── OrderRepository.cs          # Event-sourced repository
 └── Projections/
     ├── IOrderProjectionUpdater.cs        # Projection interface
@@ -212,11 +237,11 @@ builder.Services.AddGooglePubSubTransport("google-pubsub", pubsub =>
 
 ```csharp
 builder.Services.AddExcalibur(excalibur => excalibur
-    .AddEventSourcing(es => es.UseSqlServer(options =>
+    .AddEventSourcing(es => es.UseSqlServer(sql =>
     {
-        options.ConnectionString = connectionString;
-        options.EventStoreTable = "EventStoreEvents";
-        options.SnapshotStoreTable = "EventStoreSnapshots";
+        sql.ConnectionString(connectionString)
+           .EventStoreTable("EventStoreEvents")
+           .SnapshotStoreTable("EventStoreSnapshots");
     })));
 ```
 

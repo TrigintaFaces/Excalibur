@@ -3,6 +3,7 @@
 
 #pragma warning disable CA2012 // Use ValueTasks correctly - FakeItEasy .Returns() stores ValueTask
 
+using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Transport;
@@ -34,26 +35,14 @@ public sealed class DispatcherShould
         new(invoker ?? _middlewareInvoker, handler ?? _finalHandler, transportProvider, serviceProvider);
 
     [Fact]
-    public async Task ThrowWhenMiddlewareInvokerIsNull()
-    {
-        var sut = new Dispatcher(middlewareInvoker: null, finalHandler: null);
-        var message = A.Fake<IDispatchMessage>();
-        var context = new MessageContext();
-
-        await Should.ThrowAsync<InvalidOperationException>(
-            () => sut.DispatchAsync(message, context, CancellationToken.None));
-    }
+    public void RefuseConstructionWhenMiddlewareInvokerIsNull()
+        => Should.Throw<ArgumentNullException>(() => new Dispatcher(middlewareInvoker: null!, finalHandler: _finalHandler))
+            .ParamName.ShouldBe("middlewareInvoker");
 
     [Fact]
-    public async Task ThrowWhenFinalHandlerIsNull()
-    {
-        var sut = new Dispatcher(middlewareInvoker: _middlewareInvoker, finalHandler: null);
-        var message = A.Fake<IDispatchMessage>();
-        var context = new MessageContext();
-
-        await Should.ThrowAsync<InvalidOperationException>(
-            () => sut.DispatchAsync(message, context, CancellationToken.None));
-    }
+    public void RefuseConstructionWhenFinalHandlerIsNull()
+        => Should.Throw<ArgumentNullException>(() => new Dispatcher(middlewareInvoker: _middlewareInvoker, finalHandler: null!))
+            .ParamName.ShouldBe("finalHandler");
 
     [Fact]
     public async Task DispatchMessageThroughMiddlewarePipeline()
@@ -155,7 +144,9 @@ public sealed class DispatcherShould
             })
             .Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
-        var sut = CreateSut();
+        // The ambient context is published only on a host that registered the accessor.
+        await using var host = new ServiceCollection().AddMessageContextAccessor().BuildServiceProvider();
+        var sut = CreateSut(serviceProvider: host);
         await sut.DispatchAsync(message, context, CancellationToken.None);
 
         capturedContext.ShouldBe(context);
@@ -188,7 +179,7 @@ public sealed class DispatcherShould
         var context = new MessageContext();
 
         await Should.ThrowAsync<ArgumentNullException>(
-            () => sut.DispatchAsync((IDispatchMessage)null!, context, CancellationToken.None));
+            () => sut.DispatchAsync((IDispatchMessage)null!, context, CancellationToken.None).AsTask());
     }
 
     [Fact]
@@ -198,7 +189,7 @@ public sealed class DispatcherShould
         var message = A.Fake<IDispatchMessage>();
 
         await Should.ThrowAsync<ArgumentNullException>(
-            () => sut.DispatchAsync(message, null!, CancellationToken.None));
+            () => sut.DispatchAsync(message, null!, CancellationToken.None).AsTask());
     }
 
     [Fact]

@@ -12,6 +12,8 @@ Excalibur.Outbox.InMemory.InMemoryOutboxOptions.LeaseTimeoutSeconds.get -> int
 Excalibur.Outbox.InMemory.InMemoryOutboxOptions.LeaseTimeoutSeconds.set -> void
 Excalibur.Outbox.InMemory.InMemoryOutboxOptions.MaxMessages.get -> int
 Excalibur.Outbox.InMemory.InMemoryOutboxOptions.MaxMessages.set -> void
+Excalibur.Outbox.InMemory.InMemoryOutboxOptions.MaxPreparedSubmissions.get -> int
+Excalibur.Outbox.InMemory.InMemoryOutboxOptions.MaxPreparedSubmissions.set -> void
 Excalibur.Outbox.InMemory.InMemoryOutboxStore
 Excalibur.Outbox.InMemory.InMemoryOutboxStore.CleanupAllTenantsSentMessagesAsync(System.DateTimeOffset olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Outbox.InMemory.InMemoryOutboxStore.Dispose() -> void

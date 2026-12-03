@@ -16,11 +16,26 @@ namespace Excalibur.Dispatch.Transport;
 /// </remarks>
 public sealed class TransportMessage
 {
+	private string _id = Guid.NewGuid().ToString();
+
 	/// <summary>
 	/// Gets or sets the unique identifier of the message.
 	/// </summary>
-	/// <value>The unique identifier of the message.</value>
-	public string Id { get; set; } = Guid.NewGuid().ToString();
+	/// <value>The unique identifier of the message. Never <see langword="null"/> or empty.</value>
+	/// <exception cref="ArgumentException">
+	/// The value is <see langword="null"/> or empty. It is refused here, before the message can be sent: a
+	/// transport reports a successful send by this identifier, so a message with no identifier would be
+	/// handed to the broker and then reported as failed, and a retry would send it twice.
+	/// </exception>
+	public string Id
+	{
+		get => _id;
+		set
+		{
+			ArgumentException.ThrowIfNullOrEmpty(value);
+			_id = value;
+		}
+	}
 
 	/// <summary>
 	/// Gets or sets the message body content.

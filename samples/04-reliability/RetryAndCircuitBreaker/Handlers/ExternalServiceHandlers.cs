@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Resilience;
 using Excalibur.Dispatch.Resilience.Polly;
@@ -37,7 +38,7 @@ public sealed class ProcessPaymentHandler : IActionHandler<ProcessPaymentCommand
 	}
 
 	/// <inheritdoc/>
-	public async Task HandleAsync(ProcessPaymentCommand message, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(ProcessPaymentCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Processing payment {PaymentId} for {Amount:C}",
@@ -79,7 +80,7 @@ public sealed class CheckInventoryHandler : IActionHandler<CheckInventoryCommand
 	}
 
 	/// <inheritdoc/>
-	public async Task HandleAsync(CheckInventoryCommand message, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CheckInventoryCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Checking inventory for {Sku}, quantity {Quantity}",
@@ -122,7 +123,7 @@ public sealed class SendNotificationHandler : IActionHandler<SendNotificationCom
 	}
 
 	/// <inheritdoc/>
-	public async Task HandleAsync(SendNotificationCommand message, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(SendNotificationCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Sending {Type} notification to {Recipient}",
@@ -153,13 +154,13 @@ public sealed class PaymentSucceededHandler : IEventHandler<PaymentSucceededEven
 	public PaymentSucceededHandler(ILogger<PaymentSucceededHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(PaymentSucceededEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(PaymentSucceededEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Payment succeeded: {PaymentId} -> {TransactionId}",
 			message.PaymentId,
 			message.TransactionId);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

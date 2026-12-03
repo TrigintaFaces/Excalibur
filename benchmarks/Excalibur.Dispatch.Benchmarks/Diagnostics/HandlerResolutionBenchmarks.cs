@@ -59,7 +59,7 @@ public class HandlerResolutionBenchmarks
 	}
 
 	[Benchmark(Description = "Dispatch command")]
-	public Task<IMessageResult> DispatchCommand()
+	public ValueTask<IMessageResult> DispatchCommand()
 	{
 		return _fixture!.Dispatcher.DispatchAsync(_command, _fixture.CreateContext(), CancellationToken.None);
 	}

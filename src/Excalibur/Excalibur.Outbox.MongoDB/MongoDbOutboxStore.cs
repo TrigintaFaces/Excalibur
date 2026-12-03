@@ -36,8 +36,11 @@ namespace Excalibur.Outbox.MongoDB;
 	Justification = "Store class coordinates the MongoDB driver, outbox document mapping, and dispatch metadata/context extraction by design (parity with SqlServerOutboxStore).")]
 [RequiresUnreferencedCode("MongoDB outbox document mapping depends on driver reflection metadata. This provider is not compatible with trimming.")]
 [RequiresDynamicCode("MongoDB outbox default document mapping constructs generic serializers at runtime. Required native instantiations may be unavailable under NativeAOT; this provider path has not been validated for NativeAOT.")]
-public sealed partial class MongoDbOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, IAsyncDisposable, ITenantPartitionedStore, IOutboxPayloadTransformStore
+public sealed partial class MongoDbOutboxStore : IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxStore, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, IAsyncDisposable, ITenantPartitionedStore, IOutboxPayloadTransformStore, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds);
+
 	private readonly MongoDbOutboxOptions _options;
 	private readonly string _claimProcessPrefix;
 	private readonly ILogger<MongoDbOutboxStore> _logger;

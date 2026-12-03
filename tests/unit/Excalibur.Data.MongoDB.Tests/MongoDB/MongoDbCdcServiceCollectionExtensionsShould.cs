@@ -10,7 +10,7 @@ namespace Excalibur.Data.Tests.MongoDB.Cdc;
 /// Unit tests for MongoDB CDC state store options registration via the builder pattern.
 /// </summary>
 /// <remarks>
-/// Updated Sprint 779: State store is now configured via <c>UseMongoDB(Action&lt;IMongoDbCdcBuilder&gt;)</c>
+/// Updated Sprint 779: State store is now configured via <c>UseMongoDB(Action&lt;MongoDbCdcBuilder&gt;)</c>
 /// with <c>WithStateStore()</c>, not the deleted <c>AddMongoDbCdcStateStore</c> standalone method.
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
@@ -26,7 +26,7 @@ public sealed class MongoDbCdcServiceCollectionExtensionsShould : UnitTestBase
 		A.CallTo(() => builder.Services).Returns(services);
 
 		// Act — register via builder with state store configuration
-		builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo => mongo
+		builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo => mongo
 			.ConnectionString("mongodb://localhost:27017")
 			.DatabaseName("cdc_source")
 			.WithStateStore(state =>
@@ -51,7 +51,7 @@ public sealed class MongoDbCdcServiceCollectionExtensionsShould : UnitTestBase
 
 		// Act & Assert — builder validates eagerly via ArgumentException.ThrowIfNullOrWhiteSpace
 		Should.Throw<ArgumentException>(() =>
-			builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo => mongo
+			builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo => mongo
 				.ConnectionString("mongodb://localhost:27017")
 				.WithStateStore(state =>
 				{

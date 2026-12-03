@@ -175,8 +175,9 @@ public sealed class CosmosDbOutboxStoreContainerFixture : ContainerFixtureBase
 			attempts++;
 			try
 			{
-				_ = await _client!.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken)
-					.ConfigureAwait(false);
+				_ = await CosmosTransientFailure.ExecuteAsync(
+				() => _client!.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
 				
 				// Past the handshake, so this cannot be written by a run that never reached the
 				// emulator. CI reads these records to prove the Cosmos suites actually executed --

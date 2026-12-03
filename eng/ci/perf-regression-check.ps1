@@ -149,6 +149,45 @@ if ($RegressionThreshold -lt 0) {
 	$RegressionThreshold = [double]$baselines.regressionThreshold
 }
 
+# ---- REFUSE: the baseline was measured on a DIFFERENT SDK ---------------------------
+# Both timing AND allocation move with the runtime, so comparing across SDKs reports a CODE
+# regression that is not there. Measured 2026-12-02: a baseline recorded on SDK 10.0.400, compared
+# against a 10.0.404 run, reported "Allocation regression in LocalMessageBus_SendAction: +37.5%
+# (64 B -> 88 B)" and FAILED -- while the benchmark body was byte-identical at both commits. Four
+# SDK bumps had landed without the baseline being refreshed and nothing in this gate could see it,
+# so the verdict named the only cause it knew how to name.
+#
+# This REFUSES rather than warns, deliberately. A warning is exactly the state that produced the
+# false verdict: the comparison still ran and still blamed the code. REFUSE is not a pass, so the
+# build stops until the baseline is re-recorded -- the only thing that makes the comparison valid.
+$runningSdk = ''
+try { $runningSdk = ([string](& dotnet --version 2>$null | Select-Object -First 1)).Trim() } catch { $runningSdk = '' }
+
+$baselineSdk = ''
+if ($baselines.PSObject.Properties.Name -contains 'measuredOnSdk') {
+	$baselineSdk = ([string]$baselines.measuredOnSdk).Trim()
+}
+
+if (-not $baselineSdk) {
+	Write-Verdict -State 'REFUSE' -Reason "baselines file declares no 'measuredOnSdk', so no comparison can be known valid" -Compared 0 -Baselines 0 -Files 0
+	Write-Host "::error::perf-regression-check REFUSED: '$BaselinesPath' has no measuredOnSdk field. Record the .NET SDK version its figures were measured on."
+	exit $EXIT_REFUSE
+}
+
+# An unreadable `dotnet --version` is NOT treated as a match: it would silently restore the
+# cross-runtime comparison this arm exists to prevent.
+if (-not $runningSdk) {
+	Write-Verdict -State 'REFUSE' -Reason "could not determine the running SDK, so the baseline's provenance cannot be checked" -Compared 0 -Baselines 0 -Files 0
+	Write-Host "::error::perf-regression-check REFUSED: 'dotnet --version' produced nothing, so this run cannot be matched against baseline SDK $baselineSdk."
+	exit $EXIT_REFUSE
+}
+
+if ($baselineSdk -cne $runningSdk) {
+	Write-Verdict -State 'REFUSE' -Reason "baseline measured on SDK $baselineSdk, this run is on SDK $runningSdk" -Compared 0 -Baselines 0 -Files 0
+	Write-Host "::error::perf-regression-check REFUSED: the baseline was measured on .NET SDK $baselineSdk and this run is on $runningSdk. Re-record the baseline on this SDK; do NOT compare figures across runtimes."
+	exit $EXIT_REFUSE
+}
+
 $baselineLookup = @{}
 # The benchmark's CLASS, kept alongside its entry. Allocation reproducibility is a property of
 # the class, not of the individual benchmark, so the allocation verdict below needs it.

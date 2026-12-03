@@ -60,13 +60,39 @@ public interface ICdcProcessor<TEvent> : IAsyncDisposable, IDisposable
 	/// control over batch processing cadence.
 	/// </para>
 	/// <para>
-	/// <b>Delivery semantics are provider-specific and this contract does not strengthen them.</b>
-	/// Providers differ in whether a batch that ends abnormally — a handler that throws, a cancelled
-	/// token, a process that stops — redelivers the changes it had already read, and in whether a
-	/// durable position is advanced on this path at all. Consult the documentation of the provider you
-	/// register before relying on redelivery, and prefer
-	/// <see cref="ICdcStreamProcessor{TEvent, TPosition}"/> where the provider offers it: its position
-	/// management is explicit, whereas this method's is not part of the shared contract.
+	/// <b>THIS METHOD ADVANCES NO DURABLE POSITION, AND WHETHER YOU OWE A CONFIRM DEPENDS ON YOUR
+	/// PROCESSOR'S TYPE.</b> That is visible in the type system rather than per-provider prose:
+	/// </para>
+	/// <list type="bullet">
+	/// <item>
+	/// <description>
+	/// If your processor is only an <see cref="ICdcProcessor{TEvent}"/>, its position lives on the SERVER
+	/// — a capture-table LSN, a replication slot, a resume token — so there is nothing of yours to
+	/// confirm and no confirm method to call. Processing a batch is the whole operation.
+	/// </description>
+	/// </item>
+	/// <item>
+	/// <description>
+	/// If it is an <see cref="ICdcStreamProcessor{TEvent, TPosition}"/>, the position lives on the CLIENT
+	/// and <b>you must confirm it</b> through that interface's
+	/// <c>ConfirmPositionAsync</c>. A batch saves nothing and every batch starts from the stored position, so
+	/// a host that never confirms re-reads the same window on its next invocation, forever — which bites hardest in
+	/// the serverless scenario this method is recommended for, where every invocation is a fresh process
+	/// loading a stored checkpoint that nothing moved. See that interface for the sequence and the
+	/// ordering rule.
+	/// </description>
+	/// </item>
+	/// </list>
+	/// <para>
+	/// This replaces an earlier statement that "providers differ in whether a durable position is advanced
+	/// on this path at all" and directed readers to "the documentation of the provider you register". The
+	/// divergence it described is real, but it is a property of the INTERFACE you hold, and the
+	/// per-provider documentation it pointed at did not exist.
+	/// </para>
+	/// <para>
+	/// <b>Redelivery after an abnormal end is provider-specific and this contract does not strengthen
+	/// it.</b> Providers differ in whether a batch that ends abnormally — a handler that throws, a
+	/// cancelled token, a process that stops — redelivers the changes it had already read.
 	/// </para>
 	/// <para>
 	/// <b>Consumer obligation: handlers MUST be idempotent.</b> A provider that does redeliver does so
@@ -83,7 +109,44 @@ public interface ICdcProcessor<TEvent> : IAsyncDisposable, IDisposable
 	/// is distinguishable from a stalled processor. Treat the return value as "changes processed by THIS
 	/// call", never as "changes outstanding".
 	/// </para>
+	/// <para>
+	/// <b>THE EXCEPTION CONTRACT, stated because its absence is what let two providers diverge.</b> This
+	/// member documented no exception behaviour at all, so there was nothing for an implementation to
+	/// diverge FROM and nothing a consumer could write one handler against. A requirement is DECLARED,
+	/// never inferred from whatever an implementation happens to do.
+	/// </para>
+	/// <list type="table">
+	/// <item>
+	/// <term>the token is cancelled</term>
+	/// <description>
+	/// <see cref="OperationCanceledException"/>, ALWAYS, on every provider. An implementation whose
+	/// client reports a cancelled read as a provider fault MUST translate it, and must do so inside the
+	/// innermost layer its resilience pipeline wraps -- otherwise the exception travels that whole
+	/// pipeline as a fault and only the consumer-visible type is fixed. A caller must be able to handle
+	/// shutdown with one catch across every provider; that parity IS the contract.
+	/// </description>
+	/// </item>
+	/// <item>
+	/// <term>a provider or infrastructure fault</term>
+	/// <description>
+	/// surfaces as the provider's own exception type, unwrapped. This interface deliberately does not
+	/// impose a common fault type: a caller diagnosing a database problem needs the provider's error
+	/// number and message, and a wrapper would cost them that while adding nothing they can act on.
+	/// </description>
+	/// </item>
+	/// <item>
+	/// <term>a handler the caller supplied throws</term>
+	/// <description>
+	/// propagates unchanged. It is the caller's exception and swallowing it would hide a defect in their
+	/// own code behind a processor that appeared to be working.
+	/// </description>
+	/// </item>
+	/// </list>
 	/// </remarks>
+	/// <exception cref="OperationCanceledException">
+	/// <paramref name="cancellationToken"/> was cancelled. This is the documented shutdown path and is
+	/// the same on every provider.
+	/// </exception>
 	Task<int> ProcessBatchAsync(
 		Func<TEvent, CancellationToken, Task> eventHandler,
 		CancellationToken cancellationToken);

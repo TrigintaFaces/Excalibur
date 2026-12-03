@@ -63,6 +63,8 @@ public sealed class GetTenantScopedTransportDeliveriesRequest : DataRequestBase<
 				   RetryCount, LastError, TransportMetadata
 			FROM {tableName}
 			WHERE MessageId = @MessageId AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId
+			  AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId)
+			  AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)
 			""";
 
 		var parameters = new DynamicParameters();

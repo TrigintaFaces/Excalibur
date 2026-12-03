@@ -123,6 +123,53 @@ The default retry predicate excludes cancellation. An explicit `ShouldRetry` pre
 attempt-local cancellation while the caller remains active; caller cancellation still stops the pipeline.
 Tenant-isolation violations remain excluded even when a custom predicate selects them.
 
+### Named Polly pipelines
+
+`AddDispatchResilience` registers a Polly v8 pipeline under a name in Polly's pipeline registry
+(`AddResiliencePipeline` from `Polly.Extensions`). Resolve it with `ResiliencePipelineProvider<string>`:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Polly;
+using Polly.Registry;
+using Polly.Retry;
+
+services.AddDispatchResilience("inventory-api", builder =>
+{
+    builder.AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 3 });
+    builder.AddTimeout(TimeSpan.FromSeconds(10));
+});
+
+var pipeline = serviceProvider
+    .GetRequiredService<ResiliencePipelineProvider<string>>()
+    .GetPipeline("inventory-api");
+```
+
+The registry builds the pipeline on first resolution. It uses the `TimeProvider` registered in the
+container, if any, and attaches Polly's telemetry: the `Polly` meter publishes
+`resilience.polly.strategy.events`, `resilience.polly.strategy.attempt.duration` and
+`resilience.polly.pipeline.duration`, tagged with `pipeline.name`, and strategy events are logged through
+the registered `ILoggerFactory`. To export the metrics, add the `Polly` meter to your OpenTelemetry
+configuration (`metrics.AddMeter("Polly")`). `GetPipeline` throws `KeyNotFoundException` for a name that
+was never registered. See [Polly telemetry](https://www.pollydocs.org/advanced/telemetry).
+
+The policies this package registers are built the same way. `AddPollyResilience`, `AddPollyRetryPolicy`,
+`AddRetryPolicyWithJitter`, `AddPollyCircuitBreaker`, `AddBulkhead`, `AddHedgingPolicy` and
+`AddPollyResilienceAdapters` build each pipeline from Polly's registry builder, so retry delays, circuit
+break durations, bulkhead timeouts, hedging delays, `LastOpenedAt` and state-change timestamps all read the
+container's `TimeProvider`, and each strategy event is published on the `Polly` meter under these
+`pipeline.name` values, with the policy, circuit, transport or bulkhead name as `pipeline.instance`:
+
+| Policy | `pipeline.name` |
+|---|---|
+| `PollyRetryPolicyAdapter` | `Excalibur.Dispatch.Retry` |
+| `PollyCircuitBreakerPolicyAdapter`, including each circuit of `PollyTransportCircuitBreakerRegistry` | `Excalibur.Dispatch.CircuitBreaker` |
+| `BulkheadPolicy` | `Excalibur.Dispatch.Bulkhead` |
+| `HedgingPolicy` | `Excalibur.Dispatch.Hedging` |
+
+A policy you construct yourself with `new` has no container, so it uses Polly's defaults: the system clock
+and no telemetry.
+
 ## Circuit Breaker
 
 ### CircuitState

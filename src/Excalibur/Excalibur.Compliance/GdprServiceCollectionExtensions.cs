@@ -47,46 +47,17 @@ public static class GdprServiceCollectionExtensions
 	/// <summary>
 	/// Adds data portability export services for GDPR Article 20.
 	/// </summary>
+	/// <remarks>
+	/// The built-in service performs no export and refuses each request, because only the host knows what
+	/// to export, in what shape, and where to put it. Register your own <see cref="IDataPortabilityService"/>
+	/// before calling this method; it takes precedence. Export location, size limits and retention of
+	/// exported files are that implementation's to configure and enforce.
+	/// </remarks>
 	/// <param name="services">The service collection.</param>
-	/// <param name="configureOptions">Optional configuration for data portability options.</param>
 	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddDataPortability(
-		this IServiceCollection services,
-		Action<DataPortabilityOptions>? configureOptions = null)
+	public static IServiceCollection AddDataPortability(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
-
-		var optionsBuilder = services.AddOptions<DataPortabilityOptions>()
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<DataPortabilityOptions>, DataPortabilityOptionsValidator>());
-		if (configureOptions is not null)
-		{
-			_ = optionsBuilder.Configure(configureOptions);
-		}
-
-		services.TryAddScoped<IDataPortabilityService, DataPortabilityService>();
-		return services;
-	}
-
-	/// <summary>
-	/// Adds data portability export services using an <see cref="IConfiguration"/> section.
-	/// </summary>
-	/// <param name="services">The service collection.</param>
-	/// <param name="configuration">The configuration section to bind to <see cref="DataPortabilityOptions"/>.</param>
-	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddDataPortability(
-		this IServiceCollection services,
-		IConfiguration configuration)
-	{
-		ArgumentNullException.ThrowIfNull(services);
-		ArgumentNullException.ThrowIfNull(configuration);
-
-		_ = services.AddOptions<DataPortabilityOptions>()
-			.Bind(configuration)
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<DataPortabilityOptions>, DataPortabilityOptionsValidator>());
 
 		services.TryAddScoped<IDataPortabilityService, DataPortabilityService>();
 		return services;
@@ -212,6 +183,8 @@ public static class GdprServiceCollectionExtensions
 			.ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<KeyEscrowBackupOptions>, KeyEscrowBackupOptionsValidator>());
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IValidateOptions<KeyEscrowBackupOptions>, KeyEscrowDurabilityValidator>());
 		if (configureOptions is not null)
 		{
 			_ = optionsBuilder.Configure(configureOptions);
@@ -239,6 +212,8 @@ public static class GdprServiceCollectionExtensions
 			.ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<KeyEscrowBackupOptions>, KeyEscrowBackupOptionsValidator>());
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IValidateOptions<KeyEscrowBackupOptions>, KeyEscrowDurabilityValidator>());
 
 		services.TryAddSingleton<IKeyEscrowService, KeyEscrowBackupService>();
 		return services;

@@ -23,36 +23,38 @@ internal static class WorkflowJournalEventTypes
         {
             typeof(WorkflowStarted),
             typeof(ActivityScheduled),
+            typeof(ActivityAttemptStarted),
+            typeof(ActivityAttemptFailed),
             typeof(ActivityCompleted),
             typeof(ActivityFailed),
             typeof(TimerCreated),
             typeof(TimerFired),
             typeof(WorkflowTimeRead),
             typeof(WorkflowGuidCreated),
+            typeof(SignalAwaited),
             typeof(SignalReceived),
             typeof(WorkflowCompleted),
+            typeof(WorkflowFailed),
+            typeof(WorkflowTerminated),
+            typeof(WorkflowContinuedAsNew),
+            typeof(WorkflowSuspended),
+            typeof(WorkflowResumed),
+            typeof(ChildWorkflowScheduled),
+            typeof(ChildWorkflowCompleted),
         }.ToFrozenDictionary(t => t.FullName!, StringComparer.Ordinal);
 
     /// <summary>
     /// Resolves a stored event type name (assembly-qualified or full) to its concrete journal event type.
     /// </summary>
     /// <param name="storedEventType">The stored <c>StoredEvent.EventType</c> name.</param>
-    /// <returns>The concrete CLR type for the journal event.</returns>
-    /// <exception cref="InvalidOperationException">The name is not a known journal event type.</exception>
-    internal static Type Resolve(string storedEventType)
+    /// <returns>The concrete CLR type for the journal event, or <see langword="null"/> for an unknown name.</returns>
+    internal static Type? TryResolve(string storedEventType)
     {
         // The store persists the assembly-qualified name ("Ns.Type, Assembly, Version=..."); match on the
         // full type name portion (before the first comma) so a version bump does not break replay.
         var comma = storedEventType.IndexOf(',', StringComparison.Ordinal);
         var fullName = comma >= 0 ? storedEventType[..comma].Trim() : storedEventType;
 
-        if (!ByFullName.TryGetValue(fullName, out var type))
-        {
-            throw new InvalidOperationException(
-                $"Unknown workflow journal event type '{storedEventType}'. The instance journal may be "
-                + "corrupt or was written by an incompatible engine version.");
-        }
-
-        return type;
+        return ByFullName.GetValueOrDefault(fullName);
     }
 }

@@ -32,7 +32,7 @@ public sealed class CoreAuthorizationPolicyProviderShould
 		groups ??= A.Fake<IActivityGroupStore>();
 		A.CallTo(() => groups.FindActivityGroupsAsync(A<string>._, A<CancellationToken>._))
 			.Returns(new Dictionary<string, IReadOnlyCollection<string>>());
-		return (new(new ActivityGroups(groups), new UserGrants(store), user, tenant, clock), user, tenant);
+		return (new(new ActivityGroups(groups), new UserGrants(store), tenant, user, clock), user, tenant);
 	}
 
 	private static StoreGrant Grant(string user = "u", string tenant = "a", DateTimeOffset? expiry = null) =>

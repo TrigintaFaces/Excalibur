@@ -23,7 +23,15 @@ namespace Excalibur.Dispatch.Configuration;
 internal sealed class DispatchBuilderState
 {
 	/// <summary> Gets the named pipeline configuration callbacks. </summary>
-	public Dictionary<string, Action<IPipelineBuilder>> PipelineConfigurations { get; } = new(StringComparer.Ordinal);
+	/// <remarks>
+	/// Case-INSENSITIVE, matching the dictionary these are materialised into. While this was
+	/// case-sensitive, two spellings of one name accumulated separately and then collided downstream, so
+	/// one configuration was silently dropped: a consumer who typed a lowercase pipeline name lost their
+	/// middleware with no error. The two comparers must agree, or a pipeline name means two different
+	/// things on either side of materialisation.
+	/// </remarks>
+	public Dictionary<string, Action<IPipelineBuilder>> PipelineConfigurations { get; } =
+		new(StringComparer.OrdinalIgnoreCase);
 
 	/// <summary> Gets the transport adapters registered by name. </summary>
 	public Dictionary<string, ITransportAdapter> TransportAdapters { get; } = new(StringComparer.Ordinal);
@@ -44,7 +52,6 @@ internal sealed class DispatchBuilderState
 	public TransportBindingRegistry BindingRegistry { get; } = new();
 
 	/// <summary> Gets or sets a value indicating whether handler registrations were configured. </summary>
-	public bool HasHandlerRegistrations { get; set; }
 
 	/// <summary> Gets or sets a value indicating whether <c>DispatchBuilder.Build()</c> has run for this composition. </summary>
 	public bool IsBuilt { get; set; }

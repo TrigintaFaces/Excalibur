@@ -28,6 +28,7 @@ public sealed class ExcaliburEventSourcingBuilderShould
 	/// <summary>
 	/// Test aggregate with string key.
 	/// </summary>
+	[MessageName("OrderAggregate")]
 	internal sealed class OrderAggregate : AggregateRoot
 	{
 		public OrderAggregate()
@@ -61,6 +62,7 @@ public sealed class ExcaliburEventSourcingBuilderShould
 	/// <summary>
 	/// Test aggregate with Guid key.
 	/// </summary>
+	[MessageName("CustomerAggregate")]
 	internal sealed class CustomerAggregate : AggregateRoot<Guid>
 	{
 		public CustomerAggregate()
@@ -92,6 +94,7 @@ public sealed class ExcaliburEventSourcingBuilderShould
 	/// <summary>
 	/// Test aggregate implementing static factory pattern via IAggregateRoot interface.
 	/// </summary>
+	[MessageName("ProductAggregate")]
 	internal sealed class ProductAggregate : AggregateRoot<Guid>, IAggregateRoot<ProductAggregate, Guid>
 	{
 		public ProductAggregate()

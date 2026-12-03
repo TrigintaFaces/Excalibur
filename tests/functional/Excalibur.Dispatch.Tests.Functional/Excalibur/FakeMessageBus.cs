@@ -25,28 +25,31 @@ public class FakeMessageBus : DispatchIMessageBus
 	/// <summary>
 	///     Publishes an action.
 	/// </summary>
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		sentCommands.Add(action);
 		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	///     Publishes an event.
 	/// </summary>
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		publishedMessages.Add(evt);
 		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	///     Publishes a document.
 	/// </summary>
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		publishedMessages.Add(doc);
 		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
 	/// <summary>

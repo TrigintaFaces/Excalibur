@@ -24,8 +24,11 @@ namespace Excalibur.AuditLogging;
 /// This decorator also implements meta-auditing - logging who accessed the audit logs.
 /// </para>
 /// </remarks>
-public sealed partial class RbacAuditStore : IAuditStore
+public sealed partial class RbacAuditStore : IAuditStore, Excalibur.Dispatch.IStoreDecorator
 {
+	/// <inheritdoc />
+	object Excalibur.Dispatch.IStoreDecorator.InnerStore => _innerStore;
+
 	/// <summary>
 	/// Event types accessible to SecurityAnalyst role.
 	/// </summary>
@@ -119,7 +122,7 @@ public sealed partial class RbacAuditStore : IAuditStore
 
 	/// <inheritdoc />
 	/// <exception cref="UnauthorizedAccessException">Thrown when the current user lacks permission.</exception>
-	public async Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
+	public async Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(query);
 
@@ -127,11 +130,17 @@ public sealed partial class RbacAuditStore : IAuditStore
 		EnsureReadAccess(role);
 
 		var filteredQuery = ApplyRoleFilters(query, role);
-		var results = await _innerStore.QueryAsync(filteredQuery, cancellationToken).ConfigureAwait(false);
+		// The page is forwarded WHOLE, token included. This decorator narrows the PREDICATE for some
+		// roles, which is why the inner store computes the token's predicate fingerprint over the query
+		// it actually served rather than the one the caller wrote -- a fingerprint taken here would not
+		// match, and a correct caller would have its own token refused on the second page. It also means a
+		// token stops being valid if the caller's role changes mid-enumeration, which is correct: the
+		// enumeration they started no longer exists.
+		var page = await _innerStore.QueryAsync(filteredQuery, cancellationToken).ConfigureAwait(false);
 
-		await LogMetaAuditAsync("Query", role, $"ResultCount={results.Count}", cancellationToken).ConfigureAwait(false);
+		await LogMetaAuditAsync("Query", role, $"ResultCount={page.Records.Count}", cancellationToken).ConfigureAwait(false);
 
-		return results;
+		return page;
 	}
 
 	/// <inheritdoc />

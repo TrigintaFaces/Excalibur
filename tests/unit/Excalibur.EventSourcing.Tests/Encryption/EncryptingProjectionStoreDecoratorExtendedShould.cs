@@ -124,6 +124,34 @@ public sealed class EncryptingProjectionStoreDecoratorExtendedShould
 	}
 
 	[Fact]
+	public async Task GetByIdAsync_ShouldDecryptEncryptedField_WhenModeIsDisabled()
+	{
+		// Arrange -- a projection written encrypted, read after the host switched to Disabled
+		var innerStore = A.Fake<IProjectionStore<TestProjection>>();
+		var options = Options.Create(new EncryptionOptions
+		{
+			Mode = EncryptionMode.Disabled,
+			DefaultPurpose = "test",
+		});
+		var decorator = new EncryptingProjectionStoreDecorator<TestProjection>(innerStore, _registry, options, global::Excalibur.Dispatch.UntenantedContext.Instance);
+
+		var encryptedBytes = CreateEncryptedFieldBytes(new byte[] { 99, 98, 97 });
+		var decryptedData = new byte[] { 10, 20, 30 };
+		var projection = new TestProjection { Id = "p1", Name = "Test", SensitiveData = encryptedBytes };
+
+		A.CallTo(() => innerStore.GetByIdAsync("p1", _ct))
+			.Returns(Task.FromResult<TestProjection?>(projection));
+		SetupDecryption(decryptedData);
+
+		// Act
+		var result = await decorator.GetByIdAsync("p1", _ct);
+
+		// Assert -- Disabled stops encrypting writes; it never hands envelope bytes to a reader
+		result.ShouldNotBeNull();
+		result.SensitiveData.ShouldBe(decryptedData);
+	}
+
+	[Fact]
 	public async Task GetByIdAsync_ShouldThrowEncryptionException_WhenNoProviderForDecryption()
 	{
 		// Arrange

@@ -25,7 +25,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		_deduplicator = new InMemoryDeduplicator(
-			options,
+			options, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 	}
 
@@ -187,7 +187,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions());
 		var dedup = new InMemoryDeduplicator(
-			options,
+			options, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 		Should.NotThrow(() => dedup.Dispose());
@@ -280,13 +280,13 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	private const int BoundedCapacity = 3;
 
 	private static InMemoryDeduplicator CreateBounded(int maxEntries) =>
-		new(
+		new InMemoryDeduplicator(
 			Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions
 			{
 				EnableAutomaticCleanup = false,
 				CleanupInterval = TimeSpan.FromHours(1),
 				MaxEntries = maxEntries,
-			}),
+			}), new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 	private static async Task FillToCapacityAsync(InMemoryDeduplicator dedup, int count, TimeSpan expiry)
@@ -365,13 +365,13 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	}
 
 	private static InMemoryDeduplicator NewDeduplicator(TimeProvider clock) =>
-		new(
+		new InMemoryDeduplicator(
 			Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions
 			{
 				EnableAutomaticCleanup = false,
 				CleanupInterval = TimeSpan.FromHours(1),
 			}),
-			meterFactory: null,
+			meterFactory: new global::Tests.Shared.Helpers.TestMeterFactory(),
 			clock,
 			NullLogger<InMemoryDeduplicator>.Instance);
 }

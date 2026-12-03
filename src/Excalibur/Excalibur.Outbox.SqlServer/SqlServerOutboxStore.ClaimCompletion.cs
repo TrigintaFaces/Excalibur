@@ -128,7 +128,7 @@ public sealed partial class SqlServerOutboxStore
                 var claimed = await connection.ResolveAsync(new GetUnsentMessagesRequest(_options.Tables.QualifiedOutboxTableName,
                     batchSize, _options.Processing.CommandTimeoutSeconds, _options.Processing.LeaseTimeoutSeconds,
                     _options.ProcessorId, fencingToken, _options.Tables.QualifiedFenceTableName,
-                    _options.Tables.QualifiedOutboxTableName, transaction, cancellationToken)).ConfigureAwait(false);
+                    _options.Tables.QualifiedOutboxTableName, transaction, _options.Processing.EnforcePartitionOrder, cancellationToken)).ConfigureAwait(false);
                 rows = claimed.ToArray();
             }
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

@@ -50,7 +50,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 				_ = Interlocked.Add(ref processedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -139,7 +139,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 			MaxParallelism = Environment.ProcessorCount,
 		};
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var overallStopwatch = Stopwatch.StartNew();
 
@@ -395,7 +395,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -463,7 +463,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 
 		var processor = new BatchProcessor<string>(
 			_ => ValueTask.CompletedTask,
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);

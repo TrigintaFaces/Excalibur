@@ -90,11 +90,11 @@ public sealed class DispatcherRoutingMatrixIntegrationShould : IntegrationTestBa
 			tasks.Add(fixture.Dispatcher.DispatchAsync(
 				local,
 				fixture.ContextFactory.CreateContext(),
-				TestCancellationToken));
+				TestCancellationToken).AsTask());
 			tasks.Add(fixture.Dispatcher.DispatchAsync(
 				remote,
 				fixture.ContextFactory.CreateContext(),
-				TestCancellationToken));
+				TestCancellationToken).AsTask());
 		}
 
 		var results = await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -254,14 +254,23 @@ public sealed class DispatcherRoutingMatrixIntegrationShould : IntegrationTestBa
 
 		public bool Contains(Guid commandId) => _delivered.ContainsKey(commandId);
 
-		public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
-			=> await PublishInternalAsync(action, context, cancellationToken).ConfigureAwait(false);
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await PublishInternalAsync(action, context, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
-		public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
-			=> await PublishInternalAsync(evt, context, cancellationToken).ConfigureAwait(false);
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await PublishInternalAsync(evt, context, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
-		public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
-			=> await PublishInternalAsync(doc, context, cancellationToken).ConfigureAwait(false);
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await PublishInternalAsync(doc, context, cancellationToken).ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
 		public async ValueTask DisposeAsync()
 		{
@@ -321,11 +330,11 @@ public sealed class DispatcherRoutingMatrixIntegrationShould : IntegrationTestBa
 
 	private sealed class LocalRoutedCommandHandler(LocalRouteCounter counter) : IActionHandler<LocalRoutedCommand>
 	{
-		public Task HandleAsync(LocalRoutedCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(LocalRoutedCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = cancellationToken;
 			counter.MarkHandled(action.CommandId);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

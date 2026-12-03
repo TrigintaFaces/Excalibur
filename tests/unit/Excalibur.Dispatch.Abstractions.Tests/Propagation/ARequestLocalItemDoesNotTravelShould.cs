@@ -223,8 +223,6 @@ public sealed class ARequestLocalItemDoesNotTravelShould
 
 		public IDispatchMessage? Message { get; set; }
 
-		public object? Result { get; set; }
-
 		public IServiceProvider RequestServices { get; set; } = null!;
 
 		public IDictionary<string, object> Items => _items;

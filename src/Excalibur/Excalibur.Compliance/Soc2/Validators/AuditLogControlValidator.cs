@@ -85,6 +85,20 @@ public sealed class AuditLogControlValidator : BaseControlValidator
 		};
 	}
 
+	/// <summary>
+	/// States which records the verification examined, when the store reported it.
+	/// </summary>
+	/// <remarks>
+	/// The window asked for ends at the present instant, and on a log that is being written the records
+	/// examined stop short of it. The evidence line says where, so a reader is not left to assume the
+	/// verdict covers records that were appended while it was being reached.
+	/// </remarks>
+	private static string DescribeExaminedRange(AuditIntegrityResult result) =>
+		result is { FirstSequenceNumber: { } first, LastSequenceNumber: { } last, CoveredAsOf: { } asOf }
+			? FormattableString.Invariant(
+				$" Records examined: write positions {first} through {last}, as committed before {asOf:O}. Records committed after that instant, and records at later positions, were not examined by this verification.")
+			: string.Empty;
+
 	private async Task<ControlValidationResult> ValidateAuditLoggingAsync(CancellationToken cancellationToken)
 	{
 		var issues = new List<string>();
@@ -156,7 +170,7 @@ public sealed class AuditLogControlValidator : BaseControlValidator
 
 			evidence.Add(CreateEvidence(
 				EvidenceType.TestResult,
-				integrityEvidence,
+				integrityEvidence + DescribeExaminedRange(integrityResult),
 				nameof(AuditLogControlValidator)));
 
 			// Only a detected violation is a control FAILURE -- that reasoning was already here and is

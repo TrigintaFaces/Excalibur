@@ -34,6 +34,7 @@ public static class SqliteProjectionStoreExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         services.AddDefaultTenantContext();
+        _ = services.AddProjectionSchemaValidation<TProjection>();
         services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, SqliteProjectionStore<TProjection>, IProjectionStore<object>>(provider =>
             new SqliteProjectionStore<TProjection>(connectionString, provider.GetRequiredService<ITenantContext>(), tableName, jsonOptions,
                 destinationKind

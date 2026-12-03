@@ -270,9 +270,7 @@ public sealed class EventStoreTenantArmsBindShould
 		private readonly ConcurrentDictionary<string, List<StoredEvent>> _streams =
 			new(StringComparer.Ordinal);
 
-		protected override void ConfigureProvider(
-			IServiceCollection services,
-			IJsonTypeInfoResolver? eventTypeInfoResolver)
+		protected override void ConfigureProvider(IServiceCollection services)
 		{
 			// A plain Add, not TryAdd -- last registration wins, so the kit's context is displaced. This is
 			// the realistic shape of the mistake: a provider "helpfully" supplying a default.
@@ -329,9 +327,7 @@ public sealed class EventStoreTenantArmsBindShould
 		// Registered through a real container, exactly as a provider's own extension would: the fake is
 		// resolved rather than handed over, so this harness exercises the same resolution path the arms
 		// use against real providers.
-		protected override void ConfigureProvider(
-			IServiceCollection services,
-			IJsonTypeInfoResolver? eventTypeInfoResolver) =>
+		protected override void ConfigureProvider(IServiceCollection services) =>
 			services.AddSingleton<IEventStore>(
 				sp => new FakeEventStore(mode, sp.GetRequiredService<ITenantContext>(), _streams));
 
@@ -412,7 +408,7 @@ public sealed class EventStoreTenantArmsBindShould
 		public ValueTask<AppendResult> AppendAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			CancellationToken cancellationToken)
 		{
@@ -444,7 +440,7 @@ public sealed class EventStoreTenantArmsBindShould
 						domainEvent.EventId,
 						aggregateId,
 						aggregateType,
-						MessageNameHelper.GetName(domainEvent.GetType()),
+						domainEvent.EventType,
 						Encoding.UTF8.GetBytes(domainEvent.EventId),
 						null,
 						current,

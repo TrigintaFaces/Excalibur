@@ -101,10 +101,26 @@ public sealed class EncryptionOptions
 	public bool EncryptByDefault { get; set; } = true;
 
 	/// <summary>
-	/// Gets or initializes message types that should not be encrypted.
+	/// Gets or sets a value indicating whether an <see cref="ISensitiveMessage"/> received in plaintext is
+	/// handled rather than refused.
 	/// </summary>
 	/// <value>
-	/// A set of message type names that should not be encrypted, or <see langword="null"/> if all messages should be encrypted.
+	/// <see langword="true"/> to handle it; otherwise, <see langword="false"/>. The default is
+	/// <see langword="false"/>: a sensitive message that arrives in clear is refused.
 	/// </value>
-	public ISet<string>? ExcludedMessageTypes { get; init; }
+	public bool AllowPlaintextSensitiveInbound { get; set; }
+
+	/// <summary>
+	/// Gets or sets message types excluded from <see cref="EncryptByDefault"/>.
+	/// </summary>
+	/// <value>
+	/// A set of message type names, or <see langword="null"/> to exclude none.
+	/// </value>
+	/// <remarks>
+	/// An entry is a type's full name (namespace included), which matches that one type, or its simple name, which
+	/// matches every type of that name in any namespace; prefer the full name. An exclusion is an opt-out of
+	/// default encryption only: a message that implements <c>ISensitiveMessage</c> is always encrypted, whether
+	/// or not its name appears here.
+	/// </remarks>
+	public ISet<string>? ExcludedMessageTypes { get; set; }
 }

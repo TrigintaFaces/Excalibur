@@ -36,10 +36,6 @@ public static class ElasticsearchServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddElasticsearchAuditExporter(
 		this IServiceCollection services,
 		Action<IAuditLoggingElasticsearchBuilder> configure)
@@ -59,10 +55,6 @@ public static class ElasticsearchServiceCollectionExtensions
 		return services;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterExporterOptionsAndServices(
 		IServiceCollection services,
 		AuditLoggingElasticsearchBuilder builder,
@@ -122,7 +114,7 @@ public static class ElasticsearchServiceCollectionExtensions
 			var options = sp.GetRequiredService<IOptions<ElasticsearchExporterOptions>>().Value;
 			var nodeUrls = options.NodeUrls is { Count: > 0 }
 				? (IReadOnlyList<string>)options.NodeUrls
-				: [options.ElasticsearchUrl];
+				: [options.ElasticsearchUrl!];
 			return new NodeFailoverHandler(ToNodeUris(nodeUrls));
 		});
 

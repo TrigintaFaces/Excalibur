@@ -6,6 +6,7 @@
     <Description>MongoDB implementation of the inbox pattern for Excalibur, providing idempotent message processing.</Description>
     <PackageTags>excalibur;inbox;idempotent;messaging;mongodb</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.MongoDB.Tests" />

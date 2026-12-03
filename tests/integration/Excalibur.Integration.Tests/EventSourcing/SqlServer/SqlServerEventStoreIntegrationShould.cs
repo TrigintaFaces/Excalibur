@@ -249,13 +249,6 @@ public sealed class SqlServerEventStoreIntegrationShould : IAsyncLifetime
 		return new SqlServerEventStore(_connectionString, logger, SingleTenantTestContext.Instance);
 	}
 
-	private async Task ClearAllEventsAsync()
-	{
-		await using var connection = new SqlConnection(_connectionString);
-		await connection.OpenAsync().ConfigureAwait(false);
-		await ShippedEventStoreSchema.ResetAsync(_connectionString, CancellationToken.None).ConfigureAwait(false);
-	}
-
 	private Task InitializeDatabaseAsync() =>
 		ShippedEventStoreSchema.EnsureCreatedAsync(_connectionString, CancellationToken.None);
 

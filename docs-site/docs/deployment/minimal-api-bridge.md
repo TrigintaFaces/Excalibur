@@ -88,18 +88,67 @@ status code comes from the dispatch result rather than from the registration —
 [HTTP Response Mapping](#http-response-mapping) for the mapping and
 [Custom Response Handler](#custom-response-handler) for overriding it.
 
-:::warning These helpers are not Native AOT or trimming safe
-Every endpoint registration method on this page binds parameters reflectively, so each one carries
-`[RequiresDynamicCode]` and `[RequiresUnreferencedCode]`. In a project that publishes Native AOT or
-enables trimming, calling them produces analyzer warnings and the endpoints can fail at runtime once the
-binder's types are trimmed away.
+#### Native AOT and trimming
 
-The attributes are an honest declaration rather than a suppression — you are warned at compile time — but
-this package currently offers no non-reflective registration path, so a Native AOT host cannot use these
-helpers. Map such endpoints with ASP.NET Core's own `MapPost`/`MapGet` and resolve `IDispatcher` inside
-the handler: `IDispatcher` carries no AOT annotation, so the dispatch call itself is not what these
-warnings are about. Verify your own publish, since the serializer and transport you configure have their
-own AOT requirements.
+Two families of helpers are safe in an application that publishes Native AOT or enables trimming, and
+carry no `[RequiresDynamicCode]` or `[RequiresUnreferencedCode]`:
+
+| Helper | How the request becomes a message |
+|--------|-----------------------------------|
+| `DispatchPostBodyAction<TRequest, TAction, TResponse>` and `DispatchPostBodyAction<TAction, TResponse>` | The JSON body is read through the metadata you registered with `ConfigureHttpJsonOptions` |
+| Every overload that takes an `actionBinder` or `eventBinder` (`DispatchPostAction`, `DispatchGetAction`, `DispatchPutAction`, `DispatchDeleteAction`, `DispatchPostEvent`) | You build the message from the `HttpContext` |
+
+```csharp
+// Register JSON metadata for every type that crosses the wire.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+
+// JSON body, read through that metadata.
+app.DispatchPostBodyAction<CreateOrderRequest, CreateOrder, OrderCreated>(
+    "/orders", (request, httpContext) => new CreateOrder(request.Sku, request.Quantity));
+
+// Route and query values: you read them, so nothing is bound by reflection.
+app.DispatchGetAction<GetOrder, OrderView>(
+    "/orders/{id}",
+    (httpContext, cancellationToken) =>
+        ValueTask.FromResult(new GetOrder((string)httpContext.Request.RouteValues["id"]!)));
+
+// A binder can read a JSON body too, for the verbs that have no body helper.
+app.DispatchPutAction<RenameOrder>("/orders/{id}", async (httpContext, cancellationToken) =>
+{
+    var body = await httpContext.Request.ReadFromJsonAsync(AppJsonContext.Default.RenameRequest, cancellationToken);
+    return new RenameOrder((string)httpContext.Request.RouteValues["id"]!, body!.Name);
+});
+
+[JsonSerializable(typeof(CreateOrderRequest))]
+[JsonSerializable(typeof(OrderCreated))]
+[JsonSerializable(typeof(OrderView))]
+[JsonSerializable(typeof(RenameRequest))]
+internal partial class AppJsonContext : JsonSerializerContext;
+```
+
+What to expect from them:
+
+- **A type with no JSON metadata stops the application at start-up.** The body helpers need metadata for
+  the request type, and every helper that writes the response for you (no `responseHandler`) needs it
+  for `TResponse`. If the application's JSON options do not describe one of them, mapping the endpoint
+  throws `InvalidOperationException` naming the type and the route. On a host with reflection-based
+  serialization the default resolver describes every type, so this only surfaces where it matters.
+- **Binder overloads behave the same on every host.** An exception your binder throws propagates to your
+  exception handling; nothing is validated or bound on your behalf.
+- **`DispatchPostBodyAction` keeps ASP.NET Core's reflective binder where reflection is available**, so
+  endpoint filters and OpenAPI metadata inferred from the handler signature are unchanged there. On a
+  trimmed or Native AOT host the body is read directly: a request with no body, a malformed body or a JSON
+  `null` is answered 400, a body with a non-JSON content type 415, and in each case nothing is dispatched.
+  Metadata inferred from a handler signature is not produced on that host; add it explicitly with
+  `.Accepts<T>()` and `.Produces<T>()` if you publish an OpenAPI document from it.
+
+:::warning The remaining helpers bind by reflection
+The overloads that take a request type and bind it with `[AsParameters]` — composing it from route, query
+and header values — carry `[RequiresDynamicCode]` and `[RequiresUnreferencedCode]`. Calling one from a
+project that publishes Native AOT or enables trimming produces a build warning at the call site. Use the
+binder overload of the same name instead. Verify your own publish as well, since the serializer and
+transport you configure have their own requirements.
 :::
 
 ### GET Endpoints
@@ -213,7 +262,7 @@ In addition to the endpoint routing extensions above, the package provides termi
 ```csharp ignore
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
-// Query — 200 OK with value (async, chains from Task<IMessageResult<T>>)
+// Query — 200 OK with value (async, chains from the dispatcher's ValueTask<MessageResult<T>>)
 app.MapGet("/orders/{id}", (Guid id, IDispatcher dispatcher, CancellationToken ct) =>
     dispatcher
         .DispatchAsync<GetOrderAction, Order>(new GetOrderAction(id), ct)
@@ -238,11 +287,11 @@ app.MapDelete("/orders/{id}", (Guid id, IDispatcher dispatcher, CancellationToke
 
 | Method | Input | HTTP Response |
 |--------|-------|---------------|
-| `ToApiResult()` | `Task<IMessageResult>` | 202 Accepted |
-| `ToApiResult<T>()` | `Task<IMessageResult<T>>` | 200 OK with value |
-| `ToNoContentResult()` | `IMessageResult` or `Task<IMessageResult>` | 204 No Content |
-| `ToCreatedResult<T>(location)` | `IMessageResult<T>` or `Task<IMessageResult<T>>` | 201 Created |
-| `ToCreatedResult<T>(factory)` | `Task<IMessageResult<T>>` | 201 Created (dynamic) |
+| `ToApiResult()` | `ValueTask<IMessageResult>` or `Task<IMessageResult>` | 202 Accepted |
+| `ToApiResult<T>()` | `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 200 OK with value |
+| `ToNoContentResult()` | `IMessageResult`, `ValueTask<IMessageResult>` or `Task<IMessageResult>` | 204 No Content |
+| `ToCreatedResult<T>(location)` | `IMessageResult<T>`, `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 201 Created |
+| `ToCreatedResult<T>(factory)` | `ValueTask<MessageResult<T>>` or `Task<IMessageResult<T>>` | 201 Created (dynamic) |
 | `ToHttpResult()` | `IMessageResult` or `IMessageResult<T>` | 202 or 200 (sync) |
 
 All terminal operators use the same ProblemDetails-aware failure mapping described above.

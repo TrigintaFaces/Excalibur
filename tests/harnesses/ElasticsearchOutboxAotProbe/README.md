@@ -69,14 +69,14 @@ and stable native product hashes after execution. Binary existence alone is not
 a pass. These are fresh run-local directories, not reused harness obj/bin output.
 
 The runner propagates every nonzero native process exit and requires exactly one
-of each case marker plus `PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=5`.
+of each case marker plus `PROBE-COMPLETE ElasticsearchOutboxAotProbe checks=4`.
 Successful container startup or publication alone cannot pass it. The checks are:
 
 1. Primitive prepared-byte public Stage/GetUnsent with all routing fields and SequenceNumber=7.
 2. Generated Unicode custom-header public Stage/GetUnsent, preserving structured JSON.
-3. Missing-type refusal by the exact SDK source serializer of the owned client.
-4. Public staging refusal with an identifiable missing-metadata exception.
-5. Real HTTP404 `found:false` for that rejected document id.
+3. Public staging refusal with an identifiable missing-metadata exception. The store serializes its own
+   document, so the refusal is the store's; the owned client's source serializer takes no part.
+4. Real HTTP404 `found:false` for that rejected document id.
 
 The HTTP lookup is a read-only no-accept oracle; it does not replace public
 provider mutation/drain calls. No legacy POCO Enqueue, raw SDK mutation, private

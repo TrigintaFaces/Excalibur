@@ -316,6 +316,39 @@ public abstract class ActivityGroupGrantReplaceShould : IAsyncLifetime
 		new(Enumerable.Range(0, SnapshotSize)
 			.Select(i => Entry("t", $"{prefix}-{i}", ActivityGroupType)));
 
+	/// <summary>
+	/// An activity-group grant is a grant row the grant store reads and revokes: written through
+	/// <c>InsertActivityGroupGrantAsync</c>, it is returned by <c>GetAllGrantsAsync</c> and removed by
+	/// <c>DeleteGrantAsync</c> addressed by its four key terms. Separation of duties depends on both halves: it reads a
+	/// user's grants through the grant store, and revokes an activity-group grant it has just written there.
+	/// </summary>
+	/// <remarks>
+	/// LIVENESS partner: a grant of the same qualifier under another grant type is left in place, so a delete that
+	/// ignored the grant type would fail here.
+	/// </remarks>
+	[Fact]
+	public async Task ReadAndRevokeAnActivityGroupGrantThroughTheGrantStore()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var (store, db) = CreateStore();
+		using var ownedDb = db;
+		var grants = store.ShouldBeAssignableTo<IGrantStore>()!;
+
+		await SeedAsync(store, "user-1", "Billing", ActivityGroupType, ct);
+		await SeedAsync(store, "user-1", "Billing", OtherType, ct);
+
+		(await grants.GetAllGrantsAsync("user-1", ct))
+			.ShouldContain(static g => g.GrantType == ActivityGroupType && g.Qualifier == "Billing",
+				"the grant store reads activity-group grants");
+
+		// The count is "rows affected", which the relational stores report including the history row they write.
+		(await grants.DeleteGrantAsync("user-1", "acme", ActivityGroupType, "Billing", "revoker", DateTimeOffset.UtcNow, ct))
+			.ShouldBeGreaterThan(0);
+
+		(await QualifiersAsync("user-1", ActivityGroupType, ct)).ShouldBeEmpty("the activity-group grant is revoked");
+		(await QualifiersAsync("user-1", OtherType, ct)).ShouldBe(["Billing"]);
+	}
+
 	private static Task SeedAsync(
 		IActivityGroupGrantStore store,
 		string userId,

@@ -434,16 +434,19 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 
 		lock (_stateLock)
 		{
-			// The term, not the status, is what separates this caller from the one that replaced it. At this
-			// instant the entry is legitimately Processing either way; only the expiry says whose.
-			if (!HoldsLease(key, lease) || !_entries.TryGetValue(key, out var entry))
+			// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the
+			// processed mark is recorded by whoever finishes. Removing the lease leaves the successor no term
+			// its own failure could clear the mark with.
+			if (!_entries.TryGetValue(key, out var entry))
 			{
-				_logger.LogDebug("Lease-fenced complete rejected (term lapsed) for message {MessageId} and handler {HandlerType}",
-					messageId, handlerType);
 				return new ValueTask<bool>(false);
 			}
 
-			entry.MarkProcessed();
+			if (entry.Status != InboxStatus.Processed)
+			{
+				entry.MarkProcessed();
+			}
+
 			_ = _leases.Remove(key);
 		}
 

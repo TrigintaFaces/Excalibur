@@ -155,6 +155,9 @@ internal static class DataDynamoDbEventId
 	/// <summary>In-catch durable prefix-confirm failed after a handler error; logged, original handler exception preserved.</summary>
 	public const int CdcPrefixConfirmFailedAfterHandlerError = 103428;
 
+	/// <summary>CDC shard position was trimmed from the stream; the configured recovery strategy reopened the shard.</summary>
+	public const int CdcStalePositionRecovered = 103429;
+
 	// ========================================
 	// 103440-103459: CDC State Store
 	// ========================================

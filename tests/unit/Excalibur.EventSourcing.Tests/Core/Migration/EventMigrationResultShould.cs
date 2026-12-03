@@ -6,42 +6,26 @@ using Excalibur.EventSourcing.Migration;
 namespace Excalibur.EventSourcing.Tests.Core.Migration;
 
 [Trait("Category", "Unit")]
-[Trait("Component", "EventSourcing")]
+[Trait("Component", "Core")]
 public sealed class EventMigrationResultShould
 {
 	[Fact]
-	public void ExposeAllProperties()
+	public void SumItsPlans()
 	{
-		var errors = new List<string> { "error1" };
-		var result = new EventMigrationResult(100, 5, 3, false, errors);
+		var plan = new MigrationPlan("Order", "a", "b");
+		var sut = new EventMigrationResult(
+			[
+				new MigrationPlanResult(plan, MigrationPlanOutcome.Completed, 5, 2, 1, 7, 6, null),
+				new MigrationPlanResult(plan, MigrationPlanOutcome.Unknown, 10, 20, 30, 59, 29, "lost"),
+			],
+			IsDryRun: false);
 
-		result.EventsMigrated.ShouldBe(100);
-		result.EventsSkipped.ShouldBe(5);
-		result.StreamsMigrated.ShouldBe(3);
-		result.IsDryRun.ShouldBeFalse();
-		result.Errors.Count.ShouldBe(1);
+		sut.EventsAppended.ShouldBe(15);
+		sut.EventsAlreadyInTarget.ShouldBe(22);
+		sut.EventsSkipped.ShouldBe(31);
 	}
 
 	[Fact]
-	public void SupportDryRunFlag()
-	{
-		var result = new EventMigrationResult(0, 0, 0, true, []);
-		result.IsDryRun.ShouldBeTrue();
-	}
-
-	[Fact]
-	public void SupportEmptyErrors()
-	{
-		var result = new EventMigrationResult(50, 0, 1, false, []);
-		result.Errors.ShouldBeEmpty();
-	}
-
-	[Fact]
-	public void SupportRecordEquality()
-	{
-		var errors = Array.Empty<string>().ToList().AsReadOnly();
-		var a = new EventMigrationResult(10, 2, 1, false, errors);
-		var b = new EventMigrationResult(10, 2, 1, false, errors);
-		a.ShouldBe(b);
-	}
+	public void DefaultAnOutcomeToNotRunRatherThanToSuccess() =>
+		default(MigrationPlanOutcome).ShouldBe(MigrationPlanOutcome.NotRun);
 }

@@ -182,6 +182,7 @@ public sealed class ErasureServiceExecutionWorkflowShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 		SetupNoLegalHolds();
 
 		var sut = CreateSut();
@@ -533,6 +534,7 @@ public sealed class ErasureServiceExecutionWorkflowShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 
 		A.CallTo(() => _dataInventoryService.DiscoverAsync(
 				A<string>._, DataSubjectIdType.Hash, A<string?>._, A<CancellationToken>._))
@@ -547,7 +549,7 @@ public sealed class ErasureServiceExecutionWorkflowShould
 	private void SetupNoLegalHolds()
 	{
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = false,

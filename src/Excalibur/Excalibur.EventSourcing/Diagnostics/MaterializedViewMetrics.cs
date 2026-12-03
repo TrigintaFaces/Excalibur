@@ -43,27 +43,40 @@ public sealed class MaterializedViewMetrics : IDisposable
 
 	private readonly Lock _stateLock = new();
 
+	/// <summary>The clock elapsed time is measured against, so a host can test its staleness threshold.</summary>
+	private readonly TimeProvider _timeProvider;
+
 	private readonly Dictionary<string, ViewState> _viewStates = new();
 	private long _totalRefreshAttempts;
 	private long _totalRefreshFailures;
 	private volatile bool _disposed;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="MaterializedViewMetrics"/> class.
-	/// </summary>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by this class and disposed in Dispose()")]
-	public MaterializedViewMetrics()
-		: this(new Meter(MeterName))
-	{
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="MaterializedViewMetrics"/> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
 	/// <param name="meterFactory"> The meter factory for DI-managed meter lifecycle. </param>
 	public MaterializedViewMetrics(IMeterFactory meterFactory)
-		: this(meterFactory?.Create(MeterName) ?? throw new ArgumentNullException(nameof(meterFactory)))
+		: this(
+			CreateMeter(meterFactory),
+			TimeProvider.System)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="MaterializedViewMetrics"/> class using an
+	/// <see cref="IMeterFactory"/> for DI-managed meter lifecycle, measuring elapsed time against the
+	/// supplied clock.
+	/// </summary>
+	/// <param name="meterFactory"> The meter factory for DI-managed meter lifecycle. </param>
+	/// <param name="timeProvider">The clock staleness is measured against.</param>
+	/// <remarks>
+	/// Staleness feeds a health check that reports Degraded past a configured threshold. Measuring it
+	/// against an injected clock is what lets a host test that threshold without sleeping.
+	/// </remarks>
+	public MaterializedViewMetrics(IMeterFactory meterFactory, TimeProvider timeProvider)
+		: this(
+			CreateMeter(meterFactory),
+			timeProvider)
 	{
 	}
 
@@ -72,8 +85,20 @@ public sealed class MaterializedViewMetrics : IDisposable
 	/// </summary>
 	/// <param name="meter">The meter to use for metrics.</param>
 	internal MaterializedViewMetrics(Meter meter)
+		: this(meter, TimeProvider.System)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="MaterializedViewMetrics"/> class with a custom meter
+	/// and clock.
+	/// </summary>
+	/// <param name="meter">The meter to use for metrics.</param>
+	/// <param name="timeProvider">The clock staleness is measured against.</param>
+	internal MaterializedViewMetrics(Meter meter, TimeProvider timeProvider)
 	{
 		_meter = meter ?? throw new ArgumentNullException(nameof(meter));
+		_timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
 		_refreshDuration = _meter.CreateHistogram<double>(
 			"materialized_view.refresh.duration",
@@ -123,7 +148,7 @@ public sealed class MaterializedViewMetrics : IDisposable
 			_totalRefreshAttempts++;
 			_viewStates[viewName] = new ViewState(
 				IsHealthy: true,
-				LastRefreshUtc: DateTimeOffset.UtcNow,
+				LastRefreshUtc: _timeProvider.GetUtcNow(),
 				EventsProcessed: eventsProcessed);
 		}
 	}
@@ -199,7 +224,7 @@ public sealed class MaterializedViewMetrics : IDisposable
 				return 0;
 			}
 
-			var now = DateTimeOffset.UtcNow;
+			var now = _timeProvider.GetUtcNow();
 			double maxStaleness = 0;
 
 			foreach (var state in _viewStates.Values)
@@ -254,7 +279,7 @@ public sealed class MaterializedViewMetrics : IDisposable
 
 	private IEnumerable<Measurement<double>> GetStalenessObservations()
 	{
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 		List<Measurement<double>> results;
 
 		lock (_stateLock)
@@ -299,8 +324,15 @@ public sealed class MaterializedViewMetrics : IDisposable
 			return;
 		}
 
+		// The meter is not disposed here: it comes from the container's meter factory, which owns it and
+		// disposes it with the container.
 		_disposed = true;
-		_meter.Dispose();
+	}
+
+	private static Meter CreateMeter(IMeterFactory meterFactory)
+	{
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		return meterFactory.Create(MeterName);
 	}
 
 	private sealed record ViewState(bool IsHealthy, DateTimeOffset? LastRefreshUtc, int EventsProcessed);

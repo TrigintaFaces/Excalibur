@@ -30,6 +30,9 @@ observations do not certify the entire rebuilt checkout or NativeAOT performance
 
 | Operation | Mean | Allocated | Source |
 |-----------|---------|-----------|-------|
+| Single command dispatch | ~76 ns | 48 B | Measured 2 December 2026, default registration, transient handler |
+| Single command dispatch, singleton promotion configured | ~63 ns | 24 B | Measured 2 December 2026, default registration |
+| Typed query dispatch, default pipeline | ~90 ns | 48 B | Measured 2 December 2026, default registration, transient handler |
 | Single command dispatch | ~65 ns | 96 B | Historical observation, 19 October 2026 |
 | Typed query dispatch, default pipeline | ~136 ns | 288 B | Historical observation, 19 October 2026 |
 | Untyped query dispatch completion | 63.7 ns | 192 B | September 2026 epoch; returned-payload parity unverified |
@@ -37,7 +40,7 @@ observations do not certify the entire rebuilt checkout or NativeAOT performance
 
 Historical pipeline stage execution and parity remain unverified. Current-source
 controls found that profile selection cleared the Dispatch stages; corrected setup
-is a separate workload epoch (`artifacts/benchmarks/current-refresh-20261101/pipeline-fixture-fix-evidence-r1.json`).
+is a separate workload epoch.
 
 Only the untyped query and nominal three-middleware rows come from the WarmPath comparison epoch of 2026-09-05
 (`benchmarks/baselines/net10.0/dispatch-comparative-20260905/results/`): respectively
@@ -48,8 +51,12 @@ handler response. See the separate
 [October 19 observations](../performance/competitor-comparison.md#current-query-observations-19-october-2026)
 for payload-verified response APIs; their results do not replace this historical epoch.
 
-**Measure allocation in the consuming application.** Dispatch supports ambient message context
-for nested causation, correlation, tenant and user propagation. Earlier diagnostic notes attributed
+**Measure allocation in the consuming application.** The ambient message context is opt-in
+(`services.AddMessageContextAccessor()`); a host that has not registered it publishes nothing per
+dispatch. Measured in a Release build under the unit-test host, with singleton handlers that complete
+synchronously, a command and a typed query each allocate 0 B per dispatch without the accessor and
+160 B (on a caller's context) or 184 B (no context passed) with it. Tenant and authorization middleware and scoped handlers add their own
+allocations and were not part of that measurement. Earlier diagnostic notes attributed
 72 B of a 96 B command result to ambient-context publication and reported approximately 160 B
 with one additional `AsyncLocal` value and 992 B with fifteen. That attribution and scaling
 have not been re-established for the current source and runtime; they do not prove a fixed

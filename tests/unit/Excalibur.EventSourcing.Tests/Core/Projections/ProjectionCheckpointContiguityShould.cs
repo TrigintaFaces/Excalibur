@@ -81,13 +81,13 @@ public sealed class ProjectionCheckpointContiguityShould
 			{
 				if (Interlocked.Increment(ref readCount) == 1)
 				{
-					return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { stored });
+					return new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { stored }).AtTheirPositions());
 				}
 
 				// With one registration and one background driver, another read follows completion
 				// (or rejection) of the first page, including its awaited checkpoint operation.
 				firstPageCompleted.TrySetResult();
-				return new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+				return new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		var eventSerializer = A.Fake<IEventSerializer>();

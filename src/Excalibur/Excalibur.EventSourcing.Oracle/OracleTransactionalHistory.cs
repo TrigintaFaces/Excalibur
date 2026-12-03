@@ -16,7 +16,7 @@ internal static class OracleTransactionalHistory
         var rows = await transaction.Connection.QueryAsync<EventRow>(new CommandDefinition($"""
             SELECT EVENTID AS EventId, AGGREGATEID AS AggregateId, AGGREGATETYPE AS AggregateType,
                    EVENTTYPE AS EventType, EVENTDATA AS EventData, METADATA AS Metadata,
-                   VERSION AS Version, EVENTTIMESTAMP AS "Timestamp"
+                   VERSION AS Version, EVENTTIMESTAMP AS "Timestamp", POSITION AS Position
             FROM {table}
             WHERE AGGREGATEID = :Id AND AGGREGATETYPE = :Type
               AND COALESCE(TENANTID, :Untenanted) = :Tenant
@@ -24,9 +24,10 @@ internal static class OracleTransactionalHistory
             """, new { Id = aggregateId, Type = aggregateType, Untenanted = KeyedTenantPartition.Untenanted.TenantId, Tenant = tenant },
             transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
         return rows.Select(row => new StoredEvent(row.EventId, row.AggregateId, row.AggregateType, row.EventType,
-            row.EventData, row.Metadata, (long)row.Version, row.Timestamp.ToUniversalTime()) { TenantId = tenant }).ToArray();
+            row.EventData, row.Metadata, (long)row.Version, row.Timestamp.ToUniversalTime())
+            { TenantId = tenant, GlobalPosition = (long)row.Position }).ToArray();
     }
 
     private sealed record EventRow(string EventId, string AggregateId, string AggregateType, string EventType,
-        byte[]? EventData, byte[]? Metadata, decimal Version, DateTimeOffset Timestamp);
+        byte[]? EventData, byte[]? Metadata, decimal Version, DateTimeOffset Timestamp, decimal Position);
 }

@@ -98,7 +98,7 @@ services.AddDispatch(dispatch =>
 {
     dispatch.UseRabbitMQ(rmq =>
     {
-        rmq.ConnectionString("amqps://guest:guest@localhost:5671/")
+        rmq.ConnectionString("amqps://orders:orders@localhost:5671/")
            .ConfigureExchange(ex => ex.Name("dispatch.events").Type(RabbitMQExchangeType.Topic));
     });
 });

@@ -27,6 +27,14 @@ namespace Excalibur.Compliance;
 /// it is released, which is the indefinite hold and the commonest kind.
 /// </para>
 /// <para>
+/// <b>The instant an in-force member takes bounds LAPSE only; it is not a point-in-time view.</b> Whether a
+/// hold exists is answered from the store as it stands when the member is called, so a hold created after
+/// the supplied instant is still returned when it is neither released nor lapsed at that instant. An
+/// implementation must not filter on <see cref="LegalHold.CreatedAt"/> against the instant: a caller that
+/// re-checks before an irreversible act passes the instant its operation began, and a creation-time filter
+/// would hide every hold placed since.
+/// </para>
+/// <para>
 /// <b>A member's predicate follows from the question it asks</b>, so this is not a rule that every
 /// statement carries an expiry term. The in-force members ask "not released AND not lapsed";
 /// <see cref="GetExpiredHoldsAsync"/> asks the complementary question, "not released AND lapsed", and

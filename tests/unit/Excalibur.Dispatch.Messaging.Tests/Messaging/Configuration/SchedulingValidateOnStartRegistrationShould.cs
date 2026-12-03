@@ -44,48 +44,8 @@ public sealed class SchedulingValidateOnStartRegistrationShould
 		var value = options.Value;
 
 		// Assert - defaults should pass validation
-		value.HeavyOperationMultiplier.ShouldBe(2.0);
-		value.ComplexOperationMultiplier.ShouldBe(1.5);
 		value.Adaptive.AdaptiveTimeoutPercentile.ShouldBe(95);
 		value.Adaptive.MinimumSampleSize.ShouldBe(50);
-	}
-
-	[Fact]
-	public void InvalidHeavyOperationMultiplier_ThrowsOnResolve()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		_ = services.AddTimeAwareScheduling(opts =>
-		{
-			opts.HeavyOperationMultiplier = 0.5; // Violates [Range(1.0, 5.0)]
-		});
-
-		// Act
-		using var provider = services.BuildServiceProvider();
-		var options = provider.GetRequiredService<IOptions<TimeAwareSchedulerOptions>>();
-
-		// Assert
-		_ = Should.Throw<OptionsValidationException>(() => _ = options.Value);
-	}
-
-	[Fact]
-	public void InvalidComplexOperationMultiplier_ThrowsOnResolve()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		_ = services.AddTimeAwareScheduling(opts =>
-		{
-			opts.ComplexOperationMultiplier = 4.0; // Violates [Range(1.0, 3.0)]
-		});
-
-		// Act
-		using var provider = services.BuildServiceProvider();
-		var options = provider.GetRequiredService<IOptions<TimeAwareSchedulerOptions>>();
-
-		// Assert
-		_ = Should.Throw<OptionsValidationException>(() => _ = options.Value);
 	}
 
 	[Fact]
@@ -122,8 +82,6 @@ public sealed class SchedulingValidateOnStartRegistrationShould
 
 		_ = services.AddTimeAwareScheduling(opts =>
 		{
-			opts.HeavyOperationMultiplier = 3.0;
-			opts.ComplexOperationMultiplier = 2.0;
 			opts.Adaptive.AdaptiveTimeoutPercentile = 90;
 			opts.Adaptive.MinimumSampleSize = 100;
 			opts.Adaptive.MaxTimeoutEscalations = 5;
@@ -134,8 +92,6 @@ public sealed class SchedulingValidateOnStartRegistrationShould
 		var options = provider.GetRequiredService<IOptions<TimeAwareSchedulerOptions>>().Value;
 
 		// Assert
-		options.HeavyOperationMultiplier.ShouldBe(3.0);
-		options.ComplexOperationMultiplier.ShouldBe(2.0);
 		options.Adaptive.AdaptiveTimeoutPercentile.ShouldBe(90);
 		options.Adaptive.MinimumSampleSize.ShouldBe(100);
 		options.Adaptive.MaxTimeoutEscalations.ShouldBe(5);

@@ -8,7 +8,7 @@ using Tests.Shared.Categories;
 namespace Excalibur.Dispatch.Transport.Tests.Kafka.Transport.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="IKafkaProducerBuilder"/>.
+/// Unit tests for <see cref="KafkaProducerBuilder"/>.
 /// Part of S472.2 - AddKafkaTransport single entry point (Sprint 472).
 /// </summary>
 [Trait("Category", TestCategories.Unit)]

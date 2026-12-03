@@ -100,7 +100,7 @@ mongo.BindConfiguration("MongoDB:Data");
 | Saga | `saga.UseMongoDB(mongo => ...)` | `IMongoDBSagaBuilder` |
 | Inbox | `inbox.UseMongoDB(mongo => ...)` | `IMongoDBInboxBuilder` |
 | Outbox | `outbox.UseMongoDB(mongo => ...)` | `IMongoDBOutboxBuilder` |
-| CDC | `cdc.UseMongoDB(mongo => ...)` | `IMongoDbCdcBuilder` |
+| CDC | `cdc.UseMongoDB(mongo => ...)` | `MongoDbCdcBuilder` |
 | Leader Election | `le.UseMongoDB(resourceName, mongo => ...)` | `IMongoDBLeaderElectionBuilder` |
 
 ### Legacy Registration Methods

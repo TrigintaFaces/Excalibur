@@ -17,7 +17,6 @@ public sealed class DispatchMetricsShould : IDisposable
 
 	public void Dispose()
 	{
-		_metrics?.Dispose();
 	}
 
 	#region Constructor Tests
@@ -26,7 +25,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void CreateMeterOnConstruction()
 	{
 		// Arrange & Act
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Assert
 		_metrics.Meter.ShouldNotBeNull();
@@ -36,7 +35,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void UseMeterName()
 	{
 		// Arrange & Act
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Assert
 		_metrics.Meter.Name.ShouldBe(DispatchMetrics.MeterName);
@@ -57,7 +56,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageProcessed_WithBasicParameters()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageProcessed("TestMessage", "TestHandler");
@@ -67,7 +66,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageProcessed_WithAdditionalTags()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageProcessed(
@@ -81,7 +80,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageProcessed_WithEmptyTags()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageProcessed("TestMessage", "TestHandler");
@@ -91,7 +90,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageProcessed_ThrowsOnNullTags()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() =>
@@ -106,7 +105,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordProcessingDuration_WithSuccessTrue()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordProcessingDuration(150.5, "TestMessage", true);
@@ -116,7 +115,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordProcessingDuration_WithSuccessFalse()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordProcessingDuration(500.0, "TestMessage", false);
@@ -126,7 +125,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordProcessingDuration_WithZeroDuration()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordProcessingDuration(0.0, "FastMessage", true);
@@ -136,7 +135,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordProcessingDuration_WithLargeDuration()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordProcessingDuration(60000.0, "SlowMessage", true);
@@ -150,7 +149,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessagePublished_WithValidParameters()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessagePublished("OrderCreated", "orders-queue");
@@ -160,7 +159,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessagePublished_WithDifferentDestinations()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessagePublished("Event1", "queue-a");
@@ -176,7 +175,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageFailed_WithValidParameters()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageFailed("TestMessage", "TimeoutException", 1);
@@ -186,7 +185,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageFailed_WithZeroRetryAttempt()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageFailed("TestMessage", "ValidationException", 0);
@@ -196,7 +195,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageFailed_WithMultipleRetryAttempts()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageFailed("TestMessage", "TransientException", 1);
@@ -212,7 +211,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void RecordMessageFailed_WithVariousErrorTypes(string errorType)
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.RecordMessageFailed("TestMessage", errorType, 1);
@@ -226,7 +225,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void UpdateActiveSessions_WithZero()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.UpdateActiveSessions(0);
@@ -236,7 +235,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void UpdateActiveSessions_WithPositiveValue()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.UpdateActiveSessions(100);
@@ -246,7 +245,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void UpdateActiveSessions_WithChangingValues()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - Should not throw
 		_metrics.UpdateActiveSessions(10);
@@ -260,35 +259,23 @@ public sealed class DispatchMetricsShould : IDisposable
 	#region Dispose Tests
 
 	[Fact]
-	public void ImplementIDisposable()
+	public void NotImplementIDisposable_BecauseTheFactoryOwnsTheMeter()
 	{
 		// Arrange
-		var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Assert
-		metrics.ShouldBeAssignableTo<IDisposable>();
-	}
-
-	[Fact]
-	public void DisposeWithoutError()
-	{
-		// Arrange
-		var metrics = new DispatchMetrics();
-
-		// Act & Assert - Should not throw
-		metrics.Dispose();
+		metrics.ShouldNotBeAssignableTo<IDisposable>("the meter factory owns the meter, so DispatchMetrics holds nothing to dispose");
 	}
 
 	[Fact]
 	public void ImplementIDispatchMetrics()
 	{
 		// Arrange
-		var metrics = new DispatchMetrics();
+		var metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Assert
 		metrics.ShouldBeAssignableTo<IDispatchMetrics>();
-
-		metrics.Dispose();
 	}
 
 	#endregion
@@ -299,7 +286,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void SupportCompleteMessageProcessingWorkflow()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - Simulate a complete message processing workflow
 		_metrics.UpdateActiveSessions(1);
@@ -315,7 +302,7 @@ public sealed class DispatchMetricsShould : IDisposable
 	public void SupportFailedMessageWorkflow()
 	{
 		// Arrange
-		_metrics = new DispatchMetrics();
+		_metrics = new DispatchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - Simulate a failed message processing workflow
 		_metrics.UpdateActiveSessions(1);

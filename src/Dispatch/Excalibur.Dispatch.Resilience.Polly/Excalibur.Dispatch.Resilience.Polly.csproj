@@ -6,6 +6,7 @@
     <Description>Polly-based resilience patterns for the Excalibur framework (circuit breaker, retry, timeout).</Description>
     <PackageTags>dispatch;resilience;polly;circuit-breaker;retry;timeout</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Update="Resources.resx">
@@ -20,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Polly" />
+    <PackageReference Include="Polly.Extensions" />
     <PackageReference Include="System.Threading.RateLimiting" />
   </ItemGroup>
   <ItemGroup>

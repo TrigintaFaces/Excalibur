@@ -35,14 +35,16 @@ internal sealed class AwsSchedulerOptionsValidator : IValidateOptions<AwsSchedul
 			failures.Add($"{nameof(AwsSchedulerOptions.ScheduleGroup)} is required.");
 		}
 
-		if (options.MaximumEventAgeInSeconds < 1)
+		// The service's own limits for a schedule's retry policy. Checked here because both values are now sent
+		// on every schedule, so one outside the range would otherwise fail on the first job scheduled.
+		if (options.MaximumEventAgeInSeconds is < 60 or > 86400)
 		{
-			failures.Add($"{nameof(AwsSchedulerOptions.MaximumEventAgeInSeconds)} must be greater than zero.");
+			failures.Add($"{nameof(AwsSchedulerOptions.MaximumEventAgeInSeconds)} must be between 60 and 86400.");
 		}
 
-		if (options.RetryPolicyMaximumRetryAttempts < 0)
+		if (options.RetryPolicyMaximumRetryAttempts is < 0 or > 185)
 		{
-			failures.Add($"{nameof(AwsSchedulerOptions.RetryPolicyMaximumRetryAttempts)} must not be negative.");
+			failures.Add($"{nameof(AwsSchedulerOptions.RetryPolicyMaximumRetryAttempts)} must be between 0 and 185.");
 		}
 
 		return failures.Count > 0 ? ValidateOptionsResult.Fail(failures) : ValidateOptionsResult.Success;

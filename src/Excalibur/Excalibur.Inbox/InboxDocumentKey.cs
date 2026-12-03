@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch;
+
 using System.Buffers;
 using System.Text;
 
@@ -73,7 +75,19 @@ internal static class InboxDocumentKey
 		ThrowIfNotWellFormed(messageId, nameof(messageId));
 		ThrowIfNotWellFormed(handlerType, nameof(handlerType));
 
-		return $"{Uri.EscapeDataString(tenantId)}:{Uri.EscapeDataString(messageId)}:{Uri.EscapeDataString(handlerType)}";
+		// CONVERGED ON SegmentedKey, which four of the six inbox providers already used. This type used to
+		// percent-encode and join with ':' -- also injective, also self-consistent, and a SECOND scheme for
+		// the same job. The package claims this composition has one definition rather than a copy per store,
+		// and that claim was false while two existed: ElasticSearch and Firestore composed here while
+		// Cosmos, MongoDB, DynamoDB and Redis composed with SegmentedKey.
+		//
+		// Converging makes the claim TRUE rather than softening the claim to match the code. It is NOT
+		// free: the two schemes produce different bytes for any term outside the RFC 3986 unreserved set,
+		// so an ElasticSearch or Firestore inbox carries dedup keys under the old encoding and will not
+		// recognise them under the new one. The consequence is bounded and one-time -- messages still
+		// in-flight across that upgrade can be delivered a second time, which at-least-once already permits
+		// and which handlers are required to tolerate. It is disclosed rather than migrated.
+		return SegmentedKey.Compose(tenantId, messageId, handlerType);
 	}
 
 	/// <summary>

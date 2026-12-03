@@ -51,6 +51,7 @@ services:
       - "1434:1433"
     volumes:
       - sqlserver-eventstore-data:/var/opt/mssql
+      - ../../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts:/canonical:ro
     healthcheck:
       test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "YourStrong@Passw0rd" -Q "SELECT 1" -C || exit 1
       interval: 10s

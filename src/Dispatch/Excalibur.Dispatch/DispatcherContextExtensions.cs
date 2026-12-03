@@ -14,14 +14,14 @@ namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Extension methods for <see cref="IDispatcher" /> that provide context-aware dispatch operations.
-/// These methods automatically use the current ambient context or create a new one if none exists.
+/// Each starts a new root message, or a child of the running dispatch on a host that registered the ambient context.
 /// </summary>
 public static class DispatcherContextExtensions
 {
 	private static readonly ConditionalWeakTable<IDispatcher, ContextFactoryHolder> ContextFactoryCache = new();
 
 	/// <summary>
-	/// Dispatches a message using the current ambient context or a new context if none exists.
+	/// Dispatches a message as a new root, or as a child of the running dispatch on a host that registered the ambient context.
 	/// </summary>
 	/// <typeparam name="TMessage">The type of message to dispatch.</typeparam>
 	/// <param name="dispatcher">The dispatcher instance.</param>
@@ -30,20 +30,21 @@ public static class DispatcherContextExtensions
 	/// <returns>A task representing the dispatch result.</returns>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="dispatcher" /> is null.</exception>
 	/// <remarks>
-	/// When called from within a handler (where an ambient context exists), this method dispatches a
-	/// <b>child</b> by default — a fresh <see cref="IMessageContext.MessageId"/> with
-	/// <see cref="IMessageContext.CausationId"/> set to the parent's message id, propagating correlation,
-	/// identity, and routing — mirroring <c>Activity</c>/OpenTelemetry <c>StartActivity</c>. For top-level
-	/// dispatches (no ambient context) a fresh root context is created. To deliberately reuse the same
-	/// context instead of childing, pass it explicitly to the
+	/// What this call means depends on whether the host registered the ambient context with
+	/// <c>services.AddMessageContextAccessor()</c>.
+	/// <list type="bullet">
+	/// <item>Registered, and called while a dispatch is running: the message is a <b>child</b> of that dispatch,
+	/// with a fresh <see cref="IMessageContext.MessageId"/>, <see cref="IMessageContext.CausationId"/> set to the
+	/// parent's message id, and correlation, identity and routing carried over.</item>
+	/// <item>Not registered, or called outside any dispatch: the message starts a new <b>root</b>. Inside a handler
+	/// on such a host, dispatch a child by passing <c>context.CreateChildContext()</c>. Create the child before
+	/// the handler returns: afterwards the handler's context may already belong to another message.</item>
+	/// </list>
+	/// To run a message on an existing context instead, pass that context explicitly to the
 	/// <see cref="IDispatcher.DispatchAsync{TMessage}(TMessage, IMessageContext, CancellationToken)"/> overload.
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Dispatch selects AOT-safe handler invocation (HandlerInvokerAot) when dynamic code is not supported.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Dispatch selects AOT-safe handler invocation (HandlerInvokerAot) when dynamic code is not supported.")]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static Task<IMessageResult> DispatchAsync<TMessage>(
+	public static ValueTask<IMessageResult> DispatchAsync<TMessage>(
 		this IDispatcher dispatcher,
 		TMessage message,
 		CancellationToken cancellationToken)
@@ -65,7 +66,7 @@ public static class DispatcherContextExtensions
 		}
 
 		var rented = factory.CreateContext();
-		Task<IMessageResult> dispatchTask;
+		ValueTask<IMessageResult> dispatchTask;
 		try
 		{
 			dispatchTask = dispatcher.DispatchAsync(message, rented, cancellationToken);
@@ -85,8 +86,8 @@ public static class DispatcherContextExtensions
 	}
 
 	/// <summary>
-	/// Dispatches an action and returns the response using the current ambient context or a new context if
-	/// none exists.
+	/// Dispatches an action and returns its response, as a new root or as a child of the running dispatch on a
+	/// host that registered the ambient context.
 	/// </summary>
 	/// <typeparam name="TMessage">The type of action to dispatch.</typeparam>
 	/// <typeparam name="TResponse">The type of response expected.</typeparam>
@@ -96,20 +97,21 @@ public static class DispatcherContextExtensions
 	/// <returns>A task representing the dispatch result with response.</returns>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="dispatcher" /> is null.</exception>
 	/// <remarks>
-	/// When called from within a handler (where an ambient context exists), this method dispatches a
-	/// <b>child</b> by default — a fresh <see cref="IMessageContext.MessageId"/> with
-	/// <see cref="IMessageContext.CausationId"/> set to the parent's message id, propagating correlation,
-	/// identity, and routing — mirroring <c>Activity</c>/OpenTelemetry <c>StartActivity</c>. For top-level
-	/// dispatches (no ambient context) a fresh root context is created. To deliberately reuse the same
-	/// context instead of childing, pass it explicitly to the
+	/// What this call means depends on whether the host registered the ambient context with
+	/// <c>services.AddMessageContextAccessor()</c>.
+	/// <list type="bullet">
+	/// <item>Registered, and called while a dispatch is running: the message is a <b>child</b> of that dispatch,
+	/// with a fresh <see cref="IMessageContext.MessageId"/>, <see cref="IMessageContext.CausationId"/> set to the
+	/// parent's message id, and correlation, identity and routing carried over.</item>
+	/// <item>Not registered, or called outside any dispatch: the message starts a new <b>root</b>. Inside a handler
+	/// on such a host, dispatch a child by passing <c>context.CreateChildContext()</c>. Create the child before
+	/// the handler returns: afterwards the handler's context may already belong to another message.</item>
+	/// </list>
+	/// To run a message on an existing context instead, pass that context explicitly to the
 	/// <see cref="IDispatcher.DispatchAsync{TMessage, TResponse}(TMessage, IMessageContext, CancellationToken)"/> overload.
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Dispatch selects AOT-safe handler invocation (HandlerInvokerAot) when dynamic code is not supported.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Dispatch selects AOT-safe handler invocation (HandlerInvokerAot) when dynamic code is not supported.")]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static Task<IMessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
+	public static ValueTask<MessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
 		this IDispatcher dispatcher,
 		TMessage message,
 		CancellationToken cancellationToken)
@@ -131,7 +133,7 @@ public static class DispatcherContextExtensions
 		}
 
 		var rented = factory.CreateContext();
-		Task<IMessageResult<TResponse>> dispatchTask;
+		ValueTask<MessageResult<TResponse>> dispatchTask;
 		try
 		{
 			dispatchTask = dispatcher.DispatchAsync<TMessage, TResponse>(message, rented, cancellationToken);
@@ -170,29 +172,24 @@ public static class DispatcherContextExtensions
 	/// </code>
 	/// </para>
 	/// <para>
-	/// <b>Performance:</b> The first call per concrete message type incurs a one-time reflection
-	/// cost to build a cached delegate. Subsequent calls use the cached delegate with near-zero
-	/// overhead. When the <c>Excalibur.Dispatch.SourceGenerators</c> package is referenced, the
-	/// source generator emits concrete typed overloads that shadow this method via C# overload
-	/// resolution, providing zero-reflection dispatch with full AOT compatibility.
+	/// <b>Performance:</b> No reflection and no runtime code generation: the call dispatches with the
+	/// action's interface as the message type, and the dispatcher resolves the handler from the runtime
+	/// type. It is safe under trimming and Native AOT for actions declared in any assembly. Within the
+	/// assembly that declares an action, the source generator also emits a concrete typed overload that
+	/// C# overload resolution prefers.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Source-generated typed overloads in TypedDispatchExtensions shadow this method via " +
-						"C# overload resolution when Excalibur.Dispatch.SourceGenerators is referenced (required for AOT).")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Source-generated typed overloads in TypedDispatchExtensions shadow this method via " +
-						"C# overload resolution when Excalibur.Dispatch.SourceGenerators is referenced (required for AOT).")]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static Task<IMessageResult<TResponse>> DispatchAsync<TResponse>(
+	public static ValueTask<MessageResult<TResponse>> DispatchAsync<TResponse>(
 		this IDispatcher dispatcher,
 		IDispatchAction<TResponse> message,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(dispatcher);
 
-		var invoker = TypedDispatchDelegateCache<TResponse>.GetDispatchDelegate(message.GetType());
-		return invoker(dispatcher, message, cancellationToken);
+		// The interface is a valid TMessage: the dispatcher keys every lookup on the runtime type whenever
+		// TMessage is not sealed, so no closed generic over the concrete type has to be built at run time.
+		return DispatchAsync<IDispatchAction<TResponse>, TResponse>(dispatcher, message, cancellationToken);
 	}
 
 	/// <summary>
@@ -215,19 +212,13 @@ public static class DispatcherContextExtensions
 	/// </code>
 	/// </para>
 	/// <para>
-	/// <b>Performance:</b> Same caching behavior as the context-free overload. See
+	/// <b>Performance:</b> Same reflection-free dispatch as the context-free overload. See
 	/// <see cref="DispatchAsync{TResponse}(IDispatcher, IDispatchAction{TResponse}, CancellationToken)"/>
 	/// for details.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Source-generated typed overloads in TypedDispatchExtensions shadow this method via " +
-						"C# overload resolution when Excalibur.Dispatch.SourceGenerators is referenced (required for AOT).")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Source-generated typed overloads in TypedDispatchExtensions shadow this method via " +
-						"C# overload resolution when Excalibur.Dispatch.SourceGenerators is referenced (required for AOT).")]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static Task<IMessageResult<TResponse>> DispatchAsync<TResponse>(
+	public static ValueTask<MessageResult<TResponse>> DispatchAsync<TResponse>(
 		this IDispatcher dispatcher,
 		IDispatchAction<TResponse> message,
 		IMessageContext context,
@@ -236,15 +227,15 @@ public static class DispatcherContextExtensions
 		ArgumentNullException.ThrowIfNull(dispatcher);
 		ArgumentNullException.ThrowIfNull(context);
 
-		var invoker = TypedDispatchDelegateCache<TResponse>.GetDispatchWithContextDelegate(message.GetType());
-		return invoker(dispatcher, message, context, cancellationToken);
+		return dispatcher.DispatchAsync<IDispatchAction<TResponse>, TResponse>(message, context, cancellationToken);
 	}
 
 	/// <summary>
 	/// Returns a <b>child</b> of the current ambient context (fresh message id, causation linked to the
 	/// parent, cross-cutting identifiers propagated) when one exists, or a fresh root context created via
 	/// the dispatcher's <see cref="IMessageContextFactory"/> (falling back to a new
-	/// <see cref="MessageContext"/>) when there is no ambient context.
+	/// <see cref="MessageContext"/>) when there is no ambient context. An ambient context exists only on a host that
+	/// registered the accessor.
 	/// </summary>
 	/// <param name="dispatcher">The dispatcher to get the service provider from.</param>
 	/// <returns>A child of the ambient context, or a newly created root context.</returns>
@@ -279,8 +270,8 @@ public static class DispatcherContextExtensions
 	/// Returns the rented context only after the dispatch has fully completed, so no continuation can still
 	/// be holding it when the factory resets and recycles it.
 	/// </summary>
-	private static async Task<IMessageResult> AwaitAndReturnContextAsync(
-		Task<IMessageResult> dispatchTask,
+	private static async ValueTask<IMessageResult> AwaitAndReturnContextAsync(
+		ValueTask<IMessageResult> dispatchTask,
 		IMessageContextFactory? factory,
 		IMessageContext context)
 	{
@@ -294,9 +285,9 @@ public static class DispatcherContextExtensions
 		}
 	}
 
-	/// <inheritdoc cref="AwaitAndReturnContextAsync(Task{IMessageResult}, IMessageContextFactory, IMessageContext)"/>
-	private static async Task<IMessageResult<TResponse>> AwaitAndReturnContextAsync<TResponse>(
-		Task<IMessageResult<TResponse>> dispatchTask,
+	/// <inheritdoc cref="AwaitAndReturnContextAsync(ValueTask{IMessageResult}, IMessageContextFactory, IMessageContext)"/>
+	private static async ValueTask<MessageResult<TResponse>> AwaitAndReturnContextAsync<TResponse>(
+		ValueTask<MessageResult<TResponse>> dispatchTask,
 		IMessageContextFactory? factory,
 		IMessageContext context)
 	{

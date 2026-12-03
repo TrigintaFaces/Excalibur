@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
+
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+
+using Excalibur.Saga.DependencyInjection;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Dispatch.Aot.Sample;
 
@@ -18,7 +23,48 @@ internal static class SagaCorrelationSmoke
         Check(typed == Guid.Parse("8c84d839-469d-829d-b89a-ce8260ebe3e3"), "Version-free generic type scope drifted under NativeAOT.");
         Check(typed == SagaCorrelation.ToSagaId<GenericSaga<Dictionary<string, int[]>>>("ORDER-1001"), "Typed repeat drifted.");
         Check(SagaCorrelation.ToSagaId<GenericSaga<int[]>>("key") != SagaCorrelation.ToSagaId<GenericSaga<int[,]>>("key"), "Array shape lost from typed identity.");
-        Console.WriteLine("PASS actual NativeAOT saga correlation: framed literal Unicode keys, typed generic/array scope, UUIDv8 golden values; reflection JSON disabled.");
+        VerifyKeyedFirstComposition();
+        Console.WriteLine("PASS actual NativeAOT saga correlation: framed literal Unicode keys, typed generic/array scope, UUIDv8 golden values and keyed-first CorrelateBy composition; reflection JSON disabled.");
+    }
+
+    private static void VerifyKeyedFirstComposition()
+    {
+        var services = new ServiceCollection();
+        var isolated = new IsolatedRegistry();
+        services.AddKeyedSingleton<ISagaCorrelationRegistry>("isolated", isolated);
+        // Exercise the public correlation extension without claiming that the annotated
+        // AddSagas hosting/persistence composition is NativeAOT compatible.
+        var builder = new CorrelationBuilder(services);
+        builder.CorrelateBy<GenericSaga<int>, Submitted>(static message => message.OrderId);
+        builder.CorrelateBy<GenericSaga<int>, Shipped>(static message => message.OrderId);
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<ISagaCorrelationRegistry>();
+        Check(!ReferenceEquals(registry, isolated), "Keyed registry became the unkeyed registry.");
+        Check(registry.TryResolveSagaId(typeof(GenericSaga<int>), new Submitted("ORDER-7"), out var submitted), "First declaration was lost.");
+        Check(registry.TryResolveSagaId(typeof(GenericSaga<int>), new Shipped("ORDER-7"), out var shipped), "Second declaration was lost.");
+        Check(submitted == SagaCorrelation.ToSagaId<GenericSaga<int>>("ORDER-7") && shipped == submitted, "Declarations did not share the expected correlation.");
+        Check(registry.TryResolveSagaId(typeof(GenericSaga<int>), new Submitted("ORDER-8"), out var other)
+            && other == SagaCorrelation.ToSagaId<GenericSaga<int>>("ORDER-8") && other != submitted, "Business keys were ignored.");
+        Check(ReferenceEquals(provider.GetRequiredKeyedService<ISagaCorrelationRegistry>("isolated"), isolated), "Keyed registration was replaced.");
+        Check(isolated.Calls == 0, "Unkeyed resolution consulted the keyed registry.");
+        Check(!isolated.TryResolveSagaId(typeof(GenericSaga<int>), new Submitted("ORDER-7"), out _), "Keyed registry acquired an unkeyed declaration.");
+    }
+
+    private sealed record Submitted(string OrderId);
+    private sealed record Shipped(string OrderId);
+    private sealed class CorrelationBuilder(IServiceCollection services) : ISagaBuilder
+    {
+        public IServiceCollection Services { get; } = services;
+    }
+    private sealed class IsolatedRegistry : ISagaCorrelationRegistry
+    {
+        public int Calls { get; private set; }
+        public bool TryResolveSagaId(Type sagaType, object message, out Guid sagaId)
+        {
+            Calls++;
+            sagaId = Guid.Empty;
+            return false;
+        }
     }
     private static void Check(bool condition, string message)
     { if (!condition) { throw new InvalidOperationException(message); } }

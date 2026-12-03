@@ -16,9 +16,8 @@ The November 4 pooled metadata query experiment is a separate managed WarmPath w
 it does not refresh the typed-query table below. Its two held-out matched pairs measured
 20.8–23.3% lower process-mean time with unchanged 192 B/op. The descriptive, posthoc paired ratio
 interval was 0.63395–0.95741 (95%, two pairs, assumption-sensitive); the control interval
-was too wide to establish environmental equivalence. Final scoped admission is recorded in
-`artifacts/benchmarks/current-refresh-20261101/pooled-metadata-final-admission-r1.json`;
-the original aggregation record preserves its earlier pending review status. No competitor ranking, production
+was too wide to establish environmental equivalence. The original aggregation record
+preserves its earlier pending review status. No competitor ranking, production
 DataProcessing throughput, or NativeAOT timing follows from this result.
 
 The repository report `docs/performance/pooled-metadata-query-2026-11-04.md` provides the
@@ -26,6 +25,38 @@ exact commands, dirty-source hashes, raw evidence and correctness verification. 
 .NET 10.0.14 / SDK 10.0.403, BenchmarkDotNet 0.15.8, Windows x64 on an Intel Core i9-14900K,
 and the original `MediatRWarmPathComparisonBenchmarks.Dispatch_QueryWithReturnValue`
 fixture. The separately executed NativeAOT probe verifies behavior, not these managed timings.
+
+## Local dispatch overhead — December 2, 2026
+
+Median of three independent processes per fixture. BenchmarkDotNet 0.15.8, warm-path job, in-process emit
+toolchain; .NET 10.0.15, SDK 10.0.404, x64 RyuJIT; Intel Core i9-14900K, Windows 11 build 26300.9974.
+
+These describe the **default** registration — `AddDispatch()` with no `IMessageContextAccessor`. A handler
+receives its context as a parameter of `HandleAsync`, so a host that has not called
+`AddMessageContextAccessor()` publishes nothing to flow it. Handlers are `Transient`, the discovery
+default, which adds one handler instance per dispatch.
+
+| Path | Latency | Allocation |
+|---|---:|---:|
+| Single command | ~76 ns | **48 B** |
+| Single command, singleton promotion configured | ~63 ns | **24 B** |
+| Typed query, default pipeline | ~90 ns | **48 B** |
+| Typed query, context-less overload | ~91 ns | **48 B** |
+| Typed query, singleton promotion configured | ~76 ns | **24 B** |
+
+The 48 B and 24 B rows differ by exactly the `Transient` handler instance, 24 bytes on 64-bit .NET.
+Allocation was byte-identical across all three processes of every fixture. A sixth fixture, the strict
+direct-local command profile, measured 71–143 ns between processes and is published as **inconclusive**
+on latency rather than reduced to a median that would hide that spread; its allocation was 48 B.
+
+**Allocation may be compared with the October figures below; latency may not.** MediatR 12.5.0 —
+unchanged third-party code at a pinned version — allocated byte-identical 152 B and 224 B in both epochs,
+which is what makes the allocation comparison sound. The same unchanged peer moved by up to 35% in
+*latency* across the two epochs, because the runtime moved from 10.0.12 to 10.0.15, so no speed change is
+claimed here and none should be read from the two tables.
+
+Per-process figures, binary hashes, exact commands and limits:
+[proof sheet](https://github.com/TrigintaFaces/Excalibur/blob/main/benchmarks/baselines/net10.0/dispatch-local-overhead-20261202/README.md).
 
 ## Historical local dispatch overhead — October 19, 2026
 
@@ -90,14 +121,23 @@ distribution warnings.
 
 ## What the allocation buys
 
-Ambient message-context flow allows nested dispatches to inherit causation, correlation,
-tenant and user information. Its allocation cost depends on the selected dispatch path,
-runtime and the application's other async-local values. The historical local-dispatch
-table above does not isolate that cost or establish a universal allocation budget.
+A handler receives its message context as a **parameter** of `HandleAsync`. The dispatcher publishes
+nothing in order to flow it, so on the default registration there is no ambient-context allocation to
+account for at all.
 
-Measure the configured path in your own process. `LightMode` disables correlation-ID
-generation. Ambient message-context flow remains enabled so nested dispatches can
-inherit context; enabling `LightMode` does not remove that flow or its allocation cost.
+**Ambient flow is opt-in.** `AddMessageContextAccessor()` registers it, and with it a
+`DispatchAsync(message, cancellationToken)` call made while a dispatch is running becomes a child of that
+dispatch — inheriting causation, correlation, tenant and user without the handler passing anything. The
+dispatcher then publishes the context for the duration of the handler, which costs an `AsyncLocal` write
+and an execution-context copy per dispatch, and that cost does grow with the number of `AsyncLocal`
+values your application keeps live. Without the accessor, such a call starts a new root instead; pass
+`context.CreateChildContext()` to dispatch a child explicitly.
+
+`LightMode` is a separate switch that disables correlation-ID generation. It does not govern ambient
+flow, which depends only on whether the accessor is registered.
+
+Measure the configured path in your own process. The tables here are measurements on one machine under
+stated conditions, not a universal allocation budget.
 
 ## Before you start
 
@@ -122,8 +162,7 @@ code.** Later, separately scoped October observations do not refresh these compa
 
 Historical pipeline stage execution and parity remain unverified. Current-source
 controls found that profile selection cleared the registered Dispatch middleware;
-the repaired fixture establishes a separate workload epoch
-(`artifacts/benchmarks/current-refresh-20261101/pipeline-fixture-fix-evidence-r1.json`).
+the repaired fixture establishes a separate workload epoch.
 
 Source: `benchmarks/baselines/net10.0/dispatch-comparative-20260905/results/`. Full tables and
 methodology notes: [Benchmark Results](./competitor-comparison.md).
@@ -158,10 +197,10 @@ no middleware applies to its type; there is no explicit API to call. See
 
 ```csharp
 public record CreateOrderCommand(Guid OrderId, string CustomerId) : IDispatchAction;
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-        => Task.CompletedTask; // Replace with application work.
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
+        => ValueTask.CompletedTask; // Replace with application work.
 }
 ```
 

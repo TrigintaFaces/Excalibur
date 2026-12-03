@@ -1,5 +1,17 @@
 # Architecture — Excalibur.Cdc.SqlServer (SQL Server change data capture)
 
+## Which event-driven pattern this is
+
+EVENT-CARRIED STATE TRANSFER. A `DataChangeEvent` carries the changed column values -- its `Changes`
+collection -- and not merely the identity of the row that changed, so a consumer can apply it to a local
+replica without reading back from the source database. That is what change data capture is for, and it is
+why the ordering and position guarantees below matter as much as they do.
+
+CONSUMER OBLIGATION: because the state travels with the event, a consumer that skips one has a replica
+that is silently wrong rather than merely stale, and nothing downstream detects it. Apply every event, in
+log-sequence order, and treat a gap as a fault rather than as something to catch up past.
+
+
 This document states what the SQL Server CDC processor guarantees, how it achieves it, and what it does
 **not** prove. It is a contract, not a description: every claim below is meant to be falsifiable, and
 where a guarantee is not enforced by a test we say so rather than assert it.

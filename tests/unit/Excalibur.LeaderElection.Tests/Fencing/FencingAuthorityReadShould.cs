@@ -51,7 +51,7 @@ public sealed class FencingAuthorityReadShould
         var store = new RedisFencingTokenProvider(connection);
         (await store.GetTokenAsync("resource", CancellationToken.None)).ShouldBe(9L);
 
-        observedKey.ShouldBe((RedisKey)"fencing:resource");
+        observedKey.ShouldBe((RedisKey)"fencing:{resource}");
         observedFlags.ShouldBe(CommandFlags.DemandMaster);
     }
 

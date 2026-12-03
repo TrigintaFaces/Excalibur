@@ -7,6 +7,8 @@ Cloud-native patterns and integrations for modern distributed systems.
 | Sample | Description | Patterns |
 |--------|-------------|----------|
 | [CloudNativePatterns.Examples](CloudNativePatterns.Examples/) | Claim check pattern and cloud-native messaging | Claim Check |
+| [GrpcEndpoints](GrpcEndpoints/) | Dispatch handlers as gRPC methods (unary and server streaming), published as Native AOT; checks itself and exits, or `serve` to keep running | gRPC hosting, AOT |
+| [AspireAppHost](AspireAppHost/) | Runs GrpcEndpoints under a .NET Aspire AppHost, with Excalibur traces and metrics on the dashboard | Aspire |
 
 ## Key Patterns
 

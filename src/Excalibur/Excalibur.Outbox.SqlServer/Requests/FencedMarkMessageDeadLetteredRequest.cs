@@ -92,7 +92,15 @@ internal sealed class FencedMarkMessageDeadLetteredRequest : DataRequestBase<IDb
 
 			UPDATE {outboxTableName}
 			SET Status = 5, LastError = @Reason, RetryCount = CASE WHEN RetryCount < @AttemptCount THEN @AttemptCount ELSE RetryCount END,
-			    LastAttemptAt = @LastAttemptAt, LeasedAt = NULL, LeasedBy = NULL
+			    LastAttemptAt = @LastAttemptAt, LeasedAt = NULL, LeasedBy = NULL,
+
+			    -- STAMP THE WRITING TENURE ON THE ROW. The fence below governs WHETHER this write happens;
+			    -- without this column it recorded nothing about WHO wrote it, so a redrive tool could not
+			    -- distinguish a record written by the legitimate tenure from one written by a superseded
+			    -- leader -- and redriving the latter is a duplicate delivery of a message that never failed.
+			    -- The Sent transition already stamps it this way; dead-letter is the terminal row an operator
+			    -- actually reads, and it was the one arm that did not.
+			    FencingToken = CASE WHEN @FencingToken IS NULL THEN FencingToken ELSE @FencingToken END
 			WHERE Id = @MessageId
 			  AND Status NOT IN (2, 5)
 			  AND @HighWater = @FencingToken;

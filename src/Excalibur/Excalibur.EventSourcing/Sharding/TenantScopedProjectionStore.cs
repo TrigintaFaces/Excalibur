@@ -246,6 +246,18 @@ public sealed partial class TenantScopedProjectionStore<TProjection> : Isolating
 			return capability.RebuildAtPositionAsync(id, projection, newPosition, cancellationToken);
 		}
 
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+		{
+			outer.RequireTenant();
+			return capability.ClearAsync(fencingToken, cancellationToken);
+		}
+
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+		{
+			outer.RequireTenant();
+			return capability.GetRebuildFenceAsync(cancellationToken);
+		}
+
 		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
@@ -258,6 +270,21 @@ public sealed partial class TenantScopedProjectionStore<TProjection> : Isolating
 			outer.RequireTenant();
 			return capability.UpsertAtPositionAsync(
 				id, projection, expectedPosition, newPosition, cancellationToken);
+		}
+
+		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+			string id,
+			TProjection projection,
+			long? expectedPosition,
+			long newPosition,
+			long fencingToken,
+			CancellationToken cancellationToken)
+		{
+			outer.RequireTenant();
+			return capability.UpsertAtPositionAsync(
+				id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
 		}
 
 		/// <inheritdoc />

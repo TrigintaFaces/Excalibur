@@ -41,10 +41,6 @@ public static class OutboxBuilderFirestoreExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IOutboxBuilder UseFirestore(
 		this IOutboxBuilder builder,
 		Action<IFirestoreOutboxBuilder> configure)
@@ -64,10 +60,6 @@ public static class OutboxBuilderFirestoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IOutboxBuilder builder,
 		FirestoreOutboxBuilder firestoreBuilder,
@@ -142,6 +134,16 @@ public static class OutboxBuilderFirestoreExtensions
 		builder.Services.AddTenantAwareStore<ICloudNativeOutboxStore, FirestoreOutboxStore>(
 			static sp => ActivatorUtilities.CreateInstance<FirestoreOutboxStore>(sp));
 		builder.Services.TryAddSingleton<ICloudNativeOutboxStore>(sp => sp.GetRequiredService<FirestoreOutboxStore>());
+
+		// DECLARED AT THE SAME SEAM THAT REGISTERS THE STORE, and inseparably from it. Firestore implements
+		// the change-feed PEER contract rather than IOutboxStore, so the staging validator -- which lives
+		// in a layer that cannot reference this one -- has no type to resolve. Without this declaration a
+		// correctly configured host calling UseOutbox() was refused startup and told to call
+		// AddSqlServerOutbox(), advice that is wrong for it.
+		//
+		// The declaration cannot be made without a store beside it: its interface member is internal to
+		// the abstractions assembly, so a cloned bare marker does not compile.
+		_ = builder.Services.DeclareOutboxStagingCapability();
 	}
 
 	private static void RegisterBuilderManagedClient(

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Compliance.Encryption;
+using Excalibur.Dispatch;
 using Excalibur.Compliance.Erasure;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -246,12 +247,104 @@ public sealed class ErasureAwaitingKeyDestructionShould
 			.ShouldHaveSingleItem();
 		// Durable state immediately before a confirmer crashes: the ledger commit cleared its intent,
 		// while the request remains AwaitingKeyDestruction and no certificate has been written.
-		await harness.Store.RecordKeyDestroyedAsync(requestId, keyId, generation, CancellationToken.None);
+		await harness.Store.RecordKeyDestroyedAsync(requestId, keyId, generation, await harness.Store.HeldClaimAsync(requestId), CancellationToken.None);
 		(await harness.Store.GetStagedKeyGenerationsAsync(requestId, keyId, CancellationToken.None)).ShouldBeEmpty();
 		(await harness.Store.GetCertificateAsync(requestId, CancellationToken.None)).ShouldBeNull();
 		(await harness.Processor.CompletePendingErasuresAsync(CancellationToken.None)).ShouldBe(1);
 		(await harness.StatusOfAsync(requestId)).ShouldBe(ErasureRequestStatus.Completed);
 		(await harness.Store.GetCertificateAsync(requestId, CancellationToken.None)).ShouldNotBeNull();
+	}
+
+	/// <summary>
+	/// The audit-log half of an erasure's evidence must exist for an erasure this framework executed.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// An erasure verification establishes its audit-log evidence by querying the audit store for the
+	/// completion action. Until the service wrote one, that query could never match -- the action names were
+	/// PRIVATE constants inside the verification service, so the only way the check could have found a
+	/// completion was for a consumer to write events using undocumented strings they had no way to read.
+	/// Every erasure this framework executed reported no completion found.
+	/// </para>
+	/// <para>
+	/// IT BINDS THE CONFIRMATION PATH DELIBERATELY, not the execution path. A key manager with a recovery
+	/// window leaves the request AwaitingKeyDestruction at execution time, so for every cloud provider this
+	/// framework ships against the request reaches Completed here and never through the execution branch.
+	/// An arm over only the execution path would be green while the common path wrote nothing.
+	/// </para>
+	/// <para>
+	/// THE TENANT IS ASSERTED because it is load-bearing rather than decorative: the audit store partitions
+	/// the write by it and confines its reads to the ambient tenant, so an untenanted event is filed where a
+	/// verification running as the tenant can never see it -- indistinguishable, from the verification's
+	/// side, from no event at all.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: delete the audit-trail write that follows LogErasureKeyDestructionConfirmed.
+	/// The request still completes and still certifies, and this arm fails.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task Write_a_completion_audit_event_the_verification_can_read_back()
+	{
+		StubDeleteScheduled(DateTimeOffset.UtcNow.AddDays(7));
+		var harness = new ErasureLifecycleHarness(_keyAdmin, _keyProvider);
+		var (requestId, keyId, _) = await harness.SubmitAndExecuteAsync("subject-audit-completion");
+		StubProviderStillHolds(keyId);
+		_ = await harness.Processor.CompletePendingErasuresAsync(CancellationToken.None);
+
+		_keyProvider.ReportsDestroyed(keyId, true);
+		_ = await harness.Processor.CompletePendingErasuresAsync(CancellationToken.None);
+
+		(await harness.StatusOfAsync(requestId)).ShouldBe(
+			ErasureRequestStatus.Completed,
+			"precondition: this arm asserts what a COMPLETED erasure wrote, so a request that did not complete "
+			+ "would leave the assertion below unreachable rather than failing for the right reason.");
+
+		A.CallTo(() => harness.AuditStore.StoreAsync(
+				A<AuditEvent>.That.Matches(e =>
+					e.Action == ErasureAuditActions.Completed
+					&& e.ResourceId == requestId.ToString()
+					&& e.TenantId == TenantDefaults.DefaultTenantId),
+				A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
+	}
+
+	/// <summary>
+	/// Each destroyed key handle must be named in its own audit event.
+	/// </summary>
+	/// <remarks>
+	/// The completion event says an erasure finished; it does not say WHAT was destroyed. A verification
+	/// reads the per-key events to establish that separately, and an auditor asking which handles were
+	/// disposed of has no other machine-readable answer in the audit log.
+	/// <para>
+	/// RED-detecting mutant: remove the per-key loop from the audit-trail write. The completion event still
+	/// lands, the arm above stays green, and this one fails -- which is why they are separate arms.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task Write_a_key_deleted_audit_event_naming_the_destroyed_handle()
+	{
+		StubDeleteScheduled(DateTimeOffset.UtcNow.AddDays(7));
+		var harness = new ErasureLifecycleHarness(_keyAdmin, _keyProvider);
+		var (requestId, keyId, _) = await harness.SubmitAndExecuteAsync("subject-audit-keydeleted");
+		StubProviderStillHolds(keyId);
+		_ = await harness.Processor.CompletePendingErasuresAsync(CancellationToken.None);
+
+		_keyProvider.ReportsDestroyed(keyId, true);
+		_ = await harness.Processor.CompletePendingErasuresAsync(CancellationToken.None);
+
+		(await harness.StatusOfAsync(requestId)).ShouldBe(
+			ErasureRequestStatus.Completed,
+			"precondition: this arm asserts what a COMPLETED erasure wrote, so a request that did not complete "
+			+ "would leave the assertion below unreachable rather than failing for the right reason.");
+
+		A.CallTo(() => harness.AuditStore.StoreAsync(
+				A<AuditEvent>.That.Matches(e =>
+					e.Action == ErasureAuditActions.KeyDeleted
+					&& e.ResourceId == keyId
+					&& e.TenantId == TenantDefaults.DefaultTenantId),
+				A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
 	}
 
 	private void StubDeleteScheduled(DateTimeOffset irreversibleAt) =>

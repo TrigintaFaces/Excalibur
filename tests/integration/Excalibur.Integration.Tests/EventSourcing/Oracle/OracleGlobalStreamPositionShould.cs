@@ -79,10 +79,10 @@ public sealed class OracleGlobalStreamPositionShould
 		}
 		var query = Query();
 		var all = await query.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None);
-		all.Select(row => row.TenantId).ShouldBe(tenants);
-		var filtered = await query.ReadByEventTypeAsync(all[0].EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
-		filtered.Select(row => row.TenantId).ShouldBe(tenants);
-		filtered.Select(row => row.EventId).ShouldBe(all.Select(row => row.EventId));
+		all.Select(row => row.Event.TenantId).ShouldBe(tenants);
+		var filtered = await query.ReadByEventTypeAsync(all[0].Event.EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
+		filtered.Select(row => row.Event.TenantId).ShouldBe(tenants);
+		filtered.Select(row => row.Event.EventId).ShouldBe(all.Select(row => row.Event.EventId));
 	}
 
 	private readonly OracleEventStoreContainerFixture _fixture;
@@ -160,9 +160,9 @@ public sealed class OracleGlobalStreamPositionShould
 
 		// The columns are aliased and NUMBER(19) is narrowed from decimal by hand, so assert non-position
 		// columns actually arrived: a mis-aliased SELECT would still produce the right count and order.
-		events[0].AggregateType.ShouldBe(AggregateType, "the aliased columns must map onto StoredEvent");
-		events[0].Version.ShouldBe(0, "VERSION must survive the decimal narrowing");
-		events[0].EventData.ShouldNotBeNull();
+		events[0].Event.AggregateType.ShouldBe(AggregateType, "the aliased columns must map onto StoredEvent");
+		events[0].Event.Version.ShouldBe(0, "VERSION must survive the decimal narrowing");
+		events[0].Event.EventData.ShouldNotBeNull();
 
 		var head = await Query().GetHeadPositionAsync(CancellationToken.None).ConfigureAwait(false);
 		head.ShouldBe(p3, "the head is the highest committed position");

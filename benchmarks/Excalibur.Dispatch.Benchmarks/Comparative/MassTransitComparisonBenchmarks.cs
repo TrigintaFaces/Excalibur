@@ -87,7 +87,6 @@ public class MassTransitComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -200,7 +199,7 @@ public class MassTransitComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch single command handler invocation.
 	/// </summary>
 	[Benchmark(Baseline = true, Description = "Dispatch: Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand()
 	{
 		var command = new MassTransitTestCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(command);
@@ -210,7 +209,7 @@ public class MassTransitComparisonBenchmarks
 	/// Dispatch via the tuned direct-local path, matching the tuned tier every other pairing publishes.
 	/// </summary>
 	[Benchmark(Description = "Dispatch (tuned direct-local): Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand_DirectLocal()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_DirectLocal()
 	{
 		var command = new MassTransitTestCommand { Value = 42 };
 		return _contextLessDispatcher!.DispatchAsync(command, CancellationToken.None);
@@ -241,7 +240,7 @@ public class MassTransitComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch event to multiple handlers (1 event → 2 handlers).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Event to 2 handlers")]
-	public Task<IMessageResult> Dispatch_EventMultipleHandlers()
+	public ValueTask<IMessageResult> Dispatch_EventMultipleHandlers()
 	{
 		var @event = new MassTransitTestEvent { Message = "test" };
 		return DispatchWithFreshContextAsync(@event);
@@ -278,7 +277,7 @@ public class MassTransitComparisonBenchmarks
 		for (int i = 0; i < 10; i++)
 		{
 			var command = new MassTransitTestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(command);
+			tasks[i] = DispatchWithFreshContextAsync(command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -318,7 +317,7 @@ public class MassTransitComparisonBenchmarks
 		for (int i = 0; i < 100; i++)
 		{
 			var command = new MassTransitTestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(command);
+			tasks[i] = DispatchWithFreshContextAsync(command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -411,7 +410,7 @@ public class MassTransitComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
+	private ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
 		where TMessage : IDispatchMessage
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage>(_dispatcher, _dispatchContextFactory, message);
@@ -438,11 +437,11 @@ public record MassTransitTestCommand : IDispatchAction
 /// </summary>
 public class DispatchMassTransitCommandHandler : IActionHandler<MassTransitTestCommand>
 {
-	public Task HandleAsync(MassTransitTestCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(MassTransitTestCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -459,10 +458,10 @@ public record MassTransitTestEvent : IDispatchEvent
 /// </summary>
 public class DispatchMassTransitEventHandler1 : IEventHandler<MassTransitTestEvent>
 {
-	public Task HandleAsync(MassTransitTestEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(MassTransitTestEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -471,10 +470,10 @@ public class DispatchMassTransitEventHandler1 : IEventHandler<MassTransitTestEve
 /// </summary>
 public class DispatchMassTransitEventHandler2 : IEventHandler<MassTransitTestEvent>
 {
-	public Task HandleAsync(MassTransitTestEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(MassTransitTestEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 

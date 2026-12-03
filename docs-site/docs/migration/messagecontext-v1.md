@@ -15,7 +15,7 @@ This guide covers the `IMessageContext` interface and how to use its typed featu
 
 ## Interface Overview
 
-The `IMessageContext` interface provides 8 core properties plus a `Features` dictionary for typed access to cross-cutting concerns. This design follows `Microsoft.AspNetCore.Http.HttpContext`.
+The `IMessageContext` interface provides 7 core properties plus a `Features` dictionary for typed access to cross-cutting concerns. This design follows `Microsoft.AspNetCore.Http.HttpContext`.
 
 ### Core Properties
 
@@ -25,9 +25,8 @@ string? MessageId { get; set; }        // Unique message instance ID
 string? CorrelationId { get; set; }    // Business transaction ID
 string? CausationId { get; set; }      // Parent message ID (causality chain)
 
-// Payload and result
+// Payload
 IDispatchMessage? Message { get; set; }
-object? Result { get; set; }
 
 // Infrastructure
 IServiceProvider RequestServices { get; set; }
@@ -201,9 +200,9 @@ public class ValidationMiddleware : IDispatchMiddleware
 ## Handler Example
 
 ```csharp
-public class OrderHandler : IDispatchHandler<PlaceOrderCommand>
+public sealed class OrderHandler : IActionHandler<PlaceOrderCommand>
 {
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask HandleAsync(
         PlaceOrderCommand command,
         IMessageContext context,
         CancellationToken ct)

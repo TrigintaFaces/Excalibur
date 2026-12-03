@@ -217,6 +217,50 @@ public abstract class SagaTimeoutStoreConformanceTestBase : IAsyncLifetime
 			"a timeout that fell due five minutes ago is due now, regardless of the offset used to express it");
 	}
 
+	/// <summary>
+	/// Hosted delivery renews each claimed timeout's lease before delivering it, so every in-box store must offer
+	/// the renewal capability, and renewing the current claim must leave it retirable by the same claim.
+	/// </summary>
+	[Fact]
+	public async Task TryRenewClaimAsync_RenewsTheCurrentClaim_AndLeavesItRetirable()
+	{
+		var asOf = DateTimeOffset.UtcNow;
+		await ScheduleDueTimeoutsAsync(count: 1, asOf).ConfigureAwait(false);
+		var claim = (await Store.ClaimDueTimeoutsAsync(asOf, 1, CancellationToken.None).ConfigureAwait(false)).ShouldHaveSingleItem();
+
+		var renewal = (Store.GetService(typeof(ISagaTimeoutClaimRenewal)) as ISagaTimeoutClaimRenewal)
+			.ShouldNotBeNull("hosted delivery renews leases through this capability; without it a slow batch duplicates");
+
+		(await renewal.TryRenewClaimAsync(claim, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		(await Store.ClaimDueTimeoutsAsync(asOf, 1, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeEmpty("a renewed claim is still leased");
+		(await Store.MarkDeliveredAsync(claim, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBe(SagaTimeoutRetirementOutcome.Retired);
+	}
+
+	/// <summary>
+	/// Renewal is conditional on the claim token: a claim that is not the current one, or whose timeout is gone,
+	/// is refused, so a processor that lost its claim learns it before delivering.
+	/// </summary>
+	[Fact]
+	public async Task TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne()
+	{
+		var asOf = DateTimeOffset.UtcNow;
+		await ScheduleDueTimeoutsAsync(count: 1, asOf).ConfigureAwait(false);
+		var claim = (await Store.ClaimDueTimeoutsAsync(asOf, 1, CancellationToken.None).ConfigureAwait(false)).ShouldHaveSingleItem();
+		var renewal = (Store.GetService(typeof(ISagaTimeoutClaimRenewal)) as ISagaTimeoutClaimRenewal).ShouldNotBeNull();
+
+		(await renewal.TryRenewClaimAsync(claim with { ClaimToken = claim.ClaimToken + "-other" }, CancellationToken.None)
+			.ConfigureAwait(false)).ShouldBeFalse("a token that is not the current claim's must not restart its lease");
+		(await renewal.TryRenewClaimAsync(claim, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeTrue("liveness: refusing a foreign token must not disturb the current claim");
+
+		(await Store.MarkDeliveredAsync(claim, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBe(SagaTimeoutRetirementOutcome.Retired);
+		(await renewal.TryRenewClaimAsync(claim, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeFalse("a retired timeout has no lease to renew");
+	}
+
 	private async Task ScheduleDueTimeoutsAsync(int count, DateTimeOffset asOf)
 	{
 		for (var i = 0; i < count; i++)

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -21,7 +22,7 @@ public sealed class CreateTodoHandler : IActionHandler<CreateTodoCommand, Guid>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task<Guid> HandleAsync(CreateTodoCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateTodoCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var todoId = Guid.NewGuid();
 		var todo = TodoAggregate.Create(todoId, action.Title);
@@ -44,7 +45,7 @@ public sealed class CompleteTodoHandler : IActionHandler<CompleteTodoCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(CompleteTodoCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CompleteTodoCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var todo = await _repository.GetByIdAsync(action.TodoId, cancellationToken).ConfigureAwait(false)
 			?? throw new InvalidOperationException($"Todo {action.TodoId} not found.");
@@ -67,7 +68,7 @@ public sealed class UpdateTodoTitleHandler : IActionHandler<UpdateTodoTitleComma
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(UpdateTodoTitleCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(UpdateTodoTitleCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var todo = await _repository.GetByIdAsync(action.TodoId, cancellationToken).ConfigureAwait(false)
 			?? throw new InvalidOperationException($"Todo {action.TodoId} not found.");

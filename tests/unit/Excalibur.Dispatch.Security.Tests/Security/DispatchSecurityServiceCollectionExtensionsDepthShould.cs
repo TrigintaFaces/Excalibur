@@ -274,7 +274,7 @@ public sealed class DispatchSecurityServiceCollectionExtensionsDepthShould
 		// Arrange -- a security feature must be composed, otherwise the call would add nothing
 		// to the pipeline and now fails loud instead of returning a silently empty builder.
 		var services = new ServiceCollection();
-		_ = services.AddRateLimiting(static o => o.Enabled = true);
+		_ = services.AddMessageSigning(static o => o.Enabled = true);
 
 		var builder = A.Fake<IDispatchBuilder>();
 		A.CallTo(() => builder.Services).Returns(services);

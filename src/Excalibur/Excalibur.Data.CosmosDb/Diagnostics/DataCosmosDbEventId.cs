@@ -131,6 +131,11 @@ internal static class DataCosmosDbEventId
 	/// </summary>
 	public const int ChangeFeedCheckpointDegraded = 102406;
 
+	/// <summary>
+	/// A change-feed subscription stopped because another writer advanced its checkpoint.
+	/// </summary>
+	public const int ChangeFeedCheckpointSuperseded = 102407;
+
 	// ========================================
 	// 102500-102599: Performance/RU
 	// ========================================
@@ -356,6 +361,15 @@ internal static class DataCosmosDbEventId
 
 	/// <summary>CDC checkpoint save exhausted its conflict retries and did not write.</summary>
 	public const int CdcPositionSaveContended = 103506;
+
+	/// <summary>CDC processor is standing by: another instance holds the processor lease.</summary>
+	public const int CdcProcessorLeaseHeldElsewhere = 103507;
+
+	/// <summary>CDC processor lost its lease before its checkpoint was written.</summary>
+	public const int CdcProcessorLeaseLost = 103508;
+
+	/// <summary>CDC continuation token was no longer valid; the configured recovery strategy reset the position.</summary>
+	public const int CdcStalePositionRecovered = 103509;
 
 	// ========================================
 	// 103600-103699: Grant Service

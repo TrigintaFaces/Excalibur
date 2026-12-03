@@ -21,7 +21,7 @@ namespace Excalibur.Dispatch.Compat.MassTransit;
 /// </typeparam>
 /// <remarks>
 /// This is the deterministic half of the MassTransit consumer migration: the
-/// <c>Consume(context)</c> → <c>HandleAsync(event, ct)</c> bridge. No reflection is used (generic,
+/// <c>Consume(context)</c> → <c>HandleAsync(event, context, ct)</c> bridge. No reflection is used (generic,
 /// DI-resolved), so the adapter is AOT-safe.
 /// </remarks>
 internal sealed class ConsumerEventHandlerAdapter<TConsumer, TMessage> : IEventHandler<TMessage>
@@ -38,9 +38,9 @@ internal sealed class ConsumerEventHandlerAdapter<TConsumer, TMessage> : IEventH
 	public ConsumerEventHandlerAdapter(TConsumer consumer) => _consumer = consumer;
 
 	/// <inheritdoc />
-	public Task HandleAsync(TMessage eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TMessage eventMessage, IMessageContext messageContext, CancellationToken cancellationToken)
 	{
 		var context = new DefaultConsumeContext<TMessage>(eventMessage, cancellationToken);
-		return _consumer.Consume(context);
+		return new ValueTask(_consumer.Consume(context));
 	}
 }

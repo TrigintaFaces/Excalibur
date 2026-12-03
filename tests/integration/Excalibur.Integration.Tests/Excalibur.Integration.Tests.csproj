@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -145,6 +145,8 @@
     <!-- Extracted concern.provider packages -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Outbox.Redis\Excalibur.Outbox.Redis.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.Redis\Excalibur.Inbox.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Security.Redis\Excalibur.Security.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Security.SqlServer\Excalibur.Security.SqlServer.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.Postgres\Excalibur.Inbox.Postgres.csproj" />
     <!-- Excalibur hosting/jobs -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Hosting\Excalibur.Hosting.csproj" />
@@ -184,6 +186,8 @@
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.Firestore\Excalibur.Inbox.Firestore.csproj" />
     <!-- Encrypting inbox decorator — real-infra scoped-transactional lock over a live provider transaction. -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance\Excalibur.Compliance.csproj" />
+    <!-- Real-server arm for the compliance store's collection prefix. -->
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance.MongoDb\Excalibur.Compliance.MongoDb.csproj" />
     <!-- S860 fc1c8a conformance fan-out: SqlServer saga deriver -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Saga.SqlServer\Excalibur.Saga.SqlServer.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Outbox.SqlServer\Excalibur.Outbox.SqlServer.csproj" />
@@ -214,6 +218,15 @@
     <ProjectReference Include="..\\..\\Shared\\Tests.Shared\Tests.Shared.csproj" />
     <ProjectReference Include="..\..\conformance\Excalibur.Dispatch.Tests.Conformance\Excalibur.Dispatch.Tests.Conformance.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Testing.Conformance\Excalibur.Testing.Conformance.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- One kit, two derivers: the in-memory store derives it in the unit project, the Cosmos store here. -->
+    <Compile Include="..\..\unit\Excalibur.Data.CosmosDb.Tests\ChangeFeed\ChangeFeedCheckpointStoreConformanceTestKit.cs" Link="Data\ChangeFeed\ChangeFeedCheckpointStoreConformanceTestKit.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Workflows.SqlServer\Excalibur.Workflows.SqlServer.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Workflows.Postgres\Excalibur.Workflows.Postgres.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Workflows.MongoDB\Excalibur.Workflows.MongoDB.csproj" />
     <!-- The shipped TestContainers fixtures are consumer surface; these tests exercise them as a consumer does. -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Testing.Containers\Excalibur.Testing.Containers.csproj" />
   </ItemGroup>
@@ -221,6 +234,8 @@
     <None Update="xunit.runner.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!-- Rows the relational event stores wrote while each still serialized its own events. -->
+    <None Include="Data\EventStore\Compatibility\Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
       <!--
       MySQL persistence-provider conformance deriver. MySqlPersistenceProvider implements
       IPersistenceProviderHealth and shipped with no deriver at all, so the health contract the
@@ -230,6 +245,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\samples\11-real-world\ECommerceSample\ECommerceSample.csproj" />
+    <ProjectReference Include="..\..\..\samples\09-advanced\persistence-patterns\CosmosDbEventStore\CosmosDbEventStore.csproj" />
+    <ProjectReference Include="..\..\..\samples\02-event-sourcing\AggregateHandlers\AggregateHandlers.csproj" />
+    <ProjectReference Include="..\..\..\samples\11-real-world\MultiTenantEventSourcing\MultiTenantEventSourcing.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <Target Name="CopyCommerceProcessSample" AfterTargets="Build">
     <MSBuild Projects="..\..\..\samples\11-real-world\ECommerceSample\ECommerceSample.csproj"
@@ -243,4 +261,7 @@
           DestinationFiles="@(CommerceProcessFiles->'$(OutDir)ecommerce-process-sample\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
+  <ItemGroup>
+    <None Include="..\..\..\src\Excalibur\Excalibur.Security.SqlServer\Scripts\*.sql" Link="Scripts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

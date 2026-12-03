@@ -116,6 +116,30 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Transforms the success value of an async result using the specified mapping function.
+	/// </summary>
+	/// <typeparam name="TIn"> The type of the input value. </typeparam>
+	/// <typeparam name="TOut"> The type of the output value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result to transform. </param>
+	/// <param name="mapper"> The function to transform the success value. </param>
+	/// <returns>
+	/// A task representing a new <see cref="IMessageResult{T}"/> with the transformed value if successful;
+	/// otherwise, a failed result with the original <see cref="IMessageResult.ProblemDetails"/>.
+	/// </returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown when <paramref name="mapper"/> is null.
+	/// </exception>
+	public static async ValueTask<MessageResult<TOut>> Map<TIn, TOut>(
+		this ValueTask<MessageResult<TIn>> resultTask,
+		Func<TIn, TOut> mapper)
+	{
+		ArgumentNullException.ThrowIfNull(mapper);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return new MessageResult<TOut>(result.Map(mapper));
+	}
+
+	/// <summary>
 	/// Chains result operations, allowing composition of result-returning functions.
 	/// </summary>
 	/// <typeparam name="TIn"> The type of the input value. </typeparam>
@@ -199,6 +223,30 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Chains result operations on an async result using a sync binder function.
+	/// </summary>
+	/// <typeparam name="TIn"> The type of the input value. </typeparam>
+	/// <typeparam name="TOut"> The type of the output value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result to chain. </param>
+	/// <param name="binder"> The function that returns a new result based on the success value. </param>
+	/// <returns>
+	/// A task representing the result of the <paramref name="binder"/> function if the input was successful;
+	/// otherwise, a failed result with the original <see cref="IMessageResult.ProblemDetails"/>.
+	/// </returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown when <paramref name="binder"/> is null.
+	/// </exception>
+	public static async ValueTask<MessageResult<TOut>> Bind<TIn, TOut>(
+		this ValueTask<MessageResult<TIn>> resultTask,
+		Func<TIn, IMessageResult<TOut>> binder)
+	{
+		ArgumentNullException.ThrowIfNull(binder);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return new MessageResult<TOut>(result.Bind(binder));
+	}
+
+	/// <summary>
 	/// Pattern matches on the result, executing the appropriate handler.
 	/// </summary>
 	/// <typeparam name="TIn"> The type of the input value. </typeparam>
@@ -247,6 +295,32 @@ public static class MessageResultExtensions
 		Func<IMessageProblemDetails?, TOut> onFailure)
 	{
 		ArgumentNullException.ThrowIfNull(resultTask);
+		ArgumentNullException.ThrowIfNull(onSuccess);
+		ArgumentNullException.ThrowIfNull(onFailure);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.Match(onSuccess, onFailure);
+	}
+
+	/// <summary>
+	/// Pattern matches on an async result, executing the appropriate handler.
+	/// </summary>
+	/// <typeparam name="TIn"> The type of the input value. </typeparam>
+	/// <typeparam name="TOut"> The type of the output value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result to match on. </param>
+	/// <param name="onSuccess"> The function to execute when the result is successful. </param>
+	/// <param name="onFailure"> The function to execute when the result is a failure. </param>
+	/// <returns>
+	/// A task representing the result of either <paramref name="onSuccess"/> or <paramref name="onFailure"/>.
+	/// </returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown when <paramref name="onSuccess"/> or <paramref name="onFailure"/> is null.
+	/// </exception>
+	public static async Task<TOut> Match<TIn, TOut>(
+		this ValueTask<MessageResult<TIn>> resultTask,
+		Func<TIn, TOut> onSuccess,
+		Func<IMessageProblemDetails?, TOut> onFailure)
+	{
 		ArgumentNullException.ThrowIfNull(onSuccess);
 		ArgumentNullException.ThrowIfNull(onFailure);
 
@@ -363,6 +437,26 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Executes a side effect on an async result without modifying it.
+	/// </summary>
+	/// <typeparam name="T"> The type of the value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <param name="action"> The action to execute on the success value. </param>
+	/// <returns> A task representing the original result unchanged. </returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown when <paramref name="action"/> is null.
+	/// </exception>
+	public static async ValueTask<MessageResult<T>> Tap<T>(
+		this ValueTask<MessageResult<T>> resultTask,
+		Action<T> action)
+	{
+		ArgumentNullException.ThrowIfNull(action);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return new MessageResult<T>(result.Tap(action));
+	}
+
+	/// <summary>
 	/// Returns the success value or the specified default value.
 	/// </summary>
 	/// <typeparam name="T"> The type of the value. </typeparam>
@@ -448,6 +542,22 @@ public static class MessageResultExtensions
 	public static async Task<T> GetValueOrThrow<T>(this Task<IMessageResult<T>> resultTask)
 	{
 		ArgumentNullException.ThrowIfNull(resultTask);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.GetValueOrThrow();
+	}
+
+	/// <summary>
+	/// Returns the success value from an async result or throws an exception.
+	/// </summary>
+	/// <typeparam name="T"> The type of the value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <returns> A task representing the <see cref="IMessageResult{T}.ReturnValue"/>. </returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when the result is not successful or the return value is null.
+	/// </exception>
+	public static async Task<T> GetValueOrThrow<T>(this ValueTask<MessageResult<T>> resultTask)
+	{
 
 		var result = await resultTask.ConfigureAwait(false);
 		return result.GetValueOrThrow();

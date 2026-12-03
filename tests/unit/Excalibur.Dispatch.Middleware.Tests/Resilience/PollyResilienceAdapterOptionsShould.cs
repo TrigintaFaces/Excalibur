@@ -25,7 +25,6 @@ public sealed class PollyResilienceAdapterOptionsShould : UnitTestBase
 		options.RetryOptions.ShouldBeNull();
 		options.CircuitBreakerOptions.ShouldBeNull();
 		options.MaxBackoffDelay.ShouldBe(TimeSpan.FromSeconds(30));
-		options.EnableTelemetry.ShouldBeFalse();
 	}
 
 	[Fact]
@@ -79,19 +78,6 @@ public sealed class PollyResilienceAdapterOptionsShould : UnitTestBase
 
 		// Assert
 		options.MaxBackoffDelay.ShouldBe(TimeSpan.FromMinutes(2));
-	}
-
-	[Fact]
-	public void AllowSettingEnableTelemetry()
-	{
-		// Arrange
-		var options = new PollyResilienceAdapterOptions();
-
-		// Act
-		options.EnableTelemetry = true;
-
-		// Assert
-		options.EnableTelemetry.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -162,7 +148,6 @@ public sealed class PollyResilienceAdapterOptionsShould : UnitTestBase
 				BreakDuration = TimeSpan.FromSeconds(30)
 			},
 			MaxBackoffDelay = TimeSpan.FromMinutes(1),
-			EnableTelemetry = true
 		};
 
 		// Assert
@@ -175,6 +160,5 @@ public sealed class PollyResilienceAdapterOptionsShould : UnitTestBase
 		options.CircuitBreakerOptions.MinimumThroughput.ShouldBe(5);
 
 		options.MaxBackoffDelay.ShouldBe(TimeSpan.FromMinutes(1));
-		options.EnableTelemetry.ShouldBeTrue();
 	}
 }

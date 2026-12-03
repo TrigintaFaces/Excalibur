@@ -44,7 +44,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchMessageAsync(message, CancellationToken.None));
+			() => controller.DispatchMessageAsync(message, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -56,7 +56,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchMessageAsync(message!, CancellationToken.None));
+			() => controller.DispatchMessageAsync(message!, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -71,7 +71,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			message,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(expectedResult));
+			.Returns(new ValueTask<IMessageResult>(expectedResult));
 
 		// Act
 		var result = await controller.DispatchMessageAsync(message, CancellationToken.None);
@@ -98,7 +98,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchAction>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		_ = await controller.DispatchMessageAsync(message, CancellationToken.None, ctx =>
@@ -127,7 +127,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchAction>._,
 			A<IMessageContext>._,
 			token))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		_ = await controller.DispatchMessageAsync(message, cancellationToken: token);
@@ -153,7 +153,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchMessageAsync<TestDispatchActionWithResponse, string>(message, CancellationToken.None));
+			() => controller.DispatchMessageAsync<TestDispatchActionWithResponse, string>(message, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -165,7 +165,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchMessageAsync<TestDispatchActionWithResponse, string>(message, CancellationToken.None));
+			() => controller.DispatchMessageAsync<TestDispatchActionWithResponse, string>(message, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -182,13 +182,13 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			message,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(expectedResult));
+			.Returns(new ValueTask<MessageResult<string>>(new MessageResult<string>(expectedResult)));
 
 		// Act
 		var result = await controller.DispatchMessageAsync<TestDispatchActionWithResponse, string>(message, CancellationToken.None);
 
 		// Assert
-		result.ShouldBe(expectedResult);
+		result.ShouldBe(new MessageResult<string>(expectedResult));
 		result.ReturnValue.ShouldBe(expectedResponse);
 	}
 
@@ -205,7 +205,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchEventAsync(@event, CancellationToken.None));
+			() => controller.DispatchEventAsync(@event, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -217,7 +217,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(
-			() => controller.DispatchEventAsync(@event!, CancellationToken.None));
+			() => controller.DispatchEventAsync(@event!, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -232,7 +232,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			@event,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(expectedResult));
+			.Returns(new ValueTask<IMessageResult>(expectedResult));
 
 		// Act
 		var result = await controller.DispatchEventAsync(@event, CancellationToken.None);
@@ -253,7 +253,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchEvent>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		_ = await controller.DispatchEventAsync(@event, CancellationToken.None, ctx =>
@@ -305,7 +305,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchAction>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		_ = await controller.DispatchMessageAsync(ctx =>
@@ -333,7 +333,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchAction>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		var result = await controller.DispatchMessageAsync(_ => new TestDispatchAction(), CancellationToken.None);
@@ -353,7 +353,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchAction>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		var result = await controller.DispatchMessageAsync(
@@ -405,7 +405,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 			A<TestDispatchEvent>._,
 			A<IMessageContext>._,
 			A<CancellationToken>._))
-			.Returns(Task.FromResult(MsgResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MsgResult.Success()));
 
 		// Act
 		_ = await controller.DispatchEventAsync(_ => expectedEvent, CancellationToken.None);

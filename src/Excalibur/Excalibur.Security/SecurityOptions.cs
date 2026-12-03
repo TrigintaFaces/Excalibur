@@ -6,6 +6,8 @@ using Excalibur.Compliance;
 
 
 
+using Excalibur.Dispatch.Resilience;
+
 namespace Excalibur.Security;
 
 /// <summary>
@@ -28,14 +30,6 @@ public sealed class SecurityOptions
 	/// The message signing configuration options.
 	/// </value>
 	public SecuritySigningOptions Signing { get; set; } = new();
-
-	/// <summary>
-	/// Gets or sets the rate limiting configuration options.
-	/// </summary>
-	/// <value>
-	/// The rate limiting configuration options.
-	/// </value>
-	public SecurityRateLimitOptions RateLimiting { get; set; } = new();
 
 	/// <summary>
 	/// Gets or sets the authentication configuration options.
@@ -123,41 +117,6 @@ public sealed class SecuritySigningOptions
 	/// The signing algorithm to use for message signatures. The default is <see cref="SigningAlgorithm.HMACSHA256"/>.
 	/// </value>
 	public SigningAlgorithm SigningAlgorithm { get; set; } = SigningAlgorithm.HMACSHA256;
-}
-
-/// <summary>
-/// Rate limiting configuration options for security.
-/// </summary>
-public sealed class SecurityRateLimitOptions
-{
-	/// <summary>
-	/// Gets or sets a value indicating whether rate limiting is enabled.
-	/// </summary>
-	/// <value>
-	/// <see langword="true"/> if rate limiting is enabled; otherwise, <see langword="false"/>. The default is <see langword="false"/>.
-	/// </value>
-	/// <remarks>
-	/// Off until named, for the reason given on
-	/// <see cref="SecurityEncryptionOptions.EnableEncryption"/>. Set this to <see langword="true"/> to
-	/// compose rate limiting.
-	/// </remarks>
-	public bool EnableRateLimiting { get; set; }
-
-	/// <summary>
-	/// Gets or sets the rate limiting algorithm to use.
-	/// </summary>
-	/// <value>
-	/// The rate limiting algorithm to use. The default is <see cref="RateLimitAlgorithm.TokenBucket"/>.
-	/// </value>
-	public RateLimitAlgorithm RateLimitAlgorithm { get; set; } = RateLimitAlgorithm.TokenBucket;
-
-	/// <summary>
-	/// Gets or sets the default rate limiting parameters.
-	/// </summary>
-	/// <value>
-	/// The default rate limiting parameters to apply when no specific limits are configured.
-	/// </value>
-	public RateLimits DefaultRateLimits { get; set; } = new();
 }
 
 /// <summary>

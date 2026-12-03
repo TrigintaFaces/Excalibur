@@ -9,6 +9,7 @@ using Excalibur.A3.Authentication;
 using Excalibur.A3.Authorization;
 using Excalibur.A3.Authorization.Grants;
 using Excalibur.A3.Authorization.PolicyData;
+using Excalibur.Dispatch;
 using Excalibur.Domain;
 using Excalibur.Domain.Exceptions;
 
@@ -46,6 +47,14 @@ public static class A3ServiceCollectionExtensions
 	/// external services), use the <c>Excalibur.A3.Core</c> package with
 	/// <see cref="A3CoreServiceCollectionExtensions.AddExcaliburA3Core"/> instead.
 	/// </para>
+	/// <para>
+	/// Nothing here identifies the caller. In an ASP.NET Core application call
+	/// <c>AddHttpGrantAuthorization()</c> from the <c>Excalibur.A3.AspNetCore</c> package, or register your own
+	/// <see cref="IAuthenticationToken"/> as a scoped service. A host that registers neither still starts,
+	/// which suits one that manages grants and never evaluates them: there, <see cref="IAccessToken"/>
+	/// resolves to <see langword="null"/>, and acquiring an authorization policy fails with a message
+	/// naming what to register.
+	/// </para>
 	/// </remarks>
 	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Registers the reflection-based dispatch pipeline, which requires types that trimming may remove. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
 	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Registers the reflection-based dispatch pipeline, which constructs typed invokers at runtime. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
@@ -60,7 +69,14 @@ public static class A3ServiceCollectionExtensions
 		_ = services.AddA3DispatchServices();
 		_ = AddAuthentication(services);
 		_ = services.AddA3AuthorizationCore();
-		services.TryAddScoped<IAccessToken, AccessToken>();
+
+		// An access token is the caller's identity in the ambient tenant, so a host in which nothing
+		// identifies the caller has none: the service resolves to null there rather than failing the
+		// container, and everything in this package that reads it already treats it as optional.
+		services.TryAddScoped<IAccessToken>(static provider =>
+			provider.GetService<IAuthenticationToken>() is { } caller
+				? new AccessToken(caller, provider.GetRequiredService<ITenantContext>())
+				: null!);
 
 		// Full-stack A3 is the production authorization composition. Volatile grants lost on restart make a
 		// user whose grants vanished indistinguishable from one who never had any — authorization silently
@@ -133,9 +149,6 @@ public static class A3ServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IHostedService, ActivityGroupGrantSyncPrerequisiteValidator>(
 				static provider => provider.GetRequiredService<ActivityGroupGrantSyncPrerequisiteValidator>()));
-
-		services.TryAddScoped<IAuthorizationPolicy>(static container =>
-			ResolvePolicySynchronously(container.GetRequiredService<IAuthorizationPolicyProvider>()));
 
 		// AddHttpClient<TClient, TImplementation>() registers the typed client with AddTransient and the
 		// HttpClientFactory ships no TryAdd counterpart, so the idempotence guard has to be on the contract
@@ -236,41 +249,4 @@ public static class A3ServiceCollectionExtensions
 	/// </summary>
 	private static bool AlreadyRegistered<TService>(IServiceCollection services) =>
 		services.Any(static descriptor => descriptor.ServiceType == typeof(TService));
-
-	private static IAuthorizationPolicy ResolvePolicySynchronously(IAuthorizationPolicyProvider policyProvider)
-	{
-		using var completed = new ManualResetEventSlim(false);
-		IAuthorizationPolicy? resolvedPolicy = null;
-		Exception? error = null;
-
-		_ = ResolveAsync();
-		if (!completed.Wait(TimeSpan.FromSeconds(30)))
-		{
-			throw new TimeoutException("Timed out while resolving authorization policy.");
-		}
-
-		if (error is not null)
-		{
-			ExceptionDispatchInfo.Capture(error).Throw();
-		}
-
-		return resolvedPolicy ?? throw new InvalidOperationException(
-			"Authorization policy resolution returned null.");
-
-		async Task ResolveAsync()
-		{
-			try
-			{
-				resolvedPolicy = await policyProvider.GetPolicyAsync().ConfigureAwait(false);
-			}
-			catch (Exception ex)
-			{
-				error = ex;
-			}
-			finally
-			{
-				completed.Set();
-			}
-		}
-	}
 }

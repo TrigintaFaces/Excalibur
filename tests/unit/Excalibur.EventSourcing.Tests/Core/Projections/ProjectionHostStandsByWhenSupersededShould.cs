@@ -95,6 +95,176 @@ public sealed class ProjectionHostStandsByWhenSupersededShould
 	}
 
 	/// <summary>
+	/// LIVENESS, and the property the arm above only NAMED: when the winner stops, the superseded reader
+	/// actually takes over and advances the checkpoint itself.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The safety arm above asserts the reader keeps POLLING, and its own summary gives the reason as "so
+	/// it can take over if the winner later stops" -- a property stated in a rationale and asserted
+	/// nowhere. Polling is not taking over. A reader that re-reads forever and never advances again
+	/// satisfies that arm completely while the subscription makes no progress, which is a LIVELOCK rather
+	/// than the stall the fix removed.
+	/// </para>
+	/// <para>
+	/// So this arm stops being superseded part-way -- the winner going away -- and asserts the reader
+	/// advances its OWN mark afterwards. It is RED against a reader that exits on supersession, and also
+	/// against one that keeps polling without ever re-attempting the advance.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task Take_over_and_advance_once_the_winner_stops()
+	{
+		var advancesAfterWinnerStopped = 0;
+		var winnerStopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tookOver = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var supersessions = 0;
+
+		ArrangeOneEventPerPoll(onPoll: null);
+
+		A.CallTo(() => _checkpointStore.AdvanceCheckpointAsync(
+				A<string>._, A<string>._, A<Guid>._, A<long?>._, A<long>._, A<CancellationToken>._))
+			.ReturnsLazily((_) =>
+			{
+				// The winner holds the mark for the first three attempts, then stops.
+				if (Interlocked.Increment(ref supersessions) <= 3)
+				{
+					return Task.FromResult(CheckpointAdvanceOutcome.Superseded);
+				}
+
+				winnerStopped.TrySetResult();
+
+				if (Interlocked.Increment(ref advancesAfterWinnerStopped) >= 2)
+				{
+					tookOver.TrySetResult();
+				}
+
+				return Task.FromResult(CheckpointAdvanceOutcome.Advanced);
+			});
+
+		var host = CreateHost();
+		using var cts = new CancellationTokenSource();
+
+		await host.StartAsync(cts.Token);
+		await AwaitSignalAsync(winnerStopped.Task);
+		await AwaitSignalAsync(tookOver.Task);
+
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		advancesAfterWinnerStopped.ShouldBeGreaterThanOrEqualTo(
+			2,
+			"once the winner stops holding the mark, the superseded reader must ADVANCE, not merely keep "
+			+ "polling. A reader that polls forever without re-attempting the advance leaves the "
+			+ "subscription making no progress while every instance reports healthy -- the livelock that "
+			+ "replaces the stall if re-contention is implemented without resuming the work.");
+	}
+
+	/// <summary>
+	/// SAFETY: losing the race repeatedly without ever advancing surfaces through HEALTH, not just a log.
+	/// </summary>
+	/// <remarks>
+	/// A warning line is read by whoever goes looking. A health state is read by the orchestrator deciding
+	/// whether this instance is doing its job, and a reader locked in a standoff is doing none of it. The
+	/// arm pairs with the liveness one below, because a bound that fires on the FIRST loss would report a
+	/// rolling deploy -- two readers overlapping for a cycle or two, which is ordinary -- as a fault.
+	/// </remarks>
+	[Fact]
+	public async Task Report_unhealthy_after_repeatedly_losing_the_race()
+	{
+		var health = new ProjectionHealthState();
+		A.CallTo(() => _serviceProvider.GetService(typeof(ProjectionHealthState))).Returns(health);
+
+		var enoughLosses = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var losses = 0;
+
+		ArrangeOneEventPerPoll(onPoll: null);
+
+		A.CallTo(() => _checkpointStore.AdvanceCheckpointAsync(
+				A<string>._, A<string>._, A<Guid>._, A<long?>._, A<long>._, A<CancellationToken>._))
+			.ReturnsLazily((_) =>
+			{
+				if (Interlocked.Increment(ref losses) >= 8)
+				{
+					enoughLosses.TrySetResult();
+				}
+
+				return Task.FromResult(CheckpointAdvanceOutcome.Superseded);
+			});
+
+		var host = CreateHost();
+		using var cts = new CancellationTokenSource();
+
+		await host.StartAsync(cts.Token);
+		await AwaitSignalAsync(enoughLosses.Task);
+
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		_ = health.LastInlineError.ShouldNotBeNull(
+			"a reader that has lost the race repeatedly without once advancing is in a standoff it cannot "
+			+ "win, and that must reach health state. Before this, the supersession path only logged, so a "
+			+ "permanent livelock was invisible to every consumer of the health endpoint.");
+
+		health.LastErrorProjectionType.ShouldBe(
+			nameof(GlobalStreamTestState),
+			"the health record must name the projection whose reader is losing, or an operator cannot tell "
+			+ "which subscription is contended.");
+	}
+
+	/// <summary>
+	/// LIVENESS: a single supersession -- an ordinary rolling-deploy overlap -- is NOT reported unhealthy.
+	/// </summary>
+	/// <remarks>
+	/// This is the arm that forbids the cheap version of the fix. Recording on every supersession would
+	/// satisfy the safety arm above and make a normal deploy look like a fault, which trains an operator
+	/// to ignore the signal -- so the bound is load-bearing in both directions and this pins the lower one.
+	/// </remarks>
+	[Fact]
+	public async Task Stay_healthy_through_a_single_lost_race()
+	{
+		var health = new ProjectionHealthState();
+		A.CallTo(() => _serviceProvider.GetService(typeof(ProjectionHealthState))).Returns(health);
+
+		var advancedAfterOneLoss = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var attempts = 0;
+
+		ArrangeOneEventPerPoll(onPoll: null);
+
+		A.CallTo(() => _checkpointStore.AdvanceCheckpointAsync(
+				A<string>._, A<string>._, A<Guid>._, A<long?>._, A<long>._, A<CancellationToken>._))
+			.ReturnsLazily((_) =>
+			{
+				// Lose exactly once, then win every time -- the rolling-deploy shape.
+				if (Interlocked.Increment(ref attempts) == 1)
+				{
+					return Task.FromResult(CheckpointAdvanceOutcome.Superseded);
+				}
+
+				if (attempts >= 4)
+				{
+					advancedAfterOneLoss.TrySetResult();
+				}
+
+				return Task.FromResult(CheckpointAdvanceOutcome.Advanced);
+			});
+
+		var host = CreateHost();
+		using var cts = new CancellationTokenSource();
+
+		await host.StartAsync(cts.Token);
+		await AwaitSignalAsync(advancedAfterOneLoss.Task);
+
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		health.LastInlineError.ShouldBeNull(
+			"one lost race is an ordinary overlap during a rolling deploy and must NOT report unhealthy. A "
+			+ "bound that fires on the first loss is worse than none: it cries wolf on every deploy, and an "
+			+ "operator who learns to ignore it cannot see the real standoff when it happens.");
+	}
+
+	/// <summary>
 	/// LIVENESS: it re-reads the checkpoint after losing, rather than continuing from its own stale mark.
 	/// </summary>
 	/// <remarks>
@@ -145,12 +315,6 @@ public sealed class ProjectionHostStandsByWhenSupersededShould
 
 	private void ArrangeOneEventPerPoll(Action? onPoll)
 	{
-		var storedEvent = new StoredEvent(
-			"evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 5, DateTimeOffset.UtcNow)
-		{
-			GlobalPosition = 10,
-		};
-
 		var domainEvent = A.Fake<IDomainEvent>();
 
 		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
@@ -158,10 +322,19 @@ public sealed class ProjectionHostStandsByWhenSupersededShould
 
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(
 				A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.ReturnsLazily((_) =>
+			.ReturnsLazily(call =>
 			{
 				onPoll?.Invoke();
-				return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { storedEvent });
+
+				// One new event per poll, at the position immediately after the one requested: the
+				// contiguous run every IGlobalStreamQuery returns.
+				var from = ((GlobalStreamPosition)call.Arguments[0]!).Position;
+				var storedEvent = new StoredEvent(
+					"evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 5, DateTimeOffset.UtcNow)
+				{
+					GlobalPosition = from + 1,
+				};
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { storedEvent }).AtTheirPositions());
 			});
 
 		A.CallTo(() => _globalStreamQuery.GetHeadPositionAsync(A<CancellationToken>._))

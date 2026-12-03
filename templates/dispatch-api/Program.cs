@@ -10,7 +10,7 @@ builder.Services.AddSingleton<Company.DispatchApi.Infrastructure.InMemoryOrderSt
 
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    dispatch.AddDiscoveredHandlers();
     dispatch.UseValidation().WithDataAnnotationsValidation();
 #if (UseKafka)
     dispatch.UseKafka(kafka =>
@@ -20,13 +20,15 @@ builder.Services.AddDispatch(dispatch =>
 #elif (UseRabbitMQ)
     dispatch.UseRabbitMQ(rmq =>
     {
-        rmq.ConnectionString(builder.Configuration["RabbitMQ:ConnectionString"] ?? "amqp://guest:guest@localhost:5672/");
+        rmq.ConnectionString(builder.Configuration["RabbitMQ:ConnectionString"]
+            ?? throw new InvalidOperationException("RabbitMQ:ConnectionString is required."));
     });
 #elif (UseAzureServiceBus)
     dispatch.UseAzureServiceBus(asb =>
     {
         asb.ConnectionString(builder.Configuration["AzureServiceBus:ConnectionString"]
             ?? throw new InvalidOperationException("AzureServiceBus:ConnectionString is required."));
+        asb.ConfigureOptions(options => options.Sender.DefaultEntityName = builder.Configuration["AzureServiceBus:EntityName"] ?? "orders");
     });
 #elif (UseAwsSqs)
     dispatch.UseAwsSqs(sqs =>

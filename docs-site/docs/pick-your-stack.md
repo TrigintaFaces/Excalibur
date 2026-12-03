@@ -48,7 +48,8 @@ graph TD
 ```csharp
 services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    // Source-generated registration of every handler in the project; works trimmed and Native AOT.
+    dispatch.AddDiscoveredHandlers();
     dispatch.UseValidation();
 });
 ```
@@ -73,6 +74,10 @@ import TabItem from '@theme/TabItem';
 <PackageReference Include="Excalibur.Dispatch.SqlServer" />
 ```
 
+```csharp
+services.AddDispatchWithSqlServer(connectionString);
+```
+
 **Production** — adds inbox, sagas, leader election, audit logging, compliance:
 
 ```xml
@@ -91,10 +96,16 @@ services.AddExcaliburSqlServer(sql =>
 </TabItem>
 <TabItem value="postgres" label="PostgreSQL">
 
-**Quick start** — event sourcing + outbox + hosting:
+**Quick start** — event sourcing + hosting:
 
 ```xml
 <PackageReference Include="Excalibur.Dispatch.Postgres" />
+```
+
+```csharp
+// Event sourcing only: the PostgreSQL outbox needs an application-supplied IDb, so add it with
+// AddExcalibur(x => x.AddOutbox(...)) as shown under "Composable" below.
+services.AddDispatchWithPostgres(connectionString);
 ```
 
 **Production** — adds inbox, sagas, leader election, audit logging, compliance:
@@ -133,6 +144,20 @@ Install individually — no full-stack metapackage yet:
 </TabItem>
 </Tabs>
 
+### Which entry point?
+
+Each tier has one documented call. Use the lowest tier that covers what you need:
+
+| Tier | Package | Call |
+|------|---------|------|
+| Quick start | `Excalibur.Dispatch.SqlServer` / `Excalibur.Dispatch.Postgres` | `AddDispatchWithSqlServer(connectionString)` / `AddDispatchWithPostgres(connectionString)` |
+| Production | `Excalibur.SqlServer` / `Excalibur.Postgres` | `AddExcaliburSqlServer(sql => ...)` / `AddExcaliburPostgres(pg => ...)` |
+| Composable | individual provider packages | `AddDispatch(...)` plus `AddExcalibur(x => x.AddEventSourcing(es => es.UsePostgres(...)).AddOutbox(...))` |
+
+The quick-start and production calls are wrappers over the composable one. They register handlers by
+scanning the entry assembly, so they are marked `[RequiresUnreferencedCode]`; a Native AOT application
+uses the composable form with `dispatch.AddDiscoveredHandlers()`.
+
 ---
 
 ## Adding a Message Transport
@@ -149,7 +174,7 @@ Choose a transport for publishing integration events between services:
 ```csharp
 services.AddDispatchRabbitMQ(rmq =>
 {
-    rmq.ConnectionString = "amqps://guest:guest@localhost";
+    rmq.ConnectionString = "amqps://orders:orders@localhost";
 });
 ```
 
@@ -289,7 +314,7 @@ services.AddExcaliburSqlServer(sql =>
 
 services.AddDispatchRabbitMQ(rmq =>
 {
-    rmq.ConnectionString = "amqps://guest:guest@localhost";
+    rmq.ConnectionString = "amqps://orders:orders@localhost";
 });
 
 services.AddDispatch(dispatch =>

@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
+using Polly;
+
 namespace Excalibur.Dispatch.Resilience.Polly;
 
 /// <summary>
@@ -47,6 +49,7 @@ public sealed partial class PollyTransportCircuitBreakerRegistry : ITransportCir
 	private readonly ConcurrentDictionary<string, Entry> _circuitBreakers = new(StringComparer.OrdinalIgnoreCase);
 	private readonly CircuitBreakerOptions _defaultOptions;
 	private readonly ILogger _logger;
+	private readonly Func<ResiliencePipelineBuilder> _createBuilder;
 	private volatile bool _disposed;
 
 	/// <summary>
@@ -63,12 +66,33 @@ public sealed partial class PollyTransportCircuitBreakerRegistry : ITransportCir
 	/// </summary>
 	/// <param name="defaultOptions">The default circuit breaker options for new registrations.</param>
 	/// <param name="logger">Optional logger instance.</param>
+	/// <remarks>
+	/// Circuits created by a registry constructed this way build their pipelines with Polly's defaults: the
+	/// system clock and no telemetry. <c>AddPollyResilienceAdapters</c> builds them from Polly's registry
+	/// instead, so they run on the container's <see cref="TimeProvider"/> and emit Polly's telemetry.
+	/// </remarks>
 	public PollyTransportCircuitBreakerRegistry(
 		CircuitBreakerOptions defaultOptions,
 		ILogger<PollyTransportCircuitBreakerRegistry>? logger)
+		: this(defaultOptions, logger, ResiliencePipelineBuilders.Standalone)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PollyTransportCircuitBreakerRegistry"/> class from a
+	/// pipeline builder source.
+	/// </summary>
+	/// <param name="defaultOptions">The default circuit breaker options for new registrations.</param>
+	/// <param name="logger">Optional logger instance.</param>
+	/// <param name="createBuilder">The source of each circuit's pipeline builder.</param>
+	internal PollyTransportCircuitBreakerRegistry(
+		CircuitBreakerOptions defaultOptions,
+		ILogger<PollyTransportCircuitBreakerRegistry>? logger,
+		Func<ResiliencePipelineBuilder> createBuilder)
 	{
 		_defaultOptions = defaultOptions ?? throw new ArgumentNullException(nameof(defaultOptions));
 		_logger = logger ?? NullLogger<PollyTransportCircuitBreakerRegistry>.Instance;
+		_createBuilder = createBuilder ?? throw new ArgumentNullException(nameof(createBuilder));
 	}
 
 	/// <summary>
@@ -325,7 +349,7 @@ public sealed partial class PollyTransportCircuitBreakerRegistry : ITransportCir
 	private PollyCircuitBreakerPolicyAdapter CreateCircuitBreaker(
 			string transportName,
 			CircuitBreakerOptions options) =>
-			new(options, transportName, _logger);
+			new(options, transportName, _logger, _createBuilder);
 
 	// Source-generated logging methods
 	[LoggerMessage(ResilienceEventId.TransportCircuitBreakerRegistered, LogLevel.Debug,

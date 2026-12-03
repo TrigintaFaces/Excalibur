@@ -98,7 +98,7 @@ retain their existing dynamic-code requirements. Provider serialization must be 
 the native orchestration probe does not certify SQL Server or Elasticsearch client AOT support.
 
 For the SQL Server → Elasticsearch path, configure the same generated event metadata with
-`AddAotEventSerializer(context)` and `UseSqlServer(sql => sql.EventTypeInfoResolver(context))`, and set
+`AddAotEventSerializer(context)` (the event encoder and the SQL Server snapshot store both pick it up), and set
 `ElasticSearchProjectionStoreOptions.SourceTypeInfoResolver` to generated read-model metadata. These
 are distinct serialization boundaries. Positioned document envelopes receive framework metadata
 automatically, and the Elasticsearch client remains shared.

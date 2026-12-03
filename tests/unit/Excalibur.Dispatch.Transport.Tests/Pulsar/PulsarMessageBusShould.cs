@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using DotPulsar;
@@ -29,7 +29,7 @@ public sealed class PulsarMessageBusShould
 	{
 		var producer = A.Fake<IProducer<byte[]>>();
 		var serializer = A.Fake<IPayloadSerializer>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		var action = new TestAction();
 		var payload = new byte[] { 0x01, 0x02, 0x03 };
 
@@ -54,7 +54,7 @@ public sealed class PulsarMessageBusShould
 	{
 		var producer = A.Fake<IProducer<byte[]>>();
 		var serializer = A.Fake<IPayloadSerializer>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		var evt = new TestEvent();
 		var payload = new byte[] { 0x0A, 0x0B };
 
@@ -78,7 +78,7 @@ public sealed class PulsarMessageBusShould
 	{
 		var producer = A.Fake<IProducer<byte[]>>();
 		var serializer = A.Fake<IPayloadSerializer>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		var doc = new TestDocument();
 		var payload = new byte[] { 0xFF };
 
@@ -102,7 +102,7 @@ public sealed class PulsarMessageBusShould
 	{
 		var producer = A.Fake<IProducer<byte[]>>();
 		var serializer = A.Fake<IPayloadSerializer>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		_ = A.CallTo(() => context.CorrelationId).Returns("corr-42");
 		var action = new TestAction();
 		_ = A.CallTo(() => serializer.SerializeObject(action, action.GetType())).Returns(new byte[] { 0x01 });
@@ -130,7 +130,7 @@ public sealed class PulsarMessageBusShould
 			NullLogger<PulsarMessageBus>.Instance);
 
 		_ = await Should.ThrowAsync<ArgumentNullException>(
-			() => bus.PublishAsync((IDispatchAction)null!, A.Fake<IMessageContext>(), CancellationToken.None));
+			() => bus.PublishAsync((IDispatchAction)null!, FakeMessageContexts.Create(), CancellationToken.None).AsTask());
 	}
 
 	private sealed class TestAction : IDispatchAction

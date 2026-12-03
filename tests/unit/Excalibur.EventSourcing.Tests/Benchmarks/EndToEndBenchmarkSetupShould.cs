@@ -51,7 +51,7 @@ public sealed class EndToEndBenchmarkSetupShould
 
             chain.GetType().GetField("_boundChain", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(chain, null);
             chain.GetType().GetField("_typedBoundChain", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(chain, null);
-            var task = (Task)fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!;
+            var task = AsTask(fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!);
             await task;
             var result = task.GetType().GetProperty("Result")!.GetValue(task);
             if (expectedCalls == 1)
@@ -97,7 +97,7 @@ public sealed class EndToEndBenchmarkSetupShould
                 priorProvider = provider;
                 var command = Field(fixture, fullPipeline ? "_submitOrderCommand" : "_placeOrderCommand");
                 var orderId = command.GetType().GetProperty("OrderId")!.GetValue(command)!.ToString();
-                var task = (Task)fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!;
+                var task = AsTask(fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!);
                 await task;
                 var result = task.GetType().GetProperty("Result")!.GetValue(task);
                 if (expectedCount == 1) ((IMessageResult)result!).Succeeded.ShouldBeTrue();
@@ -166,7 +166,7 @@ public sealed class EndToEndBenchmarkSetupShould
                 var id = (string)Field(fixture, "_preloadedAggregateId");
                 (await store.LoadAsync(id, "BenchmarkOrder", CancellationToken.None)).Count.ShouldBe(20);
                 var snapshots = (InMemorySnapshotStore)Field(fixture, "_snapshotStore");
-                var task = (Task)fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!;
+                var task = AsTask(fixture.GetType().GetMethod(method)!.Invoke(fixture, null)!);
                 await task;
                 if (method == "EventSourcingFullCycle")
                 {
@@ -254,5 +254,12 @@ public sealed class EndToEndBenchmarkSetupShould
             return result;
         }
     }
-}
 
+	private static Task AsTask(object result) => result switch
+	{
+		Task t => t,
+		ValueTask<Excalibur.Dispatch.IMessageResult> v => v.AsTask(),
+		ValueTask v => v.AsTask(),
+		_ => throw new InvalidOperationException($"Benchmark method returned {result.GetType()}; expected Task or ValueTask."),
+	};
+}

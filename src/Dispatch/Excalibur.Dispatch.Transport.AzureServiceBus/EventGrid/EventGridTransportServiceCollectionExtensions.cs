@@ -86,10 +86,8 @@ public static class EventGridTransportServiceCollectionExtensions
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when <paramref name="services"/> or <paramref name="configuration"/> is null.
 	/// </exception>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddEventGridTransport(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -111,6 +109,7 @@ public static class EventGridTransportServiceCollectionExtensions
 	/// </summary>
 	private static void RegisterEventGridCore(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<EventGridTransportOptions>, EventGridTransportOptionsValidator>());
 
@@ -127,16 +126,14 @@ public static class EventGridTransportServiceCollectionExtensions
 			return new EventGridPublisherClient(endpoint, new DefaultAzureCredential());
 		});
 
-		services.AddKeyedSingleton<ITransportSender>("eventgrid", (sp, _) =>
+		services.AddKeyedProtectedSender("eventgrid", (sp, _) =>
 		{
 			var client = sp.GetRequiredService<EventGridPublisherClient>();
 			var options = sp.GetRequiredService<IOptions<EventGridTransportOptions>>();
 			var logger = sp.GetRequiredService<ILogger<EventGridTransportSender>>();
 			var nativeSender = new EventGridTransportSender(client, options, logger);
 
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName("eventgrid"))
-				?? new Meter(TransportTelemetryConstants.MeterName("eventgrid"));
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName("eventgrid"));
 			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName("eventgrid"));
 
 			return new TransportSenderBuilder(nativeSender)

@@ -22,6 +22,7 @@ namespace Excalibur.A3.Governance;
 /// step transitions via <see cref="ApproveCurrentStep"/> and <see cref="DenyCurrentStep"/>.
 /// </para>
 /// </remarks>
+[MessageName("ProvisioningRequest")]
 internal sealed class ProvisioningRequest : AggregateRoot, IAggregateRoot<ProvisioningRequest, string>
 {
 	private readonly List<ApprovalStep> _approvalSteps = [];

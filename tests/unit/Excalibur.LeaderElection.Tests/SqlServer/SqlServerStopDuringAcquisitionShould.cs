@@ -3,14 +3,16 @@
 
 using Excalibur.LeaderElection.SqlServer;
 using Microsoft.Extensions.Time.Testing;
+using Tests.Shared.Infrastructure;
 
 namespace Excalibur.LeaderElection.Tests.SqlServer;
 
 /// <summary>
-/// MEASUREMENT, not a shipped regression arm. This provider already carries the stop arm
-/// (`else if (run.Stop.IsCancellationRequested)`), so the question is only whether that
-/// discriminator actually catches the sealed-mid-acquisition case or whether it falls through
-/// to the not-granted arm that logs SqlServerLockAcquisitionFailed.
+/// A clean stop that seals the acquisition latch before it launches must be reported as a stop,
+/// never as a lost contention race. This provider carried a stop arm testing only the token
+/// (`else if (run.Stop.IsCancellationRequested)`), which lost the race because BeginStop sets
+/// StopRequested BEFORE it seals and cancels the token afterwards; the guard is now widened to
+/// `run.StopRequested || run.Stop.IsCancellationRequested` and these arms hold it there.
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "LeaderElection")]
@@ -56,6 +58,14 @@ public sealed class SqlServerStopDuringAcquisitionShould
             "sql-stop-test", Options.Create(new LeaderElectionOptions { InstanceId = "candidate" }), logger, null, null, new FakeTimeProvider());
 
         await sut.StartAsync(CancellationToken.None).WaitAsync(Backstop);
+        // StartAsync returns before the attempt is CLASSIFIED: the not-acquired branch runs on the
+        // acquisition actor, and the diagnostic is then dispatched by the notification worker. Disposing
+        // first lets the stop win that race, and a stop legitimately suppresses this diagnostic TWICE over
+        // -- the provider now prefers "stopped" over "lost", and LeaderElectionNotifications.EnqueueDiagnostic
+        // drops anything offered after Seal(). So wait on the CONDITION: sampling the counter after dispose
+        // measures the scheduler, not the contention loss, and it passed on Windows while failing on Linux.
+        (await WaitHelpers.WaitUntilAsync(() => logger.Count(LockAcquisitionFailed) > 0, Backstop))
+            .ShouldBeTrue("the contention diagnostic never reached the logger inside the backstop; saw " + logger.Ids + " sessions=" + Volatile.Read(ref sessions) + " leader=" + sut.IsLeader);
         await sut.DisposeAsync().AsTask().WaitAsync(Backstop);
         await sut.NotificationsCompleted.WaitAsync(Backstop);
 
@@ -98,5 +108,6 @@ public sealed class SqlServerStopDuringAcquisitionShould
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error,
             Func<TState, Exception?, string> formatter) => _ids.Add(id.Id);
         internal int Count(int eventId) => _ids.Count(candidate => candidate == eventId);
+        internal string Ids => string.Join(",", _ids);
     }
 }

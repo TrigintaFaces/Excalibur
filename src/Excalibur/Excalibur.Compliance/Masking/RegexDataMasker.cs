@@ -3,7 +3,11 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Collections;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 
 namespace Excalibur.Compliance.Masking;
@@ -136,11 +140,26 @@ public sealed class RegexDataMasker : IDataMasker
 			return obj!;
 		}
 
-		// Serialize to JSON, mask the string, and deserialize back
-		// This approach preserves the original object structure while masking all string values
-		var json = JsonSerializer.Serialize(obj, _jsonOptions);
-		var maskedJson = MaskJsonValues(json, GetMaskRootType(obj));
+		// Serialize to a JSON tree, replace every marked value wholesale, pattern-mask what remains, and
+		// deserialize back. The original object is never modified.
+		var node = JsonSerializer.SerializeToNode(obj, GetMaskRootType(obj), _jsonOptions);
+		MaskMarkedValues(node, GetMaskRootType(obj), depth: 0);
+		var maskedJson = MaskAll(node?.ToJsonString(_jsonOptions) ?? "null");
 		return JsonSerializer.Deserialize<T>(maskedJson, _jsonOptions)!;
+	}
+
+	/// <inheritdoc/>
+	public T MaskObject<T>(T obj, JsonTypeInfo<T> typeInfo) where T : class
+	{
+		ArgumentNullException.ThrowIfNull(typeInfo);
+		if (obj is null)
+		{
+			return obj!;
+		}
+
+		var node = JsonSerializer.SerializeToNode(obj, typeInfo);
+		MaskMarkedValues(node, typeInfo, depth: 0);
+		return JsonSerializer.Deserialize(MaskAll(node?.ToJsonString() ?? "null"), typeInfo)!;
 	}
 
 	[UnconditionalSuppressMessage(
@@ -151,35 +170,6 @@ public sealed class RegexDataMasker : IDataMasker
 			+ "MaskObject is annotated RequiresUnreferencedCode; a consumer trimming those annotations away "
 			+ "gets fewer masked fields, so annotated types must be rooted.")]
 	private static Type GetMaskRootType(object instance) => instance.GetType();
-
-	private static IEnumerable<PropertyInfo> GetMaskableProperties(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type)
-	{
-		return type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-			.Where(p =>
-			{
-				var personalData = p.GetCustomAttribute<PersonalDataAttribute>();
-				if (personalData?.MaskInLogs == true)
-				{
-					return true;
-				}
-
-				var sensitive = p.GetCustomAttribute<SensitiveAttribute>();
-				return sensitive?.MaskInLogs == true;
-			});
-	}
-
-	private static string GetJsonPropertyName(PropertyInfo prop)
-	{
-		// Use camelCase by default (matching JsonNamingPolicy.CamelCase)
-		var name = prop.Name;
-		if (string.IsNullOrEmpty(name))
-		{
-			return name;
-		}
-
-		return char.ToLowerInvariant(name[0]) + name[1..];
-	}
 
 	private static string MaskEmails(string input, char maskChar)
 	{
@@ -314,33 +304,152 @@ public sealed class RegexDataMasker : IDataMasker
 		});
 	}
 
-	private string MaskJsonValues(
-		string json,
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type rootType)
+	/// <summary>
+	/// Replaces the value of every marked property, at any depth, with mask characters. A marked value is
+	/// personal data whatever it looks like, so it is never left to the pattern scan.
+	/// </summary>
+	[RequiresUnreferencedCode("Walks the properties of the runtime types in the graph by reflection.")]
+	private void MaskMarkedValues(JsonNode? node, Type type, int depth)
 	{
-		// Get properties that need masking
-		var maskableProperties = GetMaskableProperties(rootType);
-
-		var result = json;
-		foreach (var prop in maskableProperties)
+		// A depth bound, so a pathological type graph cannot recurse without limit.
+		if (node is null || depth > 32)
 		{
-			// Create a pattern to find this property in the JSON and mask its value
-			var propPattern = new Regex(
-				$@"""{GetJsonPropertyName(prop)}"":\s*""([^""]+)""",
-				RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-				RegexTimeout);
-
-			result = propPattern.Replace(result, match =>
-			{
-				var value = match.Groups[1].Value;
-				var maskedValue = MaskAll(value);
-				return $@"""{GetJsonPropertyName(prop)}"":""{maskedValue}""";
-			});
+			return;
 		}
 
-		// Also apply general pattern masking to all string values
-		result = MaskAll(result);
+		if (node is JsonArray array)
+		{
+			var elementType = ElementTypeOf(type);
+			if (elementType is not null)
+			{
+				foreach (var item in array)
+				{
+					MaskMarkedValues(item, elementType, depth + 1);
+				}
+			}
 
-		return result;
+			return;
+		}
+
+		if (node is not JsonObject json)
+		{
+			return;
+		}
+
+		var mask = new string(_defaultRules.MaskCharacter, 8);
+		foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+		{
+			if (prop.GetIndexParameters().Length != 0 ||
+				!json.TryGetPropertyValue(JsonNameOf(prop), out var child) || child is null)
+			{
+				continue;
+			}
+
+			if (IsMarked(prop))
+			{
+				// Only a string can be replaced without changing the shape the type deserializes from.
+				if (child is JsonValue value && value.TryGetValue<string>(out _))
+				{
+					json[JsonNameOf(prop)] = mask;
+				}
+
+				continue;
+			}
+
+			MaskMarkedValues(child, prop.PropertyType, depth + 1);
+		}
+	}
+
+	/// <summary>
+	/// The same walk as the reflection overload, driven by JSON metadata: the property names, nested types and
+	/// marking attributes all come from <paramref name="typeInfo"/>.
+	/// </summary>
+	private void MaskMarkedValues(JsonNode? node, JsonTypeInfo typeInfo, int depth)
+	{
+		if (node is null || depth > 32)
+		{
+			return;
+		}
+
+		if (node is JsonArray array)
+		{
+			if (typeInfo.ElementType is { } elementType &&
+				typeInfo.Options.TryGetTypeInfo(elementType, out var elementInfo))
+			{
+				foreach (var item in array)
+				{
+					MaskMarkedValues(item, elementInfo, depth + 1);
+				}
+			}
+
+			return;
+		}
+
+		if (node is not JsonObject json || typeInfo.Kind != JsonTypeInfoKind.Object)
+		{
+			return;
+		}
+
+		var mask = new string(_defaultRules.MaskCharacter, 8);
+		foreach (var prop in typeInfo.Properties)
+		{
+			if (!json.TryGetPropertyValue(prop.Name, out var child) || child is null)
+			{
+				continue;
+			}
+
+			if (IsMarked(prop.AttributeProvider))
+			{
+				if (child is JsonValue value && value.TryGetValue<string>(out _))
+				{
+					json[prop.Name] = mask;
+				}
+
+				continue;
+			}
+
+			if (typeInfo.Options.TryGetTypeInfo(prop.PropertyType, out var childInfo))
+			{
+				MaskMarkedValues(child, childInfo, depth + 1);
+			}
+		}
+	}
+
+	private static bool IsMarked(ICustomAttributeProvider? provider) =>
+		provider is not null &&
+		(provider.GetCustomAttributes(typeof(PersonalDataAttribute), inherit: true).OfType<PersonalDataAttribute>().Any(static a => a.MaskInLogs) ||
+		 provider.GetCustomAttributes(typeof(SensitiveAttribute), inherit: true).OfType<SensitiveAttribute>().Any(static a => a.MaskInLogs));
+
+	private static bool IsMarked(PropertyInfo prop) =>
+		prop.GetCustomAttribute<PersonalDataAttribute>()?.MaskInLogs == true ||
+		prop.GetCustomAttribute<SensitiveAttribute>()?.MaskInLogs == true;
+
+	private string JsonNameOf(PropertyInfo prop) =>
+		prop.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
+		?? _jsonOptions.PropertyNamingPolicy?.ConvertName(prop.Name)
+		?? prop.Name;
+
+	[RequiresUnreferencedCode("Reads the element type of a collection type by reflection.")]
+	private static Type? ElementTypeOf(Type type)
+	{
+		if (type.IsArray)
+		{
+			return type.GetElementType();
+		}
+
+		if (!typeof(IEnumerable).IsAssignableFrom(type))
+		{
+			return null;
+		}
+
+		foreach (var candidate in type.GetInterfaces().Append(type))
+		{
+			if (candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+			{
+				return candidate.GetGenericArguments()[0];
+			}
+		}
+
+		return null;
 	}
 }

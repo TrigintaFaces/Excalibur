@@ -116,7 +116,7 @@ public sealed class GooglePubSubMessageBusEncodingShould
 
         // Act + Assert — cancellation is honored before publishing (RED on the CT-ignoring impl).
         _ = await Should.ThrowAsync<OperationCanceledException>(
-            () => bus.PublishAsync(evt, context, cts.Token));
+            () => bus.PublishAsync(evt, context, cts.Token).AsTask());
 
         A.CallTo(() => publisher.PublishAsync(A<PubsubMessage>._)).MustNotHaveHappened();
     }

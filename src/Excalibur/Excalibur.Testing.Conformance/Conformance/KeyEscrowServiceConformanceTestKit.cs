@@ -434,6 +434,64 @@ public abstract class KeyEscrowServiceConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
+	/// Verifies that <c>GenerateRecoveryTokensAsync</c> called without a quorum applies the implementation's
+	/// configured default, reports the applied values on every token, recovers with exactly that threshold of
+	/// shares, and refuses an explicit custodian count that cannot hold the default threshold.
+	/// </summary>
+	/// <returns>A task representing the asynchronous test operation.</returns>
+	public virtual async Task GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault()
+	{
+		// Arrange
+		using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		var service = CreateService();
+		var keyMaterial = CreateKeyMaterial();
+
+		_ = await service.BackupKeyAsync("key-1", keyMaterial, null, cts.Token).ConfigureAwait(false);
+		_ = await service.BackupKeyAsync("key-2", keyMaterial, null, cts.Token).ConfigureAwait(false);
+
+		// Act
+		var tokens = await service.GenerateRecoveryTokensAsync("key-1", null, null, null, cts.Token).ConfigureAwait(false);
+
+		// Assert - the applied quorum is a valid one and every token reports it.
+		var threshold = tokens.Length > 0 ? tokens[0].Threshold : 0;
+		if (threshold < 2 || tokens.Length < threshold)
+		{
+			throw new TestFixtureAssertionException(
+				$"Expected a default quorum with 2 <= threshold <= shares, but got {threshold} of {tokens.Length}");
+		}
+
+		if (!tokens.All(t => t.Threshold == threshold && t.TotalShares == tokens.Length))
+		{
+			throw new TestFixtureAssertionException(
+				"Expected every token to report the threshold and share count that were applied");
+		}
+
+		// Exactly the applied threshold of shares recovers the key.
+		var recovered = await service
+			.RecoverKeyAsync("key-1", RecoveryToken.Combine(tokens.Take(threshold)), cts.Token)
+			.ConfigureAwait(false);
+		if (!recovered.Span.SequenceEqual(keyMaterial))
+		{
+			throw new TestFixtureAssertionException(
+				"Expected the default threshold of shares to recover the original key material");
+		}
+
+		// An explicit count below the default threshold is refused; the threshold is never lowered to fit.
+		// A default threshold of 2 leaves no smaller valid count, and a count of 1 is refused on its own.
+		try
+		{
+			_ = await service.GenerateRecoveryTokensAsync("key-2", threshold - 1, null, null, cts.Token).ConfigureAwait(false);
+		}
+		catch (ArgumentOutOfRangeException)
+		{
+			return;
+		}
+
+		throw new TestFixtureAssertionException(
+			"Expected a custodian count below the default threshold to throw ArgumentOutOfRangeException");
+	}
+
+	/// <summary>
 	/// Verifies that <c>GenerateRecoveryTokensAsync</c> with valid parameters generates correct count.
 	/// </summary>
 	/// <returns>A task representing the asynchronous test operation.</returns>

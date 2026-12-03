@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net.Mime;
 using System.Text;
 using System.Text.Json;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Messaging;
@@ -113,27 +109,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 	private string DispatchHeaderPrefix => DispatchPrefixWithoutSeparator + DispatchHeaderSuffix;
 
 	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectMode(
-		(IBasicProperties properties, ReadOnlyMemory<byte> body) transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage.properties);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		if (IsStructuredMode(transportMessage.properties))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Structured);
-		}
-
-		if (IsBinaryMode(transportMessage.properties))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Binary);
-		}
-
-		return ValueTask.FromResult<CloudEventMode?>(null);
-	}
-
-	/// <inheritdoc />
 	public Task<(IBasicProperties properties, ReadOnlyMemory<byte> body)> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
 		CloudEventMode mode,
@@ -173,51 +148,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 		return Task.FromResult(((IBasicProperties)properties, body));
 	}
 
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromTransportMessageAsync(
-		(IBasicProperties properties, ReadOnlyMemory<byte> body) transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage.properties);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var detectedMode = await TryDetectMode(transportMessage, cancellationToken).ConfigureAwait(false)
-						   ?? Options.DefaultMode;
-
-		var cloudEvent = detectedMode switch
-		{
-			CloudEventMode.Structured => DecodeStructuredMessage(transportMessage.properties, transportMessage.body),
-			CloudEventMode.Binary => DecodeBinaryMessage(transportMessage.properties, transportMessage.body),
-			_ => throw new NotSupportedException($"CloudEvent mode '{detectedMode}' is not supported for RabbitMQ."),
-		};
-
-		MapRabbitPropertiesToCloudEvent(transportMessage.properties, cloudEvent);
-		RestoreDispatchEnvelopeProperties(cloudEvent, transportMessage.properties.Headers);
-		RestoreDispatchHeaderAttributes(cloudEvent, transportMessage.properties.Headers);
-
-		_logger.LogDebug(
-			"Converted RabbitMQ transport message {MessageId} to CloudEvent {EventId} using {Mode} mode",
-			transportMessage.properties.MessageId,
-			cloudEvent.Id,
-			detectedMode);
-
-		return cloudEvent;
-	}
-
-	/// <inheritdoc />
-	public ValueTask<CloudEventMode?> TryDetectMode(
-		IBasicProperties properties,
-		ReadOnlyMemory<byte> body,
-		CancellationToken cancellationToken) => TryDetectMode((properties, body), cancellationToken);
-
-	/// <inheritdoc />
-	public bool IsValidCloudEventMessage(IBasicProperties properties, ReadOnlyMemory<byte> body)
-	{
-		ArgumentNullException.ThrowIfNull(properties);
-
-		return IsStructuredMode(properties) || IsBinaryMode(properties);
-	}
-
 	private static string? GetAttributeValue(CloudEvent cloudEvent, string attributeName)
 	{
 		var value = cloudEvent[attributeName];
@@ -239,16 +169,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 		_ => value.ToString() ?? string.Empty,
 	};
 
-	private static string? ConvertHeaderToString(object? headerValue) => headerValue switch
-	{
-		null => null,
-		byte[] bytes => Encoding.UTF8.GetString(bytes),
-		ReadOnlyMemory<byte> memory => Encoding.UTF8.GetString(memory.Span),
-		string text => text,
-		IConvertible convertible => convertible.ToString(CultureInfo.InvariantCulture),
-		_ => headerValue.ToString(),
-	};
-
 	private ReadOnlyMemory<byte> EncodeBody(object? data, string? contentType)
 	{
 		if (data is null)
@@ -266,38 +186,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 				=> _serializer.SerializePayloadToUtf8Bytes(data),
 			_ => Encoding.UTF8.GetBytes(data.ToString() ?? string.Empty),
 		};
-	}
-
-	private static object DecodeBody(ReadOnlyMemory<byte> body, string? contentType)
-	{
-		if (body.IsEmpty)
-		{
-			return string.Empty;
-		}
-
-		if (CloudEventContentType.IsJson(contentType))
-		{
-			return JsonDocument.Parse(body).RootElement.Clone();
-		}
-
-		return Encoding.UTF8.GetString(body.Span);
-	}
-
-	private static bool IsStructuredMode(IBasicProperties properties) =>
-		!string.IsNullOrWhiteSpace(properties.ContentType) &&
-		properties.ContentType.Contains("application/cloudevents", StringComparison.OrdinalIgnoreCase);
-
-	private static bool IsBinaryMode(IBasicProperties properties)
-	{
-		if (properties.Headers is null)
-		{
-			return false;
-		}
-
-		return properties.Headers.ContainsKey(CeSpecVersionHeader) &&
-			   properties.Headers.ContainsKey(CeTypeHeader) &&
-			   properties.Headers.ContainsKey(CeSourceHeader) &&
-			   properties.Headers.ContainsKey(CeIdHeader);
 	}
 
 	private static bool IsStandardCloudEventAttribute(string attributeName) =>
@@ -425,96 +313,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 		return EncodeBody(cloudEvent.Data, properties.ContentType);
 	}
 
-	private CloudEvent DecodeStructuredMessage(IBasicProperties properties, ReadOnlyMemory<byte> body)
-	{
-		if (body.IsEmpty)
-		{
-			throw new InvalidOperationException("Structured CloudEvent message body cannot be empty.");
-		}
-
-		var contentType = string.IsNullOrWhiteSpace(properties.ContentType)
-			? new ContentType(StructuredContentType)
-			: new ContentType(properties.ContentType);
-
-		return _serializer.Formatter.DecodeStructuredModeMessage(body.ToArray(), contentType, extensionAttributes: null);
-	}
-
-	private CloudEvent DecodeBinaryMessage(IBasicProperties properties, ReadOnlyMemory<byte> body)
-	{
-		var headers = properties.Headers ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-
-		if (!headers.TryGetValue(CeSpecVersionHeader, out var specVersionObj) ||
-			!headers.TryGetValue(CeTypeHeader, out var typeObj) ||
-			!headers.TryGetValue(CeSourceHeader, out var sourceObj) ||
-			!headers.TryGetValue(CeIdHeader, out var idObj))
-		{
-			throw new InvalidOperationException(
-				$"RabbitMQ message '{properties.MessageId}' is missing required CloudEvent headers.");
-		}
-
-		var specVersion = specVersionObj?.ToString() switch
-		{
-			"1.0" => CloudEventsSpecVersion.V1_0,
-			_ => Options.SpecVersion,
-		};
-
-		var cloudEvent = new CloudEvent(specVersion)
-		{
-			Type = typeObj?.ToString(),
-			Source = Uri.TryCreate(sourceObj?.ToString(), UriKind.RelativeOrAbsolute, out var uri)
-				? uri
-				: Options.DefaultSource,
-			Id = idObj?.ToString(),
-		};
-
-		if (headers.TryGetValue(CeTimeHeader, out var timeObj) &&
-			DateTimeOffset.TryParse(ConvertHeaderToString(timeObj), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time))
-		{
-			cloudEvent.Time = time;
-		}
-
-		if (headers.TryGetValue(CeSubjectHeader, out var subjectObj))
-		{
-			cloudEvent.Subject = ConvertHeaderToString(subjectObj);
-		}
-
-		var contentType = properties.ContentType;
-		if (headers.TryGetValue(CeDataContentTypeHeader, out var dataContentTypeObj))
-		{
-			contentType = ConvertHeaderToString(dataContentTypeObj);
-		}
-
-		if (!string.IsNullOrWhiteSpace(contentType))
-		{
-			cloudEvent.DataContentType = contentType;
-		}
-
-		if (headers.TryGetValue(CeDataSchemaHeader, out var schemaObj) &&
-			Uri.TryCreate(ConvertHeaderToString(schemaObj), UriKind.Absolute, out var schema))
-		{
-			cloudEvent.DataSchema = schema;
-		}
-
-		foreach (var header in headers)
-		{
-			if (!header.Key.StartsWith(CePrefix, StringComparison.OrdinalIgnoreCase) ||
-				IsStandardCloudEventAttribute(header.Key))
-			{
-				continue;
-			}
-
-			var attributeName = header.Key[CePrefix.Length..];
-			cloudEvent[attributeName] = ConvertHeaderToString(header.Value);
-		}
-
-		if (!body.IsEmpty)
-		{
-			cloudEvent.Data = DecodeBody(body, cloudEvent.DataContentType);
-		}
-
-		return cloudEvent;
-	}
-
 	private void ApplyDispatchEnvelopeHeaders(RabbitMqBasicProperties properties, CloudEvent cloudEvent)
 	{
 		var headers = properties.Headers ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -550,110 +348,6 @@ internal sealed class RabbitMqCloudEventAdapter : IRabbitMqCloudEventAdapter
 			}
 
 			headers[headerName] = value;
-		}
-	}
-
-	private void MapRabbitPropertiesToCloudEvent(IBasicProperties properties, CloudEvent cloudEvent)
-	{
-		if (string.IsNullOrWhiteSpace(cloudEvent.Subject) && !string.IsNullOrWhiteSpace(properties.Type))
-		{
-			cloudEvent.Subject = properties.Type;
-		}
-
-		if (!cloudEvent.Time.HasValue && properties.Timestamp.UnixTime > 0)
-		{
-			cloudEvent.Time = DateTimeOffset.FromUnixTimeSeconds(properties.Timestamp.UnixTime);
-		}
-
-		if (!string.IsNullOrWhiteSpace(properties.CorrelationId))
-		{
-			cloudEvent[$"{DispatchPrefix}correlationid"] ??= properties.CorrelationId;
-			cloudEvent["correlationid"] ??= properties.CorrelationId;
-		}
-
-		if (!string.IsNullOrWhiteSpace(properties.ReplyTo))
-		{
-			cloudEvent[$"{DispatchPrefix}replyto"] ??= properties.ReplyTo;
-			cloudEvent["replyto"] ??= properties.ReplyTo;
-		}
-
-		if (!string.IsNullOrWhiteSpace(properties.ContentType) && string.IsNullOrWhiteSpace(cloudEvent.DataContentType))
-		{
-			cloudEvent.DataContentType = properties.ContentType;
-		}
-
-		if (properties.Headers != null && properties.Headers.TryGetValue(TraceParentHeader, out var traceParentObj))
-		{
-			var traceParent = ConvertHeaderToString(traceParentObj);
-			if (!string.IsNullOrWhiteSpace(traceParent))
-			{
-				cloudEvent[$"{DispatchPrefix}traceparent"] ??= traceParent;
-				cloudEvent[TraceParentHeader] ??= traceParent;
-			}
-		}
-	}
-
-	private void RestoreDispatchEnvelopeProperties(CloudEvent cloudEvent, IDictionary<string, object?>? headers)
-	{
-		if (headers is null)
-		{
-			return;
-		}
-
-		foreach (var header in headers)
-		{
-			if (!header.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			var value = ConvertHeaderToString(header.Value);
-			if (value is null)
-			{
-				continue;
-			}
-
-			cloudEvent[header.Key] = value;
-
-			var alternateName = header.Key.Replace("-", string.Empty, StringComparison.Ordinal);
-			cloudEvent[alternateName] ??= value;
-		}
-	}
-
-	private void RestoreDispatchHeaderAttributes(CloudEvent cloudEvent, IDictionary<string, object?>? headers)
-	{
-		if (headers is null)
-		{
-			return;
-		}
-
-		foreach (var header in headers)
-		{
-			if (header.Key.StartsWith(CePrefix, StringComparison.OrdinalIgnoreCase) ||
-				header.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				if (header.Key.Equals(CeTimeoutHeader, StringComparison.OrdinalIgnoreCase))
-				{
-					var timeoutValue = ConvertHeaderToString(header.Value);
-					if (!string.IsNullOrWhiteSpace(timeoutValue))
-					{
-						cloudEvent[CeTimeoutHeader] = timeoutValue;
-						cloudEvent[TimeoutAttributeName] ??= timeoutValue;
-						cloudEvent[DispatchPrefix + DispatchDeadlineAttribute] ??= timeoutValue;
-					}
-				}
-
-				continue;
-			}
-
-			var value = ConvertHeaderToString(header.Value);
-			if (string.IsNullOrWhiteSpace(value))
-			{
-				continue;
-			}
-
-			var attributeName = DispatchHeaderPrefix + header.Key.ToUpperInvariant();
-			cloudEvent[attributeName] = value;
 		}
 	}
 

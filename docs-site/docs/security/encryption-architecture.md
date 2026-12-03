@@ -284,7 +284,7 @@ builder.Services.Configure<VaultOptions>(options =>
 
 ### MessageEncryptionMiddleware
 
-The middleware provides transparent encryption/decryption in the dispatch pipeline:
+The middleware keeps a message that must be encrypted from crossing the process boundary in plaintext:
 
 ```csharp
 using Excalibur.Security;
@@ -293,20 +293,31 @@ builder.Services.AddDispatch();
 builder.Services.AddMessageEncryption(options =>
     {
         options.Enabled = true;
-        options.EncryptByDefault = false;  // Only encrypt marked messages
-        options.DefaultAlgorithm = EncryptionAlgorithm.Aes256Gcm;
+        options.EncryptByDefault = false;  // Only ISensitiveMessage types must be encrypted
         options.ExcludedMessageTypes = new HashSet<string> { "HealthCheckQuery" };
     });
 ```
 
+An entry in `ExcludedMessageTypes` is a type's full name (namespace included), which matches that one type, or
+its simple name, which matches every type of that name in any namespace; prefer the full name. An exclusion
+switches off default encryption only. A message that implements `ISensitiveMessage` is always encrypted, whether
+or not its name is listed, and the per-message context item `DisableEncryption` has the same limit.
+
+:::warning The transport body is not encrypted
+A transport serializes the message object it is handed, and a pipeline middleware cannot change those
+bytes. So a message that must be encrypted and is routed to a transport is **refused** with a failed
+result; it is never sent in clear. Encrypting the transport body itself is not provided. Until it is,
+send sensitive data through a transport only over an encrypted channel (TLS) and keep the payload's
+sensitive fields encrypted with field-level encryption, below.
+:::
+
 ### ISensitiveMessage Marker
 
-Mark messages containing sensitive data for automatic encryption:
+Mark messages whose content must never cross a process boundary in plaintext:
 
 ```csharp
 using Excalibur.Security;
 
-// Messages implementing ISensitiveMessage are automatically encrypted
 public class CreatePatientAction : IDispatchAction, ISensitiveMessage
 {
     public string FirstName { get; set; }
@@ -314,7 +325,7 @@ public class CreatePatientAction : IDispatchAction, ISensitiveMessage
     public string SSN { get; set; }  // Sensitive!
 }
 
-// Regular messages are not encrypted by default
+// Regular messages must be encrypted only when EncryptByDefault is set
 public class GetOrderAction : IDispatchAction<Order>
 {
     public Guid OrderId { get; set; }
@@ -323,28 +334,32 @@ public class GetOrderAction : IDispatchAction<Order>
 
 ### Pipeline Behavior
 
-```mermaid
-sequenceDiagram
-    participant App as Application
-    participant MW as EncryptionMiddleware
-    participant Handler as Handler
-    participant Transport as Transport
+| Dispatch | Message must be encrypted | Result |
+|----------|---------------------------|--------|
+| Local (no transport endpoint) | any | handled normally |
+| Routed to a transport | yes | sent with its body encrypted |
+| Routed to a transport | no | sent |
+| Received with an encrypted body | any | decrypted by the inbound pump, then handled |
+| Received in plaintext (context marked `MessageDirection.Inbound`) | `ISensitiveMessage` | refused, unless `AllowPlaintextSensitiveInbound` is set |
+| Received | not sensitive | handled normally |
 
-    Note over App,Transport: Outgoing Message
-    App->>MW: Send Command
-    MW->>MW: Check ISensitiveMessage
-    MW->>Handler: Process
-    Handler-->>MW: Result
-    MW->>MW: Encrypt payload
-    MW->>Transport: Encrypted message
+Every message bus encrypts the body it serializes, through the Data Protection key ring, and the marker
+travels with it: a `DispatchEncryption` header, or on a CloudEvents transport the extension attribute
+`dispatchencryption`, with the event's data encrypted and every other attribute readable. EventBridge without
+CloudEvents cannot carry the marker and refuses the send. Senders and receivers must share the key ring:
 
-    Note over App,Transport: Incoming Message
-    Transport->>MW: Encrypted message
-    MW->>MW: Decrypt payload
-    MW->>Handler: Process
-    Handler-->>MW: Result
-    MW-->>App: Response
+```csharp
+services.AddDataProtection()
+    .SetApplicationName("Excalibur.Security")
+    .PersistKeysToFileSystem(new DirectoryInfo(sharedKeyPath)); // or any shared key store
+services.AddMessageEncryption();
 ```
+
+`EncryptByDefault` defaults to `true`, so with the defaults every message routed to a transport is
+encrypted. Set it to `false` to restrict encryption to `ISensitiveMessage` types. A transport's
+`ITransportSender` and `ITransportReceiver` used directly apply the same encryption, by the message type the
+sender is given; the inbound pump and those receivers decrypt, and a consumer reading through its own broker
+client gets the encrypted body.
 
 ## Field-Level Encryption
 
@@ -402,6 +417,11 @@ Transparent encryption for persistence layers using the decorator pattern:
 ```csharp
 // AddEventSourcingCryptoShredding wires the encrypting decorators across the event
 // store, inbox and outbox. Behaviour is configured on EncryptionOptions.
+// The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed over
+// it. A host that registers none does NOT START -- the key-durability gate runs under
+// ValidateOnStart and refuses. Register one of the three durable providers
+// (AddAwsKmsKeyManagement, AddAzureKeyVaultKeyManagement, AddVaultKeyManagement), or
+// UseInMemoryKeyManagement for development, which sets the explicit volatile opt-in.
 builder.Services.AddEncryption(encryption => encryption
     .UseKeyManagement<AesGcmEncryptionProvider>("primary")
     .ConfigureOptions(options =>
@@ -421,7 +441,7 @@ builder.Services.AddEventSourcingCryptoShredding();
 | `EncryptNewDecryptAll` | Encrypt new | Decrypt old & new | After migration |
 | `DecryptOnlyWritePlaintext` | Write plaintext | Decrypt if encrypted | During migration |
 | `DecryptOnlyReadOnly` | Reject writes | Decrypt only | Maintenance mode |
-| `Disabled` | Pass through | Pass through | Testing/debugging |
+| `Disabled` | Pass through | Decrypt anything written encrypted earlier (inbox, outbox, projection store, bulk decryption; not yet the event store) | After migration completes |
 
 ### Available Decorators
 
@@ -431,6 +451,12 @@ builder.Services.AddEventSourcingCryptoShredding();
 | `EncryptingProjectionStoreDecorator` | `Excalibur.EventSourcing` | Projection encryption |
 | `EncryptingInboxStoreDecorator` | `Excalibur.Compliance` | Inbox message encryption |
 | `EncryptingOutboxStoreDecorator` | `Excalibur.Compliance` | Outbox message encryption |
+
+The event-store decorator validates nonblank stream identifiers and required arguments before
+encrypting caller events or accessing storage. This also applies to its transactional append capability,
+which requires a staging callback. Invalid arguments raise argument exceptions in every encryption
+mode. With valid arguments, an already-cancelled call raises `OperationCanceledException` before
+personal fields are changed. A valid, uncancelled write in read-only mode remains prohibited.
 
 ### Inbox and outbox registration
 

@@ -66,6 +66,42 @@ public sealed class MessageContextPoolShould : IDisposable
 
 	#region Lazy Binding Pattern Tests (Rent without message)
 
+	/// <summary>
+	/// IMessageContextPool.Rent promises Message UNSET, and the cold and reused paths used to disagree
+	/// about what that means: a freshly constructed context held the EmptyMessage sentinel (the base
+	/// constructor rejects a null message) while a context returned to the pool had been Reset to null.
+	/// A caller could therefore observe non-null then null for the same API depending only on pool
+	/// occupancy -- which is unobservable in a test that rents once, and is exactly the shape that
+	/// produces an intermittent null-reference in a consumer's pipeline under load.
+	/// </summary>
+	[Fact]
+	public void Rent_WithoutMessage_ExposesTheSameUnsetStateOnTheColdAndReusedPaths()
+	{
+		// THE COLD RENT MUST HAPPEN ON A FRESH THREAD, and that is load-bearing rather than fussy.
+		// Rent() consults a [ThreadStatic] cache BEFORE the object pool, and that cache is shared across
+		// pool instances, so any earlier rent on this thread leaves a already-Reset context sitting in
+		// front of the pool. A cold rent taken on the test thread is therefore served from that cache,
+		// never reaches the policy's Create(), and cannot observe the constructed state at all -- an arm
+		// written that way passes whether or not the defect is present. A new thread starts with an
+		// empty thread-static cache, so the first rent on it genuinely constructs.
+		IMessageContext? cold = null;
+		var thread = new Thread(() => cold = _pool.Rent());
+		thread.Start();
+		thread.Join();
+
+		cold.ShouldNotBeNull();
+		cold.Message.ShouldBeNull("a freshly CONSTRUCTED context must present Message as unset");
+
+		// Drive it through a full cycle so the next rent is served from a reuse path instead.
+		cold.Message = A.Fake<IDispatchMessage>();
+		_pool.ReturnToPool(cold);
+
+		var reused = _pool.Rent();
+		reused.Message.ShouldBeNull("a reused context must present the same unset state as a cold one");
+
+		_pool.ReturnToPool(reused);
+	}
+
 	[Fact]
 	public void Rent_WithoutMessage_ReturnsContext()
 	{
@@ -219,25 +255,6 @@ public sealed class MessageContextPoolShould : IDisposable
 
 		// Cleanup
 		_pool.ReturnToPool(newContext);
-	}
-
-	[Fact]
-	public void Reset_ClearsResultOnPoolReturn()
-	{
-		// Arrange
-		var context = _pool.Rent();
-		context.Result = new object();
-		_ = context.Result.ShouldNotBeNull();
-
-		// Act
-		_pool.ReturnToPool(context);
-		var reusedContext = _pool.Rent();
-
-		// Assert - if pool returned a reset context, Result should be null
-		_ = reusedContext.ShouldNotBeNull();
-
-		// Cleanup
-		_pool.ReturnToPool(reusedContext);
 	}
 
 	[Fact]

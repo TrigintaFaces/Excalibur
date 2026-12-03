@@ -61,8 +61,20 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
-		DecorateSnapshotStore(services, static (inner, sp) =>
-			new EncryptingSnapshotStore(inner, sp.GetRequiredService<ISnapshotEncryptor>()));
+		// Once. The marker says the snapshot store IS wrapped, so a second request -- a host that asks for
+		// snapshot encryption and for crypto-shredding -- does not encrypt a snapshot twice.
+		if (services.Any(static sd => sd.ServiceType == typeof(SnapshotEncryptionMarker)))
+		{
+			return services;
+		}
+
+		// Decorate first, record the marker only if a store was wrapped: the marker attests that snapshots
+		// are encrypted, and with no store registered yet nothing is.
+		if (DecorateSnapshotStore(services, static (inner, sp) =>
+				new EncryptingSnapshotStore(inner, sp.GetRequiredService<ISnapshotEncryptor>())))
+		{
+			services.TryAddSingleton<SnapshotEncryptionMarker>();
+		}
 
 		return services;
 	}
@@ -148,6 +160,18 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	/// per registered projection type that carries personal data — it carries the same single-context caveat.
 	/// </para>
 	/// <para>
+	/// <strong>Snapshots are encrypted whole, under the same single configured context as the inbox and the
+	/// outbox.</strong> A snapshot store registered after this call is not wrapped, and the host is refused at
+	/// start-up rather than left to store snapshots in the clear.
+	/// </para>
+	/// <para>
+	/// <strong>A record whose personal data cannot be encrypted is refused.</strong> An event type that carries
+	/// <c>[PersonalData]</c> and declares no <c>[DataSubjectId]</c> member, or carries it on a member that is not
+	/// a writable <see cref="string"/> or <see cref="byte"/> array, would be stored with that member in the
+	/// clear. Registered event types are checked at start-up and every write is checked again; call
+	/// <c>StorePersonalDataUnencrypted&lt;TRecord&gt;()</c> to accept it for one type.
+	/// </para>
+	/// <para>
 	/// <strong>A key-destruction ledger is required and is registered by the erasure store.</strong> Reading a
 	/// crypto-shredded field reports it as erased only on the strength of a durable destruction record, so
 	/// register an erasure store alongside this call — <c>AddInMemoryErasureStore()</c>,
@@ -172,6 +196,16 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 		_ = services.AddEventStoreEncryption();
 		_ = services.AddInboxEncryption();
 		_ = services.AddOutboxEncryption();
+
+		// A snapshot is the aggregate's state, so it carries whatever personal data the events did. Its
+		// payload is opaque to the framework, so it is encrypted whole with the configured provider. A host
+		// that registered its own ISnapshotEncryptor keeps it.
+		_ = services.AddDefaultTenantContext();
+		services.TryAddSingleton<ISnapshotEncryptor>(static sp => new ProviderSnapshotEncryptor(
+			sp.GetRequiredService<IEncryptionProviderRegistry>(),
+			sp.GetRequiredService<IOptions<EncryptionOptions>>(),
+			sp.GetRequiredService<ITenantContext>()));
+		_ = services.AddSnapshotEncryption();
 
 		return services;
 	}
@@ -231,10 +265,6 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	/// Call <c>services.Configure&lt;SnapshotCompressionOptions&gt;()</c> to customize.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddSnapshotCompression(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -244,7 +274,7 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<SnapshotCompressionOptions>>(new Excalibur.EventSourcing.Snapshots.Compression.SnapshotCompressionOptionsValidator()));
 
-		DecorateSnapshotStore(services, static (inner, sp) =>
+		_ = DecorateSnapshotStore(services, static (inner, sp) =>
 			new CompressingSnapshotStore(
 				inner,
 				sp.GetRequiredService<Options.IOptions<SnapshotCompressionOptions>>()));
@@ -276,10 +306,6 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind options from.</param>
 	/// <returns>The service collection for method chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddSnapshotCompression(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -293,7 +319,7 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<SnapshotCompressionOptions>>(new Excalibur.EventSourcing.Snapshots.Compression.SnapshotCompressionOptionsValidator()));
 
-		DecorateSnapshotStore(services, static (inner, sp) =>
+		_ = DecorateSnapshotStore(services, static (inner, sp) =>
 			new CompressingSnapshotStore(
 				inner,
 				sp.GetRequiredService<Options.IOptions<SnapshotCompressionOptions>>()));
@@ -334,12 +360,11 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 		ArgumentException.ThrowIfNullOrEmpty(providerName);
+		_ = services.AddMetrics();
 
 		DecorateEventStore(services, (inner, sp) =>
 		{
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(EventSourcingMeters.EventStore)
-						?? new Meter(EventSourcingMeters.EventStore);
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(EventSourcingMeters.EventStore);
 			return new EventStoreThroughputMetrics(inner, meter, providerName);
 		});
 
@@ -391,14 +416,20 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 	/// leave the keyed resolution pointing at the undecorated store, silently bypassing a decorator that
 	/// carries a correctness guarantee (e.g. field-level encryption / crypto-shred).
 	/// </summary>
-	private static void DecorateSnapshotStore(
+	private static bool DecorateSnapshotStore(
 		IServiceCollection services,
 		Func<ISnapshotStore, IServiceProvider, ISnapshotStore> decoratorFactory)
 	{
-		var descriptor = services.LastOrDefault(sd => sd.ServiceType == typeof(ISnapshotStore));
+		// Never the forwarding alias. The plain ISnapshotStore registration the core adds only forwards to
+		// the keyed "default" store, and it is the LAST descriptor whenever the store was registered before
+		// event sourcing. Wrapping it left the keyed store undecorated, and the keyed store is the one the
+		// snapshot manager writes through and erasure deletes through, so a host that asked for encryption
+		// or compression in that order got neither on the path that stores snapshots.
+		var descriptor = services.LastOrDefault(
+			sd => sd.ServiceType == typeof(ISnapshotStore) && !sd.IsKeyedDefaultForwardingAlias());
 		if (descriptor is null)
 		{
-			return; // No snapshot store registered yet; skip decoration
+			return false; // No snapshot store registered yet; skip decoration
 		}
 
 		_ = services.Remove(descriptor);
@@ -413,6 +444,8 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 				typeof(ISnapshotStore),
 				sp => decoratorFactory(ResolveOriginal<ISnapshotStore>(descriptor, sp), sp),
 				descriptor.Lifetime));
+
+		return true;
 	}
 
 	/// <summary>
@@ -431,7 +464,14 @@ public static class EventSourcingUtilitiesServiceCollectionExtensions
 		IServiceCollection services,
 		Func<IEventStore, IServiceProvider, IEventStore> decoratorFactory)
 	{
-		var descriptor = services.LastOrDefault(sd => sd.ServiceType == typeof(IEventStore));
+		// Never the forwarding alias. The plain IEventStore registration the core adds only forwards to the
+		// keyed "default" store, and it is the LAST descriptor whenever the store was registered before
+		// event sourcing. Wrapping it left the keyed store undecorated, and the keyed store is the one every
+		// repository is constructed over: a host that asked for at-rest encryption in that order stored
+		// plaintext, with the encryption marker registered and the startup check satisfied. With only the
+		// alias present nothing is decorated and this answers false, so that check refuses the host.
+		var descriptor = services.LastOrDefault(
+			sd => sd.ServiceType == typeof(IEventStore) && !sd.IsKeyedDefaultForwardingAlias());
 		if (descriptor is null)
 		{
 			return false; // No event store registered yet; nothing was decorated.

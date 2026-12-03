@@ -41,12 +41,58 @@ This event-driven model works across independently deployed microservices, long-
 | `Excalibur.Saga.MongoDB` | MongoDB saga state persistence |
 | `Excalibur.Saga.Firestore` | Google Firestore saga state persistence |
 
-**Saga state persistence and timeout persistence are separate choices.** SQL Server and Oracle ship
-durable saga timeout stores; selecting PostgreSQL, Cosmos DB, DynamoDB, MongoDB or Firestore saga
-state persistence does not supply a matching durable timeout store. `WithTimeouts()` defaults to
-process-local in-memory timeout storage unless another timeout store has been registered; it does not
-make timers durable merely because saga state is durable. Select a supported durable timeout
-composition explicitly when timers must survive process loss.
+**Every saga provider also registers a durable timeout store.** `UseSqlServer`, `UseOracle`,
+`UsePostgres`, `UseMongoDB`, `UseCosmosDb`, `UseDynamoDb` and `UseFirestore` each register a timeout store
+that keeps pending timeouts, their claims and their failure holds in the same database, so timers survive
+process loss alongside the saga state waiting for them. `WithTimeouts()` falls back to process-local
+in-memory timeout storage only when no timeout store has been registered yet, so call the provider first.
+
+| Provider | Timeout storage | Lease judged on |
+|---|---|---|
+| SQL Server, Oracle | `SagaTimeouts` table and its recovery tables (shipped scripts) | the database clock |
+| PostgreSQL | `dispatch.saga_timeout_scopes` (`03-SagaTimeoutStore.sql`, applied by you) | `now()` |
+| MongoDB | `saga_timeout_scopes` collection (indexes created on first use) | `$$NOW` (MongoDB 5.1 or later) |
+| Cosmos DB | `saga_timeout_scopes` container, partition key `/id` | `GetCurrentTimestamp()` |
+| Firestore | `saga_timeout_scopes` collection | the server read time |
+| DynamoDB | `saga_timeout_scopes` table with four indexes | **each host's clock** (see below) |
+
+The table, collection or container name and the lease length are `TimeoutTableName` /
+`TimeoutCollectionName` / `TimeoutContainerName` and `TimeoutLeaseSeconds` on the provider's saga
+options.
+
+:::caution DynamoDB judges leases on host clocks
+DynamoDB has no server clock, so a timeout claimed on one host is treated as expired by another host when
+that host's clock passes the claimer's lease expiry. A host whose clock runs ahead by `d` takes a lease over
+`d` early, and a timeout can then be delivered twice if its delivery goes longer than `lease - d`
+without renewing the lease (the delivery worker renews before each timeout after the first in a batch). Keep host clocks synchronized (NTP) to well under `TimeoutLeaseSeconds`.
+:::
+
+These stores keep one document per saga. If one saga's document cannot be read or written during a claim
+poll (for example, it is over the database's item size limit), that saga is skipped for one lease and
+reported with a warning (event ID `121211`) and the `excalibur.saga.timeout_scope_faults` counter. Timeouts
+for every other saga are still delivered, and the skipped saga's timeouts stay stored.
+
+When a saga handler acts on a timeout, the saga records the timeout as consumed in the same commit as its
+state. A later redelivery of that timeout is then skipped, even after the saga's duplicate-delivery record
+has dropped it, and the document drops the timeout's entry. Cancelled timeouts are dropped the same way. A
+timeout that fires but whose handler never commits (it declines, or the dispatch goes somewhere that does
+not run the saga) keeps a small entry. A saga that accumulates many of those can still reach DynamoDB's
+400 KB or Firestore's 1 MiB limit, so watch for that warning.
+
+:::warning A durable saga store with the in-memory timeout store does not start
+Startup throws `InvalidOperationException` when timeout delivery would use the in-memory timeout store
+while saga state is kept in any other saga store, because every pending timeout would be lost on restart
+while the saga state waiting for it survives. There are two ways to start:
+
+- **Register a durable timeout store, before timeout delivery.** Every saga provider's `UseX(...)`
+  registers one. The in-memory store is only added when no timeout store is registered yet, so
+  call the provider **before** `WithTimeouts()` / `AddSagaTimeoutDelivery()`; a provider registered
+  afterwards does not replace it.
+- **Accept the loss explicitly**, for development, tests, or timeouts you can afford to lose:
+  `WithTimeouts(options => options.AllowVolatileTimeoutStore = true)`.
+
+The in-memory saga store with the in-memory timeout store starts as before.
+:::
 
 ## Quick Start
 
@@ -224,6 +270,191 @@ services.AddExcalibur(excalibur => excalibur.AddSagas(saga =>
 }));
 ```
 
+## Declaring steps and compensation by attribute
+
+A saga whose work is a fixed sequence of steps can declare the steps, and the action that undoes each
+one, on its methods. Mark the class `partial`, mark each forward step with `[SagaStep]`, mark the method
+that undoes a step with `[SagaCompensation]`, and call `RunStepsAsync` from the handler.
+
+```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Saga.Attributes;
+using Excalibur.Saga.Orchestration;
+using Microsoft.Extensions.Logging;
+
+public sealed record BookShipment(string SagaId, string OrderId, bool CarrierAvailable) : ISagaEvent
+{
+    public string? StepId => null;
+}
+
+public sealed class ShipmentBookingState : SagaState
+{
+    public string OrderId { get; set; } = string.Empty;
+    public bool CarrierAvailable { get; set; }
+    public string Outcome { get; set; } = string.Empty;
+}
+
+public sealed partial class ShipmentBookingSaga(
+    ShipmentBookingState initialState,
+    IDispatcher dispatcher,
+    ILogger<ShipmentBookingSaga> logger)
+    : SagaBase<ShipmentBookingState>(initialState, dispatcher, logger)
+{
+    public override bool HandlesEvent(object eventMessage) => eventMessage is BookShipment;
+
+    public override async Task<SagaEventOutcome> HandleAsync(object eventMessage, CancellationToken cancellationToken)
+    {
+        if (eventMessage is not BookShipment book)
+        {
+            return SagaEventOutcome.Declined;
+        }
+
+        State.OrderId = book.OrderId;
+        State.CarrierAvailable = book.CarrierAvailable;
+
+        var outcome = await RunStepsAsync(cancellationToken).ConfigureAwait(false);
+
+        State.Outcome = outcome.ToString();
+        MarkCompleted();
+        return SagaEventOutcome.Handled;
+    }
+
+    [SagaStep(Order = 1)]
+    private Task ReserveStockAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [SagaCompensation("ReserveStock")]
+    private Task ReleaseStockAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [SagaStep(Order = 2)]
+    private Task PrintLabelAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [SagaCompensation("PrintLabel")]
+    private Task VoidLabelAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [SagaStep(Order = 3, TimeoutSeconds = 30)]
+    private Task BookCarrierAsync(CancellationToken cancellationToken) =>
+        State.CarrierAvailable
+            ? Task.CompletedTask
+            : Task.FromException(new InvalidOperationException("No carrier is available."));
+}
+```
+
+Register it like any other saga:
+
+```csharp
+services.AddSaga<ShipmentBookingSaga, ShipmentBookingState>();
+SagaRegistry.Register<ShipmentBookingSaga, ShipmentBookingState>(info => info.StartsWith<BookShipment>());
+```
+
+### What `RunStepsAsync` does
+
+- Runs the declared steps in ascending `Order`. Steps with the same `Order` run in the order they are
+  written. A step's name is `StepName`, or the method name without its `Async` suffix.
+- After a step returns, records it in `State.DeclaredStepsCompleted`, and records its compensation as owed
+  in `State.PendingCompensations` when it has one. A step recorded as completed is not run again.
+- When a step throws and at least one compensation is owed, runs the owed compensations, most recent step
+  first, and returns `SagaStepsOutcome.Compensated`. The step's exception is logged as a warning.
+- When every step returns, returns `SagaStepsOutcome.Completed`. No compensation runs.
+- When a step throws and nothing is owed, lets the exception propagate, exactly as a throwing handler does.
+- When a compensation throws, attempts the others, then throws an `AggregateException`. The compensations
+  that did not succeed stay owed and the coordinator saves the state before the failure propagates, so the
+  redelivery runs only those.
+
+`TimeoutSeconds` cancels the step's token after that long and treats the step as failed. A step that
+ignores its token is not interrupted.
+
+### What you must provide
+
+- **Compensations that are idempotent and that tolerate a step whose work never happened.** Before a
+  step runs, the saga state is saved with the step recorded as starting. If the process stops with that
+  step in flight, the next run cannot know whether the step did its work, so it compensates the step
+  along with the ones before it and does not run it again. Your compensation is called either way.
+  Write it so that undoing something that was never done succeeds.
+- **Idempotent steps.** A step that throws when nothing is owed is tried again on redelivery, and it may
+  have done part of its work before it threw.
+- **One store round trip per step.** The state is saved before each step, when compensation starts, and
+  when the handler ends.
+- **A decision about what the saga does next.** `RunStepsAsync` does not complete the saga. The example
+  above calls `MarkCompleted()` for both outcomes.
+- **A source-generated `JsonSerializerContext` for your state type** when you publish for Native AOT.
+
+### What is guaranteed
+
+- A compensation never runs for a step that did not complete.
+- The saga state, with `State.CompensationStarted` set to `true` and every compensation still owed, is
+  saved before the first compensation runs. If that save is refused, no compensation has run.
+- Once that is stored, no later call to `RunStepsAsync` runs a forward step, in this process or in
+  another that loads the stored state. A later call only continues the compensations still owed.
+- Compensations run in reverse order of the steps that completed, every time they run.
+
+- A step is recorded in the store as starting before it runs. A step that ran in a process that then
+  stopped is therefore compensated after the restart, and is not run a second time.
+
+These hold when the saga runs through the saga coordinator on the ordinary state-only profile. Under the
+[atomic profile](#state-only-and-atomic-durable-transitions) `RunStepsAsync` throws
+`NotSupportedException`: that profile stores the saga once per delivery and cannot record a step before
+it runs. Use the state-only profile for a saga that declares steps.
+
+`RunStepsAsync` compensates everything the state owes. A compensation you recorded with
+`RecordPendingCompensation` while handling an earlier event runs in the same pass.
+
+### No reflection
+
+The attributes are read by the source generator, which is bundled with `Excalibur.Dispatch`. For each
+`partial` saga it emits an override of `DeclareSteps` that passes every step and compensation method to
+the saga as a delegate. Nothing reads the attributes at run time, so the saga works trimmed and under
+Native AOT. You can write that override yourself instead of using the attributes:
+
+```csharp
+public sealed class HandDeclaredSaga(
+    ShipmentBookingState initialState,
+    IDispatcher dispatcher,
+    ILogger<HandDeclaredSaga> logger)
+    : SagaBase<ShipmentBookingState>(initialState, dispatcher, logger)
+{
+    public override bool HandlesEvent(object eventMessage) => eventMessage is BookShipment;
+
+    public override async Task<SagaEventOutcome> HandleAsync(object eventMessage, CancellationToken cancellationToken)
+    {
+        State.Outcome = (await RunStepsAsync(cancellationToken).ConfigureAwait(false)).ToString();
+        return SagaEventOutcome.Handled;
+    }
+
+    protected override void DeclareSteps(SagaStepDeclarations steps)
+    {
+        steps.Add("ReserveStock", ReserveStockAsync, ReleaseStockAsync, TimeSpan.Zero);
+        steps.Add("BookCarrier", BookCarrierAsync, null, TimeSpan.FromSeconds(30));
+    }
+
+    private Task ReserveStockAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private Task ReleaseStockAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private Task BookCarrierAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+```
+
+### One way per step
+
+`RegisterCompensation` and `CompensateAsync` still work and run on the same engine: a compensation you
+register in the constructor and record with `RecordPendingCompensation` is undone in the same reverse
+pass as the declared ones. A single step's compensation is declared one way, though. Declaring it with
+`[SagaCompensation]` and also calling `RegisterCompensation` for the same step name is refused.
+
+### Diagnostics
+
+| ID | Severity | Reported when |
+|---|---|---|
+| `SAGA002` | Error | Steps or compensations are declared by attribute on a class that is not `partial`, is nested in a class that is not `partial`, or does not derive from `SagaBase<TSagaState>`. No code could run them. |
+| `SAGA003` | Error | `[SagaCompensation]` names a step the saga does not declare. The name is the step name, not the method name: `"ReserveStock"`, not `"ReserveStockAsync"`. |
+| `SAGA004` | Error | Two steps share a name, or two methods compensate the same step. |
+| `SAGA005` | Error | A step or compensation method is static, generic, or is not `Task Method(CancellationToken)`. |
+| `SAGA006` | Error | A step's compensation is declared by `[SagaCompensation]` and also registered with `RegisterCompensation` using a constant step name. A name that is not a constant is refused at run time with an `InvalidOperationException`. |
+
+`[SagaStep]` on a class that does not derive from `SagaBase<TSagaState>`, with no `[SagaCompensation]`,
+only adds the class to the generated saga metadata and reports nothing.
+
 ## Declarative Timeouts with ISagaTimeout&lt;T&gt;
 
 Sagas can declare strongly-typed timeout handlers using `ISagaTimeout<T>`. When a timeout fires and the saga implements a matching interface, the framework routes directly to `HandleTimeoutAsync` instead of the general `HandleAsync`:
@@ -265,7 +496,7 @@ A saga can implement multiple `ISagaTimeout<T>` interfaces for different timeout
 
 On each delivery the `SagaCoordinator` asks `SagaState.HasProcessedEvent(messageId)`:
 
-- `false` — the delivery is new; run the handler. If the handler **acts**, the identity is recorded and persisted with the state it produced. If the handler declines under its own guard, nothing is recorded and the event stays deliverable.
+- `false` — the delivery is new; run the handler. If the handler **acts**, the identity is recorded and persisted with the state it produced. If the handler declines under its own guard, nothing is recorded and the dispatch is reported as unsuccessful, so the delivery is not acknowledged and the event stays deliverable. A declined timeout is not retired; it is held for explicit recovery. This applies to the ordinary state-only profile.
 - `true` — the same delivery already ran; skip it without invoking the handler and without writing state.
 
 Two limits are part of the contract rather than implementation detail:
@@ -338,7 +569,10 @@ migrations: SQL Server `05-SagaTimerRecoveryState.sql`, PostgreSQL and Oracle
 `06-SagaTimerRecovery.sql`; Oracle requires `03-SagaTimerRecovery.sql`. In-memory state and
 timeouts are process-local. Quiesce old writers during migration and follow each provider README
 for selected-table registration. The framework does not auto-migrate. Retained compact receiver
-authority has no automatic TTL eviction; coordinate its lifecycle with queued work and state recovery.
+authority has no automatic TTL eviction. Each applied batch prunes the authority of timers that were
+cancelled or consumed in an earlier batch. On SQL Server and Oracle this needs the columns that re-running
+`06-SagaTimerRecovery.sql` or `03-SagaTimerRecovery.sql` adds to an existing schema; until then the
+receiver refuses to mutate and names the script.
 These contracts do not imply that every cloud provider or SQL driver has passed runtime/NativeAOT
 verification.
 
@@ -388,16 +622,18 @@ avoid irreversible external operations inside a handler whose optimistic commit 
 
 ## Handling Events for Missing Sagas
 
-When a correlated event arrives for a saga instance that does not exist (already completed, expired, or never started), the coordinator invokes the registered `ISagaNotFoundHandler<TSaga>` instead of silently dropping the event. A default `LoggingNotFoundHandler<TSaga>` is registered out of the box, so the orphaned continuation is always logged.
+When a correlated event that does not start a saga arrives for a saga instance that does not exist (purged after completion, or not yet started), the coordinator invokes the registered `ISagaNotFoundHandler<TSaga>`. A default `LoggingNotFoundHandler<TSaga>` is registered out of the box, so the orphaned continuation is always logged.
 
-Register a custom handler to dead-letter, park, or compensate the orphaned event:
+The dispatch is then reported as **unsuccessful**, whatever the handler did. The commonest cause is a continuation that raced ahead of the event that starts its saga, and an unsuccessful result is what lets the retry middleware and the transport offer it again once the start has committed; when that retry bound is spent, the transport's dead-letter policy applies. A saga timeout whose saga no longer exists is likewise not retired: it is held as Unknown for explicit recovery. A handler that creates the missing saga therefore makes the redelivery succeed. A completed saga that is still stored is not missing: late events for it are skipped as before. This applies to the ordinary profile; under the selected atomic profile a continuation for a missing saga is still reported as successful.
+
+Register a custom handler to park, alert on, or compensate for the orphaned event:
 
 ```csharp
 public sealed class OrderSagaNotFoundHandler : ISagaNotFoundHandler<OrderSaga>
 {
     public Task HandleAsync(object message, string sagaId, CancellationToken cancellationToken)
     {
-        // e.g. route to a dead-letter queue, raise a compensation, or alert
+        // e.g. raise a compensation or alert. The dispatch is still reported unsuccessful afterwards.
         return Task.CompletedTask;
     }
 }
@@ -412,7 +648,7 @@ services.AddExcalibur(x => x.AddSagas(saga =>
 `WithNotFoundHandler<TSaga>()` (no handler type) registers the default logging handler explicitly. Registration uses `TryAdd` semantics, so your custom handler replaces the default only when registered first. If no handler is resolvable, the coordinator falls back to a warning log (fail-open).
 
 :::info Behavior change
-`ISagaNotFoundHandler<TSaga>` existed but was never invoked — the saga-not-found branch only logged and returned. It is now resolved and called.
+A continuation for a missing saga used to be reported as a successful dispatch, so the transport acknowledged it and a timeout row was deleted. It is now reported as unsuccessful and is redelivered or dead-lettered under your retry and transport policy.
 :::
 
 ## Recovering held timeout deliveries
@@ -421,7 +657,6 @@ Enable hosted delivery through the existing provider registration and `WithTimeo
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using Excalibur.Saga.SqlServer.DependencyInjection;
 
 public static class TenantSagaRegistration
 {
@@ -476,7 +711,9 @@ Queries are bounded to 1–256 items per page and one exact tenant, with an opti
 
 A null resume result means refusal, not success. Successful resume preserves original payload/ID/due and rotates the delivery cycle once; later normal claiming obtains a new lease. Repeat the same command and token to reconcile an uncertain acknowledgment. Old tokens cannot resurrect canceled, replaced or newer held work. Receipts are bounded to the retained source/latest cycle, not an indefinite command ledger.
 
-SQL Server and Oracle store holds in their selected database table; the in-memory implementation reports `HoldsSurviveProcessRestart == false` and loses this state on process exit. A crash before the first hold commit can still permit redelivery: handlers need idempotency. This is at-least-once delivery, not exactly once. This feature does not establish full SQL/Oracle driver NativeAOT support or certify arbitrary backend alias, restore or failover equivalence.
+Every provider's durable timeout store keeps holds in its database, so they survive restart; the in-memory implementation reports `HoldsSurviveProcessRestart == false` and loses this state on process exit. A crash before the first hold commit can still permit redelivery: handlers need idempotency. This is at-least-once delivery, not exactly once.
+
+The delivery worker claims up to `BatchSize` due timeouts under one lease (120 seconds by default; `LeaseTimeoutSeconds` on the SQL Server and Oracle timeout stores, `TimeoutLeaseSeconds` on the other providers' saga options) and delivers them one at a time. Before each timeout after the first it renews that timeout's lease on the store's clock, and it skips a timeout another worker has re-claimed in the meantime. A timeout is therefore delivered twice only when its own delivery outlasts the lease. Keep timeout handlers well inside the lease, or raise the lease. A custom timeout store that does not implement `ISagaTimeoutClaimRenewal` keeps the wider window of the whole batch's delivery time. This feature does not establish full SQL/Oracle driver NativeAOT support or certify arbitrary backend alias, restore or failover equivalence.
 
 ## Persistence Providers
 
@@ -489,7 +726,9 @@ services.AddExcalibur(x => x.AddSagas(saga =>
         .WithCoordination()
         .WithTimeouts()));
 
-// PostgreSQL
+// PostgreSQL. UsePostgres also registers the durable timeout store; apply the scripts under
+// scripts/ (01- to 03-SagaTimeoutStore.sql) before starting the host, or let
+// AddPostgresMigrator(o => { o.ConnectionString = cs; o.AutoMigrateOnStartup = true; }) apply them.
 services.AddExcalibur(x => x.AddSagas(saga =>
     saga.UsePostgres(pg => pg.ConnectionString(connectionString))
         .WithCoordination()
@@ -597,7 +836,10 @@ services.Configure<SagaOptions>(options =>
 |--------|---------|---------|
 | `EnableAutomaticCleanup` | `false` | Enables the background purge; when `false` the service is registered but a no-op. |
 | `SagaRetentionPeriod` | `30 days` | Completed sagas older than this are deleted each cycle. |
+| `CompletedSagaDedupWindow` | `14 days` | The longest interval after completion within which a saga's start event can be delivered again. `SagaRetentionPeriod` must be at least this, or startup fails. |
 | `CleanupInterval` | `1 hour` | How often the background service purges. |
+
+A completed saga's stored state is what refuses a redelivered start event. The purge leaves no tombstone, so a start event that arrives after its saga was purged (a dead-letter replay, an outbox republish) starts the saga again. Set `CompletedSagaDedupWindow` to your longest redelivery horizon; lower it only when no start event can arrive later.
 
 ### Manual purge
 
@@ -614,6 +856,8 @@ public class SagaRetentionJob(ISagaStore store, ILogger<SagaRetentionJob> logger
     }
 }
 ```
+
+A threshold you pass yourself is not checked against the dedup window: keep it older than your longest redelivery horizon, or a redelivered start event restarts a purged saga.
 
 `PurgeCompletedBeforeAsync` is an optional capability: a store that cannot purge by age throws `NotSupportedException` rather than silently returning `0`, so a missing capability fails loud instead of hiding from your retention scheduler.
 

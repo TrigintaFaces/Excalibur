@@ -1,4 +1,7 @@
-﻿// JIT Access Sample
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
+// JIT Access Sample
 // Demonstrates requesting temporary (just-in-time) access with automatic expiry.
 // The JitAccessExpiryService would normally auto-revoke expired grants as a BackgroundService.
 

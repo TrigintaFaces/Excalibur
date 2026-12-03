@@ -27,14 +27,31 @@ This registers: Dispatch core, PostgreSQL event sourcing, outbox, hosting, inbox
 
 ## Component Toggles
 
-All components are enabled by default. Disable optional components via the options:
+Every component is enabled by default except compliance. A host that sets only the connection string
+starts. Turn components off, or compliance on, through the options:
 
 ```csharp
 services.AddExcaliburPostgres(pg =>
 {
     pg.ConnectionString = connectionString;
     pg.UseLeaderElection = false; // skip leader election
-    pg.UseCompliance = false;     // skip GDPR/compliance
+    pg.UseCompliance = true;      // add GDPR/compliance; see below
+});
+```
+
+### What `UseCompliance` needs from you
+
+Compliance is off by default because it needs a secret this package cannot supply: a hashing pepper.
+Set `DataSubjectHashingOptions.Pepper` to a high-entropy secret from your secret manager. A host that
+sets `UseCompliance = true` without one is refused at start-up, and the refusal names the pepper.
+
+```csharp
+services.Configure<DataSubjectHashingOptions>(o => o.Pepper = pepperFromYourSecretManager);
+
+services.AddExcaliburPostgres(pg =>
+{
+    pg.ConnectionString = connectionString;
+    pg.UseCompliance = true;
 });
 ```
 

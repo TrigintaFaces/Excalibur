@@ -57,7 +57,7 @@ public class FanOutBehaviorMatrixBenchmarks
 	}
 
 	[Benchmark(Baseline = true, Description = "Fan-out dispatch by handler behavior")]
-	public Task<IMessageResult> DispatchByHandlerBehavior()
+	public ValueTask<IMessageResult> DispatchByHandlerBehavior()
 	{
 		return _dispatcher!.DispatchAsync(_event, _contextFactory!.CreateContext(), CancellationToken.None);
 	}
@@ -76,17 +76,17 @@ public class FanOutBehaviorMatrixBenchmarks
 	private sealed class CompletedFanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>
 		where TMarker : class
 	{
-		public Task HandleAsync(DiagnosticEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = eventMessage.Value + eventMessage.Name.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class YieldingFanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>
 		where TMarker : class
 	{
-		public async Task HandleAsync(DiagnosticEvent eventMessage, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			await Task.Yield();
@@ -97,7 +97,7 @@ public class FanOutBehaviorMatrixBenchmarks
 	private sealed class ShortIoFanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>
 		where TMarker : class
 	{
-		public async Task HandleAsync(DiagnosticEvent eventMessage, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			await Task.Delay(1, cancellationToken).ConfigureAwait(false);
 			_ = eventMessage.Value + eventMessage.Name.Length;

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Runtime.CompilerServices;
-using System.Diagnostics.CodeAnalysis;
 using Excalibur.Dispatch.Caching;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -10,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Dispatch.Tests.Harnesses.CacheInvalidation;
 
-internal static class Program
+internal static partial class Program
 {
     public static async Task Main()
     {
@@ -31,13 +30,10 @@ internal static class Program
         Check(before != await tracker.GetOrCreateStampAsync("orders", CancellationToken.None), "cross-instance stamp propagation");
         Check(unrelated == await tracker.GetOrCreateStampAsync("unrelated", CancellationToken.None), "unrelated stamp preserved");
         Check("after" == await native.GetOrCreateAsync("key", _ => ValueTask.FromResult("after"), tags: ["orders"]), "native invalidation preserved");
-        Console.WriteLine("PASS: NativeAOT registered direct tag invalidation, warmed remote tracker, unrelated stamp and native cache controls.");
+        await CachedResultsRoundTripThroughTheDistributedCache();
+        Console.WriteLine("PASS: NativeAOT registered direct tag invalidation, warmed remote tracker, unrelated stamp and native cache controls, and cached results round-tripped through the distributed cache.");
     }
 
-    // This probe exercises registered invalidation and native string caching, never Dispatch's
-    // runtime-type result deserialization. It does not establish AOT support for that separate path.
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only tag tracking/invalidation and native string caching are exercised; result deserialization is not invoked.")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only tag tracking/invalidation and native string caching are exercised; result deserialization is not invoked.")]
     private static ServiceProvider CreateProvider(IDistributedCache backend, TimeProvider clock)
     {
         var services = new ServiceCollection();

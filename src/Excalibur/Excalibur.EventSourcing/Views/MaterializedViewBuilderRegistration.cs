@@ -26,6 +26,8 @@ internal sealed record MaterializedViewBuilderRegistration(
 	Type ViewType,
 	[property: DynamicallyAccessedMembers(
 		DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicMethods)]
+	[param: DynamicallyAccessedMembers(
+		DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicMethods)]
 	Type BuilderType,
 	object BuilderInstance,
 	ViewStoreAccessor Accessor,

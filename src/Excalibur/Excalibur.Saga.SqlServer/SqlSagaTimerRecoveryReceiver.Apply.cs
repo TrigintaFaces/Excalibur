@@ -38,7 +38,7 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver
         var revision = checked(scope.Revision + 1);
         var results = await ApplyOriginalRecoveryIntentsAsync(connection, transaction, table, scope, journal, frame.Intents,
             revision, cutoffs, cancellationToken).ConfigureAwait(false);
-        return await PersistRecoveryReceiptAsync(connection, transaction, scope, journal, frame.Digest, revision, results, cancellationToken).ConfigureAwait(false);
+        return await PersistRecoveryReceiptAsync(connection, transaction, table, scope, journal, frame.Digest, revision, results, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<SagaTimerRecoveryApplyResult?> ReadExistingRecoveryOutcomeAsync(SqlConnection connection, SqlTransaction transaction,
@@ -85,6 +85,10 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver
         else if (journal.Sequence != 1)
         { throw new InvalidOperationException("A fresh state incarnation starts with its first original timer batch."); }
         if (journal.ObservedRevision > scope.Revision) { throw new InvalidDataException("A journal cannot claim a future receiver observation."); }
+        // Every journal a saga can produce observed the receiver after the batch it follows was applied. Pruning
+        // relies on that floor, so a journal below it is refused rather than admitted past a pruned cancellation.
+        if (journal.ObservedRevision < (scope.ObservedRevision ?? 0))
+        { throw new InvalidDataException("A journal cannot observe the receiver before the batch it follows was applied."); }
 
         return null;
     }
@@ -130,7 +134,7 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver
     }
 
     private static async Task<SagaTimerRecoveryApplyResult> PersistRecoveryReceiptAsync(SqlConnection connection, SqlTransaction transaction,
-        RecoveryScopeRow scope, SagaTimerRecoveryJournal journal, byte[] digest, long revision,
+        string table, RecoveryScopeRow scope, SagaTimerRecoveryJournal journal, byte[] digest, long revision,
         IReadOnlyList<SagaTimerRecoveryIntentResult> results, CancellationToken cancellationToken)
     {
         var nextToken = scope.Token;
@@ -143,12 +147,14 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver
             while (nextToken == Guid.Empty || nextToken == scope.Token
                 || (await connection.ResolveAsync(new ReadRetiredRecoveryTokenRequest(scope.Id, nextToken, transaction, cancellationToken)).ConfigureAwait(false)).Any());
             _ = await connection.ResolveAsync(new RetireRecoveryTokenRequest(scope.Id, scope.Token, transaction, cancellationToken)).ConfigureAwait(false);
+            _ = await connection.ResolveAsync(new RotateRecoveryRetirementRequest(scope, transaction, cancellationToken)).ConfigureAwait(false);
         }
         var nextFence = new SagaTimerRecoveryFence(nextToken, journal.IncarnationId, journal.Sequence, revision);
         var applied = new SagaTimerRecoveryApplyResult(SagaTimerRecoveryApplyOutcome.Applied, nextFence, results);
         _ = await connection.ResolveAsync(new WriteRecoveryReceiptRequest(scope.Id, nextToken, journal, digest, revision, transaction, cancellationToken)).ConfigureAwait(false);
         foreach (var result in results)
         { _ = await connection.ResolveAsync(new WriteRecoveryResultRequest(scope.Id, result, transaction, cancellationToken)).ConfigureAwait(false); }
+        _ = await connection.ResolveAsync(new PruneRecoveryAuthorityRequest(table, scope.Id, journal, transaction, cancellationToken)).ConfigureAwait(false);
         // Any failed/uncertain acknowledgement throws and leaves the original caller journal intact.
         // No provider exception is turned into an Applied/AlreadyApplied certificate.
         return applied;

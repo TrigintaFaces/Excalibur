@@ -223,7 +223,11 @@ public sealed class SqlServerStaticWriteRequestBindingShould
 			"floorSeconds" => 31,
 			"leaseSeconds" => 127,
 			"commandTimeout" or "timeout" => 13,
-			"fencingToken" => name.EndsWith(":Sent", StringComparison.Ordinal) ? 73L : null,
+			// Supplied on BOTH terminal transitions, mirroring the request's own parameter gate
+			// (`transition is Sent or DeadLettered`). Supplying it only for Sent left the DeadLettered case
+			// binding a null, so the arm could not exercise the tenure a dead letter now records.
+			"fencingToken" => name.EndsWith(":Sent", StringComparison.Ordinal)
+				|| name.Contains(":DeadLettered", StringComparison.Ordinal) ? 73L : null,
 			"scope" => "dbo.StrongScope",
 			"token" when parameter.ParameterType == typeof(long) => 73L,
 			"token" or "cancellationToken" => CancellationToken.None,
@@ -244,10 +248,17 @@ public sealed class SqlServerStaticWriteRequestBindingShould
 			return;
 		}
 		var keys = new List<string> { "MessageId", "ClaimIdentity", "LeaseSeconds", "LastAttemptAt", "Outcome" };
+		// FencingToken is bound on BOTH terminal transitions, and the request's parameter gate says so in one
+		// place: `transition is Sent or DeadLettered`. It used to be Sent only. The dead-lettered row now
+		// records WHICH TENURE allowed the write rather than merely that a fence permitted it, so an operator
+		// reading a dead letter can tell which drain terminated it. This arm exists to stop the strong and the
+		// static request drifting apart, so it tracks that gate rather than restating one side of it.
 		if (name.EndsWith(":Sent", StringComparison.Ordinal)) { keys.Add("FencingToken"); }
 		else
 		{
 			keys.AddRange(["ErrorMessage", "RetryCount"]);
+
+			if (name.Contains(":DeadLettered", StringComparison.Ordinal)) { keys.Add("FencingToken"); }
 			if (name.Contains(":Failed", StringComparison.Ordinal)) { keys.Add("FloorSeconds"); }
 			if (name.EndsWith(":FailedScheduled", StringComparison.Ordinal)) { keys.Add("NextAttemptDelayMs"); }
 		}

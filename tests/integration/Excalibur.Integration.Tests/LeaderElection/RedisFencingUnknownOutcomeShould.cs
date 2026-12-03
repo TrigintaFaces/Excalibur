@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch.LeaderElection.Fencing;
+using Excalibur.LeaderElection.Redis;
 
 using StackExchange.Redis;
 
@@ -21,7 +22,8 @@ public sealed class RedisFencingUnknownOutcomeShould(RedisContainerFixture fixtu
 		await using var connection = await ConnectionMultiplexer.ConnectAsync(fixture.ConnectionString);
 		var database = connection.GetDatabase();
 		var resource = $"unknown-outcome-{Guid.NewGuid():N}";
-		RedisKey expectedKey = "fencing:" + resource;
+		RedisKey expectedKey = RedisFencingTokenProvider.CounterKey(resource);
+		RedisKey unwrappedKey = "fencing:" + resource; // read once per mint to seed from a pre-hash-tag counter
 		var lostReply = new IOException("Injected transport failure after a successful real INCR");
 		var increments = 0;
 		long committedWithoutReturn = 0;
@@ -36,7 +38,7 @@ public sealed class RedisFencingUnknownOutcomeShould(RedisContainerFixture fixtu
 		A.CallTo(() => forwardingDatabase.StringGetAsync(A<RedisKey>._, A<CommandFlags>._))
 			.ReturnsLazily((RedisKey key, CommandFlags flags) =>
 			{
-				key.ShouldBe(expectedKey);
+				(key == expectedKey || key == unwrappedKey).ShouldBeTrue($"unexpected key {key}");
 				flags.ShouldBe(CommandFlags.DemandMaster);
 				return database.StringGetAsync(key, flags);
 			});

@@ -3,6 +3,7 @@
 
 using AwsLambdaSample.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -26,7 +27,7 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 	}
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderCreatedEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCreatedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -42,6 +43,6 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 		// 2. Send confirmation via SNS/SES
 		// 3. Update analytics in Kinesis
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

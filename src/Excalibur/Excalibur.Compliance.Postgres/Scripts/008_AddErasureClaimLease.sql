@@ -30,16 +30,21 @@
 -- reinvented badly: there would be a counter to persist, to hand out monotonically, and to exhaust,
 -- buying nothing this equality check does not already give.
 --
--- THE DESTRUCTION LEDGER AND THE STAGED INTENTS ARE DELIBERATELY OUTSIDE THE FENCE, and this is stated
--- rather than left to inference, because an absence here is indistinguishable from an oversight and the
--- next reader's instinct will be to finish the job. They record an irreversible act that has ALREADY
--- happened. Refusing a ledger write because the writer's claim was superseded destroys the only evidence
--- that the material is gone: the generation cannot be read back, because the destruction took it, so no
--- successor can record it either and the subject's erasure becomes permanently unreportable. The ledger
--- is keyed on the generation, which is minted once and never reused, so two claims recording the same
--- generation produce one row idempotently -- that sharing is not a defect, it is how a retried erasure
--- attests what an earlier pass achieved. An earlier version of this comment described the fenced
--- resource as "the attestation tables keyed to its request", which read as authority for fencing them.
+-- THE DESTRUCTION LEDGER AND THE STAGED INTENTS ARE WRITTEN INSIDE THE FENCE, and they were not when this
+-- script first shipped. Each write presents the claim identity and is applied only while the request still
+-- carries it, in the same statement. The rows themselves stay shared across claims: a later claim on the
+-- request, and any other request of the same data subject, reads a staged intent and records the
+-- destruction from it. That sharing is how a retried erasure attests what an earlier pass achieved.
+--
+-- WHY A REFUSED LEDGER WRITE LOSES NOTHING. The generation is staged BEFORE the key is destroyed, and a
+-- refused write leaves the staged row in place. So a superseded writer's generation is on file for the
+-- holder of the request, which records it once the key provider confirms the material is gone.
+--
+-- Superseded wording, quoted so a reader who acted on it recognises it: "THE DESTRUCTION LEDGER AND THE
+-- STAGED INTENTS ARE DELIBERATELY OUTSIDE THE FENCE ... Refusing a ledger write because the writer's claim
+-- was superseded destroys the only evidence that the material is gone." That was true while the
+-- generation was read after the destruction. Left unfenced, a superseded executor recorded, went on to
+-- its next key, and destroyed that too.
 --
 -- A LAPSE DOES NOT REVOKE; A RE-CLAIM REVOKES. The expiry term belongs in the CLAIM's own predicate and
 -- in the queries that discover work, and NOWHERE ELSE -- in particular never in a fenced write. The
@@ -47,9 +52,9 @@
 -- status statements, and adding it there is the opposite of safe: an executor whose run outlasted its
 -- lease but whom nobody superseded would be refused its own completion, leaving the keys destroyed, the
 -- erasure performed, and no certificate ever issued. A fenced write compares the identity and only the
--- identity. A superseded holder learns it lost the request when its first fenced write is refused, which
--- is after it may already have done destructive key work -- which is precisely why the ledger above must
--- stay unfenced.
+-- identity. A superseded holder learns it lost the request when its first fenced write is refused. The
+-- staged intent is such a write and comes BEFORE each key's destruction, so the holder is stopped before
+-- the key provider is called; a claim lost after a key was staged still lets that one destruction through.
 --
 -- IMPLEMENTATIONS MUST NOT TRUNCATE A PRESENTED IDENTITY BEFORE COMPARING IT. The column is 64
 -- characters wide; a parameter typed to that width would silently make a 65-character presented value
@@ -82,7 +87,7 @@
 -- single UPDATE that grants the claim. A separate table would make the claim two writes, and two writes
 -- are not an atomic claim.
 ALTER TABLE "compliance"."erasure_requests"
-    ADD COLUMN IF NOT EXISTS claim_identity VARCHAR(64) NULL;
+    ADD COLUMN IF NOT EXISTS claim_identity VARCHAR(64) COLLATE "C" NULL;
 
 ALTER TABLE "compliance"."erasure_requests"
     ADD COLUMN IF NOT EXISTS claim_expires_at TIMESTAMPTZ NULL;

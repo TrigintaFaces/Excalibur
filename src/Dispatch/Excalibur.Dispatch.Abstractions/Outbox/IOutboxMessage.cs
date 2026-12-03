@@ -60,11 +60,23 @@ public interface IOutboxMessage
 	DateTimeOffset CreatedAt { get; init; }
 
 	/// <summary>
-	/// Gets or sets the optional expiration timestamp for the message. Messages past their expiration time may be discarded.
+	/// Gets or sets the optional expiration timestamp for the message. <b>NOT ENFORCED TODAY — no outbox
+	/// path evaluates this value, so a message past this timestamp is delivered exactly as if it were
+	/// unset.</b>
 	/// </summary>
 	/// <value>
-	/// The optional expiration timestamp for the message. Messages past their expiration time may be discarded.
+	/// The optional expiration timestamp for the message, or <see langword="null"/>. Setting it records an
+	/// intent and changes no behaviour: the drain never compares anything against it, and no code path
+	/// discards, dead-letters or skips a message because of it. Treat a message as deliverable regardless
+	/// of this value, and enforce any expiry you require in your own handler, which is the only place it
+	/// is currently honoured.
 	/// </value>
+	/// <remarks>
+	/// The previous description said expired messages "may be discarded". Nothing discards them. The
+	/// permissive phrasing read as "enforced at the framework's discretion" rather than as "unread", which
+	/// is the reading that matters: a consumer who sets this expecting stale messages to be withheld gets
+	/// them delivered, and nothing they can observe says so.
+	/// </remarks>
 	DateTimeOffset? ExpiresAt { get; set; }
 
 	/// <summary>

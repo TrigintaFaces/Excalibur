@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GettingStarted.Messages;
@@ -14,7 +15,7 @@ namespace GettingStarted.Handlers;
 /// Events can have multiple handlers. This handler updates the order status
 /// in the store. Another handler could send notifications, update analytics, etc.
 /// </remarks>
-public class OrderShippedHandler : IEventHandler<OrderShippedEvent>
+public sealed class OrderShippedHandler : IEventHandler<OrderShippedEvent>
 {
 	private readonly IOrderStore _orderStore;
 	private readonly ILogger<OrderShippedHandler> _logger;
@@ -25,7 +26,7 @@ public class OrderShippedHandler : IEventHandler<OrderShippedEvent>
 		_logger = logger;
 	}
 
-	public Task HandleAsync(OrderShippedEvent evt, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderShippedEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"Order {OrderId} shipped at {ShippedAt}",
@@ -34,6 +35,6 @@ public class OrderShippedHandler : IEventHandler<OrderShippedEvent>
 
 		_orderStore.UpdateOrderStatus(evt.OrderId, "Shipped");
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

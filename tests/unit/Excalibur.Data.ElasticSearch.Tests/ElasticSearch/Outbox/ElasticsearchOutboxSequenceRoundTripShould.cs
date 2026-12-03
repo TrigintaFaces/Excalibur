@@ -52,10 +52,16 @@ public sealed class ElasticsearchOutboxSequenceRoundTripShould
     {
         var response = "{\"_index\":\"outbox\",\"_id\":\"sequence\",\"_version\":1,\"_seq_no\":3,\"_primary_term\":1,\"result\":\"updated\",\"_shards\":{\"total\":1,\"successful\":1,\"failed\":0},\"hits\":{\"total\":{\"value\":1,\"relation\":\"eq\"},\"max_score\":null,\"hits\":[{\"_index\":\"outbox\",\"_id\":\"sequence\",\"_seq_no\":3,\"_primary_term\":1,\"_source\":" + source + "}]}}";
         var settings = new ElasticsearchClientSettings(new SingleNodePool(Node),
-            new InMemoryRequestInvoker(Encoding.UTF8.GetBytes(response), 200, exception: null, contentType: "application/json",
-                headers: new Dictionary<string, IEnumerable<string>> { ["x-elastic-product"] = ["Elasticsearch"] }),
-            sourceSerializer: (_, configuration) => ElasticsearchOutboxSerializer.Create(configuration))
-            .DisableDirectStreaming().OnRequestCompleted(details => bodies.Add(Encoding.UTF8.GetString(details.RequestBodyInBytes ?? [])));
+            new OutboxIndexAnsweringInvoker(new InMemoryRequestInvoker(Encoding.UTF8.GetBytes(response), 200, exception: null, contentType: "application/json",
+                headers: new Dictionary<string, IEnumerable<string>> { ["x-elastic-product"] = ["Elasticsearch"] })))
+            .DisableDirectStreaming().OnRequestCompleted(details =>
+            {
+                // The store's index check is not one of the document requests these arms pin.
+                if (!OutboxIndexAnsweringInvoker.IsIndexCheck(details.Uri!.PathAndQuery))
+                {
+                    bodies.Add(Encoding.UTF8.GetString(details.RequestBodyInBytes ?? []));
+                }
+            });
         return new ElasticsearchOutboxStore(new ElasticsearchClient(settings), Options.Create(new ElasticsearchOutboxOptions { IndexName = "outbox" }), NullLogger<ElasticsearchOutboxStore>.Instance);
     }
 }

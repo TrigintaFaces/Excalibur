@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Excalibur.Outbox.Tests.SqlServer.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="ISqlServerOutboxBuilder"/> argument validation.
+/// Unit tests for <see cref="SqlServerOutboxBuilder"/> argument validation.
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]

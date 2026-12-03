@@ -30,14 +30,13 @@ namespace Excalibur.EventSourcing.Handlers;
 /// <see cref="ResourceNotFoundException"/> — no aggregate state is fabricated.
 /// </para>
 /// </remarks>
-internal sealed class AggregateHandler<TAggregate, TKey, TMessage> : IActionHandler<TMessage>
+internal sealed class AggregateHandler<TAggregate, TKey, TMessage> : IActionHandler<TMessage>, IInvocableHandler
 	where TAggregate : class, IAggregateRoot<TKey>, IAggregateSnapshotSupport
 	where TKey : notnull
 	where TMessage : IDispatchAction
 {
 	private readonly IEventSourcedRepository<TAggregate, TKey> _repository;
-	private readonly Func<TMessage, TKey> _resolveId;
-	private readonly Func<TAggregate, TMessage, CancellationToken, Task> _decide;
+	private readonly AggregateHandlerDefinition<TAggregate, TKey, TMessage> _definition;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="AggregateHandler{TAggregate, TKey, TMessage}"/> class.
@@ -58,28 +57,23 @@ internal sealed class AggregateHandler<TAggregate, TKey, TMessage> : IActionHand
 		ArgumentNullException.ThrowIfNull(definition);
 
 		_repository = repository;
-		_resolveId = definition.ResolveId;
-		_decide = definition.Decide;
+		_definition = definition;
 	}
 
 	/// <inheritdoc/>
-	public async Task HandleAsync(TMessage action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(TMessage action, IMessageContext context, CancellationToken cancellationToken)
 	{
-		ArgumentNullException.ThrowIfNull(action);
-
-		var aggregateId = _resolveId(action);
-
-		// Honest not-found: a message targeting a non-existent aggregate throws rather than fabricating
-		// state — the caller decides whether a create-flow or a rejection is appropriate.
-		var aggregate = await _repository.GetByIdAsync(aggregateId, cancellationToken).ConfigureAwait(false)
-			?? throw new ResourceNotFoundException(typeof(TAggregate).Name, aggregateId.ToString());
-
-		// Capture the ETag observed at load time BEFORE the decision mutates the aggregate, so the
-		// save enforces optimistic concurrency against the exact version we decided on.
-		var expectedETag = aggregate.ETag;
-
-		await _decide(aggregate, action, cancellationToken).ConfigureAwait(false);
-
-		await _repository.SaveAsync(aggregate, expectedETag, cancellationToken).ConfigureAwait(false);
+		await _definition.ExecuteAsync(_repository, action, cancellationToken).ConfigureAwait(false);
 	}
+
+    async ValueTask<object?> IInvocableHandler.InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (message is not TMessage action)
+        {
+            throw new InvalidOperationException($"This aggregate handler accepts only '{typeof(TMessage).FullName}'.");
+        }
+        await HandleAsync(action, context, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
 }

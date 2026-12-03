@@ -288,7 +288,7 @@ public sealed class OutboxPersistedRetryOwnershipShould
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)); // deadline-ok: bounds the dispatch, so a handler that never returns fails this test rather than stalling the shard
         await using var scope = provider.CreateAsyncScope();
         await Should.ThrowAsync<IOException>(() => scope.ServiceProvider.GetRequiredService<IDispatcher>()
-            .DispatchAsync(new OwnedRetryEvent("foreground"), deadline.Token));
+            .DispatchAsync(new OwnedRetryEvent("foreground"), deadline.Token).AsTask());
         state.Calls.ShouldBe(3);
     }
 
@@ -313,7 +313,7 @@ public sealed class OutboxPersistedRetryOwnershipShould
                         Interlocked.Increment(ref state.RouteCalls[route]);
                         Exception fault = state.MixedFanout && route == 1 ? new IOException("CONTROLLED-TYPED-TRANSIENT")
                             : new ConfigurationException("CONTROLLED-TYPED-PERMANENT-ROUTE");
-                        return Task.FromException(fault);
+                        return ValueTask.FromException<IMessageResult>(fault);
                     });
                 buses["classified-route-" + index] = bus;
             }
@@ -382,7 +382,7 @@ public sealed class OutboxPersistedRetryOwnershipShould
     }
     private sealed class FaultHandler(FaultState state, IServiceScopeFactory scopes) : IEventHandler<OwnedRetryEvent>, IEventHandler<NestedRetryEvent>
     {
-        public async Task HandleAsync(OwnedRetryEvent message, CancellationToken cancellationToken)
+        public async ValueTask HandleAsync(OwnedRetryEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref state.Calls);
@@ -402,7 +402,7 @@ public sealed class OutboxPersistedRetryOwnershipShould
                 await using var scope = scopes.CreateAsyncScope();
                 try
                 {
-                    await scope.ServiceProvider.GetRequiredService<IDispatcher>().DispatchAsync(new NestedRetryEvent(), cancellationToken);
+                    await scope.ServiceProvider.GetRequiredService<IDispatcher>().DispatchAsync(new NestedRetryEvent(), context.CreateChildContext(), cancellationToken);
                 }
                 catch (IOException) { state.NestedExhausted = true; }
                 return;
@@ -410,10 +410,10 @@ public sealed class OutboxPersistedRetryOwnershipShould
             throw new IOException("CONTROLLED-BEFORE-EFFECT");
         }
 
-        public Task HandleAsync(NestedRetryEvent message, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(NestedRetryEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref state.NestedCalls);
-            return Task.FromException(new IOException("CONTROLLED-NESTED-BEFORE-EFFECT"));
+            return ValueTask.FromException(new IOException("CONTROLLED-NESTED-BEFORE-EFFECT"));
         }
     }
 

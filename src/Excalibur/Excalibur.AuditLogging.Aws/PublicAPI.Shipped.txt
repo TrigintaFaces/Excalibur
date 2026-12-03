@@ -3,11 +3,11 @@ Excalibur.AuditLogging.Aws.AwsAuditOptions
 Excalibur.AuditLogging.Aws.AwsAuditOptions.AwsAuditOptions() -> void
 Excalibur.AuditLogging.Aws.AwsAuditOptions.BatchSize.get -> int
 Excalibur.AuditLogging.Aws.AwsAuditOptions.BatchSize.set -> void
-Excalibur.AuditLogging.Aws.AwsAuditOptions.LogGroupName.get -> string!
+Excalibur.AuditLogging.Aws.AwsAuditOptions.LogGroupName.get -> string?
 Excalibur.AuditLogging.Aws.AwsAuditOptions.LogGroupName.set -> void
 Excalibur.AuditLogging.Aws.AwsAuditOptions.MaxRetryAttempts.get -> int
 Excalibur.AuditLogging.Aws.AwsAuditOptions.MaxRetryAttempts.set -> void
-Excalibur.AuditLogging.Aws.AwsAuditOptions.Region.get -> string!
+Excalibur.AuditLogging.Aws.AwsAuditOptions.Region.get -> string?
 Excalibur.AuditLogging.Aws.AwsAuditOptions.Region.set -> void
 Excalibur.AuditLogging.Aws.AwsAuditOptions.RetryBaseDelay.get -> System.TimeSpan
 Excalibur.AuditLogging.Aws.AwsAuditOptions.RetryBaseDelay.set -> void

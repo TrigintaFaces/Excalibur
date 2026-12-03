@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GettingStarted.Messages;
@@ -14,7 +15,7 @@ namespace GettingStarted.Handlers;
 /// Query handlers read data without modifying state.
 /// This handler retrieves order details from the store.
 /// </remarks>
-public class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDetails?>
+public sealed class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDetails?>
 {
 	private readonly IOrderStore _orderStore;
 	private readonly ILogger<GetOrderHandler> _logger;
@@ -25,7 +26,7 @@ public class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDetails?>
 		_logger = logger;
 	}
 
-	public Task<OrderDetails?> HandleAsync(GetOrderQuery query, CancellationToken cancellationToken)
+	public ValueTask<OrderDetails?> HandleAsync(GetOrderQuery query, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation("Retrieving order {OrderId}", query.OrderId);
 
@@ -36,6 +37,6 @@ public class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDetails?>
 			_logger.LogWarning("Order {OrderId} not found", query.OrderId);
 		}
 
-		return Task.FromResult(order);
+		return ValueTask.FromResult(order);
 	}
 }

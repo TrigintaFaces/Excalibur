@@ -156,7 +156,18 @@ public class CdcRepository : ICdcRepository, ICdcRepositoryLsnMapping
 		AddParameter(command, "from_lsn", fromPosition, DbType.Binary, 10);
 		AddParameter(command, "to_lsn", toPosition, DbType.Binary, 10);
 
-			var exists = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+			object? exists;
+			try
+			{
+				exists = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+			}
+			catch (Exception ex) when (CdcCancellationTranslation.IsCancellationInDisguise(ex, cancellationToken))
+			{
+				// This query runs BEFORE the row fetch on every poll, so a shutdown is at least as likely to
+				// land here as there.
+				throw CdcCancellationTranslation.AsCancellation(ex, cancellationToken);
+			}
+
 			if (exists is not null and not DBNull && Convert.ToInt32(exists, CultureInfo.InvariantCulture) > 0)
 			{
 				return true;
@@ -184,11 +195,63 @@ public class CdcRepository : ICdcRepository, ICdcRepositoryLsnMapping
 	}
 
 	/// <inheritdoc />
+	/// <remarks>
+	/// <para>
+	/// <b>A CANCELLED FETCH SURFACES <see cref="OperationCanceledException"/>, AND THAT TRANSLATION
+	/// HAPPENS HERE RATHER THAN FURTHER OUT.</b> Cancelling the token while a change-fetch is in flight
+	/// does not raise a cancellation from the client: SqlClient raises a SqlException reading "A severe
+	/// error occurred on the current command", measured against a real Agent-enabled server. Three
+	/// handlers in the processor and the Postgres sibling all catch OperationCanceledException behind an
+	/// IsCancellationRequested guard so a cancelled batch logs a quiet stop -- on this path none of them
+	/// could fire, and the consumer got a severe SQL error rethrown out of a graceful shutdown.
+	/// </para>
+	/// <para>
+	/// <b>THE PLACEMENT IS THE FIX, not the exception type.</b> The resilience pipeline wraps the layer
+	/// ABOVE this one, so translating at the processor boundary would leave the exception travelling the
+	/// whole retry and circuit-breaker chain as a provider fault and change only what the consumer sees.
+	/// Translating inside the innermost layer resilience wraps is what keeps a shutdown out of that chain.
+	/// </para>
+	/// <para>
+	/// It does NOT touch the resilience predicates, deliberately. The transient allowlist is an allowlist
+	/// of error numbers with a false default, and the cancellation SqlException carries Number = 0 -- so
+	/// this exception was never retried and never counted toward the breaker, before or after. An
+	/// unrecognised error number reading as NOT transient is the correct shape and is left alone.
+	/// </para>
+	/// </remarks>
+	public async Task<IEnumerable<CdcRow>> FetchChangesAsync(
+		string captureInstance,
+		int batchSize,
+		byte[] fromLsn,
+		byte[] toLsn,
+		byte[]? lastSequenceValue,
+		CdcOperationCodes lastOperation,
+		CancellationToken cancellationToken,
+		string? logicalTableName = null)
+	{
+		try
+		{
+			return await FetchChangesCoreAsync(
+				captureInstance,
+				batchSize,
+				fromLsn,
+				toLsn,
+				lastSequenceValue,
+				lastOperation,
+				cancellationToken,
+				logicalTableName).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (CdcCancellationTranslation.IsCancellationInDisguise(ex, cancellationToken))
+		{
+			throw CdcCancellationTranslation.AsCancellation(ex, cancellationToken);
+		}
+	}
+
+	/// <inheritdoc />
 	[System.Diagnostics.CodeAnalysis.SuppressMessage(
 		"Maintainability",
 		"CA1506:Avoid excessive class coupling",
 		Justification = "CDC query method requires many Dapper/ADO.NET/CDC types; coupling is inherent to the domain.")]
-	public async Task<IEnumerable<CdcRow>> FetchChangesAsync(
+	private async Task<IEnumerable<CdcRow>> FetchChangesCoreAsync(
 		string captureInstance,
 		int batchSize,
 		byte[] fromLsn,
@@ -395,7 +458,23 @@ public class CdcRepository : ICdcRepository, ICdcRepositoryLsnMapping
 		_ = command.Parameters.Add(parameter);
 	}
 
+	// Every scalar query the repository runs goes through here, so this is where a cancelled one is
+	// translated. Translating only the row fetch left the queries that run before it on each poll raising a
+	// provider fault on shutdown, which was then retried and counted toward the circuit breaker.
 	private static async Task<object?> ReadScalarRowAsync(
+		DbCommand command, bool required, bool single, CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await ReadScalarRowCoreAsync(command, required, single, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (CdcCancellationTranslation.IsCancellationInDisguise(ex, cancellationToken))
+		{
+			throw CdcCancellationTranslation.AsCancellation(ex, cancellationToken);
+		}
+	}
+
+	private static async Task<object?> ReadScalarRowCoreAsync(
 		DbCommand command, bool required, bool single, CancellationToken cancellationToken)
 	{
 		await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

@@ -174,7 +174,7 @@ public class EndToEndScenarioBenchmarks
 	/// Measures: Dispatch + Middleware (2 layers) + Handler + Outbox stage.
 	/// </summary>
 	[Benchmark(Baseline = true, Description = "S1: Command -> Pipeline -> Outbox")]
-	public async Task<IMessageResult> CommandDispatchToOutbox()
+	public async ValueTask<IMessageResult> CommandDispatchToOutbox()
 	{
 		var context = _dispatchToOutboxContextFactory.CreateContext();
 		return await _dispatchToOutboxDispatcher.DispatchAsync(_placeOrderCommand, context, CancellationToken.None);
@@ -426,7 +426,7 @@ public class EndToEndScenarioBenchmarks
 	/// Measures: Complete end-to-end latency through all framework layers.
 	/// </summary>
 	[Benchmark(Description = "S3: Pipeline -> EventStore -> Outbox -> Transport")]
-	public async Task<IMessageResult> FullPipelineWithTransport()
+	public async ValueTask<IMessageResult> FullPipelineWithTransport()
 	{
 		var context = _fullPipelineContextFactory.CreateContext();
 		return await _fullPipelineDispatcher.DispatchAsync(_submitOrderCommand, context, CancellationToken.None);
@@ -464,7 +464,7 @@ public class EndToEndScenarioBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _fullPipelineContextFactory.CreateContext();
-			tasks[i] = _fullPipelineDispatcher.DispatchAsync(_submitOrderCommand, context, CancellationToken.None);
+			tasks[i] = _fullPipelineDispatcher.DispatchAsync(_submitOrderCommand, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -502,7 +502,7 @@ public class EndToEndScenarioBenchmarks
 			_outboxStore = outboxStore;
 		}
 
-		public async Task HandleAsync(PlaceOrderCommand command, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(PlaceOrderCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Simulate handler work: stage an outbox message
 			var message = new OutboundMessage(
@@ -575,7 +575,7 @@ public class EndToEndScenarioBenchmarks
 			_transportSender = transportSender;
 		}
 
-		public async Task HandleAsync(SubmitOrderCommand command, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(SubmitOrderCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// 1. Append domain event to event store
 			var domainEvent = new BenchmarkOrderEvent

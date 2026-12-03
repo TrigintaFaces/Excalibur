@@ -1,0 +1,38 @@
+[
+  {
+    "Variant": "reflection",
+    "EventId": "compat-reflection-1",
+    "EventType": "Compat.OrderPlaced",
+    "EventData": "eyJldmVudElkIjoiY29tcGF0LXJlZmxlY3Rpb24tMSIsIm9jY3VycmVkQXQiOiIyMDI2LTAzLTA0VDA1OjA2OjA3Ljg5MSswMDowMCIsIm1ldGFkYXRhIjp7IkNvcnJlbGF0aW9uSWQiOiJjb3JyLTEiLCJBdHRlbXB0IjozLCJSZXBsYXllZCI6ZmFsc2UsIlRpY2tzIjo2MzgwMDAwMDAwMDAwMDAwMDAsIlJhdGlvIjowLjI1fSwib3JkZXJJZCI6Im9yZGVyLTc3IiwidG90YWwiOjEyMzQuNTYsInN0YXR1cyI6IkNvbmZpcm1lZCIsImN1c3RvbWVyIjoiWm9cdTAwRUIgXHUwMDNDXHUwMDI2XHUwMDNFIFx1MDAyMnF1b3RlZFx1MDAyMiBcdTY1RTVcdTY3MkMiLCJsaW5lcyI6W3sic2t1IjoiQS0xIiwicXVhbnRpdHkiOjJ9LHsic2t1IjoiQi0yIiwicXVhbnRpdHkiOjF9XX0=",
+    "Metadata": "eyJDb3JyZWxhdGlvbklkIjoiY29yci0xIiwiQXR0ZW1wdCI6MywiUmVwbGF5ZWQiOmZhbHNlLCJUaWNrcyI6NjM4MDAwMDAwMDAwMDAwMDAwLCJSYXRpbyI6MC4yNX0=",
+    "Version": 0,
+    "Timestamp": "2026-03-04T05:06:07.891+00:00"
+  },
+  {
+    "Variant": "reflection",
+    "EventId": "compat-reflection-2",
+    "EventType": "Compat.OrderShipped",
+    "EventData": "eyJldmVudElkIjoiY29tcGF0LXJlZmxlY3Rpb24tMiIsIm9jY3VycmVkQXQiOiIyMDI2LTAzLTA0VDA2OjAwOjAwKzAwOjAwIiwic2hpcHBlZEF0IjoiMjAyNi0wMy0wNVQwMDowMDowMCswMjowMCIsInBhcmNlbHMiOjJ9",
+    "Metadata": null,
+    "Version": 1,
+    "Timestamp": "2026-03-04T06:00:00+00:00"
+  },
+  {
+    "Variant": "resolver",
+    "EventId": "compat-resolver-1",
+    "EventType": "Compat.OrderPlaced",
+    "EventData": "eyJldmVudElkIjoiY29tcGF0LXJlc29sdmVyLTEiLCJvY2N1cnJlZEF0IjoiMjAyNi0wMy0wNFQwNTowNjowNy44OTErMDA6MDAiLCJtZXRhZGF0YSI6eyJDb3JyZWxhdGlvbklkIjoiY29yci0xIiwiQXR0ZW1wdCI6MywiUmVwbGF5ZWQiOmZhbHNlLCJUaWNrcyI6NjM4MDAwMDAwMDAwMDAwMDAwLCJSYXRpbyI6MC4yNX0sIm9yZGVySWQiOiJvcmRlci03NyIsInRvdGFsIjoxMjM0LjU2LCJzdGF0dXMiOiJDb25maXJtZWQiLCJjdXN0b21lciI6IlpvXHUwMEVCIFx1MDAzQ1x1MDAyNlx1MDAzRSBcdTAwMjJxdW90ZWRcdTAwMjIgXHU2NUU1XHU2NzJDIiwibGluZXMiOlt7InNrdSI6IkEtMSIsInF1YW50aXR5IjoyfSx7InNrdSI6IkItMiIsInF1YW50aXR5IjoxfV19",
+    "Metadata": "eyJDb3JyZWxhdGlvbklkIjoiY29yci0xIiwiQXR0ZW1wdCI6MywiUmVwbGF5ZWQiOmZhbHNlLCJUaWNrcyI6NjM4MDAwMDAwMDAwMDAwMDAwLCJSYXRpbyI6MC4yNX0=",
+    "Version": 0,
+    "Timestamp": "2026-03-04T05:06:07.891+00:00"
+  },
+  {
+    "Variant": "resolver",
+    "EventId": "compat-resolver-2",
+    "EventType": "Compat.OrderShipped",
+    "EventData": "eyJldmVudElkIjoiY29tcGF0LXJlc29sdmVyLTIiLCJvY2N1cnJlZEF0IjoiMjAyNi0wMy0wNFQwNjowMDowMCswMDowMCIsInNoaXBwZWRBdCI6IjIwMjYtMDMtMDVUMDA6MDA6MDArMDI6MDAiLCJwYXJjZWxzIjoyfQ==",
+    "Metadata": null,
+    "Version": 1,
+    "Timestamp": "2026-03-04T06:00:00+00:00"
+  }
+]

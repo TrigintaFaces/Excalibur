@@ -73,7 +73,11 @@ public sealed class ExcaliburFullStackMetapackageShould : UnitTestBase
 		// container can actually build, through the real provider rather than a service-collection scan.
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddExcaliburSqlServer(sql => sql.ConnectionString = SqlServerConnectionString);
+		_ = services.AddExcaliburSqlServer(sql =>
+		{
+			sql.ConnectionString = SqlServerConnectionString;
+			sql.UseCompliance = true;
+		});
 		_ = services.Configure<DataSubjectHashingOptions>(o => o.Pepper = TestPepper);
 
 		using var provider = services.BuildServiceProvider();
@@ -86,7 +90,11 @@ public sealed class ExcaliburFullStackMetapackageShould : UnitTestBase
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddExcaliburPostgres(pg => pg.ConnectionString = PostgresConnectionString);
+		_ = services.AddExcaliburPostgres(pg =>
+		{
+			pg.ConnectionString = PostgresConnectionString;
+			pg.UseCompliance = true;
+		});
 		_ = services.Configure<DataSubjectHashingOptions>(o => o.Pepper = TestPepper);
 
 		using var provider = services.BuildServiceProvider();

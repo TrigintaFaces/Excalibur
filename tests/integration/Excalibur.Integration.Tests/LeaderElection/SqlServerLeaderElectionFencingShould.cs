@@ -336,6 +336,8 @@ public sealed class SqlServerLeaderElectionFencingShould : IntegrationTestBase
 	/// </summary>
 	private sealed class AlwaysThrowingFencingTokenProvider : IFencingTokenIssuer
 	{
+		public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+
 		public ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken)
 			=> throw new InvalidOperationException("Simulated fencing-store outage: token mint unavailable.");
 

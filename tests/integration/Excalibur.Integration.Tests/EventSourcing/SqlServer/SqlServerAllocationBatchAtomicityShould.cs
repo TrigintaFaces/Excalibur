@@ -228,7 +228,11 @@ public sealed class SqlServerAllocationBatchAtomicityShould : IAsyncLifetime
 			IF OBJECT_ID(N'[{Schema}].[{Table}]', 'U') IS NULL
 			CREATE TABLE [{Schema}].[{Table}] (
 				[Position]      BIGINT NOT NULL CONSTRAINT [PK_{Table}] PRIMARY KEY CLUSTERED,
-				[EventId]       NVARCHAR(255) NOT NULL,
+				[EventId]       NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+				[EventIdLength] AS DATALENGTH([EventId]) PERSISTED,
+				[BatchFirstPosition] BIGINT NOT NULL,
+				[BatchEventCount] INT NOT NULL,
+				[AppendKind] TINYINT NOT NULL,
 				[AggregateId]   NVARCHAR(255) NOT NULL,
 				[AggregateType] NVARCHAR(255) NOT NULL,
 				[EventType]     NVARCHAR(255) NOT NULL,
@@ -239,7 +243,8 @@ public sealed class SqlServerAllocationBatchAtomicityShould : IAsyncLifetime
 				[ArchivedAt]    DATETIMEOFFSET NULL,
 				[TenantId]      NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
 					CONSTRAINT [DF_{Table}_TenantId] DEFAULT '__untenanted__',
-				CONSTRAINT [UQ_{Table}_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
+				CONSTRAINT [UQ_{Table}_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId]),
+				CONSTRAINT [UQ_{Table}_Identity] UNIQUE ([TenantId], [EventId], [EventIdLength])
 			);
 
 			IF OBJECT_ID(N'[{Schema}].[{Table}Position]', 'U') IS NULL

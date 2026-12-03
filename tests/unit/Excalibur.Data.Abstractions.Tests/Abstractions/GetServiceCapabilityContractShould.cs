@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using Excalibur.Data.CloudNative;
 using Excalibur.Data.Persistence;
 using Excalibur.Dispatch;
 
@@ -9,11 +8,11 @@ namespace Excalibur.Data.Tests.Abstractions;
 
 /// <summary>
 /// Behavioural contract for the <c>GetService</c> capability probe on <see cref="IPersistenceProvider"/>
-/// and <see cref="ICloudNativeEventStore"/>.
+/// (an event store's is covered with <c>IEventStore</c>).
 /// </summary>
 /// <remarks>
 /// <para>
-/// Both interfaces document the return as "the service instance, or null if not supported". Consumers and
+/// The interface documents the return as "the service instance, or null if not supported". Consumers and
 /// the conformance kits read a null as "this implementation does not provide the capability" and skip the
 /// work that depends on it. A default that answers null unconditionally therefore reports "not supported"
 /// for a capability the implementation demonstrably supports, and the skip reads as a pass.
@@ -69,35 +68,6 @@ public sealed class GetServiceCapabilityContractShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() => provider.GetService(null!));
 	}
 
-	[Fact]
-	public void AnswerForACapabilityTheCloudNativeEventStoreImplements()
-	{
-		ICloudNativeEventStore store = new InfoBearingCloudStore();
-
-		store.GetService(typeof(ICloudNativeEventStoreInfo)).ShouldBeSameAs(
-			store,
-			"the store implements ICloudNativeEventStoreInfo, so a null here reports 'not supported' for "
-			+ "a capability it supports");
-	}
-
-	[Fact]
-	public void DeclineACapabilityTheCloudNativeEventStoreDoesNotImplement()
-	{
-		ICloudNativeEventStore store = new InfoBearingCloudStore();
-
-		store.GetService(typeof(ICloudNativeEventStoreChangeFeed)).ShouldBeNull(
-			"the store does not implement the change feed, and advertising it would hand the caller a "
-			+ "subscription source that cannot subscribe");
-	}
-
-	[Fact]
-	public void RejectANullServiceTypeFromTheCloudNativeEventStoreDefault()
-	{
-		ICloudNativeEventStore store = new InfoBearingCloudStore();
-
-		_ = Should.Throw<ArgumentNullException>(() => store.GetService(null!));
-	}
-
 	private sealed class BareProvider : IPersistenceProvider
 	{
 		public string Name => nameof(BareProvider);
@@ -135,37 +105,5 @@ public sealed class GetServiceCapabilityContractShould : UnitTestBase
 		}
 
 		public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-	}
-
-	private sealed class InfoBearingCloudStore : ICloudNativeEventStore, ICloudNativeEventStoreInfo
-	{
-		public Task<CloudEventLoadResult> LoadAsync(
-			string aggregateId,
-			string aggregateType,
-			IPartitionKey partitionKey,
-			IConsistencyOptions? consistencyOptions,
-			CancellationToken cancellationToken) => Task.FromResult(new CloudEventLoadResult([], 0));
-
-		public Task<CloudEventLoadResult> LoadFromVersionAsync(
-			string aggregateId,
-			string aggregateType,
-			IPartitionKey partitionKey,
-			long fromVersion,
-			IConsistencyOptions? consistencyOptions,
-			CancellationToken cancellationToken) => Task.FromResult(new CloudEventLoadResult([], 0));
-
-		public Task<CloudAppendResult> AppendAsync(
-			string aggregateId,
-			string aggregateType,
-			IPartitionKey partitionKey,
-			IEnumerable<IDomainEvent> events,
-			long expectedVersion,
-			CancellationToken cancellationToken) => Task.FromResult(CloudAppendResult.CreateSuccess(0, 0));
-
-		public Task<long> GetCurrentVersionAsync(
-			string aggregateId,
-			string aggregateType,
-			IPartitionKey partitionKey,
-			CancellationToken cancellationToken) => Task.FromResult(-1L);
 	}
 }

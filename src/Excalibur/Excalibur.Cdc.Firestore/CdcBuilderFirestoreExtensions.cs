@@ -5,8 +5,10 @@ using System.Diagnostics.CodeAnalysis;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Excalibur.Cdc;
+using Excalibur.Cdc.Firestore;
 
-namespace Excalibur.Cdc.Firestore;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Firestore CDC provider on <see cref="ICdcBuilder"/>.

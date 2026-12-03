@@ -1,0 +1,96 @@
+# Namespace prefixes that split the Dispatch integration suite across parallel CI legs.
+#
+# WHY THIS FILE EXISTS. The same reason integration-dispatch-legs' sibling exists for the Excalibur
+# suite: Excalibur.Dispatch.Integration.Tests is ONE assembly driving real containers, pinned
+# serial by its own xunit.runner.json, so the only place parallelism can go is up a level -- several
+# jobs, each still strictly serial inside. That preserves the isolation the runner config asks for
+# instead of trading it away for wall clock.
+#
+# WHY IT DID NOT EXIST UNTIL 2026-12-02, which is the part worth carrying. The Excalibur suite was
+# split when running it in one job took 54m40s against a 30-minute test-session budget. The Dispatch
+# suite then grew to a comparable size and was never split, so it ran as a single leg against the
+# same budget and ABORTED -- measured twice at 756c79aa2e, both times at exactly 30.00 minutes with
+# ZERO failing arms. A session timeout prints "Total tests: Unknown" and names no test, so the
+# symptom was indistinguishable from a cancelled job and the cause stayed invisible. Contention was
+# ruled out rather than assumed: six same-box Excalibur legs measured against their recorded
+# isolated durations gave ratios 0.82-1.50, median ~1.1, and two ran FASTER than their recorded
+# figures.
+#
+# FORMAT: <leg-name>=<prefix, relative to Excalibur.Dispatch.Integration.Tests.>
+#
+# THIS FILE IS THE SINGLE SOURCE FOR BOTH HALVES OF THE SPLIT, exactly as the Excalibur one is. A
+# leg runs its prefix; "rest" runs the complement of every prefix listed here. Deriving both from
+# one list is what makes a typo HARMLESS -- it moves tests between legs and cannot drop them on the
+# floor. Writing inclusions and exclusions out separately is the version of this that silently
+# loses a namespace when the two copies drift.
+#
+# "rest" IS A COMPLEMENT, NOT A LIST. A namespace added later runs there by default rather than
+# running nowhere. Adding a prefix here only ever moves work OUT of "rest".
+#
+# THE TRAILING DOT IS DELIBERATELY ABSENT ON THE TWO COMPLIANCE PREFIXES, AND THIS INVERTS THE
+# EXCALIBUR FILE'S RULE. Read this before "fixing" it.
+#
+# Over there the dot is load-bearing to PREVENT over-matching ("Data." must not swallow
+# "DataElasticSearch."). Here the opposite is true, because this suite puts provider-specific
+# classes DIRECTLY under Compliance rather than in a provider sub-namespace. Measured:
+#
+#     Compliance.SqlServer.   ->  474 arms        Compliance.SqlServer   ->  488 arms
+#     Compliance.Postgres.    ->  335 arms        Compliance.Postgres    ->  352 arms
+#
+# The 31 arms only the undotted form catches are 11 classes of the shape
+# Compliance.SqlServerErasureIndexRepairShould and Compliance.PostgresLedgerProvisioningShould.
+# They start THE SAME CONTAINER as the dotted namespace does. Excluding them would push a second
+# SqlServer fixture and a second Postgres fixture into "rest", which is the precise mistake the
+# Excalibur split made on its first cut -- paying container startup twice for one database.
+#
+# So: match on the FIXTURE, not on the namespace shape. Check both counts when adding a prefix here.
+#
+# BALANCE ON DISTINCT CONTAINER FIXTURES, NOT ON ARM COUNT. A leg's wall clock is dominated by how
+# many distinct container families it starts, not by how long its tests run. That is why
+# "transport" is its own leg on only 180 arms: it spans FIVE brokers (Kafka, RabbitMQ, Azure Service
+# Bus, Google Pub/Sub, AWS SQS), so by arm count it looks like the cheapest thing here and by wall
+# clock it is nothing of the kind.
+#
+# Arm counts measured 2026-12-02 at f860b33f57, from a COMPLETE full-suite run -- TEST_EXIT=0, no
+# abort, 0 failing arms, 2592 passed arms in the sharded assembly, 30.73 minutes for that assembly
+# and 33.9 minutes wall for the job. The partition was verified EXACT: the six named prefixes are
+# pairwise disjoint (checked, zero overlap), so named + rest = 2592 with nothing double-counted and
+# nothing lost.
+#
+#     leg                     arms   dominant fixtures
+#     compliance-sqlserver     488   SqlServer
+#     compliance-postgres      352   Postgres
+#     dispatchcore             459   SqlServer, Postgres, MongoDB, Redis, Firestore, InMemory
+#     observability            367   projection stores, event sourcing
+#     transport                180   Kafka, RabbitMQ, AzureServiceBus, GooglePubSub, AwsSqs
+#     keymanagement            107   Vault, Azure Key Vault
+#     rest (complement)        639   remaining Compliance (Vault/Azure/Rbac/Soc2/Erasure/
+#                                    Encryption), Scheduling, ClaimCheck, DependencyInjection
+#     ------------------------------
+#     named 1953 + rest 639 = 2592   (equals the run's own passed count, exactly)
+#
+# WHY THE UNSPLIT SUITE ABORTED, now that the real number is known: the sharded assembly needed
+# 30.73 minutes against a 30.00-minute session bound. It was over by 44 SECONDS. That is the thin
+# kind of failure worth naming -- on a slightly faster host it would have passed and nobody would
+# have learned that the leg had outgrown its budget, and on a slightly slower one it aborted with a
+# message naming no cause. Both happened here, on the same box, two runs apart.
+#
+# (Superseded, quoted so a reader who inherited it recognises it: an earlier revision of this table
+# gave compliance-sqlserver 488 / compliance-postgres 352 / dispatchcore 446 / observability 317 /
+# transport 180 / keymanagement 70 / rest 874, labelled LOWER BOUNDS because they came from a run
+# that aborted at the cap. Four of the seven were wrong -- dispatchcore, observability and
+# keymanagement were undercounted and rest was overcounted by 235 -- because the arms missing from
+# a truncated run are not missing at random. Do not re-derive this table from an aborted run.)
+#
+# WHAT THIS DOES NOT ESTABLISH, and it is the same gap the Excalibur file names: the per-leg WALL
+# CLOCK, on this box or on a runner. The arm counts above are a partition, not a measurement of
+# duration, and that file's own history shows a leg going from fourth-worst to joint-worst on a
+# re-measure. CONFIRM A RE-BALANCE BY RUNNING THE LEGS, serially, and read each leg's TRX rather
+# than the console result line. "rest" is the one to watch: at 874 arms it is the largest leg and it
+# inherits every fixture family nobody else claimed.
+compliance-sqlserver=Compliance.SqlServer
+compliance-postgres=Compliance.Postgres
+dispatchcore=DispatchCore.
+observability=Observability.
+transport=Transport.
+keymanagement=KeyManagement.

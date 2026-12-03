@@ -72,7 +72,7 @@ public sealed class HandlerInvokerWarmupRaceShould : IDisposable
 		// Fixed: read-once local is null → fallback BuildInvoker → invokes the handler, returns null (GREEN).
 		object? result = null;
 		await Should.NotThrowAsync(async () =>
-			result = await invoker.InvokeAsync(handler, message, CancellationToken.None));
+			result = await invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 
 		result.ShouldBeNull();
 	}

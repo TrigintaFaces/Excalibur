@@ -34,7 +34,7 @@ public sealed class WorkflowVersioningShould
             sharedStore.Capture(provider);
             await using var scope = provider.CreateAsyncScope();
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, "inst-v1", "in", CancellationToken.None));
         }
 
@@ -74,7 +74,7 @@ public sealed class WorkflowVersioningShould
             sharedStore.Capture(provider);
             await using var scope = provider.CreateAsyncScope();
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, "inst-orphan", "in", CancellationToken.None));
         }
 
@@ -98,8 +98,9 @@ public sealed class WorkflowVersioningShould
         services.AddSingleton<IEventStore>(sp => sp.GetRequiredKeyedService<IEventStore>("inmemory"));
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, 1, PassthroughBody("v1"));
-        services.AddWorkflow(WorkflowName, 1, PassthroughBody("v1-dup"));
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, 1, PassthroughBody("v1"));
+        services.AddWorkflow<string, object?>(WorkflowName, 1, PassthroughBody("v1-dup"));
 
         using var provider = services.BuildServiceProvider();
 
@@ -131,15 +132,16 @@ public sealed class WorkflowVersioningShould
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
         services.AddSingleton(crash);
         services.AddWorkflows();
+        services.RetryEngineErrorsImmediately();
 
         if (registerV1)
         {
-            services.AddWorkflow(WorkflowName, 1, async (context, input, cancellationToken) =>
+            services.AddWorkflow<string, object?>(WorkflowName, 1, async (context, input, cancellationToken) =>
             {
                 var r = await context.CallActivityAsync<string>("passthrough", input, cancellationToken);
                 if (crash.ShouldCrash)
                 {
-                    throw new InvalidOperationException("simulated crash before completion");
+                    throw new OperationCanceledException("simulated crash before completion");
                 }
 
                 return "v1:" + r;
@@ -148,7 +150,7 @@ public sealed class WorkflowVersioningShould
 
         if (registerV2)
         {
-            services.AddWorkflow(WorkflowName, 2, async (context, input, cancellationToken) =>
+            services.AddWorkflow<string, object?>(WorkflowName, 2, async (context, input, cancellationToken) =>
             {
                 var r = await context.CallActivityAsync<string>("passthrough", input, cancellationToken);
                 return "v2:" + r;
@@ -160,7 +162,7 @@ public sealed class WorkflowVersioningShould
         return services.BuildServiceProvider();
     }
 
-    private static WorkflowBody PassthroughBody(string prefix) =>
+    private static WorkflowBody<string, object?> PassthroughBody(string prefix) =>
         async (context, input, cancellationToken) =>
         {
             var r = await context.CallActivityAsync<string>("passthrough", input, cancellationToken);
@@ -182,7 +184,7 @@ public sealed class WorkflowVersioningShould
 
     private sealed class PassthroughActivity : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken) =>
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             ValueTask.FromResult($"done:{input}");
     }
 }

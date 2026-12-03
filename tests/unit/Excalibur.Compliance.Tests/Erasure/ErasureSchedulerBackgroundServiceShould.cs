@@ -723,6 +723,13 @@ public sealed class ErasureSchedulerBackgroundServiceShould
 		new()
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+
+			// The IDENTITY, which this fixture used to omit while naming the PARTITION -- the two facts
+			// ErasureStatus documents as separate. Both relational stores declare the column NOT NULL, and
+			// Postgres defaults it to this very sentinel, so a request read back from a real store always
+			// carries a value here. Omitting it produced a shape no store can return, and the scheduler
+			// silently substituted the sentinel for it rather than refusing.
+			TenantId = TenantScope.UntenantedSentinel,
 			RequestId = requestId,
 			DataSubjectIdHash = "abc123hash",
 			IdType = DataSubjectIdType.Email,

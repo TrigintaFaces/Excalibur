@@ -59,10 +59,11 @@ public sealed class AzureEventHubMessageBusShould
 			producer,
 			serializer,
 			NullLogger<AzureEventHubMessageBus>.Instance,
-			bridge,
-			mapper);
+			"hub",
+			cloudEventBridge: bridge,
+			cloudEventEncoder: mapper);
 
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
 
@@ -96,9 +97,10 @@ public sealed class AzureEventHubMessageBusShould
 		await using var bus = new AzureEventHubMessageBus(
 			producer,
 			serializer,
-			NullLogger<AzureEventHubMessageBus>.Instance);
+			NullLogger<AzureEventHubMessageBus>.Instance,
+			"hub");
 
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
 

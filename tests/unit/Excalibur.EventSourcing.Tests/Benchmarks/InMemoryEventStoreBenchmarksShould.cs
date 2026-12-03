@@ -100,7 +100,16 @@ public sealed class InMemoryEventStoreBenchmarksShould
                 await InvokeAsync(fixture, method);
                 RetainedEvents(fixture).ShouldBe(11110 + added);
                 Store(fixture).GetHeadPosition().ShouldBe(11110 + added);
-                (await fixture.LoadAggregate_100Events()).ShouldBe(seed);
+                var retained = await fixture.LoadAggregate_100Events();
+                retained.Count.ShouldBe(seed.Length);
+                for (var index = 0; index < seed.Length; index++)
+                {
+                    retained[index].ShouldNotBeSameAs(seed[index]);
+                    retained[index].EventData.ShouldBe(seed[index].EventData);
+                    retained[index].Metadata.ShouldBe(seed[index].Metadata);
+                    (retained[index] with { EventData = seed[index].EventData, Metadata = seed[index].Metadata })
+                        .ShouldBe(seed[index]);
+                }
                 await InvokeHookIfPresentAsync(fixture, "CleanupWriteIteration");
                 RetainedEvents(fixture).ShouldBe(0);
                 Store(fixture).GetHeadPosition().ShouldBe(0);

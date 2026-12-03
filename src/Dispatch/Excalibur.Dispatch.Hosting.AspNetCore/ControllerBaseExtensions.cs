@@ -24,7 +24,7 @@ public static class ControllerBaseExtensions
 	/// <param name="customizeContext">Optional action to customize the message context before dispatching.</param>
 	/// <param name="cancellationToken">Cancellation token for the operation.</param>
 	/// <returns>A <see cref="Task{TResult}" /> representing the result of the asynchronous operation.</returns>
-	public static Task<IMessageResult> DispatchMessageAsync<TMessage>(
+	public static ValueTask<IMessageResult> DispatchMessageAsync<TMessage>(
 		this ControllerBase controller,
 		TMessage message,
 		CancellationToken cancellationToken, Action<MessageContext>? customizeContext = null)
@@ -50,7 +50,7 @@ public static class ControllerBaseExtensions
 	/// <param name="customizeContext">Optional action to customize the message context before dispatching.</param>
 	/// <param name="cancellationToken">Cancellation token for the operation.</param>
 	/// <returns>A <see cref="Task{TResult}" /> representing the result of the asynchronous operation.</returns>
-	public static Task<IMessageResult<TResponse>> DispatchMessageAsync<TMessage, TResponse>(
+	public static ValueTask<MessageResult<TResponse>> DispatchMessageAsync<TMessage, TResponse>(
 		this ControllerBase controller,
 		TMessage message,
 		CancellationToken cancellationToken, Action<MessageContext>? customizeContext = null)
@@ -146,7 +146,7 @@ public static class ControllerBaseExtensions
 	/// <param name="customizeContext">Optional action to customize the message context before dispatching.</param>
 	/// <param name="cancellationToken">Cancellation token for the operation.</param>
 	/// <returns>A <see cref="Task{TResult}" /> representing the result of the asynchronous operation.</returns>
-	public static Task<IMessageResult> DispatchEventAsync<TEvent>(
+	public static ValueTask<IMessageResult> DispatchEventAsync<TEvent>(
 		this ControllerBase controller,
 		TEvent @event,
 		CancellationToken cancellationToken, Action<MessageContext>? customizeContext = null)

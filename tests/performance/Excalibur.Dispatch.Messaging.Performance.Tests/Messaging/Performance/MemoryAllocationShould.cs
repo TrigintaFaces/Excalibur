@@ -112,7 +112,7 @@ public sealed class MemoryAllocationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -177,7 +177,7 @@ public sealed class MemoryAllocationShould : IDisposable
 				_ = Interlocked.Add(ref processedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -341,7 +341,7 @@ public sealed class MemoryAllocationShould : IDisposable
 			return new ValueTask<IMessageResult>(MessageResult.Success());
 		}
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Warm up
 		for (var i = 0; i < 50; i++)
@@ -488,7 +488,7 @@ public sealed class MemoryAllocationShould : IDisposable
 
 			var processor = new BatchProcessor<string>(
 				_ => ValueTask.CompletedTask,
-				Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance);
+				Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 			// Use components briefly
 			_ = await store.GetAllTenantsStatisticsAsync(CancellationToken.None);
@@ -593,7 +593,7 @@ public sealed class MemoryAllocationShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -736,7 +736,7 @@ public sealed class MemoryAllocationShould : IDisposable
 				// Every batch faults, exercising the error-observability path.
 				throw new InvalidOperationException($"Simulated batch fault for {batch.Count} item(s)");
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options,
 			errorContext =>
 			{
@@ -850,5 +850,5 @@ public sealed record AllocationProbeAction : IDispatchAction;
 public sealed class AllocationProbeHandler : IActionHandler<AllocationProbeAction>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(AllocationProbeAction action, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(AllocationProbeAction action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }

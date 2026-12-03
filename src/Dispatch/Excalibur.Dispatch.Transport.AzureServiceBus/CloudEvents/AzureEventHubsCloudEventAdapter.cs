@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 
 using Azure.Messaging.EventHubs;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Options.CloudEvents;
@@ -18,7 +16,7 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Dispatch.Transport.Azure;
 
 /// <summary>
-/// Maps CloudEvents to <see cref="EventData" /> instances for Azure Event Hubs and vice versa./.
+/// Maps CloudEvents to <see cref="EventData" /> instances for Azure Event Hubs.
 /// </summary>
 internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEventAdapter
 {
@@ -71,27 +69,6 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 	public CloudEventOptions Options { get; }
 
 	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectMode(
-		EventData transportMessage,
-		CancellationToken cancellationToken)
-	{
-		_ = cancellationToken; // Method signature compatibility
-		ArgumentNullException.ThrowIfNull(transportMessage);
-
-		if (IsStructuredMode(transportMessage))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Structured);
-		}
-
-		if (IsBinaryMode(transportMessage))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Binary);
-		}
-
-		return ValueTask.FromResult<CloudEventMode?>(null);
-	}
-
-	/// <inheritdoc />
 	public Task<EventData> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
 		CloudEventMode mode,
@@ -114,30 +91,6 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 		return Task.FromResult(eventData);
 	}
 
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromTransportMessageAsync(
-		EventData transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var mode = await TryDetectMode(transportMessage, cancellationToken).ConfigureAwait(false) ?? Options.DefaultMode;
-
-		var cloudEvent = mode switch
-		{
-			CloudEventMode.Structured => await DecodeStructuredMessageAsync(transportMessage).ConfigureAwait(false),
-			CloudEventMode.Binary => DecodeBinaryMessage(transportMessage),
-			_ => throw new NotSupportedException($"CloudEvent mode '{mode}' is not supported for Event Hubs."),
-		};
-
-		MapEventDataPropertiesToCloudEvent(transportMessage, cloudEvent);
-		RestoreDispatchEnvelopeProperties(cloudEvent, (IReadOnlyDictionary<string, object?>)transportMessage.Properties);
-		RestoreExtensionAttributes(cloudEvent, (IReadOnlyDictionary<string, object?>)transportMessage.Properties);
-
-		return cloudEvent;
-	}
-
 	private BinaryData ConvertToBinaryData(object? data) => data switch
 	{
 		null => BinaryData.FromBytes([]),
@@ -147,28 +100,6 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 		JsonElement json => BinaryData.FromString(json.GetRawText()),
 		_ => new BinaryData(_serializer.SerializePayloadToUtf8Bytes(data)),
 	};
-
-	private static object? DeserializeMessageBody(BinaryData? body, string? contentType)
-	{
-		if (body?.ToMemory().IsEmpty != false)
-		{
-			return null;
-		}
-
-		return CloudEventContentType.IsJson(contentType)
-			? JsonDocument.Parse(body).RootElement.Clone()
-			: body.ToString();
-	}
-
-	private static bool IsStructuredMode(EventData message) =>
-		!string.IsNullOrWhiteSpace(message.ContentType) &&
-		message.ContentType.Contains("application/cloudevents", StringComparison.OrdinalIgnoreCase);
-
-	private static bool IsBinaryMode(EventData message) =>
-		message.Properties.ContainsKey(CeSpecVersionProperty) &&
-		message.Properties.ContainsKey(CeTypeProperty) &&
-		message.Properties.ContainsKey(CeSourceProperty) &&
-		message.Properties.ContainsKey(CeIdProperty);
 
 	private static bool IsRequiredCloudEventProperty(string propertyName) =>
 		propertyName.Equals(CeSpecVersionProperty, StringComparison.OrdinalIgnoreCase) ||
@@ -225,50 +156,6 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 		}
 
 		properties[DispatchPrefix + attributeName] = value.ToString();
-	}
-
-	private static void RestoreDispatchEnvelopeProperties(CloudEvent cloudEvent, IReadOnlyDictionary<string, object?> properties)
-	{
-		foreach (var property in properties)
-		{
-			if (!property.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			var attributeName = property.Key[DispatchPrefix.Length..];
-			var value = property.Value?.ToString();
-			if (string.IsNullOrEmpty(value))
-			{
-				continue;
-			}
-
-			cloudEvent[DispatchPrefix + attributeName] = value;
-
-			var alternateName = DispatchPrefixWithoutSeparator + attributeName;
-			if (cloudEvent[alternateName] is null)
-			{
-				cloudEvent[alternateName] = value;
-			}
-		}
-	}
-
-	private static void RestoreExtensionAttributes(CloudEvent cloudEvent, IReadOnlyDictionary<string, object?> properties)
-	{
-		foreach (var property in properties)
-		{
-			if (!IsCloudEventAttributeName(property.Key) || IsRequiredCloudEventProperty(property.Key))
-			{
-				continue;
-			}
-
-			var attributeName = StripCloudEventAttributePrefix(property.Key);
-			var value = property.Value?.ToString();
-			if (!string.IsNullOrEmpty(value))
-			{
-				cloudEvent[attributeName] = value;
-			}
-		}
 	}
 
 	private static void ApplyExtensionAttributes(IDictionary<string, object?> properties, CloudEvent cloudEvent,
@@ -363,77 +250,6 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 		MessageId = cloudEvent.Id ?? Guid.NewGuid().ToString(),
 	};
 
-	private static void MapEventDataPropertiesToCloudEvent(EventData message, CloudEvent cloudEvent)
-	{
-		if (!string.IsNullOrWhiteSpace(message.MessageId))
-		{
-			cloudEvent.Id = message.MessageId;
-		}
-
-		if (message.Properties.TryGetValue(CeSubjectProperty, out var subjectObj) && subjectObj is string subject &&
-			!string.IsNullOrWhiteSpace(subject))
-		{
-			cloudEvent.Subject = subject;
-		}
-
-		if (!string.IsNullOrWhiteSpace(message.CorrelationId))
-		{
-			cloudEvent["traceparent"] = message.CorrelationId;
-		}
-
-		if (!string.IsNullOrWhiteSpace(message.ContentType))
-		{
-			cloudEvent.DataContentType ??= message.ContentType;
-		}
-
-		if (message.Properties.TryGetValue(CeTimeoutProperty, out var timeout))
-		{
-			cloudEvent[TimeoutAttributeName] = timeout?.ToString();
-		}
-
-		if (message.Properties.TryGetValue(CeTimeProperty, out var timeObj) &&
-			DateTimeOffset.TryParse(timeObj?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time))
-		{
-			cloudEvent.Time ??= time;
-		}
-
-		if (message.Properties.TryGetValue("traceparent", out var traceParent) && traceParent is not null)
-		{
-			cloudEvent["traceparent"] ??= traceParent.ToString();
-		}
-
-		if (!string.IsNullOrWhiteSpace(message.PartitionKey))
-		{
-			cloudEvent[$"{DispatchPrefix}partitionkey"] = message.PartitionKey;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}partitionkey"] ??= message.PartitionKey;
-		}
-
-		if (message.SequenceNumber != long.MinValue)
-		{
-			var sequenceNumber = message.SequenceNumber.ToString(CultureInfo.InvariantCulture);
-			cloudEvent[$"{DispatchPrefix}sequencenumber"] = sequenceNumber;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}sequencenumber"] ??= sequenceNumber;
-		}
-
-#pragma warning disable CS0618 // EventData.Offset is obsolete but OffsetString is not available in all SDK versions
-		if (message.Offset != long.MinValue)
-		{
-			var offset = message.Offset.ToString(CultureInfo.InvariantCulture);
-			cloudEvent[$"{DispatchPrefix}offset"] = offset;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}offset"] ??= offset;
-		}
-#pragma warning restore CS0618
-
-		if (message.EnqueuedTime != default)
-		{
-			var enqueued = message.EnqueuedTime.ToString("O", CultureInfo.InvariantCulture);
-			cloudEvent[$"{DispatchPrefix}enqueuedtime"] = enqueued;
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}enqueuedtime"] ??= enqueued;
-		}
-
-		cloudEvent.Data ??= DeserializeMessageBody(message.EventBody, cloudEvent.DataContentType);
-	}
-
 	private EventData CreateStructuredMessage(CloudEvent cloudEvent)
 	{
 		var encoded = _serializer.Formatter.EncodeStructuredModeMessage(cloudEvent, out var contentType);
@@ -510,126 +326,10 @@ internal sealed class AzureEventHubsCloudEventAdapter : IAzureEventHubsCloudEven
 		_ => null,
 	};
 
-	private async Task<CloudEvent> DecodeStructuredMessageAsync(EventData transportMessage)
-	{
-		var body = transportMessage.EventBody;
-		if (body.IsEmpty)
-		{
-			throw new InvalidOperationException("Structured CloudEvent message body cannot be empty.");
-		}
-
-		await using var stream = body.ToStream();
-		return await _serializer.Formatter.DecodeStructuredModeMessageAsync(
-			stream,
-			new System.Net.Mime.ContentType(transportMessage.ContentType),
-			extensionAttributes: null).ConfigureAwait(false);
-	}
-
-	private CloudEvent DecodeBinaryMessage(EventData transportMessage)
-	{
-		if (!transportMessage.Properties.TryGetValue(CeSpecVersionProperty, out var specVersionObj) ||
-			!transportMessage.Properties.TryGetValue(CeTypeProperty, out var typeObj) ||
-			!transportMessage.Properties.TryGetValue(CeSourceProperty, out var sourceObj) ||
-			!transportMessage.Properties.TryGetValue(CeIdProperty, out var idObj))
-		{
-			throw new InvalidOperationException(
-				$"Event Hubs message '{transportMessage.MessageId}' is missing required CloudEvent attributes.");
-		}
-
-		var specVersion = specVersionObj?.ToString() switch
-		{
-			"1.0" => CloudEventsSpecVersion.V1_0,
-			_ => Options.SpecVersion,
-		};
-
-		var cloudEvent = new CloudEvent(specVersion)
-		{
-			Type = typeObj?.ToString(),
-			Source = Uri.TryCreate(sourceObj?.ToString(), UriKind.RelativeOrAbsolute, out var uri)
-				? uri
-				: Options.DefaultSource,
-			Id = idObj?.ToString(),
-		};
-
-		if (transportMessage.Properties.TryGetValue(CeTimeProperty, out var timeObj) &&
-			DateTimeOffset.TryParse(timeObj?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time))
-		{
-			cloudEvent.Time = time;
-		}
-
-		if (transportMessage.Properties.TryGetValue(CeDataContentTypeProperty, out var contentTypeObj))
-		{
-			cloudEvent.DataContentType = contentTypeObj?.ToString();
-		}
-
-		if (transportMessage.Properties.TryGetValue(CeSubjectProperty, out var subjectObj))
-		{
-			cloudEvent.Subject = subjectObj?.ToString();
-		}
-
-		if (transportMessage.Properties.TryGetValue(CeDataSchemaProperty, out var schemaObj) &&
-			Uri.TryCreate(schemaObj?.ToString(), UriKind.Absolute, out var schema))
-		{
-			cloudEvent.DataSchema = schema;
-		}
-
-		foreach (var property in transportMessage.Properties)
-		{
-			if (!IsCloudEventAttributeName(property.Key) ||
-				IsRequiredCloudEventProperty(property.Key))
-			{
-				continue;
-			}
-
-			var attributeName = StripCloudEventAttributePrefix(property.Key);
-			cloudEvent[attributeName] = property.Value?.ToString();
-		}
-
-		cloudEvent.Data = DeserializeMessageBody(transportMessage.EventBody, cloudEvent.DataContentType);
-
-		return cloudEvent;
-	}
-
-	// The AMQP binding mandates "cloudEvents_" on the wire, and that is what this adapter now WRITES.
-	// It still READS the "ce-" spelling earlier versions of this adapter emitted, because the two breaks
-	// are not the same: changing what we emit is an API-compatibility decision, which a pre-release line
-	// covers; refusing to read what we already put on a consumer's queue is a DATA-compatibility decision,
-	// which it does not. Messages sent by prior versions are sitting in real subscriptions right now, and
-	// a consumer upgrading this package must still be able to drain them.
-	//
-	// WHEN THIS READ GOES AWAY: 11.0.0, and it is not a date anyone picks here. The published upgrade
-	// policy carries a rule for exactly this — when a transport's wire format changes, the READING side of
-	// the old format is kept for the remainder of the major line and removed at the next major. From the
-	// release carrying this change onward, this adapter writes the spec-assigned prefix; 11.0.0 writes and
-	// reads it alone.
-	//
-	// WHAT THE DRAIN OBLIGATION ACTUALLY COVERS, stated for the moment it matters rather than for today.
-	// Every version released before this change writes the hyphenated spelling and nothing else, so a
-	// message is in the old form if and only if the version that published it predates this change. By
-	// the time a consumer crosses to 11.x they will have run versions on both sides, and their backlog
-	// will hold a MIX — so the obligation is not "everything you have is stale", which is true only until
-	// this ships, nor "a little legacy tail", which understates it. It is: any message written by a
-	// version older than this one is unreadable by 11.0.0, and no consumer can tell which those are by
-	// looking at the queue.
-	//
-	// That rule governs DATA, which is the axis this affordance sits on. The policy's other rule — that
-	// minor and patch stay backward compatible within a major — is about API surface and does NOT settle
-	// a question about bytes already written to a queue. Both point at 11.0.0 here; only the first one is
-	// the reason, and citing the wrong one would make this comment collapse the moment someone noticed.
-	//
-	// CONSUMER OBLIGATION, because the other half is not observable from inside the framework: before
-	// crossing to 11.x, drain or re-publish any message a 10.x version wrote with the old spelling.
-	// Nothing in this library can see a consumer's backlog, so nothing here can tell them when it is safe
-	// — only what they must do first, and the policy publishes it while 10.x is current so they can act.
-	private static bool IsCloudEventAttributeName(string name) =>
-		name.StartsWith(CloudEventsAttributePrefix, StringComparison.OrdinalIgnoreCase)
-		|| name.StartsWith(LegacyCloudEventsAttributePrefix, StringComparison.OrdinalIgnoreCase);
-
 	private static string StripCloudEventAttributePrefix(string name) =>
 		name.StartsWith(CloudEventsAttributePrefix, StringComparison.OrdinalIgnoreCase)
 			? name[CloudEventsAttributePrefix.Length..]
 			: name.StartsWith(LegacyCloudEventsAttributePrefix, StringComparison.OrdinalIgnoreCase)
 				? name[LegacyCloudEventsAttributePrefix.Length..]
 				: name;
-
 }

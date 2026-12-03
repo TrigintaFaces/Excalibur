@@ -4,8 +4,13 @@ Postgres Change Data Capture (CDC) implementation using logical replication with
 
 ## Schema
 
-The CDC state store records how far each processor has read, for monitoring and for
-`GetCurrentPositionAsync`. A processor that restarts resumes from its replication slot, which
+The CDC state store records how far each processor has CONFIRMED, for monitoring and for
+`GetCurrentPositionAsync` -- which publishes the confirmed position, not the one the processor has merely
+read. The two differ: reading advances for every replication message, including changes inside a
+transaction that has not committed and changes a handler threw on, while confirming happens only at a
+committed transaction boundary after every change in it was handed to a handler whose call returned. So a
+position obtained from `GetCurrentPositionAsync` is always safe to hand back to `ConfirmPositionAsync`.
+A processor that restarts resumes from its replication slot, which
 PostgreSQL advances only after a transaction's changes were handed to your handler, so it never resumes
 past a change that was not delivered; handlers must be idempotent because a change can be delivered
 again. The store creates its table automatically on first use.

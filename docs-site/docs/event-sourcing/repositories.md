@@ -38,11 +38,11 @@ public interface IEventSourcedRepository<TAggregate, TKey>
 
     // Check if aggregate exists
     Task<bool> ExistsAsync(TKey aggregateId, CancellationToken cancellationToken);
-
-    // Soft-delete via tombstone event
-    Task DeleteAsync(TAggregate aggregate, CancellationToken cancellationToken);
 }
 ```
+
+There is no `DeleteAsync`: an event stream is not deleted. End an aggregate's life by raising an event
+that says so (see [Soft Delete](#soft-delete)), and use erasure for personal data.
 
 ## Basic Usage
 
@@ -168,12 +168,13 @@ public async Task UpdateOrderAsync(Guid orderId, UpdateRequest request, Cancella
 The repository can use version numbers for concurrency:
 
 ```csharp
-// Repository internally uses:
+// Repository internally serializes the pending events once, then appends them:
+var id = order.Id.ToString();
 await eventStore.AppendAsync(
-    aggregateId: order.Id.ToString(),
+    aggregateId: id,
     aggregateType: "Order",
-    events: order.GetUncommittedEvents(),
-    expectedVersion: order.Version,  // Fails if version mismatch
+    events: encoder.Encode(order.GetUncommittedEvents(), id, "Order"),
+    expectedVersion: order.Version - 1,  // the committed version; fails if another writer moved it
     cancellationToken: ct);
 ```
 
@@ -211,7 +212,7 @@ builder.Services.AddSingleton(typeof(IEventSourcedRepository<,>),
 ```csharp
 public async Task<bool> CanCreateOrderAsync(Guid orderId, CancellationToken ct)
 {
-    // Check without loading full aggregate
+    // Asks the store for the stream's highest version when it can; otherwise loads the stream.
     return !await _repository.ExistsAsync(orderId, ct);
 }
 ```

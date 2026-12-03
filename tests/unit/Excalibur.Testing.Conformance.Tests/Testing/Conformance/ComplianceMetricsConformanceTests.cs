@@ -42,11 +42,16 @@ namespace Excalibur.Tests.Testing.Conformance;
 [Trait("Category", "Integration")]
 [Trait("Component", "Compliance")]
 [Trait("Pattern", "METRICS")]
-public sealed class ComplianceMetricsConformanceTests : ComplianceMetricsConformanceTestKit
+public sealed class ComplianceMetricsConformanceTests : ComplianceMetricsConformanceTestKit, IDisposable
 {
+	private readonly global::Tests.Shared.Helpers.TestMeterFactory _meterFactory = new();
+
+	/// <inheritdoc />
+	public void Dispose() => _meterFactory.Dispose();
+
 	/// <inheritdoc />
 	protected override IComplianceMetrics CreateMetrics() =>
-		new ComplianceMetrics();
+		new ComplianceMetrics(_meterFactory);
 
 	#region Meter Property Tests
 

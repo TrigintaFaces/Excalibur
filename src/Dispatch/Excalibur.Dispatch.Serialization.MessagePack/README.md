@@ -45,8 +45,12 @@ Depth and message-size limits remain useful, but are not substitutes for the pat
 
 ## AOT Compatibility
 
-**Not validated under Native AOT.** MessagePack-CSharp resolves formatters through runtime code
-generation (`StandardResolver`), so this package does not declare ahead-of-time compatibility.
+**Not trim- or Native-AOT-compatible.** MessagePack-CSharp resolves formatters through runtime code
+generation (`StandardResolver`), so `AddMessagePackSerializer` declares `RequiresUnreferencedCode` and
+`RequiresDynamicCode`. You can pass options built only from the source-generated
+`GeneratedMessagePackResolver`, which keeps your `[MessagePackObject]` types off the runtime-generated
+formatters, but MessagePack-CSharp 3.x still raises trim and AOT warnings from its own code, so the package
+stays not AOT-compatible. Use MemoryPack or System.Text.Json with generated metadata under Native AOT.
 
 ## Performance Characteristics
 

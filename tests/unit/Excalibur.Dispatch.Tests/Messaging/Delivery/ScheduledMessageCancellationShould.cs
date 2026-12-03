@@ -148,19 +148,25 @@ internal sealed class ScheduleWorkerTestLogger : ILogger<ScheduledMessageService
 	}
 }
 
-internal sealed class ScheduleWorkerTestHandler : IDocumentHandler<ScheduleWorkerTestDocument>, IMessageContextAware
+// These harnesses register ONE instance so they can assert on Calls, which makes the handler shared. A shared
+// handler must therefore READ the context per dispatch through IMessageContextAccessor rather than have it
+// written into the instance via IMessageContextAware -- one instance would otherwise hold whichever dispatch
+// wrote last, and AddDispatchHandlers refuses that combination at startup.
+internal sealed class ScheduleWorkerTestHandler : IDocumentHandler<ScheduleWorkerTestDocument>
 {
 	private int _calls;
-	private IMessageContext? _context;
+	public IMessageContextAccessor? Accessor { get; set; }
 	public Action<IMessageContext>? ContextObserved { get; set; }
-	public void SetContext(IMessageContext context) => _context = context;
 	public int Calls => Volatile.Read(ref _calls);
 	public Func<CancellationToken, Task>? Callback { get; set; }
 	public Func<ScheduleWorkerTestDocument, CancellationToken, Task>? MessageCallback { get; set; }
-	public async Task HandleAsync(ScheduleWorkerTestDocument document, CancellationToken cancellationToken)
+	public async Task HandleAsync(ScheduleWorkerTestDocument document, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Interlocked.Increment(ref _calls);
-		if (ContextObserved is { } observe) { observe(_context ?? throw new InvalidOperationException("Handler context was not bound.")); }
+		if (ContextObserved is { } observe)
+		{
+			observe(Accessor?.MessageContext ?? throw new InvalidOperationException("Handler context was not bound."));
+		}
 		if (MessageCallback is { } messageCallback) { await messageCallback(document, cancellationToken); }
 		if (Callback is { } callback) { await callback(cancellationToken); }
 	}
@@ -282,12 +288,14 @@ internal sealed class ScheduleWorkerTestHost : IAsyncDisposable
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<ScheduleWorkerTestMiddleware>());
+		_ = services.AddMessageContextAccessor();
 		services.AddSingleton<DispatchJsonSerializer>();
 		services.AddSingleton(Handler);
 		services.AddSingleton<IDocumentHandler<ScheduleWorkerTestDocument>>(Handler);
 		if (borrowed) { services.AddSingleton<IScheduleStore>(Store); }
 		else { services.AddSingleton<IScheduleStore>(_ => Store); }
 		_provider = services.BuildServiceProvider();
+		Handler.Accessor = _provider.GetRequiredService<IMessageContextAccessor>();
 		var configuredStore = _provider.GetRequiredService<IScheduleStore>();
 		var options = Microsoft.Extensions.Options.Options.Create(new SchedulerOptions
 		{

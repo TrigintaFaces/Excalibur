@@ -34,11 +34,11 @@ public sealed class PipelineContextOwnershipShould
 			A.CallTo(() => dispatcher.DispatchAsync<Command, string>(message, context, CancellationToken.None)).Throws<InvalidOperationException>();
 			if (typed)
 			{
-				Should.Throw<InvalidOperationException>(() => DispatcherContextExtensions.DispatchAsync<Command, string>(dispatcher, message, CancellationToken.None));
+				Should.Throw<InvalidOperationException>(() => DispatcherContextExtensions.DispatchAsync<Command, string>(dispatcher, message, CancellationToken.None).AsTask());
 			}
 			else
 			{
-				Should.Throw<InvalidOperationException>(() => DispatcherContextExtensions.DispatchAsync<Command>(dispatcher, message, CancellationToken.None));
+				Should.Throw<InvalidOperationException>(() => DispatcherContextExtensions.DispatchAsync<Command>(dispatcher, message, CancellationToken.None).AsTask());
 			}
 			A.CallTo(() => factory.Return(context)).MustHaveHappenedOnceExactly();
 		}

@@ -283,13 +283,26 @@ internal static class SagaEventId
 	public const int TimeoutServiceStopped = 121205;
 
 	/// <summary>
-	/// A delivered timeout could not be retired because the claim presented was no longer the current one.
+	/// A delivered timeout's row was already gone when this processor tried to retire it.
 	/// </summary>
 	/// <remarks>
-	/// Expected under a multi-instance deployment: this processor's lease expired and another re-claimed
-	/// the timeout. Informational rather than an error — the live claim holder now owns the outcome.
+	/// Expected, not an error. The usual cause is the saga itself: a handler that acted on an owned timeout
+	/// consumes it in the same commit, which removes the row before the delivery service retires it. It is
+	/// also reported when the saga cancelled the timeout, or when this processor's lease expired and another
+	/// re-claimed it, in which case the live claim holder owns the outcome.
 	/// </remarks>
 	public const int TimeoutRetirementSuperseded = 121209;
+
+	/// <summary>
+	/// A claimed timeout was skipped because another processor took over its claim before its turn in the batch.
+	/// </summary>
+	public const int TimeoutClaimSuperseded = 121210;
+
+	/// <summary>
+	/// A saga timeout scope could not be claimed (its document could not be read or written) and is skipped,
+	/// for one lease, while every other scope is still claimed.
+	/// </summary>
+	public const int TimeoutScopeSkipped = 121211;
 
 	/// <summary>Timeout type resolution failed.</summary>
 	public const int TimeoutTypeResolutionFailed = 121206;

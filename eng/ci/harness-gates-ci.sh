@@ -235,7 +235,6 @@ done
 # agent-mesh tooling does not belong there. The enumeration was wrong, not the file locations.
 # If you are here because a lock looks "missing", it is not missing; it is out of scope for CI.
 for l in \
-    staged-secret-scan \
     no-beads-in-workflows ; do
     # Both artifact kinds resolve from eng/ci, the published path. A lock living outside it
     # grades nothing wherever that tree is absent, which is every environment CI runs in.

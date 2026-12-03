@@ -113,28 +113,28 @@ public sealed class AssemblyScanRegistrationShould : IDisposable
 
 	internal sealed class FirstScannedEventHandler(ScanRecorder recorder) : IEventHandler<ScanFanOutEvent>
 	{
-		public Task HandleAsync(ScanFanOutEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScanFanOutEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(FirstScannedEventHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	internal sealed class SecondScannedEventHandler(ScanRecorder recorder) : IEventHandler<ScanFanOutEvent>
 	{
-		public Task HandleAsync(ScanFanOutEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScanFanOutEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(SecondScannedEventHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	internal sealed class ScannedSingleActionHandler(ScanRecorder recorder) : IActionHandler<ScanSingleAction>
 	{
-		public Task HandleAsync(ScanSingleAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScanSingleAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(ScannedSingleActionHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -146,10 +146,10 @@ public sealed class AssemblyScanRegistrationShould : IDisposable
 	/// </summary>
 	internal sealed class ConsumerSingleActionHandler<TUnusedMarker>(ScanRecorder recorder) : IActionHandler<ScanSingleAction>
 	{
-		public Task HandleAsync(ScanSingleAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScanSingleAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(ConsumerSingleActionHandler<TUnusedMarker>));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

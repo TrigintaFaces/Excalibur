@@ -44,17 +44,21 @@ internal sealed class MaterializedViewHealthCheck : IHealthCheck
 	/// <param name="scopeFactory">The service scope factory.</param>
 	/// <param name="options">The health check options.</param>
 	/// <param name="metrics">The metrics instance for accessing health data.</param>
-	/// <param name="timeProvider">The time provider.</param>
+	/// <remarks>
+	/// This took a <see cref="TimeProvider"/> and discarded it. The clock belongs to
+	/// <see cref="MaterializedViewMetrics"/>, which is what measures elapsed time -- this check only
+	/// compares the number it reports against a configured threshold, so it needs no clock of its own.
+	/// Demanding one here while the type that measures read the ambient clock is what made the
+	/// threshold untestable.
+	/// </remarks>
 	public MaterializedViewHealthCheck(
 		IServiceScopeFactory scopeFactory,
 		IOptions<MaterializedViewHealthCheckOptions> options,
-		MaterializedViewMetrics metrics,
-		TimeProvider timeProvider)
+		MaterializedViewMetrics metrics)
 	{
 		_scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
-		ArgumentNullException.ThrowIfNull(timeProvider);
 	}
 
 	/// <inheritdoc />

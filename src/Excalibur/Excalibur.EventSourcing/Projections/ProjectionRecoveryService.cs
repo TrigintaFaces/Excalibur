@@ -19,6 +19,7 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 	private readonly IProjectionRegistry _registry;
 	private readonly IEventStore _eventStore;
 	private readonly IEventSerializer _eventSerializer;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly IServiceProvider _serviceProvider;
 	private readonly ILogger<ProjectionRecoveryService> _logger;
 
@@ -48,6 +49,7 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 		_registry = registry;
 		_eventStore = eventStore;
 		_eventSerializer = eventSerializer;
+		_eventResolver = StoredEventResolver.Create(eventSerializer, serviceProvider);
 		_serviceProvider = serviceProvider;
 		_logger = logger;
 	}
@@ -153,7 +155,8 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 				readAt = readAtPos.ExpectedPositionOrNull;
 			}
 
-			var replayed = await ReplayAsync(projection, aggregateId, aggregateType, handlerServices, cancellationToken)
+			var replayed = await ReplayAsync(projection, aggregateId, aggregateType, positioned is not null, handlerServices,
+					cancellationToken)
 				.ConfigureAwait(false);
 
 			// NOTHING TO RECOVER MEANS WRITE NOTHING. An aggregate with no events has no history to fold,
@@ -341,7 +344,7 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 	private async Task<(TProjection State, long? HighestPosition, int EventCount)> ReplayAsync<TProjection>(
 		MultiStreamProjection<TProjection> projection,
 		string aggregateId,
-        string aggregateType, IServiceProvider handlerServices,
+        string aggregateType, bool positionRequired, IServiceProvider handlerServices,
         CancellationToken cancellationToken)
         where TProjection : class, new()
     {
@@ -377,9 +380,25 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 			// concurrent append makes the state a superset of the claim; read it after and a missed append
 			// makes it a subset. Both are false. A maximum over the set actually folded is true in both
 			// directions because the set and the number are one observation.
-			if (highest is null || storedEvent.GlobalPosition > highest)
+			// A POSITIONED STORE NEEDS A POSITION FOR EVERY EVENT FOLDED, and a store with no global order
+			// supplies none. Refused before anything is written: a row written without a position is one the
+			// live apply path can never advance from, so "recovered" would mean "stalled until rebuilt".
+			if (storedEvent.GlobalPosition is not { } position)
 			{
-				highest = storedEvent.GlobalPosition;
+				if (positionRequired)
+				{
+					throw new InvalidOperationException(
+						$"Recovery of projection '{typeof(TProjection).Name}' for aggregate '{aggregateId}' cannot "
+						+ $"proceed: the event store '{_eventStore.GetType().Name}' reports no global position for "
+						+ $"event '{storedEvent.EventId}'. The projection store records the global position each row "
+						+ "covers, and a store with no global order cannot supply one. Nothing was written. Use a "
+						+ "projection store that does not record positions with this event store, or an event store "
+						+ "that allocates global positions.");
+				}
+			}
+			else if (highest is null || position > highest)
+			{
+				highest = position;
 			}
 
 			// An erased (GDPR-tombstoned) event carries the reserved marker in place of its type and a nulled
@@ -392,9 +411,7 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 				continue;
 			}
 
-			var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-			var domainEvent = StoredEventPayload.RequireDecoded(
-				_eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType), storedEvent);
+			var domainEvent = _eventResolver.Resolve(storedEvent)!;
 
 			// Recovery replays an aggregate's history, so isReplay is true and the identity is the
 			// aggregate being recovered -- a recovered projection that lost its id is not recovered.

@@ -171,9 +171,7 @@ public sealed class MongoDbEventStoreConstructorShould : UnitTestBase
 		var store = new MongoDbEventStore(
 			_options,
 			_logger,
-			UntenantedContext.Instance,
-			internalSerializer: null,
-			payloadSerializer: null);
+			UntenantedContext.Instance);
 
 		// Assert
 		_ = store.ShouldNotBeNull();
@@ -187,9 +185,7 @@ public sealed class MongoDbEventStoreConstructorShould : UnitTestBase
 			new MongoDbEventStore(
 				options: null!,
 				_logger,
-				UntenantedContext.Instance,
-				internalSerializer: null,
-				payloadSerializer: null));
+				UntenantedContext.Instance));
 		exception.ParamName.ShouldBe("options");
 	}
 
@@ -201,9 +197,7 @@ public sealed class MongoDbEventStoreConstructorShould : UnitTestBase
 			new MongoDbEventStore(
 				_options,
 				logger: null!,
-				UntenantedContext.Instance,
-				internalSerializer: null,
-				payloadSerializer: null));
+				UntenantedContext.Instance));
 		exception.ParamName.ShouldBe("logger");
 	}
 

@@ -96,6 +96,8 @@ public sealed class MongoDbLeaderElectionKitConformanceShould : LeaderElectionCo
 			LeaseDuration = TimeSpan.FromSeconds(5),
 			RenewInterval = TimeSpan.FromSeconds(1),
 			RetryInterval = TimeSpan.FromMilliseconds(250),
+			// RenewInterval + GracePeriod must end local belief before a successor can take over (lease + takeover grace).
+			GracePeriod = TimeSpan.FromSeconds(2),
 			EnableHealthChecks = false,
 		});
 

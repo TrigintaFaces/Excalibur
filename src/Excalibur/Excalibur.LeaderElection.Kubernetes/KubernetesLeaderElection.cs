@@ -324,6 +324,14 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
                             run.Kernel.ReportObservation(generation, false, null, "acquisition proof expired before publication", null, _timeProvider.GetUtcNow());
                         }
                     }
+                    else if (run.StopRequested || run.Stop.IsCancellationRequested)
+                    {
+                        // StopRequested is set and the latch sealed synchronously; the token is cancelled
+                        // afterwards and asynchronously. Testing only the token let a clean stop complete the
+                        // initial start successfully and report a lost acquisition race.
+                        run.Initial.TrySetCanceled(run.Stop.Token);
+                        run.Kernel.Retire(generation, "stopped");
+                    }
                     else
                     {
                         var reason = FenceFailureReason(result?.Failure ?? KubernetesLeaseProtocol.FenceFailure.None) ?? "lost the acquisition race";
@@ -387,8 +395,7 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
                     }
                 }
                 run.Kernel.Retire(generation, run.Stop.IsCancellationRequested ? "stopped" : "tenure ended");
-                await run.Kernel.RetirementTask.ConfigureAwait(false);
-                run.Kernel.CompleteRetirement(generation);
+                await run.Kernel.SettleRetirementAsync(generation, run.StopRequested || run.Stop.IsCancellationRequested).ConfigureAwait(false);
                 await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
                 await LeaderElectionDelay.WaitFromAsync(cadenceStart, _options.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);
             }

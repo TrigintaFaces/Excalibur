@@ -3,7 +3,6 @@
 
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Diagnostics.Metrics;
 
 namespace Excalibur.Dispatch.Diagnostics;
 
@@ -12,8 +11,8 @@ namespace Excalibur.Dispatch.Diagnostics;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Provides a shared <see cref="System.Diagnostics.Metrics.Meter"/> and
-/// <see cref="System.Diagnostics.ActivitySource"/> for streaming document handlers.
+/// Provides the meter name and a shared <see cref="System.Diagnostics.ActivitySource"/> for streaming
+/// document handlers; a meter is created from the container's meter factory, never here.
 /// Metric and tag names follow OpenTelemetry semantic conventions.
 /// </para>
 /// </remarks>
@@ -33,11 +32,6 @@ internal static class StreamingHandlerTelemetryConstants
 	/// Shared <see cref="ActivitySource"/> for streaming handler tracing.
 	/// </summary>
 	public static ActivitySource ActivitySource { get; } = new(ActivitySourceName);
-
-	/// <summary>
-	/// Shared <see cref="Meter"/> for streaming handler metrics.
-	/// </summary>
-	public static Meter Meter { get; } = new(MeterName);
 
 	/// <summary>
 	/// Metric instrument names following OTel semantic conventions.

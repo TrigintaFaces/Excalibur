@@ -647,6 +647,26 @@ public sealed partial class PostgresProjectionStore<TProjection> : ITransactiona
 			expectedPosition,
 			newPosition,
 			RequireTenant(),
+			null,
+			cancellationToken);
+
+	/// <inheritdoc />
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		Positioned().UpsertAtPositionAsync(
+			id,
+			JsonSerializer.Serialize(projection, _jsonOptions),
+			expectedPosition,
+			newPosition,
+			RequireTenant(),
+			fencingToken,
 			cancellationToken);
 
 	/// <inheritdoc />
@@ -679,6 +699,14 @@ public sealed partial class PostgresProjectionStore<TProjection> : ITransactiona
 			RequireTenant(),
 			cancellationToken);
 
+	/// <inheritdoc/>
+	public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) =>
+		Positioned().ClearAsync(RequireTenant(), fencingToken, cancellationToken);
+
+	/// <inheritdoc />
+	public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) =>
+		Positioned().GetRebuildFenceAsync(RequireTenant(), cancellationToken);
+
 	object? IServiceProvider.GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
@@ -689,6 +717,7 @@ public sealed partial class PostgresProjectionStore<TProjection> : ITransactiona
             return scope is null ? null : new ConfiguredDestinationScope(scope);
         }
 
+		if (serviceType == typeof(Projections.IProjectionSchemaProbe)) { return new PostgresProjectionSchemaProbe(_dataSource, _qualifiedTable, _destinationKind); }
 		if (serviceType == typeof(IProjectionTenantBoundary)) { return ProjectionTenantBoundary.Partition(_tenantContext.TenantId!); }
 		if (serviceType == typeof(IProjectionDestinationIdentity))
 		{

@@ -30,6 +30,7 @@ using System.Text.Json;
 
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
+using Excalibur.EventSourcing.InMemory;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -54,6 +55,10 @@ services.AddLogging(builder => builder
     .AddConsole()
     .SetMinimumLevel(LogLevel.Information));
 services.AddMetrics();
+
+// The view processor reads events from the event store's global stream, so an event store must be
+// registered: without one the processor cannot be constructed.
+services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es => es.UseInMemory()));
 
 // Register the in-memory materialized view store.
 // In production, use SqlServerMaterializedViewStore, PostgresMaterializedViewStore, etc.

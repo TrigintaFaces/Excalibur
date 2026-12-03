@@ -41,10 +41,6 @@ public static class OutboxBuilderRedisExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IOutboxBuilder UseRedis(
 		this IOutboxBuilder builder,
 		Action<IRedisOutboxBuilder> configure)
@@ -64,10 +60,6 @@ public static class OutboxBuilderRedisExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IOutboxBuilder builder,
 		RedisOutboxBuilder redisBuilder,

@@ -7,8 +7,10 @@
   "profile": "",
   "region": "",
   "configuration": "Release",
-  "function-runtime": "dotnet8",
-  "function-handler": "Company.DispatchServerless::Company.DispatchServerless.Function::ProcessOrderAsync",
+  "function-runtime": "provided.al2023",
+  "function-architecture": "x86_64",
+  "function-handler": "bootstrap",
+  "msbuild-parameters": "--self-contained true",
   "function-memory-size": 256,
   "function-timeout": 30
 }

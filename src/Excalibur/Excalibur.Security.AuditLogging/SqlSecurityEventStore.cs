@@ -74,19 +74,76 @@ internal sealed class SqlSecurityEventStore : ISecurityEventStore
 	{
 		ArgumentNullException.ThrowIfNull(query);
 
-		var auditEvents = await _auditStore
-			.QueryAsync(ToAuditQuery(query), cancellationToken)
-			.ConfigureAwait(false);
-
-		var results = auditEvents.Select(ToSecurityEvent);
-
-		// MinimumSeverity has no native audit column (severity lives in the metadata bag) → filter here.
-		if (query.MinimumSeverity is { } minSeverity)
+		// READ UNTIL THE CALLER'S LIMIT IS HELD, FILTERING EACH PAGE AS IT ARRIVES. MinimumSeverity has no
+		// native audit column -- severity lives in the metadata bag -- so it is applied here, after
+		// projection. Two ways to get that wrong, and both shipped:
+		//   - filter one capped page: a caller asking for fifty gets however many of the first page
+		//     survived, with nothing indicating more exist;
+		//   - drain every page and filter afterwards: correct rows, but asking for fifty over a wide range
+		//     materialises the whole matching set, and a large store ends as an out-of-memory.
+		// So a page is filtered when it arrives and the read stops once the limit is held. The rows
+		// returned are the same ones the drain returned: the first MaxResults matches in page order.
+		//
+		// The page size stays the caller's limit so an unfiltered query reads one page. The read runs to
+		// an ABSENT TOKEN, never to a short page, because a page may be empty and still continue.
+		if (query.MaxResults <= 0)
 		{
-			results = results.Where(e => e.Severity >= minSeverity);
+			return [];
 		}
 
-		return results.ToList();
+		var auditQuery = ToAuditQuery(query);
+		var results = new List<SecurityEvent>();
+		string? pageToken = null;
+
+		// A store that keeps issuing a token it has already issued is not advancing, and the loop below
+		// would spin and accumulate until the process died -- no exception, no timeout, no diagnostic.
+		// Measured on a store that returned a constant token: 68 GB of working set at 92% CPU over eighty
+		// minutes, whose only symptom was a machine out of memory. IAuditStore is a pluggable provider
+		// interface, so the loop cannot assume the token advances; a repeat is a provider defect and
+		// saying so is strictly better than hanging. Blank tokens are already normalised away by AuditPage.
+		var tokensSeen = new HashSet<string>(StringComparer.Ordinal);
+		do
+		{
+			var page = await _auditStore
+				.QueryAsync(auditQuery with { PageToken = pageToken }, cancellationToken)
+				.ConfigureAwait(false);
+
+			foreach (var record in page.Records)
+			{
+				// The audit store is shared with every other audit writer, and a query with no event
+				// type asks it for every record in range. Only a record this bridge wrote carries the
+				// severity entry; anything else is not a security event and must not be rendered as one.
+				if (record.Metadata is null || !record.Metadata.ContainsKey(SeverityMetadataKey))
+				{
+					continue;
+				}
+
+				var securityEvent = ToSecurityEvent(record);
+				if (query.MinimumSeverity is { } minSeverity && securityEvent.Severity < minSeverity)
+				{
+					continue;
+				}
+
+				results.Add(securityEvent);
+				if (results.Count >= query.MaxResults)
+				{
+					return results;
+				}
+			}
+
+			pageToken = page.NextPageToken;
+
+			if (pageToken is not null && !tokensSeen.Add(pageToken))
+			{
+				throw new InvalidOperationException(
+					"The audit store returned a continuation token it had already returned, so the "
+					+ "enumeration cannot advance. Each page must return a token that positions the next "
+					+ "page, and the final page must return none.");
+			}
+		}
+		while (pageToken is not null);
+
+		return results;
 	}
 
 	private static AuditEvent ToAuditEvent(SecurityEvent securityEvent)

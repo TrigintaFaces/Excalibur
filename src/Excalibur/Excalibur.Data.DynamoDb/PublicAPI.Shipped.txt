@@ -53,6 +53,8 @@ Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.ClusterEndpoint.set -> void
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.ConnectionTimeout.get -> System.TimeSpan
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.ConnectionTimeout.set -> void
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.DaxCacheOptions() -> void
+Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.JsonTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.JsonTypeInfoResolver.set -> void
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.ReadConsistency.get -> Excalibur.Data.DynamoDb.Caching.DaxReadConsistency
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.ReadConsistency.set -> void
 Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.RequestTimeout.get -> System.TimeSpan
@@ -98,6 +100,8 @@ Excalibur.Data.DynamoDb.DynamoDbOptions.EnableStreams.set -> void
 Excalibur.Data.DynamoDb.DynamoDbOptions.GetRegionEndpoint() -> Amazon.RegionEndpoint?
 Excalibur.Data.DynamoDb.DynamoDbOptions.Name.get -> string!
 Excalibur.Data.DynamoDb.DynamoDbOptions.Name.set -> void
+Excalibur.Data.DynamoDb.DynamoDbOptions.StreamDocumentTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+Excalibur.Data.DynamoDb.DynamoDbOptions.StreamDocumentTypeInfoResolver.set -> void
 Excalibur.Data.DynamoDb.DynamoDbOptions.StreamViewType.get -> string!
 Excalibur.Data.DynamoDb.DynamoDbOptions.StreamViewType.set -> void
 Excalibur.Data.DynamoDb.DynamoDbOptions.UseConsistentReads.get -> bool
@@ -159,6 +163,7 @@ Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.CurrentContinuationToken.get -> string?
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.DynamoDbStreamsSubscription(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, string! tableName, string! partitionKeyAttribute, string! sortKeyAttribute, Excalibur.Data.CloudNative.IChangeFeedOptions! options, Microsoft.Extensions.Logging.ILogger! logger) -> void
+Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.DynamoDbStreamsSubscription(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, string! tableName, string! partitionKeyAttribute, string! sortKeyAttribute, Excalibur.Data.CloudNative.IChangeFeedOptions! options, Microsoft.Extensions.Logging.ILogger! logger, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? documentTypeInfoResolver) -> void
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.IsActive.get -> bool
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.ReadChangesAsync(System.Threading.CancellationToken cancellationToken) -> System.Collections.Generic.IAsyncEnumerable<Excalibur.Data.CloudNative.IChangeFeedEvent<TDocument!>!>!
 Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -179,9 +184,12 @@ Excalibur.Data.DynamoDb.IDynamoDbRepositoryBase<TDocument>.RemoveAsync(string! d
 Excalibur.Data.DynamoDb.IDynamoDbRepositoryBaseQuery<TDocument>
 Excalibur.Data.DynamoDb.IDynamoDbRepositoryBaseQuery<TDocument>.ScanAsync(Amazon.DynamoDBv2.Model.ScanRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudQueryResult<TDocument!>!>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>
+Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.DeleteAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.DynamoDbProjectionStore(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection!>!>! logger) -> void
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
+Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.QueryCursorAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, string? cursor, int pageSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.CursorPagedResult<TProjection!>!>!
@@ -189,6 +197,7 @@ Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.Rebuild
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions
 Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions.AutoCreateTable.get -> bool
@@ -242,6 +251,8 @@ Microsoft.Extensions.DependencyInjection.DynamoDbServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.DynamoDbSnapshotStoreExtensions
 abstract Excalibur.Data.DynamoDb.DynamoDbRepositoryBase<TDocument>.InitializeTableAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 static Excalibur.Data.DynamoDb.DynamoDbAttributeValueConverter.ToAttributeValueMap(System.Collections.Generic.Dictionary<string!, Amazon.DynamoDBStreams.Model.AttributeValue!>? streamValues) -> System.Collections.Generic.Dictionary<string!, Amazon.DynamoDBv2.Model.AttributeValue!>?
+static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetOptionsName<TProjection>() -> string!
+static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetProjectionDiscriminator<TProjection>() -> string!
 static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetTableName(Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions! options, string! projectionTypeName) -> string!
 static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetTableName<TProjection>(Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions! options) -> string!
 static Microsoft.Extensions.DependencyInjection.A3BuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.A3.IA3Builder! builder, System.Action<Excalibur.Data.DynamoDb.Authorization.DynamoDbAuthorizationOptions!>! configure) -> Excalibur.A3.IA3Builder!
@@ -259,11 +270,3 @@ virtual Excalibur.Data.DynamoDb.DynamoDbRepositoryBase<TDocument>.AddOrUpdateAsy
 virtual Excalibur.Data.DynamoDb.DynamoDbRepositoryBase<TDocument>.GetByIdAsync(string! documentId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TDocument?>!
 virtual Excalibur.Data.DynamoDb.DynamoDbRepositoryBase<TDocument>.RemoveAsync(string! documentId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 virtual Excalibur.Data.DynamoDb.DynamoDbRepositoryBase<TDocument>.ScanAsync(Amazon.DynamoDBv2.Model.ScanRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudQueryResult<TDocument!>!>!
-Excalibur.Data.DynamoDb.DynamoDbOptions.StreamDocumentTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
-Excalibur.Data.DynamoDb.DynamoDbOptions.StreamDocumentTypeInfoResolver.set -> void
-Excalibur.Data.DynamoDb.DynamoDbStreamsSubscription<TDocument>.DynamoDbStreamsSubscription(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, string! tableName, string! partitionKeyAttribute, string! sortKeyAttribute, Excalibur.Data.CloudNative.IChangeFeedOptions! options, Microsoft.Extensions.Logging.ILogger! logger, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? documentTypeInfoResolver) -> void
-Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.JsonTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
-Excalibur.Data.DynamoDb.Caching.DaxCacheOptions.JsonTypeInfoResolver.set -> void
-Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection>.DynamoDbProjectionStore(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionStore<TProjection!>!>! logger) -> void
-static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetOptionsName<TProjection>() -> string!
-static Excalibur.Data.DynamoDb.Projections.DynamoDbProjectionTableConvention.GetProjectionDiscriminator<TProjection>() -> string!

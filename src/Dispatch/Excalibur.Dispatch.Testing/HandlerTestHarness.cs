@@ -93,6 +93,7 @@ public sealed class HandlerTestHarness<[System.Diagnostics.CodeAnalysis.Dynamica
 	/// <param name="action">The action to handle.</param>
 	/// <param name="cancellationToken">Optional cancellation token.</param>
 	/// <returns>A task representing the handler execution.</returns>
+	/// <remarks>The handler receives a context built by <see cref="CreateContextBuilder"/> for <paramref name="action"/>.</remarks>
 	public async Task HandleAsync<TAction>(TAction action, CancellationToken cancellationToken = default)
 		where TAction : IDispatchAction
 	{
@@ -100,7 +101,7 @@ public sealed class HandlerTestHarness<[System.Diagnostics.CodeAnalysis.Dynamica
 
 		if (Handler is IActionHandler<TAction> handler)
 		{
-			await handler.HandleAsync(action, cancellationToken).ConfigureAwait(false);
+			await handler.HandleAsync(action, CreateContextBuilder().WithMessage(action).Build(), cancellationToken).ConfigureAwait(false);
 			return;
 		}
 
@@ -116,6 +117,7 @@ public sealed class HandlerTestHarness<[System.Diagnostics.CodeAnalysis.Dynamica
 	/// <param name="action">The action to handle.</param>
 	/// <param name="cancellationToken">Optional cancellation token.</param>
 	/// <returns>The handler's result.</returns>
+	/// <remarks>The handler receives a context built by <see cref="CreateContextBuilder"/> for <paramref name="action"/>.</remarks>
 	public async Task<TResult> HandleAsync<TAction, TResult>(TAction action, CancellationToken cancellationToken = default)
 		where TAction : IDispatchAction<TResult>
 	{
@@ -123,7 +125,7 @@ public sealed class HandlerTestHarness<[System.Diagnostics.CodeAnalysis.Dynamica
 
 		if (Handler is IActionHandler<TAction, TResult> handler)
 		{
-			return await handler.HandleAsync(action, cancellationToken).ConfigureAwait(false);
+			return await handler.HandleAsync(action, CreateContextBuilder().WithMessage(action).Build(), cancellationToken).ConfigureAwait(false);
 		}
 
 		throw new InvalidOperationException(

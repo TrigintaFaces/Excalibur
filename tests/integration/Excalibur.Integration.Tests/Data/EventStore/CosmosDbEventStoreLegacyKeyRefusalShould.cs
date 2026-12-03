@@ -72,6 +72,7 @@ public sealed class CosmosDbEventStoreLegacyKeyRefusalShould
 		// The shape an earlier release wrote on this provider.
 		const string LegacyStreamId = $"{AggregateType}:agg-1";
 		await SeedDocumentAsync(LegacyStreamId).ConfigureAwait(false);
+        var documentsBeforeRefusal = await CountDocumentsAsync().ConfigureAwait(false);
 
 		await using var provider = BuildProvider();
 		var store = provider.GetRequiredService<IEventStore>();
@@ -91,7 +92,7 @@ public sealed class CosmosDbEventStoreLegacyKeyRefusalShould
 
 		// The refusal is a refusal, not a repair: the document is still exactly where it was.
 		(await CountDocumentsAsync().ConfigureAwait(false)).ShouldBe(
-			1,
+			documentsBeforeRefusal,
 			"the probe must modify nothing - re-keying is a decision about the deployment, not about the data");
 	}
 

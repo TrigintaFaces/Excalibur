@@ -156,8 +156,11 @@ using Excalibur.A3.Authorization;
 public record DeleteUserAction(Guid UserId) : IDispatchAction;
 
 // With resource scoping
-[RequirePermission("orders.update", ResourceIdProperty = nameof(OrderId))]
-public record UpdateOrderAction(Guid OrderId, string NewStatus) : IDispatchAction;
+[RequirePermission("orders.update")]
+public record UpdateOrderAction(Guid OrderId, string NewStatus) : IDispatchAction, IAuthorizationResource
+{
+    string? IAuthorizationResource.ResourceId => OrderId.ToString();
+}
 
 // Multiple permissions (AND logic — all must pass)
 [RequirePermission("orders.create")]
@@ -165,7 +168,7 @@ public record UpdateOrderAction(Guid OrderId, string NewStatus) : IDispatchActio
 public record CreatePriorityOrderAction(string CustomerId) : IDispatchAction;
 ```
 
-`ResourceIdProperty` tells the middleware which property contains the resource ID — it extracts the value via reflection at runtime.
+`IAuthorizationResource` names the resource every `[RequirePermission]` on the message is checked against. The middleware reads it through the interface, so no reflection runs and the check works in trimmed and Native AOT applications. A message that does not implement it is checked against the permission alone.
 
 ### IAmAuthorizable
 
@@ -226,10 +229,15 @@ var parsed = GrantScope.FromString("tenant-abc:Activity:Orders.Create");
 
 ## IAuthorizationPolicy
 
-The `IAuthorizationPolicy` interface provides grant-checking methods used by the middleware and `IAccessToken`:
+The `IAuthorizationPolicy` interface answers what a caller may do. Acquire one from `IAuthorizationPolicyProvider`, then ask it as many questions as your decision needs:
 
 ```csharp
-IAuthorizationPolicy policy = ...;
+// Acquire the policy ONCE. It is a snapshot: one principal, one tenant, one instant -- so every
+// answer below is consistent with every other. Acquiring per question would let a revocation
+// land between two of them and produce a mixed verdict no single policy could give.
+// Requires an ambient principal and tenant; reports their absence as a faulted task, which is a
+// definitive "not authorized" rather than a server fault.
+IAuthorizationPolicy policy = await policyProvider.GetPolicyAsync();
 
 // Check if authorized for an activity
 bool canCreate = policy.IsAuthorized("Orders.Create");
@@ -252,12 +260,12 @@ using Excalibur.A3;
 
 IAccessToken token = ...;
 
-// Authentication
+// An access token carries IDENTITY only -- who the caller is and which tenant they belong to.
 string userId = token.UserId;
+string tenantId = token.TenantId;
 
-// Authorization (via IAuthorizationPolicy)
-bool canCreate = token.IsAuthorized("Orders.Create");
-bool hasGrant = token.HasGrant<CreateOrderActivity>();
+// It answers no grant questions. Producing one requires reading a grant store, so it belongs to
+// IAuthorizationPolicyProvider rather than to an identity value. See the policy example above.
 ```
 
 ## IAuthorizationEvaluator

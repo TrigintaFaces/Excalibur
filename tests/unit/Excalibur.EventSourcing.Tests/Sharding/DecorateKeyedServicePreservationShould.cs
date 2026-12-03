@@ -463,7 +463,7 @@ public sealed class DecorateKeyedServicePreservationShould
 		public ValueTask<AppendResult> AppendAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			CancellationToken cancellationToken) => default;
 	}

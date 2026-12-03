@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.Metrics;
+
 using Excalibur.Dispatch.Delivery.BatchProcessing;
 
 namespace Excalibur.Tests.Messaging.Delivery.BatchProcessing;
@@ -10,13 +12,17 @@ namespace Excalibur.Tests.Messaging.Delivery.BatchProcessing;
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
-public sealed class BatchProcessingMetricsShould
+public sealed class BatchProcessingMetricsShould : IDisposable
 {
+	private readonly global::Tests.Shared.Helpers.TestMeterFactory _meterFactory = new();
+
+	public void Dispose() => _meterFactory.Dispose();
+
 	[Fact]
-	public void ConstructorShouldInitializeWithMeterNameOnly()
+	public void ConstructorShouldInitializeWithFactoryAndMeterName()
 	{
 		// Arrange & Act
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 
 		// Assert
 		_ = metrics.ShouldNotBeNull();
@@ -26,7 +32,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchCompletedShouldCalculateCorrectMetrics()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var batchSize = 100;
 		var successfulCount = 80;
 		var failedCount = 20;
@@ -42,7 +48,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchCompletedShouldHandleZeroDuration()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 
 		// Act & Assert - Should not throw
 		Should.NotThrow(() => metrics.RecordBatchCompleted(
@@ -56,7 +62,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchCompletedShouldHandleZeroTotalProcessed()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 
 		// Act & Assert - Should not throw
 		Should.NotThrow(() => metrics.RecordBatchCompleted(
@@ -70,7 +76,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchCompletedShouldAcceptTags()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var tags = new Dictionary<string, object?> { ["queue"] = "test-queue", ["processor"] = "test-processor", ["version"] = "1.0.0" };
 
 		// Act & Assert - Should not throw
@@ -86,7 +92,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchFailureShouldNotThrow()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var exception = new InvalidOperationException("Test batch failure");
 
 		// Act & Assert - Should not throw
@@ -97,7 +103,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchFailureShouldAcceptTags()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var exception = new TimeoutException("Batch processing timeout");
 		var tags = new Dictionary<string, object?> { ["queue"] = "slow-queue", ["timeout"] = "30s" };
 
@@ -106,10 +112,37 @@ public sealed class BatchProcessingMetricsShould
 	}
 
 	[Fact]
+	public void ConstructorShouldRejectANullMeterFactory() =>
+		Should.Throw<ArgumentNullException>(() => new BatchProcessingMetrics(null!, "test-batch-metrics"));
+
+	[Fact]
+	public void RecordTheCurrentBatchSizeAndSuccessRateGauges()
+	{
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-gauges");
+		var recorded = new Dictionary<string, double>(StringComparer.Ordinal);
+		using var listener = new MeterListener();
+		listener.InstrumentPublished = (instrument, l) =>
+		{
+			if (instrument.Meter.Name == "test-batch-gauges")
+			{
+				l.EnableMeasurementEvents(instrument);
+			}
+		};
+		listener.SetMeasurementEventCallback<int>((instrument, value, _, _) => recorded[instrument.Name] = value);
+		listener.SetMeasurementEventCallback<double>((instrument, value, _, _) => recorded[instrument.Name] = value);
+		listener.Start();
+
+		metrics.RecordBatchCompleted(batchSize: 40, successfulCount: 30, failedCount: 10, TimeSpan.FromSeconds(1));
+
+		recorded["dispatch.batch.current_size"].ShouldBe(40);
+		recorded["dispatch.batch.success_rate"].ShouldBe(0.75);
+	}
+
+	[Fact]
 	public void DisposeShouldNotThrow()
 	{
 		// Arrange & Act & Assert
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		Should.NotThrow(metrics.Dispose);
 	}
 
@@ -117,7 +150,7 @@ public sealed class BatchProcessingMetricsShould
 	public void DisposeShouldBeIdempotent()
 	{
 		// Arrange & Act & Assert
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		Should.NotThrow(() =>
 		{
 			metrics.Dispose();
@@ -129,7 +162,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchCompletedShouldHandleConcurrentCalls()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var tasks = new List<Task>();
 
 		// Act - Concurrent metric recording
@@ -158,7 +191,7 @@ public sealed class BatchProcessingMetricsShould
 	public void RecordBatchFailureShouldHandleConcurrentCalls()
 	{
 		// Arrange
-		using var metrics = new BatchProcessingMetrics("test-batch-metrics");
+		using var metrics = new BatchProcessingMetrics(_meterFactory, "test-batch-metrics");
 		var tasks = new List<Task>();
 
 		// Act - Concurrent failure recording

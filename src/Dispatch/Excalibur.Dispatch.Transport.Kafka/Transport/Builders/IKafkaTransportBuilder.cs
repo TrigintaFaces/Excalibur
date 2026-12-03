@@ -53,36 +53,6 @@ public interface IKafkaTransportBuilder
 	IKafkaTransportBuilder BootstrapServers(string servers);
 
 	/// <summary>
-	/// Configures the transport to use Confluent Schema Registry for schema validation.
-	/// </summary>
-	/// <param name="configure">Optional action to configure schema registry options.</param>
-	/// <returns>The builder for fluent chaining.</returns>
-	/// <remarks>
-	/// <para>
-	/// When schema registry is enabled:
-	/// </para>
-	/// <list type="bullet">
-	///   <item><description>Schemas are automatically registered on first publish</description></item>
-	///   <item><description>Incoming messages are validated against registered schemas</description></item>
-	///   <item><description>Schema compatibility is enforced based on the configured mode</description></item>
-	/// </list>
-	/// <para>
-	/// <strong>Note:</strong> Prefer <see cref="UseConfluentSchemaRegistry"/> for new code.
-	/// This method provides backward compatibility with options-based configuration.
-	/// </para>
-	/// </remarks>
-	/// <example>
-	/// <code>
-	/// kafka.UseSchemaRegistry(registry =>
-	/// {
-	///     registry.Url = "http://localhost:8081";
-	///     registry.Schema.DefaultCompatibility = CompatibilityMode.Backward;
-	/// });
-	/// </code>
-	/// </example>
-	IKafkaTransportBuilder UseSchemaRegistry(Action<ConfluentSchemaRegistryOptions>? configure = null);
-
-	/// <summary>
 	/// Configures the security protocol used for broker connections.
 	/// </summary>
 	/// <param name="protocol">The security protocol.</param>
@@ -127,44 +97,6 @@ public interface IKafkaTransportBuilder
 	IKafkaTransportBuilder RequireTls(bool require = true);
 
 	/// <summary>
-	/// Configures the transport to use Confluent Schema Registry with fluent builder configuration.
-	/// </summary>
-	/// <param name="configure">The action to configure schema registry options using the fluent builder.</param>
-	/// <returns>The builder for fluent chaining.</returns>
-	/// <exception cref="ArgumentNullException">
-	/// Thrown when <paramref name="configure"/> is null.
-	/// </exception>
-	/// <remarks>
-	/// <para>
-	/// This method follows Microsoft-style fluent builder patterns and provides a
-	/// discoverable API for Schema Registry configuration.
-	/// </para>
-	/// <para>
-	/// When schema registry is enabled:
-	/// </para>
-	/// <list type="bullet">
-	///   <item><description>Messages are serialized with a 5-byte Confluent wire format header</description></item>
-	///   <item><description>Schemas are automatically registered on first publish (if enabled)</description></item>
-	///   <item><description>Incoming messages are validated against registered schemas</description></item>
-	///   <item><description>Schema compatibility is enforced based on the configured mode</description></item>
-	/// </list>
-	/// </remarks>
-	/// <example>
-	/// <code>
-	/// kafka.UseConfluentSchemaRegistry(registry =>
-	/// {
-	///     registry.SchemaRegistryUrl("http://localhost:8081")
-	///             .SubjectNameStrategy(SubjectNameStrategy.TopicNameStrategy)
-	///             .CompatibilityMode(CompatibilityMode.Backward)
-	///             .AutoRegisterSchemas(true)
-	///             .CacheSchemas(true)
-	///             .CacheCapacity(1000);
-	/// });
-	/// </code>
-	/// </example>
-	IKafkaTransportBuilder UseConfluentSchemaRegistry(Action<IConfluentSchemaRegistryBuilder> configure);
-
-	/// <summary>
 	/// Configures the Kafka producer settings using a fluent builder.
 	/// </summary>
 	/// <param name="configure">The producer configuration action.</param>
@@ -188,7 +120,7 @@ public interface IKafkaTransportBuilder
 	/// });
 	/// </code>
 	/// </example>
-	IKafkaTransportBuilder ConfigureProducer(Action<IKafkaProducerBuilder> configure);
+	IKafkaTransportBuilder ConfigureProducer(Action<KafkaProducerBuilder> configure);
 
 	/// <summary>
 	/// Configures the Kafka consumer settings using a fluent builder.
@@ -214,7 +146,7 @@ public interface IKafkaTransportBuilder
 	/// });
 	/// </code>
 	/// </example>
-	IKafkaTransportBuilder ConfigureConsumer(Action<IKafkaConsumerBuilder> configure);
+	IKafkaTransportBuilder ConfigureConsumer(Action<KafkaConsumerBuilder> configure);
 
 	/// <summary>
 	/// Maps a message type to a specific Kafka topic.
@@ -313,6 +245,11 @@ internal sealed class KafkaTransportBuilder : IKafkaTransportBuilder
 	internal Action<KafkaCloudEventOptions>? CloudEventsConfigure { get; private set; }
 
 	/// <summary>
+	/// Gets the transport options this builder configures.
+	/// </summary>
+	internal KafkaTransportOptions Options => _options;
+
+	/// <summary>
 	/// Initializes a new instance of the <see cref="KafkaTransportBuilder"/> class.
 	/// </summary>
 	/// <param name="options">The transport options to configure.</param>
@@ -344,27 +281,7 @@ internal sealed class KafkaTransportBuilder : IKafkaTransportBuilder
 	}
 
 	/// <inheritdoc/>
-	public IKafkaTransportBuilder UseSchemaRegistry(Action<ConfluentSchemaRegistryOptions>? configure = null)
-	{
-		_options.SchemaRegistry = new ConfluentSchemaRegistryOptions();
-		configure?.Invoke(_options.SchemaRegistry);
-		return this;
-	}
-
-	/// <inheritdoc/>
-	public IKafkaTransportBuilder UseConfluentSchemaRegistry(Action<IConfluentSchemaRegistryBuilder> configure)
-	{
-		ArgumentNullException.ThrowIfNull(configure);
-
-		_options.SchemaRegistry = new ConfluentSchemaRegistryOptions();
-		var builder = new ConfluentSchemaRegistryBuilder(_options.SchemaRegistry);
-		configure(builder);
-
-		return this;
-	}
-
-	/// <inheritdoc/>
-	public IKafkaTransportBuilder ConfigureProducer(Action<IKafkaProducerBuilder> configure)
+	public IKafkaTransportBuilder ConfigureProducer(Action<KafkaProducerBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(configure);
 
@@ -376,7 +293,7 @@ internal sealed class KafkaTransportBuilder : IKafkaTransportBuilder
 	}
 
 	/// <inheritdoc/>
-	public IKafkaTransportBuilder ConfigureConsumer(Action<IKafkaConsumerBuilder> configure)
+	public IKafkaTransportBuilder ConfigureConsumer(Action<KafkaConsumerBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(configure);
 

@@ -137,6 +137,7 @@ public sealed class PostgresTransactionalCompletionIntegrationShould : Integrati
                 is_multi_transport BOOLEAN NOT NULL DEFAULT FALSE,
                 occurred_on TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 attempts INT NOT NULL DEFAULT 0,
+                delivery_count INT NOT NULL DEFAULT 0,
                 error_message TEXT,
                 dispatcher_id VARCHAR(100),
                 dispatcher_timeout TIMESTAMPTZ,

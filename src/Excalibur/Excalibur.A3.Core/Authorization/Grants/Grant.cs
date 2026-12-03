@@ -21,6 +21,7 @@ namespace Excalibur.A3.Authorization.Grants;
 /// static factory methods for repository integration with event-sourced repositories.
 /// </para>
 /// </remarks>
+[MessageName("Grant")]
 public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 {
 	/// <summary>
@@ -64,7 +65,10 @@ public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 		ArgumentException.ThrowIfNullOrEmpty(fullName);
 		ArgumentNullException.ThrowIfNull(scope);
 
-		if (expiresOn.HasValue && expiresOn.Value.ToUniversalTime() <= DateTimeOffset.UtcNow)
+		// The issue instant. Use the overload taking grantedOn to supply it from an injected clock.
+		var grantedOn = TimeProvider.System.GetUtcNow();
+
+		if (expiresOn.HasValue && expiresOn.Value.ToUniversalTime() <= grantedOn)
 		{
 			throw new ArgumentException($"The {nameof(expiresOn)} argument cannot be in the past.");
 		}
@@ -80,7 +84,7 @@ public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 			scope.Qualifier,
 			expiresOn,
 			grantedBy,
-			GrantedOn));
+			grantedOn));
 	}
 
 	/// <summary>
@@ -107,9 +111,11 @@ public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 		ArgumentException.ThrowIfNullOrEmpty(userId);
 		ArgumentException.ThrowIfNullOrEmpty(fullName);
 
-		if (expiresOn.HasValue && expiresOn.Value.ToUniversalTime() <= DateTimeOffset.UtcNow)
+		// Judged against the issue instant, never the current time: a grant that was valid when issued and has
+		// since expired must still materialize from its store so that it can report itself expired.
+		if (expiresOn.HasValue && expiresOn.Value.ToUniversalTime() <= grantedOn.ToUniversalTime())
 		{
-			throw new ArgumentException($"The {nameof(expiresOn)} argument cannot be in the past.");
+			throw new ArgumentException($"The {nameof(expiresOn)} argument must be later than {nameof(grantedOn)}.");
 		}
 
 		ArgumentException.ThrowIfNullOrEmpty(grantedBy);
@@ -202,16 +208,18 @@ public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 	}
 
 	/// <summary>
-	/// Determines whether the grant is currently active.
+	/// Determines whether the grant is active at the given instant.
 	/// </summary>
-	/// <returns> <c> true </c> if the grant is active; otherwise, <c> false </c>. </returns>
-	public bool IsActive() => !(IsExpired() || IsRevoked());
+	/// <param name="asOf"> The instant to evaluate, normally <c>timeProvider.GetUtcNow()</c>. </param>
+	/// <returns> <c> true </c> if the grant is neither expired nor revoked at <paramref name="asOf"/>; otherwise, <c> false </c>. </returns>
+	public bool IsActive(DateTimeOffset asOf) => !(IsExpired(asOf) || IsRevoked());
 
 	/// <summary>
-	/// Determines whether the grant has expired.
+	/// Determines whether the grant has expired at the given instant.
 	/// </summary>
-	/// <returns> <c> true </c> if the grant has expired; otherwise, <c> false </c>. </returns>
-	public bool IsExpired() => ExpiresOn <= DateTimeOffset.UtcNow;
+	/// <param name="asOf"> The instant to evaluate, normally <c>timeProvider.GetUtcNow()</c>. </param>
+	/// <returns> <c> true </c> if the grant has an expiry at or before <paramref name="asOf"/>; otherwise, <c> false </c>. </returns>
+	public bool IsExpired(DateTimeOffset asOf) => ExpiresOn <= asOf;
 
 	/// <summary>
 	/// Determines whether the grant has been revoked.

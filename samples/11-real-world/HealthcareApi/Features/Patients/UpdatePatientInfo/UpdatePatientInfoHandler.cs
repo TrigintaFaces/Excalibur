@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Patients.Shared;
@@ -16,7 +17,7 @@ public sealed class UpdatePatientInfoHandler : IActionHandler<UpdatePatientInfoC
 		_repository = repository;
 	}
 
-	public Task HandleAsync(UpdatePatientInfoCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(UpdatePatientInfoCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var patient = _repository.GetById(action.PatientId)
 			?? throw new InvalidOperationException($"Patient {action.PatientId} not found.");
@@ -32,6 +33,6 @@ public sealed class UpdatePatientInfoHandler : IActionHandler<UpdatePatientInfoC
 		};
 
 		_repository.Update(updated);
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

@@ -73,6 +73,20 @@ public sealed class PostgresOutboxStoreOptions : DispatchOutboxOptions
 	public int ReservationTimeout { get; set; } = 300;
 
 	/// <summary>
+	/// Gets or sets a value indicating whether delivery is held to strict order within a partition key.
+	/// </summary>
+	/// <remarks>
+	/// Off by default. When on, a message carrying a partition key is not claimed while an earlier undelivered
+	/// message of the same tenant and key (by sequence number, then creation time) is still in the outbox, so
+	/// sequence 2 is never published before sequence 1 even when sequence 1 is leased, backing off or scheduled.
+	/// The cost is head-of-line blocking: one message in flight per key, and a key whose head keeps failing
+	/// delivers nothing else until that head is sent or dead-lettered. Messages without a partition key are
+	/// unaffected.
+	/// </remarks>
+	/// <value><see langword="true"/> to deliver each partition key strictly in order; defaults to <see langword="false"/>.</value>
+	public bool EnforcePartitionOrder { get; set; }
+
+	/// <summary>
 	/// Gets or sets the failure-backoff floor F, in seconds: after <c>MarkFailedAsync</c> records a
 	/// sub-ceiling failure, the message is not re-claimable by the drain until F has elapsed. This bounds the
 	/// retry cadence of the plain (no fine-grained backoff) path so it cannot hot-loop the drain, while the
@@ -83,4 +97,19 @@ public sealed class PostgresOutboxStoreOptions : DispatchOutboxOptions
 	/// <value>The failure-backoff floor in seconds. Defaults to 30 (uniform across the outbox family).</value>
 	[Range(1, int.MaxValue)]
 	public int FailureBackoffFloorSeconds { get; set; } = 30;
+
+	/// <summary>
+	/// Gets or sets the PostgreSQL notification channel that wakes outbox drains when a message is staged.
+	/// </summary>
+	/// <remarks>
+	/// Off by default. When set, every stage also issues <c>pg_notify</c> on this channel in the staging
+	/// transaction, so the notification is delivered on commit and never for a rolled-back stage; and each
+	/// host holds one dedicated connection that <c>LISTEN</c>s on it and wakes that host's drain, so a message
+	/// staged by another instance is dispatched without waiting out the polling interval. Polling stays the
+	/// recovery path: a notification lost while the listener reconnects costs at most one interval. Set the same
+	/// channel on every instance that stages or drains. A dedicated <c>LISTEN</c> connection does not work
+	/// through a transaction-pooling proxy (PgBouncer in transaction mode); point it at a session-mode endpoint.
+	/// </remarks>
+	/// <value>The channel name (a PostgreSQL identifier), or <see langword="null"/> to poll only.</value>
+	public string? NotificationChannel { get; set; }
 }

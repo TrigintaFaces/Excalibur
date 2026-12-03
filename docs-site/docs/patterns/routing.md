@@ -349,11 +349,11 @@ The `RoutingDecision` record encapsulates both transport and endpoint decisions:
 ```csharp
 public sealed record RoutingDecision
 {
-    public required string Transport { get; init; }
-    public required IReadOnlyList<string> Endpoints { get; init; }
-    public bool IsSuccess => !string.IsNullOrEmpty(Transport);
-    public string? FailureReason { get; init; }
-    public IReadOnlyList<string> MatchedRules { get; init; } = [];
+    public string Transport { get; }
+    public IReadOnlyList<string> Endpoints { get; }
+    public bool IsSuccess { get; }            // true exactly when FailureReason is null
+    public string? FailureReason { get; }
+    public IReadOnlyList<string> MatchedRules { get; }
 
     public static RoutingDecision Success(
         string transport,
@@ -361,8 +361,14 @@ public sealed record RoutingDecision
         IReadOnlyList<string>? matchedRules = null);
 
     public static RoutingDecision Failure(string reason);
+
+    public static RoutingDecision Local { get; }
 }
 ```
+
+A decision is produced only by `Success`, `Failure` and `Local`. It has no public constructor and no
+settable member, so a success always names a transport and carries no failure reason, and a failure
+always carries a reason and names no transport.
 
 After routing, the decision is stored on `IMessageContext.RoutingDecision` and accessible in subsequent middleware and handlers.
 

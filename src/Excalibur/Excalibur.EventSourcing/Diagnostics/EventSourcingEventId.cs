@@ -213,6 +213,15 @@ internal static class EventSourcingEventId
 	/// </summary>
 	public const int ProjectionRebuildReleasedMember = 113109;
 
+	/// <summary>A projection host held its checkpoint below a missing global-stream position.</summary>
+	public const int ProjectionCheckpointHeldAtGap = 113110;
+
+	/// <summary>An in-place rebuild cleared its destination and recorded a new rebuild identifier.</summary>
+	public const int ProjectionRebuildCleared = 113111;
+
+	/// <summary>An in-place rebuild resumed from its durable progress checkpoint.</summary>
+	public const int ProjectionRebuildResumed = 113112;
+
 	// ========================================
 	// 113200-113299: Async Projection Processing Host
 	// ========================================
@@ -384,6 +393,11 @@ internal static class EventSourcingEventId
 	/// <summary>Cloud event store loaded events.</summary>
 	public const int CloudStoreLoadedEvents = 114305;
 
+	/// <summary>
+	/// A cloud event store change-feed subscription stopped because another writer advanced its checkpoint.
+	/// </summary>
+	public const int CloudStoreChangeFeedCheckpointSuperseded = 114306;
+
 	// ========================================
 	// 114400-114499: Schema Migration
 	// ========================================
@@ -491,4 +505,16 @@ internal static class EventSourcingEventId
 
 	/// <summary>Failed to deserialize event during live subscription.</summary>
 	public const int SubscriptionDeserializationFailed = 114604;
+
+	/// <summary>An owed integration message was staged by the outbox reconciler.</summary>
+	public const int OutboxReconcilerStaged = 114700;
+
+	/// <summary>The outbox reconciler was refused at a position and left its checkpoint below it.</summary>
+	public const int OutboxReconcilerRefused = 114701;
+
+	/// <summary>The outbox reconciler's checkpoint advance was declined by the store.</summary>
+	public const int OutboxReconcilerAdvanceDeclined = 114702;
+
+	/// <summary>An outbox reconciliation pass failed and will be retried from the same prefix.</summary>
+	public const int OutboxReconcilerPassFailed = 114703;
 }

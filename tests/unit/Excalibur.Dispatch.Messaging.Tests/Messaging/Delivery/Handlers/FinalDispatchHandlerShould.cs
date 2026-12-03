@@ -145,7 +145,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = new FakeMessageContext();
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -172,7 +172,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -195,8 +195,8 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("Bus1", "Bus2");
-		var bus1 = A.Fake<IMessageBus>();
-		var bus2 = A.Fake<IMessageBus>();
+		var bus1 = MessageBusFakeExtensions.SucceedingBus();
+		var bus2 = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus1 = bus1;
 		IMessageBus? outBus2 = bus2;
@@ -229,7 +229,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchDocument();
 		var context = CreateContextWithRouting("DocBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("DocBus", out outBus))
@@ -256,8 +256,8 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchAction();
 		var context = CreateContextWithRouting("Bus1", "Bus2");
-		var bus1 = A.Fake<IMessageBus>();
-		var bus2 = A.Fake<IMessageBus>();
+		var bus1 = MessageBusFakeExtensions.SucceedingBus();
+		var bus2 = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus1 = bus1;
 		IMessageBus? outBus2 = bus2;
@@ -285,7 +285,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchAction();
 		var context = new FakeMessageContext();
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -308,9 +308,8 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchAction();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = "cached-result";
-		context.Items["Dispatch:CacheHit"] = true;
-		var bus = A.Fake<IMessageBus>();
+		context.SetCacheHit("cached-result");
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -337,10 +336,9 @@ public sealed class FinalDispatchHandlerShould
 		var authorization = new object();
 		context.ValidationResult(validation);
 		context.AuthorizationResult(authorization);
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 		_ = A.CallTo(() => bus.PublishAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Invokes((IDispatchAction _, IMessageContext publishContext, CancellationToken _) => publishContext.Result = 123)
-			.Returns(Task.CompletedTask);
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success(123)));
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -368,10 +366,9 @@ public sealed class FinalDispatchHandlerShould
 		var authorization = new object();
 		context.ValidationResult(validation);
 		context.AuthorizationResult(authorization);
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 		_ = A.CallTo(() => bus.PublishAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Invokes((IDispatchAction _, IMessageContext publishContext, CancellationToken _) => publishContext.Result = 123)
-			.Returns(Task.CompletedTask);
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success(123)));
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -399,7 +396,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchDocument();
 		var context = new FakeMessageContext();
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -422,7 +419,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = new FakeMessageContext();
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -450,7 +447,7 @@ public sealed class FinalDispatchHandlerShould
 			MessageId = Guid.NewGuid().ToString(),
 		};
 		context.GetOrCreateRoutingFeature().RoutingDecision = routingDecision;
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -478,7 +475,7 @@ public sealed class FinalDispatchHandlerShould
 			MessageId = Guid.NewGuid().ToString(),
 		};
 		context.GetOrCreateRoutingFeature().RoutingDecision = routingDecision;
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -506,7 +503,7 @@ public sealed class FinalDispatchHandlerShould
 			MessageId = Guid.NewGuid().ToString(),
 		};
 		context.GetOrCreateRoutingFeature().RoutingDecision = routingDecision;
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("local", out outBus))
@@ -533,7 +530,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeDispatchMessage(); // Generic message, not event/doc/action
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -569,7 +566,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -594,7 +591,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler();
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -620,7 +617,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler(retryPolicy: null);
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -649,7 +646,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler(retryPolicy: null);
 		var message = new FakeIntegrationEvent();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))
@@ -674,7 +671,7 @@ public sealed class FinalDispatchHandlerShould
 		var handler = CreateHandler(retryPolicy: null);
 		var message = new FakeDispatchAction();
 		var context = CreateContextWithRouting("TestBus");
-		var bus = A.Fake<IMessageBus>();
+		var bus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outBus = bus;
 		_ = A.CallTo(() => _busProvider.TryGet("TestBus", out outBus))

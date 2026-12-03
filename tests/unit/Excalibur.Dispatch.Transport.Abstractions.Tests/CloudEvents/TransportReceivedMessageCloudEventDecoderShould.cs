@@ -372,6 +372,37 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     }
 
     /// <summary>
+    /// SAFETY. A binary-mode message declaring a specversion this decoder does not know is refused, not
+    /// decoded as 1.0.
+    /// </summary>
+    /// <remarks>
+    /// Every required attribute is present, so the version is the only thing wrong with the message; the
+    /// assertion on the message text is what separates this refusal from the missing-attribute one above,
+    /// which throws the same exception type. The liveness partner is every 1.0 arm in this class.
+    /// </remarks>
+    [Fact]
+    public async Task Refuse_an_unknown_specversion_in_binary_mode()
+    {
+        var message = new TransportReceivedMessage
+        {
+            Id = "m-1",
+            Body = Encoding.UTF8.GetBytes("payload"),
+            Properties = new Dictionary<string, object>
+            {
+                ["ce-specversion"] = "9.9",
+                ["ce-id"] = "evt-1",
+                ["ce-type"] = "order.placed",
+                ["ce-source"] = "urn:orders",
+            },
+        };
+
+        var refusal = await Should.ThrowAsync<InvalidOperationException>(
+            () => Decoder.TryDecodeAsync(message, CancellationToken.None));
+
+        refusal.Message.ShouldContain("9.9");
+    }
+
+    /// <summary>
     /// LIVENESS. Structured mode is identified by the content type and decoded from the body.
     /// </summary>
     [Fact]

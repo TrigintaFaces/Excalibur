@@ -1,5 +1,23 @@
 # Architecture — Excalibur.Inbox
 
+## Which event-driven pattern this is
+
+NONE OF THE FOUR, BY DESIGN. The inbox is the CONSUMER-SIDE carrier: it deduplicates and records what
+arrived, whatever that was, so the pattern is the one the PUBLISHER chose and this contract is agnostic to
+it.
+
+WHAT THAT MEANS FOR A CONSUMER: the inbox makes handling idempotent, and idempotence is necessary for both
+patterns and sufficient for neither. If the message is a notification, a duplicate is harmless once
+deduplicated. If it carries state, ORDER matters as well as uniqueness, and the inbox does not order --
+so a consumer applying state transfer must establish ordering itself or accept a silently wrong replica.
+
+The distinction is not cosmetic and it decides a CONSUMER OBLIGATION. An event NOTIFICATION says
+something happened and carries only enough to identify it, so a consumer may ignore it or call back for
+detail. EVENT-CARRIED STATE TRANSFER carries the state itself, so a consumer may keep a local replica
+and must apply it to stay correct. Reading one as the other is how a consumer either calls back
+needlessly or silently serves stale data.
+
+
 > **Guarantee contract for the transactional inbox (deduplication / idempotent receiver).** This document
 > is the source of truth for *what processing guarantee the inbox provides and how it is achieved*. It is a
 > contributor + integrator reference. Keep it current: any change to a claim / dedup / mark / schema-emission
@@ -75,10 +93,12 @@ Sub-guarantees (invariants):
 | **T2** | Estate-wide retry drain | `IInboxStoreAdmin.GetAllTenantsFailedEntriesAsync` applies **no** tenant term on any provider, by contract rather than by omission. The retry sweeper has no tenant of its own, so a tenant-confined variant would drain only whichever partition happened to be ambient and let every other tenant's failed entries accumulate unretried. The caller re-establishes each entry's own tenant from `InboxEntry.TenantId` before acting on it. |
 | **S1** | Single in-flight invocation (retry drain) | For a given `(MessageId, HandlerType[, TenantId])`, at most one handler invocation is in flight at any instant — across concurrent drains, across a redelivery racing a drain, and across hosts. The drain is a **second, independent processor of the same rows** as the receive path, so this is not implied by the receive path's D1: two drains reading the same `Failed` entry would each dispatch it, and both marks would be idempotent, so nothing would report the duplicate. **Held only where the store declares the lease protocol** — the drain's read takes no term, so the store's atomic lease acquisition is the entire fence. On a store without that protocol S1 does **not** hold and the single-instance consumer obligation applies. |
 | **S2** | Exactly one committed finalize (retry drain) | Every successful handler invocation performed by the drain is followed by **exactly one** committed `Processing → Processed` transition, recorded under that entry's own `(MessageId, HandlerType)` **and under that entry's own tenant**. Both halves are load-bearing and fail differently: a finalize under the wrong key addresses no row, and a finalize under the wrong tenant — including a *cleared* ambient, which means "no tenant was established" rather than "this row has no tenant" — is refused by a multi-tenant store after the handler has already run. **And the converse, which this row asserted only in one direction: a committed finalize implies an invocation.** The drain finalizes only where the deduplication stage reports that it ADMITTED the dispatch. A stage that refused - because a live lease on the entry is held elsewhere - leaves both the finalize and the deduplication record to the holder of that lease. Stating the guarantee one-way is what allowed a refusal to be recorded as a completion: a refusal and a completion are indistinguishable in the dispatch result, and because the entry's external identifier was ALSO recorded as deduplicated, a later redelivery of the same message was finalized without reaching a handler either - making the message unrecoverable by retry rather than merely lost once. |
+| **S2′** | The processed mark is monotonic and recorded by whoever finishes *(both paths)* | On the lease protocol (`ILeasedInboxStore`) and in light mode (`IClaimableDeduplicator`), a completion is not fenced by the caller's term: a handler that returns after its lease or claim lapsed and was taken over still records `Processed` (or the completed claim), because its side effects have happened. The completion clears the lease term, so the successor's later `FailAsync` (or `ReleaseAsync`) matches nothing and cannot clear the mark; failure and release stay confined to the caller's own term, so a lapsed holder still cannot fail or release its successor's live claim. A third delivery is then refused as a duplicate. Evidence: `InboxStoreConformanceTestKit.LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt` (every leased store, real infrastructure) and `InMemoryDeduplicatorShould.RecordALapsedHoldersCompletion_AndKeepItThroughTheSuccessorsRelease`. Consequence the consumer accepts: two deliveries whose leases overlapped may both have run the handler; the mark prevents a third. |
 | **L2** | Bounded attempts to terminal (retry drain) | Every `Failed` entry reaches a terminal state — `Processed`, or dead-lettered — within a bounded number of attempts. Each drain of an entry must consume exactly one attempt (a transient short-circuit that never reached the handler consumes none), and an entry that is re-admitted without its attempt count advancing is unbounded, not merely slow. |
 | **K1** | Injective dedup key | On a provider that addresses an entry by one composed id rather than a composite column key, distinct `(TenantId, MessageId, HandlerType)` triples never render the same id. Two halves, established differently. Against the **separator** it is structural: each term is percent-encoded, and the encoder's output alphabet excludes the separator, so it cannot occur inside a term and the id is decodable. Against the **encoder** it is guarded: the percent-encoder is not injective over all strings — it folds every unpaired surrogate onto one replacement character — so terms that are not well-formed text are refused rather than admitted. A term set whose composed id exceeds the provider's id limit is likewise refused, never truncated, since a truncated key is one two messages could share. A join that is merely *unlikely* to collide is not sufficient: a collision here is a silently dropped message on the success path, not an error. |
 | **H1** | Fail-closed mode↔schema handshake | A store whose deployment mode disagrees with its physical schema (multi-tenant store on the pair schema, or single-tenant store on the triple schema) fails fast at startup rather than running a predicate-less or malformed query. |
 | **H2** | Fail-closed context↔mode coupling | Registering a resolving tenant context while the deployment stays in single-tenant mode is rejected at startup, closing the silent cross-tenant-loss configuration. |
+| **H3** | The validated store is the store the pipeline uses | The inbox middleware takes the store without a key and start-up validation reads the `"default"` key. Inbox delivery forwards the first to the second on every registration path, and a host whose own non-keyed registration makes them two different stores is refused at startup. When `RequireTransactionalExactlyOnce` is set, the store must offer `IScopedTransactionalInboxStore`, the seam the middleware takes its atomic path on; a store offering only `ITransactionalInboxStore` is refused. A host that sets the flag and has not placed the inbox middleware in its pipeline, enabled, is refused at startup too, since nothing else asks the store for the transactional path. On a container that cannot report what it holds, that last check does not run. |
 | **S3** | A terminal mark implies an invocation *(safety, both paths)* | An entry reaches terminal `Processed`, and its identifier is recorded as deduplicated, only where a handler invocation for that entry committed. S2 states this for the retry drain; S3 states it for the composition, because the drain does not invoke a handler directly — it re-dispatches through the pipeline and the deduplication stage decides whether the handler runs. **The two cannot be stated as one row, because the refusal and the completion are indistinguishable in the dispatch result**: both surface as a succeeded dispatch, by design, so the only thing carrying the distinction is what the stage reports on the context. The mechanism is therefore a *reported* disposition rather than an inferred one, and the direction it fails in is the property: the stage marks REFUSED on entry to its deduplication decision and upgrades to ADMITTED only beside an actual handler invocation, so an exit that reports nothing reads as a refusal and costs a redelivery against an idempotent handler — loud and recoverable — rather than a silently swallowed message. **Known gap, and it is an obligation on a public extension point rather than a defect in this subsystem:** a middleware ordered BEFORE the deduplication stage that returns a succeeded result WITHOUT invoking the next delegate leaves no disposition at all, and the drain cannot distinguish that from a pipeline in which this stage is simply absent — where the handler did run. No first-party middleware does this. **A middleware ordered before the inbox stage MUST NOT return a succeeded result without invoking the next delegate.** |
 | **L3** | Eventually HANDLED, not merely eventually terminal *(liveness)* | A message admitted to the inbox is eventually handled, not merely eventually brought to a terminal state. L2 bounds attempts to terminality and is stated in exactly those terms, so **L2 is satisfied in full by a subsystem that dead-letters everything on its first attempt** — safe, bounded, and useless. L3 is the arm of the pair that such a subsystem fails. It is the liveness partner of S3 in the same way J1b is of J1a, and for the same reason: a one-directional statement of a delivery guarantee is satisfied by doing nothing, and this document's own discipline is that every safety row owes a liveness row that inaction fails. **Not held unconditionally, and the conditions are the consumer's:** a handler that always throws, a dead-letter ceiling reached, or a message whose identity the inbox cannot key (J1b) each end in terminality without a successful invocation. What L3 asserts is that none of those outcomes is produced by this subsystem's own mechanism — a refusal, a lapsed lease, a reclaim, or a disposition the drain could not read must never be the reason a message stops being retried. |
 
@@ -110,12 +130,25 @@ Stated so that silence is not read as a guarantee:
 - **Handler semantics.** Whether a handler's own effects are idempotent, transactional, or reversible is
   the consumer's property, not this subsystem's — and D2's atomicity holds only for writes the handler
   enlists through the supplied scope.
-- **Cross-subsystem exactly-once.** The inbox deduplicates DELIVERIES to a handler. It says nothing about
-  effects that handler produces in other subsystems, including the outbox.
+- **Cross-subsystem exactly-once, except the one composition below.** The inbox deduplicates DELIVERIES
+  to a handler. It says nothing about effects that handler produces in other subsystems. **The exception:**
+  when the relational inbox hands the dispatch its transaction (`SqlInboxTransactionScope`) and the outbox
+  store offers transactional preparation (`ITransactionalOutboxPreparer`, today SQL Server registered with
+  generated header metadata), the framework's `OutboxStagingMiddleware` stages the dispatch's outbound
+  messages through that transaction, so the processed mark and the emitted rows commit or roll back
+  together. A prepared write refuses a transaction on a different server or database, so a split composition
+  fails the dispatch (nothing commits, the delivery is retried) rather than committing half. Where the outbox
+  store offers no transactional preparation (PostgreSQL, Oracle, the reflection-metadata SQL Server
+  registration, any non-relational store), staging falls back to its own commit with a warning, and a crash
+  between the two commits can lose or duplicate the emitted messages. Evidence:
+  `InboxAndOutboxCommitTogetherShould` (real SQL Server; a failure after staging leaves neither the mark nor
+  the row, red against the pre-change middleware; a success leaves both).
 - **Poison-message policy.** What a dead-lettered entry means, who drains it, and whether it is ever
   replayed are the dead-letter subsystem's concerns.
-- **Clock agreement between hosts.** One path still compares a local clock against a timestamp written by
-  another host; see the non-leased fallback below.
+- **Clock agreement between hosts.** No admission decision compares a local clock against a timestamp
+  another host wrote. The receive path admits only through a store-side atomic step (the scoped
+  transaction, the lease compare-and-set on the store's clock, or the first-writer-wins claim), and a store
+  offering none of them is refused at the first deduplicated message rather than run.
 
 ## How it is achieved (the seam)
 
@@ -126,6 +159,20 @@ Stated so that silence is not read as a guarantee:
    a concurrent processor of the same key blocks until the first commits or rolls back, then observes the
    committed "processed" status and skips. Non-transactional receivers use `TryClaim` + `TryMarkAsProcessed`,
    where the processed-mark is the idempotency point.
+   **The middleware's admission order is fixed:** the scoped transaction, else the lease
+   (`ILeasedInboxStore`), else the claim (`IClaimableInboxStore`: claim, then `MarkProcessed` on success or
+   `Release` on failure). There is no fourth path. A refused admission returns a succeeded duplicate only
+   when the entry is `Processed`; otherwise a failed `InFlightElsewhere` result. Evidence:
+   `InboxClaimProtocolAdmissionShould` (a `Processing` entry whose last attempt looks expired on the local
+   clock is NOT re-admitted; exactly one of two concurrent deliveries runs; a failed handler releases the
+   claim and the redelivery is admitted; a store with no atomic admission is refused).
+   **Light mode (in-memory deduplication, no inbox store) follows the same rule.** A successful handler
+   completes its claim (`IClaimableDeduplicator.CompleteAsync`); a refused claim returns the succeeded
+   duplicate only when `IsCompletedAsync` reports that claim completed, and otherwise `InFlightElsewhere`.
+   Evidence: `InboxInFlightDuplicateShould` light-mode arms (an earlier delivery still running refuses the
+   redelivery as a failure; when that earlier delivery then throws, the next redelivery runs the handler;
+   a completed delivery suppresses the redelivery as a succeeded duplicate; a foreign term cannot complete
+   a live claim).
 2. **Tenant-keyed emission (T1)** — the tenant discriminator is emitted from the **actual physical column**
    the store detected at startup (`_hasTenantColumn`), never from the mode flag. The store can neither name a
    tenant column that is absent nor omit one that is present. `TenantScope.FromContext` yields the resolved
@@ -160,7 +207,8 @@ Stated so that silence is not read as a guarantee:
    (`Excalibur.Dispatch.Abstractions/ContextValues`, wired by `AddDefaultTenantContext` via
    `IValidateOptions<TenantContextOptions>` + `ValidateOnStart`) rejects a resolving `ITenantContext`
    registered while `RequireTenant` is false — the configuration that would apply the single-tenant schema yet
-   route multiple tenants through the same keyed rows. Unlike the H1 mode↔schema handshake — which also has a
+   route multiple tenants through the same keyed rows. The refusal names the registration method that installed
+   the context (`TenantContextRefusalNamesItsRegistrationShould`). Unlike the H1 mode↔schema handshake — which also has a
    per-store first-use floor (`EnsureSchema`) — this guard is **startup-only** via `ValidateOnStart` and has
    **no** per-store floor, so it does not fire in host-less wiring (see Known gaps).
 6. **Lease reclaim (L1)** — `TryAcquireLease` stamps a lease; acquisition readmits a failed entry for
@@ -177,9 +225,10 @@ Stated so that silence is not read as a guarantee:
    fence is applied per entry, immediately before dispatch, by `ILeasedInboxStore.TryAcquireLeaseAsync` —
    one atomic compare-and-set inside the store, decided against the store's own clock. Exactly one caller
    moves the entry to `Processing` and receives a term; every other caller receives `null` and skips the
-   entry without dispatching it. The success path then finalizes through the fenced `CompleteAsync`, which
-   the store applies only while that term is still current; a caller whose term lapsed does **not** fall
-   back to an unfenced mark, because a lapsed term means another processor legitimately reclaimed the entry.
+   entry without dispatching it. The success path then finalizes through `CompleteAsync`, which records
+   `Processed` whoever holds the term by then (S2′); the failure path's `FailAsync` applies only while the
+   caller's term is still current, so a caller whose term lapsed cannot fail the entry another processor
+   reclaimed.
 
    Two consequences are worth stating because they are easy to assume away. **A registration lifetime is
    not a fence** — making the processor a singleton bounds one container, while this race crosses hosts,
@@ -191,7 +240,104 @@ Stated so that silence is not read as a guarantee:
    one property for the other. A store that does not declare the lease protocol has neither half, keeps the
    `Failed`-only read, and is covered by the single-instance consumer obligation below.
 
+### When the store fails during the retry drain
+
+The inbox background service (`InboxService`) runs one drain: it reads retryable entries until the store
+returns none, dispatches them, and ends. If that drain throws — the store's read failed, for any provider —
+the service logs the exception at error level, records it in the processing-error metric, waits five seconds
+and runs the drain again; it repeats until a drain completes or the host stops. It does not rethrow, so the
+failure does not stop the host. Between two attempts at least the whole wait elapses on the service's clock,
+so a store that keeps failing is asked once every five seconds and no faster. A failed drain is not recorded
+as activity in the service's health state, so `InboxHealthCheck` reports degraded and then unhealthy by
+inactivity while every drain fails. A drain that failed handed nothing to a handler that it then lost: the
+entries it had not dispatched are still in the store in the state the read found them, and the next drain
+reads them again (`InboxProcessor` gives each run its own queue, so a run after a failed one dispatches).
+Evidence, through a real generic host with the default background-service exception behaviour and a
+controllable clock: `InboxServiceStoreFailureShould.KeepTheHostRunning_AndDrainOnTheNextAttempt_WhenTheStoreFailsOnceAndRecovers`,
+`.KeepTheHostRunning_LogEachFailure_AndWaitBetweenAttempts_WhenTheStoreAlwaysFails`,
+`.StopPromptly_WhenTheHostStopsDuringTheWait`. The service does not poll after a drain that completed; that
+is unchanged.
+
+### When the caller cancels after the handler returns
+
+Once a handler has returned, the inbox stage records its outcome without the caller's cancellation token.
+A caller cancels for its own reasons — a client disconnect, a transport's handler timeout, a host stopping —
+and none of them can undo an effect that already happened; all a cancellation could still do is stop the
+outcome from being recorded, which leaves the entry unsettled and lets the next delivery run the handler
+again. The recording write is bounded instead by `ProcessingTimeout`, the span the lease runs for
+(`InboxMiddleware.CreateFinalizationCancellation`). Per admission path:
+
+- **Lease** (`ExecuteHandlerAndFinalizeUnderLeaseAsync`): `CompleteAsync` or `FailAsync` runs under the
+  bounded token. If it fails or times out, the failure is logged with the message id (event 30831), the
+  handler's own result or exception is what the caller sees, and the entry is left to its lease: after the
+  lease expires a redelivery can run the handler again, which is the at-least-once window the lease already
+  defines.
+- **Claim** (`ExecuteHandlerAndFinalizeUnderClaimAsync`): `MarkProcessedAsync` or `ReleaseAsync` runs under
+  the bounded token. A write that fails is logged the same way; a claim that was not released stays
+  `Processing` and every redelivery is refused as in flight, as for a crashed holder on this path.
+- **Scoped transaction** (`ProcessWithScopedTransactionAsync`): the store's token follows the caller until
+  the handler starts, so a caller that has cancelled before admission never runs its handler (armed:
+  `NotRunTheHandler_WhenTheCallerCancelledBeforeAdmission`). That a caller who cancels WHILE waiting on another
+  processor's row lock stops waiting is **UNVERIFIED**: the arm uses a token that is already cancelled, and no arm
+  holds the lock from a second connection while the caller cancels. From the moment the handler starts the store's token no longer
+  follows the caller, and once the handler returns it is bounded by `ProcessingTimeout`. The mark and the
+  commit therefore complete even if the caller cancels as the handler returns. A commit that fails still
+  propagates, unlike the two paths above, because on this path the handler's enlisted writes roll back with
+  the mark and the message must be delivered again.
+
+A handler's own exception is never replaced by a cancellation raised while recording it.
+
+Measured on real SQL Server and PostgreSQL before the change, with the caller's token cancelled by the
+handler as it returned and the message redelivered: the handler ran twice on the scoped and lease paths,
+and on the claim path the claim was never released, so the message was refused as in flight on every
+redelivery. A handler's exception or failed result was replaced by `OperationCanceledException` on all
+three paths.
+
+### What a message refused before its handler leaves behind
+
+The inbox stage runs before authentication, validation and authorization, so it admits a message that one of
+those stages then refuses. Those stages refuse by throwing, which the inbox handles like any handler
+exception. Measured on real SQL Server and PostgreSQL, refused by authorization and by validation:
+
+- **Scoped transaction** (the path SQL Server and PostgreSQL take): the transaction rolls back and **no row
+  remains**.
+- **Claim**: the claim is released and **no row remains**.
+- **Lease**: the entry is recorded `Failed` with an **empty message type and payload**. The retry drain
+  selects it, cannot resolve an empty type, and spends its attempts on it until it reaches the attempt
+  limit; it is then dead-lettered (or discarded when no dead-letter queue is configured) and is not selected
+  again.
+
+On every path, the same key arriving later as an allowed message **is admitted and its handler runs once**:
+on SQL Server and PostgreSQL the lease protocol re-admits a `Failed` entry whatever its attempt count. Other
+providers are not measured here. A refusal therefore never
+suppresses a legitimate retry. What it costs on the lease path is the drain's attempts on an entry that
+carries nothing to dispatch, and, with a dead-letter queue configured, a dead-letter record for it.
+
 ## Consumer obligations
+
+- **Acknowledge a delivery only on a succeeded result, and settle a failed one as retryable.** A delivery
+  whose entry is held by another processor that has not finished it returns a **failed** result with
+  `MessageDisposition.InFlightElsewhere`; only an entry that is already `Processed` returns the succeeded
+  `MessageDisposition.SuppressedAsDuplicate`. The transport subscribers settle on the `MessageAction` your
+  handler returns, so the mapping is yours: map a failed result to `Requeue` (or let the lock lapse), never
+  to `Acknowledge` or `Reject`. Acknowledging an in-flight duplicate deletes from the broker a message whose
+  only holder may still crash, and nothing would ever re-run it. This holds in light mode too: a
+  redelivery that reaches the same process while the first delivery is still running is a failed
+  `InFlightElsewhere`. Evidence: `InboxInFlightDuplicateShould`
+  (two processors against a real leased store, two in-process deliveries in light mode, safety and liveness) and the drain arm
+  `ConsumeNoAttempt_WhenTheInboxStageRefusesBecauseTheEntryIsHeldElsewhere`.
+- **On SQL Server, Postgres and Oracle a slow handler holds a database row lock for its whole duration,
+  and `ProcessingTimeout` does not bound it.** These three reach the scoped transactional path, where the
+  exactly-once state transition is achieved by holding a row lock (`UPDLOCK, HOLDLOCK` or `FOR UPDATE`)
+  from the claim-read, **through the handler**, to the processed-mark commit, on one connection in one
+  local transaction. That lock is what makes a second processor block rather than run the handler twice,
+  and it is strictly stronger than the drain's lease — which is why the lease fence is redundant on these
+  stores rather than violated.
+  The consequence is a liveness cost, and it is yours to size: the drain's `ProcessingTimeout` bounds
+  nothing here, so a handler that blocks indefinitely holds that row indefinitely and every redelivery of
+  the same message waits behind it. **Bound the handler itself** — a timeout inside the handler, or a
+  cancellation token it honours — rather than relying on `ProcessingTimeout` to bound it for you. A
+  handler that performs a long outbound call is the shape to watch.
 
 - **A domain event's `EventId` MUST be the same value on every delivery of that event, and two ways of
   writing one break that.** It is the identity the inbox deduplicates on (Invariant J1a), and
@@ -244,15 +390,20 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
 | Guarantee | Conformance test |
 |---|---|
 | D0 durability fault model — a persistence failure throws, never a silent no-op | `InboxStoreConformanceTestBase.ThrowNotNoOpOnPersistenceFailure` (safety: with a real, provider-side fault injected — never a mocked client — `CreateEntryAsync` throws AND a fresh store instance reads back nothing durable; liveness: with the fault removed, the identical call succeeds and IS durably readable from a second fresh instance, so a store that simply throws on everything cannot pass). Wired against real infra for SqlServer and Oracle (renames the backing table out from under the store), Postgres (same), MongoDB (a document validator no write can satisfy), Redis (`ACL … -@write`/`+@write`), DynamoDb (deletes and, on repair, recreates the table through the store's own auto-create path), and ElasticSearch (`index.blocks.write`). Verified RED, not just asserted: MongoDB, Redis, and ElasticSearch were each independently confirmed to fail this arm against a deliberately catch-and-swallow variant of `CreateEntryAsync` before being accepted. Firestore now exercises the arm through a test-owned severable TCP route to the real emulator: existing data survives the fault, a fresh direct client verifies no partial write, and the same write succeeds after restoration. Its 35 conformance arms passed locally with no skips, including under the nightly required filter (2026-10-12). The faulted Commit has a five-second RPC deadline and one attempt; streaming-read deadlines apply per attempt. The missing-hook RED was executed before this repair; a Firestore catch-and-swallow mutation has not been verified. **UNVERIFIED on CosmosDb** (exercised through a separate harness this arm does not reach at all) |
+| A failed read is an error, never "not processed" (Elasticsearch) | `ElasticsearchInboxIndexFailedReadAndTransitionShould.ThrowFromTheProcessedCheck_WhenElasticsearchRefusesTheRead_AndAnswerOnceItCan` (real Elasticsearch under an index read block: `IsProcessedAsync`, `GetEntryAsync`, both estate-wide reads, the statistics and the cleanup each throw; with the block lifted the processed entry reads as processed and an entry that never existed still reads as absent, so a store that throws on every read cannot pass). `IsProcessedAsync` returns `false` only when Elasticsearch answers that there is no entry (`InboxDocumentTransport.GetAsync`). Not bound for the other providers — **UNVERIFIED** there |
 | D1 single committed processing / concurrent duplicates | `SqlServerTransactionalInboxExactlyOnceShould.TransactionalInbox_ConcurrentDuplicates_ProcessExactlyOnce` (+ Postgres, Cosmos equivalents) |
 | D1a Processed is absorbing under the processing mark | `InboxStoreConformanceTestKit.ProcessedEntry_MustNotBeDemotedByTheProcessingMark`, bound by every provider's kit suite (SqlServer, Postgres, Oracle, CosmosDb, MongoDB, Elasticsearch, DynamoDB, Firestore, Redis, InMemory) — finalizes an entry, issues the durable processing mark over it, and reads the status back. A store whose mark writes over `Processed` fails; a store that does not implement the mark reports the arm as unverified rather than passing it. The claim-path half of the same property is `ProcessedEntry_MustNotBeReadmittedByTheClaimPath`; the two fail under different mutations |
+| D1a under an interleaved mark (Elasticsearch) | `ElasticsearchInboxIndexFailedReadAndTransitionShould.KeepAnEntryProcessed_WhenAProcessingMarkReadItBeforeItWasProcessed` (safety: a processing mark reads the entry as received, a second writer then marks it processed, and only then is the first writer's write sent; the entry reads back `Processed`. The order is forced through the client's HTTP handler, with nothing timed) paired with `.MarkAnEntryProcessing_WhenAnotherWriterChangedItWithoutFinishingIt` (liveness: when the second writer records a failure instead, the mark is decided again and lands, keeping the failure's retry count, so a mark that gave up on any conflict cannot pass) and `.ReportAlreadyProcessed_ToTheSecondOfTwoInterleavedProcessedMarks`. Mechanism: `MarkProcessingAsync` and `MarkProcessedAsync` write with `if_seq_no`/`if_primary_term` from their own read (`ElasticsearchInboxStore.TryWriteIfUnchangedAsync`), and the store has no unconditional rewrite of an entry it read. The kit arm above issues the two writes one after the other and does not exercise this interleaving; no other provider has an interleaved arm — **UNVERIFIED** there |
 | D2 atomic handler+mark across a crash | `…TransactionalInboxExactlyOnceShould.TransactionalInbox_CrashMidProcessing_RedeliversWithoutDuplicatingCommittedEffect` (SqlServer + Postgres) |
 | T1 tenant-keyed dedup / isolation | `SqlServerInboxStoreDeploymentModeShould.Isolate_Rows_By_Tenant_On_The_Triple_Schema` + `Dedup_A_Genuine_Duplicate_Within_A_Single_Tenant_On_The_Triple_Schema` (+ Postgres `Isolate_Claims_By_Tenant_On_The_Triple_Schema`) |
 | J1a key agreement / J2 key separation (J1b is UNVERIFIED and owed — see the control partition above) | `ADeduplicationKeyIsAPropertyOfTheMessageShould` — seven arms observing the identifier the middleware actually asks the store about, against a **real `MessageContext`** rather than a fake, which is load-bearing: a faked context has no minting behaviour, so a suite built on fakes cannot reach the defect. Safety (a minted identifier never becomes the key; a correlation id never becomes the key; two distinct events sharing a conversation get distinct keys) paired with liveness (an identity assigned by the wire deserializer IS used when the message carries none, so the arms cannot be satisfied by a resolver that resolves nothing). RED-proven by four mutations of the resolver: the original order restored, the typed identity arm removed, the correlation fallback restored, and the minted-value guard removed. **Not real-infrastructure, and it does not need to be** — the property under test is which identifier the resolver chooses, which no store participates in; the stores' own behaviour on a stable key is covered by the rows above. |
 | K1 injective dedup key | `ElasticsearchInboxDocumentIdShould` + `FirestoreInboxDocumentIdShould` — safety (triples the previous join merged now render distinct ids; every id decodes back to its exact terms) paired with liveness (one triple renders one id; an ordinary triple stays legible), so neither a colliding join nor a per-call-unique id passes |
+| Metadata shapes do not conflict (Elasticsearch) | `ElasticsearchInboxIndexFailedReadAndTransitionShould.CreateEntriesWhoseMetadataShapesConflict_AndReadEachBackWhole`, `.CreateItsIndex_WithMetadataUnindexed_AndOnlyTheFieldsItQueriesMapped`, `.RefuseAnIndexItDidNotCreate_NamingTheIndexAndTheRemedy_AndUseItOnceRecreated`, `.RefuseToStartAHost_WhoseIndexTheStoreDidNotCreate` (real Elasticsearch). The store creates its index with metadata stored and not indexed (`InboxIndex`); an index with any other mapping is refused at start-up and on every store operation, including the ones that address one entry |
+| Lease contention that was never decided is an error (Elasticsearch) | `ElasticsearchStorePartialAnswerShould.ThrowWhenALeaseRequestLosesEveryAttempt_NotReportItAsALeaseHeldElsewhere` paired with `.ReportALeaseHeldElsewhereAsNull_AndALapsedLeaseAsFalse_WhenElasticsearchAnswers`. `TryAcquireLease`, `Complete` and `Fail` throw when every attempt was refused because the entry changed first, instead of returning the `null` or `false` that means a lease is held elsewhere or has lapsed. The conflicts are supplied by a canned transport, because a real node cannot be made to conflict a fixed number of times; that a real node conflicts this way under contention is not bound here — **UNVERIFIED** |
 | Non-MT default deployment (liveness) | `SqlServerInboxStoreDeploymentModeShould.Claim_And_Dedup_A_Non_Multi_Tenant_Message_On_The_Pair_Schema` + `Read_Back_A_Non_Multi_Tenant_Entry_On_The_Pair_Schema` |
 | H1 fail-closed mode↔schema | `SqlServerInboxStoreDeploymentModeShould.Fail_Closed_When_A_Multi_Tenant_Store_Runs_The_Pair_Schema` + `Fail_Closed_When_A_Non_Multi_Tenant_Store_Runs_The_Triple_Schema` (+ Postgres) |
 | H2 fail-closed context↔mode | `TenantContextConsistencyGuardShould` (unit; safety arm throws on resolver+single-tenant, liveness arm starts clean on the default and on required-tenant mode) |
+| H3 the validated store is the store used | `ExactlyOnceMessagingOverProviderRegisteredStoresShould` (unit): `ResolveTheValidatedInboxStoreAsTheStoreThePipelineIsGiven` (both registration overloads resolve one instance), `RefuseStartWhenThePipelinesInboxStoreIsNotTheValidatedOne`, `RequireTheTransactionalSeamTheMiddlewareBranchesOn` (refuses the unbranched seam, admits the branched one), `RefuseTheTransactionalGuaranteeWhenTheInboxIsNotInThePipeline`. End to end, real SQL Server: `ExactlyOnceMessagingCompositionE2EShould.RedeliveryAfterAProcessRestart_ThroughTheComposedPipeline_DoesNotRunTheHandlerAgain` dispatches a message through the composed pipeline, replaces the container, redelivers the same message, and requires one handler run and a suppressed-duplicate result; it fails, with two handler runs, when the middleware does not use the durable store. **Not covered by it:** the handler's effect is a counter, not a write enlisted in the inbox transaction, so it shows durable deduplication across a restart and not that an effect and the processed mark commit together under a crash; that atomicity is exercised at the store's seam only, not through the pipeline. SQL Server only. |
 | Fail-closed on unresolved tenant | `PostgresInboxStoreFailsClosedOnNullAmbientTenantShould.FailClosed_BeforeTouchingSql_WhenMultiTenantAndAmbientTenantIsNull` |
 | L1 lease reclaim / retry readmit | `SqlServerInboxStoreLeaseReclaimShould.Reclaim_the_message_after_the_lease_expires` + `Readmit_and_retry_a_failed_entry_on_redelivery` (+ Postgres) |
 | T2 drain finalizes under the entry's own key | `InboxProcessorFinalizeKeyShould` — a namespaced entry is staged under the key both production writers use (the handler type fully qualified, the message type short), drained, and its persisted status / attempt state read back on the success, retry and dead-letter paths. A drain that finalizes with the message type addresses no row and fails all three. The positive-control arm asserts the probe type is namespaced, since a global-namespace probe has `FullName == Name` and would pass every arm vacuously |
@@ -263,6 +414,11 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
 | S3 a terminal mark implies an invocation (the composition) | **Stage side: BOUND, both directions.** `AnUnmarkedInboxExitMustReadAsRefusedShould.ReportRefused_WhenLightModeSuppressesADuplicate` asserts that a suppressed dispatch reports a refusal on the context, paired with `.ReportAdmitted_WhenLightModeRunsTheHandler` so a stage that reported a refusal unconditionally cannot pass the safety arm while stranding every message. Both RED-proven against their own mutations: removing the entry-level default reddens the refusal arm and leaves the liveness arm green; removing the upgrade beside the handler invocation reddens the liveness arm and leaves the refusal arm green. **Drain side: UNVERIFIED, and the S2 row above states exactly what that arm owes** — it must run against a store that leases without scoping its claim to a transaction, and must assert both that the handler was invoked AND that the external identifier was not recorded as deduplicated. The arms here bind what the STAGE reports; nothing yet binds what the DRAIN does with a refusal it reads. **The known gap in the property row is not covered by any arm and cannot be closed by one here:** a middleware ordered before the stage is consumer code, so the obligation is stated rather than enforced |
 | L3 eventually handled, not merely eventually terminal | **UNVERIFIED. No arm binds it, and this row exists to say so rather than to let the L2 rows above read as covering it.** The arm would have to show a message admitted to the inbox reaching a SUCCESSFUL invocation, not merely a terminal state — which means its mutation is a subsystem that dead-letters on first attempt, since that is precisely what satisfies every L2 arm and fails this one. It is not a variant of the existing drain arms: each of those asserts that an outcome was recorded, and a dead-letter outcome is an outcome. Noting also what such an arm must NOT assume, because the property is conditional on the consumer: a handler that always throws, a dead-letter ceiling reached, and a message whose identity the inbox cannot key (J1b) each end terminally without a successful invocation and are not violations |
 | R1 claim-path retry by removal | `InboxStoreConformanceTestKit.FailedEntry_MustNotBeReadmittedByTheClaimPath` (safety — a staged `Failed` entry is refused by `TryClaim`, with the staged status read back so a store whose failure mark did nothing cannot pass vacuously) paired with `InboxStoreConformanceTestKit.ReleasedClaim_MustBeReadmittedForRedelivery` (liveness — a released entry is claimed again), both bound by every provider's kit suite. The pair is the point: safety alone passes on a store whose claim always returns false, and liveness alone passes on one that admits everything |
+| R1 a release that did not happen surfaces (Elasticsearch) | `ElasticsearchInboxIndexFailedReadAndTransitionShould.SurfaceAReleaseElasticsearchRefused_KeepTheClaim_AndReleaseItOnTheNextAttempt` (real Elasticsearch under an index write block: `ReleaseAsync` throws, the entry is still `Processing`, `TryClaim` and `TryAcquireLease` are both refused; with the block lifted the repeated release removes the entry and the message is claimed again) and `.SurfaceAReleaseThatLostEveryAttempt_AndReleaseOnceUncontended` (every conditional delete loses to a writer that left the entry unfinished: throws; the same release uncontended succeeds; and a release whose entry was finished in the window returns normally). Whether the other providers' releases surface a refused delete is not bound by an arm — **UNVERIFIED** there |
+| F1 a completed handler's outcome is recorded despite caller cancellation | `SqlServerInboxFinalizationUnderCallerCancellationShould.NotRunTheHandlerAgain_WhenTheCallerCancelsAsTheHandlerReturns` (+ Postgres), on the scoped, lease and claim paths against the real store; the lease and claim paths are reached by hiding the store's other capabilities. The handler cancels the caller's token as it returns, the lease is expired on the row, and the message is redelivered: one handler run, a suppressed duplicate, a `Processed` row. Paired with `.NotRunTheHandler_WhenTheCallerCancelledBeforeAdmission` (a caller that cancels first still stops the handler, on every path) and `.RunAnUncancelledDispatchOnce`. RED-proven: restoring the caller's token at the lease complete, the claim mark, or the scoped store call reddens that path's arm; dropping the scoped path's link to the caller before admission reddens the before-admission arm |
+| F2 a handler's own outcome reaches the caller | `.ReportTheHandlersFailedResult_WhenTheCallerCancelsAsItReturns` and `.SurfaceTheHandlersException_WhenTheCallerCancelsAsItThrows` (every path; each also requires a retry to run the handler again), and `.SurfaceTheHandlersException_WhenTheFailureWriteNeverAnswers` (lease and claim). RED-proven on the lease path by letting a cancellation from the failure write escape; the claim path's release is not mutated |
+| F3 recording is bounded | `.ReturnWithinTheBound_WhenTheFinalizingWriteNeverAnswers` (lease and claim): the finalizing write never answers and the caller has cancelled; the dispatch returns the handler's result after `ProcessingTimeout` and not before. RED-proven by removing the bound. The scoped path's bound is not exercised by a store that hangs — **UNVERIFIED** there |
+| Refused before the handler (authentication, validation, authorization) | `.AdmitARefusedKeyLater_AfterTheRetryDrainIsExhausted` (SQL Server + Postgres, every path, refused by authorization and by validation): reads the stored row, runs the retry drain past its attempt limit, then delivers the same key allowed and requires one handler run and a `Processed` row. Measured result is in "What a message refused before its handler leaves behind" |
 
 ## Provider maturity
 
@@ -272,11 +428,11 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
 | Postgres | `INSERT … ON CONFLICT` on the composite key; `FOR UPDATE` claim-check | ✅ `IScopedTransactionalInboxStore` | ✅ held — lease CAS on `lease_expires_at` vs `NOW()`; drain read admits expired-lease `Processing` | ✅ full |
 | Oracle | `MERGE` on the composite key; `FOR UPDATE` claim-check; `BindByName` forced | dedup + claim path (see capability matrix) | ✅ held — insert-then-update lease CAS vs `SYS_EXTRACT_UTC(SYSTIMESTAMP)`; drain read admits expired-lease `Processing` | ✅ deployment-mode + isolation |
 | CosmosDb | single-partition `CreateItem` first-writer-wins (never `UpsertItem`) | ✅ transactional-batch exactly-once-state | ❌ **not held** — declares no lease protocol, so nothing fences two drains; the drain read stays `Failed`-only. Run the drain single-instance | ✅ concurrent-redelivery |
-| DynamoDb | `PutItem` first-writer-wins under an `attribute_not_exists` condition on the partition key; condition-guarded finalize | none — no `IScopedTransactionalInboxStore` seam | ❌ **not held** — declares no lease protocol, so nothing fences two drains; the drain read stays `Failed`-only. Run the drain single-instance | ✅ conformance kit (non-skipped real-infra container) |
+| DynamoDb | `PutItem` first-writer-wins under an `attribute_not_exists` condition on the partition key; condition-guarded finalize | none — no `IScopedTransactionalInboxStore` seam | ✅ held, **with a clock caveat** — conditional `UpdateItem` lease CAS on `lease_expires_at`, fenced by a random term (`lease_token`); DynamoDB has no server time in a condition expression, so expiry is compared on the caller's clock (see Known gaps); drain read admits expired-lease `Processing` | ✅ conformance kit + crashed-holder recovery (non-skipped LocalStack container) |
 | MongoDB | `FindOneAndUpdate` upsert on the composite key | transactional path requires a replica-set multi-document transaction | ✅ held — two-stage lease CAS vs the server's `$$NOW`; drain read admits expired-lease `Processing` | 🚧 isolation verified; treat transactional exactly-once as **UNVERIFIED** without a replica set |
 | Redis | Lua script (atomic read-decide-write) + leases | single-writer | ✅ held — Lua lease CAS vs the server's `TIME`; drain read admits expired-lease `Processing` | isolation + lease-reclaim verified |
-| Firestore | `CreateAsync` first-writer-wins on the composed document id (constant-prefixed, so it cannot land in the provider's reserved `__.*__` id namespace); precondition-guarded conditional finalize/delete | none — no `IScopedTransactionalInboxStore` seam | ❌ **not held** — declares no lease protocol, so nothing fences two drains; the drain read stays `Failed`-only. Run the drain single-instance | ✅ conformance + release-race (non-skipped real-infra emulator) |
-| Elasticsearch | `OpType.Create` first-writer-wins on the composed document id; `IfSeqNo`/`IfPrimaryTerm` conditional delete | none — no `IScopedTransactionalInboxStore` seam | ❌ **not held** — declares no lease protocol, so nothing fences two drains; the drain read stays `Failed`-only. Run the drain single-instance | ✅ conformance + claim-atomicity + release-race (non-skipped real-infra container) |
+| Firestore | `CreateAsync` first-writer-wins on the composed document id (constant-prefixed, so it cannot land in the provider's reserved `__.*__` id namespace); precondition-guarded conditional finalize/delete | none — no `IScopedTransactionalInboxStore` seam | ✅ held — lease start written as a server timestamp and compared, plus the lease length, against the server read time of the same snapshot; the takeover write is conditioned on that snapshot's update time and fenced by a random term; drain read admits expired-lease `Processing` | ✅ conformance + release-race + crashed-holder recovery (non-skipped real-infra emulator) |
+| Elasticsearch | `OpType.Create` first-writer-wins on the composed document id; `IfSeqNo`/`IfPrimaryTerm` conditional delete | none — no `IScopedTransactionalInboxStore` seam | ✅ held — scripted-upsert lease CAS on `leaseExpiresAt` vs the node's `System.currentTimeMillis()`, fenced by a random term; drain read admits expired-lease `Processing` | ✅ conformance + claim-atomicity + release-race + crashed-holder recovery (non-skipped real-infra container) |
 | InMemory | in-process lock + bounded dedup window | n/a (development / testing) | ✅ held — lease CAS under the store lock against the injected `TimeProvider`; drain read admits expired-lease `Processing`. Single-process only: it fences concurrent drains inside one process, which is the only scope this store has | ✅ unit |
 
 > A cell marked **UNVERIFIED** means the guarantee is *intended* but the non-skipped real-infra arm proving it
@@ -284,6 +440,19 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
 
 ## Known gaps
 
+- **The retry drain still records outcomes with the batch's cancellation: the host stopping OR the batch
+  processing timeout.** The inbox stage no longer lets a cancellation stop the record of a completed handler
+  (see "When the caller cancels after the handler returns"), but `InboxProcessor` finalizes a drained entry with
+  the batch's linked token, which is cancelled by host shutdown and also by `BatchProcessingTimeout` (5 minutes
+  by default, the same span as the drain's lease). So no shutdown is needed: a batch whose combined work outlasts
+  that timeout cancels the finalize of whichever item returns last. The cancelled finalize is then misreported as
+  a dispatch failure, its failure write is cancelled too, the entry stays under the drain's lease, and the next
+  drain after that lease expires runs the handler again. Read from the code and not measured. **UNVERIFIED** — no
+  arm exercises it.
+- **No inbox store routes by tenant shard.** Every store keeps every tenant's processing records in the one
+  database its options name, confined by the tenant column. `AddMultiTenancy` with the sharding strategy
+  refuses to start while an inbox store is registered (`ShardingRefusesSharedStoresShould.RefuseASharedInboxStore`),
+  because that strategy promises each tenant's rows are in its own shard.
 - **The Cosmos DB inbox offers no lease.** It declares the claim protocol only. A lease
   requires the expiry comparison and the write it gates to be decided in one atomic step against the
   store's own clock, because that is the only clock every competing processor agrees on. Cosmos exposes
@@ -303,6 +472,14 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
   single-committed — the claim is a first-writer-wins insert, so two processors never both finalize one
   entry. This is a liveness gap, not a correctness one. **If you need a bounded stall, choose a provider
   that declares the lease protocol** (see the provider table).
+- **The DynamoDB lease expiry is decided on the processors' clocks.** A DynamoDB condition expression has
+  no server time function, so the acquiring processor supplies both "now" and the expiry it writes. Two
+  processors whose clocks differ by `d` can see a lease end up to `d` early, and a holder still running
+  inside that window can have its entry taken over, running the handler a second time. The term is a random
+  token compared for equality, so skew never lets the earlier holder finalize or fail the successor's entry;
+  it moves only the instant of takeover. **Keep host clock skew well below the processing timeout** (NTP
+  keeps it to milliseconds). Firestore and Elasticsearch decide expiry on the store's own clock and carry no
+  such caveat.
 - **Delivery is at-least-once, not exactly-once.** The inbox makes the *committed effect* once via dedup;
   duplicate deliveries still reach the receiver and are filtered. Idempotent handlers make this correct.
 - **Context↔mode enforcement (H2) is startup-only.** The H2 guard fires via `ValidateOnStart`, which runs
@@ -314,8 +491,18 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
 - **Non-transactional `TryClaim` tombstone.** A processor that claims a message and crashes before calling
   `TryMarkAsProcessed` / `Release` leaves a Processing row behind. On the **lease** protocol the lease window
   bounds the stall and a replacement processor reclaims it. On the **claim** protocol there is no lease and no
-  reaper, so the row is stranded until an operator removes it and the message is not re-admitted; a consumer
-  that needs a bounded stall should choose a provider declaring the lease protocol.
+  reaper, so the row is stranded until an operator removes it and the message is not re-admitted. Stated
+  so that it can be shown false: for as long as an entry taken with `TryClaim` exists and is not `Processed`,
+  every `TryClaim` for its key returns `false` and every `TryAcquireLease` for its key returns `null`,
+  whatever time has passed, because the entry records no lease end for any clock to compare; it leaves that
+  state only by a write addressed to that entry (`MarkProcessed`, a failure mark, `Release`) or by deletion
+  of the entry, never by the passage of time. On Elasticsearch a `Release` that
+  was refused, or that lost every attempt, throws instead of returning, and a repeated `Release` that reaches
+  Elasticsearch removes the claim (`ElasticsearchInboxIndexFailedReadAndTransitionShould.SurfaceAReleaseElasticsearchRefused_KeepTheClaim_AndReleaseItOnTheNextAttempt`
+  asserts the refusal by claim and by lease, then the recovery); a consumer
+  that needs a bounded stall should choose a provider declaring the lease protocol. Every shipped store except
+  Cosmos DB declares it, and the middleware prefers it, so this gap is reached on Cosmos DB or by a caller
+  driving `TryClaim` directly.
 - **On a store that declares no lease protocol, two concurrently running inbox processors will both
   dispatch the same failed entry (S1).** The drain's read is a plain query, not a claim: it selects failed
   entries and dispatches them without taking a term on any of them. Where the store offers
@@ -347,6 +534,31 @@ infrastructure is present) that RED-detects a violation. Guarantee → test:
   option and the reason — a consumer never learns this from a live message failing under load. A
   builder-supplied `IMongoClient`/client factory is unprobed: that consumer owns the client's connection and
   is responsible for pointing it at a topology that supports the flag.
+
+## How long a processed message is remembered
+
+Deduplication holds only while the processed entry exists. **A redelivery that arrives after the entry is gone
+runs the handler again.** The window is a property of the store, and it is not the same on every provider:
+
+| Store | What removes a processed entry | Window |
+|---|---|---|
+| Redis | key expiry set on the terminal write | `RedisInboxOptions.DefaultTtlSeconds`, 7 days |
+| Cosmos DB | per-item time-to-live on terminal entries | `CosmosDbInboxOptions.DefaultTimeToLiveSeconds`, 7 days |
+| DynamoDB | table time-to-live on terminal entries | `DynamoDbInboxOptions.DefaultTtlSeconds`, 7 days |
+| MongoDB | TTL index on the processed timestamp, created at initialization | `MongoDbInboxOptions.DefaultTtlSeconds`, 7 days |
+| In-memory | a timer sweep | `InMemoryInboxOptions.RetentionPeriod`, 7 days |
+| SQL Server, PostgreSQL, Oracle, Firestore, Elasticsearch | **nothing, unless the host enables inbox retention** (below) or calls `IInboxStoreAdmin.CleanupAllTenantsProcessedEntriesAsync` itself | unbounded by default |
+
+Two consequences a host must act on:
+
+- **The window must be longer than the time over which the transport can redeliver a message.** The framework
+  cannot know that horizon (a broker's retention, a dead-letter redrive, a replay), so nothing checks it.
+- **On the five stores in the last row, the inbox grows without bound unless something removes entries, and
+  the retention bound a host sets for erasure is also its deduplication window.** A host that sets inbox
+  retention to one day has set deduplication to one day.
+
+In light mode (no store), the in-process deduplicator remembers a message for
+`InboxConfigurationOptions.DeduplicationExpiryHours`, 24 hours, and forgets everything when the process stops.
 
 ## Retention (GDPR right-to-erasure via bounded age)
 

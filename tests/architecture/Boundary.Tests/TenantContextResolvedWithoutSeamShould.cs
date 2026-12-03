@@ -103,6 +103,12 @@ public sealed class TenantContextResolvedWithoutSeamShould
 		// value onto ActivityContext; does not construct a store.
 		"src/Excalibur/Excalibur.A3/Audit/AuditServiceCollectionExtensions.cs",
 
+		// Hands ITenantContext to the caller's AccessToken, which captures the tenant the caller belongs
+		// to. An access token is an identity, not a store: it holds no rows and carries no [TenantOwned]
+		// contract. The registration is a factory only so that a host with no caller identity resolves no
+		// token instead of failing the container.
+		"src/Excalibur/Excalibur.A3/A3ServiceCollectionExtensions.cs",
+
 		// Sharding resolvers register ITenantStoreResolver<IEventStore>, a shard-lookup cache keyed by
 		// shard id -- not the store itself. ITenantStoreResolver<T> carries no [TenantOwned] attribute.
 		"src/Excalibur/Excalibur.EventSourcing.CosmosDb/Sharding/CosmosDbTenantShardingExtensions.cs",
@@ -145,6 +151,37 @@ public sealed class TenantContextResolvedWithoutSeamShould
 		// verify the harness itself is wired correctly, not a production registration.
 		"src/Excalibur/Excalibur.Testing.Conformance/Conformance/EventStoreConformanceTestKit.cs",
 		"src/Excalibur/Excalibur.Testing.Conformance/Conformance/SagaStoreConformanceTestKit.cs",
+
+		// Verified by reading both files, and ruled rather than assumed, because the obvious argument for
+		// these two is the one this list explicitly refuses. IEventSourcedRepository is not [TenantOwned] --
+		// that attribute marks IEventStore, IEventStoreErasure, IProjectionStore and ISnapshotStore -- but
+		// "its contract is not [TenantOwned]" is exactly the excuse the remarks above say no entry may rest
+		// on. These are admitted on a different and stronger basis:
+		//
+		// ExcaliburEventSourcingBuilder:119 constructs an EventSourcedRepository, handing it stores it
+		// RESOLVES from DI (sp.GetKeyedService<IOutboxStore>("default"), sp.GetService<ISnapshotManager>()
+		// and so on), each already attested through its own registration seam. The repository is a CONSUMER
+		// of stores, not a store. Excalibur.EventSourcing/ARCHITECTURE.md states the guarantee as "tenant
+		// confinement is a property of each store, not of the subsystem" and carries a per-store table, so
+		// the enforcement point is deliberately the store and not this file.
+		//
+		// EventSubscriptionServiceCollectionExtensions:34 hands the context to an EventSubscriptionManager,
+		// which passes it to EventStoreLiveSubscription. That type derives KeyedTenantPartition.FromContext
+		// at :129 and supplies the partition as an EXPLICIT argument on every reader call
+		// (reader.GetHeadAsync(tenant, ...)), over an IEventStore resolved by key. It constructs no store.
+		//
+		// The decisive property is the one the lying-marker rule cares about: NEITHER file emits an
+		// ITenantScopingCapability marker. The seam exists so a store cannot advertise tenant-awareness it
+		// did not receive; with no marker emitted here, there is nothing to lie. Same shape as the
+		// TieredStorage and encryption-decorator entries above -- no fresh, unattested store is constructed.
+		//
+		// Known and deliberately not hidden: EventSourcedRepository does make scoping decisions of its own
+		// (TenantScope in PendingStageKey at :109, entryTenant at :529). Those are staging and outbox
+		// correlation, and they read the SAME ITenantContext from the SAME scope as the stores they
+		// accompany, so they agree with store confinement by construction rather than by coincidence. If a
+		// future change lets the repository derive a tenant from anywhere else, this entry must be revisited.
+		"src/Excalibur/Excalibur.EventSourcing/DependencyInjection/ExcaliburEventSourcingBuilder.cs",
+		"src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSubscriptionServiceCollectionExtensions.cs",
 	};
 
 	/// <summary>

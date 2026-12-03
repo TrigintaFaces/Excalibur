@@ -56,9 +56,9 @@ cause.
 :::warning There is no ALTER script, and `AutoCreateSchema` will not save you
 Two things the startup message does not make obvious:
 
-- **`AutoCreateSchema = true` does not repair this database.** That path only creates tables that are
-  *absent*; it does not alter one that exists in an older shape. The message says so, and it is the half
-  people skip.
+- **`AutoCreateSchema = true` does not repair this database.** That path creates a table that is *absent*
+  and adds an *index* that is missing from one that exists -- but it never adds or alters a **column**, so
+  it cannot fix this. The message says so, and it is the half people skip.
 - **No incremental migration script ships for this column.** The shipped `Scripts/` directories contain
   create scripts only, and the framework does not preserve previous-version data. So the remedy the message
   points at generically does not exist for this column specifically: **re-provision the compliance schema

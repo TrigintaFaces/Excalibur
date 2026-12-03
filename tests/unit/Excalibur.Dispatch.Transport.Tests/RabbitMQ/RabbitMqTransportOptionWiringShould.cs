@@ -37,12 +37,14 @@ public sealed class RabbitMqTransportOptionWiringShould : UnitTestBase
 		// guard fires at GetRequiredKeyedService. Secure creds keep this test on its actual subject (QoS).
 		_ = services.AddRabbitMQTransport("test", rmq =>
 		{
-			_ = rmq.ConnectionString("amqp://appuser:S3cretPw0rd@localhost:5672/");
+			_ = rmq.ConnectionString("amqps://appuser:S3cretPw0rd@localhost:5672/");
 		});
 
-		// Override the transport's real IChannel with a fake (registered last so it wins resolution),
-		// so the subscriber applies QoS against the fake instead of opening a live broker connection.
-		services.AddSingleton(channel);
+		// The subscriber resolves a KEYED IChannel ("<name>:subscriber-qos"), not the unkeyed one -- it was
+		// given its own channel so per-subscriber prefetch could take effect. An unkeyed fake is therefore
+		// never consulted and the subscriber opens a live broker connection, so this arm failed on the
+		// network rather than on its subject. MUTANT: revert to services.AddSingleton(channel) -- RED.
+		services.AddKeyedSingleton<IChannel>("test:subscriber-qos", channel);
 
 		await using var provider = services.BuildServiceProvider();
 		var subscriber = provider.GetRequiredKeyedService<ITransportSubscriber>("test");

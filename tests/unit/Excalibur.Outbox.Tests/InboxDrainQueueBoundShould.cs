@@ -160,7 +160,7 @@ public sealed class InboxDrainQueueBoundShould
 					BatchTuning = { EnableBatchDatabaseOperations = false },
 				}),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				deduplicationStore: deduplicationStore,

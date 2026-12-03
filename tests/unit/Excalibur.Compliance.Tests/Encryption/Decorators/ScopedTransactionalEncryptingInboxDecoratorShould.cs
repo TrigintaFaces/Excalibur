@@ -201,7 +201,6 @@ public sealed class ScopedTransactionalEncryptingInboxDecoratorShould
 		Options.Create(new InboxConfigurationOptions { Enabled = true }),
 		store,
 		deduplicator: null,
-		new DispatchJsonSerializer(),
 		NullLogger<InboxMiddleware>.Instance);
 
 	private static async Task<IMessageResult> InvokeAsync(InboxMiddleware middleware, Func<IMessageContext, bool> handler)

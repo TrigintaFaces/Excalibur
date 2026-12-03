@@ -205,6 +205,15 @@ internal static class PositionedProjectionWriter<TProjection>
 		// of the two no-number states the row is in: the outcome does not carry that, because the store
 		// classified its refusal against a read taken at a different instant and the row may have changed
 		// since. An operator who needs it reads the projection's position, which reports it as a fact.
+		// TERMINAL for the writer: only a rebuild writes with a fencing token, and this one is stale.
+		if (result.Outcome is ProjectionAdvanceOutcome.Fenced)
+		{
+			throw new RebuildFencedException(
+				$"The write of projection '{id}' of type '{typeof(TProjection).Name}' was refused by the destination's "
+				+ "rebuild fence: a newer rebuild has cleared this destination since this rebuild acquired its lease. "
+				+ "This rebuild stopped without writing or checkpointing the page.");
+		}
+
 		if (result.Outcome is ProjectionAdvanceOutcome.Unplaceable)
 		{
 			throw new InvalidOperationException(
@@ -289,6 +298,9 @@ internal static class PositionedProjectionWriter<TProjection>
 			// own arm rather than folded into a pattern, so a future outcome cannot be absorbed into one that
 			// happens to match it and silently inherit this answer.
 			ProjectionAdvanceOutcome.Unplaceable => false,
+
+			// Terminal, handled before this method is consulted, for the same reason.
+			ProjectionAdvanceOutcome.Fenced => false,
 
 			ProjectionAdvanceOutcome.Superseded =>
 				result.CurrentPosition is { } current && current >= attemptedPosition,

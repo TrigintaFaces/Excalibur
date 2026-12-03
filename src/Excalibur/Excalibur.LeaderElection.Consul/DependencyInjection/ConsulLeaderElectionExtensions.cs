@@ -169,15 +169,20 @@ public static class ConsulLeaderElectionExtensions
 		});
 
 		// Register the factory with telemetry wrapping
+		_ = services.AddMetrics();
 		_ = services.AddSingleton<ILeaderElectionFactory>(sp =>
 		{
+			var fencing = sp.SelectClaimMintingIssuer<ConsulFencingTokenProvider>("Consul");
 			var inner = new ConsulLeaderElectionFactory(
                 sp.GetRequiredService<IOptions<ConsulLeaderElectionOptions>>(),
                 sp.GetService<IConsulClient>(),
                 sp.GetService<ILoggerFactory>(),
-                sp.GetService<IFencingTokenIssuer>(),
-                sp.GetService<IMessageFailureClassifier>());
-			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Consul");
+                fencing,
+                sp.GetService<IMessageFailureClassifier>())
+            {
+                NativeFencing = fencing as ConsulFencingTokenProvider,
+            };
+			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Consul");
 		});
 
 		// Fencing is on by default: a stalled ex-leader's writes landing after a new leader is

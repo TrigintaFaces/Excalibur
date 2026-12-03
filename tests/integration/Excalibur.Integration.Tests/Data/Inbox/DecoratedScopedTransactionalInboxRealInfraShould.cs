@@ -258,7 +258,7 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 	// interface set - the pre-fix shape then fails at RUNTIME (a test RED), which is the non-vacuity signal.
 	private static IInboxStore Decorate(string decorator, IInboxStore inner) => decorator switch
 	{
-		TelemetryDecorator => new TelemetryInboxStoreDecorator(inner),
+		TelemetryDecorator => new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory()),
 		EncryptingDecorator => new EncryptingInboxStoreDecorator(
 			inner,
 			A.Fake<IEncryptionProviderRegistry>(),
@@ -270,7 +270,6 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 		Options.Create(new InboxConfigurationOptions { Enabled = true }),
 		store,
 		deduplicator: null,
-		new DispatchJsonSerializer(),
 		NullLogger<InboxMiddleware>.Instance);
 
 	private static async Task<IMessageResult> InvokeAsync(

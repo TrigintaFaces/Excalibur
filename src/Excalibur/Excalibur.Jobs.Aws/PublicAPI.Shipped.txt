@@ -5,7 +5,7 @@ Excalibur.Jobs.Aws.AwsSchedulerJobProvider.Dispose() -> void
 Excalibur.Jobs.Aws.AwsSchedulerJobProvider.ScheduleJobAsync<TJob>(string! jobName, string! cronExpression, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Jobs.Aws.AwsSchedulerOptions
 Excalibur.Jobs.Aws.AwsSchedulerOptions.AwsSchedulerOptions() -> void
-Excalibur.Jobs.Aws.AwsSchedulerOptions.ExecutionRoleArn.get -> string!
+Excalibur.Jobs.Aws.AwsSchedulerOptions.ExecutionRoleArn.get -> string?
 Excalibur.Jobs.Aws.AwsSchedulerOptions.ExecutionRoleArn.set -> void
 Excalibur.Jobs.Aws.AwsSchedulerOptions.MaximumEventAgeInSeconds.get -> int
 Excalibur.Jobs.Aws.AwsSchedulerOptions.MaximumEventAgeInSeconds.set -> void
@@ -13,7 +13,7 @@ Excalibur.Jobs.Aws.AwsSchedulerOptions.RetryPolicyMaximumRetryAttempts.get -> in
 Excalibur.Jobs.Aws.AwsSchedulerOptions.RetryPolicyMaximumRetryAttempts.set -> void
 Excalibur.Jobs.Aws.AwsSchedulerOptions.ScheduleGroup.get -> string!
 Excalibur.Jobs.Aws.AwsSchedulerOptions.ScheduleGroup.set -> void
-Excalibur.Jobs.Aws.AwsSchedulerOptions.TargetArn.get -> string!
+Excalibur.Jobs.Aws.AwsSchedulerOptions.TargetArn.get -> string?
 Excalibur.Jobs.Aws.AwsSchedulerOptions.TargetArn.set -> void
 Excalibur.Jobs.Aws.AwsSchedulerOptions.TimeZone.get -> string!
 Excalibur.Jobs.Aws.AwsSchedulerOptions.TimeZone.set -> void

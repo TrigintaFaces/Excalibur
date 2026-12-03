@@ -20,6 +20,7 @@ namespace Excalibur.Dispatch.Transport.Abstractions;
 /// <item>20800-20899: Batch Processing</item>
 /// <item>20900-20999: Dead Letter Queue</item>
 /// <item>21000-21099: Resilience/Reconnect</item>
+/// <item>21100-21199: Inbound Pump</item>
 /// </list>
 /// </remarks>
 internal static class TransportAbstractionsEventId
@@ -593,4 +594,41 @@ internal static class TransportAbstractionsEventId
 
 	/// <summary>A reconnect backoff schedule returned a delay below the enforced floor, so the floor was used.</summary>
 	public const int SubscriberBackoffFloorApplied = 21001;
+
+	// ========================================
+	// 21100-21199: Inbound Pump
+	// ========================================
+
+	/// <summary>The inbound pump started for an endpoint.</summary>
+	public const int PumpStarted = 21100;
+
+	/// <summary>The inbound pump stopped for an endpoint.</summary>
+	public const int PumpStopped = 21101;
+
+	/// <summary>A received message carries no identity that survives redelivery, so no deduplication applies.</summary>
+	public const int PumpMessageUnkeyed = 21102;
+
+	/// <summary>A received message failed deterministically and was dead-lettered.</summary>
+	public const int PumpMessageDeadLettered = 21103;
+
+	/// <summary>A received message failed and was requeued for a later attempt.</summary>
+	public const int PumpMessageRequeued = 21104;
+
+	/// <summary>Settling a received message failed.</summary>
+	public const int PumpSettlementFailed = 21105;
+
+	/// <summary>Receiving from the transport failed.</summary>
+	public const int PumpReceiveFailed = 21106;
+
+	/// <summary>The handler's delivery was lost (lock, visibility or partition) and the message was left for redelivery.</summary>
+	public const int PumpDeliveryLost = 21107;
+
+	/// <summary>The inbox store's durable attempt count could not be read.</summary>
+	public const int PumpDurableCountUnavailable = 21108;
+
+	/// <summary>A received message with no handler was acknowledged because the endpoint is configured to acknowledge unhandled messages.</summary>
+	public const int PumpMessageUnhandledAcknowledged = 21109;
+
+	/// <summary>A received body carrying the encryption marker could not be restored; the message is marked failed.</summary>
+	public const int PayloadRestoreFailed = 21190;
 }

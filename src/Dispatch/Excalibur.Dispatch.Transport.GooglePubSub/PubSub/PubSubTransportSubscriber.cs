@@ -26,7 +26,9 @@ namespace Excalibur.Dispatch.Transport.Google;
 /// Message settlement is determined by the <see cref="MessageAction"/> returned from the handler:
 /// <list type="bullet">
 /// <item><see cref="MessageAction.Acknowledge"/> returns <see cref="SubscriberClient.Reply.Ack"/>.</item>
-/// <item><see cref="MessageAction.Reject"/> returns <see cref="SubscriberClient.Reply.Nack"/>.</item>
+/// <item><see cref="MessageAction.Reject"/> is the dead-letter outcome: it returns <see cref="SubscriberClient.Reply.Nack"/>
+/// when a dead-letter policy is configured, so the policy routes the message, and
+/// <see cref="SubscriberClient.Reply.Ack"/> (discard) when none is, so it does not redeliver forever.</item>
 /// <item><see cref="MessageAction.Requeue"/> returns <see cref="SubscriberClient.Reply.Nack"/>.</item>
 /// </list>
 /// </para>
@@ -140,8 +142,14 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 						return SubscriberClient.Reply.Ack;
 
 					case MessageAction.Reject:
-						LogMessageRejected(received.Id, Source);
-						return SubscriberClient.Reply.Nack;
+						if (PoisonPayloadSettlement.ShouldDeadLetter(_hasDeadLetterPolicy))
+						{
+							LogMessageRejected(received.Id, Source, "nacked for the dead-letter policy");
+							return SubscriberClient.Reply.Nack;
+						}
+
+						LogMessageRejected(received.Id, Source, "discarded: no dead-letter policy is configured");
+						return SubscriberClient.Reply.Ack;
 
 					case MessageAction.Requeue:
 						LogMessageRequeued(received.Id, Source);
@@ -239,9 +247,12 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 			properties[attr.Key] = attr.Value;
 		}
 
-		var messageId = !string.IsNullOrWhiteSpace(pubsubMessage.MessageId)
+		// The server-assigned id, which every redelivery of a publish keeps, else the producer's id. Only those identify
+		// the message across a redelivery; the Guid below stands in for Id alone and is never a message id.
+		var stableId = !string.IsNullOrWhiteSpace(pubsubMessage.MessageId)
 			? pubsubMessage.MessageId
-			: attributes.TryGetValue("message-id", out var mid) ? mid : Guid.NewGuid().ToString("N");
+			: attributes.TryGetValue("message-id", out var mid) && !string.IsNullOrWhiteSpace(mid) ? mid : null;
+		var messageId = stableId ?? Guid.NewGuid().ToString("N");
 
 		var contentType = attributes.TryGetValue("content-type", out var ct) ? ct : null;
 		var correlationId = attributes.TryGetValue(OutboxHeaderNames.CorrelationId, out var cid) ? cid : null;
@@ -256,6 +267,7 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 		return new TransportReceivedMessage
 		{
 			Id = messageId,
+			MessageId = stableId,
 			Body = body,
 			ContentType = contentType,
 			MessageType = messageType,
@@ -289,8 +301,8 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 	private partial void LogMessageAcknowledged(string messageId, string source);
 
 	[LoggerMessage(GooglePubSubEventId.TransportSubscriberMessageRejected, LogLevel.Warning,
-		"Pub/Sub transport subscriber: message {MessageId} rejected from {Source}")]
-	private partial void LogMessageRejected(string messageId, string source);
+		"Pub/Sub transport subscriber: message {MessageId} rejected from {Source}; {Disposition}")]
+	private partial void LogMessageRejected(string messageId, string source, string disposition);
 
 	[LoggerMessage(GooglePubSubEventId.TransportSubscriberMessageRequeued, LogLevel.Debug,
 		"Pub/Sub transport subscriber: message {MessageId} requeued from {Source}")]

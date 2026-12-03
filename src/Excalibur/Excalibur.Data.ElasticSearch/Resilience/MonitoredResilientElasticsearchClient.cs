@@ -4,6 +4,7 @@
 
 using Elastic.Clients.Elasticsearch;
 using Elastic.Transport;
+using Elastic.Transport.Extensions;
 
 using Excalibur.Data.ElasticSearch.Exceptions;
 using Excalibur.Data.ElasticSearch.Monitoring;
@@ -14,8 +15,6 @@ using Microsoft.Extensions.Options;
 using Polly.CircuitBreaker;
 
 namespace Excalibur.Data.ElasticSearch.Resilience;
-
-#pragma warning disable IL2026, IL3050, IL2075 // This class inherently uses reflection for Elasticsearch request inspection and monitoring
 
 /// <summary>
 /// Provides resilient Elasticsearch operations with comprehensive monitoring, metrics collection, and distributed tracing. This client
@@ -69,8 +68,8 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		using var monitoringContext = _monitoringService.StartOperation("search", request, indexName);
+		var indexName = Label(request.Indices);
+		using var monitoringContext = _monitoringService.StartOperation("search", nameof(SearchRequest), indexName, requestBody: () => Body(request));
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -111,9 +110,10 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		var documentId = ExtractDocumentId(request);
-		using var monitoringContext = _monitoringService.StartOperation("index", request, indexName, documentId);
+		// A request that names no index is sent to the index the client resolves for the document type.
+		var indexName = Label(request.Index ?? typeof(TDocument));
+		var documentId = Label(request.Id);
+		using var monitoringContext = _monitoringService.StartOperation("index", "IndexRequest", indexName, documentId, () => Body(request));
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -146,9 +146,9 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		var documentId = ExtractDocumentId(request);
-		using var monitoringContext = _monitoringService.StartOperation("update", request, indexName, documentId);
+		var indexName = Label(request.Index);
+		var documentId = Label(request.Id);
+		using var monitoringContext = _monitoringService.StartOperation("update", "UpdateRequest", indexName, documentId, () => Body(request));
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -184,9 +184,9 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		var documentId = ExtractDocumentId(request);
-		using var monitoringContext = _monitoringService.StartOperation("delete", request, indexName, documentId);
+		var indexName = Label(request.Index);
+		var documentId = Label(request.Id);
+		using var monitoringContext = _monitoringService.StartOperation("delete", nameof(DeleteRequest), indexName, documentId);
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -222,8 +222,8 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		using var monitoringContext = _monitoringService.StartOperation("bulk", request, indexName);
+		var indexName = Label(request.Index);
+		using var monitoringContext = _monitoringService.StartOperation("bulk", nameof(BulkRequest), indexName, requestBody: () => Body(request));
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -261,9 +261,9 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		var indexName = ExtractIndexName(request);
-		var documentId = ExtractDocumentId(request);
-		using var monitoringContext = _monitoringService.StartOperation("get", request, indexName, documentId);
+		var indexName = Label(request.Index);
+		var documentId = Label(request.Id);
+		using var monitoringContext = _monitoringService.StartOperation("get", nameof(GetRequest), indexName, documentId);
 
 		if (!_resilienceSettings.Enabled)
 		{
@@ -298,7 +298,7 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	{
 		ThrowIfDisposed();
 
-		using var monitoringContext = _monitoringService.StartOperation("health_check", new { });
+		using var monitoringContext = _monitoringService.StartOperation("health_check", "HealthRequest");
 
 		try
 		{
@@ -329,45 +329,35 @@ internal sealed class MonitoredResilientElasticsearchClient(
 	}
 
 	/// <summary>
-	/// Extracts the index name from an Elasticsearch request.
+	/// Renders the index or document identifier a request carries as the text Elasticsearch is sent, for use as
+	/// a telemetry label.
 	/// </summary>
-	/// <param name="request"> The Elasticsearch request. </param>
-	/// <returns> The index name if available, otherwise null. </returns>
-	private static string? ExtractIndexName(object request)
+	/// <param name="value"> The value the request exposes, or <see langword="null"/> when it names none. </param>
+	/// <returns>
+	/// The label, or <see langword="null"/> when the request names nothing or the client cannot resolve it. A
+	/// label that cannot be had is left out; it is never guessed, and it never fails the operation.
+	/// </returns>
+	private string? Label(IUrlParameter? value)
 	{
-		// Use reflection to extract index information since IRequest interface is no longer available
-		var requestType = request.GetType();
-		var routeValuesProperty = requestType.GetProperty("RouteValues");
-
-		if (routeValuesProperty?.GetValue(request) is IDictionary<string, object> routeValues &&
-			routeValues.TryGetValue("index", out var value))
+		if (value is null)
 		{
-			return value?.ToString();
+			return null;
 		}
 
-		return null;
-	}
-
-	/// <summary>
-	/// Extracts the document ID from an Elasticsearch request.
-	/// </summary>
-	/// <param name="request"> The Elasticsearch request. </param>
-	/// <returns> The document ID if available, otherwise null. </returns>
-	private static string? ExtractDocumentId(object request)
-	{
-		// Use reflection to extract document ID information since IRequest interface is no longer available
-		var requestType = request.GetType();
-		var routeValuesProperty = requestType.GetProperty("RouteValues");
-
-		if (routeValuesProperty?.GetValue(request) is IDictionary<string, object> routeValues &&
-			routeValues.TryGetValue("id", out var value))
+		try
 		{
-			return value?.ToString();
+			var label = value.GetString(_client.ElasticsearchClientSettings);
+			return string.IsNullOrWhiteSpace(label) ? null : label;
 		}
-
-		return null;
+		catch (Exception)
+		{
+			return null;
+		}
 	}
 
+	// The request as the client's own serializer writes it, which is what Elasticsearch receives.
+	private string Body<TRequest>(TRequest request) =>
+		_client.RequestResponseSerializer.SerializeToString(request);
 
 	/// <summary>
 	/// Builds the exception reported when the operation's own timeout budget elapses, as opposed to the caller

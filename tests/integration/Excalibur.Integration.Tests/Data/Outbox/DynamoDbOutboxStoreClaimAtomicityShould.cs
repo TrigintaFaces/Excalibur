@@ -346,6 +346,141 @@ public sealed class DynamoDbOutboxStoreClaimAtomicityShould
 		return null;
 	}
 
+	/// <summary>
+	/// LIVENESS, and the arm the others cannot stand in for. Published rows are retained, so they sit at the
+	/// old end of the partition. A claim that examines only its batch size worth of rows, oldest first, sees
+	/// nothing but published ones and returns empty, forever, while new messages wait unsent.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// RED input: a query limit applied before the published filter, with the continuation discarded. The
+	/// fixture is the state that discriminates: an empty table, or one with only unsent rows, passes either way.
+	/// </remarks>
+	[Fact]
+	public async Task ClaimAnUnsentMessage_BehindAFullBatchOfPublishedOnes()
+	{
+		const int BatchSize = 3;
+		var ct = TestContext.Current.CancellationToken;
+		var table = await CreateTableNameAsync().ConfigureAwait(false);
+		var partitionKey = new PartitionKey($"pk-{Guid.NewGuid():N}");
+		var store = await CreateStoreAsync(table, leaseTimeoutSeconds: 120).ConfigureAwait(false);
+
+		// More published rows than one batch, so no single page of the old end reaches the unsent one.
+		for (var i = 0; i < (BatchSize * 2) + 1; i++)
+		{
+			var published = CreateMessage(partitionKey.Value);
+			(await store.AddAsync(published, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+			(await store.MarkAsPublishedAsync(published.MessageId, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		}
+
+		var unsent = CreateMessage(partitionKey.Value);
+		(await store.AddAsync(unsent, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		var pending = await store.GetPendingAsync(partitionKey, BatchSize, ct).ConfigureAwait(false);
+		pending.Documents.Select(static m => m.MessageId).ShouldBe([unsent.MessageId],
+			"the pending read must find the unsent message behind the published ones");
+
+		var claimed = await store.ClaimPendingAsync(partitionKey, BatchSize, "claimant-a", ct).ConfigureAwait(false);
+		claimed.Documents.Select(static m => m.MessageId).ShouldBe([unsent.MessageId],
+			"the claim must find the unsent message behind the published ones, or the outbox never sends it");
+	}
+
+	/// <summary>
+	/// Publishing takes a message out of the pending index, and doing it again must still succeed: the second
+	/// write finds the index key already gone. RED input: an update that reads the removed key unconditionally,
+	/// which the service rejects, so a redelivered publish acknowledgement fails.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	[Fact]
+	public async Task MarkAMessagePublishedTwice_WithoutFailingTheSecondTime()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var table = await CreateTableNameAsync().ConfigureAwait(false);
+		var partitionKey = new PartitionKey($"pk-{Guid.NewGuid():N}");
+		var store = await CreateStoreAsync(table, leaseTimeoutSeconds: 120).ConfigureAwait(false);
+		var message = CreateMessage(partitionKey.Value);
+		(await store.AddAsync(message, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		(await store.MarkAsPublishedAsync(message.MessageId, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		(await store.MarkAsPublishedAsync(message.MessageId, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		(await store.GetPendingAsync(partitionKey, 10, ct).ConfigureAwait(false)).Documents.ShouldBeEmpty();
+	}
+
+	/// <summary>
+	/// A published message is ABSENT from the pending index, read straight from the index with no filter.
+	/// This is what keeps a pending read proportional to what is pending. RED input: publishing without
+	/// removing the index key, after which every poll reads the whole retained published backlog.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	[Fact]
+	public async Task TakeAPublishedMessageOutOfThePendingIndex()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var table = await CreateTableNameAsync().ConfigureAwait(false);
+		var partitionKey = new PartitionKey($"pk-{Guid.NewGuid():N}");
+		var store = await CreateStoreAsync(table, leaseTimeoutSeconds: 120).ConfigureAwait(false);
+		var published = CreateMessage(partitionKey.Value);
+		var unsent = CreateMessage(partitionKey.Value);
+		(await store.AddAsync(published, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		(await store.AddAsync(unsent, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		(await IndexEntriesAsync(table, partitionKey.Value, ct).ConfigureAwait(false)).Count.ShouldBe(2,
+			"control: both messages are in the index before either is published");
+
+		(await store.MarkAsPublishedAsync(published.MessageId, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		(await IndexEntriesAsync(table, partitionKey.Value, ct).ConfigureAwait(false)).ShouldBe([unsent.MessageId]);
+	}
+
+	/// <summary>
+	/// LIVENESS across pages. More entries than one page examines sit at the old end and are filtered out
+	/// (they are leased by another claimant); the unleased message behind them must still be claimed. RED
+	/// input: a read that stops after its first page.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	[Fact]
+	public async Task ClaimAnUnleasedMessage_BehindMoreLeasedOnesThanOnePageExamines()
+	{
+		const int Leased = 1001;
+		var ct = TestContext.Current.CancellationToken;
+		var table = await CreateTableNameAsync().ConfigureAwait(false);
+		var partitionKey = new PartitionKey($"pk-{Guid.NewGuid():N}");
+		var store = await CreateStoreAsync(table, leaseTimeoutSeconds: 600).ConfigureAwait(false);
+		for (var i = 0; i < Leased; i++)
+		{
+			(await store.AddAsync(CreateMessage(partitionKey.Value), partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		}
+
+		(await store.ClaimPendingAsync(partitionKey, Leased, "claimant-a", ct).ConfigureAwait(false)).Documents.Count.ShouldBe(Leased,
+			"control: the first claimant must hold every one of these, or nothing is filtered at the old end");
+		var unleased = CreateMessage(partitionKey.Value);
+		(await store.AddAsync(unleased, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		var claimed = await store.ClaimPendingAsync(partitionKey, 3, "claimant-b", ct).ConfigureAwait(false);
+
+		claimed.Documents.Select(static m => m.MessageId).ShouldBe([unleased.MessageId]);
+	}
+
+	// Reads the pending index directly, with no filter, so what is IN the index is observed and not inferred.
+	private async Task<List<string>> IndexEntriesAsync(string table, string partitionKeyValue, CancellationToken ct)
+	{
+		var defaults = new DynamoDbOutboxOptions();
+		using var client = new Amazon.DynamoDBv2.AmazonDynamoDBClient(
+			new Amazon.Runtime.BasicAWSCredentials("test", "test"),
+			new Amazon.DynamoDBv2.AmazonDynamoDBConfig { ServiceURL = _fixture.ServiceUrl });
+		var response = await client.QueryAsync(new Amazon.DynamoDBv2.Model.QueryRequest
+		{
+			TableName = table,
+			IndexName = defaults.CreatedAtIndexName,
+			KeyConditionExpression = $"{defaults.PartitionKeyAttribute} = :pk",
+			ExpressionAttributeValues = new Dictionary<string, Amazon.DynamoDBv2.Model.AttributeValue>
+			{
+				[":pk"] = new() { S = partitionKeyValue },
+			},
+		}, ct).ConfigureAwait(false);
+		return [.. response.Items.Select(item => item[defaults.SortKeyAttribute].S)];
+	}
+
 	private static CloudOutboxMessage CreateMessage(string partitionKeyValue) =>
 		new()
 		{

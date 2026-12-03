@@ -30,9 +30,72 @@ namespace Excalibur.Integration.Tests.TieredStorage;
 [Trait("Category", "Integration")]
 [Trait("Component", "TieredStorage")]
 [Trait("Pattern", "EventSourcing")]
-public sealed class AzureBlobColdArchiveMigrationShould
+public sealed class AzureBlobColdArchiveMigrationShould(ITestOutputHelper output)
 {
 	private static readonly KeyedTenantPartition Tenant = KeyedTenantPartition.Scoped("tenant-a");
+
+	[Fact]
+	public async Task MeasureCompleteRangeAndFullReadPaths()
+	{
+		await using var server = CreateServer();
+		await server.StartAsync();
+		foreach (var count in new[] { 100, 10_000 })
+		foreach (var migrated in new[] { false, true })
+		{
+			var layoutName = migrated ? "migrated" : "fresh";
+			var container = new BlobContainerClient(server.GetConnectionString(), $"cost-{count}-{layoutName}");
+			await container.CreateAsync();
+			var legacy = new AzureBlobColdEventStore(container, NullLogger<AzureBlobColdEventStore>.Instance);
+			var typed = new AzureBlobColdEventStore(container, NullLogger<AzureBlobColdEventStore>.Instance, ColdArchiveLayout.TypedV2);
+			var random = new Random(42);
+			var events = Enumerable.Range(0, count).Select(index =>
+			{
+				var payload = new byte[256];
+				random.NextBytes(payload);
+				return Event(index) with { EventData = payload };
+			}).ToArray();
+			if (migrated) { await legacy.WriteAsync(Tenant, "aggregate", "Order", events[..^1], CancellationToken.None); }
+			await typed.ActivateTypedLayoutAsync(CancellationToken.None);
+			if (migrated)
+			{
+				await typed.MigrateAsync(Tenant, "aggregate", "Order", CancellationToken.None);
+				await typed.WriteAsync(Tenant, "aggregate", "Order", [events[^1]], CancellationToken.None);
+			}
+			else { await typed.WriteAsync(Tenant, "aggregate", "Order", events, CancellationToken.None); }
+			const int selectedCount = 32;
+			var startVersion = count / 2;
+			async Task<(long Bytes, double Milliseconds)> MeasureAsync(bool bounded)
+			{
+				var allocated = GC.GetTotalAllocatedBytes(precise: true);
+				var started = System.Diagnostics.Stopwatch.GetTimestamp();
+				var result = bounded
+					? await typed.ReadRangeAsync(Tenant, "aggregate", "Order", startVersion - 1, startVersion + selectedCount - 1, selectedCount, CancellationToken.None)
+					: (await typed.ReadAsync(Tenant, "aggregate", "Order", CancellationToken.None)).Where(e => e.Version >= startVersion).Take(selectedCount).ToArray();
+				var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+				var bytes = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+				result.Count.ShouldBe(selectedCount);
+				for (var index = 0; index < selectedCount; index++)
+				{
+					result[index].Version.ShouldBe(startVersion + index);
+					result[index].EventId.ShouldBe(events[startVersion + index].EventId);
+					result[index].EventData.ShouldBe(events[startVersion + index].EventData);
+				}
+				return (bytes, elapsed);
+			}
+			_ = await MeasureAsync(false);
+			_ = await MeasureAsync(true);
+			_ = await MeasureAsync(false);
+			_ = await MeasureAsync(true);
+			for (var pair = 0; pair < 5; pair++)
+			{
+				var first = await MeasureAsync(pair % 2 != 0);
+				var second = await MeasureAsync(pair % 2 == 0);
+				var full = pair % 2 == 0 ? first : second;
+				var range = pair % 2 == 0 ? second : first;
+				output.WriteLine($"ArchiveReadCost rows={count} migrated={migrated} selected={selectedCount} pair={pair} fullBytes={full.Bytes} rangeBytes={range.Bytes} fullMs={full.Milliseconds:F3} rangeMs={range.Milliseconds:F3}");
+			}
+		}
+	}
 
 	[Fact]
 	public async Task RevalidateRetainedHistoryAfterAConditionalUploadConflict()
@@ -76,6 +139,8 @@ public sealed class AzureBlobColdArchiveMigrationShould
 		var legacy = new AzureBlobColdEventStore(container, NullLogger<AzureBlobColdEventStore>.Instance);
 		var typed = new AzureBlobColdEventStore(container, NullLogger<AzureBlobColdEventStore>.Instance, ColdArchiveLayout.TypedV2);
 		(await legacy.WriteAsync(Tenant, "aggregate", "Order", [Event(0), Event(2)], CancellationToken.None)).ShouldBe(0);
+		var legacyRange = legacy.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+		(await legacyRange.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 2, 2, CancellationToken.None)).Select(e => e.Version).ShouldBe([2L]);
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.ReadAsync(Tenant, "aggregate", "Order", CancellationToken.None));
 		IColdEventStoreMigration migration = legacy;
 		await migration.ActivateTypedLayoutAsync(CancellationToken.None);
@@ -85,10 +150,16 @@ public sealed class AzureBlobColdArchiveMigrationShould
 		(await typed.WriteAsync(Tenant, "aggregate", "Order", [Event(1)], CancellationToken.None)).ShouldBe(2);
 		(await typed.WriteAsync(Tenant, "aggregate", "Order", [], CancellationToken.None)).ShouldBe(-1);
 		(await typed.ReadAsync(Tenant, "aggregate", "Order", 0, CancellationToken.None)).Select(e => e.Version).ShouldBe(new long[] { 1, 2 });
+		var range = typed.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+		var selected = await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, CancellationToken.None);
+		selected.Select(e => e.Version).ShouldBe([1L]);
+		selected[0].EventData![0] = 99;
+		(await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, CancellationToken.None))[0].EventData.ShouldBe(Event(1).EventData);
 		await Should.ThrowAsync<InvalidOperationException>(() => legacy.ReadAsync(Tenant, "aggregate", "Order", CancellationToken.None));
 
 		var adapter = new AzureBlobColdArchiveMigrationStorage(container);
 		await container.GetBlobClient(adapter.GetLegacyKey(Tenant, "aggregate")).DeleteAsync();
+		await Should.ThrowAsync<InvalidOperationException>(async () => await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, CancellationToken.None));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, "aggregate", "Order", [Event(1)], CancellationToken.None));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, "aggregate", "Order", [], CancellationToken.None));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.ReadAsync(Tenant, "aggregate", "Order", 100, CancellationToken.None));

@@ -240,6 +240,7 @@ public sealed class SqlServerAuditUntenantedRangeVerificationShould : IAsyncLife
                 TableName = "AuditAnnotations"
             }),
             AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.SigningKeys(),
             tenantContext,
             EnabledTestLogger.Create<SqlServerAuditStore>());
 
@@ -273,6 +274,8 @@ public sealed class SqlServerAuditUntenantedRangeVerificationShould : IAsyncLife
                     [Outcome] INT NOT NULL,
                     [Timestamp] DATETIMEOFFSET(7) NOT NULL,
                     [ActorId] NVARCHAR(256) NOT NULL,
+                    [ActorIdHash] VARBINARY(32) NULL,
+                    [ActorIdHashKeyId] NVARCHAR(256) NULL,
                     [ActorType] NVARCHAR(50) NULL,
                     [ResourceId] NVARCHAR(256) NULL,
                     [ResourceType] NVARCHAR(100) NULL,

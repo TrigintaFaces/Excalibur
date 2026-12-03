@@ -1,14 +1,4 @@
 #nullable enable
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, System.Func<Microsoft.Data.SqlClient.SqlConnection!>!>! connectionFactory) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.EnableHealthChecks(string? name = null) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder.TransportsTableName(string! tableName) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-Excalibur.Outbox.SqlServer.OutboxBuilderSqlServerExtensions
 Excalibur.Outbox.SqlServer.Requests.CleanupSentMessagesRequest
 Excalibur.Outbox.SqlServer.Requests.CleanupSentMessagesRequest.CleanupSentMessagesRequest(string! tableName, System.DateTimeOffset olderThan, int batchSize, System.Data.IDbTransaction? transaction, int commandTimeout, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.SqlServer.Requests.CleanupTransportDeliveriesRequest
@@ -46,6 +36,8 @@ Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.CorrelationId.get -> string
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.CorrelationId.set -> void
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.CreatedAt.get -> System.DateTimeOffset
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.CreatedAt.set -> void
+Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.DeliveryCount.get -> int
+Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.DeliveryCount.set -> void
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.Destination.get -> string!
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.Destination.set -> void
 Excalibur.Outbox.SqlServer.Requests.OutboxMessageRow.DispatcherId.get -> string?
@@ -110,13 +102,26 @@ Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.ConnectionString.get 
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.ConnectionString.set -> void
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.DefaultRetentionPeriod.get -> System.TimeSpan
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.DefaultRetentionPeriod.set -> void
+Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.PayloadTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.PayloadTypeInfoResolver.set -> void
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.QualifiedTableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.SchemaName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.SchemaName.set -> void
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.SqlServerDeadLetterQueueOptions() -> void
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.TableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions.TableName.set -> void
-Excalibur.Outbox.SqlServer.SqlServerOutboxBuilderExtensions
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.CommandTimeout(System.TimeSpan timeout) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, System.Func<Microsoft.Data.SqlClient.SqlConnection!>!>! connectionFactory) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.DefaultBatchSize(int size) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.EnableHealthChecks(string? name = null) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.TransportsTableName(string! tableName) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
+Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder.UseRowLocking(bool enable = true) -> Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!
 Excalibur.Outbox.SqlServer.SqlServerOutboxOptions
 Excalibur.Outbox.SqlServer.SqlServerOutboxOptions.ApplicationName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxOptions.ApplicationName.set -> void
@@ -132,6 +137,8 @@ Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.CommandTimeoutSecond
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.CommandTimeoutSeconds.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.DefaultBatchSize.get -> int
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.DefaultBatchSize.set -> void
+Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.EnforcePartitionOrder.get -> bool
+Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.EnforcePartitionOrder.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.FailureBackoffFloorSeconds.get -> int
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.FailureBackoffFloorSeconds.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxProcessingOptions.LeaseTimeoutSeconds.get -> int
@@ -188,19 +195,20 @@ Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.OutboxTableName.get -> st
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.OutboxTableName.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.QualifiedFenceTableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.QualifiedOutboxTableName.get -> string!
+Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.QualifiedSubmissionReceiptsTableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.QualifiedTransportsTableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.SchemaName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.SchemaName.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.SqlServerOutboxTableOptions() -> void
+Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.SubmissionReceiptsTableName.get -> string!
+Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.SubmissionReceiptsTableName.set -> void
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.TransportsTableName.get -> string!
 Excalibur.Outbox.SqlServer.SqlServerOutboxTableOptions.TransportsTableName.set -> void
+Microsoft.Extensions.DependencyInjection.OutboxBuilderSqlServerExtensions
 Microsoft.Extensions.DependencyInjection.SqlServerOutboxExtensions
-static Excalibur.Outbox.SqlServer.OutboxBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Outbox.IOutboxBuilder! builder, Excalibur.Outbox.OutboxMetadataSerialization! metadataSerialization, System.Action<Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
-static Excalibur.Outbox.SqlServer.OutboxBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
-static Excalibur.Outbox.SqlServer.OutboxBuilderSqlServerExtensions.WithSqlServerDeadLetterQueue(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
-static Excalibur.Outbox.SqlServer.SqlServerOutboxBuilderExtensions.CommandTimeout(this Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder! builder, System.TimeSpan timeout) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-static Excalibur.Outbox.SqlServer.SqlServerOutboxBuilderExtensions.DefaultBatchSize(this Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder! builder, int size) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
-static Excalibur.Outbox.SqlServer.SqlServerOutboxBuilderExtensions.UseRowLocking(this Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder! builder, bool enable = true) -> Excalibur.Outbox.SqlServer.ISqlServerOutboxBuilder!
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Outbox.IOutboxBuilder! builder, Excalibur.Outbox.OutboxMetadataSerialization! metadataSerialization, System.Action<Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.SqlServer.SqlServerOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderSqlServerExtensions.WithSqlServerDeadLetterQueue(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
 static Microsoft.Extensions.DependencyInjection.SqlServerOutboxExtensions.AddSqlServerDeadLetterQueue(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Outbox.SqlServer.SqlServerDeadLetterQueueOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SqlServerOutboxExtensions.AddSqlServerOutboxStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Excalibur.Outbox.OutboxMetadataSerialization! metadataSerialization, System.Action<Excalibur.Outbox.SqlServer.SqlServerOutboxOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SqlServerOutboxExtensions.AddSqlServerOutboxStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Outbox.SqlServer.SqlServerOutboxOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

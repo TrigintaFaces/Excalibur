@@ -155,6 +155,7 @@ public sealed class AggregateBulkOperationsShould
 }
 
 #pragma warning disable CA1034
+[MessageName("TestBulkAggregate")]
 public sealed class TestBulkAggregate : AggregateRoot<string>, IAggregateSnapshotSupport
 {
 	public TestBulkAggregate(string id) => Id = id;

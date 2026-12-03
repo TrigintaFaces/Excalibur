@@ -4,7 +4,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Claims;
+using System.Security.Cryptography;
 
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Diagnostics;
@@ -28,21 +30,34 @@ namespace Excalibur.Dispatch.Middleware.Auth;
 /// <item> Supports multiple authentication schemes (Bearer, Certificate, ApiKey) </item>
 /// <item> Provides optional caching for performance </item>
 /// </list>
+/// <para>
+/// The result cache is keyed by a SHA-256 digest of the token, never the token itself, and holds at most
+/// <see cref="AuthenticationOptions.MaxCacheSize"/> entries. An entry expires at the earlier of the token's own
+/// expiry (the principal's <c>exp</c> claim, when it carries one) and <see cref="AuthenticationOptions.CacheDuration"/>
+/// after it was authenticated. A token revoked at its issuer is therefore still accepted until its entry expires:
+/// set the cache duration to the revocation latency you can tolerate, or disable caching.
+/// </para>
 /// </remarks>
 [AppliesTo(MessageKinds.Action | MessageKinds.Event)]
 public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 {
 	private static readonly ActivitySource ActivitySource = new(DispatchTelemetryConstants.ActivitySources.AuthenticationMiddleware, "1.0.0");
 
+	/// <summary> The largest value <see cref="DateTimeOffset.FromUnixTimeSeconds"/> accepts. </summary>
+	private const long MaxUnixTimeSeconds = 253_402_300_799;
+
 	private readonly AuthenticationOptions _options;
 	private readonly IAuthenticationService _authenticationService;
 	private readonly ITelemetrySanitizer _sanitizer;
 	private readonly ILogger<AuthenticationMiddleware> _logger;
+	private readonly TimeProvider _timeProvider;
 
 	/// <summary>
-	/// Simple in-memory cache for demonstration - production would use IMemoryCache.
+	/// Authentication results by token digest. Reads are lock-free; writes are serialized so the entry count
+	/// never passes <see cref="AuthenticationOptions.MaxCacheSize"/>.
 	/// </summary>
-	private readonly ConcurrentDictionary<string, (ClaimsPrincipal Principal, DateTimeOffset Expiry)> _cache = new();
+	private readonly ConcurrentDictionary<TokenDigest, (ClaimsPrincipal Principal, DateTimeOffset Expiry)> _cache = new();
+	private readonly Lock _cacheWriteLock = new();
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="AuthenticationMiddleware"/> class.
@@ -52,11 +67,13 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 	/// <param name="authenticationService"> Service for performing authentication. </param>
 	/// <param name="sanitizer"> The telemetry sanitizer for PII protection. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
+	/// <param name="timeProvider"> Optional time source for cache expiry; when null <see cref="TimeProvider.System"/> is used. </param>
 	public AuthenticationMiddleware(
 		IOptions<AuthenticationOptions> options,
 		IAuthenticationService authenticationService,
 		ITelemetrySanitizer sanitizer,
-		ILogger<AuthenticationMiddleware> logger)
+		ILogger<AuthenticationMiddleware> logger,
+		TimeProvider? timeProvider = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(authenticationService);
@@ -67,6 +84,7 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 		_authenticationService = authenticationService;
 		_sanitizer = sanitizer;
 		_logger = logger;
+		_timeProvider = timeProvider ?? TimeProvider.System;
 	}
 
 	/// <inheritdoc />
@@ -155,6 +173,11 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 			// Set authenticated principal in context
 			context.SetItem("Principal", principal);
 			context.SetItem("UserId", principal.Identity.Name);
+
+			// Tenant resolution ran before this stage: bind its tenant to the principal's tenant claim now, refusing a
+			// contradicting asserted tenant and replacing a defaulted one for the rest of the pipeline.
+			var reboundTenant = TenantClaimBinding.BindAfterAuthentication(context, principal);
+			using var tenantScope = reboundTenant is null ? null : TenantContextHolder.BeginScope(reboundTenant);
 
 			// Set up OpenTelemetry activity tags
 			SetAuthenticationActivityTags(principal);
@@ -339,17 +362,18 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 		CancellationToken cancellationToken)
 	{
 		// Check cache first
-		if (_options.EnableCaching && _cache.TryGetValue(token, out var cached))
+		var digest = _options.EnableCaching ? TokenDigest.Of(token) : default;
+		if (_options.EnableCaching && _cache.TryGetValue(digest, out var cached))
 		{
-			if (cached.Expiry > DateTimeOffset.UtcNow)
+			if (cached.Expiry > _timeProvider.GetUtcNow())
 			{
 				LogUsingCachedAuthenticationForToken();
 
 				return cached.Principal;
 			}
 
-			// Remove expired entry
-			_ = _cache.TryRemove(token, out _);
+			// Remove the expired entry, and only that one: a concurrent re-authentication may have replaced it.
+			_ = _cache.TryRemove(new KeyValuePair<TokenDigest, (ClaimsPrincipal, DateTimeOffset)>(digest, cached));
 		}
 
 		// Determine authentication scheme
@@ -369,10 +393,86 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 		// Cache successful authentication
 		if (principal != null && _options.EnableCaching)
 		{
-			_cache[token] = (principal, DateTimeOffset.UtcNow.Add(_options.CacheDuration));
+			CacheAuthentication(digest, principal);
 		}
 
 		return principal;
+	}
+
+	/// <summary>
+	/// Reads the token's own expiry from the principal's <c>exp</c> claim (seconds since the Unix epoch).
+	/// </summary>
+	/// <returns>
+	/// <see langword="null"/> when the principal carries no expiry. An expiry that is present but unreadable is
+	/// reported as already passed, so the result is not cached rather than cached past an unknown instant.
+	/// </returns>
+	private static DateTimeOffset? GetTokenExpiry(ClaimsPrincipal principal)
+	{
+		var claim = principal.FindFirst("exp");
+		if (claim is null)
+		{
+			return null;
+		}
+
+		return long.TryParse(claim.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+			&& seconds <= MaxUnixTimeSeconds
+			? DateTimeOffset.FromUnixTimeSeconds(seconds)
+			: DateTimeOffset.MinValue;
+	}
+
+	/// <summary>
+	/// Stores a successful authentication until the earlier of the token's own expiry and the cache duration.
+	/// </summary>
+	private void CacheAuthentication(TokenDigest digest, ClaimsPrincipal principal)
+	{
+		var now = _timeProvider.GetUtcNow();
+		var expiry = now.Add(_options.CacheDuration);
+		if (GetTokenExpiry(principal) is { } tokenExpiry && tokenExpiry < expiry)
+		{
+			expiry = tokenExpiry;
+		}
+
+		var maxEntries = _options.MaxCacheSize;
+		if (expiry <= now || maxEntries <= 0)
+		{
+			return;
+		}
+
+		lock (_cacheWriteLock)
+		{
+			if (_cache.Count >= maxEntries && !_cache.ContainsKey(digest))
+			{
+				MakeRoomForOneEntry(now);
+			}
+
+			_cache[digest] = (principal, expiry);
+		}
+	}
+
+	/// <summary>
+	/// Drops every expired entry; when none has expired, drops the entry closest to expiry.
+	/// </summary>
+	private void MakeRoomForOneEntry(DateTimeOffset now)
+	{
+		var removedAny = false;
+		KeyValuePair<TokenDigest, (ClaimsPrincipal Principal, DateTimeOffset Expiry)>? soonest = null;
+
+		foreach (var entry in _cache)
+		{
+			if (entry.Value.Expiry <= now)
+			{
+				removedAny |= _cache.TryRemove(entry);
+			}
+			else if (soonest is null || entry.Value.Expiry < soonest.Value.Value.Expiry)
+			{
+				soonest = entry;
+			}
+		}
+
+		if (!removedAny && soonest is { } victim)
+		{
+			_ = _cache.TryRemove(victim.Key, out _);
+		}
 	}
 
 	/// <summary>
@@ -421,5 +521,21 @@ public sealed partial class AuthenticationMiddleware : IDispatchMiddleware
 		// Delegate to authentication service
 		return await _authenticationService.AuthenticateCertificateAsync(certificateObj, cancellationToken)
 			.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// The SHA-256 digest of a token, used as the cache key so the token itself is never retained.
+	/// </summary>
+	private readonly record struct TokenDigest(ulong A, ulong B, ulong C, ulong D)
+	{
+		public static TokenDigest Of(string token)
+		{
+			// Hashed over the string's own UTF-16 bytes: the key never leaves this process, so no
+			// encoding step (and no intermediate copy of the token) is needed.
+			Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+			_ = SHA256.HashData(MemoryMarshal.AsBytes(token.AsSpan()), hash);
+			var words = MemoryMarshal.Cast<byte, ulong>(hash);
+			return new TokenDigest(words[0], words[1], words[2], words[3]);
+		}
 	}
 }

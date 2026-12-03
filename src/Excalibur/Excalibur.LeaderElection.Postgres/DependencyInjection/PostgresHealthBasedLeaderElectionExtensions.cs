@@ -98,8 +98,9 @@ public static class PostgresHealthBasedLeaderElectionExtensions
         services.TryAddSingleton(sp => new PostgresLeaderElectionFactory(
             sp.GetRequiredService<IOptions<PostgresLeaderElectionOptions>>(),
             sp.GetRequiredService<IOptions<LeaderElectionOptions>>(),
-            sp.GetRequiredService<ILoggerFactory>(), sp.GetService<IFencingTokenIssuer>(),
+            sp.GetRequiredService<ILoggerFactory>(), PostgresFencingTokenProvider.SelectIssuer(sp),
             sp.GetService<PostgresLeaderElectionContext>()));
+        PostgresLeaderElectionFactoryRegistration.Register(services);
 
         services.TryAddSingleton(sp =>
 		{
@@ -110,7 +111,7 @@ public static class PostgresHealthBasedLeaderElectionExtensions
 			var innerLogger = sp.GetRequiredService<ILogger<PostgresLeaderElection>>();
 			// Forwarded to the inner PostgresLeaderElection for fail-closed fencing-token issuance on
 			// acquisition â€” the same auto-registered provider the non-health-based path uses below.
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = PostgresFencingTokenProvider.SelectIssuer(sp);
 			return new PostgresHealthBasedLeaderElection(pgOptions, electionOptions, healthOptions, logger, innerLogger, fencingTokenProvider,
                 sp.GetService<PostgresLeaderElectionContext>());
 		});
@@ -118,10 +119,11 @@ public static class PostgresHealthBasedLeaderElectionExtensions
 		services.TryAddSingleton<IHealthBasedLeaderElection>(sp =>
 			sp.GetRequiredService<PostgresHealthBasedLeaderElection>());
 
+		_ = services.AddMetrics();
 		services.AddKeyedSingleton<ILeaderElection>("postgres", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<PostgresHealthBasedLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Postgres.HealthBased");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Postgres.HealthBased");
 		});
 		services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("postgres"));

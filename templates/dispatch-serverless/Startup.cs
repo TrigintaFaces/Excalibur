@@ -1,4 +1,6 @@
 #if (UseAws)
+using Company.DispatchServerless.Messages;
+
 using Excalibur.Dispatch.Configuration;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +32,8 @@ public static class Startup
 
         services.AddDispatch(dispatch =>
         {
-            dispatch.AddHandlersFromAssembly(typeof(Startup).Assembly);
+            // Native AOT: handlers by name from the source generator, events through the generated context.
+            dispatch.UseSourceGeneration(ServerlessJsonContext.Default);
 #if (UseKafka)
             dispatch.UseKafka(kafka =>
             {
@@ -39,13 +42,15 @@ public static class Startup
 #elif (UseRabbitMQ)
             dispatch.UseRabbitMQ(rmq =>
             {
-                rmq.ConnectionString(Environment.GetEnvironmentVariable("RABBITMQ_CONNECTION_STRING") ?? "amqp://guest:guest@localhost:5672/");
+                rmq.ConnectionString(Environment.GetEnvironmentVariable("RABBITMQ_CONNECTION_STRING")
+                    ?? throw new InvalidOperationException("RABBITMQ_CONNECTION_STRING is required."));
             });
 #elif (UseAzureServiceBus)
             dispatch.UseAzureServiceBus(asb =>
             {
                 asb.ConnectionString(Environment.GetEnvironmentVariable("AZURE_SERVICEBUS_CONNECTION_STRING")
                     ?? throw new InvalidOperationException("AZURE_SERVICEBUS_CONNECTION_STRING is required."));
+                asb.ConfigureOptions(options => options.Sender.DefaultEntityName = Environment.GetEnvironmentVariable("AZURE_SERVICEBUS_ENTITY_NAME") ?? "orders");
             });
 #elif (UseAwsSqs)
             dispatch.UseAwsSqs(sqs =>
@@ -62,7 +67,11 @@ public static class Startup
 
         services.AddAwsLambdaServerless();
 
-        return services.BuildServiceProvider();
+        // A container built without a host never starts hosted services, so the framework's
+        // fail-fast startup checks (missing handlers, authorization wiring, invalid options) would
+        // otherwise never run. ValidateStartupGates runs them now, during the cold start, so a
+        // misconfiguration fails the init phase instead of the first invocation.
+        return services.BuildServiceProvider().ValidateStartupGates();
     }
 }
 #elif (UseGcp)
@@ -94,7 +103,7 @@ public class Startup : FunctionsStartup
 
         services.AddDispatch(dispatch =>
         {
-            dispatch.AddHandlersFromAssembly(typeof(Startup).Assembly);
+            dispatch.AddDiscoveredHandlers();
 #if (UseKafka)
             dispatch.UseKafka(kafka =>
             {
@@ -103,13 +112,15 @@ public class Startup : FunctionsStartup
 #elif (UseRabbitMQ)
             dispatch.UseRabbitMQ(rmq =>
             {
-                rmq.ConnectionString(Environment.GetEnvironmentVariable("RABBITMQ_CONNECTION_STRING") ?? "amqp://guest:guest@localhost:5672/");
+                rmq.ConnectionString(Environment.GetEnvironmentVariable("RABBITMQ_CONNECTION_STRING")
+                    ?? throw new InvalidOperationException("RABBITMQ_CONNECTION_STRING is required."));
             });
 #elif (UseAzureServiceBus)
             dispatch.UseAzureServiceBus(asb =>
             {
                 asb.ConnectionString(Environment.GetEnvironmentVariable("AZURE_SERVICEBUS_CONNECTION_STRING")
                     ?? throw new InvalidOperationException("AZURE_SERVICEBUS_CONNECTION_STRING is required."));
+                asb.ConfigureOptions(options => options.Sender.DefaultEntityName = Environment.GetEnvironmentVariable("AZURE_SERVICEBUS_ENTITY_NAME") ?? "orders");
             });
 #elif (UseAwsSqs)
             dispatch.UseAwsSqs(sqs =>

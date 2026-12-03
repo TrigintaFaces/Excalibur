@@ -19,7 +19,6 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 {
 	private readonly IProvisioningStore _provisioningStore = A.Fake<IProvisioningStore>();
 	private readonly IGrantStore _grantStore = A.Fake<IGrantStore>();
-	private readonly ISoDEvaluator _sodEvaluator = A.Fake<ISoDEvaluator>();
 	private readonly ProvisioningCompletionService _sut;
 
 	private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
@@ -28,8 +27,7 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 	{
 		_sut = new ProvisioningCompletionService(
 			_provisioningStore,
-			_grantStore,
-			_sodEvaluator,
+			Scopes.Over(_grantStore),
 			NullLogger<ProvisioningCompletionService>.Instance);
 	}
 
@@ -56,8 +54,6 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 			.Returns(summary);
 		A.CallTo(() => _grantStore.GrantExistsAsync("user-1", A<string>._, "Role", "Admin", A<CancellationToken>._))
 			.Returns(false);
-		A.CallTo(() => _sodEvaluator.EvaluateHypotheticalAsync("user-1", "Admin", "Role", A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<SoDConflict>>([]));
 
 		// Act
 		var result = await _sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
@@ -95,8 +91,6 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 			.Returns(summary);
 		A.CallTo(() => _grantStore.GrantExistsAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(false);
-		A.CallTo(() => _sodEvaluator.EvaluateHypotheticalAsync(A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<SoDConflict>>([]));
 
 		var result = await _sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
 
@@ -114,8 +108,6 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 			.Returns(summary);
 		A.CallTo(() => _grantStore.GrantExistsAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(false);
-		A.CallTo(() => _sodEvaluator.EvaluateHypotheticalAsync(A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<SoDConflict>>([]));
 
 		await _sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
 
@@ -187,43 +179,21 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 			.Returns(summary);
 		A.CallTo(() => _grantStore.GrantExistsAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(false);
-		A.CallTo(() => _sodEvaluator.EvaluateHypotheticalAsync("user-1", "Admin", "Role", A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<SoDConflict>>(
+		// Separation of duties is enforced by the grant write; a refused write fails the request.
+		A.CallTo(() => _grantStore.SaveGrantAsync(A<Grant>._, A<CancellationToken>._))
+			.Throws(new SoDViolationException("refused",
 				[new SoDConflict("policy-1", "user-1", "Admin", "Finance", DateTimeOffset.UtcNow, SoDSeverity.Violation)]));
 
 		var result = await _sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
 
 		result.ShouldBeFalse();
-		A.CallTo(() => _grantStore.SaveGrantAsync(A<Grant>._, A<CancellationToken>._))
-			.MustNotHaveHappened();
+		A.CallTo(() => _provisioningStore.SaveRequestAsync(
+			A<ProvisioningRequestSummary>.That.Matches(s => s.Status == ProvisioningRequestStatus.Provisioned),
+			A<CancellationToken>._)).MustNotHaveHappened();
 		// Should mark as Failed
 		A.CallTo(() => _provisioningStore.SaveRequestAsync(
 			A<ProvisioningRequestSummary>.That.Matches(s => s.Status == ProvisioningRequestStatus.Failed),
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
-	}
-
-	#endregion
-
-	#region Null SoD Evaluator
-
-	[Fact]
-	public async Task SkipSoDCheck_WhenEvaluatorIsNull()
-	{
-		var sut = new ProvisioningCompletionService(
-			_provisioningStore, _grantStore, null,
-			NullLogger<ProvisioningCompletionService>.Instance);
-
-		var summary = MakeApprovedSummary();
-		A.CallTo(() => _provisioningStore.GetRequestAsync("req-1", A<CancellationToken>._))
-			.Returns(summary);
-		A.CallTo(() => _grantStore.GrantExistsAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
-			.Returns(false);
-
-		var result = await sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
-
-		result.ShouldBeTrue();
-		A.CallTo(() => _grantStore.SaveGrantAsync(A<Grant>._, A<CancellationToken>._))
-			.MustHaveHappenedOnceExactly();
 	}
 
 	#endregion
@@ -239,8 +209,6 @@ public sealed class ProvisioningCompletionServiceShould : UnitTestBase
 			.Returns(summary);
 		A.CallTo(() => _grantStore.GrantExistsAsync(A<string>._, "tenant-A", A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(false);
-		A.CallTo(() => _sodEvaluator.EvaluateHypotheticalAsync(A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<SoDConflict>>([]));
 
 		await _sut.CompleteProvisioningAsync("req-1", CancellationToken.None);
 

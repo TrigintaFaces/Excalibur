@@ -61,7 +61,7 @@ public sealed class PostgresAuditStoreConformanceTests : AuditStoreConformanceTe
 
         return new PostgresAuditStore(
             Microsoft.Extensions.Options.Options.Create(options),
-            AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
             new AmbientAuditTenantContext(),
             EnabledTestLogger.Create<PostgresAuditStore>());
     }
@@ -142,6 +142,21 @@ public sealed class PostgresAuditStoreConformanceTests : AuditStoreConformanceTe
     public Task VerifyChainIntegrityAsync_IntactTrailInterleavingTwoTenants_ShouldReportVerified_Test() =>
         VerifyChainIntegrityAsync_IntactTrailInterleavingTwoTenants_ShouldReportVerified();
 
+    /// <summary>A second instance over the same records: another store over the same table.</summary>
+    protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => CreateStore();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations_Test() =>
+        VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified_Test() =>
+        VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange_Test() =>
+        VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange();
+
     protected override IAuditStore CreateStore()
     {
         var options = new PostgresAuditOptions
@@ -154,7 +169,7 @@ public sealed class PostgresAuditStoreConformanceTests : AuditStoreConformanceTe
 
         return new PostgresAuditStore(
             Microsoft.Extensions.Options.Options.Create(options),
-            AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
             // No ambient context — see the SqlServer companion. The arms assert the partition an
             // ambient-less caller resolves to; supplying a tenant here would test the fixture.
             tenantContext: new TestTenantContext(TenantScope.UntenantedSentinel),
@@ -210,6 +225,8 @@ public sealed class PostgresAuditStoreConformanceTests : AuditStoreConformanceTe
                 outcome                 INT          NOT NULL,
                 timestamp               TIMESTAMPTZ  NOT NULL,
                 actor_id                VARCHAR(256) NOT NULL,
+                actor_id_hash           BYTEA,
+                actor_id_hash_key_id    TEXT,
                 actor_type              VARCHAR(50),
                 resource_id             VARCHAR(256),
                 resource_type           VARCHAR(100),
@@ -275,10 +292,14 @@ public sealed class PostgresAuditStoreConformanceTests : AuditStoreConformanceTe
     public Task QueryAsync_ByActorId_ShouldFilter_Test() =>
         QueryAsync_ByActorId_ShouldFilter();
 
-    /// <summary>Kit arm <c>QueryAsync_Pagination_ShouldRespectSkipAndMaxResults</c>, exercised against real Postgres.</summary>
+    /// <summary>Kit arm <c>QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce</c>, exercised against real Postgres.</summary>
     [Fact]
-    public Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults_Test() =>
-        QueryAsync_Pagination_ShouldRespectSkipAndMaxResults();
+    public Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce_Test() =>
+        QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce();
+
+    [Fact]
+    public Task QueryAsync_TiedTimestamps_ShouldOrderTotally_Test() =>
+    	QueryAsync_TiedTimestamps_ShouldOrderTotally();
 
     /// <summary>Kit arm <c>CountAsync_WithFilters_ShouldReturnCount</c>, exercised against real Postgres.</summary>
     [Fact]

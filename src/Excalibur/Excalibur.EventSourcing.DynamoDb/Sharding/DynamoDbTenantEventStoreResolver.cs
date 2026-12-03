@@ -39,6 +39,7 @@ internal sealed class DynamoDbTenantEventStoreResolver : ITenantStoreResolver<IE
 	private readonly ILoggerFactory _loggerFactory;
 	private readonly DynamoDbEventStoreOptions _defaultOptions;
 	private readonly ITenantContext _tenantContext;
+
 	private readonly Func<AmazonDynamoDBConfig, IAmazonDynamoDB> _clientFactory;
 	private readonly Func<AmazonDynamoDBStreamsConfig, IAmazonDynamoDBStreams> _streamsFactory;
 

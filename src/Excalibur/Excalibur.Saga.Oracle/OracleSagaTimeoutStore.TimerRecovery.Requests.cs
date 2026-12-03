@@ -89,9 +89,11 @@ internal static class OracleSagaTimerRecoveryRequests
         var counts = (await ReadRecoveryAsync(connection, transaction,
             "SELECT (SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER=:Owner AND OBJECT_NAME=:Payload AND OBJECT_TYPE='TABLE'),"
             + "(SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER=:Owner AND TABLE_NAME IN ('SAGATIMERRECOVERYTARGETS','SAGATIMERRECOVERYSCOPES','SAGATIMERRECOVERYTIMERS','SAGATIMERRECOVERYTOKENS','SAGATIMERRECOVERYRESULTS')),"
-            + "(SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER=:Owner AND TABLE_NAME=:Payload AND COLUMN_NAME IN ('OWNEDINCARNATIONID','OWNEDGENERATION','OWNEDSTATETYPE','RECOVERYSAGAGUID')) FROM DUAL",
+            + "(SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER=:Owner AND TABLE_NAME=:Payload AND COLUMN_NAME IN ('OWNEDINCARNATIONID','OWNEDGENERATION','OWNEDSTATETYPE','RECOVERYSAGAGUID')),"
+            + "(SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER=:Owner AND TABLE_NAME='SAGATIMERRECOVERYSCOPES' AND COLUMN_NAME IN ('PRUNEDTHROUGH','RETIREDINCARNATIONID','RETIREDTOKEN')) FROM DUAL",
             [Text("Owner", target.Owner, 128), Text("Payload", target.Table, 128)],
-            reader => (Direct: RecoveryLong(reader, 0), Tables: RecoveryLong(reader, 1), Columns: RecoveryLong(reader, 2)), cancellationToken).ConfigureAwait(false)).Single();
+            reader => (Direct: RecoveryLong(reader, 0), Tables: RecoveryLong(reader, 1), Columns: RecoveryLong(reader, 2), Pruning: RecoveryLong(reader, 3)),
+            cancellationToken).ConfigureAwait(false)).Single();
         if (counts.Direct != 1)
         { throw new InvalidOperationException("Oracle timer recovery requires the selected direct payload table, not a view or synonym."); }
         // Shared metadata does not enroll an unrelated selected payload table. However a
@@ -111,6 +113,8 @@ internal static class OracleSagaTimerRecoveryRequests
         }
         if (counts.Tables != 5 || counts.Columns != 4)
         { throw new InvalidOperationException("Apply the complete Oracle 03 ordinary timer recovery schema for the selected table."); }
+        if (counts.Pruning != 3)
+        { throw new InvalidOperationException("The Oracle timer recovery schema predates receiver pruning. Re-run 03-SagaTimerRecovery.sql, which upgrades an existing schema."); }
         return true;
     }
     internal static async Task<Guid> RequireRecoveryTargetAsync(OracleConnection connection, OracleTransaction transaction,
@@ -131,7 +135,7 @@ internal static class OracleSagaTimerRecoveryRequests
         RecoveryTargetBinding target, Guid selected, SagaTimerRecoveryDomain domain, CancellationToken cancellationToken)
     {
         var rows = await ReadRecoveryAsync(connection, transaction,
-            $"SELECT ScopeId,TenantBytes,SagaGuid,Token,IncarnationId,SequenceNumber,MutationRevision,StateType,BatchId,ExpectedFence,ObservedRevision,Digest,CancelAllThrough,CancelAllRevision FROM {target.Scopes} WHERE TargetId=:Target AND TenantKey=:TenantKey AND SagaGuid=:Saga FOR UPDATE",
+            $"SELECT ScopeId,TenantBytes,SagaGuid,Token,IncarnationId,SequenceNumber,MutationRevision,StateType,BatchId,ExpectedFence,ObservedRevision,Digest,CancelAllThrough,CancelAllRevision,PrunedThrough,RetiredIncarnationId,RetiredToken FROM {target.Scopes} WHERE TargetId=:Target AND TenantKey=:TenantKey AND SagaGuid=:Saga FOR UPDATE",
             [Raw("Target", selected), Binary("TenantKey", RecoveryKey(domain.TenantId)), Raw("Saga", domain.SagaId)], reader =>
             {
                 if (!((byte[])reader.GetValue(1)).AsSpan().SequenceEqual(RecoveryBytes(domain.TenantId)))
@@ -139,7 +143,8 @@ internal static class OracleSagaTimerRecoveryRequests
                 return new RecoveryScopeRow(RecoveryGuid(reader, 0), selected, domain.TenantId, RecoveryGuid(reader, 2),
                     RecoveryGuid(reader, 3), RecoveryGuid(reader, 4), RecoveryLong(reader, 5), RecoveryLong(reader, 6), NullableRecoveryText(reader, 7),
                     NullableRecoveryGuid(reader, 8), NullableRecoveryGuid(reader, 9), reader.IsDBNull(10) ? null : RecoveryLong(reader, 10),
-                    reader.IsDBNull(11) ? [] : (byte[])reader.GetValue(11), RecoveryLong(reader, 12), RecoveryLong(reader, 13));
+                    reader.IsDBNull(11) ? [] : (byte[])reader.GetValue(11), RecoveryLong(reader, 12), RecoveryLong(reader, 13),
+                    RecoveryLong(reader, 14), NullableRecoveryGuid(reader, 15), NullableRecoveryGuid(reader, 16));
             }, cancellationToken).ConfigureAwait(false);
         return rows.SingleOrDefault();
     }
@@ -190,6 +195,79 @@ internal static class OracleSagaTimerRecoveryRequests
                 Raw("Batch", journal.BatchId), Raw("Expected", journal.ExpectedFence), Number("Observed", journal.ObservedRevision), Binary("Digest", digest), Raw("Scope", scope)], cancellationToken).ConfigureAwait(false);
         _ = await ExecuteRecoveryAsync(connection, transaction, $"DELETE FROM {target.Results} WHERE ScopeId=:Scope", [Raw("Scope", scope)], cancellationToken).ConfigureAwait(false);
     }
+    /// <summary>
+    /// Records a fence rotation: the replaced incarnation, and the retired tokens a journal of it can still present
+    /// (its own and the one its first journal observed). Every older retired token is removed.
+    /// </summary>
+    internal static async Task RotateRecoveryRetirementAsync(OracleConnection connection, OracleTransaction transaction,
+        RecoveryTargetBinding target, RecoveryScopeRow scope, CancellationToken cancellationToken)
+    {
+        if (scope.RetiredToken is { } previous)
+        {
+            _ = await ExecuteRecoveryAsync(connection, transaction,
+                $"DELETE FROM {target.Tokens} WHERE ScopeId=:Scope AND Token<>:Retiring AND Token<>:Previous",
+                [Raw("Scope", scope.Id), Raw("Retiring", scope.Token), Raw("Previous", previous)], cancellationToken).ConfigureAwait(false);
+        }
+        _ = await ExecuteRecoveryAsync(connection, transaction,
+            $"UPDATE {target.Scopes} SET RetiredToken=:Retiring,RetiredIncarnationId=:Incarnation,PrunedThrough=0 WHERE ScopeId=:Scope",
+            [Raw("Retiring", scope.Token), new("Incarnation", OracleDbType.Raw, scope.Incarnation == Guid.Empty ? null : scope.Incarnation.ToByteArray(), 16),
+                Raw("Scope", scope.Id)], cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes the authority the recovery fence dominates, after a batch applied: a tracked timer with no payload row
+    /// whose delivery is obsolete forever (cancelled or consumed in an earlier batch, or of the replaced incarnation),
+    /// and a cancellation-only row below the observed revision of that batch. Records the highest pruned batch.
+    /// </summary>
+    internal static async Task PruneRecoveryAuthorityAsync(OracleConnection connection, OracleTransaction transaction,
+        RecoveryTargetBinding target, Guid scopeId, SagaTimerRecoveryJournal journal, CancellationToken cancellationToken)
+    {
+        var fence = (await ReadRecoveryAsync(connection, transaction,
+            $"SELECT CancelAllThrough,RetiredIncarnationId,PrunedThrough FROM {target.Scopes} WHERE ScopeId=:Scope",
+            [Raw("Scope", scopeId)], reader => (CancelAll: RecoveryLong(reader, 0), Retired: NullableRecoveryGuid(reader, 1), Pruned: RecoveryLong(reader, 2)),
+            cancellationToken).ConfigureAwait(false)).Single();
+        var rows = await ReadRecoveryAsync(connection, transaction,
+            $"SELECT IdKey,IdBytes,Tracked,IncarnationId,SequenceNumber,CreatedRevision,IsCancelled,CancelThrough FROM {target.Timers} WHERE ScopeId=:Scope",
+            [Raw("Scope", scopeId)], reader => (Key: (byte[])reader.GetValue(0), Id: RecoveryText((byte[])reader.GetValue(1)), Tracked: RecoveryLong(reader, 2) == 1,
+                Incarnation: NullableRecoveryGuid(reader, 3), Sequence: reader.IsDBNull(4) ? (long?)null : RecoveryLong(reader, 4), Created: RecoveryLong(reader, 5),
+                Cancelled: RecoveryLong(reader, 6) == 1, Through: RecoveryLong(reader, 7)), cancellationToken).ConfigureAwait(false);
+        var pruned = fence.Pruned;
+        var changed = false;
+        foreach (var row in rows)
+        {
+            bool dominated;
+            if (row.Tracked)
+            {
+                dominated = row.Incarnation == journal.IncarnationId
+                    ? row.Sequence < journal.Sequence && (row.Cancelled || row.Created <= Math.Max(row.Through, fence.CancelAll))
+                    : fence.Retired is { } retired && row.Incarnation == retired;
+                // A payload row still references it (a pending, claimed or held timer): never pruned. Matched by the
+                // exact timeout identity across the payload table, which is unique there, not by a tenant filter.
+                if (dominated)
+                {
+                    var ids = await ReadRecoveryAsync(connection, transaction, $"SELECT TimeoutId FROM {target.Payload} WHERE TimeoutId=:Id",
+                        [Text("Id", row.Id, 450)], reader => reader.GetString(0), cancellationToken).ConfigureAwait(false);
+                    if (ids.Any(id => string.Equals(id, row.Id, StringComparison.Ordinal))) { continue; }
+                }
+                if (dominated && row.Incarnation == journal.IncarnationId && row.Sequence is { } sequence && sequence > pruned)
+                { pruned = sequence; changed = true; }
+            }
+            else
+            {
+                // A cancellation-only row; atomic-profile rows carry no cancellation fence and are never reached.
+                dominated = row.Cancelled && row.Through >= 0 && row.Through < journal.ObservedRevision && row.Created <= row.Through;
+            }
+            if (!dominated) { continue; }
+            _ = await ExecuteRecoveryAsync(connection, transaction, $"DELETE FROM {target.Timers} WHERE ScopeId=:Scope AND IdKey=:IdKey",
+                [Raw("Scope", scopeId), Binary("IdKey", row.Key)], cancellationToken).ConfigureAwait(false);
+        }
+        if (changed)
+        {
+            _ = await ExecuteRecoveryAsync(connection, transaction, $"UPDATE {target.Scopes} SET PrunedThrough=:Pruned WHERE ScopeId=:Scope",
+                [Number("Pruned", pruned), Raw("Scope", scopeId)], cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     internal static async Task WriteRecoveryResultAsync(OracleConnection connection, OracleTransaction transaction, RecoveryTargetBinding target,
         Guid scope, SagaTimerRecoveryIntentResult result, CancellationToken cancellationToken)
     {

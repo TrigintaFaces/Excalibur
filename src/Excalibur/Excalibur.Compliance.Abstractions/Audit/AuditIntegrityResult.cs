@@ -122,6 +122,101 @@ public sealed record AuditIntegrityResult
 	public bool IsHashChained { get; private init; }
 
 	/// <summary>
+	/// Gets the write position of the earliest record this verification examined.
+	/// </summary>
+	/// <value>
+	/// The lowest <see cref="AuditEventId.SequenceNumber"/> among the records examined, or
+	/// <see langword="null"/> when nothing was examined or the store does not report positions.
+	/// </value>
+	/// <remarks>
+	/// Read together with <see cref="LastSequenceNumber"/> and <see cref="CoveredAsOf"/>. The three state
+	/// what the result attests to, which is narrower than the window that was asked for: see
+	/// <see cref="WithCoverage"/>.
+	/// </remarks>
+	public long? FirstSequenceNumber { get; private init; }
+
+	/// <summary>
+	/// Gets the write position of the latest record this verification examined.
+	/// </summary>
+	/// <value>
+	/// The highest <see cref="AuditEventId.SequenceNumber"/> among the records examined, or
+	/// <see langword="null"/> when nothing was examined or the store does not report positions.
+	/// </value>
+	/// <remarks>
+	/// A record at a later position was not examined, whatever its timestamp. On a log that is being
+	/// written, records are appended behind this position while the verification runs; they belong to the
+	/// next verification, not to this one.
+	/// </remarks>
+	public long? LastSequenceNumber { get; private init; }
+
+	/// <summary>
+	/// Gets the instant as of which the examined range is complete.
+	/// </summary>
+	/// <value>
+	/// The instant, by the verifying process's clock, at which the verification began reading the store, or
+	/// <see langword="null"/> when nothing was examined or the store does not report it.
+	/// </value>
+	/// <remarks>
+	/// Every record that had been committed before this instant, at a position from
+	/// <see cref="FirstSequenceNumber"/> to <see cref="LastSequenceNumber"/>, in the chains the store
+	/// verifies, was examined. A record committed after it was not necessarily examined even when its
+	/// position lies inside that range: positions are assigned when a record is written and a record
+	/// becomes visible when it is committed, so a write in progress can hold a position the verification
+	/// passed over.
+	/// </remarks>
+	public DateTimeOffset? CoveredAsOf { get; private init; }
+
+	/// <summary>
+	/// Returns this result with a statement of which records it examined.
+	/// </summary>
+	/// <param name="firstSequenceNumber">The write position of the earliest record examined.</param>
+	/// <param name="lastSequenceNumber">The write position of the latest record examined.</param>
+	/// <param name="coveredAsOf">The instant at which the verification began reading the store.</param>
+	/// <returns>A copy of this result carrying the three values.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when <see cref="Outcome"/> is <see cref="AuditIntegrityOutcome.NoEventsInScope"/>. A
+	/// verification that examined nothing has no range to state.
+	/// </exception>
+	/// <exception cref="ArgumentOutOfRangeException">
+	/// Thrown when <paramref name="firstSequenceNumber"/> is greater than
+	/// <paramref name="lastSequenceNumber"/>.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Called by an audit store once it knows what it read. A result is evidence, and evidence must say what
+	/// it is evidence of: the window a caller asks for is a request, and on a log that is being written the
+	/// records actually examined are a subset of it. A clean result attests that no record in the stated
+	/// range, committed before the stated instant, was altered, removed, inserted or reordered.
+	/// </para>
+	/// <para>
+	/// It does not attest to records appended after the verification began, and it cannot attest that the
+	/// stated last position is still the end of the log: the newest records of a chain, removed together
+	/// with nothing written after them, leave nothing behind for a later verification to find. Detecting
+	/// that takes a copy of the log's head kept where its writer cannot reach.
+	/// </para>
+	/// </remarks>
+	public AuditIntegrityResult WithCoverage(
+		long firstSequenceNumber,
+		long lastSequenceNumber,
+		DateTimeOffset coveredAsOf)
+	{
+		if (Outcome == AuditIntegrityOutcome.NoEventsInScope)
+		{
+			throw new InvalidOperationException(
+				"A verification that examined no audit events has no examined range to state.");
+		}
+
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(firstSequenceNumber, lastSequenceNumber);
+
+		return this with
+		{
+			FirstSequenceNumber = firstSequenceNumber,
+			LastSequenceNumber = lastSequenceNumber,
+			CoveredAsOf = coveredAsOf
+		};
+	}
+
+	/// <summary>
 	/// Creates a result recording that every event in the window was examined and the hash chain held.
 	/// </summary>
 	/// <param name="eventsVerified">

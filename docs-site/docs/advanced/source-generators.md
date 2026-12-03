@@ -44,13 +44,11 @@ The principal generators bundled in the `Excalibur.Dispatch` package are:
 
 | Generator | Purpose | Output File |
 |-----------|---------|-------------|
-| [`HandlerRegistrySourceGenerator`](#handlerregistrysourcegenerator) | Discovers, registers, and resolves handlers; generates `AddDiscoveredHandlers()` | `PrecompiledHandlerRegistry.g.cs`, `PrecompiledHandlerMetadata.g.cs`, `GeneratedHandlerRegistrationExtensions.g.cs`, `GeneratedHandlerActivatorRegistrations.g.cs`, `PrecompiledDirectActionDispatch.g.cs` |
+| [`HandlerRegistrySourceGenerator`](#handlerregistrysourcegenerator) | Discovers handlers; registers their typed invokers; generates `AddDiscoveredHandlers()` | `GeneratedHandlerRegistrationExtensions.g.cs`, `GeneratedHandlerActivatorRegistrations.g.cs`, `PrecompiledDirectActionDispatch.g.cs` |
 | [`DispatchActionExtensionGenerator`](#dispatchactionextensiongenerator) | Typed dispatch with `TResponse` inference | `TypedDispatchExtensions.g.cs` |
 | [`HandlerInvokerSourceGenerator`](#handlerinvokersourcegenerator) | AOT-compatible handler/message invoker registrations | `HandlerInvokerRegistry.g.cs` |
 | [`MessageTypeSourceGenerator`](#messagetypesourcegenerator) | Preserves discovered message types from trimming | `GeneratedMessageTypeRegistrations.g.cs` |
-| [`StaticPipelineGenerator`](#staticpipelinegenerator) | Dispatcher call-site forwarding | `StaticPipelines.g.cs` |
 | [`MiddlewareDecompositionAnalyzer`](#middlewaredecompositionanalyzer) | Middleware analysis | `MiddlewareDecomposition.g.cs` |
-| [`CachePolicySourceGenerator`](#cachepolicysourcegenerator) | Cache policy registration | `CacheInfoRegistry.g.cs` |
 | [`JsonSerializationSourceGenerator`](#jsonserializationsourcegenerator) | Message type metadata for AOT serialization | `DiscoveredMessageTypeRegistry.g.cs`, `DiscoveredMessageTypeMetadata.g.cs` |
 | [`MessageResultExtractorGenerator`](#messageresultextractorgenerator) | AOT result factory (no reflection) | `ResultFactoryRegistry.g.cs` |
 | [`ServiceRegistrationSourceGenerator`](#serviceregistrationsourcegenerator) | DI service registration | `GeneratedServiceCollectionExtensions.g.cs` |
@@ -86,39 +84,15 @@ Discovers all handler implementations at compile time and generates registration
 **Generated Output:**
 
 ```csharp
-// PrecompiledHandlerRegistry.g.cs
-internal static class PrecompiledHandlerRegistry
-{
-    public static void RegisterAll(IHandlerRegistry registry)
-    {
-        registry.Register(typeof(CreateOrderCommand), typeof(CreateOrderHandler), false);
-        registry.Register(typeof(GetOrderQuery), typeof(GetOrderHandler), true);
-    }
-
-    // AOT handler resolution — switch expression, zero reflection
-    public static Type? ResolveHandlerType(Type messageType)
-    {
-        return messageType switch
-        {
-            Type t when t == typeof(global::MyApp.CreateOrderCommand)
-                => typeof(global::MyApp.CreateOrderHandler),
-            Type t when t == typeof(global::MyApp.GetOrderQuery)
-                => typeof(global::MyApp.GetOrderHandler),
-            _ => null
-        };
-    }
-
-    // AOT handler creation via DI — no Type.GetType() or assembly scanning
-    public static object? CreateHandler(Type messageType, IServiceProvider provider)
-    {
-        ArgumentNullException.ThrowIfNull(provider);
-        var handlerType = ResolveHandlerType(messageType);
-        return handlerType is not null ? provider.GetRequiredService(handlerType) : null;
-    }
-
-    public static int HandlerCount => 2;
-}
+// PrecompiledDirectActionDispatch.g.cs (module initializer excerpt)
+PrecompiledDirectDispatchRegistry.RegisterActionHandler<global::MyApp.CreateOrderCommand, global::MyApp.CreateOrderHandler>();
+PrecompiledDirectDispatchRegistry.RegisterActionHandler<global::MyApp.GetOrderQuery, global::MyApp.GetOrderHandler, global::MyApp.OrderDto>();
+PrecompiledDirectDispatchRegistry.RegisterEventHandler<global::MyApp.OrderCreated, global::MyApp.SendConfirmation>();
 ```
+
+Each call registers one closed, typed invoker for a (message, handler) pair. The dispatcher builds that
+handler's plan from it under JIT and Native AOT alike, so a discovered handler never falls back to the
+untyped invoker and needs no runtime code generation.
 
 The generator also emits a `GeneratedHandlerRegistrationExtensions` class with an `AddDiscoveredHandlers()` extension method on `IDispatchBuilder`. This is the **preferred AOT-safe registration path** — zero reflection, zero assembly scanning:
 
@@ -127,6 +101,17 @@ services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
 ```
 
 `AddDiscoveredHandlers()` replaces the reflection-based `AddHandlersFromAssembly()` for AOT scenarios. The reflection fallback remains available for JIT-compiled applications. See [Native AOT](./native-aot.md) for details.
+
+`AddDiscoveredHandlers()` is generated `internal` in each assembly that declares handlers, because a generated public member would change that assembly's public API without its author declaring it. When handlers live in a library, expose your own registration from that library and call the generated method inside it:
+
+```csharp
+public static class OrderingRegistration
+{
+    public static IDispatchBuilder AddOrderingHandlers(this IDispatchBuilder dispatch) => dispatch.AddDiscoveredHandlers();
+}
+```
+
+Each discovered handler is also given a typed invoker at module load, independent of how it is registered, so the dispatcher runs the same typed plan for it under JIT and Native AOT. Messages may be declared in a third assembly that does not reference the generator.
 
 **Diagnostic:** `HND001` - Reports handler discovery count during compilation.
 
@@ -148,7 +133,7 @@ For each concrete type implementing `IDispatchAction<TResponse>`, the generator 
 internal static class TypedDispatchExtensions_MyAssembly
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Task<IMessageResult<OrderDto>> DispatchAsync(
+    public static ValueTask<MessageResult<OrderDto>> DispatchAsync(
         this IDispatcher dispatcher,
         GetOrderQuery message,
         IMessageContext context,
@@ -250,30 +235,6 @@ foreach (var registration in registry.GetAll())
 
 ## Pipeline Generators
 
-### StaticPipelineGenerator
-
-Emits forwarding methods for supported calls on `IDispatcher`. The forwarder invokes the selected
-overload directly and returns its original task. It does not catch exceptions, wrap the task, or
-inline middleware. Middleware selection, ordering, scopes and execution remain the configured
-dispatcher's responsibility.
-
-```csharp
-// Representative generated body; the call-site attribute is omitted here.
-internal static Task<IMessageResult> Forward_0(
-    this IDispatcher dispatcher, CreateOrderCommand message,
-    IMessageContext context, CancellationToken cancellationToken)
-    => dispatcher.DispatchAsync<CreateOrderCommand>(message, context, cancellationToken);
-```
-
-The generator skips call sites whose message or response types cannot be named from a separate
-generated file, including open generic, private nested and file-local types. Those calls retain
-ordinary dispatcher behavior. Internal accessible types and closed generic types can be supported.
-Existing eligibility filters may also skip call sites; generating a forwarder is not proof that a
-pipeline is deterministic or allocation-free. Publish and execute the application to validate its
-actual Native AOT path.
-
----
-
 ### MiddlewareDecompositionAnalyzer
 
 Analyzes middleware implementations to determine if they can be decomposed into Before/After phases for static inlining.
@@ -316,48 +277,6 @@ file readonly record struct DecompositionInfo(
 - `next()` inside loops
 - `next()` inside runtime-dependent conditionals
 - Missing `next()` call
-
----
-
-## Caching Generator
-
-### CachePolicySourceGenerator
-
-Generates compile-time cache policy registration for types implementing `ICacheable<T>` or decorated with `[CacheResult]`.
-
-**Generated Output:**
-
-```csharp
-// CacheInfoRegistry.g.cs
-internal static class CacheInfoRegistry
-{
-    public static CacheableInfo? GetCacheableInfo(IDispatchMessage message);
-    public static CacheAttributeInfo? GetCacheAttributeInfo(IDispatchMessage message);
-    public static bool IsCacheable(Type messageType);
-    public static bool HasCacheAttribute(Type messageType);
-    public static bool? InvokeCachePolicy(object policy, IDispatchMessage message, object? result);
-    public static object? ExtractReturnValue(IMessageResult result);
-
-    public sealed class CacheableInfo { ... }
-    public sealed class CacheAttributeInfo { ... }
-}
-```
-
-**Input Requirements:**
-
-```csharp
-// Via ICacheable<T> interface
-public record GetProductQuery(Guid Id) : IDispatchAction<ProductDto>, ICacheable<ProductDto>
-{
-    public bool ShouldCache(ProductDto result) => result != null;
-    public int ExpirationSeconds => 300;
-    public string[]? GetCacheTags() => new[] { $"product:{Id}" };
-}
-
-// Via [CacheResult] attribute
-[CacheResult(ExpirationSeconds = 60, Tags = new[] { "products" })]
-public record GetAllProductsQuery : IDispatchAction<ProductDto[]>;
-```
 
 ---
 
@@ -466,11 +385,11 @@ using Excalibur.Dispatch;
 
 // 1. Mark services for auto-registration
 [AutoRegister]
-public class OrderHandler : IActionHandler<CreateOrderCommand>
+public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
     // IActionHandler<T> returns Task (void) - framework handles result wrapping
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken ct)
-        => Task.CompletedTask;
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken ct)
+        => ValueTask.CompletedTask;
 }
 
 // 2. Call the generated extension
@@ -563,22 +482,21 @@ generated output. They do not establish coverage of every generator or applicati
 
 ```csharp
 [Fact]
-public void HandlerRegistry_WithActionHandler_GeneratesPrecompiledHandlerRegistry()
+public void HandlerRegistry_EmitsNoRegistryOrMetadataClassThatNothingCalls()
 {
     const string source = """
         using System;
         using System.Threading;
         using System.Threading.Tasks;
         using Excalibur.Dispatch;
-        using Excalibur.Dispatch.Delivery;
 
         namespace TestApp
         {
             public class CreateOrderCommand : IDispatchAction<Guid> { }
-            public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
+            public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
             {
-                public Task<Guid> HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-                    => Task.FromResult(Guid.Empty);
+                public ValueTask<Guid> HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
+                    => ValueTask.FromResult(Guid.Empty);
             }
         }
         """;
@@ -590,7 +508,8 @@ public void HandlerRegistry_WithActionHandler_GeneratesPrecompiledHandlerRegistr
 
     var generatedFiles = result.GeneratedTrees
         .Select(t => Path.GetFileName(t.FilePath)).ToList();
-    generatedFiles.ShouldContain("PrecompiledHandlerRegistry.g.cs");
+    generatedFiles.ShouldContain("PrecompiledDirectActionDispatch.g.cs");
+    generatedFiles.ShouldContain("GeneratedHandlerRegistrationExtensions.g.cs");
 }
 ```
 
@@ -638,16 +557,6 @@ See `tests/unit/Excalibur.Dispatch.SourceGenerators.Tests/Generators/Integration
 1. Review each diagnostic and any internal suppression; a suppression does not prove application compatibility
 2. For custom code, add `[DynamicallyAccessedMembers]` to reflection-heavy methods
 3. Test with `PublishAot=true` during development
-
-### Interceptor Issues
-
-**Symptoms:** Interceptors not activating
-
-**Solutions:**
-1. Verify C# 12+ language version
-2. Check call site is not within `Excalibur.Dispatch.*` namespaces (excluded to avoid conflicts)
-3. Ensure message type is concrete (not interface or type parameter)
-4. Check for hot reload mode (interceptors fall back to dynamic dispatch)
 
 ---
 

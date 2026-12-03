@@ -7,13 +7,13 @@ using Excalibur.Cdc.MongoDB;
 namespace Excalibur.Data.Tests.MongoDB.EntryPoints;
 
 /// <summary>
-/// Unit tests for <see cref="CdcBuilderMongoDbExtensions.UseMongoDB(ICdcBuilder, Action{IMongoDbCdcBuilder})"/>.
+/// Unit tests for <see cref="CdcBuilderMongoDbExtensions.UseMongoDB(ICdcBuilder, Action{MongoDbCdcBuilder})"/>.
 /// Validates null guards, fluent chaining, and options registration
-/// for the <c>Action&lt;IMongoDbCdcBuilder&gt;</c> entry point.
+/// for the <c>Action&lt;MongoDbCdcBuilder&gt;</c> entry point.
 /// </summary>
 /// <remarks>
 /// The CDC entry point was rewired prior to S779 but lacked entry point extension tests.
-/// These tests cover the <c>Action&lt;IMongoDbCdcBuilder&gt;</c> overload specifically.
+/// These tests cover the <c>Action&lt;MongoDbCdcBuilder&gt;</c> overload specifically.
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
@@ -30,7 +30,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
 
         // Act & Assert
         Should.Throw<ArgumentNullException>(() =>
-            builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo =>
+            builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo =>
                 mongo.ConnectionString(TestConnectionString))));
     }
 
@@ -44,7 +44,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
 
         // Act & Assert
         Should.Throw<ArgumentNullException>(() =>
-            builder.UseMongoDB((Action<IMongoDbCdcBuilder>)null!));
+            builder.UseMongoDB((Action<MongoDbCdcBuilder>)null!));
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
         A.CallTo(() => builder.Services).Returns(services);
 
         // Act
-        var result = builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo =>
+        var result = builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo =>
             mongo.ConnectionString(TestConnectionString)));
 
         // Assert
@@ -72,7 +72,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
         A.CallTo(() => builder.Services).Returns(services);
 
         // Act
-        builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo =>
+        builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo =>
             mongo.ConnectionString(TestConnectionString)));
 
         // Assert
@@ -89,7 +89,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
         A.CallTo(() => builder.Services).Returns(services);
 
         // Act
-        builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo => mongo
+        builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo => mongo
             .ConnectionString(TestConnectionString)
             .DatabaseName("custom_cdc")));
 
@@ -108,7 +108,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
         A.CallTo(() => builder.Services).Returns(services);
 
         // Act
-        builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo => mongo
+        builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo => mongo
             .ConnectionString(TestConnectionString)
             .ProcessorId("cdc-processor-1")));
 
@@ -127,7 +127,7 @@ public sealed class CdcBuilderMongoDbExtensionsShould : UnitTestBase
         A.CallTo(() => builder.Services).Returns(services);
 
         // Act
-        builder.UseMongoDB((Action<IMongoDbCdcBuilder>)(mongo => mongo
+        builder.UseMongoDB((Action<MongoDbCdcBuilder>)(mongo => mongo
             .ConnectionString(TestConnectionString)
             .CollectionNames("orders", "customers")));
 

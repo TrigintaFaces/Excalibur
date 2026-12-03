@@ -46,7 +46,9 @@ public sealed partial class CascadeErasureService : ICascadeErasureService
 
 		try
 		{
-			var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			// ORDINAL. The data-subject hasher is case-sensitive, so "Bob" and "bob" are two subjects with two
+			// keys; merging them here would leave one of them never erased.
+			var visited = new HashSet<string>(StringComparer.Ordinal);
 			var erasedRelated = new List<string>();
 
 			// Discover all related subjects via BFS up to the configured depth
@@ -67,8 +69,25 @@ public sealed partial class CascadeErasureService : ICascadeErasureService
 					PrimarySubjectId = subjectId,
 					// A dry run performs no erasure; report the planned subjects as scheduled.
 					SubjectsScheduled = allSubjects.Count,
-					RelatedSubjectsErased = allSubjects.Where(s => !string.Equals(s, subjectId, StringComparison.OrdinalIgnoreCase)).ToList(),
+					RelatedSubjectsErased = allSubjects.Where(s => !string.Equals(s, subjectId, StringComparison.Ordinal)).ToList(),
 					IsDryRun = true
+				};
+			}
+
+			// A RELATED SUBJECT DID NOT ASK TO BE ERASED. Every request below becomes a signed certificate stating
+			// its legal basis, so a related subject is filed only under a basis the caller declared for it -- and a
+			// cascade that reaches one without such a declaration files nothing at all.
+			if (allSubjects.Count > 1 && options.RelatedSubjectLegalBasis is null)
+			{
+				return new CascadeErasureResult
+				{
+					Success = false,
+					PrimarySubjectId = subjectId,
+					ErrorMessage =
+						$"The cascade reached {allSubjects.Count - 1} related subject(s) but "
+						+ $"{nameof(CascadeErasureOptions)}.{nameof(CascadeErasureOptions.RelatedSubjectLegalBasis)} is not "
+						+ "set. A related subject did not request its own erasure, so its certificate must state the basis "
+						+ "the controller relies on. Nothing was filed.",
 				};
 			}
 
@@ -83,20 +102,21 @@ public sealed partial class CascadeErasureService : ICascadeErasureService
 
 			foreach (var subject in allSubjects)
 			{
+				var isPrimary = string.Equals(subject, subjectId, StringComparison.Ordinal);
+
 				var request = new ErasureRequest
 				{
 					RequestId = Guid.NewGuid(),
 					DataSubjectId = subject,
-					IdType = DataSubjectIdType.UserId,
+					IdType = options.IdType,
 					Scope = ErasureScope.User,
-					RequestedBy = "CascadeErasureService",
-					LegalBasis = ErasureLegalBasis.DataSubjectRequest
+					RequestedBy = options.RequestedBy,
+					TenantId = options.TenantId,
+					LegalBasis = isPrimary ? options.LegalBasis : options.RelatedSubjectLegalBasis!.Value,
 				};
 
 				var outcome = await _erasureService.RequestErasureAsync(request, cancellationToken)
 					.ConfigureAwait(false);
-
-				var isPrimary = string.Equals(subject, subjectId, StringComparison.OrdinalIgnoreCase);
 
 				switch (outcome.Status)
 				{
@@ -152,7 +172,7 @@ public sealed partial class CascadeErasureService : ICascadeErasureService
 				FailedSubjects = failed
 			};
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			LogCascadeErasureFailed(subjectId, ex);
 			return new CascadeErasureResult

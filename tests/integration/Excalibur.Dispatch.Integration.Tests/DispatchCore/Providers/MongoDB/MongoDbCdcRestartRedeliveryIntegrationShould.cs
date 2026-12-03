@@ -110,7 +110,7 @@ public sealed class MongoDbCdcRestartRedeliveryIntegrationShould : IntegrationTe
 			// A Mongo change stream opened without a token starts "at now", so the change must occur WHILE the
 			// watch is open. Each attempt opens a fresh watch and inserts a unique seed into that window, so the
 			// loop converges on a capture without depending on wall-clock timing. Once any change is captured,
-			// ProcessBatchAsync durably saves the resume token (the whole point of phase 1).
+			// the host confirms the position, which durably saves the resume token (the whole point of phase 1).
 			var firstSeen = new ConcurrentQueue<string>();
 			await using (var processor1 = new MongoDbCdcProcessor(
 				client, cdcOptions, stateStore, NullLogger<MongoDbCdcProcessor>.Instance))
@@ -186,7 +186,13 @@ public sealed class MongoDbCdcRestartRedeliveryIntegrationShould : IntegrationTe
 			// Open the stream on a background task, then insert so the change occurs inside the watch window.
 			var batchTask = processor.ProcessBatchAsync(Handler, TestCancellationToken);
 			await InsertOrderAsync(collection, $"seed-{attempt}").ConfigureAwait(false);
-			_ = await batchTask.ConfigureAwait(false);
+			// A batch saves nothing: the host confirms the position the batch reached.
+			if (await batchTask.ConfigureAwait(false) > 0)
+			{
+				await processor.ConfirmPositionAsync(
+					await processor.GetCurrentPositionAsync(TestCancellationToken).ConfigureAwait(false),
+					TestCancellationToken).ConfigureAwait(false);
+			}
 		}
 
 		return !recorder.IsEmpty;

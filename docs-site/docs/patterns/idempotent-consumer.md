@@ -105,7 +105,7 @@ This guarantees that:
 ```csharp ignore
 using Excalibur.Dispatch.Outbox;
 
-public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IDbConnection _db;
     private readonly IOutboxWriter _outboxWriter;
@@ -116,13 +116,12 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
         _outboxWriter = outboxWriter;
     }
 
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
         IMessageContext context,
         CancellationToken ct)
     {
         using var transaction = _db.BeginTransaction();
-        context.SetItem("Transaction", transaction);
 
         // Business logic
         var orderId = Guid.NewGuid();
@@ -135,11 +134,11 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
         await _outboxWriter.WriteAsync(
             new OrderCreatedEvent(orderId, action.CustomerId),
             destination: "orders",
+            context,
             ct);
 
         transaction.Commit();
         // Message published later by background processor
-        return MessageResult.Success();
     }
 }
 ```
@@ -181,11 +180,11 @@ services.AddSqlServerInboxStore(options => options.ConnectionString = connection
 A handler then runs at most once per message id, without any per-handler annotation:
 
 ```csharp
-public class ProcessPaymentHandler : IEventHandler<PaymentRequestedEvent>
+public sealed class ProcessPaymentHandler : IEventHandler<PaymentRequestedEvent>
 {
     private readonly IPaymentGateway _gateway;
 
-    public async Task HandleAsync(PaymentRequestedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(PaymentRequestedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // This code runs at most once per message ID,
         // even if the broker delivers the message multiple times
@@ -281,9 +280,11 @@ A store offers one of two idempotency protocols, on separate interfaces, and may
 They are separate interfaces because they disagree about who ends a claim and about whether a stuck claim
 recovers on its own — so a caller must be able to tell which it holds before it calls. The lease collapses
 admission and expired-lease reclaim into one atomic compare-and-set, which is why a processor that dies
-mid-handler does not strand the message: **SQL Server, PostgreSQL, Oracle, MongoDB, Redis and In-Memory**
-lease. **DynamoDB, Firestore, Elasticsearch and Cosmos DB** offer the claim only; a dead processor's claim
-there is cleared by the stuck-processing timeout rather than by lease expiry.
+mid-handler does not strand the message: **SQL Server, PostgreSQL, Oracle, MongoDB, Redis, DynamoDB,
+Firestore, Elasticsearch and In-Memory** lease, and the inbox re-admits a dead processor's message once its
+`ProcessingTimeout` has passed. DynamoDB compares that expiry on the processors' clocks (its conditions have no
+server time), so keep host clock skew well below the timeout; the others use the store's own clock.
+**Cosmos DB** offers the claim only: a dead processor's claim there stays in flight until an operator clears it.
 
 Writing a custom store? Implement whichever protocol your database can enforce atomically, and implement
 `IInboxStoreCapabilities` if you decorate another store, so the startup guard reads the capability you can
@@ -322,9 +323,9 @@ A middleware running before the inbox stage can equally write the key into
 Everything above works cleanly when your handler's side effects are limited to database writes within a transaction. But what happens when your handler calls an external service?
 
 ```csharp
-public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // 1. Database write (protected by inbox transaction)
         await _db.ExecuteAsync("INSERT INTO OrderAudit ...", ct);
@@ -346,9 +347,9 @@ The database write and the inbox record can share a transaction. The email API c
 Many external APIs (payment processors, email platforms, notification services) support idempotency keys. Pass the message ID:
 
 ```csharp
-public class SendWelcomeEmailHandler : IEventHandler<UserRegisteredEvent>
+public sealed class SendWelcomeEmailHandler : IEventHandler<UserRegisteredEvent>
 {
-    public async Task HandleAsync(UserRegisteredEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(UserRegisteredEvent @event, IMessageContext context, CancellationToken ct)
     {
         await _emailService.SendAsync(new SendEmailRequest
         {
@@ -368,7 +369,7 @@ If the external service receives the same idempotency key twice, it ignores the 
 If the external service does not support idempotency keys, do not call it directly from your handler. Instead, store the *intent* to perform the action, and let a background process execute it:
 
 ```csharp
-public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IDbConnection _db;
     private readonly IOutboxWriter _outboxWriter;
@@ -379,7 +380,7 @@ public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
         _outboxWriter = outboxWriter;
     }
 
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Store the intent to send an email (in the same DB transaction as inbox)
         await _db.ExecuteAsync(
@@ -390,6 +391,7 @@ public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
         await _outboxWriter.WriteAsync(
             new SendOrderConfirmationEmail(@event.OrderId),
             destination: "email-service",
+            context,
             ct);
     }
 }
@@ -421,9 +423,9 @@ Operations that overwrite state rather than append to it are safe to run multipl
 
 ```csharp
 // Setting a status flag - safe to repeat
-public class ActivateUserHandler : IEventHandler<UserVerifiedEvent>
+public sealed class ActivateUserHandler : IEventHandler<UserVerifiedEvent>
 {
-    public async Task HandleAsync(UserVerifiedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(UserVerifiedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // UPDATE Users SET Status = 'Active' WHERE Id = @Id
         // Running this twice produces the same result
@@ -446,9 +448,9 @@ Other naturally idempotent operations:
 If your handler can cheaply verify whether the work has already been done, a simple guard clause may be sufficient:
 
 ```csharp
-public class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
+public sealed class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Check if order already exists
         var exists = await _db.ExecuteScalarAsync<bool>(
@@ -525,7 +527,7 @@ services.AddInboxHostedService();
 // Uses Outbox so OrderCreated cannot be lost if the broker is down.
 // Delivery is at-least-once - the consumer below is what makes reprocessing safe.
 
-public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IDbConnection _db;
     private readonly IOutboxWriter _outboxWriter;
@@ -536,13 +538,12 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
         _outboxWriter = outboxWriter;
     }
 
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
         IMessageContext context,
         CancellationToken ct)
     {
         using var transaction = _db.BeginTransaction();
-        context.SetItem("Transaction", transaction);
 
         var orderId = Guid.NewGuid();
         await _db.ExecuteAsync(
@@ -554,10 +555,10 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
         await _outboxWriter.WriteAsync(
             new OrderCreatedEvent(orderId, action.CustomerId, action.Total),
             destination: "orders",
+            context,
             ct);
 
         transaction.Commit();
-        return MessageResult.Success();
     }
 }
 ```
@@ -566,18 +567,18 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
 // --- Consumer: Handlers for OrderCreatedEvent ---
 // The inbox claims each event once before any handler runs
 
-public class ReserveInventoryHandler : IEventHandler<OrderCreatedEvent>
+public sealed class ReserveInventoryHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Critical: must not double-reserve
         await _inventory.ReserveAsync(@event.OrderId, ct);
     }
 }
 
-public class ChargePaymentHandler : IEventHandler<OrderCreatedEvent>
+public sealed class ChargePaymentHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Uses idempotency key with payment gateway as defense-in-depth
         await _paymentGateway.ChargeAsync(new ChargeRequest
@@ -590,9 +591,9 @@ public class ChargePaymentHandler : IEventHandler<OrderCreatedEvent>
 }
 
 // Naturally idempotent - the upsert is safe to repeat
-public class UpdateOrderProjectionHandler : IEventHandler<OrderCreatedEvent>
+public sealed class UpdateOrderProjectionHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // INSERT ... ON CONFLICT UPDATE - safe to repeat
         await _readDb.UpsertOrderSummaryAsync(@event, ct);
@@ -615,7 +616,7 @@ The result:
 | Atomic side effects | First-writer-wins claim, release-on-failure | `IClaimableInboxStore.TryClaimAsync` |
 | External API duplicates | Idempotency keys or stored intent | Business-key message ids + Outbox |
 | Cross-outbox/inbox atomicity | Shared-database transaction | `TryMarkSentAndReceivedAsync` |
-| Cleanup | Configurable retention | `IInboxStoreAdmin.CleanupAllTenantsProcessedEntriesAsync` + hosted service |
+| Cleanup | Store time-to-live on Redis, Cosmos DB, DynamoDB, MongoDB and in-memory (7 days by default); on SQL Server, PostgreSQL, Oracle, Firestore and Elasticsearch nothing removes processed entries unless you enable inbox retention or call the admin method | `IInboxStoreAdmin.CleanupAllTenantsProcessedEntriesAsync`, `AddInboxRetention` |
 | Monitoring | Health checks + OpenTelemetry | `InboxHealthCheck` + activity tags |
 
 Build your consumers to tolerate retries, and your distributed system will be that much more reliable.

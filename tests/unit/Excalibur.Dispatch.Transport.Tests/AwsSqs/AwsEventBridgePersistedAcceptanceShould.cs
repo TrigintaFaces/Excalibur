@@ -243,9 +243,9 @@ public sealed class AwsEventBridgePersistedAcceptanceShould
 		var context = new MessageContext();
 		await (path switch
 		{
-			0 => bus.PublishAsync(new AcceptanceAction("binary-payload"), context, TestContext.Current.CancellationToken),
-			1 => bus.PublishAsync(new AcceptanceEvent("binary-payload"), context, TestContext.Current.CancellationToken),
-			_ => bus.PublishAsync(new AcceptanceDocument("binary-payload"), context, TestContext.Current.CancellationToken),
+			0 => bus.PublishAsync(new AcceptanceAction("binary-payload"), context, TestContext.Current.CancellationToken).AsTask(),
+			1 => bus.PublishAsync(new AcceptanceEvent("binary-payload"), context, TestContext.Current.CancellationToken).AsTask(),
+			_ => bus.PublishAsync(new AcceptanceDocument("binary-payload"), context, TestContext.Current.CancellationToken).AsTask(),
 		}).ConfigureAwait(false);
 		handler.Requests.ShouldBe(1);
 		using var request = JsonDocument.Parse(handler.LastRequest!);
@@ -280,6 +280,7 @@ public sealed class AwsEventBridgePersistedAcceptanceShould
 		services.AddSingleton(new RetainingQueue());
 		services.AddSingleton<IDeadLetterQueue>(provider => provider.GetRequiredService<RetainingQueue>());
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<RetryMiddleware>());
+		_ = services.AddMessageContextAccessor();
 		services.AddPluggableSerializer(SerializerIds.SystemTextJson, new SystemTextJsonSerializer(), setAsCurrent: true);
 		services.Configure<RetryOptions>(options =>
 		{
@@ -314,10 +315,10 @@ public sealed class AwsEventBridgePersistedAcceptanceShould
 	private sealed class PublishState { internal int Calls; }
 	private sealed class PublishHandler(AwsEventBridgeMessageBus bus, IMessageContextAccessor accessor, PublishState state) : IEventHandler<AcceptanceEvent>
 	{
-		public Task HandleAsync(AcceptanceEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(AcceptanceEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Interlocked.Increment(ref state.Calls);
-			return bus.PublishAsync(eventMessage, accessor.MessageContext ?? throw new InvalidOperationException("Dispatcher did not establish its context."), cancellationToken);
+			return new ValueTask(bus.PublishAsync(eventMessage, accessor.MessageContext ?? throw new InvalidOperationException("Dispatcher did not establish its context."), cancellationToken).AsTask());
 		}
 	}
 

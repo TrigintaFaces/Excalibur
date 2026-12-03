@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Dapper;
+using Excalibur.Data;
 using Excalibur.Dispatch;
 using Excalibur.Outbox.SqlServer;
 using Microsoft.Data.SqlClient;
@@ -308,6 +309,82 @@ public sealed class SqlServerClaimCompletionShould(SqlServerOutboxStoreContainer
     {
         await using var connection = fixture.CreateConnection();
         _ = await connection.ExecuteAsync("UPDATE dbo.OutboxMessages SET LeasedAt=DATEADD(SECOND,-121,TODATETIMEOFFSET(SYSUTCDATETIME(),0)) WHERE Id=@Id", new { Id = id }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// SAFETY: a completion whose message id matches more than one row REFUSES rather than choosing one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The completion begins with a singleton-assignment SELECT of the row's status, lease and owner. When
+    /// the outbox table's key does not make the message id unique that SELECT matches several rows, and
+    /// T-SQL raises NOTHING -- it assigns from an arbitrary one. The UPDATE below it was already safe
+    /// (<c>IF @Changed &lt;&gt; 1 THROW</c>), so nothing was ever corrupted; the damage was to LIVENESS.
+    /// Landing on a row the claim did not lease yields ClaimLost, so RetryCount never advances, so the
+    /// dead-letter ceiling that terminates redelivery never fires, and the message is redelivered forever
+    /// with nothing reporting why.
+    /// </para>
+    /// <para>
+    /// <b>A mock cannot exhibit this, which is the whole difficulty.</b> The defect is the server's rowcount
+    /// under a non-unique key, so the arm needs a real table whose primary key is composite and two real
+    /// rows sharing an id. RED input: remove the <c>IF @Matched &gt; 1 THROW</c> and this returns an outcome
+    /// instead of throwing -- which outcome depends on which row SQL Server happened to assign from.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RefuseACompletionWhoseMessageIdMatchesMoreThanOneRow()
+    {
+        await PrepareAsync().ConfigureAwait(false);
+        var table = "MultiRowClaim_" + Guid.NewGuid().ToString("N");
+        await using var connection = fixture.CreateConnection();
+
+        // The key is (Id, TenantId), so the id alone is NOT unique -- the shape a multi-tenant deployment
+        // reaches by partitioning its outbox. Both rows are leased by the same owner so the arm cannot pass
+        // by accident of an identity mismatch: whichever row the server assigns from, the claim check
+        // succeeds and the old code would have proceeded.
+        _ = await connection.ExecuteAsync($"""
+            CREATE TABLE [dbo].[{table}] (Id nvarchar(255) NOT NULL, TenantId nvarchar(64) NOT NULL,
+              Status int NOT NULL, LeasedAt datetimeoffset NULL, LeasedBy nvarchar(255) NULL,
+              SentAt datetimeoffset NULL, LastError nvarchar(max) NULL, RetryCount int NOT NULL DEFAULT 0,
+              FencingToken bigint NOT NULL DEFAULT 0, CONSTRAINT PK_{table} PRIMARY KEY (Id, TenantId));
+            INSERT INTO [dbo].[{table}] (Id,TenantId,Status,LeasedAt,LeasedBy)
+              VALUES ('shared-id','tenant-a',0,TODATETIMEOFFSET(SYSUTCDATETIME(),0),@Owner),
+                     ('shared-id','tenant-b',0,TODATETIMEOFFSET(SYSUTCDATETIME(),0),@Owner);
+            """, new { Owner = "the-claim" }).ConfigureAwait(false);
+
+        try
+        {
+            var store = Store(table);
+
+            // The store TRANSLATES provider faults, so the consumer-visible type is the framework's own
+            // OperationFailedException rather than SqlException. Asserting the translated type is the right
+            // contract to bind -- a consumer never catches SqlClient here -- and the server's error number
+            // is checked through the inner exception so the arm still pins THIS refusal and not any failure.
+            var refusal = await Should.ThrowAsync<OperationFailedException>(
+                () => store.MarkSentAsync("shared-id", "the-claim", CancellationToken.None).AsTask())
+                .ConfigureAwait(false);
+
+            var inner = refusal.InnerException.ShouldBeOfType<SqlException>(
+                "the refusal must carry the server's own fault, so an operator can see which guard fired "
+                + "rather than only that something went wrong.");
+
+            inner.Number.ShouldBe(
+                51005,
+                "the completion must REFUSE a multi-row match rather than assign from an arbitrary row. "
+                + "Choosing one silently yields ClaimLost whenever it picks a row this claim did not lease, "
+                + "and ClaimLost does not advance RetryCount -- so the dead-letter ceiling never fires and "
+                + $"the message is redelivered forever. Actual: {inner.Number} / {inner.Message}");
+
+            var untouched = await connection.ExecuteScalarAsync<int>(
+                $"SELECT COUNT(*) FROM [dbo].[{table}] WHERE Status = 0").ConfigureAwait(false);
+
+            untouched.ShouldBe(
+                2,
+                "refusing must leave both rows alone. A refusal that had already mutated one of them would "
+                + "be worse than the defect it replaces: the caller sees an exception and the store has "
+                + "still moved.");
+        }
+        finally { _ = await connection.ExecuteAsync($"DROP TABLE [dbo].[{table}]").ConfigureAwait(false); }
     }
 
     private async Task PrepareAsync()

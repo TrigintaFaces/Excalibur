@@ -18,18 +18,11 @@ namespace Excalibur.Caching.AdaptiveTtl;
 /// </summary>
 public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, IAsyncDisposable
 {
-	private static readonly Meter CacheMeter = new(CachingTelemetryConstants.MeterName, CachingTelemetryConstants.Version);
-	private static readonly Counter<long> HitCounter =
-		CacheMeter.CreateCounter<long>("caching.adaptive_ttl.hits", "{hits}", "Number of adaptive TTL cache hits");
-
-	private static readonly Counter<long> MissCounter =
-		CacheMeter.CreateCounter<long>("caching.adaptive_ttl.misses", "{misses}", "Number of adaptive TTL cache misses");
-
-	private static readonly Histogram<double> TtlHistogram =
-		CacheMeter.CreateHistogram<double>("caching.adaptive_ttl.ttl_seconds", "s", "Adaptive TTL values in seconds");
-
-	private static readonly Counter<long> MetadataCleanupCounter =
-		CacheMeter.CreateCounter<long>("caching.adaptive_ttl.metadata_cleanups", "{cleanups}", "Number of metadata entries cleaned up");
+	// From the container's meter factory; all four are null when no factory was supplied.
+	private readonly Counter<long>? _hits;
+	private readonly Counter<long>? _misses;
+	private readonly Histogram<double>? _ttl;
+	private readonly Counter<long>? _metadataCleanups;
 
 	private readonly IDistributedCache _innerCache;
 	private readonly IAdaptiveTtlStrategy _ttlStrategy;
@@ -55,12 +48,16 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 	/// <param name="logger"> The logger instance. </param>
 	/// <param name="loadMonitor"> The system load monitor. </param>
 	/// <param name="timeProvider"> The time provider for testability. </param>
+	/// <param name="meterFactory"> The container's meter factory; when null, no cache metrics are recorded. </param>
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	public AdaptiveTtlCache(
 		IDistributedCache innerCache,
 		IAdaptiveTtlStrategy ttlStrategy,
 		ILogger<AdaptiveTtlCache> logger,
 		ISystemLoadMonitor loadMonitor,
-		TimeProvider? timeProvider = null)
+		TimeProvider? timeProvider = null,
+		IMeterFactory? meterFactory = null)
 	{
 		_innerCache = innerCache ?? throw new ArgumentNullException(nameof(innerCache));
 		_ttlStrategy = ttlStrategy ?? throw new ArgumentNullException(nameof(ttlStrategy));
@@ -68,6 +65,15 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 		_loadMonitor = loadMonitor ?? throw new ArgumentNullException(nameof(loadMonitor));
 		_timeProvider = timeProvider ?? TimeProvider.System;
 		_metadata = new ConcurrentDictionary<string, CacheEntryMetadata>(StringComparer.Ordinal);
+
+		if (meterFactory?.Create(CachingTelemetryConstants.MeterName, CachingTelemetryConstants.Version) is { } meter)
+		{
+			_hits = meter.CreateCounter<long>("caching.adaptive_ttl.hits", "{hits}", "Number of adaptive TTL cache hits");
+			_misses = meter.CreateCounter<long>("caching.adaptive_ttl.misses", "{misses}", "Number of adaptive TTL cache misses");
+			_ttl = meter.CreateHistogram<double>("caching.adaptive_ttl.ttl_seconds", "s", "Adaptive TTL values in seconds");
+			_metadataCleanups = meter.CreateCounter<long>(
+				"caching.adaptive_ttl.metadata_cleanups", "{cleanups}", "Number of metadata entries cleaned up");
+		}
 
 		// Cleanup old metadata every 5 minutes
 		_cleanupTimer = _timeProvider.CreateTimer(CleanupMetadata, state: null, dueTime: TimeSpan.FromMinutes(5), period: TimeSpan.FromMinutes(5));
@@ -122,11 +128,11 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 
 			if (isHit)
 			{
-				HitCounter.Add(1);
+				_hits?.Add(1);
 			}
 			else
 			{
-				MissCounter.Add(1);
+				_misses?.Add(1);
 			}
 
 			entryMetadata.RecordAccess(isHit);
@@ -172,11 +178,11 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 			// Record OTel metrics
 			if (isHit)
 			{
-				HitCounter.Add(1);
+				_hits?.Add(1);
 			}
 			else
 			{
-				MissCounter.Add(1);
+				_misses?.Add(1);
 			}
 
 			// Update access statistics
@@ -223,7 +229,7 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 
 		var adaptiveTtl = _ttlStrategy.CalculateTtl(context);
 		entryMetadata.LastTtl = adaptiveTtl;
-		TtlHistogram.Record(adaptiveTtl.TotalSeconds);
+		_ttl?.Record(adaptiveTtl.TotalSeconds);
 
 		var adaptiveOptions = new DistributedCacheEntryOptions
 		{
@@ -263,7 +269,7 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 		var adaptiveTtl = _ttlStrategy.CalculateTtl(context);
 		entryMetadata.LastTtl = adaptiveTtl;
 
-		TtlHistogram.Record(adaptiveTtl.TotalSeconds);
+		_ttl?.Record(adaptiveTtl.TotalSeconds);
 
 		// Create new options with adaptive TTL
 		var adaptiveOptions = new DistributedCacheEntryOptions
@@ -464,7 +470,7 @@ public sealed partial class AdaptiveTtlCache : IDistributedCache, IDisposable, I
 
 			if (keysToRemove.Count > 0)
 			{
-				MetadataCleanupCounter.Add(keysToRemove.Count);
+				_metadataCleanups?.Add(keysToRemove.Count);
 				LogMetadataCleanup(keysToRemove.Count);
 			}
 		}

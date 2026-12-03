@@ -21,9 +21,18 @@ namespace Excalibur.Dispatch.Transport.Aws;
 /// Acknowledgment uses <c>DeleteMessage</c> via the receipt handle stored in
 /// <see cref="TransportReceivedMessage.ProviderData"/> as <c>"sqs.receipt_handle"</c>.
 /// Rejection with requeue uses <c>ChangeMessageVisibility</c> to set visibility timeout to 0.
+/// Rejection without requeue is the dead-letter outcome: with a dead-letter queue configured the message is
+/// left in place so SQS redrive moves it there once <c>maxReceiveCount</c> is exceeded; without one it is
+/// deleted, because nothing would ever catch it and leaving it would redeliver it forever.
 /// </remarks>
 internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVisibilityExtender
 {
+	/// <summary>The attribute the SQS message bus writes the message type under.</summary>
+	internal const string ContextMessageTypeAttribute = "X-MessageType";
+
+	/// <summary>The attribute the SQS message bus writes the message id under.</summary>
+	internal const string ContextMessageIdAttribute = "X-MessageId";
+
 	// CA2213: DI-injected service - lifetime managed by DI container.
 	[SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
 		Justification = "AWS SDK client is injected via DI and owned by the container.")]
@@ -196,20 +205,21 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 			using var rejectCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 			if (requeue)
 			{
-				// Change visibility timeout to 0 so message becomes visible again immediately
+				// Visible again after a backoff that grows with the receive count; a visibility of zero would
+				// redeliver at once and spin a failing handler against its dependency.
 				var request = new ChangeMessageVisibilityRequest
 				{
 					QueueUrl = Source,
 					ReceiptHandle = receiptHandle,
-					VisibilityTimeout = 0,
+					VisibilityTimeout = RequeueVisibilitySeconds(message.DeliveryCount),
 				};
 
 				await _sqsClient.ChangeMessageVisibilityAsync(request, rejectCts.Token).ConfigureAwait(false);
 				LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
 			}
-			else
+			else if (SqsPoisonPayloadSettlement.ShouldDelete(_hasDeadLetterQueue))
 			{
-				// Delete the message; DLQ routing is handled by the decorator or SQS redrive policy
+				// No dead-letter queue: nothing would catch a redriven message, so it is discarded.
 				var request = new DeleteMessageRequest
 				{
 					QueueUrl = Source,
@@ -217,7 +227,13 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 				};
 
 				await _sqsClient.DeleteMessageAsync(request, rejectCts.Token).ConfigureAwait(false);
-				LogMessageRejected(message.Id, Source, reason ?? "no reason");
+				LogMessageRejected(message.Id, Source, reason ?? "no reason", "discarded: no dead-letter queue is configured");
+			}
+			else
+			{
+				// Deleting would destroy the copy the dead-letter queue exists to keep. Leaving the message
+				// lets the visibility timeout expire, which advances the receive count that drives redrive.
+				LogMessageRejected(message.Id, Source, reason ?? "no reason", "left for redrive to the dead-letter queue");
 			}
 		}
 		catch (TransportSettlementException)
@@ -262,6 +278,9 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 	}
 
 	/// <inheritdoc />
+	internal static int RequeueVisibilitySeconds(int? deliveryCount) =>
+		(int)Math.Ceiling(RedeliveryBackoff.For(deliveryCount).TotalSeconds);
+
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
@@ -273,6 +292,14 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 		if (serviceType == typeof(ISqsVisibilityExtender))
 		{
 			return this;
+		}
+
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// The dead-letter destination is the queue's redrive policy. ApproximateReceiveCount counts every
+			// receive, so it is reported as the delivery count.
+			// The requeue backoff is applied natively, as the visibility timeout.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = _hasDeadLetterQueue, ReportsDeliveryCount = true, PacesRedelivery = true };
 		}
 
 		return null;
@@ -308,6 +335,14 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 			{
 				properties[attr.Key] = attr.Value.StringValue ?? string.Empty;
 			}
+
+			// The propagated items a sender packed into one attribute become properties of their own names, as on
+			// every other transport. A malformed packed value is left as it is and unpacks nothing.
+			if (sqsMessage.MessageAttributes.TryGetValue(OutboundTransportHeaders.PackedItems, out var packed)
+				&& packed.StringValue is { Length: > 0 } packedItems)
+			{
+				_ = OutboundTransportHeaders.TryUnpackItems(packedItems, properties);
+			}
 		}
 
 		// Add SQS system attributes
@@ -321,7 +356,9 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 
 		var contentType = properties.TryGetValue("content-type", out var ct) ? ct as string : null;
 		var correlationId = properties.TryGetValue(OutboxHeaderNames.CorrelationId, out var cid) ? cid as string : null;
-		var messageType = properties.TryGetValue("message-type", out var mt) ? mt as string : null;
+		// The SQS bus writes the context attributes (X-*); a transport sender writes the plain names.
+		var messageType = properties.TryGetValue("message-type", out var mt) ? mt as string
+			: properties.TryGetValue(ContextMessageTypeAttribute, out var cmt) ? cmt as string : null;
 
 		// Determine delivery count from ApproximateReceiveCount
 		var deliveryCount = 1;
@@ -347,6 +384,12 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 		return new TransportReceivedMessage
 		{
 			Id = sqsMessage.MessageId,
+			// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps.
+			MessageId = properties.TryGetValue("message-id", out var producerId) && producerId is string { Length: > 0 } pid
+				? pid
+				: properties.TryGetValue(ContextMessageIdAttribute, out var contextId) && contextId is string { Length: > 0 } contextMessageId
+					? contextMessageId
+					: sqsMessage.MessageId,
 			Body = AwsSqsMessageBodyCodec.DecodeBody(sqsMessage, _maxPayloadBytes),
 			ContentType = contentType,
 			MessageType = messageType,
@@ -405,8 +448,8 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 	private partial void LogAcknowledgeError(string messageId, string source, Exception exception);
 
 	[LoggerMessage(AwsSqsEventId.TransportReceiverMessageRejected, LogLevel.Warning,
-		"SQS transport receiver: message {MessageId} rejected from {Source}: {Reason}")]
-	private partial void LogMessageRejected(string messageId, string source, string reason);
+		"SQS transport receiver: message {MessageId} rejected from {Source}: {Reason}; {Disposition}")]
+	private partial void LogMessageRejected(string messageId, string source, string reason, string disposition);
 
 	[LoggerMessage(AwsSqsEventId.TransportReceiverMessageRejectedRequeue, LogLevel.Debug,
 		"SQS transport receiver: message {MessageId} rejected (requeue) from {Source}: {Reason}")]

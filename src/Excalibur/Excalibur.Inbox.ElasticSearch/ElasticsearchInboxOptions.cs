@@ -35,12 +35,6 @@ public sealed class ElasticsearchInboxOptions
 	public ElasticsearchRefreshPolicy RefreshPolicy { get; set; } = ElasticsearchRefreshPolicy.WaitFor;
 
 	/// <summary>
-	/// Gets or sets the TTL for processed entries in days.
-	/// </summary>
-	/// <value>The TTL for processed entries. Set to 0 for no expiration. Defaults to 7 days.</value>
-	[Range(0, int.MaxValue)]
-	public int RetentionDays { get; set; } = 7;
-	/// <summary>
 	/// Gets or sets the maximum number of optimistic-concurrency attempts the store makes when a competing
 	/// writer invalidates its read between the read and the conditional write.
 	/// </summary>
@@ -48,8 +42,14 @@ public sealed class ElasticsearchInboxOptions
 	/// <remarks>
 	/// <para>
 	/// Each losing attempt writes nothing, so the entry is left exactly as it was found. When every attempt
-	/// loses, the store reports <see cref="Excalibur.Dispatch.InboxMarkFailedOutcome.Undecided"/> rather than throwing — it was
+	/// loses, the failure mark reports <see cref="Excalibur.Dispatch.InboxMarkFailedOutcome.Undecided"/> rather than throwing — it was
 	/// asked, it answered, and the call is safe to re-drive.
+	/// </para>
+	/// <para>
+	/// The operations that return nothing have no value to report that with, so they throw
+	/// <see cref="InvalidOperationException"/> instead: the processing and processed marks when every attempt
+	/// loses, and the release of a claim when every attempt loses to a writer that left the entry unfinished.
+	/// Nothing was written in either case, and the call is safe to repeat.
 	/// </para>
 	/// <para>
 	/// <b>This bound is configuration, not a constant, because the guarantee it governs must be bindable.</b>

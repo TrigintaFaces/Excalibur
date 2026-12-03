@@ -37,10 +37,8 @@ public static class MessagePackSerializationExtensions
 	/// Call this method to opt into MessagePack for high-performance binary serialization.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "MessagePack serializer type is preserved through DI registration.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "MessagePack serializer requires dynamic code for type handling.")]
+	[RequiresUnreferencedCode("MessagePack resolves formatters with runtime code generation and reflection, so this serializer does not run trimmed or under Native AOT.")]
+	[RequiresDynamicCode("MessagePack resolves formatters with runtime code generation, so this serializer does not run under Native AOT.")]
 	public static IServiceCollection AddMessagePackSerializer(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -56,10 +54,8 @@ public static class MessagePackSerializationExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="options"> Custom MessagePack serializer options. </param>
 	/// <returns> The service collection for method chaining. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "MessagePack serializer type is preserved through DI registration.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "MessagePack serializer requires dynamic code for type handling.")]
+	[RequiresUnreferencedCode("MessagePack resolves formatters with runtime code generation and reflection, so this serializer does not run trimmed or under Native AOT.")]
+	[RequiresDynamicCode("MessagePack resolves formatters with runtime code generation, so this serializer does not run under Native AOT.")]
 	public static IServiceCollection AddMessagePackSerializer(
 		this IServiceCollection services,
 		MessagePack.MessagePackSerializerOptions options)

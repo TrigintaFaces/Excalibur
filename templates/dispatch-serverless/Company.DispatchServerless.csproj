@@ -56,10 +56,16 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <OutputType>Library</OutputType>
+    <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <!-- Native AOT on Lambda's custom runtime: the executable IS the bootstrap. Publish on Linux
+         for the target architecture (or in AWS's Amazon Linux build image):
+         dotnet publish -c Release -r linux-x64 -->
+    <AssemblyName>bootstrap</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StripSymbols>true</StripSymbols>
     <AWSProjectType>Lambda</AWSProjectType>
     <!-- Floats to the newest 10.0.0 PRERELEASE, which is what is published today. A bare
          10.* asks for >= 10.0.0 STABLE, which does not exist yet, so a fresh scaffold fails
@@ -74,9 +80,9 @@
     <PackageReference Include="Excalibur.Dispatch.Hosting.AwsLambda" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Dispatch.Observability" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Amazon.Lambda.Core" Version="2.*" />
+    <PackageReference Include="Amazon.Lambda.RuntimeSupport" Version="1.*" />
     <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" Version="2.*" />
     <PackageReference Include="Amazon.Lambda.APIGatewayEvents" Version="2.*" />
-    <PackageReference Include="Amazon.Lambda.SQSEvents" Version="2.*" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.*" />
     <!--#if (UseKafka) -->
     <PackageReference Include="Excalibur.Dispatch.Transport.Kafka" Version="$(ExcaliburDispatchVersion)" />

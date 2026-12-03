@@ -7,12 +7,15 @@ using Excalibur.Dispatch;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
+using Excalibur.Outbox;
+using Excalibur.Outbox.Postgres;
 
-namespace Excalibur.Outbox.Postgres;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Postgres provider on <see cref="IOutboxBuilder"/>.
@@ -22,8 +25,8 @@ namespace Excalibur.Outbox.Postgres;
 /// These extensions provide fluent provider selection by adding
 /// provider-specific configuration to the core <see cref="IOutboxBuilder"/> interface.
 /// Connection is configured via the builder using
-/// <see cref="IPostgresOutboxBuilder.ConnectionString"/> or
-/// <see cref="IPostgresOutboxBuilder.ConnectionFactory"/>.
+/// <see cref="PostgresOutboxBuilder.ConnectionString"/> or
+/// <see cref="PostgresOutboxBuilder.ConnectionFactory"/>.
 /// </para>
 /// </remarks>
 public static class OutboxBuilderPostgresExtensions
@@ -42,8 +45,8 @@ public static class OutboxBuilderPostgresExtensions
 	/// This is the primary method for configuring Postgres as the outbox storage provider.
 	/// It registers the <see cref="PostgresOutboxStore"/> and related services.
 	/// Connection can be provided via the builder using
-	/// <see cref="IPostgresOutboxBuilder.ConnectionString"/> or
-	/// <see cref="IPostgresOutboxBuilder.ConnectionFactory"/>.
+	/// <see cref="PostgresOutboxBuilder.ConnectionString"/> or
+	/// <see cref="PostgresOutboxBuilder.ConnectionFactory"/>.
 	/// </para>
 	/// </remarks>
 	/// <example>
@@ -76,7 +79,7 @@ public static class OutboxBuilderPostgresExtensions
 	/// </example>
 	public static IOutboxBuilder UsePostgres(
 		this IOutboxBuilder builder,
-		Action<IPostgresOutboxBuilder> configure)
+		Action<PostgresOutboxBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
@@ -93,8 +96,17 @@ public static class OutboxBuilderPostgresExtensions
 				opt.SchemaName = postgresOptions.SchemaName;
 				opt.OutboxTableName = postgresOptions.OutboxTableName;
 				opt.DeadLetterTableName = postgresOptions.DeadLetterTableName;
+
+				// Only when the builder named one: a host that set it through its own options configuration
+				// before this registration keeps that name instead of having the default written over it.
+				if (postgresBuilder.FenceTableNameConfigured)
+				{
+					opt.FenceTableName = postgresOptions.FenceTableName;
+				}
+
 				opt.ReservationTimeout = postgresOptions.ReservationTimeout;
 				opt.MaxAttempts = postgresOptions.MaxAttempts;
+				opt.NotificationChannel = postgresOptions.NotificationChannel;
 				opt.BatchProcessing.BatchProcessingTimeout = postgresOptions.BatchProcessing.BatchProcessingTimeout;
 			})
 			.ValidateOnStart();
@@ -144,39 +156,16 @@ public static class OutboxBuilderPostgresExtensions
 				return new PostgresOutboxStore(db, options, logger, metrics);
 			});
 		}
-		else if (postgresBuilder.ConfiguredConnectionString is not null)
+		else if (postgresBuilder.ConfiguredConnectionString is not null || postgresBuilder.ConnectionStringNameValue is not null ||
+			configurationPath is not null || postgresBuilder.DataSourceInstance is not null || postgresBuilder.DataSourceFactoryFunc is not null)
 		{
-			var connectionString = postgresBuilder.ConfiguredConnectionString;
-
-			// Registers IDb, which is what the store below resolves. The type argument is explicit and the
-			// factory takes the provider: a no-argument lambda cannot bind the factory overload, so it bound
-			// the INSTANCE overload instead and registered a Func<NpgsqlConnection> under its own type. IDb was then
-			// registered nowhere, and the store threw on resolve the first time a host used this path.
-			builder.Services.TryAddSingleton<IDb>(_ =>
-			{
-				var connection = new NpgsqlConnection(connectionString);
-				connection.Open();
-				return new OutboxDb(connection);
-			});
-
-			// Register Postgres outbox store (DI-constructed). AddTenantAwareStore emits the
-			// ITenantPartitionedCapability<IOutboxStore> marker inseparably from this registration. Isolation
-			// here is the per-message tenant_id column, not an ambient discriminator, so this is the partitioned
-			// seam and there is no ITenantContext to thread or to drop.
-			builder.Services.AddTenantAwareStore<IOutboxStore, PostgresOutboxStore>(
-				static sp => new PostgresOutboxStore(
-					sp.GetRequiredService<IDb>(),
-					sp.GetRequiredService<IOptions<PostgresOutboxStoreOptions>>(),
-					sp.GetRequiredService<ILogger<PostgresOutboxStore>>(),
-					sp.GetService<PostgresOutboxStoreMetrics>()));
-		}
-		else if (postgresBuilder.ConnectionStringNameValue is not null || configurationPath is not null ||
-			postgresBuilder.DataSourceInstance is not null || postgresBuilder.DataSourceFactoryFunc is not null)
-		{
+			// Every connection-string and data-source mode drains and stages through a pool, one connection per
+			// operation. The store's AddTenantAwareStore emits the ITenantPartitionedCapability<IOutboxStore>
+			// marker inseparably from this registration; isolation is the per-message tenant_id column.
 			RegisterConnectionOwner(builder.Services, postgresBuilder);
 			builder.Services.AddTenantAwareStore<IOutboxStore, PostgresOutboxStore>(
 				static sp => new PostgresOutboxStore(
-					sp.GetRequiredService<PostgresOutboxConnectionOwner>().Db,
+					sp.GetRequiredService<PostgresOutboxConnectionOwner>().Source,
 					sp.GetRequiredService<IOptions<PostgresOutboxStoreOptions>>(),
 					sp.GetRequiredService<ILogger<PostgresOutboxStore>>(),
 					sp.GetService<PostgresOutboxStoreMetrics>()));
@@ -198,6 +187,13 @@ public static class OutboxBuilderPostgresExtensions
 		// implements: tenant_id stamped and persisted on enqueue and returned on drain for the processor's
 		// per-message BeginScope. The drain itself is deliberately estate-wide.
 		builder.Services.TryAddSingleton<ITransactionalOutboxWriter>(sp => sp.GetRequiredService<PostgresOutboxStore>());
+		// Offers this package's embedded schema to AddPostgresMigrator (see its framework-schema mode).
+		builder.Services.AddKeyedSingleton("Excalibur.Postgres.Schema", typeof(PostgresOutboxStore).Assembly);
+
+		// Inert unless NotificationChannel is set (it returns at once); registered unconditionally because the channel
+		// may arrive through configuration binding after this method runs.
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IHostedService, PostgresOutboxNotificationListener>());
 
 		return builder;
 	}
@@ -206,6 +202,7 @@ public static class OutboxBuilderPostgresExtensions
 	{
 		var configurationPath = postgresBuilder.BindConfigurationPath;
 		var connectionName = postgresBuilder.ConnectionStringNameValue;
+		var explicitConnectionString = postgresBuilder.ConfiguredConnectionString;
 		var borrowedSource = postgresBuilder.DataSourceInstance;
 		var sourceFactory = postgresBuilder.DataSourceFactoryFunc;
 		services.AddSingleton<PostgresOutboxConnectionOwner>(sp =>
@@ -219,6 +216,11 @@ public static class OutboxBuilderPostgresExtensions
 			{
 				var source = sourceFactory(sp) ?? throw new InvalidOperationException("The Postgres outbox data source factory returned null.");
 				return PostgresOutboxConnectionOwner.Create(source, ownsSource: true);
+			}
+
+			if (explicitConnectionString is not null)
+			{
+				return PostgresOutboxConnectionOwner.Create(NpgsqlDataSource.Create(explicitConnectionString), ownsSource: true);
 			}
 
 			var configuration = sp.GetRequiredService<IConfiguration>();

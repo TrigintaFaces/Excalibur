@@ -36,13 +36,16 @@ public interface ISnapshotManager
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Gets the latest snapshot for a stream.
+	/// Gets the latest snapshot for an aggregate.
 	/// </summary>
-	/// <param name="streamId">The stream identifier.</param>
+	/// <param name="aggregateId">The aggregate identifier.</param>
+	/// <param name="aggregateType">The aggregate type name, which together with the identifier addresses
+	/// the snapshot in a store.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The latest snapshot or null if none exists.</returns>
 	Task<ISnapshot?> GetLatestSnapshotAsync(
-		string streamId,
+		string aggregateId,
+		string aggregateType,
 		CancellationToken cancellationToken);
 
 	/// <summary>

@@ -4,6 +4,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Options.CloudEvents;
 
@@ -43,6 +44,7 @@ public sealed class DefaultCloudEventBatchProcessor(
 			{
 				// Create message context with service provider
 				var context = new MessageContext(dispatchEvent, _serviceProvider);
+				context.SetMessageDirection(MessageDirection.Inbound);
 				_ = await _dispatcher.DispatchAsync(dispatchEvent, context, cancellationToken).ConfigureAwait(false);
 			}
 		}

@@ -124,12 +124,6 @@ public sealed class PubSubInboundDecompressionShould
 				out _));
 	}
 
-	[Fact]
-	public void BoundTheDecompressedBodyByDefault() =>
-		// A limit that defaults to "unbounded" protects only consumers who already knew to set it, while
-		// the option reads as though a protection were configured.
-		new CloudEventTransportOptions().MaxDecompressedBytes.ShouldBe(PayloadSizeGuard.DefaultMaxPayloadBytes);
-
 	private static PubsubMessage Compressed(byte[] payload)
 	{
 		var compressed = GooglePubSubCompression.Compress(payload, CompressionAlgorithm.Gzip);

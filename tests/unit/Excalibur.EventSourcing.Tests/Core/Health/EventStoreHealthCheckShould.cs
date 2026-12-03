@@ -48,7 +48,7 @@ public sealed class EventStoreHealthCheckShould
 	[Fact]
 	public async Task ReportHealthyWhenTheStoreServesAReadOfItsEventTable()
 	{
-		Probe().Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+		Probe().Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var result = await _sut.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None)
 			.ConfigureAwait(false);
@@ -65,7 +65,7 @@ public sealed class EventStoreHealthCheckShould
 	[Fact]
 	public async Task ProbeFromTheStartOfTheStreamAndReadOnlyOneRow()
 	{
-		Probe().Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+		Probe().Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		_ = await _sut.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None).ConfigureAwait(false);
 
@@ -82,8 +82,8 @@ public sealed class EventStoreHealthCheckShould
 	[Fact]
 	public async Task ReportUnhealthyWhenTheStoreRefusesAReadItShouldHaveServed()
 	{
-		Probe().Returns(new ValueTask<IReadOnlyList<StoredEvent>>(
-			Task.FromException<IReadOnlyList<StoredEvent>>(new InvalidOperationException("connection failed"))));
+		Probe().Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(
+			Task.FromException<IReadOnlyList<PositionedEvent>>(new InvalidOperationException("connection failed"))));
 
 		var result = await _sut.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None)
 			.ConfigureAwait(false);
@@ -103,8 +103,8 @@ public sealed class EventStoreHealthCheckShould
 	{
 		// A rolling deploy cancels in-flight probes. Converting that into Unhealthy pages someone for a
 		// clean shutdown, so cancellation must leave the check rather than become a verdict.
-		Probe().Returns(new ValueTask<IReadOnlyList<StoredEvent>>(
-			Task.FromException<IReadOnlyList<StoredEvent>>(new OperationCanceledException())));
+		Probe().Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(
+			Task.FromException<IReadOnlyList<PositionedEvent>>(new OperationCanceledException())));
 
 		_ = await Should.ThrowAsync<OperationCanceledException>(
 			() => _sut.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None));
@@ -117,7 +117,7 @@ public sealed class EventStoreHealthCheckShould
 			"the reader is the only thing this check probes, so there is no degraded mode to fall back to.");
 
 #pragma warning disable CA2012 // deliberately configuring a ValueTask-returning member on a fake
-	private FakeItEasy.Configuration.IReturnValueArgumentValidationConfiguration<ValueTask<IReadOnlyList<StoredEvent>>> Probe() =>
+	private FakeItEasy.Configuration.IReturnValueArgumentValidationConfiguration<ValueTask<IReadOnlyList<PositionedEvent>>> Probe() =>
 		A.CallTo(() => _globalStream.ReadAllAsync(
 			A<GlobalStreamPosition>._,
 			A<int>._,

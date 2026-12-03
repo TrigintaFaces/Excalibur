@@ -61,12 +61,12 @@ public record OrderPlacedEvent(Guid OrderId, decimal Amount, DateTimeOffset Even
 Handlers implement `IEventHandler<TEvent>` and react to events:
 
 ```csharp
-public class OrderHandler : IEventHandler<OrderPlacedEvent>
+public sealed class OrderHandler : IEventHandler<OrderPlacedEvent>
 {
-    public Task HandleAsync(OrderPlacedEvent eventMessage, CancellationToken ct)
+    public ValueTask HandleAsync(OrderPlacedEvent eventMessage, IMessageContext context, CancellationToken ct)
     {
         Console.WriteLine($"📦 Order placed: {eventMessage.OrderId}");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```

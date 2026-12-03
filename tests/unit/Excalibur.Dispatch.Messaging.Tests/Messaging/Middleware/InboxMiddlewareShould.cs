@@ -33,7 +33,7 @@ public sealed class InboxMiddlewareShould
 
 	public InboxMiddlewareShould()
 	{
-		_inboxStore = A.Fake<IInboxStore>();
+		_inboxStore = A.Fake<IInboxStore>(o => o.Implements<IClaimableInboxStore>());
 		// bd-2wiylb: inbox light mode now requires an atomic claim primitive. The registered deduplicator
 		// MUST implement IClaimableDeduplicator (the default InMemoryDeduplicator does); light-mode tests
 		// assert the claim contract ("inbox:"+id key; a successful claim IS the processed-marker, kept on
@@ -55,7 +55,6 @@ public sealed class InboxMiddlewareShould
 			MsOptions.Create(opts),
 			omitInboxStore ? null : (inboxStore ?? _inboxStore),
 			omitDeduplicator ? null : (deduplicator ?? _deduplicator),
-			new DispatchJsonSerializer(),
 			_logger);
 	}
 
@@ -87,7 +86,7 @@ public sealed class InboxMiddlewareShould
 	{
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new InboxMiddleware(null!, _inboxStore, _deduplicator, new DispatchJsonSerializer(), _logger));
+			new InboxMiddleware(null!, _inboxStore, _deduplicator, _logger));
 	}
 
 	[Fact]
@@ -98,7 +97,7 @@ public sealed class InboxMiddlewareShould
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new InboxMiddleware(options, _inboxStore, _deduplicator, new DispatchJsonSerializer(), null!));
+			new InboxMiddleware(options, _inboxStore, _deduplicator, null!));
 	}
 
 	[Fact]
@@ -109,7 +108,7 @@ public sealed class InboxMiddlewareShould
 
 		// Act & Assert
 		_ = Should.Throw<InvalidOperationException>(() =>
-			new InboxMiddleware(options, inboxStore: null, deduplicator: null, new DispatchJsonSerializer(), _logger));
+			new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger));
 	}
 
 	[Fact]
@@ -119,7 +118,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = false });
 
 		// Act
-		var middleware = new InboxMiddleware(options, inboxStore: null, deduplicator: null, new DispatchJsonSerializer(), _logger);
+		var middleware = new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -132,7 +131,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = true });
 
 		// Act
-		var middleware = new InboxMiddleware(options, _inboxStore, deduplicator: null, new DispatchJsonSerializer(), _logger);
+		var middleware = new InboxMiddleware(options, _inboxStore, deduplicator: null, _logger);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -145,7 +144,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = true });
 
 		// Act
-		var middleware = new InboxMiddleware(options, inboxStore: null, _deduplicator, new DispatchJsonSerializer(), _logger);
+		var middleware = new InboxMiddleware(options, inboxStore: null, _deduplicator, _logger);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -333,10 +332,12 @@ public sealed class InboxMiddlewareShould
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "duplicate-msg-123");
 
-		// Claim fails (false) -> already claimed/processed -> duplicate -> handler skipped.
+		// Claim refused and the holder completed -> settled duplicate -> handler skipped.
 		_ = A.CallTo(() => _claim.TryClaimAsync(
 			"inbox:duplicate-msg-123", A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(null));
+		_ = A.CallTo(() => _claim.IsCompletedAsync("inbox:duplicate-msg-123", A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
 
 		var wasCalled = new[] { false };
 
@@ -366,11 +367,12 @@ public sealed class InboxMiddlewareShould
 		var result = await middleware.InvokeAsync(
 			message, context, SuccessDelegate(), CancellationToken.None);
 
-		// Assert - the successful claim IS the processed-marker: the claim was taken and, on success, NOT
-		// released (a redelivery must now see it as a duplicate). No separate MarkProcessedAsync finalize.
+		// Assert - on success the claim is completed, NOT released, so a redelivery sees a settled duplicate.
 		result.Succeeded.ShouldBeTrue();
 		_ = A.CallTo(() => _claim.TryClaimAsync(
 			"inbox:new-msg-456", A<TimeSpan>._, A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
+		_ = A.CallTo(() => _claim.CompleteAsync("inbox:new-msg-456", new LeaseToken("test-lease"), A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 		A.CallTo(() => _claim.ReleaseAsync(A<string>._, A<LeaseToken>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
@@ -452,271 +454,142 @@ public sealed class InboxMiddlewareShould
 
 	#endregion
 
-	#region Full Inbox Mode (IInboxStore) Tests
+	#region Full Inbox Mode (IInboxStore, claim protocol) Tests
+
+	private IClaimableInboxStore Claimable => (IClaimableInboxStore)_inboxStore;
+
+	private void ClaimSucceeds(string messageId, bool succeeds) =>
+		_ = A.CallTo(() => Claimable.TryClaimAsync(messageId, A<string>._, A<CancellationToken>._))
+			.Returns(new ValueTask<bool>(succeeds));
+
+	private void EntryIs(string messageId, InboxStatus status) =>
+		_ = A.CallTo(() => _inboxStore.GetEntryAsync(messageId, A<string>._, A<CancellationToken>._))
+			.Returns(new ValueTask<InboxEntry?>(new InboxEntry { MessageId = messageId, Status = status }));
 
 	[Fact]
 	public async Task SkipProcessing_WhenAlreadyProcessed_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "processed-msg-301");
-
-		var processedEntry = new InboxEntry
-		{
-			MessageId = "processed-msg-301",
-			Status = InboxStatus.Processed
-		};
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"processed-msg-301", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>(processedEntry));
-
+		ClaimSucceeds("processed-msg-301", succeeds: false);
+		EntryIs("processed-msg-301", InboxStatus.Processed);
 		var wasCalled = new[] { false };
 
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
+			new FakeDispatchMessage(), context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
 
-		// Assert
 		wasCalled[0].ShouldBeFalse();
 		result.Succeeded.ShouldBeTrue();
+		result.Disposition.ShouldBe(MessageDisposition.SuppressedAsDuplicate);
 	}
 
 	[Fact]
-	public async Task SkipProcessing_WhenEntryIsInProcessingState_FullInboxMode()
+	public async Task ReturnARetryableFailure_WhenEntryIsInProcessingState_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "in-progress-msg-302");
-
-		var existingEntry = new InboxEntry
-		{
-			MessageId = "in-progress-msg-302",
-			Status = InboxStatus.Processing
-		};
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"in-progress-msg-302", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>(existingEntry));
-
+		ClaimSucceeds("in-progress-msg-302", succeeds: false);
+		EntryIs("in-progress-msg-302", InboxStatus.Processing);
 		var wasCalled = new[] { false };
 
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
+			new FakeDispatchMessage(), context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
 
-		// Assert
 		wasCalled[0].ShouldBeFalse();
-		result.Succeeded.ShouldBeTrue();
+		result.Succeeded.ShouldBeFalse("an entry another processor holds has not been handled");
+		result.Disposition.ShouldBe(MessageDisposition.InFlightElsewhere);
 	}
 
 	[Fact]
-	public async Task RetryProcessing_WhenEntryIsInFailedState_FullInboxMode()
+	public async Task NotReadmitAFailedEntry_ThatTheClaimRefuses_FullInboxMode()
 	{
-		// Arrange
+		// On the claim protocol a Failed entry belongs to the retry drain; a redelivery is not admitted over it.
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "failed-msg-303");
-
-		var failedEntry = new InboxEntry
-		{
-			MessageId = "failed-msg-303",
-			Status = InboxStatus.Failed
-		};
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"failed-msg-303", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>(failedEntry));
-
+		ClaimSucceeds("failed-msg-303", succeeds: false);
+		EntryIs("failed-msg-303", InboxStatus.Failed);
 		var wasCalled = new[] { false };
 
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
+			new FakeDispatchMessage(), context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
 
-		// Assert - failed entries should be retried (handler called)
-		wasCalled[0].ShouldBeTrue();
-		result.Succeeded.ShouldBeTrue();
+		wasCalled[0].ShouldBeFalse();
+		result.Succeeded.ShouldBeFalse();
 	}
 
 	[Fact]
-	public async Task CreateNewEntry_WhenNoExistingEntry_FullInboxMode()
+	public async Task ClaimBeforeHandling_AndWriteNoEntryOfItsOwn_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "new-msg-304");
+		ClaimSucceeds("new-msg-304", succeeds: true);
+		var wasCalled = new[] { false };
 
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"new-msg-304", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
-
-		var createdEntry = new InboxEntry { MessageId = "new-msg-304" };
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"new-msg-304",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry>(createdEntry));
-
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, SuccessDelegate(), CancellationToken.None);
+			new FakeDispatchMessage(), context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
 
-		// Assert
+		wasCalled[0].ShouldBeTrue();
 		result.Succeeded.ShouldBeTrue();
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"new-msg-304",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
+		_ = A.CallTo(() => Claimable.TryClaimAsync("new-msg-304", A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
+		A.CallTo(() => _inboxStore.CreateEntryAsync(
+				A<string>._, A<string>._, A<string>._, A<byte[]>._, A<IDictionary<string, object>>._, A<CancellationToken>._))
+			.MustNotHaveHappened();
 	}
 
 	[Fact]
 	public async Task MarkAsProcessed_AfterSuccessfulHandling_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "success-msg-305");
+		ClaimSucceeds("success-msg-305", succeeds: true);
 
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"success-msg-305", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
-
-		var createdEntry = new InboxEntry { MessageId = "success-msg-305" };
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"success-msg-305",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry>(createdEntry));
-
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, SuccessDelegate(), CancellationToken.None);
+			new FakeDispatchMessage(), context, SuccessDelegate(), CancellationToken.None);
 
-		// Assert
 		result.Succeeded.ShouldBeTrue();
-		_ = A.CallTo(() => _inboxStore.MarkProcessedAsync(
-			"success-msg-305", A<string>._, A<CancellationToken>._))
+		_ = A.CallTo(() => _inboxStore.MarkProcessedAsync("success-msg-305", A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
+		A.CallTo(() => Claimable.ReleaseAsync(A<string>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
 	[Fact]
-	public async Task WriteTheQualifiedMessageTypeName_SoTheDrainCanResolveIt_FullInboxMode()
+	public async Task ReleaseTheClaim_WhenHandlerReturnsFailure_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
-		var context = new FakeMessageContext();
-		context.SetItem<object>("MessageId", "typename-msg-1");
-
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"typename-msg-1", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
-
-		string? writtenTypeName = null;
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"typename-msg-1",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
-			.Invokes(call => writtenTypeName = (string?)call.Arguments[2])
-			.Returns(new ValueTask<InboxEntry>(new InboxEntry { MessageId = "typename-msg-1" }));
-
-		// Act
-		_ = await middleware.InvokeAsync(message, context, SuccessDelegate(), CancellationToken.None);
-
-		// Assert -- the simple name is ambiguous across namespaces and the registry refuses an ambiguous
-		// name, so writing one here would strand the entry: it never resolves, never drains, and retries
-		// until it dead-letters. This is the same form the outbox stages and the explicit inbox API writes.
-		writtenTypeName.ShouldBe(typeof(FakeDispatchMessage).FullName);
-
-		MessageTypeRegistry.RegisterType(typeof(FakeDispatchMessage));
-		MessageTypeRegistry.TryGetType(writtenTypeName!, out var resolved).ShouldBeTrue();
-		resolved.ShouldBe(typeof(FakeDispatchMessage));
-	}
-
-	[Fact]
-	public async Task MarkAsFailed_WhenHandlerReturnsFailure_FullInboxMode()
-	{
-		// Arrange
-		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "fail-msg-306");
+		ClaimSucceeds("fail-msg-306", succeeds: true);
 
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"fail-msg-306", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
-
-		var createdEntry = new InboxEntry { MessageId = "fail-msg-306" };
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"fail-msg-306",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry>(createdEntry));
-
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, FailureDelegate("Processing failed"), CancellationToken.None);
+			new FakeDispatchMessage(), context, FailureDelegate("Processing failed"), CancellationToken.None);
 
-		// Assert
 		result.Succeeded.ShouldBeFalse();
-		_ = A.CallTo(() => _inboxStore.MarkFailedAsync(
-			"fail-msg-306", A<string>._, A<string>._, A<CancellationToken>._))
+		_ = A.CallTo(() => Claimable.ReleaseAsync("fail-msg-306", A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
+		A.CallTo(() => _inboxStore.MarkProcessedAsync(A<string>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
 	[Fact]
-	public async Task MarkAsFailed_WhenHandlerThrowsException_FullInboxMode()
+	public async Task ReleaseTheClaim_WhenHandlerThrowsException_FullInboxMode()
 	{
-		// Arrange
 		var middleware = CreateMiddleware(omitDeduplicator: true);
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "throw-msg-307");
-
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"throw-msg-307", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>((InboxEntry?)null));
-
-		var createdEntry = new InboxEntry { MessageId = "throw-msg-307" };
-		_ = A.CallTo(() => _inboxStore.CreateEntryAsync(
-			"throw-msg-307",
-			A<string>._,
-			A<string>._,
-			A<byte[]>._,
-			A<IDictionary<string, object>>._,
-			A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry>(createdEntry));
+		ClaimSucceeds("throw-msg-307", succeeds: true);
 
 		ValueTask<IMessageResult> ThrowingDelegate(IDispatchMessage msg, IMessageContext ctx, CancellationToken ct)
 			=> throw new InvalidOperationException("Handler exploded");
 
-		// Act & Assert
 		_ = await Should.ThrowAsync<InvalidOperationException>(
-			middleware.InvokeAsync(message, context, ThrowingDelegate, CancellationToken.None).AsTask());
+			middleware.InvokeAsync(new FakeDispatchMessage(), context, ThrowingDelegate, CancellationToken.None).AsTask());
 
-		_ = A.CallTo(() => _inboxStore.MarkFailedAsync(
-			"throw-msg-307", A<string>._, A<string>._, A<CancellationToken>._))
+		_ = A.CallTo(() => Claimable.ReleaseAsync("throw-msg-307", A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -727,31 +600,18 @@ public sealed class InboxMiddlewareShould
 	[Fact]
 	public async Task PreferFullInboxMode_WhenBothStoreAndDeduplicatorAvailable()
 	{
-		// Arrange - both store and deduplicator provided, should use full inbox mode
 		var middleware = CreateMiddleware();
-		var message = new FakeDispatchMessage();
 		var context = new FakeMessageContext();
 		context.SetItem<object>("MessageId", "priority-msg-401");
-
-		var processedEntry = new InboxEntry
-		{
-			MessageId = "priority-msg-401",
-			Status = InboxStatus.Processed
-		};
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"priority-msg-401", A<string>._, A<CancellationToken>._))
-			.Returns(new ValueTask<InboxEntry?>(processedEntry));
-
+		ClaimSucceeds("priority-msg-401", succeeds: false);
+		EntryIs("priority-msg-401", InboxStatus.Processed);
 		var wasCalled = new[] { false };
 
-		// Act
 		var result = await middleware.InvokeAsync(
-			message, context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
+			new FakeDispatchMessage(), context, TrackingSuccessDelegate(wasCalled), CancellationToken.None);
 
-		// Assert - full inbox mode was used (GetEntryAsync was called)
 		result.Succeeded.ShouldBeTrue();
-		_ = A.CallTo(() => _inboxStore.GetEntryAsync(
-			"priority-msg-401", A<string>._, A<CancellationToken>._))
+		_ = A.CallTo(() => Claimable.TryClaimAsync("priority-msg-401", A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 
 		// Deduplicator claim path should NOT have been taken (full inbox mode wins)

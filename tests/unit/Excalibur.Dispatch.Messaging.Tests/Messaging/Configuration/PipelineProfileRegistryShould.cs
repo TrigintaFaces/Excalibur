@@ -45,13 +45,22 @@ public sealed class PipelineProfileRegistryShould
 		// Assert - Default profiles should be registered. The registry now wires the full
 		// DefaultPipelineProfiles set (lowercase/hyphenated keys incl. the revived
 		// "default" profile) in place of the old empty capitalized Strict/InternalEvent
-		// shells. Document/Minimal remain registered under their original names.
+		// shells. All six now follow one lowercase/hyphenated convention.
 		_sut.GetProfile(DefaultPipelineProfiles.Default).ShouldNotBeNull();
 		_sut.GetProfile(DefaultPipelineProfiles.Strict).ShouldNotBeNull();
 		_sut.GetProfile(DefaultPipelineProfiles.InternalEvent).ShouldNotBeNull();
 		_sut.GetProfile(DefaultPipelineProfiles.Direct).ShouldNotBeNull();
-		_sut.GetProfile("Document").ShouldNotBeNull();
-		_sut.GetProfile("Minimal").ShouldNotBeNull();
+		_sut.GetProfile("document").ShouldNotBeNull();
+		_sut.GetProfile("minimal").ShouldNotBeNull();
+
+		// The registry is Ordinal by design, so the capitalised spellings must NOT resolve. This is the
+		// regression lock: both profiles were once registered capitalised, which meant a consumer
+		// following the documented lowercase convention could not reach either one. Asserting only the
+		// lowercase half above would stay green if someone re-registered them under both spellings or
+		// widened the comparer to OrdinalIgnoreCase -- either of which re-opens the inconsistency this
+		// arm exists to prevent.
+		_sut.GetProfile("Document").ShouldBeNull();
+		_sut.GetProfile("Minimal").ShouldBeNull();
 	}
 
 	[Fact]
@@ -186,13 +195,13 @@ public sealed class PipelineProfileRegistryShould
 		var names = _sut.GetProfileNames().ToList();
 
 		// Assert - default profiles use the DefaultPipelineProfiles lowercase/hyphenated
-		// keys (incl. the revived "default"); Document/Minimal keep their names.
+		// keys (incl. the revived "default"); document/minimal follow the same convention.
 		names.ShouldContain(DefaultPipelineProfiles.Default);
 		names.ShouldContain(DefaultPipelineProfiles.Strict);
 		names.ShouldContain(DefaultPipelineProfiles.InternalEvent);
 		names.ShouldContain(DefaultPipelineProfiles.Direct);
-		names.ShouldContain("Document");
-		names.ShouldContain("Minimal");
+		names.ShouldContain("document");
+		names.ShouldContain("minimal");
 		names.ShouldContain("Custom");
 	}
 
@@ -309,11 +318,11 @@ public sealed class PipelineProfileRegistryShould
 	public void AllowRemovingDefaultProfiles()
 	{
 		// Act
-		var result = _sut.RemoveProfile("Minimal");
+		var result = _sut.RemoveProfile("minimal");
 
 		// Assert
 		result.ShouldBeTrue();
-		_sut.GetProfile("Minimal").ShouldBeNull();
+		_sut.GetProfile("minimal").ShouldBeNull();
 	}
 
 	[Fact]

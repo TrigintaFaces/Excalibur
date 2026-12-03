@@ -145,7 +145,7 @@ public sealed class RetryMiddlewareMetricsShould
 		var logger = A.Fake<ILogger<RetryMiddleware>>();
 		_ = A.CallTo(() => logger.IsEnabled(A<LogLevel>._)).Returns(true);
 
-		return new RetryMiddleware(Microsoft.Extensions.Options.Options.Create(options), sanitizer, logger);
+		return new RetryMiddleware(Microsoft.Extensions.Options.Options.Create(options), sanitizer, logger, meterFactory: new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static IMessageContext CreateContext()

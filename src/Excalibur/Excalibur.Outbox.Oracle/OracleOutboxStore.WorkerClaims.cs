@@ -119,7 +119,7 @@ public sealed partial class OracleOutboxStore
 			{
 				var request = new FencedReserveOutboxMessages(ProcessDispatcherId, batchSize, _options.ReservationTimeout,
 					tenure, scope.OutboxTable, scope.FenceTable,
-					DbTimeouts.RegularTimeoutSeconds, transaction, scope.Key, token);
+					DbTimeouts.RegularTimeoutSeconds, transaction, scope.Key, token, _options.EnforcePartitionOrder);
 				reserved = await connection.ResolveAsync(request).ConfigureAwait(false);
 				var highWater = request.EffectiveHighWater
 					?? throw new InvalidDataException("Oracle fenced claim did not return its effective high-water.");
@@ -131,7 +131,7 @@ public sealed partial class OracleOutboxStore
 			else
 			{
 				var request = new ReserveOutboxMessages(ProcessDispatcherId, batchSize, _options.ReservationTimeout,
-					scope.OutboxTable, DbTimeouts.RegularTimeoutSeconds, transaction, token);
+					scope.OutboxTable, DbTimeouts.RegularTimeoutSeconds, transaction, token, _options.EnforcePartitionOrder);
 				reserved = await connection.ResolveAsync(request).ConfigureAwait(false);
 			}
 			// Buffer AND materialize before Commit. No envelope crosses the owner boundary on commit failure.

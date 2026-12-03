@@ -88,7 +88,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsExpired().ShouldBeTrue();
+		grant.IsExpired(DateTimeOffset.UtcNow).ShouldBeTrue();
 	}
 
 	[Fact]
@@ -102,7 +102,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsExpired().ShouldBeFalse();
+		grant.IsExpired(DateTimeOffset.UtcNow).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -116,7 +116,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsExpired().ShouldBeFalse();
+		grant.IsExpired(DateTimeOffset.UtcNow).ShouldBeFalse();
 	}
 
 	#endregion
@@ -170,7 +170,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsActive().ShouldBeTrue();
+		grant.IsActive(DateTimeOffset.UtcNow).ShouldBeTrue();
 	}
 
 	[Fact]
@@ -184,7 +184,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsActive().ShouldBeFalse();
+		grant.IsActive(DateTimeOffset.UtcNow).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -202,7 +202,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0), new HistoricEvent(revokedEvent, 1)]);
 
 		// Act & Assert
-		grant.IsActive().ShouldBeFalse();
+		grant.IsActive(DateTimeOffset.UtcNow).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -216,7 +216,7 @@ public sealed class GrantAggregateShould
 		var grant = Grant.FromEvents("user-1:tenant-1:role:admin", [new HistoricEvent(addedEvent, 0)]);
 
 		// Act & Assert
-		grant.IsActive().ShouldBeTrue();
+		grant.IsActive(DateTimeOffset.UtcNow).ShouldBeTrue();
 	}
 
 	#endregion

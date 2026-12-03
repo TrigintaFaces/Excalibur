@@ -11,6 +11,7 @@ using Excalibur.Dispatch.Transport.Builders;
 using Excalibur.Dispatch.Transport.Diagnostics;
 using Excalibur.Dispatch.Transport.RabbitMQ;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -68,11 +69,6 @@ public static class RabbitMQTransportServiceCollectionExtensions
 	/// </summary>
 	public const string DefaultTransportName = "rabbitmq";
 
-	/// <summary>
-	/// The default QoS prefetch count applied to a subscriber when no queue-specific value is
-	/// configured. Matches the documented default on <see cref="RabbitMQQueueOptions.PrefetchCount"/>.
-	/// </summary>
-	private const ushort DefaultPrefetchCount = 100;
 
 	/// <summary>
 	/// Adds a RabbitMQ transport with the specified name and configuration.
@@ -129,8 +125,17 @@ public static class RabbitMQTransportServiceCollectionExtensions
 		var builder = new RabbitMQTransportBuilder(transportOptions);
 		configure(builder);
 
-		RabbitMqConnectionValidation.Validate(transportOptions.Connection, name);
+		RabbitMqConnectionValidation.Validate(
+			transportOptions.Connection, name,
+			connectionNamePending: !string.IsNullOrWhiteSpace(transportOptions.ConnectionStringName));
 
+		_ = services.AddOptions<RabbitMQConnectRetryOptions>(name)
+			.Configure(builder.ConnectRetryConfigure ?? (static _ => { }))
+			.Validate(static options => options.MaxRetryCount >= 0,
+				"RabbitMQ connect retry MaxRetryCount must not be negative. Use 0 to make a single connection attempt.")
+			.Validate(static options => options.Delay > TimeSpan.Zero,
+				"RabbitMQ connect retry Delay must be greater than zero.")
+			.ValidateOnStart();
 
 		// The adapter binds the UNNAMED RabbitMqCloudEventOptions, so this registers unnamed too.
 		// A transport that also copies values into these options registers that copy separately;
@@ -162,11 +167,11 @@ public static class RabbitMQTransportServiceCollectionExtensions
 		RegisterTransportAdapter(services, name);
 
 		// Register ITransportSubscriber with telemetry decorator
-		RegisterSubscriber(services, name, transportOptions);
+		RabbitMQTransportEndpointRegistration.RegisterSubscriber(services, name, transportOptions);
 
 		// Route the rich ITransportSender/ITransportReceiver classes through DI so they are
 		// reachable on the AddRabbitMQTransport path instead of orphaned (shared-seam wiring).
-		RegisterTransportSenderReceiver(services, name, transportOptions);
+		RabbitMQTransportEndpointRegistration.RegisterTransportSenderReceiver(services, name, transportOptions);
 
 		return services;
 	}
@@ -208,7 +213,7 @@ public static class RabbitMQTransportServiceCollectionExtensions
 	/// Adds a RabbitMQ transport with just a connection string and sensible defaults.
 	/// </summary>
 	/// <param name="services">The service collection.</param>
-	/// <param name="connectionString">The AMQP connection string (e.g., "amqp://guest:guest@localhost:5672").</param>
+	/// <param name="connectionString">The AMQP connection string (e.g., "amqp://orders:orders@localhost:5672").</param>
 	/// <returns>The service collection for chaining.</returns>
 	/// <remarks>
 	/// This is the simplest way to register RabbitMQ transport. For advanced configuration
@@ -216,7 +221,7 @@ public static class RabbitMQTransportServiceCollectionExtensions
 	/// </remarks>
 	/// <example>
 	/// <code>
-	/// services.AddRabbitMQTransport("amqp://guest:guest@localhost:5672");
+	/// services.AddRabbitMQTransport("amqp://orders:orders@localhost:5672");
 	/// </code>
 	/// </example>
 	public static IServiceCollection AddRabbitMQTransport(
@@ -253,8 +258,9 @@ public static class RabbitMQTransportServiceCollectionExtensions
 				transportOptions.EnableDeadLetter ? transportOptions.DeadLetter : null);
 		});
 
-		// Register RabbitMqMessageBus
-		services.TryAddSingleton<RabbitMqMessageBus>();
+		// The bus is published keyed by transport name only (see the named registration above). An unkeyed
+		// registration by implementation type served nobody, and a container validated on build rejected it
+		// before the serializer prerequisite check could name the remedy.
 
 	}
 
@@ -390,6 +396,9 @@ public static class RabbitMQTransportServiceCollectionExtensions
 		// Create adapter options
 		var adapterOptions = new RabbitMQTransportAdapterOptions { Name = name };
 
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
+
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
 		{
@@ -426,111 +435,33 @@ public static class RabbitMQTransportServiceCollectionExtensions
 		Task.Run(operation).GetAwaiter().GetResult();
 #pragma warning restore RS0030
 
-	/// <summary>
-	/// Registers the rich <see cref="ITransportSender"/> and <see cref="ITransportReceiver"/>
-	/// implementations keyed by transport name so they are instantiated and reachable on the
-	/// <c>AddRabbitMQTransport</c> path instead of orphaned. <c>TryAdd*</c> lets a consumer
-	/// override the registration (Microsoft-first). Publisher-confirm behavior is layered on
-	/// this wired seam.
-	/// </summary>
-	/// <remarks>
-	/// Unconditional registration is intentional: capabilities are
-	/// lazy factory lambdas that construct no infrastructure at registration time, so the
-	/// registered-iff-configured guard is scoped to eager-construct transports (GooglePubSub) only.
-	/// See the authoritative contract on <c>AwsSqsTransportServiceCollectionExtensions.RegisterTransportSenderReceiver</c>.
-	/// </remarks>
-	private static void RegisterTransportSenderReceiver(
-		IServiceCollection services,
-		string name,
-		RabbitMQTransportOptions transportOptions)
-	{
-		var queueOptions = transportOptions.Topology.Queues.Count > 0
-			? transportOptions.Topology.Queues[0]
-			: null;
-		var queueName = queueOptions?.Name ?? name;
-		var exchange = transportOptions.Topology.Exchanges.Count > 0
-			? transportOptions.Topology.Exchanges[0].Name
-			: string.Empty;
-		var destination = string.IsNullOrEmpty(exchange) ? queueName : exchange;
-
-		// give the unified sender a DEDICATED channel with publisher confirms + tracking ENABLED
-		// so BasicPublishAsync awaits the broker ack = at-least-once —
-		// instead of the shared channel whose confirms are off-by-default (advertised-but-inert). The
-		// receiver/bus stay on the shared channel; this keyed channel is owned/disposed by the container.
-		var senderChannelKey = $"{name}:sender-confirms";
-		services.TryAddKeyedSingleton<IChannel>(senderChannelKey, (sp, _) =>
-		{
-			var connection = sp.GetRequiredService<IConnection>();
-			var createOptions = new CreateChannelOptions(
-				true,
-				true,
-				outstandingPublisherConfirmationsRateLimiter: null,
-				consumerDispatchConcurrency: null);
-			return ExecuteSync(() => connection.CreateChannelAsync(createOptions));
-		});
-
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
-		{
-			var channel = sp.GetRequiredKeyedService<IChannel>(senderChannelKey);
-			var logger = sp.GetRequiredService<ILogger<RabbitMqTransportSender>>();
-			return new RabbitMqTransportSender(channel, destination, exchange, queueName, logger);
-		});
-
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
-		{
-			var channel = sp.GetRequiredService<IChannel>();
-			var logger = sp.GetRequiredService<ILogger<RabbitMqTransportReceiver>>();
-			var maxPayloadBytes = sp.GetRequiredService<IOptionsMonitor<RabbitMqOptions>>().Get(name).Consumption.MaxPayloadBytes;
-			return new RabbitMqTransportReceiver(channel, queueName, queueName, logger, maxPayloadBytes).WithCloudEventDecoding(CloudEventBinding.HouseConvention);
-		});
-	}
-
-	/// <summary>
-	/// Registers a keyed <see cref="ITransportSubscriber"/> composed with telemetry.
-	/// </summary>
-	private static void RegisterSubscriber(
-		IServiceCollection services,
-		string name,
-		RabbitMQTransportOptions transportOptions)
-	{
-		_ = services.AddKeyedSingleton(name, (sp, _) =>
-		{
-			var channel = sp.GetRequiredService<IChannel>();
-			var logger = sp.GetRequiredService<ILogger<RabbitMqTransportSubscriber>>();
-			var queueOptions = transportOptions.Topology.Queues.Count > 0
-				? transportOptions.Topology.Queues[0]
-				: null;
-			var queueName = queueOptions?.Name ?? name;
-			// Honor the documented default prefetch (100) when no queue-specific value is configured,
-			// rather than falling back to 0 which disables QoS (unbounded prefetch).
-			var prefetchCount = queueOptions?.PrefetchCount ?? DefaultPrefetchCount;
-			var maxPayloadBytes = sp.GetRequiredService<IOptionsMonitor<RabbitMqOptions>>().Get(name).Consumption.MaxPayloadBytes;
-			var nativeSubscriber = new RabbitMqTransportSubscriber(
-				channel,
-				queueName,
-				queueName,
-				logger,
-				prefetchCount,
-				prefetchGlobal: false,
-				maxPayloadBytes);
-
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
-			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
-
-			return new TransportSubscriberBuilder(nativeSubscriber)
-				.UseTelemetry(name, meter, activitySource)
-				.Build();
-		});
-	}
 	/// <summary>Builds a connection factory with the existing transport security posture.</summary>
-	internal static IConnectionFactory CreateConnectionFactory(RabbitMQTransportOptions transportOptions)
+	internal static IConnectionFactory CreateConnectionFactory(
+		RabbitMQTransportOptions transportOptions,
+		IConfiguration? configuration = null)
 	{
-		RabbitMqConnectionValidation.Validate(transportOptions.Connection, transportOptions.Name);
+		var connection = transportOptions.Connection;
+
+		// Resolved BEFORE validation, deliberately. The checks below reject a malformed URI and refuse one
+		// carrying the default guest credentials; resolving after them would let an injected URI skip both.
+		// The write is idempotent and each named transport owns its own options instance, so once the
+		// connection factory singleton is built the options honestly hold the string in use.
+		if (!string.IsNullOrWhiteSpace(transportOptions.ConnectionStringName)
+			&& string.IsNullOrEmpty(connection.ConnectionString))
+		{
+			connection.ConnectionString = configuration is null
+				? throw new InvalidOperationException(
+					$"The RabbitMQ transport '{transportOptions.Name}' sets ConnectionStringName to "
+					+ $"'{transportOptions.ConnectionStringName}', but no IConfiguration was available to "
+					+ "resolve it. Register the transport through the service collection so configuration "
+					+ "can be resolved, or set the connection directly.")
+				: TransportConnectionString.Require(
+					configuration, transportOptions.ConnectionStringName, "RabbitMQ");
+		}
+
+		RabbitMqConnectionValidation.Validate(connection, transportOptions.Name);
 
 		var factory = new ConnectionFactory();
-
-		var connection = transportOptions.Connection;
 
 		if (!string.IsNullOrEmpty(connection.ConnectionString))
 		{

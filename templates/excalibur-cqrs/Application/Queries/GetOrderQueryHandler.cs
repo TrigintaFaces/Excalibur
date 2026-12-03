@@ -1,4 +1,5 @@
 ﻿using Company.ExcaliburCqrs.ReadModel;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -21,7 +22,7 @@ public sealed class GetOrderQueryHandler : IActionHandler<GetOrderQuery, Project
     }
 
     /// <inheritdoc />
-    public async Task<ProjectionRead<OrderReadModel>> HandleAsync(GetOrderQuery action, CancellationToken cancellationToken)
+    public async ValueTask<ProjectionRead<OrderReadModel>> HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Querying order read model for {OrderId}", action.OrderId);
 

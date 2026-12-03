@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
+using System.Buffers;
+using System.Text.Json;
 
 using Azure;
 using Azure.Messaging.EventGrid;
@@ -12,7 +13,7 @@ using Excalibur.Dispatch.Transport.AzureServiceBus;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-using AzureCloudEvent = Azure.Messaging.CloudEvent;
+using CloudNative.CloudEvents;
 
 namespace Excalibur.Dispatch.Transport.Azure;
 
@@ -23,7 +24,10 @@ namespace Excalibur.Dispatch.Transport.Azure;
 /// <remarks>
 /// <para>
 /// Supports both CloudEvents and Event Grid native schema via <see cref="EventGridTransportOptions.SchemaMode"/>.
-/// CloudEvents schema is recommended and is the default.
+/// CloudEvents schema is recommended and is the default. A message carrying a CloudEvent attached with
+/// <see cref="CloudEventTransportMessageExtensions.WithCloudEvent"/> is published as that event, every
+/// attribute and extension preserved; otherwise the event is built from the message's own fields. An
+/// attached event cannot be expressed in the Event Grid schema, so sending one in that mode throws.
 /// </para>
 /// <para>
 /// Event Grid is a push-only service, so <see cref="ITransportReceiver"/> is not applicable.
@@ -65,11 +69,11 @@ internal sealed partial class EventGridTransportSender : ITransportSender
 		{
 			if (_options.SchemaMode == EventGridSchemaMode.CloudEvents)
 			{
-				var cloudEvent = MapToCloudEvent(message);
-				await _client.SendEventAsync(cloudEvent, cancellationToken).ConfigureAwait(false);
+				await _client.SendEncodedCloudEventsAsync(EncodeCloudEvents([message]), cancellationToken).ConfigureAwait(false);
 			}
 			else
 			{
+				ThrowIfCloudEventAttached(message);
 				var eventGridEvent = MapToEventGridEvent(message);
 				await _client.SendEventAsync(eventGridEvent, cancellationToken).ConfigureAwait(false);
 			}
@@ -100,11 +104,15 @@ internal sealed partial class EventGridTransportSender : ITransportSender
 		{
 			if (_options.SchemaMode == EventGridSchemaMode.CloudEvents)
 			{
-				var cloudEvents = messages.Select(MapToCloudEvent).ToList();
-				await _client.SendEventsAsync(cloudEvents, cancellationToken).ConfigureAwait(false);
+				await _client.SendEncodedCloudEventsAsync(EncodeCloudEvents(messages), cancellationToken).ConfigureAwait(false);
 			}
 			else
 			{
+				foreach (var message in messages)
+				{
+					ThrowIfCloudEventAttached(message);
+				}
+
 				var eventGridEvents = messages.Select(MapToEventGridEvent).ToList();
 				await _client.SendEventsAsync(eventGridEvents, cancellationToken).ConfigureAwait(false);
 			}
@@ -175,31 +183,87 @@ internal sealed partial class EventGridTransportSender : ITransportSender
 	private static bool IsTransient(RequestFailedException ex) =>
 		ex.Status is (>= 500 and < 600) or 429;
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "Azure CloudEvent construction with BinaryData is AOT-safe in practice")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "Azure SDK CloudEvent constructor is annotated [RequiresDynamicCode] but BinaryData path does not use dynamic serialization")]
-	private AzureCloudEvent MapToCloudEvent(TransportMessage message)
+	/// <summary>
+	/// Encodes the messages as a structured-mode CloudEvents JSON batch for
+	/// <see cref="EventGridPublisherClient.SendEncodedCloudEventsAsync"/>.
+	/// </summary>
+	/// <remarks>
+	/// The framework's own structured encoder writes each event with <see cref="Utf8JsonWriter"/>, so this
+	/// path uses no reflection. The SDK's <c>Azure.Messaging.CloudEvent</c> type is not used: it is annotated
+	/// as requiring unreferenced code for trimming.
+	/// </remarks>
+	private ReadOnlyMemory<byte> EncodeCloudEvents(IReadOnlyList<TransportMessage> messages)
 	{
-		var eventType = message.MessageType ?? _options.DefaultEventType;
-		var source = _options.DefaultEventSource;
+		var buffer = new ArrayBufferWriter<byte>();
+		buffer.Write("["u8);
+		for (var i = 0; i < messages.Count; i++)
+		{
+			if (i > 0)
+			{
+				buffer.Write(","u8);
+			}
 
-		var cloudEvent = new AzureCloudEvent(
-			source,
-			eventType,
-			new BinaryData(message.Body),
-			message.ContentType ?? "application/octet-stream")
-		{ Id = message.Id, Subject = message.Subject, };
+			buffer.Write(TransportMessageCloudEventEncoder.Encode(ToCloudEvent(messages[i])).Span);
+		}
+
+		buffer.Write("]"u8);
+		return buffer.WrittenMemory;
+	}
+
+	/// <summary>
+	/// The consumer's attached CloudEvent when there is one, published as given; otherwise an event built
+	/// from the message's own fields.
+	/// </summary>
+	private CloudEvent ToCloudEvent(TransportMessage message)
+	{
+		if (AttachedCloudEvent(message) is { } attached)
+		{
+			return attached;
+		}
+
+		var cloudEvent = new CloudEvent
+		{
+			Id = message.Id,
+			Type = message.MessageType ?? _options.DefaultEventType,
+			Source = new Uri(_options.DefaultEventSource, UriKind.RelativeOrAbsolute),
+			Subject = message.Subject,
+			Time = message.CreatedAt,
+			DataContentType = message.ContentType ?? "application/octet-stream",
+			Data = message.Body,
+		};
 
 		if (message.CorrelationId is not null)
 		{
-			cloudEvent.ExtensionAttributes["correlationid"] = message.CorrelationId;
+			cloudEvent[CorrelationIdAttribute] = message.CorrelationId;
 		}
 
 		if (message.CausationId is not null)
 		{
-			cloudEvent.ExtensionAttributes["causationid"] = message.CausationId;
+			cloudEvent[CausationIdAttribute] = message.CausationId;
 		}
 
 		return cloudEvent;
+	}
+
+	private static readonly CloudEventAttribute CorrelationIdAttribute =
+		CloudEventAttribute.CreateExtension("correlationid", CloudEventAttributeType.String);
+
+	private static readonly CloudEventAttribute CausationIdAttribute =
+		CloudEventAttribute.CreateExtension("causationid", CloudEventAttributeType.String);
+
+	private static CloudEvent? AttachedCloudEvent(TransportMessage message) =>
+		message.Properties.TryGetValue(Decorators.CloudEventEncodingTransportSender.CloudEventPropertyKey, out var marker)
+			? marker as CloudEvent
+			: null;
+
+	private static void ThrowIfCloudEventAttached(TransportMessage message)
+	{
+		if (AttachedCloudEvent(message) is not null)
+		{
+			throw new InvalidOperationException(
+				$"Message '{message.Id}' carries an attached CloudEvent, but this Event Grid sender publishes the Event Grid "
+				+ "schema. Set EventGridTransportOptions.SchemaMode to CloudEvents to publish it.");
+		}
 	}
 
 	private EventGridEvent MapToEventGridEvent(TransportMessage message)

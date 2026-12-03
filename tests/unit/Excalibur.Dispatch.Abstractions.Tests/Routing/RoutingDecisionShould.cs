@@ -207,21 +207,67 @@ public sealed class RoutingDecisionShould
 
 	#endregion
 
-	#region With expression (record copying)
+	#region Record copying
 
 	[Fact]
-	public void SupportWithExpression()
+	public void CopyUnchanged_WhenClonedWithAnEmptyWithExpression()
 	{
-		// Arrange
+		// A with expression can still clone a decision, but it has no member it may assign: the
+		// factories are the only way to produce a decision that differs from an existing one.
 		var original = RoutingDecision.Success("local", SingleEndpoint);
 
-		// Act
-		var modified = original with { Transport = "rabbitmq" };
+		var copy = original with { };
 
-		// Assert
-		modified.Transport.ShouldBe("rabbitmq");
-		modified.Endpoints.ShouldContain("ep1");
-		original.Transport.ShouldBe("local");
+		copy.ShouldNotBeSameAs(original);
+		copy.ShouldBe(original);
+		copy.Transport.ShouldBe("local");
+		copy.Endpoints.ShouldContain("ep1");
+	}
+
+	#endregion
+
+	#region Each factory produces exactly its own state
+
+	[Fact]
+	public void Success_NamesATransportAndCarriesNoFailureReason()
+	{
+		var decision = RoutingDecision.Success("rabbitmq", SingleEndpoint, ["rule-1"]);
+
+		decision.IsSuccess.ShouldBeTrue();
+		decision.Transport.ShouldBe("rabbitmq");
+		decision.FailureReason.ShouldBeNull();
+		decision.Endpoints.ShouldBe(SingleEndpoint);
+		decision.MatchedRules.ShouldBe(["rule-1"]);
+	}
+
+	[Fact]
+	public void Failure_CarriesAReasonAndNamesNoTransportEndpointOrRule()
+	{
+		var decision = RoutingDecision.Failure("No matching routing rules found");
+
+		decision.IsSuccess.ShouldBeFalse();
+		decision.FailureReason.ShouldBe("No matching routing rules found");
+		decision.Transport.ShouldBeEmpty();
+		decision.Endpoints.ShouldBeEmpty();
+		decision.MatchedRules.ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Local_IsASuccessWithNoEndpoints()
+	{
+		RoutingDecision.Local.IsSuccess.ShouldBeTrue();
+		RoutingDecision.Local.Transport.ShouldBe("local");
+		RoutingDecision.Local.FailureReason.ShouldBeNull();
+		RoutingDecision.Local.Endpoints.ShouldBeEmpty();
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public void Failure_RefusesAMissingReason(string? reason)
+	{
+		Should.Throw<ArgumentException>(() => RoutingDecision.Failure(reason!));
 	}
 
 	#endregion

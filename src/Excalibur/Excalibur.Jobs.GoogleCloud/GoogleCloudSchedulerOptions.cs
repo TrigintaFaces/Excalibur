@@ -12,13 +12,13 @@ public sealed class GoogleCloudSchedulerOptions
 	/// Gets or sets the Google Cloud project ID.
 	/// </summary>
 	/// <value> The GCP project ID. </value>
-	public required string ProjectId { get; set; }
+	public string? ProjectId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the Google Cloud location ID (e.g., "us-central1").
 	/// </summary>
 	/// <value> The location ID. </value>
-	public required string LocationId { get; set; }
+	public string? LocationId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the time zone for schedule expressions.
@@ -30,5 +30,5 @@ public sealed class GoogleCloudSchedulerOptions
 	/// Gets or sets the HTTP target URL for job execution.
 	/// </summary>
 	/// <value> The target URL that Cloud Scheduler will call. </value>
-	public required string TargetUrl { get; set; }
+	public string? TargetUrl { get; set; }
 }

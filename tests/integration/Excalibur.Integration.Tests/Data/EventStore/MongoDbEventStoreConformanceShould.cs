@@ -60,26 +60,14 @@ public sealed class MongoDbEventStoreConformanceShould : EventStoreConformanceTe
 	public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
 	/// <inheritdoc />
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 	{
 		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseMongoDB(mongo =>
 			_ = mongo
 				.ConnectionString(_fixture.ConnectionString)
 				.DatabaseName(_fixture.DatabaseName))));
 
-		_ = services.Configure<MongoDbEventStoreOptions>(
-			options => options.EventTypeInfoResolver = eventTypeInfoResolver);
 	}
-
-	/// <summary>
-	/// An event type the configured resolver does not declare is refused by throwing, and nothing is
-	/// written.
-	/// </summary>
-	[Fact]
-	public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() =>
-		AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 
 	/// <summary>SAFETY: an append above this provider's atomic limit is refused whole rather than committed in pieces.</summary>
 	[Fact]
@@ -179,6 +167,11 @@ public sealed class MongoDbEventStoreConformanceShould : EventStoreConformanceTe
 	[Fact]
 	public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() =>
 		LoadAsync_ExistingStream_ShouldReturnAllEvents();
+
+	/// <summary>One event, one story: a load reports exactly the global position the append reported for each event, or none on both.</summary>
+	[Fact]
+	public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() =>
+		LoadAsync_ShouldReportThePositionTheAppendReported();
 
 	/// <summary>Events read back in strictly ascending version order - replay depends on it.</summary>
 	[Fact]

@@ -121,7 +121,7 @@ public sealed class RabbitMqNamedMessageBusShould
 
 	private static IMessageContext CreateContext()
 	{
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		return context;
 	}

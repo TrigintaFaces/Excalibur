@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Cdc.Firestore.CdcBuilderFirestoreExtensions
 Excalibur.Cdc.Firestore.FirestoreCdcOptions
 Excalibur.Cdc.Firestore.FirestoreCdcOptions.ChannelCapacity.get -> int
 Excalibur.Cdc.Firestore.FirestoreCdcOptions.ChannelCapacity.set -> void
@@ -117,6 +116,7 @@ Excalibur.Cdc.Firestore.IFirestoreCdcProcessor
 Excalibur.Cdc.Firestore.IFirestoreCdcStateStore
 Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.Firestore.FirestoreCdcPosition?>!
 Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Microsoft.Extensions.DependencyInjection.CdcBuilderFirestoreExtensions
 Microsoft.Extensions.DependencyInjection.FirestoreCdcServiceCollectionExtensions
 const Excalibur.Cdc.Firestore.FirestoreStalePositionDetector.GrpcAborted = 10 -> int
 const Excalibur.Cdc.Firestore.FirestoreStalePositionDetector.GrpcCancelled = 1 -> int
@@ -142,9 +142,6 @@ override Excalibur.Cdc.Firestore.FirestoreCdcPosition.IsValid.get -> bool
 override Excalibur.Cdc.Firestore.FirestoreCdcPosition.Timestamp.get -> System.DateTimeOffset?
 override Excalibur.Cdc.Firestore.FirestoreCdcPosition.ToString() -> string!
 override Excalibur.Cdc.Firestore.FirestoreCdcPosition.ToToken() -> string!
-static Excalibur.Cdc.Firestore.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcOptions!>! configure) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.Firestore.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcOptions!>! configureCdc, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions!>! configureStateStore) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.Firestore.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.IFirestoreCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Excalibur.Cdc.Firestore.FirestoreCdcPosition.Beginning(string! collectionPath) -> Excalibur.Cdc.Firestore.FirestoreCdcPosition!
 static Excalibur.Cdc.Firestore.FirestoreCdcPosition.FromBase64(string! base64) -> Excalibur.Cdc.Firestore.FirestoreCdcPosition!
 static Excalibur.Cdc.Firestore.FirestoreCdcPosition.FromBytes(byte[]! bytes) -> Excalibur.Cdc.Firestore.FirestoreCdcPosition!
@@ -164,6 +161,9 @@ static Excalibur.Cdc.Firestore.FirestoreStalePositionDetector.IsStalePositionSta
 static Excalibur.Cdc.Firestore.FirestoreStalePositionDetector.StalePositionStatusCodes.get -> System.Collections.Generic.IReadOnlySet<int>!
 static Excalibur.Cdc.Firestore.FirestoreStalePositionReasonCodes.FromErrorMessage(string? errorMessage) -> string!
 static Excalibur.Cdc.Firestore.FirestoreStalePositionReasonCodes.FromGrpcStatusCode(int statusCode) -> string!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcOptions!>! configure) -> Excalibur.Cdc.ICdcBuilder!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcOptions!>! configureCdc, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions!>! configureStateStore) -> Excalibur.Cdc.ICdcBuilder!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderFirestoreExtensions.UseFirestore(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Firestore.IFirestoreCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Microsoft.Extensions.DependencyInjection.FirestoreCdcServiceCollectionExtensions.AddFirestoreCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.FirestoreCdcServiceCollectionExtensions.AddFirestoreCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.FirestoreCdcServiceCollectionExtensions.AddFirestoreCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.Firestore.FirestoreCdcOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

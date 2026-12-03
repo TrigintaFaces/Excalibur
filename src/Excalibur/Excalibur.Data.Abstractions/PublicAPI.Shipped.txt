@@ -11,6 +11,12 @@ Excalibur.Data.CloudNative.CdcHealthCheckOptions.UnhealthyInactivityTimeout.get 
 Excalibur.Data.CloudNative.CdcHealthCheckOptions.UnhealthyInactivityTimeout.set -> void
 Excalibur.Data.CloudNative.CdcHealthCheckOptions.UnhealthyLagThreshold.get -> long
 Excalibur.Data.CloudNative.CdcHealthCheckOptions.UnhealthyLagThreshold.set -> void
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException.ChangeFeedCheckpointSupersededException() -> void
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException.ChangeFeedCheckpointSupersededException(string! message) -> void
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException.ChangeFeedCheckpointSupersededException(string! message, System.Exception? innerException) -> void
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException.ChangeFeedCheckpointSupersededException(string! message, string! checkpointKey) -> void
+Excalibur.Data.CloudNative.ChangeFeedCheckpointSupersededException.CheckpointKey.get -> string?
 Excalibur.Data.CloudNative.ChangeFeedEventType
 Excalibur.Data.CloudNative.ChangeFeedEventType.Created = 0 -> Excalibur.Data.CloudNative.ChangeFeedEventType
 Excalibur.Data.CloudNative.ChangeFeedEventType.Deleted = 2 -> Excalibur.Data.CloudNative.ChangeFeedEventType
@@ -37,21 +43,6 @@ Excalibur.Data.CloudNative.ChangeFeedStartPosition.Beginning = 0 -> Excalibur.Da
 Excalibur.Data.CloudNative.ChangeFeedStartPosition.FromContinuationToken = 2 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
 Excalibur.Data.CloudNative.ChangeFeedStartPosition.FromTimestamp = 3 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
 Excalibur.Data.CloudNative.ChangeFeedStartPosition.Now = 1 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendOutcome.AlreadyCommitted = 1 -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendOutcome.Committed = 0 -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendOutcome.ConcurrencyConflict = 2 -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendOutcome.Failed = 3 -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendOutcome.Unknown = 4 -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendResult
-Excalibur.Data.CloudNative.CloudAppendResult.ErrorMessage.get -> string?
-Excalibur.Data.CloudNative.CloudAppendResult.FailureKind.get -> Excalibur.Dispatch.MessageFailureKind?
-Excalibur.Data.CloudNative.CloudAppendResult.IsConcurrencyConflict.get -> bool
-Excalibur.Data.CloudNative.CloudAppendResult.NextExpectedVersion.get -> long?
-Excalibur.Data.CloudNative.CloudAppendResult.Outcome.get -> Excalibur.Data.CloudNative.CloudAppendOutcome
-Excalibur.Data.CloudNative.CloudAppendResult.RequestCharge.get -> double
-Excalibur.Data.CloudNative.CloudAppendResult.SessionToken.get -> string?
-Excalibur.Data.CloudNative.CloudAppendResult.Success.get -> bool
 Excalibur.Data.CloudNative.CloudBatchCreateOperation
 Excalibur.Data.CloudNative.CloudBatchCreateOperation.CloudBatchCreateOperation(string! documentId, object! document) -> void
 Excalibur.Data.CloudNative.CloudBatchCreateOperation.Document.get -> object!
@@ -89,12 +80,6 @@ Excalibur.Data.CloudNative.CloudCleanupResult
 Excalibur.Data.CloudNative.CloudCleanupResult.CloudCleanupResult(int deletedCount, double requestCharge) -> void
 Excalibur.Data.CloudNative.CloudCleanupResult.DeletedCount.get -> int
 Excalibur.Data.CloudNative.CloudCleanupResult.RequestCharge.get -> double
-Excalibur.Data.CloudNative.CloudEventLoadResult
-Excalibur.Data.CloudNative.CloudEventLoadResult.CloudEventLoadResult(System.Collections.Generic.IReadOnlyList<Excalibur.Data.CloudNative.CloudStoredEvent!>! events, double requestCharge, string? sessionToken = null) -> void
-Excalibur.Data.CloudNative.CloudEventLoadResult.CurrentVersion.get -> long
-Excalibur.Data.CloudNative.CloudEventLoadResult.Events.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Data.CloudNative.CloudStoredEvent!>!
-Excalibur.Data.CloudNative.CloudEventLoadResult.RequestCharge.get -> double
-Excalibur.Data.CloudNative.CloudEventLoadResult.SessionToken.get -> string?
 Excalibur.Data.CloudNative.CloudNativeOutboxStoreExtensions
 Excalibur.Data.CloudNative.CloudOperationResult
 Excalibur.Data.CloudNative.CloudOperationResult.CloudOperationResult(bool success, int statusCode, double requestCharge, string? etag = null, string? sessionToken = null, string? errorMessage = null) -> void
@@ -241,15 +226,8 @@ Excalibur.Data.CloudNative.ICloudBatchDocumentOperation.Document.get -> object!
 Excalibur.Data.CloudNative.ICloudBatchOperation
 Excalibur.Data.CloudNative.ICloudBatchOperation.DocumentId.get -> string!
 Excalibur.Data.CloudNative.ICloudBatchOperation.OperationType.get -> Excalibur.Data.CloudNative.CloudBatchOperationType
-Excalibur.Data.CloudNative.ICloudNativeEventStore
-Excalibur.Data.CloudNative.ICloudNativeEventStore.AppendAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudAppendResult!>!
-Excalibur.Data.CloudNative.ICloudNativeEventStore.GetService(System.Type! serviceType) -> object?
-Excalibur.Data.CloudNative.ICloudNativeEventStore.LoadAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, Excalibur.Data.CloudNative.IConsistencyOptions? consistencyOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudEventLoadResult!>!
-Excalibur.Data.CloudNative.ICloudNativeEventStore.LoadFromVersionAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, long fromVersion, Excalibur.Data.CloudNative.IConsistencyOptions? consistencyOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudEventLoadResult!>!
 Excalibur.Data.CloudNative.ICloudNativeEventStoreChangeFeed
 Excalibur.Data.CloudNative.ICloudNativeEventStoreChangeFeed.SubscribeToChangesAsync(Excalibur.Data.CloudNative.IChangeFeedOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.IChangeFeedSubscription<Excalibur.Data.CloudNative.CloudStoredEvent!>!>!
-Excalibur.Data.CloudNative.ICloudNativeEventStoreInfo
-Excalibur.Data.CloudNative.ICloudNativeEventStoreInfo.GetCurrentVersionAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Data.CloudNative.ICloudNativeOutboxStore
 Excalibur.Data.CloudNative.ICloudNativeOutboxStore.AddAsync(Excalibur.Data.CloudNative.CloudOutboxMessage! message, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudOperationResult<Excalibur.Data.CloudNative.CloudOutboxMessage!>!>!
 Excalibur.Data.CloudNative.ICloudNativeOutboxStore.GetPendingAsync(Excalibur.Data.CloudNative.IPartitionKey! partitionKey, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudQueryResult<Excalibur.Data.CloudNative.CloudOutboxMessage!>!>!
@@ -543,6 +521,7 @@ Excalibur.Data.Sharding.ITenantShardMap
 Excalibur.Data.Sharding.ITenantShardMap.GetRegisteredShardIds() -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Excalibur.Data.Sharding.ITenantShardMap.GetShardById(string! shardId) -> Excalibur.Data.Sharding.ShardInfo!
 Excalibur.Data.Sharding.ITenantShardMap.GetShardInfo(string! tenantId) -> Excalibur.Data.Sharding.ShardInfo!
+Excalibur.Data.Sharding.ITenantShardRoutedStore
 Excalibur.Data.Sharding.ShardInfo
 Excalibur.Data.Sharding.ShardInfo.ConnectionString.get -> string!
 Excalibur.Data.Sharding.ShardInfo.ConnectionString.init -> void
@@ -632,11 +611,6 @@ override Excalibur.Data.ConflictException.GetProblemDetailsExtensions() -> Syste
 override Excalibur.Data.ResourceException.GetProblemDetailsExtensions() -> System.Collections.Generic.IDictionary<string!, object?>?
 static Excalibur.Data.CloudNative.ChangeFeedOptions.FromContinuation(string! continuationToken) -> Excalibur.Data.CloudNative.ChangeFeedOptions!
 static Excalibur.Data.CloudNative.ChangeFeedOptions.FromTimestamp(System.DateTimeOffset timestamp) -> Excalibur.Data.CloudNative.ChangeFeedOptions!
-static Excalibur.Data.CloudNative.CloudAppendResult.CreateAlreadyCommitted(long nextExpectedVersion, double requestCharge, string? sessionToken = null) -> Excalibur.Data.CloudNative.CloudAppendResult!
-static Excalibur.Data.CloudNative.CloudAppendResult.CreateConcurrencyConflict(long expectedVersion, long? actualVersion, double requestCharge) -> Excalibur.Data.CloudNative.CloudAppendResult!
-static Excalibur.Data.CloudNative.CloudAppendResult.CreateFailure(string! errorMessage, double requestCharge, Excalibur.Dispatch.MessageFailureKind failureKind) -> Excalibur.Data.CloudNative.CloudAppendResult!
-static Excalibur.Data.CloudNative.CloudAppendResult.CreateSuccess(long nextExpectedVersion, double requestCharge, string? sessionToken = null) -> Excalibur.Data.CloudNative.CloudAppendResult!
-static Excalibur.Data.CloudNative.CloudAppendResult.CreateUnknown(string! errorMessage, double requestCharge, Excalibur.Dispatch.MessageFailureKind failureKind) -> Excalibur.Data.CloudNative.CloudAppendResult!
 static Excalibur.Data.CloudNative.CloudNativeOutboxStoreExtensions.AddBatchAsync(this Excalibur.Data.CloudNative.ICloudNativeOutboxStore! store, System.Collections.Generic.IEnumerable<Excalibur.Data.CloudNative.CloudOutboxMessage!>! messages, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudBatchResult!>!
 static Excalibur.Data.CloudNative.CloudNativeOutboxStoreExtensions.CleanupOldMessagesAsync(this Excalibur.Data.CloudNative.ICloudNativeOutboxStore! store, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.TimeSpan retentionPeriod, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudCleanupResult!>!
 static Excalibur.Data.CloudNative.CloudNativeOutboxStoreExtensions.IncrementRetryCountAsync(this Excalibur.Data.CloudNative.ICloudNativeOutboxStore! store, string! messageId, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, string? errorMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudOperationResult!>!

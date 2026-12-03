@@ -142,8 +142,7 @@ services.AddElasticSearchProjectionStore<OrderSummary>(options =>
     options.SourceTypeInfoResolver = AppJson.Default;
 });
 // Inside AddEventSourcing:
-es.UseSqlServer(sql => sql.ConnectionString(connectionString)
-    .EventTypeInfoResolver(AppJson.Default));
+es.UseSqlServer(sql => sql.ConnectionString(connectionString));
 es.AddProjection(AppJson.Default.OrderSummary, p => p.Inline()
     .When<OrderPlaced>((view, e) => view.Total += e.Amount));
 // After saving:
@@ -1956,6 +1955,18 @@ public class OrderPlacedNotificationHandler : IEventNotificationHandler<OrderPla
 }
 ```
 
+Register it on the event sourcing builder:
+
+```csharp
+services.AddExcalibur(x => x.AddEventSourcing(es =>
+    es.AddEventNotificationHandler<OrderPlaced, OrderPlacedNotificationHandler>()));
+```
+
+This registration closes the broker's dispatch over `OrderPlaced` at startup, so no event is delivered by
+reflection and it works trimmed and Native AOT compiled. A handler added to the service collection directly
+is refused when the host starts, because the broker would have no way to call it.
+`AddEventNotificationHandlersFromAssembly` registers the same way, by scanning.
+
 :::note
 
 `IEventNotificationHandler<T>` is distinct from `IEventHandler<T>` in the Dispatch layer. Notification handlers are EventSourcing-level, in-process only, and invoked during `SaveAsync`.
@@ -2039,11 +2050,11 @@ builder.AddProjection<CustomerOrderHistory>(p => p
 For cases where you need full DI access or async operations in the handler, use a standalone event handler with manual store access:
 
 ```csharp
-public class CustomerOrderHistoryHandler : IEventHandler<OrderCreated>
+public sealed class CustomerOrderHistoryHandler : IEventHandler<OrderCreated>
 {
     private readonly IProjectionStore<CustomerOrderHistory> _store;
 
-    public async Task HandleAsync(OrderCreated @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreated @event, IMessageContext context, CancellationToken ct)
     {
         var history = await _store.GetByIdAsync(@event.CustomerId, ct)
             ?? new CustomerOrderHistory { CustomerId = @event.CustomerId };
@@ -2205,10 +2216,9 @@ All metrics use the shared `Excalibur.EventSourcing.Projections` Meter via `IMet
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `excalibur.projection.lag.events` | UpDownCounter | Events an async projection is behind the stream head |
-| `excalibur.projection.error.count` | Counter | Total projection processing errors |
-| `excalibur.projection.rebuild.duration` | Histogram (ms) | Duration of rebuild operations |
-| `excalibur.projection.cursor_map.positions` | Observable Gauge | Current cursor position per projection |
+| `excalibur.projection.error.count` | Counter | Total projection processing errors, tagged `projection.type` and `error.type` |
+
+Projection lag, cursor positions and rebuild duration are not exposed as metrics. Lag is measured by `IProjectionLagReadModel.GetLagAsync`, which the health check below reports on; rebuild progress is not instrumented.
 
 ### Health Check
 
@@ -2227,13 +2237,30 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 
 | Status | Condition |
 |--------|-----------|
-| **Healthy** | No projection apply error in the configured window AND lag below the degraded threshold |
-| **Degraded** | A projection apply error within the last 5 minutes (configurable), or lag > 100 events |
+| **Healthy** | No active failure condition, no persistent observed stream gap, and lag below the degraded threshold |
+| **Degraded** | A recent projection apply error, lag > 100 events, an observed gap older than `GlobalStreamGapWindow`, or incomplete gap monitoring |
 | **Unhealthy** | Projection lag > 1000 events |
 
 Lag is the gap between a projection's checkpoint and the head of the global stream. A host that is
 degraded or unhealthy on lag is the same condition a session-consistent read reports as
 `BoundExpired`, seen from the other side — so wire this check if you rely on the session token.
+
+SQL Server, PostgreSQL, SQLite, Oracle and in-memory global readers report observed contiguity gaps
+to the registered projection-health state. Recovery requires a read of the same source whose
+contiguous prefix includes the missing position. Empty pages, pages elsewhere in the stream and
+other sources cannot clear that observation. Delayed gap observations are suppressed only when
+retained recovery evidence covers their position and does not come from an older observation generation.
+Health is an observation of reads, not an independent database-integrity scan.
+
+Each singleton reader tracks at most 1,024 distinct unresolved positions and retains the last 1,024
+contiguous recovery ranges. Exceeding the unresolved-position limit, or receiving a delayed gap whose
+recovery cannot be decided after relevant history was evicted, reports **Degraded** with incomplete
+gap monitoring. Ordinary sequential reads can exceed 1,024 pages without triggering this condition,
+and delivery continues. The condition remains latched even if all recorded gaps recover, because
+the missing evidence cannot be reconstructed from that inventory. Independently verify and repair
+the store before restarting the host to reset monitoring.
+A restart resets observations and is not evidence that a missing event was repaired. Never skip a
+missing position by manually advancing subscriber checkpoints.
 
 ---
 
@@ -2369,7 +2396,7 @@ services.AddSqlServerProjectionStore<OrderSummary>(options =>
 services.AddExcalibur(x => x.AddEventSourcing(es =>
 {
     es.UseSqlServer(sql => sql.ConnectionString(connectionString));
-    es.AddRepository<Order>(_ => new Order());
+    es.AddRepository<Order>(id => new Order(id));
     es.RegisterEventTypesFromAssembly(typeof(Order).Assembly);
     es.AddProjection<OrderSummary>(p => p.TransactionalInline(nameof(Order))
         .When<AmountAdded>((view, e) => view.Total += e.Amount));

@@ -44,8 +44,9 @@ public sealed class WorkflowActivityFailureRedactionShould
     {
         await using var scope = provider.CreateAsyncScope();
         var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-        await Should.ThrowAsync<WorkflowActivityException>(async () =>
-            await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None));
+        // A terminal activity failure the body does not handle fails the workflow: a business outcome,
+        // journaled, so StartAsync completes and the status reports it.
+        await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None);
 
         var state = await executor.GetStateAsync(instanceId, CancellationToken.None);
         state.ShouldNotBeNull();
@@ -59,8 +60,9 @@ public sealed class WorkflowActivityFailureRedactionShould
         services.AddSingleton<IEventStore>(sp => sp.GetRequiredKeyedService<IEventStore>("inmemory"));
         services.AddSingleton<IEventSerializer>(new JsonEventSerializer());
         services.AddWorkflows();
+        services.RetryEngineErrorsImmediately();
         services.Configure<WorkflowOptions>(o => o.CaptureActivityFailureDetails = captureDetails);
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
             await context.CallActivityAsync<string>("boom", input, cancellationToken));
         services.AddActivity<ThrowingActivity, string, string>("boom");
         return services.BuildServiceProvider();
@@ -68,7 +70,7 @@ public sealed class WorkflowActivityFailureRedactionShould
 
     private sealed class ThrowingActivity : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken) =>
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             throw new InvalidOperationException(SecretText);
     }
 }

@@ -51,6 +51,22 @@ internal static class WorkflowPayloadSerializer
     internal static string? Serialize(object? value, JsonSerializerOptions options) =>
         value is null ? null : JsonSerializer.Serialize(value, options.GetTypeInfo(value.GetType()));
 
+    /// <summary>Serializes a value against a declared type, so the shape recorded is the shape read back.</summary>
+    /// <param name="value">The payload.</param>
+    /// <param name="declaredType">The type the payload will be read back as.</param>
+    /// <param name="options">The prepared options.</param>
+    /// <returns>The serialized payload, or null.</returns>
+    internal static string? SerializeAs(object? value, Type declaredType, JsonSerializerOptions options) =>
+        value is null ? null : JsonSerializer.Serialize(value, options.GetTypeInfo(declaredType));
+
+    /// <summary>Deserializes a payload into a runtime type through explicit metadata.</summary>
+    /// <param name="json">The recorded payload.</param>
+    /// <param name="type">The type to produce.</param>
+    /// <param name="options">The prepared options.</param>
+    /// <returns>The value.</returns>
+    internal static object? DeserializeAs(string json, Type type, JsonSerializerOptions options) =>
+        JsonSerializer.Deserialize(json, options.GetTypeInfo(type));
+
     /// <summary>Deserializes a non-null journal payload through explicit metadata.</summary>
     /// <typeparam name="TResult">The requested result type.</typeparam>
     /// <param name="json">The recorded payload, or null.</param>

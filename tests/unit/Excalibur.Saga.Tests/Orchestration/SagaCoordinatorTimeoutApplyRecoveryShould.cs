@@ -167,7 +167,7 @@ public sealed class SagaCoordinatorTimeoutApplyRecoveryShould
     {
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.FromResult(MessageResult.Success()));
+            .Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
         return dispatcher;
     }
 

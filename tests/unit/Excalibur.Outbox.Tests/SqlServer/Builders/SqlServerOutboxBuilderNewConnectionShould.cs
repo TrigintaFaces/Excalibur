@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Outbox.Tests.SqlServer.Builders;
 
 /// <summary>
-/// Tests for the 3 new connection overloads added to <see cref="ISqlServerOutboxBuilder"/>
+/// Tests for the 3 new connection overloads added to <see cref="SqlServerOutboxBuilder"/>
 /// in Sprint 764 (ConnectionFactory, ConnectionStringName, BindConfiguration).
 /// </summary>
 [Trait("Category", "Unit")]

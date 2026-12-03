@@ -7,11 +7,7 @@ using Company.ExcaliburOutbox.Messages;
 #if (UseRabbitMQ)
 using Excalibur.Dispatch.Transport.RabbitMQ;
 #endif
-#if (UseSqlServer)
 using Excalibur.Outbox.SqlServer;
-#elif (UsePostgreSql)
-using Excalibur.Outbox.Postgres;
-#endif
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,12 +16,12 @@ builder.Services.AddDispatchExceptionHandler();
 
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    dispatch.AddDiscoveredHandlers();
     dispatch.WithSerialization(serialization => serialization.RegisterSystemTextJson().UseSystemTextJson());
 
     // REQUIRED. AddDispatch() seats no behavioural middleware, so registering an outbox STORE is
-    // not enough on its own -- the staging stage has to be named. Without this line a handler that
-    // writes to the outbox throws at dispatch, because there is no stage to stage it.
+    // not enough on its own -- the staging stage has to be named. Without this line a host whose handler
+    // takes IOutboxWriter refuses to start, because there is no stage to stage its writes.
     dispatch.UseOutbox();
 #if (UseKafka)
     dispatch.UseKafka("outbox-events", kafka =>
@@ -87,13 +83,7 @@ builder.Services.AddDispatch(dispatch =>
 builder.Services.AddExcalibur(excalibur => excalibur
     .AddOutbox(outbox =>
     {
-#if (UseSqlServer)
         outbox.UseSqlServer(sql => sql.ConnectionStringName("OutboxStore"));
-#elif (UsePostgreSql)
-        outbox.UsePostgres(pg => pg.ConnectionStringName("OutboxStore"));
-#elif (UseInMemoryDatabase)
-        outbox.UseInMemory();
-#endif
         outbox.WithProcessing(processing =>
         {
             processing.BatchSize(100)
@@ -102,7 +92,6 @@ builder.Services.AddExcalibur(excalibur => excalibur
         .EnableBackgroundProcessing();
     }));
 
-#if (UseSqlServer)
 // The processor requires an explicit recovery queue independently of its outbox store.
 // Apply the package's outbox/dead-letter schema before starting this host.
 builder.Services.AddSqlServerDeadLetterQueue(options =>
@@ -110,7 +99,6 @@ builder.Services.AddSqlServerDeadLetterQueue(options =>
     options.ConnectionString = builder.Configuration.GetConnectionString("OutboxStore")
         ?? throw new InvalidOperationException("ConnectionStrings:OutboxStore is required.");
 });
-#endif
 
 // OpenTelemetry: one call registers all Dispatch meters + activity sources
 builder.Services.AddOpenTelemetry()

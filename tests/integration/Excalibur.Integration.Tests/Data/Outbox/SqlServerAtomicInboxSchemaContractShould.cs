@@ -76,7 +76,7 @@ public sealed partial class SqlServerAtomicInboxSchemaContractShould(SqlServerOu
         {
             var incoming = Guid.NewGuid().ToString("N");
             var store = Store(table, true);
-            foreach (var tenant in new[] { "tenant-a", "tenant-b", TenantScope.UntenantedSentinel })
+            foreach (var tenant in new[] { "tenant-a", "tenant-a ", "tenant-b", TenantScope.UntenantedSentinel, TenantScope.UntenantedSentinel + " " })
             {
                 var outgoing = Guid.NewGuid().ToString("N");
                 await StageAsync(outgoing).ConfigureAwait(false);
@@ -89,7 +89,48 @@ public sealed partial class SqlServerAtomicInboxSchemaContractShould(SqlServerOu
             error.Message.ShouldBe($"Inbox entry already exists for message '{duplicateOutgoing}' and handler 'handler'.");
             error.InnerException.ShouldBeOfType<SqlException>().Number.ShouldBeOneOf(2601, 2627);
             (await OutboxStatusAsync(duplicateOutgoing).ConfigureAwait(false)).ShouldBe(0);
-            (await CountAsync(table).ConfigureAwait(false)).ShouldBe(3);
+            (await CountAsync(table).ConfigureAwait(false)).ShouldBe(5);
+        }
+        finally { await DropAsync(table).ConfigureAwait(false); }
+    }
+
+    [Fact]
+    public async Task RejectUnsafeTenantKeyWithoutMutationAndRecoverAfterRepair()
+    {
+        var table = await CreateInboxAsync(true).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqlConnection(fixture.ConnectionString);
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using (var malformed = new SqlCommand($"""
+                ALTER TABLE [dbo].[{table}] DROP CONSTRAINT [PK_{table}];
+                ALTER TABLE [dbo].[{table}] DROP COLUMN TenantIdLength;
+                ALTER TABLE [dbo].[{table}] ADD TenantIdLength AS LEN(TenantId) PERSISTED NOT NULL;
+                ALTER TABLE [dbo].[{table}] ADD CONSTRAINT [PK_{table}] PRIMARY KEY NONCLUSTERED (MessageId, HandlerType, TenantId, TenantIdLength);
+                """, connection))
+            {
+                _ = await malformed.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+            var outgoing = Guid.NewGuid().ToString("N");
+            var incoming = Entry(Guid.NewGuid().ToString("N"), "tenant-a ");
+            await StageAsync(outgoing).ConfigureAwait(false);
+            var store = Store(table, true);
+            _ = await Should.ThrowAsync<InvalidOperationException>(async () =>
+                await store.TryMarkSentAndReceivedAsync(outgoing, incoming, CancellationToken.None).ConfigureAwait(false));
+            (await OutboxStatusAsync(outgoing).ConfigureAwait(false)).ShouldBe(0);
+            (await CountAsync(table).ConfigureAwait(false)).ShouldBe(0);
+            await using (var repair = new SqlCommand($"""
+                ALTER TABLE [dbo].[{table}] DROP CONSTRAINT [PK_{table}];
+                ALTER TABLE [dbo].[{table}] DROP COLUMN TenantIdLength;
+                ALTER TABLE [dbo].[{table}] ADD TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL;
+                ALTER TABLE [dbo].[{table}] ADD CONSTRAINT [PK_{table}] PRIMARY KEY NONCLUSTERED (MessageId, HandlerType, TenantId, TenantIdLength);
+                """, connection))
+            {
+                _ = await repair.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+            (await store.TryMarkSentAndReceivedAsync(outgoing, incoming, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+            (await OutboxStatusAsync(outgoing).ConfigureAwait(false)).ShouldBe(2);
+            (await CountAsync(table).ConfigureAwait(false)).ShouldBe(1);
         }
         finally { await DropAsync(table).ConfigureAwait(false); }
     }

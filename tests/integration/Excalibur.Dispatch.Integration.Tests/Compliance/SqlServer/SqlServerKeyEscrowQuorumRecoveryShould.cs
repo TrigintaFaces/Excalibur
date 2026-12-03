@@ -62,6 +62,10 @@ public sealed class SqlServerKeyEscrowQuorumRecoveryShould : IAsyncLifetime, IDi
 			TokensTableName = "KeyEscrowTokens",
 			DefaultTokenExpiration = TimeSpan.FromHours(24),
 			CommandTimeoutSeconds = 30,
+
+			// Deliberately not the shipped 3 of 5, so the default-quorum arm cannot pass on a hard-coded value.
+			DefaultCustodianCount = 6,
+			DefaultThreshold = 4,
 		});
 
 		_service = new SqlServerKeyEscrowService(options, _encryptionProvider,
@@ -95,6 +99,29 @@ public sealed class SqlServerKeyEscrowQuorumRecoveryShould : IAsyncLifetime, IDi
 		var recovered = await _service.RecoverKeyAsync(keyId, combined, CancellationToken.None);
 
 		recovered.ToArray().ShouldBe(keyMaterial, "a valid 3-of-5 partial quorum of genuine shares recovers the original key material");
+	}
+
+	/// <summary>
+	/// The configured default quorum is the one tokens are split with when the caller names none: exactly
+	/// that threshold of shares recovers the key from the real server, and one fewer cannot form a quorum.
+	/// </summary>
+	[Fact]
+	public async Task RecoverKey_WithTheConfiguredDefaultQuorum_WhenTheCallerNamesNone()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("the configured default quorum is a real-SqlServer invariant - never skipped.");
+
+		var keyId = $"quorum-default-{Guid.NewGuid():N}";
+		var keyMaterial = RandomNumberGenerator.GetBytes(32);
+		_ = await _service.BackupKeyAsync(keyId, keyMaterial, null, CancellationToken.None);
+
+		var tokens = await _service.GenerateRecoveryTokensAsync(keyId, null, null, null, CancellationToken.None);
+
+		tokens.Length.ShouldBe(6);
+		tokens.ShouldAllBe(t => t.Threshold == 4 && t.TotalShares == 6);
+		_ = Should.Throw<ArgumentException>(() => RecoveryToken.Combine(tokens.Take(3)));
+
+		var recovered = await _service.RecoverKeyAsync(keyId, RecoveryToken.Combine(tokens.Take(4)), CancellationToken.None);
+		recovered.ToArray().ShouldBe(keyMaterial);
 	}
 
 	[Fact]

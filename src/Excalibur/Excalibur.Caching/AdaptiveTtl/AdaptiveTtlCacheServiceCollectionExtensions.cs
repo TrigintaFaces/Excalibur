@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Metrics;
 
 using Excalibur.Caching.AdaptiveTtl;
 
@@ -56,6 +57,8 @@ public static class AdaptiveTtlCacheServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<RuleBasedTtlOptions>, AdaptiveTtlOptionsValidator<RuleBasedTtlOptions>>());
 
+		_ = services.AddMetrics();
+
 		// The strategy consumes the RuleBasedTtlOptions value object directly (not IOptions<T>).
 		services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<RuleBasedTtlOptions>>().Value);
 		services.TryAddSingleton<ISystemLoadMonitor, DefaultSystemLoadMonitor>();
@@ -85,7 +88,8 @@ public static class AdaptiveTtlCacheServiceCollectionExtensions
 					sp.GetRequiredService<IAdaptiveTtlStrategy>(),
 					sp.GetRequiredService<ILogger<AdaptiveTtlCache>>(),
 					sp.GetRequiredService<ISystemLoadMonitor>(),
-					sp.GetService<TimeProvider>());
+					sp.GetService<TimeProvider>(),
+					sp.GetService<IMeterFactory>());
 			},
 			innerDescriptor.Lifetime));
 	}

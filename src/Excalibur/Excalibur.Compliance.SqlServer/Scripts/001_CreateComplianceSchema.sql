@@ -233,9 +233,10 @@ GO
 -- different function from the one the guarantee names, and its failure mode is the catastrophic one:
 -- recoverable personal data reported as lawfully erased, with nothing downstream able to tell.
 --
--- WHY THE PRIMARY KEY IS THE GENERATION ALONE. A generation identifier is minted once and never
--- reused, so one generation is one destruction and a second row for it is a contradiction the database
--- refuses. That DISSOLVES three hazards rather than defending against each: a retried erasure, two
+-- WHY THE PRIMARY KEY IS THE PAIR (KeyHandle, KeyGeneration). One generation at one handle is one
+-- destruction, and a second row for the pair is a contradiction the database refuses. The key was once
+-- the generation alone; it is the pair now, and what follows describes what keying on the HANDLE alone
+-- would lose. That DISSOLVES three hazards rather than defending against each: a retried erasure, two
 -- erasures of one subject, and a handle reused by a different subject are all artifacts of keying on
 -- the handle. RequestId and KeyHandle ride along as AUDIT ATTRIBUTES and are never key components --
 -- keying on the handle silently drops a second destruction at that handle, which is a destruction that
@@ -380,6 +381,7 @@ BEGIN
         -- default, tenant 'Acme' matches 'acme', so the tenant predicate fails OPEN.
         TenantId             NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
             CONSTRAINT DF_DataInventoryRegistrations_TenantId DEFAULT '__untenanted__',
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
         Description          NVARCHAR(1000) NULL,
         CreatedAt            DATETIMEOFFSET NOT NULL,
         UpdatedAt            DATETIMEOFFSET NOT NULL,
@@ -391,7 +393,7 @@ BEGIN
         -- enforces exactly the same uniqueness; only the physical ordering differs.
         CONSTRAINT PK_DataInventoryRegistrations PRIMARY KEY CLUSTERED (RegistrationId),
         CONSTRAINT UQ_DataInventoryRegistrations_Key
-            UNIQUE (TableName, FieldName, TenantId),
+            UNIQUE (TableName, FieldName, TenantId, TenantIdLength),
         INDEX IX_DataInventoryRegistrations_DataCategory (DataCategory)
     )
 END

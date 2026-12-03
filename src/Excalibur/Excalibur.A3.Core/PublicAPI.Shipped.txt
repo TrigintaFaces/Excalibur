@@ -100,8 +100,8 @@ Excalibur.A3.Authorization.Grants.Grant.Grant(string! userId, string! fullName, 
 Excalibur.A3.Authorization.Grants.Grant.Grant(string! userId, string! fullName, string! tenantId, string! grantType, string! qualifier, System.DateTimeOffset? expiresOn, string! grantedBy, System.DateTimeOffset grantedOn) -> void
 Excalibur.A3.Authorization.Grants.Grant.GrantedBy.get -> string?
 Excalibur.A3.Authorization.Grants.Grant.GrantedOn.get -> System.DateTimeOffset
-Excalibur.A3.Authorization.Grants.Grant.IsActive() -> bool
-Excalibur.A3.Authorization.Grants.Grant.IsExpired() -> bool
+Excalibur.A3.Authorization.Grants.Grant.IsActive(System.DateTimeOffset asOf) -> bool
+Excalibur.A3.Authorization.Grants.Grant.IsExpired(System.DateTimeOffset asOf) -> bool
 Excalibur.A3.Authorization.Grants.Grant.IsRevoked() -> bool
 Excalibur.A3.Authorization.Grants.Grant.Revoke(string! revokedBy) -> void
 Excalibur.A3.Authorization.Grants.Grant.RevokedBy.get -> string?

@@ -35,7 +35,9 @@ public enum SagaEventOutcome
     /// The event is NOT recorded as processed, so it remains deliverable. This is the correct outcome
     /// for a message that arrives before the saga is ready for it — it is deferred, not discarded.
     /// It is the default so that a handler which somehow reports nothing is treated as not having
-    /// acted, which is the safe direction: the cost is a redelivery, not a lost message.
+    /// acted, which is the safe direction: the cost is a redelivery, not a lost message. For that
+    /// redelivery to happen the delivery must not be acknowledged, so the saga middleware reports the
+    /// dispatch of a declined event as unsuccessful.
     /// </remarks>
     Declined = 0,
 

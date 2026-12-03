@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Appointments.Shared;
@@ -16,8 +17,9 @@ public sealed class ScheduleAppointmentHandler : IActionHandler<ScheduleAppointm
 		_repository = repository;
 	}
 
-	public Task<ScheduleAppointmentResult> HandleAsync(
+	public ValueTask<ScheduleAppointmentResult> HandleAsync(
 		ScheduleAppointmentCommand action,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var appointmentId = Guid.NewGuid();
@@ -31,6 +33,6 @@ public sealed class ScheduleAppointmentHandler : IActionHandler<ScheduleAppointm
 			Reason = action.Reason,
 		});
 
-		return Task.FromResult(new ScheduleAppointmentResult { AppointmentId = appointmentId });
+		return ValueTask.FromResult(new ScheduleAppointmentResult { AppointmentId = appointmentId });
 	}
 }

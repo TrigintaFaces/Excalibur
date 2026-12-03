@@ -8,6 +8,7 @@ using Tests.Shared.Fixtures;
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.EventSourcing.SqlServer;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,37 +41,25 @@ namespace Excalibur.Integration.Tests.Sharding;
 [Trait("Category", "Integration")]
 [Trait("Database", "SqlServer")]
 [Trait("Component", "Sharding")]
+[Trait("Pattern", "Regression")]
 [SuppressMessage("Design", "CA1506", Justification = "Integration test requires multiple dependencies")]
 public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 {
 	private const string TenantA = "tenant-a";
-	private const string TenantB = "tenant-b";
 	private const string SharedAggregateId = "shared-order-1";
 	private const string AggregateType = "Order";
 
 	private MsSqlContainer? _container;
 	private string? _connectionString;
-	private bool _dockerAvailable;
-
 	public async ValueTask InitializeAsync()
 	{
-		try
-		{
-			_container = new MsSqlBuilder()
-				.WithBoundedMemory()
-				.WithImage(TestContainerImages.SqlServer2022)
-				.Build();
-
-			await _container.StartAsync().ConfigureAwait(false);
-			_connectionString = _container.GetConnectionString();
-			_dockerAvailable = true;
-
-			await InitializeTenantColumnedSchemaAsync().ConfigureAwait(false);
-		}
-		catch (Exception)
-		{
-			_dockerAvailable = false;
-		}
+		_container = new MsSqlBuilder()
+			.WithBoundedMemory()
+			.WithImage(TestContainerImages.SqlServer2022)
+			.Build();
+		await _container.StartAsync().ConfigureAwait(false);
+		_connectionString = _container.GetConnectionString();
+		await ShippedEventStoreSchema.EnsureCreatedAsync(_connectionString, TestContext.Current.CancellationToken).ConfigureAwait(false);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -89,13 +78,12 @@ public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 		}
 	}
 
-	[Fact]
-	public async Task NotLeakRowsBetweenTwoTenantsCoLocatedOnOneShard()
+	[Theory]
+	[InlineData("tenant-b")]
+	[InlineData("tenant-a ")]
+	[InlineData("TENANT-A")]
+	public async Task NotLeakRowsBetweenTwoTenantsCoLocatedOnOneShard(string tenantB)
 	{
-		_dockerAvailable.ShouldBeTrue(
-			"Docker/SQL Server must be available — this real-infra isolation lock is NEVER skipped. A skipped " +
-			"cross-tenant-leak test provides no protection at all.");
-
 		// ONE store = ONE shard = ONE connection, shared by both tenants. The ambient tenant, switched per
 		// operation, is the ONLY thing that separates them — exactly the production shared-shard scenario.
 		var ambient = new AmbientHolderTenantContext();
@@ -104,19 +92,41 @@ public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 			NullLogger<SqlServerEventStore>.Instance,
 			tenantContext: ambient);
 
+		// A tenant differing from A only by surrounding whitespace can no longer be a caller (the ambient scope
+		// refuses it), so its row is PLANTED before A writes: appended under a throwaway tenant, then re-tagged with
+		// the raw client. A's append then plays the role B's played below: if A's tenant-scoped version check
+		// matched the stored "tenant-a " row, its expected-new-stream append would concurrency-conflict.
+		var bPlanted = tenantB != tenantB.Trim();
+		if (bPlanted)
+		{
+			_ = Should.Throw<ArgumentException>(() => TenantContextHolder.BeginScope(tenantB));
+			var staging = "staging-" + Guid.NewGuid().ToString("N");
+			using (TenantContextHolder.BeginScope(staging))
+			{
+				(await store.AppendAsync(SharedAggregateId, AggregateType, [Event("B-evt")], -1, CancellationToken.None)
+					.ConfigureAwait(false)).Outcome.ShouldBe(AppendOutcome.Committed);
+			}
+
+			(await Data.RawPaddedTenant.RetagAsync(_connectionString!, "dbo.EventStoreEvents", staging, tenantB)
+				.ConfigureAwait(false)).ShouldBe(1);
+		}
+
 		// Tenant A writes the aggregate.
 		using (TenantContextHolder.BeginScope(TenantA))
 		{
-			await store.AppendAsync(SharedAggregateId, AggregateType, [Event("A-evt")], -1, CancellationToken.None)
-				.ConfigureAwait(false);
+			(await store.AppendAsync(SharedAggregateId, AggregateType, [Event("A-evt")], -1, CancellationToken.None)
+				.ConfigureAwait(false)).Outcome.ShouldBe(AppendOutcome.Committed);
 		}
 
 		// Tenant B writes the SAME aggregate id — a distinct tenant_id row on the SAME shard. (If isolation were
 		// broken, B's tenant-scoped version check would see A's row and this would concurrency-conflict.)
-		using (TenantContextHolder.BeginScope(TenantB))
+		if (!bPlanted)
 		{
-			await store.AppendAsync(SharedAggregateId, AggregateType, [Event("B-evt")], -1, CancellationToken.None)
-				.ConfigureAwait(false);
+			using (TenantContextHolder.BeginScope(tenantB))
+			{
+				(await store.AppendAsync(SharedAggregateId, AggregateType, [Event("B-evt")], -1, CancellationToken.None)
+					.ConfigureAwait(false)).Outcome.ShouldBe(AppendOutcome.Committed);
+			}
 		}
 
 		// SAFETY + LIVENESS for tenant A: sees exactly its own one event, never tenant B's.
@@ -125,6 +135,7 @@ public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 			var loadedForA = await store.LoadAsync(SharedAggregateId, AggregateType, CancellationToken.None)
 				.ConfigureAwait(false);
 
+			loadedForA.Select(e => e.EventId).ShouldBe(["A-evt"]);
 			loadedForA.Count.ShouldBe(
 				1,
 				"Tenant A's scoped read must return EXACTLY its own one event on the shared shard — not two. If it " +
@@ -133,12 +144,22 @@ public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 				"nothing' (a safety-only lock would pass that — this liveness half catches it).");
 		}
 
-		// Symmetric SAFETY + LIVENESS for tenant B.
-		using (TenantContextHolder.BeginScope(TenantB))
+		// Symmetric SAFETY + LIVENESS for tenant B. A planted B is not a caller; its one row is counted exactly.
+		if (bPlanted)
+		{
+			(await Data.RawPaddedTenant.CountAsync(_connectionString!, "dbo.EventStoreEvents", tenantB, "EventId = @v", "B-evt")
+				.ConfigureAwait(false)).ShouldBe(1);
+			(await Data.RawPaddedTenant.CountAsync(_connectionString!, "dbo.EventStoreEvents", TenantA, "EventId = @v", "A-evt")
+				.ConfigureAwait(false)).ShouldBe(1);
+			return;
+		}
+
+		using (TenantContextHolder.BeginScope(tenantB))
 		{
 			var loadedForB = await store.LoadAsync(SharedAggregateId, AggregateType, CancellationToken.None)
 				.ConfigureAwait(false);
 
+			loadedForB.Select(e => e.EventId).ShouldBe(["B-evt"]);
 			loadedForB.Count.ShouldBe(
 				1,
 				"Tenant B's scoped read must return EXACTLY its own one event on the shared shard.");
@@ -150,51 +171,9 @@ public sealed class SqlServerCoLocatedTenantIsolationShould : IAsyncLifetime
 		{
 			AggregateId = SharedAggregateId,
 			Version = 0,
-			EventId = Guid.NewGuid().ToString(),
+			EventId = marker,
 			OccurredAt = DateTimeOffset.UtcNow,
 		};
-
-	private async Task InitializeTenantColumnedSchemaAsync()
-	{
-		await using var connection = new SqlConnection(_connectionString);
-		await connection.OpenAsync().ConfigureAwait(false);
-		await using var command = connection.CreateCommand();
-		command.CommandText = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEvents' AND xtype='U')
-			CREATE TABLE EventStoreEvents (
-				Position BIGINT NOT NULL PRIMARY KEY,
-				EventId NVARCHAR(255) NOT NULL UNIQUE,
-				AggregateId NVARCHAR(255) NOT NULL,
-				AggregateType NVARCHAR(255) NOT NULL,
-				EventType NVARCHAR(500) NOT NULL,
-				-- Nullable, matching shipped 001: erasure tombstones an event by setting EventData
-				-- to NULL. A fixture that restates this column NOT NULL drifts from the schema the
-				-- package ships and would reject any erase exercised against it.
-				EventData VARBINARY(MAX) NULL,
-				Metadata VARBINARY(MAX) NULL,
-				Version BIGINT NOT NULL,
-				Timestamp DATETIMEOFFSET NOT NULL,
-				-- Set when the payload has been moved to cold storage; the row and its position stay.
-				ArchivedAt DATETIMEOFFSET NULL,
-				TenantId NVARCHAR(255) NULL,
-				INDEX IX_EventStoreEvents_Aggregate (AggregateId, AggregateType, Version)
-			)
-
-			
-			-- The store allocates Position from this counter row inside the appending transaction
-			-- rather than from an IDENTITY, so an aborted append burns no position and the
-			-- committed stream stays contiguous. Mirrors shipped 001.
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEventsPosition' AND xtype='U')
-			CREATE TABLE EventStoreEventsPosition (
-				Id TINYINT NOT NULL PRIMARY KEY CHECK (Id = 1),
-				Value BIGINT NOT NULL
-			);
-			IF NOT EXISTS (SELECT 1 FROM EventStoreEventsPosition WHERE Id = 1)
-			INSERT INTO EventStoreEventsPosition (Id, Value)
-			SELECT 1, ISNULL((SELECT MAX(Position) FROM EventStoreEvents), 0);
-			""";
-		await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-	}
 
 	// An ambient ITenantContext built only on the PUBLIC TenantContextHolder — mirrors production's
 	// AmbientTenantContext (internal) without needing InternalsVisibleTo. Reads the tenant PER access, so the

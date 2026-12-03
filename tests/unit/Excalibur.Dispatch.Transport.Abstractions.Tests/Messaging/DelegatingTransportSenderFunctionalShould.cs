@@ -37,7 +37,7 @@ public sealed class DelegatingTransportSenderFunctionalShould
 	public async Task Delegate_send_to_inner_sender()
 	{
 		var inner = A.Fake<ITransportSender>();
-		var expectedResult = new SendResult { IsSuccess = true, MessageId = "result-1" };
+		var expectedResult = SendResult.Success("result-1");
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Returns(expectedResult);
 
@@ -78,7 +78,7 @@ public sealed class DelegatingTransportSenderFunctionalShould
 	{
 		var inner = A.Fake<ITransportSender>();
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		// Chain: outerDecorator -> middleDecorator -> inner
 		var middleDecorator = new TestDelegatingSender(inner);

@@ -167,16 +167,33 @@ internal sealed class PipelineProfileRegistry : IPipelineProfileRegistry
 
 	private void RegisterDefaultProfiles()
 	{
-		// Register the built-in profiles with their REAL middleware lists.
-		// Previously these registered empty PipelineProfile.Create*Profile() shells
-		// (Array.Empty<Type>(), "filled by synthesizer") while the only
-		// registrar carrying real middleware (DefaultPipelineProfiles) had zero call
-		// sites and was dead code. The synthesizer never ran (it short-circuits when
-		// the registry is non-empty), so "default" was never registered and the empty
-		// Strict/InternalEvent shells resolved to zero-middleware pipelines.
-		// Reviving DefaultPipelineProfiles.Create*Profile() wires the canonical
-		// middleware (incl. OutboxStagingMiddleware) into the registered profiles.
-		// Profile keys are lowercase/hyphenated ("default"/"strict"/"internal-event").
+		// Registering here, in the constructor, is what makes the profile population a STATIC decision
+		// rather than something derived at run time. Two claims that used to stand in this comment were
+		// false and are corrected rather than deleted, because each one misled a reader into a wrong
+		// change:
+		//
+		// 1. It said reviving DefaultPipelineProfiles "wires the canonical middleware (incl.
+		//    OutboxStagingMiddleware) into the registered profiles". That is NOT true of "default",
+		//    which is DELIBERATELY EMPTY -- see CreateDefaultProfile, which records the measurement that
+		//    emptied it (about 1,760 ns and 1,720 B per dispatch for four middleware) and the separate
+		//    reason that seating AuthorizationMiddleware there would no-op silently for a consumer who
+		//    never wired auth. OutboxStagingMiddleware lives in "strict" and "internal-event".
+		//    Read as written, the old sentence argued for re-running a synthesiser over these profiles,
+		//    which would have re-imposed both costs.
+		//
+		// 2. It said "Profile keys are lowercase/hyphenated", and it was right. Two of the six did not
+		//    follow it -- "Document" and "Minimal" -- and because this dictionary is Ordinal,
+		//    GetProfile("document") returned null while GetProfile("Document") succeeded. A consumer
+		//    following the documented convention could not reach either profile.
+		//    FIXED: both are now registered lowercase, so all six follow one convention and the comparer
+		//    stays Ordinal. The comparer was deliberately NOT widened to OrdinalIgnoreCase: that would
+		//    have made "Document" and "document" the same key everywhere, widening the lookup contract
+		//    to hide two misspelt registrations.
+		//
+		// The history the comment was recording is still true and still worth knowing: these once
+		// registered empty shells marked "filled by synthesizer" while the only registrar carrying real
+		// middleware had no call sites, and the synthesiser never ran -- it short-circuits on a
+		// non-empty registry, which this constructor guarantees it always is.
 		RegisterProfile(DefaultPipelineProfiles.CreateDefaultProfile());
 		RegisterProfile(DefaultPipelineProfiles.CreateStrictProfile());
 		RegisterProfile(DefaultPipelineProfiles.CreateInternalEventProfile());
@@ -184,7 +201,7 @@ internal sealed class PipelineProfileRegistry : IPipelineProfileRegistry
 
 		// Register a default profile for documents
 		RegisterProfile(new PipelineProfile(
-			"Document",
+			"document",
 			"Standard pipeline for document/data transfer messages",
 			[
 				typeof(RoutingMiddleware), // Documents need routing for delivery
@@ -194,7 +211,7 @@ internal sealed class PipelineProfileRegistry : IPipelineProfileRegistry
 
 		// Register a minimal profile
 		RegisterProfile(new PipelineProfile(
-			"Minimal",
+			"minimal",
 			"Minimal pipeline with only essential middleware",
 			[
 				typeof(RoutingMiddleware), // Minimal profile needs routing for message delivery

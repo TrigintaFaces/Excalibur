@@ -36,6 +36,11 @@ registered timeout handler; keep the original claimed-timeout metadata on that d
 Expected receipts are `ATOMIC_STATE_COMMANDS_AND_TIMEOUT_COMMITTED`, two `COMMAND` lines,
 `ORIGINAL_COMMANDS_DRAINED_WITHOUT_REPLACEMENT`, and `COMPLETION_CANCELLED_TIMEOUT`.
 Their source checks are useful consumer smoke controls, not an independently measured fault proof.
+The run also observes the public saga meter and prints
+`SAGA_METRICS_START_1_COMPLETE_1_HANDLERS_2_LIFETIME_1_ACTIVE_0`. The duplicate delivery does not create
+another lifecycle count or handler-duration sample. Completion after the state reload produces one
+lifetime sample using inherited generated timestamps. The active gauge returns to zero. This verifies
+the managed typed execution path against SQL; it does not certify NativeAOT support of the SQL client.
 The real SQL regression fixture separately covers commit fault/receipt recovery, same-delivery
 handler deduplication, rollback and backend mismatch. This sample does not exercise ordinary timer
 journal replay or certify its new receiver migrations; run the matching provider controls separately.

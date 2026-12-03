@@ -106,6 +106,7 @@ public sealed class TenantIdentityMiddlewareIdentityFeatureShould
 	private static TenantIdentityMiddleware CreateMiddleware(TenantIdentityOptions options) =>
 		new(
 			MsOptions.Create(options),
+			MsOptions.Create(new TenantContextOptions()),
 			NullTelemetrySanitizer.Instance,
 			NullLoggerFactory.Instance.CreateLogger<TenantIdentityMiddleware>());
 }

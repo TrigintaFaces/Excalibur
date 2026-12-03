@@ -17,7 +17,8 @@ namespace Excalibur.Dispatch.Diagnostics;
 internal sealed class DispatchTelemetryProvider : IDispatchTelemetryProvider, IDisposable
 {
 	private readonly DispatchTelemetryOptions _options;
-	private readonly IMeterFactory? _meterFactory;
+	private readonly IMeterFactory _meterFactory;
+	private readonly KeyValuePair<string, object?>[]? _scopeTags;
 	private readonly ConcurrentDictionary<string, ActivitySource> _activitySources = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<string, Meter> _meters = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<string, ActivitySource> _noOpActivitySources = new(StringComparer.Ordinal);
@@ -25,24 +26,21 @@ internal sealed class DispatchTelemetryProvider : IDispatchTelemetryProvider, ID
 	private volatile bool _disposed;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="DispatchTelemetryProvider" /> class.
-	/// </summary>
-	/// <param name="options"> The telemetry options. </param>
-	public DispatchTelemetryProvider(IOptions<DispatchTelemetryOptions> options)
-		: this(options, meterFactory: null)
-	{
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="DispatchTelemetryProvider" /> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
 	/// <param name="options"> The telemetry options. </param>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed meter lifecycle. If null, creates unmanaged meters. </param>
-	public DispatchTelemetryProvider(IOptions<DispatchTelemetryOptions> options, IMeterFactory? meterFactory)
+	/// <param name="meterFactory"> The meter factory that owns the provider's meters. </param>
+	public DispatchTelemetryProvider(IOptions<DispatchTelemetryOptions> options, IMeterFactory meterFactory)
 	{
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_options.Validate();
-		_meterFactory = meterFactory;
+		_meterFactory = meterFactory ?? throw new ArgumentNullException(nameof(meterFactory));
+
+		// Null when no tags are configured, so an untagged source or meter is created exactly as before.
+		var globalTags = _options.GlobalTags;
+		_scopeTags = globalTags is { Count: > 0 }
+			? [.. globalTags.Select(static tag => new KeyValuePair<string, object?>(tag.Key, tag.Value))]
+			: null;
 	}
 
 	/// <inheritdoc />
@@ -55,10 +53,10 @@ internal sealed class DispatchTelemetryProvider : IDispatchTelemetryProvider, ID
 		{
 			// Return a cached no-op ActivitySource when tracing is disabled
 			return _noOpActivitySources.GetOrAdd(componentName,
-				name => new ActivitySource($"{name}.NoOp", _options.ServiceVersion));
+				name => new ActivitySource($"{name}.NoOp", _options.ServiceVersion, _scopeTags));
 		}
 
-		return _activitySources.GetOrAdd(componentName, name => new ActivitySource(name, _options.ServiceVersion));
+		return _activitySources.GetOrAdd(componentName, name => new ActivitySource(name, _options.ServiceVersion, _scopeTags));
 	}
 
 	/// <inheritdoc />
@@ -73,11 +71,11 @@ internal sealed class DispatchTelemetryProvider : IDispatchTelemetryProvider, ID
 		{
 			// Return a cached no-op meter that doesn't collect metrics
 			return _noOpMeters.GetOrAdd(componentName,
-				name => _meterFactory?.Create(name) ?? new Meter(name, _options.ServiceVersion));
+				name => _meterFactory.Create(name, _options.ServiceVersion, _scopeTags));
 		}
 
 		return _meters.GetOrAdd(componentName,
-			name => _meterFactory?.Create(name) ?? new Meter(name, _options.ServiceVersion));
+			name => _meterFactory.Create(name, _options.ServiceVersion, _scopeTags));
 	}
 
 	/// <inheritdoc />

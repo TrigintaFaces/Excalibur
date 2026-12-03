@@ -19,7 +19,7 @@ namespace Excalibur.EventSourcing.SqlServer;
 /// check rejects read-only endpoints; it cannot identify writable copies or recover lost history.
 /// A null authorization scope is reserved for the provider's internal estate-wide composition.
 /// </remarks>
-internal sealed class SqlServerAuthoritativeEventReader : IEventStoreAuthoritativeReader
+internal sealed partial class SqlServerAuthoritativeEventReader : IEventStoreAuthoritativeReader, IEventStoreStreamReader
 {
 	private readonly Func<SqlConnection> _ownedConnectionFactory;
 	private readonly Lazy<string> _qualifiedTable;
@@ -80,9 +80,9 @@ internal sealed class SqlServerAuthoritativeEventReader : IEventStoreAuthoritati
 			       CASE WHEN e.EventId IS NULL THEN NULL ELSE COALESCE(e.TenantId, @Untenanted) END AS TenantId
 			FROM (VALUES (1)) AS anchor(value)
 			LEFT JOIN {qualifiedTable} AS e
-			  ON e.AggregateId = @AggregateId AND e.AggregateType = @AggregateType
+			  ON e.AggregateId = @AggregateId AND DATALENGTH(e.AggregateId) = DATALENGTH(@AggregateId) AND e.AggregateType = @AggregateType AND DATALENGTH(e.AggregateType) = DATALENGTH(@AggregateType)
 			 AND e.EventId = @EventId AND e.Version = @Version
-			 AND COALESCE(e.TenantId, @Untenanted) = @TenantId
+			 AND COALESCE(e.TenantId, @Untenanted) = @TenantId AND DATALENGTH(COALESCE(e.TenantId, @Untenanted)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(e.TenantId, @Untenanted)) = CONVERT(VARBINARY(128), @TenantId)
 			""";
 #pragma warning restore CA2100
 		// The anchor preserves the endpoint check even for absence. One statement binds the check to

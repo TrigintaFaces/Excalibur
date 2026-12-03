@@ -19,7 +19,7 @@ public sealed class AddCdcProcessorUseSqlServerMarker { }
 
 /// <summary>
 /// Regression pin for S790 FIX 1 (commit <c>071ae479d</c>):
-/// <see cref="Excalibur.Cdc.SqlServer.CdcBuilderSqlServerExtensions.UseSqlServer(ICdcBuilder, Action{ISqlServerCdcBuilder})"/>
+/// <see cref="Microsoft.Extensions.DependencyInjection.CdcBuilderSqlServerExtensions.UseSqlServer(ICdcBuilder, Action{ISqlServerCdcBuilder})"/>
 /// must <c>TryAdd</c> a default <see cref="IDataAccessPolicyFactory"/>
 /// (<see cref="SqlDataAccessPolicyFactory"/>) so a consumer can compose the full CDC fluent
 /// chain against an otherwise-empty <see cref="IServiceCollection"/>.

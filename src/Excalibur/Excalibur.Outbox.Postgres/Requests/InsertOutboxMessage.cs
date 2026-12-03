@@ -16,6 +16,7 @@ namespace Excalibur.Outbox.Postgres;
 /// </summary>
 public sealed class InsertOutboxMessage : DataRequest<int>
 {
+	private readonly string? _notificationChannel;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="InsertOutboxMessage"/> class.
@@ -64,7 +65,41 @@ public sealed class InsertOutboxMessage : DataRequest<int>
 		string outboxTableName,
 		int sqlTimeOutSeconds,
 		CancellationToken cancellationToken)
+		: this(messageId, messageType, messageMetadata, messageBody, createdAt, tenantId, destination, correlationId,
+			causationId, priority, scheduledAt, partitionKey, groupKey, sequenceNumber, targetTransports,
+			isMultiTransport, outboxTableName, sqlTimeOutSeconds, notificationChannel: null, cancellationToken)
 	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance that also notifies <paramref name="notificationChannel"/> in the same
+	/// statement batch, so the notification is delivered when the staging transaction commits and never when
+	/// it rolls back.
+	/// </summary>
+	internal InsertOutboxMessage(
+		string messageId,
+		string messageType,
+		string messageMetadata,
+		byte[] messageBody,
+		DateTimeOffset createdAt,
+		string? tenantId,
+		string? destination,
+		string? correlationId,
+		string? causationId,
+		int priority,
+		DateTimeOffset? scheduledAt,
+		string? partitionKey,
+		string? groupKey,
+		long sequenceNumber,
+		string? targetTransports,
+		bool isMultiTransport,
+		string outboxTableName,
+		int sqlTimeOutSeconds,
+		string? notificationChannel,
+		CancellationToken cancellationToken)
+	{
+		_notificationChannel = notificationChannel;
+
 		// The tenant term is supplied by the caller and stamped into the row below, so the
 		// declaration and the INSERT agree. FromStoredValue (not Scoped) is total: it maps null,
 		// empty and the reserved sentinel alike onto the untenanted partition, which is this
@@ -82,6 +117,12 @@ public sealed class InsertOutboxMessage : DataRequest<int>
 		   INSERT INTO {outboxTableName} (message_id, message_type, message_metadata, message_body, tenant_id, destination, correlation_id, causation_id, priority, scheduled_at, partition_key, group_key, sequence_number, target_transports, is_multi_transport, occurred_on, attempts, dispatcher_id, dispatcher_timeout)
 		           VALUES (@MessageId, @MessageType, @MessageMetadata, @MessageBody, @TenantId, @Destination, @CorrelationId, @CausationId, @Priority, @ScheduledAt, @PartitionKey, @GroupKey, @SequenceNumber, @TargetTransports, @IsMultiTransport, @CreatedAt, 0, NULL, NULL);
 		   """;
+		if (notificationChannel is not null)
+		{
+			// The channel is a bound parameter, never interpolated. Postgres delivers the notification on commit
+			// and folds identical notifications within one transaction into one.
+			sql += "\nSELECT pg_notify(@NotificationChannel, '');";
+		}
 
 		var parameters = new DynamicParameters();
 		parameters.Add("MessageId", messageId, direction: ParameterDirection.Input);
@@ -110,6 +151,10 @@ public sealed class InsertOutboxMessage : DataRequest<int>
 		parameters.Add("TargetTransports", targetTransports, direction: ParameterDirection.Input);
 		parameters.Add("IsMultiTransport", isMultiTransport, direction: ParameterDirection.Input);
 		parameters.Add("CreatedAt", new TimestampTzParameter(createdAt));
+		if (notificationChannel is not null)
+		{
+			parameters.Add("NotificationChannel", notificationChannel, direction: ParameterDirection.Input);
+		}
 
 		Command = CreateCommand(sql, (DynamicParameters?)parameters, commandTimeout: sqlTimeOutSeconds, cancellationToken: cancellationToken);
 		ResolveAsync = async conn => await StaticDbCommand.ExecuteAsync(conn, Command, Bind).ConfigureAwait(false);
@@ -138,5 +183,9 @@ public sealed class InsertOutboxMessage : DataRequest<int>
 		StaticDbCommand.AddNullableStringParameter(command, "TargetTransports", StaticDbCommand.Input<string?>(Parameters, "TargetTransports"));
 		StaticDbCommand.AddParameter(command, "IsMultiTransport", StaticDbCommand.Input<bool>(Parameters, "IsMultiTransport"), DbType.Boolean);
 		StaticDbCommand.RequiredInput<TimestampTzParameter>(Parameters, "CreatedAt").AddParameter(command, "CreatedAt");
+		if (_notificationChannel is not null)
+		{
+			StaticDbCommand.AddParameter(command, "NotificationChannel", _notificationChannel, DbType.String);
+		}
 	}
 }

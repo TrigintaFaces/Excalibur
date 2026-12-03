@@ -16,6 +16,11 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Excalibur.MultiTenancy")]
 [assembly: InternalsVisibleTo("Excalibur.Saga")]
 
+// The read-back ambient scope (TenantContextHolder.BeginStoredScope) is internal because it refuses
+// nothing: it exists for the drains, timers and replays that re-establish the tenant of a row that
+// already exists, and must not be reachable as a way around the authoring guard on BeginScope.
+[assembly: InternalsVisibleTo("Excalibur.Workflows")]
+
 // The first-party test fixture (AggregateTestFixture) stamps contiguous aggregate
 // versions on Given(...) events using the same internal IEventMetadataWriter seam the
 // framework uses in AggregateRoot.RaiseEvent, so replayed histories satisfy the

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.EventSourcing.Snapshots;
-using Excalibur.EventSourcing.Upcasting;
 
 using FakeItEasy;
 
@@ -22,10 +21,8 @@ namespace Excalibur.EventSourcing.Tests.Upcasting;
 [Trait("Component", "EventSourcing")]
 public sealed class UpgradePathResolutionShould
 {
-	private const string EventType = "OrderPlaced";
 	private const string AggregateType = "Order";
 
-	private readonly EventVersionManager _events = new(NullLogger<EventVersionManager>.Instance);
 	private readonly SnapshotVersionManager _snapshots = new([], NullLogger<SnapshotVersionManager>.Instance);
 
 	/// <summary>
@@ -33,16 +30,6 @@ public sealed class UpgradePathResolutionShould
 	/// registration error. Rejecting it at startup replaces a confusing failure during replay, long after
 	/// the mistake was made, with an immediate one at the point of the mistake.
 	/// </summary>
-	[Theory]
-	[InlineData(2, 1)]
-	[InlineData(1, 1)]
-	public void RejectANonForwardEventUpgraderAtRegistration(int from, int to)
-	{
-		var upgrader = EventUpgrader(from, to);
-
-		_ = Should.Throw<ArgumentException>(() => _events.RegisterUpgrader(upgrader));
-	}
-
 	[Theory]
 	[InlineData(2, 1)]
 	[InlineData(1, 1)]
@@ -59,7 +46,6 @@ public sealed class UpgradePathResolutionShould
 	[Fact]
 	public void StillAcceptAForwardUpgrader()
 	{
-		Should.NotThrow(() => _events.RegisterUpgrader(EventUpgrader(1, 2)));
 		Should.NotThrow(() => _snapshots.RegisterUpgrader(SnapshotUpgrader(1, 2)));
 	}
 
@@ -121,15 +107,6 @@ public sealed class UpgradePathResolutionShould
 	/// </summary>
 	private static string Route(SnapshotVersionManager manager, int from, int to) =>
 		System.Text.Encoding.UTF8.GetString(manager.UpgradeSnapshot(AggregateType, [], from, to));
-
-	private static IEventUpgrader EventUpgrader(int from, int to)
-	{
-		var upgrader = A.Fake<IEventUpgrader>();
-		_ = A.CallTo(() => upgrader.EventType).Returns(EventType);
-		_ = A.CallTo(() => upgrader.FromVersion).Returns(from);
-		_ = A.CallTo(() => upgrader.ToVersion).Returns(to);
-		return upgrader;
-	}
 
 	private static ISnapshotUpgrader SnapshotUpgrader(int from, int to)
 	{

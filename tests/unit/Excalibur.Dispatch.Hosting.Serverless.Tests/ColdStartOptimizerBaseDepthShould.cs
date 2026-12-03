@@ -102,21 +102,20 @@ public sealed class ColdStartOptimizerBaseDepthShould : UnitTestBase
 	}
 
 	[Fact]
-	public async Task WarmupAsync_WithoutScopeFactory_UsesDirectServiceProvider()
+	public async Task WarmupAsync_ResolvesTheDispatcherAndThePipeline()
 	{
-		// Arrange — mock provider without IServiceScopeFactory
+		// Arrange
 		var sp = A.Fake<IServiceProvider>();
-		A.CallTo(() => sp.GetService(typeof(IServiceScopeFactory))).Returns(null);
-		A.CallTo(() => sp.GetService(typeof(ILoggerFactory)))
-			.Returns(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+		A.CallTo(() => sp.GetService(A<Type>._)).Returns(null);
 
 		var optimizer = CreateOptimizer(enabled: true, serviceProvider: sp);
 
 		// Act
 		await optimizer.WarmupAsync();
 
-		// Assert — direct fallback path exercised
-		A.CallTo(() => sp.GetService(typeof(ILoggerFactory))).MustHaveHappenedOnceExactly();
+		// Assert — warm-up composes the dispatch graph the first invocation would otherwise compose
+		A.CallTo(() => sp.GetService(typeof(Excalibur.Dispatch.IDispatcher))).MustHaveHappenedOnceExactly();
+		A.CallTo(() => sp.GetService(typeof(Excalibur.Dispatch.IDispatchPipeline))).MustHaveHappenedOnceExactly();
 		optimizer.WarmupPlatformSdkCallCount.ShouldBe(1);
 	}
 

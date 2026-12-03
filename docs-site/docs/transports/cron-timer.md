@@ -64,7 +64,7 @@ public struct DailyReportTimer : ICronTimerMarker { }
 
 ```csharp
 // Handler receives ONLY CleanupTimer events - no filtering needed!
-public class CleanupHandler : IActionHandler<CronTimerTriggerMessage<CleanupTimer>>
+public sealed class CleanupHandler : IEventHandler<CronTimerTriggerMessage<CleanupTimer>>
 {
     private readonly ICleanupService _cleanupService;
     private readonly ILogger<CleanupHandler> _logger;
@@ -75,8 +75,9 @@ public class CleanupHandler : IActionHandler<CronTimerTriggerMessage<CleanupTime
         _logger = logger;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CronTimerTriggerMessage<CleanupTimer> action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // No need to check TimerName - this handler only receives CleanupTimer events
@@ -97,7 +98,7 @@ public class CleanupHandler : IActionHandler<CronTimerTriggerMessage<CleanupTime
 builder.Services.AddDispatch(typeof(Program).Assembly);
 
 // Or explicit registration for typed handlers
-builder.Services.AddTransient<IActionHandler<CronTimerTriggerMessage<CleanupTimer>>, CleanupHandler>();
+builder.Services.AddTransient<IEventHandler<CronTimerTriggerMessage<CleanupTimer>>, CleanupHandler>();
 ```
 
 ---
@@ -204,18 +205,18 @@ builder.Services.AddCronTimerTransport<DailyReportTimer>("0 2 * * *");
 builder.Services.AddCronTimerTransport<HourlySyncTimer>("0 * * * *");
 
 // Each handler receives ONLY its timer's events
-public class CleanupHandler : IActionHandler<CronTimerTriggerMessage<CleanupTimer>>
+public sealed class CleanupHandler : IEventHandler<CronTimerTriggerMessage<CleanupTimer>>
 {
-    public Task HandleAsync(CronTimerTriggerMessage<CleanupTimer> action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CronTimerTriggerMessage<CleanupTimer> action, IMessageContext context, CancellationToken cancellationToken)
     {
         // No filtering needed - this handler only receives CleanupTimer events
         return DoCleanupAsync(cancellationToken);
     }
 }
 
-public class DailyReportHandler : IActionHandler<CronTimerTriggerMessage<DailyReportTimer>>
+public sealed class DailyReportHandler : IEventHandler<CronTimerTriggerMessage<DailyReportTimer>>
 {
-    public Task HandleAsync(CronTimerTriggerMessage<DailyReportTimer> action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CronTimerTriggerMessage<DailyReportTimer> action, IMessageContext context, CancellationToken cancellationToken)
     {
         return GenerateDailyReportAsync(cancellationToken);
     }
@@ -232,9 +233,9 @@ builder.Services.AddCronTimerTransport("cleanup", "*/5 * * * *");
 builder.Services.AddCronTimerTransport("daily-report", "0 2 * * *");
 
 // Single handler with switch
-public class UnifiedCronHandler : IActionHandler<CronTimerTriggerMessage>
+public sealed class UnifiedCronHandler : IEventHandler<CronTimerTriggerMessage>
 {
-    public async Task HandleAsync(CronTimerTriggerMessage action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CronTimerTriggerMessage action, IMessageContext context, CancellationToken cancellationToken)
     {
         switch (action.TimerName)
         {
@@ -292,9 +293,8 @@ The transport emits OpenTelemetry metrics via the shared `TransportMeter`:
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `dispatch.transport.messages_received_total` | Counter | Total trigger messages dispatched |
 | `dispatch.transport.errors_total` | Counter | Failed executions |
-| `dispatch.transport.receive.duration` | Histogram | Handler execution time |
+| `messaging.client.operation.duration` | Histogram | Handler execution time in seconds (`messaging.operation.name` = `receive`); its count is the number of triggers dispatched |
 | `dispatch.transport.starts_total` | Counter | Transport start events |
 | `dispatch.transport.stops_total` | Counter | Transport stop events |
 | `dispatch.transport.connection_status` | Gauge | Running status (0=stopped, 1=running) |

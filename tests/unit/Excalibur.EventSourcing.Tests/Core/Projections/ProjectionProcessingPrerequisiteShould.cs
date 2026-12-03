@@ -170,13 +170,13 @@ public sealed class ProjectionProcessingPrerequisiteShould
 	/// </summary>
 	private sealed class StubGlobalStreamQuery : IGlobalStreamQuery
 	{
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
 
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 			ValueTask.FromResult(0L);

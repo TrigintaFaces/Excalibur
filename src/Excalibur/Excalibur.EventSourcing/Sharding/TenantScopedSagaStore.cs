@@ -39,8 +39,11 @@ namespace Excalibur.EventSourcing.Sharding;
 /// Registered only when multi-tenancy uses the row-discriminator strategy.
 /// </para>
 /// </remarks>
-public sealed partial class TenantScopedSagaStore : ISagaStore
+public sealed partial class TenantScopedSagaStore : ISagaStore, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => _inner;
+
 	private readonly ISagaStore _inner;
 	private readonly ITenantContext _tenantContext;
 

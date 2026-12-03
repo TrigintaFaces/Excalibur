@@ -75,6 +75,7 @@ internal sealed class GlobalStreamProjectionOptionsValidator : IValidateOptions<
 				+ "rather than reusing the old checkpoint.");
 		}
 
+
 		return ValidateOptionsResult.Success;
 	}
 }

@@ -103,9 +103,9 @@ The inbox middleware automatically deduplicates messages:
 
 ```csharp
 // Handler is called at most once per message ID
-public class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
+public sealed class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // This code runs at most once per event
         await _db.ExecuteAsync(
@@ -159,7 +159,7 @@ The store does **not** auto-create the table — create it before starting the a
 The physical schema is **column-agnostic by deployment mode**:
 
 - **Single-tenant (the default)** — the dedup/claim key is the pair `(MessageId, HandlerType)` and there is **no `TenantId` column**. A single-tenant consumer pays nothing for a tenant discriminator it never uses; isolation is trivial because there are no other tenants' rows to collide with. Use the schema shown below.
-- **Multi-tenant** — when you register multi-tenancy (`AddMultiTenancy()`), the key becomes the triple `(MessageId, HandlerType, TenantId)` with `TenantId` **`NOT NULL`**, so two tenants sharing a `(MessageId, HandlerType)` can never dedup against each other. Use the multi-tenant variant shown below the note.
+- **Multi-tenant** — when you register multi-tenancy (`AddMultiTenancy()`), logical identity includes `TenantId`. The framework refuses a tenant identifier with leading or trailing whitespace before it reaches the store; the physical key also includes a persisted `TenantIdLength` column, so a row written to the table directly under such an identifier still cannot be merged with its unpadded form by SQL Server. Use the multi-tenant variant below.
 
 The store **verifies the physical key against the registered mode at startup and fails fast on a mismatch** — a multi-tenant store can never silently run against the single-tenant (column-absent) schema, and vice versa.
 
@@ -192,7 +192,7 @@ ON [dbo].[inbox_messages] ([Status], [ReceivedAt]);
 ```
 
 :::info Multi-tenant variant
-Register multi-tenancy with `AddMultiTenancy()` and provision the table with the **multi-tenant** key instead — add a `TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL` column and make it part of the primary key:
+Register multi-tenancy with `AddMultiTenancy()` and provision the table with the **multi-tenant** key. Preserve the column names, binary collation and computed expression shown here:
 
 ```sql
 -- MULTI-TENANT. Use this ONLY when multi-tenancy is registered.
@@ -201,15 +201,19 @@ CREATE TABLE [dbo].[inbox_messages] (
     [HandlerType]       NVARCHAR(500)  NOT NULL,
     -- ... same columns as above ...
     [TenantId]          NVARCHAR(64) COLLATE Latin1_General_BIN2  NOT NULL,
+    [TenantIdLength]    AS DATALENGTH([TenantId]) PERSISTED,
 
-    -- Multi-tenant: tenant is part of identity. The dedup/claim key is the triple.
-    CONSTRAINT [PK_inbox_messages] PRIMARY KEY ([MessageId], [HandlerType], [TenantId])
+    -- The length component preserves trailing spaces as part of tenant identity.
+    CONSTRAINT [PK_inbox_messages] PRIMARY KEY NONCLUSTERED
+        ([MessageId], [HandlerType], [TenantId], [TenantIdLength])
 );
 ```
 
 A genuinely untenanted system row (or a row anchored during a single-tenant→multi-tenant migration) binds the reserved sentinel `'__untenanted__'`. The framework rejects that exact identifier as a tenant id, so the sentinel can never collide with a tenant literal.
 
-Provision the multi-tenant shape from `001_CreateInboxSchema.MultiTenant.sql`, the second create script shipped in the provider package, rather than from `001_CreateInboxSchema.sql`. There is no in-place upgrade from a table created on the single-tenant key — re-provision it from the multi-tenant script, then register multi-tenancy and start: the startup handshake confirms the triple key.
+SQL Server pads strings for equality comparisons even under binary collation. The store compares tenant bytes and lengths, and the computed key component allows `tenant` and `tenant ` to own separate rows. Do not trim tenant identifiers. The nonclustered primary key accommodates the declared maximum message, handler and tenant lengths.
+
+Provision the complete table from the package's `001_CreateInboxSchema.MultiTenant.sql`. Inbox operations and atomic outbox completion reject older three-column tenant keys and unverified computed-column substitutes before writing. Re-running the create script does not upgrade an existing table; provision the required schema before starting the application. Successful verification is cached, so keep the schema stable while the application runs.
 :::
 
 :::warning `LeaseExpiresAtUtc` is required
@@ -320,10 +324,13 @@ services.AddInboxHostedService();
 
 ## Deduplication Scope
 
-The inbox store keys every entry by a composite `(MessageId, HandlerType)` (extended to
+The inbox store identifies every entry by a composite `(MessageId, HandlerType)` (extended to
 `(MessageId, HandlerType, TenantId)` in a multi-tenant deployment). The store contract lets a caller
 choose any scope for the second component, so several handlers can track the same message
 independently.
+
+SQL Server's multi-tenant physical key also includes the computed `TenantIdLength` discriminator
+described in [Database Schema](#database-schema); the logical identity remains the same.
 
 **The inbox middleware does not do that.** It runs once per message, before handlers are resolved, so
 it has no single handler to name — it deduplicates per **message type** and passes the message type's
@@ -332,8 +339,8 @@ handler registered for it, or to none of them:
 
 ```csharp
 // One inbox entry per (message id, OrderCreatedEvent). Both handlers run, or neither does.
-public class SendEmailHandler : IEventHandler<OrderCreatedEvent> { }
-public class UpdateInventoryHandler : IEventHandler<OrderCreatedEvent> { }
+public sealed class SendEmailHandler : IEventHandler<OrderCreatedEvent> { }
+public sealed class UpdateInventoryHandler : IEventHandler<OrderCreatedEvent> { }
 ```
 
 Concurrent redeliveries are blocked by the atomic claim, and a crash mid-handler results in a
@@ -375,9 +382,9 @@ The guarantee holds on the success path. If the handler throws, the whole native
 
 ### Enablement differs by provider
 
-The middleware always probes the store's `SupportsTransactional` capability and uses the transactional path when it is available, falling back transparently to the at-least-once idempotent claim protocol otherwise — never a false atomic advertisement. How a store *reports* that capability differs:
+The middleware always probes the store's `SupportsScopedTransactional` capability and uses the transactional path when it is available, falling back transparently to the at-least-once idempotent claim protocol otherwise — never a false atomic advertisement. How a store *reports* that capability differs:
 
-- **SQL Server and PostgreSQL — always on.** The relational stores run the handler inside a local `IDbTransaction` and report `SupportsTransactional = true` unconditionally. No option to set: registering `AddSqlServerInboxStore(...)` / the Postgres inbox store is all that's required.
+- **SQL Server and PostgreSQL — always on.** The relational stores run the handler inside a local `IDbTransaction` and report `SupportsScopedTransactional = true` unconditionally. No option to set: registering `AddSqlServerInboxStore(...)` / the Postgres inbox store is all that's required.
 - **MongoDB and Cosmos DB — opt-in.** These report the capability only once you configure the native transaction primitive (a replica-set session / a shared logical partition), because without it the primitive isn't available.
 
 ```csharp
@@ -402,16 +409,16 @@ No handler code change is required for the exactly-once mark itself — the midd
 
 ### Enlisting handler writes in the same transaction
 
-For your handler's own writes to commit atomically with the processed-mark, enlist them on the native transaction handed to the middleware. Read the scope from the current message context — inject `IMessageContextAccessor` (the context flows on an `AsyncLocal`, so it is available inside your handler) — and cast it to the provider-native handle:
+For your handler's own writes to commit atomically with the processed-mark, enlist them on the native transaction handed to the middleware. Read the scope from the `context` parameter of `HandleAsync` and cast it to the provider-native handle:
 
 ```csharp
-public class OrderCreatedHandler(IMessageContextAccessor contextAccessor, IMongoCollection<Order> orders)
+public sealed class OrderCreatedHandler(IMongoCollection<Order> orders)
     : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Non-null only on the transactional path; null under the at-least-once claim path.
-        var scope = contextAccessor.MessageContext?.GetInboxTransactionScope();
+        var scope = context.GetInboxTransactionScope();
         var order = new Order(@event.OrderId, @event.CustomerId);
 
         if (scope is not null)
@@ -436,12 +443,11 @@ On Cosmos DB, obtain the batch instead with `scope.AsCosmosBatch()` and add your
 On **SQL Server and PostgreSQL**, obtain the active `IDbTransaction` with `scope.AsSqlTransaction()` and enlist your own commands (Dapper, ADO.NET) on it — they commit atomically with the processed-mark:
 
 ```csharp
-public class OrderCreatedHandler(IMessageContextAccessor contextAccessor)
-    : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
-        var scope = contextAccessor.MessageContext?.GetInboxTransactionScope();
+        var scope = context.GetInboxTransactionScope();
 
         if (scope is not null)
         {

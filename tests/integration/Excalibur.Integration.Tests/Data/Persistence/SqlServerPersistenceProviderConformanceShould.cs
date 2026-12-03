@@ -87,7 +87,7 @@ public sealed class SqlServerPersistenceProviderConformanceShould : PersistenceP
 			Security = { TrustServerCertificate = true },
 		});
 
-		var metrics = new SqlServerPersistenceMetrics(options);
+		var metrics = new SqlServerPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), options);
 		// A deterministic stand-in for the retry policy: these arms certify the provider's own behaviour,
 		// and a real backoff would make them timing-dependent. The policy the production registration
 		// supplies is asserted by SqlServerPersistenceRegistrationShould.

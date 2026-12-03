@@ -44,8 +44,9 @@
 --     TenantId       NVARCHAR(64)   ->   128 bytes
 --     ProjectionName NVARCHAR(256)  ->   512 bytes
 --     StreamId       NVARCHAR(256)  ->   512 bytes
+--     Three byte lengths (INT) ->    12 bytes
 --                                       ----------
---                                        1152 bytes   (over 900 clustered, under 1700 nonclustered)
+--                                        1164 bytes   (over 900 clustered, under 1700 nonclustered)
 --
 -- So the natural key CANNOT be the clustered key, and a plain PRIMARY KEY defaults to CLUSTERED.
 -- That failure is quiet in the worst way: CREATE TABLE succeeds with only warning Msg 1946, and the
@@ -109,7 +110,8 @@ BEGIN
         [StreamId]       NVARCHAR(256) COLLATE Latin1_General_BIN2 NOT NULL,
         [Position]       BIGINT        NOT NULL,
 
-        -- All three columns, and the membership matters more than the order.
+        -- All three identity values and their byte lengths are required.
+        -- SQL equality pads trailing spaces even under binary collations.
         --
         -- THE TENANT TERM IS PART OF CURSOR IDENTITY, not merely a read filter. Keyed on
         -- (ProjectionName, StreamId) alone, two tenants running the same projection over the same
@@ -117,13 +119,16 @@ BEGIN
         -- past events it never processed. The result is data permanently missing from a read model,
         -- with no error and nothing to alert on.
         --
-        -- Declaring anything narrower than the triple also breaks the save path in the direction
-        -- that does not report itself: the store's MERGE matches on exactly these three columns, so
+        -- Declaring anything narrower than the complete identity also breaks the save path in the direction
+        -- that does not report itself: the store's MERGE matches on these three values and lengths, so
         -- a narrower key lets an unscoped save MATCH — and overwrite — a row it does not own,
         -- instead of raising a duplicate key.
         --
         -- NONCLUSTERED for the key-width reason given in the header. Do not change it to CLUSTERED.
-        CONSTRAINT [PK_ProjectionCursorMaps] PRIMARY KEY NONCLUSTERED ([TenantId], [ProjectionName], [StreamId])
+        [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
+        [ProjectionNameLength] AS DATALENGTH([ProjectionName]) PERSISTED,
+        [StreamIdLength] AS DATALENGTH([StreamId]) PERSISTED,
+        CONSTRAINT [PK_ProjectionCursorMaps] PRIMARY KEY NONCLUSTERED ([TenantId], [TenantIdLength], [ProjectionName], [ProjectionNameLength], [StreamId], [StreamIdLength])
     );
 END
 GO

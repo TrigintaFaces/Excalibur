@@ -101,6 +101,7 @@ public sealed class OutboxAuthorityDomainShould
 		internal Exception? IdentityError;
 		public bool ShouldProcess => true;
 		public long? FencingToken => Token;
+		public ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 		public object AuthorityDomain
 		{
 			get

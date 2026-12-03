@@ -39,7 +39,7 @@ public sealed class WorkflowReplayHardeningShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None));
         }
 
@@ -51,7 +51,7 @@ public sealed class WorkflowReplayHardeningShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None);
+            await provider.ResumeOneAndRethrowAsync();
             (await executor.GetStatusAsync(instanceId, CancellationToken.None))
                 .ShouldBe(WorkflowStatus.Completed);
         }
@@ -74,7 +74,7 @@ public sealed class WorkflowReplayHardeningShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None));
         }
 
@@ -86,7 +86,7 @@ public sealed class WorkflowReplayHardeningShould
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
             var ex = await Should.ThrowAsync<WorkflowNonDeterminismException>(async () =>
-                await executor.StartAsync(WorkflowName, instanceId, "in", CancellationToken.None));
+                await provider.ResumeOneAndRethrowAsync());
             ex.StepOrdinal.ShouldBe(0);
             ex.Expected.ShouldBe("utcnow");
             ex.Actual.ShouldBe("newguid");
@@ -98,13 +98,14 @@ public sealed class WorkflowReplayHardeningShould
         var services = BaseServices(clock);
         services.AddSingleton(crash);
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             await context.CreateTimerAsync(TimeSpan.Zero, cancellationToken);
             var r = await context.CallActivityAsync<string>("after", input, cancellationToken);
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException("simulated crash before completion");
+                throw new OperationCanceledException("simulated crash before completion");
             }
 
             return r;
@@ -121,7 +122,8 @@ public sealed class WorkflowReplayHardeningShould
         var services = BaseServices(clock);
         services.AddSingleton(crash);
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             // The "escaped" branch selects which deterministic primitive runs at step 0; editing it between
             // deploys changes the journaled step shape.
@@ -130,7 +132,7 @@ public sealed class WorkflowReplayHardeningShould
                 : await context.UtcNowAsync(cancellationToken);
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException("simulated crash before completion");
+                throw new OperationCanceledException("simulated crash before completion");
             }
 
             return value.ToString();
@@ -166,7 +168,7 @@ public sealed class WorkflowReplayHardeningShould
 
     private sealed class PassthroughActivity : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken) =>
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken) =>
             ValueTask.FromResult($"done:{input}");
     }
 }

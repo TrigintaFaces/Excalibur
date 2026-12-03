@@ -71,6 +71,7 @@ public sealed class AggregateRootTotalityAndContiguityShould
 		aggregate.Version.ShouldBe(3);
 	}
 
+	[MessageName("PartialAggregate")]
 	private sealed class PartialAggregate : AggregateRoot
 	{
 		public int Applied { get; private set; }

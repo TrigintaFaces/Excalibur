@@ -18,6 +18,13 @@ public sealed class InMemoryOutboxOptions
 	[Range(0, int.MaxValue)]
 	public int MaxMessages { get; set; } = 10000;
 
+    /// <summary>Gets or sets the maximum retained prepared-submission receipts.</summary>
+    /// <value>A positive receipt count, independently bounded from message capacity. Defaults to 10000.</value>
+    /// <remarks>Unexpired receipts are never evicted to admit another submission. This bounds count, not payload bytes.</remarks>
+    [Range(1, int.MaxValue)]
+    public int MaxPreparedSubmissions { get; set; } = 10000;
+
+
 	/// <summary>
 	/// Gets or sets the default retention period for sent messages.
 	/// </summary>

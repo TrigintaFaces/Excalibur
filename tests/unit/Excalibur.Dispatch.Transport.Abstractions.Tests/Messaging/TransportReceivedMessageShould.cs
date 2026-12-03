@@ -23,11 +23,12 @@ public sealed class TransportReceivedMessageShould
     }
 
     [Fact]
-    public void Should_Default_DeliveryCount_To_Zero()
+    public void Should_Default_DeliveryCount_To_Unknown_And_MessageId_To_None()
     {
         var message = new TransportReceivedMessage();
 
-        message.DeliveryCount.ShouldBe(0);
+        message.DeliveryCount.ShouldBeNull("no transport counted it");
+        message.MessageId.ShouldBeNull("no identity was supplied");
     }
 
     [Fact]

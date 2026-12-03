@@ -88,7 +88,7 @@ public sealed class AnInterruptedErasureRecordsItsOutcomeShould
 					return store.RecordCompletionAsync(id, keyCount, records, certificateId, claimIdentity, ct);
 				});
 
-			return wrapped;
+			return wrapped.HidingTheSubjectSeal();
 		});
 
 		var request = new ErasureRequest

@@ -114,17 +114,18 @@ public static class SqlServerHealthBasedLeaderElectionExtensions
 			var failureClassifier = sp.GetService<IMessageFailureClassifier>();
 			// Forwarded to the inner SqlServerLeaderElection for fail-closed fencing-token issuance on
 			// acquisition — the same auto-registered provider the health-based path registers below.
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = SqlServerFencingTokenProvider.Select(sp);
 			return new SqlServerHealthBasedLeaderElection(electionOptions, healthOptions, logger, innerLogger, failureClassifier, fencingTokenProvider);
 		});
 
 		services.TryAddSingleton<IHealthBasedLeaderElection>(sp =>
 			sp.GetRequiredService<SqlServerHealthBasedLeaderElection>());
 
+		_ = services.AddMetrics();
 		services.AddKeyedSingleton<ILeaderElection>("sqlserver", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<SqlServerHealthBasedLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "SqlServer.HealthBased");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "SqlServer.HealthBased");
 		});
 		services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("sqlserver"));

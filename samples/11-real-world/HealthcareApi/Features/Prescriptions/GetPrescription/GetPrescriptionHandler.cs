@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Prescriptions.Shared;
@@ -16,11 +17,11 @@ public sealed class GetPrescriptionHandler : IActionHandler<GetPrescriptionQuery
 		_repository = repository;
 	}
 
-	public Task<PrescriptionDto> HandleAsync(GetPrescriptionQuery action, CancellationToken cancellationToken)
+	public ValueTask<PrescriptionDto> HandleAsync(GetPrescriptionQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var prescription = _repository.GetById(action.PrescriptionId)
 			?? throw new KeyNotFoundException($"Prescription {action.PrescriptionId} not found.");
 
-		return Task.FromResult(prescription);
+		return ValueTask.FromResult(prescription);
 	}
 }

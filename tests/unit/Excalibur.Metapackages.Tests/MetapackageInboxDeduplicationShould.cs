@@ -219,10 +219,10 @@ public sealed class MetapackageInboxDeduplicationShould : UnitTestBase
 	internal sealed class RedeliveredActionHandler(RedeliveredActionHandler.Recorder recorder)
 		: IActionHandler<RedeliveredAction>
 	{
-		public Task HandleAsync(RedeliveredAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(RedeliveredAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record();
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 
 		internal sealed class Recorder

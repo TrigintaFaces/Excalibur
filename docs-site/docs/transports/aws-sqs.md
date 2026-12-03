@@ -166,7 +166,9 @@ services.AddAwsSqsTransport("orders", sqs =>
 });
 ```
 
-The heartbeat is **opt-in** so the default consumer behaviour is unchanged. Choose an `Interval` shorter than `VisibilityTimeout` so the extension is applied before the current window expires. Once the `MaxExtension` budget is exhausted the subscriber stops extending visibility and the message is allowed to become visible again, providing a safety bound against a stuck handler. Handlers should still be idempotent because AWS delivery remains at-least-once.
+The heartbeat is **opt-in** so the default consumer behaviour is unchanged. Choose an `Interval` shorter than `VisibilityTimeout` so the extension is applied before the current window expires. When an extension fails, or the `MaxExtension` budget is exhausted, the subscriber cancels the handler's cancellation token and does not settle the message through the lapsed delivery: it becomes visible again and the consumer that receives it next decides its fate. Handlers should observe their token, and must be idempotent because AWS delivery remains at-least-once.
+
+A requeued message (`MessageAction.Requeue`, a handler that throws, or `RejectAsync(..., requeue: true, ...)`) becomes visible again after a backoff set as its visibility timeout: 1 second, doubling with `ApproximateReceiveCount`, capped at 60 seconds. It is never made visible at once.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|

@@ -44,6 +44,24 @@ jobs:
     name: Validate Templates
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # A RabbitMQ host opens its broker connection while it starts, so the excalibur-cqrs scaffolds
+    # generated with RabbitMQ cannot run their endpoint test without a broker: the test reports itself
+    # skipped, and eng/test-templates.ps1 refuses a run in which a test did not execute (correctly).
+    # The account matches the one the scaffold's test supplies. The transport refuses the broker's
+    # default account, so the default image configuration would not do.
+    services:
+      rabbitmq:
+        image: rabbitmq:4
+        env:
+          RABBITMQ_DEFAULT_USER: orders
+          RABBITMQ_DEFAULT_PASS: orders
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -52,7 +70,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages

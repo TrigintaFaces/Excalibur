@@ -59,6 +59,21 @@ public sealed class VaultOptions
 	public bool EnableDetailedTelemetry { get; set; }
 
 	/// <summary>
+	/// Gets or sets a value indicating whether the Vault server is a FIPS 140 validated build.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> only when the server is a FIPS build; otherwise, <see langword="false"/>. The
+	/// default is <see langword="false"/>.
+	/// </value>
+	/// <remarks>
+	/// Vault's API does not report whether the server is a FIPS build, so this provider cannot establish it.
+	/// Every key it describes reports this value as <see cref="Excalibur.Compliance.KeyMetadata.IsFipsCompliant"/>,
+	/// which is what an encryption that requires FIPS compliance checks. Set it only for a server you know
+	/// to be a FIPS build.
+	/// </remarks>
+	public bool FipsMode { get; set; }
+
+	/// <summary>
 	/// Gets or sets authentication configuration for Vault.
 	/// </summary>
 	/// <value> The authentication sub-options. </value>

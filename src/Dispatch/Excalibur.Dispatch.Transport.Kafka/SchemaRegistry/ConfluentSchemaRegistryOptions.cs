@@ -62,23 +62,13 @@ public sealed class ConfluentSchemaRegistryOptions
 	/// Creates the configured subject name strategy instance.
 	/// </summary>
 	/// <returns>An <see cref="ISubjectNameStrategy"/> implementation.</returns>
-	[RequiresUnreferencedCode("CreateSubjectNameStrategy uses reflection to construct custom strategy types.")]
-	[RequiresDynamicCode("CreateSubjectNameStrategy uses reflection to construct custom strategy types.")]
+	/// <exception cref="InvalidOperationException">The custom factory returned <see langword="null"/>.</exception>
 	public ISubjectNameStrategy CreateSubjectNameStrategy()
 	{
-		if (Schema.CustomSubjectNameStrategyType is not null)
+		if (Schema.CustomSubjectNameStrategyFactory is { } factory)
 		{
-			if (!typeof(ISubjectNameStrategy).IsAssignableFrom(Schema.CustomSubjectNameStrategyType))
-			{
-				throw new InvalidOperationException(
-					$"Custom subject name strategy type '{Schema.CustomSubjectNameStrategyType.FullName}' must implement {nameof(ISubjectNameStrategy)}.");
-			}
-
-			var constructor = Schema.CustomSubjectNameStrategyType.GetConstructor(Type.EmptyTypes)
-				?? throw new InvalidOperationException(
-					$"Custom subject name strategy type '{Schema.CustomSubjectNameStrategyType.FullName}' must have a public parameterless constructor.");
-
-			return (ISubjectNameStrategy)constructor.Invoke([]);
+			return factory()
+				?? throw new InvalidOperationException("The custom subject name strategy factory returned null.");
 		}
 
 		return Schema.SubjectNameStrategy.ToStrategy();

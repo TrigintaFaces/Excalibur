@@ -636,20 +636,6 @@ public sealed class MessageContextShould
 	}
 
 	[Fact]
-	public void Result_Should_Support_Get_And_Set()
-	{
-		// Arrange
-		var context = new MessageContext();
-		var result = new { Success = true, Data = "test" };
-
-		// Act
-		context.Result = result;
-
-		// Assert
-		context.Result.ShouldBe(result);
-	}
-
-	[Fact]
 	public void Metadata_Should_Support_Get_And_Set()
 	{
 		// Arrange

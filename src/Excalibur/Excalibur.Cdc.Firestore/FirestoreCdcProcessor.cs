@@ -25,8 +25,9 @@ namespace Excalibur.Cdc.Firestore;
 /// and DocumentId for deterministic ordering.
 /// </para>
 /// <para>
-/// For continuous processing, use <see cref="StartAsync"/>. For serverless
-/// batch processing, use <see cref="ProcessBatchAsync"/>.
+/// Use <see cref="StartAsync"/>. <see cref="ProcessBatchAsync"/> is refused on this provider: Firestore
+/// has no change log, and a manual batch over current documents cannot advance a checkpoint without
+/// skipping changes.
 /// </para>
 /// </remarks>
 [SuppressMessage(
@@ -44,6 +45,13 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 
 	private FirestoreChangeListener? _listener;
 	private FirestoreCdcPosition _currentPosition;
+
+	/// <summary>
+	/// The position a caller has durably CONFIRMED, which is what <see cref="GetCurrentPositionAsync" />
+	/// publishes. Distinct from <c>_currentPosition</c>, which the listener advances to the last change it
+	/// handed to a handler.
+	/// </summary>
+	private FirestoreCdcPosition _confirmedPosition;
 	private volatile bool _isRunning;
 	private volatile bool _disposed;
 
@@ -132,89 +140,38 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 	}
 
 	/// <inheritdoc/>
-	public async Task<int> ProcessBatchAsync(
+	public Task<int> ProcessBatchAsync(
 		Func<FirestoreDataChangeEvent, CancellationToken, Task> eventHandler,
 		CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(eventHandler);
 
-		using var pollActivity = CdcActivitySource.StartPollActivity("Firestore");
-
-		await InitializePositionAsync(cancellationToken).ConfigureAwait(false);
-
-		// For batch processing, we perform a one-time query instead of using listeners.
-		// Note: This can only detect Modified events reliably. Added/Removed events
-		// may be missed since we're using a point-in-time query.
-
-		var query = BuildQuery();
-		var snapshot = await query.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-
-		var processedCount = 0;
-
-		foreach (var docSnapshot in snapshot.Documents)
-		{
-			if (processedCount >= _options.MaxBatchSize)
-			{
-				break;
-			}
-
-			var docUpdateTime = docSnapshot.UpdateTime?.ToDateTimeOffset() ?? DateTimeOffset.UtcNow;
-			var docId = docSnapshot.Id;
-
-			// Skip already processed documents
-			if (!_currentPosition.IsAfterPosition(docUpdateTime, docId))
-			{
-				continue;
-			}
-
-			var newPosition = _currentPosition.WithDocument(docUpdateTime, docId);
-
-			var changeEvent = FirestoreDataChangeEvent.CreateModified(
-				newPosition,
-				_options.CollectionPath,
-				docId,
-				docSnapshot.ToDictionary(),
-				DateTimeOffset.UtcNow,
-				docUpdateTime,
-				docSnapshot.CreateTime?.ToDateTimeOffset());
-
-			LogProcessingChange(changeEvent.ChangeType.ToString(), docId);
-
-			try
-			{
-				await eventHandler(changeEvent, cancellationToken).ConfigureAwait(false);
-
-				lock (_positionLock)
-				{
-					_currentPosition = newPosition;
-				}
-
-				processedCount++;
-			}
-			catch (Exception ex)
-			{
-				LogProcessingError(_options.ProcessorName, docId, ex);
-				throw;
-			}
-		}
-
-		if (processedCount > 0)
-		{
-			using var batchActivity = CdcActivitySource.StartProcessBatchActivity("Firestore", processedCount);
-		}
-
-		return processedCount;
+		// REFUSED, deliberately. Firestore has no change log, so a manual batch can only compare current
+		// documents against a watermark, and no traversal this provider ships makes that sound: paging in
+		// document-id order while the watermark orders by update time reported a positive count, never
+		// advanced the stored position, and passed over documents its own position had moved beyond, with no
+		// error. A sound one needs every page read at one instant and costs a full collection scan per
+		// call. Until that exists the call says so instead of appearing to work.
+		return Task.FromException<int>(new NotSupportedException(
+			$"The Firestore change processor does not support manual batches. Use {nameof(StartAsync)}, which "
+			+ "follows the collection through a real-time listener and confirms each change after its handler "
+			+ "returns. A manual batch over Firestore cannot advance a checkpoint without skipping changes."));
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// Publishes the position a caller has durably CONFIRMED, or the resume point, never one this processor
+	/// has only handed to a handler. The listener confirms each change itself after its handler returns, so
+	/// this is the position a restart resumes from.
+	/// </remarks>
 	public Task<FirestoreCdcPosition> GetCurrentPositionAsync(CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
 		lock (_positionLock)
 		{
-			return Task.FromResult(_currentPosition);
+			return Task.FromResult(_confirmedPosition);
 		}
 	}
 
@@ -232,6 +189,13 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 			_options.ProcessorName,
 			position,
 			cancellationToken).ConfigureAwait(false);
+
+		// AFTER the durable write, never before. A failed save must leave the published position where it
+		// was, or the next caller reads back a confirmation that does not exist in the store.
+		lock (_positionLock)
+		{
+			_confirmedPosition = position;
+		}
 	}
 
 	/// <inheritdoc/>
@@ -267,12 +231,13 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 
 	private async Task InitializePositionAsync(CancellationToken cancellationToken)
 	{
-		if (_options.StartPosition is not null)
-		{
-			_currentPosition = _options.StartPosition;
-			return;
-		}
-
+		// WRITTEN UNDER THE LOCK. These assignments used to run unsynchronised while the handler loop read
+		// and wrote _currentPosition under _positionLock, and a concurrently running listener writes it too,
+		// so an initialisation racing either one was a lost update.
+		//
+		// THE SAVED CHECKPOINT WINS. StartPosition says where a NEW consumer begins; applied on every start it
+		// would discard the checkpoint, and a StartPosition of "now" would then filter out every change made
+		// between the last confirm and the restart, for good.
 		var savedPosition = await _stateStore.GetPositionAsync(
 			_options.ProcessorName,
 			cancellationToken).ConfigureAwait(false);
@@ -280,12 +245,31 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 		if (savedPosition is not null)
 		{
 			LogResumingFromPosition(_options.ProcessorName);
-			_currentPosition = savedPosition;
+
+			lock (_positionLock)
+			{
+				_currentPosition = savedPosition;
+				_confirmedPosition = savedPosition;
+			}
+		}
+		else if (_options.StartPosition is not null)
+		{
+			lock (_positionLock)
+			{
+				_currentPosition = _options.StartPosition;
+				_confirmedPosition = _options.StartPosition;
+			}
 		}
 		else
 		{
 			LogStartingFromBeginning(_options.ProcessorName);
-			_currentPosition = FirestoreCdcPosition.Beginning(_options.CollectionPath);
+			var beginning = FirestoreCdcPosition.Beginning(_options.CollectionPath);
+
+			lock (_positionLock)
+			{
+				_currentPosition = beginning;
+				_confirmedPosition = beginning;
+			}
 		}
 	}
 
@@ -326,6 +310,13 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 		}
 	}
 
+	// What names a document in the checkpoint order and in the change handed to the handler. Within one
+	// collection the id is unique. Across a collection group it is not: two documents with the same id
+	// under different parents, written in one commit, would tie on (update time, id), and the second would
+	// never be delivered once the first was confirmed. The full path is unique, so the group uses it.
+	private string DocumentKey(DocumentSnapshot document) =>
+		_options.UseCollectionGroup ? document.Reference.Path : document.Id;
+
 	private Query BuildListenerQuery()
 	{
 		Query query;
@@ -341,29 +332,6 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 
 		// Order by update time for consistent position tracking
 		query = query.OrderBy(FieldPath.DocumentId);
-
-		return query;
-	}
-
-	private Query BuildQuery()
-	{
-		Query query;
-
-		if (_options.UseCollectionGroup)
-		{
-			query = _db.CollectionGroup(_options.CollectionPath);
-		}
-		else
-		{
-			query = _db.Collection(_options.CollectionPath);
-		}
-
-		// For batch processing, we need to filter by UpdateTime if we have a position
-		// Note: Firestore doesn't support filtering by UpdateTime directly in queries,
-		// so we order by document ID and filter client-side using IsAfterPosition
-
-		query = query.OrderBy(FieldPath.DocumentId);
-		query = query.Limit(_options.MaxBatchSize * 2); // Fetch extra to account for filtering
 
 		return query;
 	}
@@ -394,7 +362,13 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 			return;
 		}
 
-		var changes = snapshot.Changes.ToList();
+		// Hand changes over in (update time, document id) order, the order the checkpoint compares. A snapshot
+		// lists them in document-id order; confirming a later-stamped change first and then crashing would
+		// leave every earlier-stamped change of the snapshot behind the checkpoint, filtered out for good.
+		var changes = snapshot.Changes
+			.OrderBy(static c => c.Document.UpdateTime?.ToDateTimeOffset() ?? DateTimeOffset.MaxValue)
+			.ThenBy(c => DocumentKey(c.Document), StringComparer.Ordinal)
+			.ToList();
 		if (changes.Count == 0)
 		{
 			return;
@@ -406,7 +380,7 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 		{
 			var docSnapshot = change.Document;
 			var docUpdateTime = docSnapshot.UpdateTime?.ToDateTimeOffset() ?? DateTimeOffset.UtcNow;
-			var docId = docSnapshot.Id;
+			var docId = DocumentKey(docSnapshot);
 
 			// Skip already processed documents
 			if (!_currentPosition.IsAfterPosition(docUpdateTime, docId))

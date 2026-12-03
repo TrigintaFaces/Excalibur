@@ -144,7 +144,7 @@ public sealed class TransactionalStagingFailFastShould
 	private sealed class FakeTransactionalEventStore : ITransactionalEventStore
 	{
 		public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events, long expectedVersion,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events, long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox, CancellationToken cancellationToken) =>
 			throw new NotSupportedException();
 
@@ -157,7 +157,7 @@ public sealed class TransactionalStagingFailFastShould
 			throw new NotSupportedException();
 
 		public ValueTask<AppendResult> AppendAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events, long expectedVersion,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events, long expectedVersion,
 			CancellationToken cancellationToken) =>
 			throw new NotSupportedException();
 	}

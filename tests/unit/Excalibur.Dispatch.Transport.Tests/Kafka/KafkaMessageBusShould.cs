@@ -62,7 +62,7 @@ public sealed class KafkaMessageBusShould : UnitTestBase
 			topicMappings: new Dictionary<Type, string> { [typeof(TestCloudEventBusEvent)] = "mapped-cloud-events" });
 
 		var evt = new TestCloudEventBusEvent();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
 
@@ -80,6 +80,75 @@ public sealed class KafkaMessageBusShould : UnitTestBase
 		headerNames.ShouldContain("ce_type");
 		headerNames.ShouldContain("ce_id");
 		headerNames.ShouldContain("ce_specversion");
+	}
+
+	private static async Task<Message<string, byte[]>> PublishPlainAsync(KafkaOptions options, string? messageId)
+	{
+		var producer = A.Fake<IProducer<string, byte[]>>();
+		var serializer = A.Fake<IPayloadSerializer>();
+		A.CallTo(() => serializer.SerializeObject(A<object>._, A<Type>._)).Returns([1, 2, 3]);
+		Message<string, byte[]>? captured = null;
+		_ = A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
+			.Invokes((string _, Message<string, byte[]> m, CancellationToken _) => captured = m)
+			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
+
+		await using var bus = new KafkaMessageBus(producer, serializer, Microsoft.Extensions.Options.Options.Create(options),
+			NullLogger<KafkaMessageBus>.Instance);
+		var context = FakeMessageContexts.Create();
+		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
+		A.CallTo(() => context.MessageId).Returns(messageId);
+
+		await bus.PublishAsync(new TestCloudEventBusEvent(), context, CancellationToken.None);
+		return captured.ShouldNotBeNull();
+	}
+
+	private static string? Header(Message<string, byte[]> message, string key) =>
+		message.Headers.TryGetLastBytes(key, out var bytes) ? System.Text.Encoding.UTF8.GetString(bytes) : null;
+
+	/// <summary>
+	/// Without any CloudEvents registration, a publish is a conformant binary-mode CloudEvent under the Kafka
+	/// binding, so another system can type and deduplicate it.
+	/// </summary>
+	[Fact]
+	public async Task PublishEvent_ByDefault_CarriesKafkaBindingCloudEventAttributes()
+	{
+		var message = await PublishPlainAsync(new KafkaOptions { Topic = "orders" }, "msg-42");
+
+		Header(message, "ce_specversion").ShouldBe("1.0");
+		Header(message, "ce_id").ShouldBe("msg-42");
+		Header(message, "ce_type").ShouldBe("tests.KafkaMessageBusShould.TestCloudEventBusEvent");
+		Header(message, "ce_source").ShouldNotBeNullOrWhiteSpace();
+		Header(message, "ce_time").ShouldNotBeNullOrWhiteSpace();
+		message.Value.ShouldBe(new byte[] { 1, 2, 3 });
+
+		var received = new TransportReceivedMessage
+		{
+			Id = "r",
+			Body = message.Value,
+			Properties = message.Headers.ToDictionary(h => h.Key, h => (object)System.Text.Encoding.UTF8.GetString(h.GetValueBytes())),
+		};
+		var decoded = await new TransportReceivedMessageCloudEventDecoder(CloudEventBinding.Kafka).TryDecodeAsync(received, CancellationToken.None);
+		decoded.ShouldNotBeNull().Id.ShouldBe("msg-42");
+	}
+
+	[Fact]
+	public async Task PublishEvent_ByDefault_GeneratesAnIdWhenTheContextHasNone()
+	{
+		var message = await PublishPlainAsync(new KafkaOptions { Topic = "orders" }, messageId: null);
+
+		Header(message, "ce_id").ShouldNotBeNullOrWhiteSpace();
+		Header(message, "ce_id").ShouldBe(Header(message, "message-id"), "one id names the message: the CloudEvent id and the receiver's message id are minted once");
+	}
+
+	/// <summary>
+	/// The opt-out publishes the plain record: no CloudEvents attributes at all.
+	/// </summary>
+	[Fact]
+	public async Task PublishEvent_WhenCloudEventAttributesDisabled_CarriesNoCloudEventAttributes()
+	{
+		var message = await PublishPlainAsync(new KafkaOptions { Topic = "orders", PublishCloudEventAttributes = false }, "msg-42");
+
+		message.Headers.Select(h => h.Key).ShouldNotContain(k => k.StartsWith("ce_", StringComparison.Ordinal));
 	}
 
 	[MessageName("tests.KafkaMessageBusShould.TestCloudEventBusEvent")]

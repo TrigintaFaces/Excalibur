@@ -202,7 +202,18 @@ public sealed partial class DataProtectionMessageEncryptionService : IMessageEnc
 			var protector = await GetProtectorAsync(context, cancellationToken).ConfigureAwait(false);
 
 			// Decrypt the data
-			var decrypted = protector.Unprotect(dataToDecrypt);
+			byte[] decrypted;
+			try
+			{
+				decrypted = protector.Unprotect(dataToDecrypt);
+			}
+			catch (CryptographicException) when (context.KeyId is not null || context.KeyVersion.HasValue)
+			{
+				// A payload protected by an earlier release, whose purpose carried the logical key id and version.
+				// Read under that purpose so a rotation performed before upgrading does not strand it.
+				decrypted = _dataProtectionProvider.CreateProtector(BuildPurposeString(context, includeKeyScope: true))
+					.Unprotect(dataToDecrypt);
+			}
 
 			// Decompress if needed (based on header metadata, not context)
 			if (wasCompressed)
@@ -368,7 +379,11 @@ public sealed partial class DataProtectionMessageEncryptionService : IMessageEnc
 		}
 	}
 
-	private static string BuildPurposeString(EncryptionContext context)
+	// THE KEY ID IS NOT PART OF THE PURPOSE. The Data Protection key ring versions keys and every protected payload
+	// names the key that produced it, so rotation is the key ring's job. Folding the logical key id into the purpose
+	// made a rotation -- which changes that id -- produce a different protector that could not read anything
+	// protected before it. includeKeyScope reproduces the earlier purpose so those payloads stay readable.
+	private static string BuildPurposeString(EncryptionContext context, bool includeKeyScope = false)
 	{
 		var parts = new List<string> { "Excalibur.Security.MessageEncryption" };
 
@@ -382,12 +397,12 @@ public sealed partial class DataProtectionMessageEncryptionService : IMessageEnc
 			parts.Add($"Purpose:{context.Purpose}");
 		}
 
-		if (!string.IsNullOrEmpty(context.KeyId))
+		if (includeKeyScope && !string.IsNullOrEmpty(context.KeyId))
 		{
 			parts.Add($"Key:{context.KeyId}");
 		}
 
-		if (context.KeyVersion.HasValue)
+		if (includeKeyScope && context.KeyVersion.HasValue)
 		{
 			parts.Add($"Version:{context.KeyVersion.Value}");
 		}

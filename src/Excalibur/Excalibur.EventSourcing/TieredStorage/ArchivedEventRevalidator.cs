@@ -96,11 +96,35 @@ internal sealed class ArchivedEventRevalidator
 			throw new InvalidOperationException("The authoritative event is no longer the expected archive marker.");
 		}
 
+		return RestorePayload(original, current.GlobalPosition, current.ArchivedAt);
+	}
+
+	/// <summary>Restores a marker from an already established authoritative page observation.</summary>
+	/// <remarks>
+	/// This method performs no new state read. The caller must supply a detached row from one validated,
+	/// authoritative page obtained after the cold snapshot. It must not pass an earlier hot observation.
+	/// </remarks>
+	internal StoredEvent RestoreObservedArchive(StoredEvent current)
+	{
+		ArgumentNullException.ThrowIfNull(current);
+		if (current.EventData is not null || current.ArchivedAt is null || current.Version < 0
+			|| current.GlobalPosition < 0 || ErasedEventMarker.IsErased(current.EventType)
+			|| !string.Equals(current.TenantId, _tenant.TenantId, StringComparison.Ordinal)
+			|| !string.Equals(current.AggregateId, _aggregateId, StringComparison.Ordinal)
+			|| !string.Equals(current.AggregateType, _aggregateType, StringComparison.Ordinal))
+		{
+			throw new InvalidOperationException("Restoration requires an authoritative archive marker for this stream.");
+		}
+		return RestorePayload(current, current.GlobalPosition, current.ArchivedAt);
+	}
+
+	private StoredEvent RestorePayload(StoredEvent original, long? currentPosition, DateTimeOffset? archivedAt)
+	{
 		if (!_coldByVersion.Value.TryGetValue(original.Version, out var cold)
 			|| !string.Equals(cold.EventId, original.EventId, StringComparison.Ordinal)
 			|| !string.Equals(cold.EventType, original.EventType, StringComparison.Ordinal)
 			|| cold.Timestamp != original.Timestamp
-			|| (cold.GlobalPosition > 0 && current.GlobalPosition > 0 && cold.GlobalPosition != current.GlobalPosition)
+			|| (cold.GlobalPosition > 0 && currentPosition > 0 && cold.GlobalPosition != currentPosition)
 			|| (original.Metadata is null ? cold.Metadata is not null
 				: cold.Metadata is null || !original.Metadata.AsSpan().SequenceEqual(cold.Metadata)))
 		{
@@ -108,6 +132,6 @@ internal sealed class ArchivedEventRevalidator
 		}
 
 		// Do not expose the cached array: callers own returned payloads and may mutate them.
-		return original with { EventData = cold.EventData!.ToArray(), ArchivedAt = current.ArchivedAt };
+		return original with { EventData = cold.EventData!.ToArray(), ArchivedAt = archivedAt };
 	}
 }

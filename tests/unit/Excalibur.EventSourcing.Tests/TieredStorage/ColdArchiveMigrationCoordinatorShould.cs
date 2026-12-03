@@ -17,6 +17,34 @@ public sealed class ColdArchiveMigrationCoordinatorShould
 {
 	private static readonly KeyedTenantPartition Tenant = KeyedTenantPartition.Scoped("tenant-a");
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task ReadTypedArchivesWithoutMaterializingWholeEventLists(bool migrated)
+	{
+		var store = CreateStore();
+		var coordinator = new ColdArchiveMigrationCoordinator(store);
+		if (migrated)
+		{
+			await coordinator.MigrateAsync(Tenant, "aggregate", "Order", CancellationToken.None);
+		}
+		else
+		{
+			store.Objects.Remove(store.LegacyKey);
+			store.PutEvents(store.TypedKey, [Event(0), Event(2)]);
+		}
+		var observed = store.Objects[store.TypedKey];
+		store.FullDecodeCalls = 0;
+		store.AfterRead = key =>
+		{
+			if (key == store.TypedKey) { store.PutEvents(store.TypedKey, [Event(0), Event(2), Event(3)]); }
+			return Task.CompletedTask;
+		};
+		var result = await coordinator.ReadTypedAsync(Tenant, "aggregate", "Order", CancellationToken.None);
+		result.ShouldBeSameAs(observed, "bytes and revision must come from the same validated observation");
+		store.FullDecodeCalls.ShouldBe(0);
+	}
+
 	[Fact]
 	public async Task CopyTheCompleteSparseArchiveAndRetainTheSource()
 	{
@@ -355,7 +383,9 @@ public sealed class ColdArchiveMigrationCoordinatorShould
 
 		var key = published ? store.TypedKey : store.LegacyKey;
 		var original = Encoding.UTF8.GetString(store.Objects[key].CopyContent());
-		store.Put(key, Encoding.UTF8.GetBytes(original.Replace("\"EventId\":", "\"FutureField\":1,\"EventId\":", StringComparison.Ordinal)));
+		var damaged = original.Replace("\"eventId\":", "\"futureField\":1,\"eventId\":", StringComparison.Ordinal);
+		damaged.ShouldNotBe(original, "the corruption control must actually modify the canonical JSON");
+		store.Put(key, Encoding.UTF8.GetBytes(damaged));
 		var creates = store.CreateAttempts.Count;
 		await Should.ThrowAsync<JsonException>(() => published
 			? coordinator.ReadTypedAsync(Tenant, "aggregate", "Order", CancellationToken.None)
@@ -414,9 +444,12 @@ public sealed class ColdArchiveMigrationCoordinatorShould
 		private static readonly JsonSerializerOptions DecodeOptions = new()
 		{
 			UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+			PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+			AllowDuplicateProperties = false,
 		};
 
 		private int _revision;
+		public int FullDecodeCalls { get; set; }
 		public string NamespaceId => "test://account/bucket/prefix";
 		public string GetLayoutKey() => "layout-v1.json";
 		public Dictionary<string, ColdArchiveMigrationObject> Objects { get; } = new(StringComparer.Ordinal);
@@ -470,14 +503,21 @@ public sealed class ColdArchiveMigrationCoordinatorShould
 			return true;
 		}
 
+		public Task<ReadOnlyMemory<byte>> DecodeJsonAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			return Task.FromResult<ReadOnlyMemory<byte>>(archive.CopyContent());
+		}
+
 		public Task<IReadOnlyList<StoredEvent>> DecodeAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken)
 		{
+			FullDecodeCalls++;
 			cancellationToken.ThrowIfCancellationRequested();
 			IReadOnlyList<StoredEvent> events = JsonSerializer.Deserialize<StoredEvent[]>(archive.CopyContent(), DecodeOptions)!;
 			return Task.FromResult(events);
 		}
 
 		public void Put(string key, ReadOnlyMemory<byte> bytes) => Objects[key] = new ColdArchiveMigrationObject(bytes, (++_revision).ToString(System.Globalization.CultureInfo.InvariantCulture));
-		public void PutEvents(string key, IReadOnlyList<StoredEvent> events) => Put(key, JsonSerializer.SerializeToUtf8Bytes(events));
+		public void PutEvents(string key, IReadOnlyList<StoredEvent> events) => Put(key, JsonSerializer.SerializeToUtf8Bytes(events, DecodeOptions));
 	}
 }

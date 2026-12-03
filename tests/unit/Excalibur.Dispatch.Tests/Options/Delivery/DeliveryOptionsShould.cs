@@ -86,14 +86,11 @@ public sealed class DeliveryOptionsShould
 	{
 		var opts = new DeliveryInboxOptions();
 
-		opts.DuplicateBehavior.ShouldBe(SkipBehavior.Silent);
 		opts.Capacity.PerRunTotal.ShouldBe(1000);
 		opts.Capacity.QueueCapacity.ShouldBe(1000);
 		opts.Capacity.ProducerBatchSize.ShouldBe(100);
 		opts.Capacity.ConsumerBatchSize.ShouldBe(100);
 		opts.MaxAttempts.ShouldBe(5);
-		opts.DefaultMessageTimeToLive.ShouldBeNull();
-		opts.Deduplication.ShouldNotBeNull();
 		opts.Capacity.ParallelProcessingDegree.ShouldBe(1);
 		opts.BatchTuning.EnableDynamicBatchSizing.ShouldBeFalse();
 		opts.BatchTuning.MinBatchSize.ShouldBe(10);

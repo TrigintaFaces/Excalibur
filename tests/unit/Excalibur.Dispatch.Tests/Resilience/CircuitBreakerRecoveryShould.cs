@@ -58,6 +58,27 @@ public sealed class CircuitBreakerRecoveryShould
 	}
 
 	[Fact]
+	public async Task AdmitAnotherProbeAfterACancelledProbe()
+	{
+		// LIVENESS. A cancelled probe is neither a success nor a failure, so it reaches no recording
+		// path. If it keeps the single probe slot, every later call is rejected until a restart.
+		var (policy, clock) = await TrippedAsync().ConfigureAwait(false);
+		clock.Advance(OpenFor + TimeSpan.FromSeconds(1));
+		policy.State.ShouldBe(CircuitState.HalfOpen);
+
+		_ = await Should.ThrowAsync<OperationCanceledException>(async () =>
+			await policy.ExecuteAsync<int>(
+				_ => throw new OperationCanceledException("probe timed out"),
+				CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+
+		var result = await policy.ExecuteAsync(_ => Task.FromResult(7), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		result.ShouldBe(7, "the next call must be admitted as the probe");
+		policy.State.ShouldBe(CircuitState.Closed);
+	}
+
+	[Fact]
 	public async Task ReopenImmediatelyWhenTheProbeFails()
 	{
 		// SAFETY. The in-house state machine set its failure count to 1 here and needed the full

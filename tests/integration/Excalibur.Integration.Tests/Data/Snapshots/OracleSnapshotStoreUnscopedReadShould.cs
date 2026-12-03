@@ -91,6 +91,41 @@ public sealed class OracleSnapshotStoreUnscopedReadShould : IClassFixture<Oracle
 	/// <summary>
 	/// SAFETY. An unscoped reader must not receive a row written under a tenant.
 	/// </summary>
+	// The metadata a snapshot was saved with comes back with it. The read path parses the stored JSON
+	// through source-generated metadata, so this is the arm that says a trimmed host reads what was
+	// written; nothing else on any engine round-trips snapshot metadata through real Oracle.
+	// Mutant: have the read path return no metadata, or drop a key -> RED.
+	[Fact]
+	public async Task Read_Back_The_Metadata_A_Snapshot_Was_Saved_With()
+	{
+		await InitializeAsync().ConfigureAwait(false);
+		var aggregateId = Guid.NewGuid().ToString();
+		var store = CreateStore(tenantScoped: false);
+
+		await store.SaveSnapshotAsync(
+			new OracleUnscopedReadSnapshot(
+				Guid.NewGuid().ToString(),
+				aggregateId,
+				AggregateType,
+				1,
+				DateTimeOffset.UtcNow,
+				Encoding.UTF8.GetBytes("with-metadata"),
+				new Dictionary<string, object>(StringComparer.Ordinal) { ["source"] = "import", ["attempt"] = 3 },
+				null),
+			CancellationToken.None).ConfigureAwait(false);
+
+		var loaded = await store.GetLatestSnapshotAsync(
+			aggregateId,
+			AggregateType,
+			CancellationToken.None).ConfigureAwait(false);
+
+		_ = loaded.ShouldNotBeNull();
+		_ = loaded.Metadata.ShouldNotBeNull("a snapshot saved with metadata must read back with it");
+		loaded.Metadata.Count.ShouldBe(2);
+		loaded.Metadata["source"].ShouldBe("import");
+		loaded.Metadata["attempt"].ShouldBe(3);
+	}
+
 	[Fact]
 	public async Task Not_Return_A_Tenants_Snapshot_To_An_Unscoped_Reader()
 	{

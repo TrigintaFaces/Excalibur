@@ -33,15 +33,12 @@ services.AddDispatch(options =>
 public record CreateOrder(string CustomerId, decimal Amount) : IDispatchAction;
 
 // Create a handler
-public class CreateOrderHandler : IDispatchHandler<CreateOrder>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrder>
 {
-    public Task<IMessageResult> HandleAsync(
-        CreateOrder command,
-        IMessageContext context,
-        CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CreateOrder command, IMessageContext context, CancellationToken cancellationToken)
     {
         // Implementation
-        return Task.FromResult(MessageResult.Success());
+        return ValueTask.CompletedTask;
     }
 }
 

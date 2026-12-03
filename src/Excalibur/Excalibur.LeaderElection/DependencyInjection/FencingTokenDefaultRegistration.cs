@@ -111,6 +111,40 @@ internal static class FencingTokenDefaultRegistration
 		services.RegisterFencingIssuerProjection();
 	}
 
+	/// <summary>
+	/// Selects the issuer a built-in election that mints inside its claim is handed: its own provider when that
+	/// is the selected reader, <see langword="null"/> when fencing is off, and a refusal otherwise.
+	/// </summary>
+	/// <remarks>
+	/// The election assigns the token in the claiming step only with its own provider. Any other issuer would be
+	/// called after the claim, where a candidate that claims and stalls can mint after its successor and push the
+	/// high-water mark past the real holder's token, so that composition is refused rather than honoured.
+	/// </remarks>
+	/// <typeparam name="TBuiltIn">The store's own claim-minting provider.</typeparam>
+	/// <param name="services">The service provider.</param>
+	/// <param name="store">The store name used in the refusal message.</param>
+	/// <returns>The built-in provider, or <see langword="null"/> when no issuer is selected.</returns>
+	/// <exception cref="InvalidOperationException">An independently registered issuer is selected.</exception>
+	internal static IFencingTokenIssuer? SelectClaimMintingIssuer<TBuiltIn>(this IServiceProvider services, string store)
+		where TBuiltIn : class, IFencingTokenIssuer
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		var reader = services.GetService<IFencingTokenProvider>();
+		if (reader is TBuiltIn builtIn)
+		{
+			return builtIn;
+		}
+
+		return services.GetService<IFencingTokenIssuer>() is null
+			? null
+			: throw new InvalidOperationException(
+				$"The {store} leader election found an independently registered IFencingTokenIssuer " +
+				$"('{reader?.GetType().FullName}') as its fencing authority. The {store} election assigns the token " +
+				"in the same atomic step as the claim only with its own provider; an independent issuer would be " +
+				"minted after the claim, where token order can invert tenure order. Remove the independent " +
+				"registration so the built-in provider is used, or call WithoutFencingTokens().");
+	}
+
 	/// <summary>Projects the selected reader's mint capability without taking ownership a second time.</summary>
 	internal static void RegisterFencingIssuerProjection(this IServiceCollection services)
 	{
@@ -140,6 +174,9 @@ internal static class FencingTokenDefaultRegistration
 
 		public ValueTask<bool> ValidateTokenAsync(string resourceId, long token, CancellationToken cancellationToken) =>
 			selected.ValidateTokenAsync(resourceId, token, cancellationToken);
+
+		public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken) =>
+			selected.AdvanceTokenAsync(resourceId, floor, cancellationToken);
 	}
 
 	/// <summary>

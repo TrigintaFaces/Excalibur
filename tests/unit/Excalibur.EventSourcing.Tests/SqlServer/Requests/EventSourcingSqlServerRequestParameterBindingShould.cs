@@ -95,10 +95,10 @@ public sealed class EventSourcingSqlServerRequestParameterBindingShould
 		["EraseEvents"] = () => new EraseEventsRequest(AggregateId, AggregateType, Guid.NewGuid(), TenantScope.Untenanted, Ct).Command,
 		["GetArchiveCandidates"] = () => new GetArchiveCandidatesRequest(new ArchivePolicy { MaxAge = TimeSpan.FromDays(30) }, 100, DateTimeOffset.UtcNow, Ct).Command,
 		["GetCommittedAppendOutcome"] = () => new GetCommittedAppendOutcomeRequest(
-			["evt-1", "evt-2"], TenantScope.Scoped("tenant-1"), Ct).Command,
+			["evt-1", "evt-2"], AggregateId, AggregateType, 0, TenantScope.Scoped("tenant-1"), Ct).Command,
 		["GetCurrentVersion"] = () => new GetCurrentVersionRequest(AggregateId, AggregateType, null, TenantScope.Scoped("tenant-1"), Ct).Command,
 		["GetLatestSnapshot"] = () => new GetLatestSnapshotRequest(AggregateId, AggregateType, TenantScope.Untenanted, Ct).Command,
-		["InsertEventsBatch"] = () => new InsertEventsBatchRequest([Row()], null, TenantScope.Untenanted, Ct).Command,
+		["InsertEventsBatch"] = () => new InsertEventsBatchRequest([Row()], 1, 1, 0, null, TenantScope.Untenanted, Ct).Command,
 		["IsErased"] = () => new IsErasedRequest(AggregateId, AggregateType, TenantScope.Untenanted, Ct).Command,
 		["LoadEvents"] = () => new LoadEventsRequest(AggregateId, AggregateType, -1, TenantScope.Scoped("tenant-1"), Ct).Command,
 		["SaveSnapshot"] = () => new SaveSnapshotRequest(FakeSnapshot(), TenantScope.Untenanted, Ct).Command,

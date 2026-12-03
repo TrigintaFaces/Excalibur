@@ -37,24 +37,13 @@ internal sealed class GooglePubSubMetrics : IGooglePubSubMetrics, IDisposable
 	private long _lastBytes;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="GooglePubSubMetrics" /> class.
-	/// </summary>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by this class and disposed in Dispose()")]
-	public GooglePubSubMetrics()
-		: this(meterFactory: null)
-	{
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="GooglePubSubMetrics" /> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed meter lifecycle. If null, creates an unmanaged meter. </param>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by IMeterFactory or this class and disposed in Dispose()")]
-	public GooglePubSubMetrics(IMeterFactory? meterFactory)
+	/// <param name="meterFactory"> The meter factory that owns the meter. </param>
+	public GooglePubSubMetrics(IMeterFactory meterFactory)
 	{
-		_meter = meterFactory?.Create(GooglePubSubTelemetryConstants.MeterName) ?? new Meter(GooglePubSubTelemetryConstants.MeterName, GooglePubSubTelemetryConstants.Version);
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		_meter = meterFactory.Create(GooglePubSubTelemetryConstants.MeterName, GooglePubSubTelemetryConstants.Version);
 
 		// Create counters
 		_messagesEnqueued = _meter.CreateCounter<long>("pubsub.messages.enqueued", "{messages}", "Messages enqueued for processing");

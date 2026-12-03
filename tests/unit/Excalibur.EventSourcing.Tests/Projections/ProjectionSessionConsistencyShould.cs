@@ -169,7 +169,7 @@ public sealed class ProjectionSessionConsistencyShould
 			services.GetRequiredService<IServiceScopeFactory>(),
 			Options.Create(new EventNotificationOptions()),
 			NullLogger<EventNotificationBroker>.Instance,
-			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>());
+			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), dispatchers: TestNotificationDispatchers.All);
 
 		// Act
 		await broker.NotifyAsync(
@@ -504,26 +504,26 @@ internal sealed class ProjectionSessionHarness : IDisposable
 
 		public ListStream(List<StoredEvent> events) => _events = events;
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
-				[.. _events.Where(e => e.GlobalPosition > position.Position).Take(maxCount)]);
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(
+				[.. _events.Where(e => e.GlobalPosition > position.Position).Take(maxCount).AtTheirPositions()]);
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType,
 			GlobalStreamPosition position,
 			int maxCount,
 			CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(
 				[.. _events
 					.Where(e => e.GlobalPosition > position.Position
 						&& string.Equals(e.EventType, eventType, StringComparison.Ordinal))
-					.Take(maxCount)]);
+					.Take(maxCount).AtTheirPositions()]);
 
 		// Everything appended here is appended BEFORE the host first runs, so the whole stream is
 		// history as far as the host is concerned and every event is delivered as a replay. That is the
 		// honest answer for this harness and it keeps the arms independent of when they call Drive.
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
-			ValueTask.FromResult(_events.Count == 0 ? 0L : _events[^1].GlobalPosition);
+			ValueTask.FromResult(_events.Count == 0 ? 0L : _events[^1].GlobalPosition!.Value);
 	}
 }

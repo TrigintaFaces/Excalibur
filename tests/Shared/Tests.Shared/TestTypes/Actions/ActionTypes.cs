@@ -82,9 +82,9 @@ public class TestActionWithResult : IDispatchAction<TestResult>
 public class TestActionHandler : IActionHandler<TestAction>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(TestAction action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TestAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -94,13 +94,13 @@ public class TestActionHandler : IActionHandler<TestAction>
 public class TestActionWithResultHandler : IActionHandler<TestActionWithResult, TestResult>
 {
 	/// <inheritdoc />
-	public Task<TestResult> HandleAsync(TestActionWithResult action, CancellationToken cancellationToken)
+	public ValueTask<TestResult> HandleAsync(TestActionWithResult action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var result = new TestResult
 		{
 			Success = true,
 			Message = "Test action handled successfully"
 		};
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }

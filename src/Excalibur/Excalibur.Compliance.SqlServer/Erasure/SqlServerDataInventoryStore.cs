@@ -136,7 +136,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 			USING (VALUES (@TableName, @FieldName, @TenantId)) AS source (TableName, FieldName, TenantId)
 			ON target.TableName = source.TableName
 			   AND target.FieldName = source.FieldName
-			   AND target.TenantId = source.TenantId
+			   AND (target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId))
 			WHEN MATCHED THEN
 				UPDATE SET DataCategory = @DataCategory,
 						   DataSubjectIdColumn = @DataSubjectIdColumn,
@@ -194,7 +194,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 		// erasure reports success and never visits it.
 		var sql = $@"
 			DELETE FROM {_options.FullRegistrationsTableName}
-			WHERE TableName = @TableName AND FieldName = @FieldName AND TenantId = @ScopedTenantId";
+			WHERE TableName = @TableName AND FieldName = @FieldName AND (TenantId = @ScopedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId))";
 
 		await using var connection = new SqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -219,7 +219,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 			SELECT TableName, FieldName, DataCategory, DataSubjectIdColumn, IdType,
 				   KeyIdColumn, TenantIdColumn, Description, StoreKind
 			FROM {_options.FullRegistrationsTableName}
-			WHERE TenantId IN (@ScopedTenantId, @UntenantedTenantId)
+			WHERE ((TenantId = @ScopedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId)) OR (TenantId = @UntenantedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@UntenantedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @UntenantedTenantId)))
 			ORDER BY TableName, FieldName";
 
 		await using var connection = new SqlConnection(_options.ConnectionString);
@@ -253,7 +253,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 			   AND target.TableName = source.TableName
 			   AND target.FieldName = source.FieldName
 			   AND target.RecordId = source.RecordId
-			   AND target.TenantId = source.TenantId
+			   AND (target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId))
 			WHEN MATCHED THEN
 				UPDATE SET DataCategory = @DataCategory,
 						   KeyId = @KeyId,
@@ -326,7 +326,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 		//
 		// This widening is REGISTRATIONS ONLY. Discovered locations, erasure requests and legal holds are
 		// subject-linked and stay on strict equality.
-		whereClauses.Add("TenantId IN (@ScopedTenantId, @UntenantedTenantId)");
+		whereClauses.Add("((TenantId = @ScopedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId)) OR (TenantId = @UntenantedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@UntenantedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @UntenantedTenantId)))");
 		parameters.Add("ScopedTenantId", CurrentTenantTerm);
 		parameters.Add("UntenantedTenantId", TenantScope.UntenantedSentinel);
 
@@ -356,24 +356,33 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 	}
 
 	/// <inheritdoc />
-	public async Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsAsync(
+	public Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsAsync(
 		string dataSubjectId,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectId);
+		return GetDiscoveredLocationsByHashAsync(HashDataSubjectId(dataSubjectId), cancellationToken);
+	}
+
+	/// <inheritdoc />
+	public async Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsByHashAsync(
+		string dataSubjectIdHash,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 		var sql = $@"
 			SELECT TableName, FieldName, DataCategory, RecordId, KeyId, IsAutoDiscovered
 			FROM {_options.FullDiscoveredLocationsTableName}
-			WHERE DataSubjectIdHash = @DataSubjectIdHash AND TenantId = @ScopedTenantId
+			WHERE DataSubjectIdHash = @DataSubjectIdHash AND (TenantId = @ScopedTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId))
 			ORDER BY TableName, FieldName";
 
 		await using var connection = new SqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
 		var rows = await connection.QueryAsync<DiscoveredLocationRow>(
-			new CommandDefinition(sql, new { DataSubjectIdHash = HashDataSubjectId(dataSubjectId), ScopedTenantId = CurrentTenantTerm },
+			new CommandDefinition(sql, new { DataSubjectIdHash = dataSubjectIdHash, ScopedTenantId = CurrentTenantTerm },
 				cancellationToken: cancellationToken)).ConfigureAwait(false);
 
 		return rows.Select(r => r.ToDataLocation()).ToList();
@@ -396,9 +405,9 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 				   -- a row and still information about another tenant's data.
 				   (SELECT COUNT(*) FROM {_options.FullDiscoveredLocationsTableName} d
 				    WHERE d.TableName = r.TableName AND d.FieldName = r.FieldName
-				      AND d.TenantId = r.TenantId) AS RecordCount
+				      AND (d.TenantId = r.TenantId AND DATALENGTH(d.TenantId) = DATALENGTH(r.TenantId) AND CONVERT(VARBINARY(128), d.TenantId) = CONVERT(VARBINARY(128), r.TenantId))) AS RecordCount
 			FROM {_options.FullRegistrationsTableName} r
-			WHERE r.TenantId IN (@ScopedTenantId, @UntenantedTenantId)
+			WHERE ((r.TenantId = @ScopedTenantId AND DATALENGTH(r.TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), r.TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId)) OR (r.TenantId = @UntenantedTenantId AND DATALENGTH(r.TenantId) = DATALENGTH(@UntenantedTenantId) AND CONVERT(VARBINARY(128), r.TenantId) = CONVERT(VARBINARY(128), @UntenantedTenantId)))
 
 			UNION ALL
 
@@ -412,11 +421,11 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 				   CAST(MAX(CAST(d.IsAutoDiscovered AS TINYINT)) AS BIT) AS IsAutoDiscovered,
 				   COUNT(*) AS RecordCount
 			FROM {_options.FullDiscoveredLocationsTableName} d
-			WHERE d.TenantId IN (@ScopedTenantId, @UntenantedTenantId)
+			WHERE ((d.TenantId = @ScopedTenantId AND DATALENGTH(d.TenantId) = DATALENGTH(@ScopedTenantId) AND CONVERT(VARBINARY(128), d.TenantId) = CONVERT(VARBINARY(128), @ScopedTenantId)) OR (d.TenantId = @UntenantedTenantId AND DATALENGTH(d.TenantId) = DATALENGTH(@UntenantedTenantId) AND CONVERT(VARBINARY(128), d.TenantId) = CONVERT(VARBINARY(128), @UntenantedTenantId)))
 			  AND NOT EXISTS (
 				  SELECT 1 FROM {_options.FullRegistrationsTableName} r2
 				  WHERE r2.TableName = d.TableName AND r2.FieldName = d.FieldName
-					AND r2.TenantId = d.TenantId)
+					AND (r2.TenantId = d.TenantId AND DATALENGTH(r2.TenantId) = DATALENGTH(d.TenantId) AND CONVERT(VARBINARY(128), r2.TenantId) = CONVERT(VARBINARY(128), d.TenantId)))
 			GROUP BY d.TableName, d.FieldName
 
 			ORDER BY 1, 2";
@@ -649,7 +658,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 		(_options.FullRegistrationsTableName,
 		[
 			"TableName", "FieldName", "DataCategory", "DataSubjectIdColumn", "IdType", "KeyIdColumn",
-			"TenantIdColumn", "TenantId", "Description", "StoreKind", "CreatedAt", "UpdatedAt",
+			"TenantIdColumn", "TenantId", "TenantIdLength", "Description", "StoreKind", "CreatedAt", "UpdatedAt",
 		]),
 		(_options.FullDiscoveredLocationsTableName,
 		[
@@ -687,6 +696,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 					-- cannot tell which one it is holding.
 					TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
 						CONSTRAINT DF_{_options.RegistrationsTableName}_TenantId DEFAULT '{TenantScope.UntenantedSentinel}',
+					TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
 					Description NVARCHAR(1000) NULL,
 					-- Every statement this store issues binds StoreKind, so the auto-create path must
 					-- declare it. It did not, and the omission was invisible here: the table was created
@@ -710,7 +720,7 @@ public sealed partial class SqlServerDataInventoryStore : IDataInventoryStore, I
 					-- NONCLUSTERED bound, so this is the ordinary remedy. Matches what the shipped repair
 					-- migration produces, so the two provisioning paths agree.
 					CONSTRAINT PK_{_options.RegistrationsTableName} PRIMARY KEY CLUSTERED (RegistrationId),
-					CONSTRAINT UQ_{_options.RegistrationsTableName}_Key UNIQUE (TableName, FieldName, TenantId),
+					CONSTRAINT UQ_{_options.RegistrationsTableName}_Key UNIQUE (TableName, FieldName, TenantId, TenantIdLength),
 					INDEX IX_{_options.RegistrationsTableName}_DataCategory (DataCategory)
 				)
 			END";

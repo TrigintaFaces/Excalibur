@@ -40,7 +40,7 @@ namespace Excalibur.A3.Authorization;
 internal sealed class AuthorizationPolicyProvider(
 	ActivityGroups activityGroups,
 	UserGrants userGrants,
-	IAuthenticationToken currentUser,
+	IAuthenticationToken? currentUser,
 	ITenantContext tenantContext,
 	IOptions<AuthorizationCacheOptions> cacheOptions,
 	[FromKeyedServices(DistributedCacheServiceKeys.ApplicationScoped)] IDistributedCache? cache = null,
@@ -49,6 +49,25 @@ internal sealed class AuthorizationPolicyProvider(
 {
 	private readonly IDistributedCache _cache = AuthorizationCachePrerequisiteValidator.RequireCache(cache);
 	private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
+	/// <summary>
+	/// Initializes the provider for a host in which nothing identifies the caller.
+	/// </summary>
+	/// <remarks>
+	/// The container chooses this constructor only when no <see cref="IAuthenticationToken"/> is registered,
+	/// which is a supported composition: a host that manages grants and never evaluates them has no caller.
+	/// Acquiring a policy in such a host fails, naming what to register.
+	/// </remarks>
+	public AuthorizationPolicyProvider(
+		ActivityGroups activityGroups,
+		UserGrants userGrants,
+		ITenantContext tenantContext,
+		IOptions<AuthorizationCacheOptions> cacheOptions,
+		[FromKeyedServices(DistributedCacheServiceKeys.ApplicationScoped)] IDistributedCache? cache = null,
+		TimeProvider? timeProvider = null)
+		: this(activityGroups, userGrants, null, tenantContext, cacheOptions, cache, timeProvider)
+	{
+	}
 
 
 	/// <inheritdoc />
@@ -65,9 +84,14 @@ internal sealed class AuthorizationPolicyProvider(
 	/// </remarks>
 	public async Task<IAuthorizationPolicy> GetPolicyAsync()
 	{
-		if (currentUser.UserId is null)
+		if (currentUser?.UserId is null)
 		{
-			throw new InvalidOperationException("User ID is required for authorization policy.");
+			throw new InvalidOperationException(currentUser is null
+				? "User ID is required for authorization policy, and nothing identifies the caller: no "
+					+ "IAuthenticationToken is registered. In an ASP.NET Core application call "
+					+ "AddHttpGrantAuthorization() from the Excalibur.A3.AspNetCore package; otherwise register "
+					+ "your own IAuthenticationToken as a scoped service."
+				: "User ID is required for authorization policy.");
 		}
 
 		if (string.IsNullOrEmpty(tenantContext.TenantId))

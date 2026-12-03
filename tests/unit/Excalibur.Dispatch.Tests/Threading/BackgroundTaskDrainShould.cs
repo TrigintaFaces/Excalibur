@@ -185,23 +185,6 @@ public sealed class BackgroundTaskDrainShould
 	}
 
 	/// <summary>
-	/// SAFETY — THE WIRING, for the other <c>AddDispatchThreading</c> overload. Registering one overload and
-	/// not the other is the half-wire; the arm above covers only the <c>Action</c> form.
-	/// </summary>
-	[Fact]
-	public void BeRegisteredAsAHostedServiceByTheConfigurationBoundThreadingRegistration()
-	{
-		var services = new ServiceCollection();
-		_ = services.AddLogging();
-		_ = services.AddDispatchThreading(new ConfigurationBuilder().Build());
-
-		using var provider = services.BuildServiceProvider();
-
-		provider.GetServices<IHostedService>().OfType<BackgroundTaskDrainService>().ShouldHaveSingleItem(
-			"the IConfiguration overload of AddDispatchThreading must register the drain as well");
-	}
-
-	/// <summary>
 	/// SAFETY — THE DOCUMENTED ENTRY POINT, end to end. <c>UseBackgroundExecution()</c> is how the
 	/// middleware documentation tells a consumer to turn background execution on, so it must bring the drain
 	/// with it. A consumer who follows the documentation and never calls <c>AddDispatchThreading</c> must

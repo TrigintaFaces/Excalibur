@@ -31,6 +31,8 @@ public sealed class EncryptedFieldHonourabilityAnalyzer : DiagnosticAnalyzer
 	internal const string SensitiveMetadataName = "Excalibur.Compliance.SensitiveAttribute";
 	internal const string PersonalDataMetadataName = "Excalibur.Compliance.PersonalDataAttribute";
 
+	internal const string DataSubjectIdMetadataName = "Excalibur.Compliance.DataSubjectIdAttribute";
+
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
 		ImmutableArray.Create(
@@ -59,7 +61,8 @@ public sealed class EncryptedFieldHonourabilityAnalyzer : DiagnosticAnalyzer
 			var symbols = new KnownSymbols(
 				encryptedField,
 				sensitive,
-				compilation.GetTypeByMetadataName(PersonalDataMetadataName));
+				compilation.GetTypeByMetadataName(PersonalDataMetadataName),
+				compilation.GetTypeByMetadataName(DataSubjectIdMetadataName));
 
 			compilationStart.RegisterSymbolAction(
 				symbolContext => AnalyzeProperty(symbolContext, symbols),
@@ -73,15 +76,43 @@ public sealed class EncryptedFieldHonourabilityAnalyzer : DiagnosticAnalyzer
 
 		var encryptedField = Find(property, symbols.EncryptedField);
 		var sensitive = Find(property, symbols.Sensitive);
-		if (encryptedField is null && sensitive is null)
+
+		// [PersonalData] IS INCLUDED, BUT ONLY ON A TYPE THE CRYPTOR WILL ACTUALLY PROCESS, and the
+		// qualification is the whole point rather than a refinement.
+		//
+		// [PersonalData] is a CLASSIFICATION attribute -- it lives in the Classification namespace and
+		// carries a PersonalDataCategory (Identity, Financial, Health, Biometric...) for data-mapping and
+		// inventory. Annotating an int, a DateTime or a get-only member is therefore LEGITIMATE on its own,
+		// and reporting every such property would force consumers to delete valid classifications or
+		// suppress a diagnostic. That would be a worse defect than the one this closes.
+		//
+		// The attribute is overloaded: SubjectFieldCryptor also consumes it to decide what to ENCRYPT, and
+		// it does that only for a type bearing [DataSubjectId]. On such a type an unencryptable
+		// [PersonalData] property is skipped and the value is persisted in cleartext, and the cryptor's
+		// own fail-closed guard cannot see it -- that guard refuses only when ZERO properties resolve, so a
+		// record with three annotated members of which one is an int resolves two, passes, and stores the
+		// third in plaintext with nothing reported at build or run time.
+		//
+		// So the containing type's [DataSubjectId] is what turns a classification into an encryption
+		// promise, and it is the condition under which this analyzer speaks.
+		var personalData = symbols.DataSubjectId is not null
+			&& property.ContainingType is { } owner
+			&& owner.GetAttributes().Any(a =>
+				SymbolEqualityComparer.Default.Equals(a.AttributeClass, symbols.DataSubjectId))
+			? Find(property, symbols.PersonalData)
+			: null;
+
+		if (encryptedField is null && sensitive is null && personalData is null)
 		{
 			return;
 		}
 
 		// The marker names the attribute the author actually wrote, so the diagnostic points at the line
 		// they need to change.
-		var marker = encryptedField is not null ? "[EncryptedField]" : "[Sensitive]";
-		var location = LocationOf(encryptedField ?? sensitive!, property);
+		var marker = encryptedField is not null
+			? "[EncryptedField]"
+			: sensitive is not null ? "[Sensitive]" : "[PersonalData]";
+		var location = LocationOf(encryptedField ?? sensitive ?? personalData!, property);
 		var name = property.ContainingType.Name + "." + property.Name;
 
 		if (property.IsStatic || property.DeclaredAccessibility != Accessibility.Public)
@@ -153,12 +184,15 @@ public sealed class EncryptedFieldHonourabilityAnalyzer : DiagnosticAnalyzer
 	private sealed class KnownSymbols(
 		INamedTypeSymbol? encryptedField,
 		INamedTypeSymbol? sensitive,
-		INamedTypeSymbol? personalData)
+		INamedTypeSymbol? personalData,
+		INamedTypeSymbol? dataSubjectId)
 	{
 		public INamedTypeSymbol? EncryptedField { get; } = encryptedField;
 
 		public INamedTypeSymbol? Sensitive { get; } = sensitive;
 
 		public INamedTypeSymbol? PersonalData { get; } = personalData;
+
+		public INamedTypeSymbol? DataSubjectId { get; } = dataSubjectId;
 	}
 }

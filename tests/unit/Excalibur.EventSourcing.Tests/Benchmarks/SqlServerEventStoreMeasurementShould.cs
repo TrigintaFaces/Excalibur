@@ -197,7 +197,7 @@ public sealed class SqlServerEventStoreMeasurementShould(SqlServerContainerFixtu
             result.EventId.ShouldBe(archived.EventId);
             result.Version.ShouldBe(2);
             result.GlobalPosition.ShouldBe(persistedPosition);
-            result.GlobalPosition.ShouldBeGreaterThan(result.Version + 1);
+            result.GlobalPosition!.Value.ShouldBeGreaterThan(result.Version + 1);
             result.ArchivedAt.ShouldNotBeNull();
             result.EventData.ShouldBeNull();
             (await tenantB.LoadAsync(aggregateId, "PositionRegression", CancellationToken.None)).ShouldHaveSingleItem().Version.ShouldBe(0);

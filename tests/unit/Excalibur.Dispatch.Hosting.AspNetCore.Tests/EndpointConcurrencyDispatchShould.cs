@@ -316,7 +316,7 @@ public sealed class EndpointConcurrencyDispatchShould : UnitTestBase
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(EndpointDispatchAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(EndpointDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = cancellationToken;
 
@@ -336,7 +336,7 @@ public sealed class EndpointConcurrencyDispatchShould : UnitTestBase
 			}
 
 			tracker.Record(action.RouteKey, probe.ScopeId);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -393,12 +393,13 @@ public sealed class EndpointConcurrencyDispatchShould : UnitTestBase
 
 	private sealed class TestRemoteEndpointMessageBus(RemoteEndpointSink sink) : IMessageBus
 	{
-		public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = cancellationToken;
 			if (action is not RemoteEndpointDispatchAction remoteAction)
 			{
-				return Task.CompletedTask;
+				await Task.CompletedTask.ConfigureAwait(false);
+				return MessageResult.Success();
 			}
 
 			var contextRequestServices = context.RequestServices
@@ -411,23 +412,26 @@ public sealed class EndpointConcurrencyDispatchShould : UnitTestBase
 			}
 
 			sink.Record(remoteAction.RouteKey, remoteAction.ExpectedScopeId);
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
-		public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = evt;
 			_ = context;
 			_ = cancellationToken;
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
-		public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = doc;
 			_ = context;
 			_ = cancellationToken;
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 	}
 }

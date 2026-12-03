@@ -77,6 +77,34 @@ public sealed class TransportsLeaveSerializationToTheConsumerShould
 
 	[Theory]
 	[MemberData(nameof(Transports))]
+	public async Task FailAtStartupNamingTheRemedy_WhenTheContainerValidatesOnBuild(string transport)
+	{
+		// The Development host builds its container with ValidateOnBuild. A transport whose message bus is
+		// registered by implementation type fails there, at Build, with a container activation error, so
+		// the remedy above never reaches the consumer. The refusal must survive that host too.
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+
+		AddTransport(services, transport);
+
+		await using var provider = services.BuildServiceProvider(
+			new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+
+		var exception = await Should.ThrowAsync<InvalidOperationException>(async () =>
+		{
+			foreach (var hostedService in provider.GetServices<IHostedService>())
+			{
+				await hostedService.StartAsync(CancellationToken.None);
+			}
+		});
+
+		exception.Message.Contains("AddPluggableSerialization", StringComparison.Ordinal).ShouldBeTrue(
+			$"a {transport} host validated on build must still stop at start-up naming the remedy, but the "
+			+ $"message was: {exception.Message}");
+	}
+
+	[Theory]
+	[MemberData(nameof(Transports))]
 	public async Task StartCleanly_WhenTheConsumerRegistersASerializer(string transport)
 	{
 		// Liveness for the start-up check: the guard must be silent on a correctly composed host. A check

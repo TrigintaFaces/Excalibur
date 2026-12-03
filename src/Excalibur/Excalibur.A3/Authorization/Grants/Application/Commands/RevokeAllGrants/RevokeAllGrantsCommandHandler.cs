@@ -22,7 +22,7 @@ internal sealed class RevokeAllGrantsCommandHandler(IGrantStore grantStore, ITen
 {
 
 	/// <inheritdoc />
-	public async Task<AuditableResult<bool>> HandleAsync(RevokeAllGrantsCommand request, CancellationToken cancellationToken)
+	public async ValueTask<AuditableResult<bool>> HandleAsync(RevokeAllGrantsCommand request, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Validate AccessToken is present
 		if (request.AccessToken is null)

@@ -26,11 +26,20 @@ on `TenantId`. The primary/unique key in the database **must** match your deploy
 | Deployment | Store MERGE match key | Required unique key |
 |---|---|---|
 | Single-tenant (no ambient tenant) | `(MessageId, HandlerType)` | `(MessageId, HandlerType)` |
-| Multi-tenant (ambient `ITenantContext`) | `(MessageId, HandlerType, TenantId)` | `(MessageId, HandlerType, TenantId)`, `TenantId NOT NULL` |
+| Multi-tenant (ambient `ITenantContext`) | `(MessageId, HandlerType, TenantId)` with exact tenant byte comparison | `(MessageId, HandlerType, TenantId, TenantIdLength)` |
 
-In multi-tenant mode `TenantId` **must be `NOT NULL`** so two tenants sharing
-`(MessageId, HandlerType)` do not collide on the pair key. The shipped DDL ships the
-single-tenant pair key by default with the multi-tenant triple key as a documented alternative.
+For multi-tenant deployments, apply `scripts/001_CreateInboxSchema.MultiTenant.sql`.
+It declares `TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL` and
+`TenantIdLength AS DATALENGTH(TenantId) PERSISTED`. SQL Server pads strings during
+comparison even under binary collation; the length component keeps `tenant` and
+`tenant ` independent. Do not trim tenant identifiers. The primary key is nonclustered
+to support the declared maximum message, handler and tenant lengths.
+
+Both inbox operations and atomic outbox completion verify this physical schema before
+writing. Older three-column tenant keys and unverified substitutes for the computed
+length column are rejected. Custom table provisioning must preserve the shipped key,
+column types, collation and computed expression. Single-tenant deployments continue to
+use the separate script with no tenant column.
 
 ## License
 

@@ -36,8 +36,6 @@ public sealed partial class FinalDispatchHandler(
 	IRetryPolicy? retryPolicy,
 	IDictionary<string, MessageBusOptions> busOptionsMap)
 {
-	private const string ResultContextKey = "Dispatch:Result";
-	private const string CacheHitContextKey = "Dispatch:CacheHit";
 	private const string ValidationResultPropertyKey = "__ValidationResult";
 	private const string AuthorizationResultPropertyKey = "__AuthorizationResult";
 	private const string LocalBusName = "local";
@@ -128,7 +126,7 @@ public sealed partial class FinalDispatchHandler(
 		// validation, authorization, or cache hit was set (the common case for remote dispatch).
 		if (context is MessageContext messageContext)
 		{
-			var hasCacheHit = messageContext.TryGetItemFast(CacheHitContextKey, out var cacheVal) && cacheVal is true;
+			var hasCacheHit = StagedCacheHit.IsCacheHit(messageContext);
 			var hasValidation = messageContext.TryGetItemFast(ValidationResultPropertyKey, out _);
 			var hasAuthorization = messageContext.TryGetItemFast(AuthorizationResultPropertyKey, out _);
 
@@ -209,25 +207,22 @@ public sealed partial class FinalDispatchHandler(
 		// preserve the original exception; a generic 500 would erase permanent/cancellation semantics.
 		if (message is IDispatchAction action)
 		{
-			var hadResult = HasContextResult(context);
 			var actionType = action.GetType();
-			if (!hadResult)
+			if (!IsServedFromCache(context) && bus is LocalMessageBus local && !local.HasHandlerFor(actionType))
 			{
-				if (bus is LocalMessageBus local && !local.HasHandlerFor(actionType))
-				{
-					throw LocalMessageBus.CreateMissingHandlerException(actionType);
-				}
-				await bus.PublishAsync(action, context, cancellationToken).ConfigureAwait(false);
+				throw LocalMessageBus.CreateMissingHandlerException(actionType, GetActionResultType(actionType));
 			}
-			return CreateActionDispatchResult(context, routingDecision, GetActionResultType(actionType), hadResult);
+
+			var reply = await SendActionAsync(bus, action, context, cancellationToken).ConfigureAwait(false);
+			return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, GetActionResultType(actionType), reply.Response);
 		}
 		if (message is IDispatchEvent dispatchEvent)
 		{
-			await bus.PublishAsync(dispatchEvent, context, cancellationToken).ConfigureAwait(false);
+			return SuccessOrFailure(await bus.PublishAsync(dispatchEvent, context, cancellationToken).ConfigureAwait(false), context, routingDecision);
 		}
-		else if (message is IDispatchDocument document)
+		if (message is IDispatchDocument document)
 		{
-			await bus.PublishAsync(document, context, cancellationToken).ConfigureAwait(false);
+			return SuccessOrFailure(await bus.PublishAsync(document, context, cancellationToken).ConfigureAwait(false), context, routingDecision);
 		}
 		return CreateSuccessResult(context, routingDecision);
 	}
@@ -325,10 +320,10 @@ public sealed partial class FinalDispatchHandler(
 
 	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
 	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
-	private static IMessageResult CreateTypedResult(IDispatchAction action, IMessageContext context)
+	private static IMessageResult CreateTypedResult(IDispatchAction action, IMessageContext context, object? response)
 	{
 		var actionResultType = GetActionResultType(action.GetType());
-		return CreateTypedResult(context, actionResultType);
+		return CreateTypedResult(response, context, actionResultType);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -338,22 +333,23 @@ public sealed partial class FinalDispatchHandler(
 		IMessageContext context,
 		RoutingDecision? routingDecision,
 		Type? actionResultType,
-		bool hadContextResultBeforeDispatch)
+		object? response)
 	{
-		if (!hadContextResultBeforeDispatch && actionResultType is null && !HasContextResult(context))
+		if (actionResultType is null && response is null)
 		{
 			return CreateSuccessResult(context, routingDecision);
 		}
 
-		return CreateTypedResult(context, actionResultType);
+		return CreateTypedResult(response, context, actionResultType);
 	}
 
 	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
 	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
 	private static IMessageResult CreateTypedResult(
+		object? result,
 		IMessageContext context,
 		Type? actionResultType)
-		=> CreateTypedResult(context, actionResultType, RuntimeFeature.IsDynamicCodeSupported);
+		=> CreateTypedResult(result, context, actionResultType, RuntimeFeature.IsDynamicCodeSupported);
 
 	/// <summary>
 	/// Builds the typed dispatch result. <paramref name="dynamicCodeSupported"/> is a parameter rather
@@ -363,12 +359,11 @@ public sealed partial class FinalDispatchHandler(
 	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
 	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
 	internal static IMessageResult CreateTypedResult(
+		object? result,
 		IMessageContext context,
 		Type? actionResultType,
 		bool dynamicCodeSupported)
 	{
-		var result = TryGetContextResult(context);
-
 		var resultType = result?.GetType();
 
 		if (resultType is null)
@@ -469,47 +464,81 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static object? TryGetContextResult(IMessageContext context)
+	private static bool HasStagedResult(IMessageContext context) => StagedCacheHit.GetResult(context) is not null;
+
+	/// <summary>
+	/// The outcome of sending an action to a bus: its response, or the failed result the bus returned.
+	/// </summary>
+	private readonly record struct BusReply(object? Response, IMessageResult? Failure)
 	{
-		if (context.Result is not null)
-		{
-			return context.Result;
-		}
-
-		if (context is MessageContext messageContext)
-		{
-			return messageContext.TryGetItemFast(ResultContextKey, out var fastCachedValue)
-				? fastCachedValue
-				: null;
-		}
-
-		return context.GetItem<object?>(ResultContextKey);
+		internal static BusReply From(IMessageResult result) =>
+			result.Succeeded ? new BusReply(result.UntypedReturnValue, null) : new BusReply(null, result);
 	}
 
+	/// <summary>
+	/// Sends an action and returns its response. A staged cache hit is served without sending; the in-process bus
+	/// hands its handler's response back directly, and any other bus reports it on the result it returns.
+	/// </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static bool HasContextResult(IMessageContext context) => TryGetContextResult(context) is not null;
+	private static ValueTask<BusReply> SendActionAsync(
+		IMessageBus bus,
+		IDispatchAction action,
+		IMessageContext context,
+		CancellationToken cancellationToken)
+	{
+		if (IsServedFromCache(context))
+		{
+			return new ValueTask<BusReply>(new BusReply(StagedCacheHit.GetResult(context), null));
+		}
+
+		if (bus is LocalMessageBus local)
+		{
+			var send = local.SendAsync(action, context, cancellationToken);
+			return send.IsCompletedSuccessfully
+				? new ValueTask<BusReply>(new BusReply(send.Result, null))
+				: AwaitLocalAsync(send);
+		}
+
+		var publish = bus.PublishAsync(action, context, cancellationToken);
+		return publish.IsCompletedSuccessfully
+			? new ValueTask<BusReply>(BusReply.From(publish.Result))
+			: AwaitPublishAsync(publish);
+
+		static async ValueTask<BusReply> AwaitLocalAsync(ValueTask<object?> pending) =>
+			new(await pending.ConfigureAwait(false), null);
+
+		static async ValueTask<BusReply> AwaitPublishAsync(ValueTask<IMessageResult> pending) =>
+			BusReply.From(await pending.ConfigureAwait(false));
+	}
+
+	/// <summary> The dispatch result of a delivered event or document: the bus's failure, or a success. </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static IMessageResult SuccessOrFailure(IMessageResult busResult, IMessageContext context, RoutingDecision? routingDecision) =>
+		busResult.Succeeded ? CreateSuccessResult(context, routingDecision) : busResult;
+
+	/// <summary> Converts a failed publish into a fault, for fan-out paths that account for faults per route. </summary>
+	private static async Task PublishOrThrowAsync(ValueTask<IMessageResult> publish)
+	{
+		var result = await publish.ConfigureAwait(false);
+		if (!result.Succeeded)
+		{
+			var reason = !string.IsNullOrWhiteSpace(result.ErrorMessage) ? result.ErrorMessage
+				: !string.IsNullOrWhiteSpace(result.ProblemDetails?.Detail) ? result.ProblemDetails.Detail
+				: "The message bus reported a failed publish.";
+			throw new InvalidOperationException(reason);
+		}
+	}
+
+	// A result left on a reused context is not a cache hit; only the explicit marker skips the handler.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static bool IsServedFromCache(IMessageContext context) => IsCacheHit(context) && HasStagedResult(context);
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private static MessageDisposition ToDisposition(bool cacheHit) =>
 		cacheHit ? MessageDisposition.ServedFromCache : MessageDisposition.Handled;
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private static bool IsCacheHit(IMessageContext context)
-	{
-		if (context is MessageContext messageContext)
-		{
-			if (messageContext.TryGetItemFast(CacheHitContextKey, out var fastValue))
-			{
-				return fastValue is bool fastFlag
-					? fastFlag
-					: context.GetItem(CacheHitContextKey, false);
-			}
-
-			return false;
-		}
-
-		return context.GetItem(CacheHitContextKey, false);
-	}
+	private static bool IsCacheHit(IMessageContext context) => StagedCacheHit.IsCacheHit(context);
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private static object? GetValidationResultFast(IMessageContext context)
@@ -641,7 +670,7 @@ public sealed partial class FinalDispatchHandler(
 		{
 			return await PublishToBusesAsync(
 					dispatchEvent,
-					static (bus, evt, ctx, token) => bus.PublishAsync(evt, ctx, token))
+					static (bus, evt, ctx, token) => PublishOrThrowAsync(bus.PublishAsync(evt, ctx, token)))
 				.ConfigureAwait(false);
 		}
 
@@ -649,7 +678,7 @@ public sealed partial class FinalDispatchHandler(
 		{
 			return await PublishToBusesAsync(
 					doc,
-					static (bus, document, ctx, token) => bus.PublishAsync(document, ctx, token))
+					static (bus, document, ctx, token) => PublishOrThrowAsync(bus.PublishAsync(document, ctx, token)))
 				.ConfigureAwait(false);
 		}
 
@@ -670,15 +699,16 @@ public sealed partial class FinalDispatchHandler(
 
 				async Task<IMessageResult> ExecutePrimaryActionAsync(CancellationToken ct)
 				{
-					// Skip handler execution if result already exists in context (cache hit scenario)
-					if (!HasContextResult(context))
+					var reply = await SendActionAsync(primary.Bus, action, context, ct).ConfigureAwait(false);
+					if (reply.Failure is { } failure)
 					{
-						await primary.Bus.PublishAsync(action, context, ct).ConfigureAwait(false);
+						primary.Route.DeliveryStatus = RouteDeliveryStatus.Failed;
+						return failure;
 					}
 
 					primary.Route.DeliveryStatus = RouteDeliveryStatus.Succeeded;
 					primary.Route.Failure = null;
-					return CreateTypedResult(action, context);
+					return CreateTypedResult(action, context, reply.Response);
 				}
 			}
 			catch (Exception ex) when (primary.Bus is not LocalMessageBus)
@@ -834,9 +864,9 @@ public sealed partial class FinalDispatchHandler(
 		// An unregistered handler is a configuration fault, not a dispatch outcome. Raise it here, outside the try below, so it reaches
 		// the caller instead of being reported as a message-level failure the caller cannot distinguish from a handler that threw.
 		// Only when this dispatch would actually reach the bus: a cache hit is served from the context and needs no handler at all.
-		if (!HasContextResult(context) && localBus is LocalMessageBus localActionBus && !localActionBus.HasHandlerFor(actionType))
+		if (!IsServedFromCache(context) && localBus is LocalMessageBus localActionBus && !localActionBus.HasHandlerFor(actionType))
 		{
-			throw LocalMessageBus.CreateMissingHandlerException(actionType);
+			throw LocalMessageBus.CreateMissingHandlerException(actionType, GetActionResultType(actionType));
 		}
 
 		var actionResultType = GetActionResultType(actionType);
@@ -848,26 +878,23 @@ public sealed partial class FinalDispatchHandler(
 		{
 			if (!_localRetriesEnabled)
 			{
-				var hasContextResult = HasContextResult(context);
-				if (!hasContextResult)
+				var send = SendActionAsync(localBus, action, context, cancellationToken);
+				if (!send.IsCompletedSuccessfully)
 				{
-					var publishTask = localBus.PublishAsync(action, context, cancellationToken);
-					if (!publishTask.IsCompletedSuccessfully)
-					{
-						return HandleLocalActionFastPathSlowAsync(
-							publishTask,
-							localBus,
-							context,
-							routingDecision,
-							actionResultType);
-					}
+					return HandleLocalActionFastPathSlowAsync(
+						send,
+						localBus,
+						context,
+						routingDecision,
+						actionResultType);
 				}
 
-				return new ValueTask<IMessageResult>(CreateActionDispatchResult(
+				var reply = send.Result;
+				return new ValueTask<IMessageResult>(reply.Failure ?? CreateActionDispatchResult(
 					context,
 					routingDecision,
 					actionResultType,
-					hasContextResult));
+					reply.Response));
 			}
 
 			return HandleLocalActionFastPathWithRetryAsync(
@@ -887,7 +914,7 @@ public sealed partial class FinalDispatchHandler(
 	[RequiresUnreferencedCode("Action fast-path dispatch uses reflection for typed result construction.")]
 	[RequiresDynamicCode("Action fast-path dispatch uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleLocalActionFastPathSlowAsync(
-		Task publishTask,
+		ValueTask<BusReply> send,
 		IMessageBus localBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision,
@@ -895,12 +922,12 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateActionDispatchResult(
+			var reply = await send.ConfigureAwait(false);
+			return reply.Failure ?? CreateActionDispatchResult(
 				context,
 				routingDecision,
 				actionResultType,
-				hadContextResultBeforeDispatch: false);
+				reply.Response);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
 		{
@@ -924,17 +951,12 @@ public sealed partial class FinalDispatchHandler(
 
 			async Task<IMessageResult> ExecuteLocalAsync(CancellationToken ct)
 			{
-				var hasContextResult = HasContextResult(context);
-				if (!hasContextResult)
-				{
-					await localBus.PublishAsync(action, context, ct).ConfigureAwait(false);
-				}
-
-				return CreateActionDispatchResult(
+				var reply = await SendActionAsync(localBus, action, context, ct).ConfigureAwait(false);
+				return reply.Failure ?? CreateActionDispatchResult(
 					context,
 					routingDecision,
 					actionResultType,
-					hasContextResult);
+					reply.Response);
 			}
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -966,7 +988,7 @@ public sealed partial class FinalDispatchHandler(
 					return HandleLocalEventFastPathSlowAsync(publishTask, localBus, context, routingDecision);
 				}
 
-				return new ValueTask<IMessageResult>(CreateSuccessResult(context, routingDecision));
+				return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
 			}
 
 			return HandleLocalEventFastPathWithRetryAsync(localBus, dispatchEvent, context, routingDecision, cancellationToken);
@@ -978,15 +1000,14 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	private async ValueTask<IMessageResult> HandleLocalEventFastPathSlowAsync(
-		Task publishTask,
+		ValueTask<IMessageResult> publishTask,
 		IMessageBus localBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision)
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
 		{
@@ -1007,8 +1028,7 @@ public sealed partial class FinalDispatchHandler(
 
 			async Task<IMessageResult> ExecuteLocalAsync(CancellationToken ct)
 			{
-				await localBus.PublishAsync(dispatchEvent, context, ct).ConfigureAwait(false);
-				return CreateSuccessResult(context, routingDecision);
+				return SuccessOrFailure(await localBus.PublishAsync(dispatchEvent, context, ct).ConfigureAwait(false), context, routingDecision);
 			}
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -1054,7 +1074,7 @@ public sealed partial class FinalDispatchHandler(
 					return HandleLocalDocumentFastPathSlowAsync(publishTask, localBus, context, routingDecision);
 				}
 
-				return new ValueTask<IMessageResult>(CreateSuccessResult(context, routingDecision));
+				return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
 			}
 
 			return HandleLocalDocumentFastPathWithRetryAsync(localBus, document, context, routingDecision, cancellationToken);
@@ -1066,15 +1086,14 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	private async ValueTask<IMessageResult> HandleLocalDocumentFastPathSlowAsync(
-		Task publishTask,
+		ValueTask<IMessageResult> publishTask,
 		IMessageBus localBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision)
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
 		{
@@ -1095,8 +1114,7 @@ public sealed partial class FinalDispatchHandler(
 
 			async Task<IMessageResult> ExecuteLocalAsync(CancellationToken ct)
 			{
-				await localBus.PublishAsync(document, context, ct).ConfigureAwait(false);
-				return CreateSuccessResult(context, routingDecision);
+				return SuccessOrFailure(await localBus.PublishAsync(document, context, ct).ConfigureAwait(false), context, routingDecision);
 			}
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -1173,22 +1191,19 @@ public sealed partial class FinalDispatchHandler(
 
 				if (useNoOpPolicy)
 				{
-					var hasContextResult = HasContextResult(context);
-					if (!hasContextResult)
+					var send = SendActionAsync(resolvedBus, action, context, cancellationToken);
+					if (!send.IsCompletedSuccessfully)
 					{
-						var publishTask = resolvedBus.PublishAsync(action, context, cancellationToken);
-						if (!publishTask.IsCompletedSuccessfully)
-						{
-							return HandleSingleTargetActionSlowAsync(
-								publishTask, resolvedBus, context, routingDecision, actionResultType);
-						}
+						return HandleSingleTargetActionSlowAsync(
+							send, resolvedBus, context, routingDecision, actionResultType);
 					}
 
-					return new ValueTask<IMessageResult>(CreateActionDispatchResult(
+					var reply = send.Result;
+					return new ValueTask<IMessageResult>(reply.Failure ?? CreateActionDispatchResult(
 						context,
 						routingDecision,
 						actionResultType,
-						hasContextResult));
+						reply.Response));
 				}
 
 				return HandleSingleTargetActionWithRetryAsync(
@@ -1205,7 +1220,7 @@ public sealed partial class FinalDispatchHandler(
 						return HandleSingleTargetEventSlowAsync(publishTask, resolvedBus, context, routingDecision);
 					}
 
-					return new ValueTask<IMessageResult>(CreateSuccessResult(context, routingDecision));
+					return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
 				}
 
 				return HandleSingleTargetEventWithRetryAsync(
@@ -1222,7 +1237,7 @@ public sealed partial class FinalDispatchHandler(
 						return HandleSingleTargetDocumentSlowAsync(publishTask, resolvedBus, context, routingDecision);
 					}
 
-					return new ValueTask<IMessageResult>(CreateSuccessResult(context, routingDecision));
+					return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
 				}
 
 				return HandleSingleTargetDocumentWithRetryAsync(
@@ -1267,7 +1282,7 @@ public sealed partial class FinalDispatchHandler(
 	[RequiresUnreferencedCode("Action dispatch result uses reflection for typed result construction.")]
 	[RequiresDynamicCode("Action dispatch result uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleSingleTargetActionSlowAsync(
-		Task publishTask,
+		ValueTask<BusReply> send,
 		IMessageBus resolvedBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision,
@@ -1275,8 +1290,8 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateActionDispatchResult(context, routingDecision, actionResultType, hadContextResultBeforeDispatch: false);
+			var reply = await send.ConfigureAwait(false);
+			return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, actionResultType, reply.Response);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1301,13 +1316,8 @@ public sealed partial class FinalDispatchHandler(
 
 			async Task<IMessageResult> ExecuteActionAsync(CancellationToken ct)
 			{
-				var hasContextResult = HasContextResult(context);
-				if (!hasContextResult)
-				{
-					await resolvedBus.PublishAsync(action, context, ct).ConfigureAwait(false);
-				}
-
-				return CreateActionDispatchResult(context, routingDecision, actionResultType, hasContextResult);
+				var reply = await SendActionAsync(resolvedBus, action, context, ct).ConfigureAwait(false);
+				return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, actionResultType, reply.Response);
 			}
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
@@ -1317,15 +1327,14 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	private async ValueTask<IMessageResult> HandleSingleTargetEventSlowAsync(
-		Task publishTask,
+		ValueTask<IMessageResult> publishTask,
 		IMessageBus resolvedBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision)
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1343,10 +1352,11 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
+			IMessageResult? published = null;
 			await policy.ExecuteAsync(
-				ct => resolvedBus.PublishAsync(dispatchEvent, context, ct),
+				async ct => { published = await resolvedBus.PublishAsync(dispatchEvent, context, ct).ConfigureAwait(false); },
 				cancellationToken).ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(published!, context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1355,15 +1365,14 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	private async ValueTask<IMessageResult> HandleSingleTargetDocumentSlowAsync(
-		Task publishTask,
+		ValueTask<IMessageResult> publishTask,
 		IMessageBus resolvedBus,
 		IMessageContext context,
 		RoutingDecision? routingDecision)
 	{
 		try
 		{
-			await publishTask.ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1381,10 +1390,11 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
+			IMessageResult? published = null;
 			await policy.ExecuteAsync(
-				ct => resolvedBus.PublishAsync(document, context, ct),
+				async ct => { published = await resolvedBus.PublishAsync(document, context, ct).ConfigureAwait(false); },
 				cancellationToken).ConfigureAwait(false);
-			return CreateSuccessResult(context, routingDecision);
+			return SuccessOrFailure(published!, context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{

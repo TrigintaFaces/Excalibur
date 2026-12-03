@@ -117,6 +117,7 @@ public static class InboxPipelineExtensions
 	/// </remarks>
 	private static void RegisterMiddlewareDependencies(IDispatchBuilder builder)
 	{
+		_ = builder.Services.AddMetrics();
 		builder.Services.TryAddSingleton<IInMemoryDeduplicator, InMemoryDeduplicator>();
 
 		// The middleware reads IOptions<InboxConfigurationOptions>, but every route that configures the

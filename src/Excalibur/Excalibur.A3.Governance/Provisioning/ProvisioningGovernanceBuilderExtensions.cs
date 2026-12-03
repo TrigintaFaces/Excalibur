@@ -68,10 +68,6 @@ public static class ProvisioningGovernanceBuilderExtensions
 	/// <param name="provisioningConfiguration">The configuration section to bind to <see cref="ProvisioningOptions"/>.</param>
 	/// <param name="jitConfiguration">The configuration section to bind to <see cref="JitAccessOptions"/>.</param>
 	/// <returns>The <see cref="IGovernanceBuilder"/> for fluent chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated binding.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
 	public static IGovernanceBuilder AddProvisioning(
 		this IGovernanceBuilder builder,
 		IConfiguration provisioningConfiguration,

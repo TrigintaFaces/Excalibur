@@ -13,7 +13,7 @@ namespace Excalibur.LeaderElection.Redis;
 
 /// <summary>Redis election with tenure-unique ownership and a monotonic local deadline.</summary>
 /// <remarks>Uses tenure-specific ownership proofs and joins owned operations before remote cleanup.</remarks>
-public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposable
+public sealed partial class RedisLeaderElection : ILeaderElection, IFencingTokenFloor, IAsyncDisposable
 {
     private static readonly System.Buffers.SearchValues<char> OwnerHexCharacters = System.Buffers.SearchValues.Create("0123456789ABCDEF");
     private readonly Lock _runGate = new();
@@ -29,6 +29,14 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
     private StartSlot? _slot;
     private volatile bool _disposed;
     private Task? _disposal;
+
+    // Test seam: runs after a successful claim, before the claim's acquisition completes.
+    internal Func<CancellationToken, Task>? AfterClaimForTesting { get; set; }
+
+    // Set when the built-in provider shares this connection: the claim and the mint are then one script.
+    private readonly RedisFencingTokenProvider? _claimMint;
+
+    internal bool MintsInTheClaim => _claimMint is not null;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="RedisLeaderElection"/> class.
@@ -56,6 +64,7 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
         _timeProvider = timeProvider ?? TimeProvider.System;
         _failureClassifier = context?.FailureClassifier;
         _fencingTokenProvider = context?.FencingTokenProvider;
+        _claimMint = _fencingTokenProvider is RedisFencingTokenProvider native && ReferenceEquals(native.Multiplexer, _redis) ? native : null;
         var validation = new LeaderElectionOptionsValidator().Validate(null, _options);
         if (validation.Failed) { throw new OptionsValidationException(nameof(LeaderElectionOptions), typeof(LeaderElectionOptions), validation.Failures); }
         CandidateId = LeaderCandidateIdentity.Resolve(_options.InstanceId);
@@ -159,6 +168,11 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
         }
     }
 
+    /// <inheritdoc />
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+        // Raised while this tenure still holds the lock, so no competing acquisition mints meanwhile.
+        _fencingTokenProvider?.AdvanceTokenAsync(_lockKey, observedHighWater, cancellationToken) ?? ValueTask.FromResult(false);
+
     /// <inheritdoc/>
     public Task StopAsync(CancellationToken cancellationToken)
     {
@@ -240,21 +254,7 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
                 catch (InvalidOperationException) when (run.StopRequested) { break; }
                 var start = _timeProvider.GetTimestamp();
                 // Refused only when a stop already sealed the latch; the stop arm below reports it.
-                _ = attempt.Acquire.TryLaunch(async () =>
-                {
-                    attempt.Acquired = await _redis.GetDatabase().StringSetAsync(_lockKey, attempt.Owner,
-                        _options.LeaseDuration, When.NotExists).ConfigureAwait(false);
-                    if (!attempt.Acquired)
-                    {
-                        var holder = await _redis.GetDatabase().StringGetAsync(_lockKey).ConfigureAwait(false);
-                        attempt.OtherLeader = holder.HasValue ? DecodeDisplayIdentity(holder.ToString()) : null;
-                    }
-                    if (attempt.Acquired && _fencingTokenProvider is not null)
-                    {
-                        attempt.Fence = await FencingTokenMinting.MintWithRetryAsync(_fencingTokenProvider,
-                            _lockKey, run.Stop.Token, FencingTokenMintMaxAttempts).ConfigureAwait(false);
-                    }
-                });
+                _ = attempt.Acquire.TryLaunch(() => AcquireAsync(run, attempt));
                 try
                 {
                     await attempt.Acquire.Completion.ConfigureAwait(false);
@@ -335,8 +335,7 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
                     }
                 }
                 run.Kernel.Retire(generation, run.Stop.IsCancellationRequested ? "stopped" : "tenure ended");
-                await run.Kernel.RetirementTask.ConfigureAwait(false);
-                run.Kernel.CompleteRetirement(generation);
+                await run.Kernel.SettleRetirementAsync(generation, run.StopRequested || run.Stop.IsCancellationRequested).ConfigureAwait(false);
                 await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
                 await LeaderElectionDelay.WaitFromAsync(cadenceStart, _options.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);
             }
@@ -349,6 +348,42 @@ public sealed partial class RedisLeaderElection : ILeaderElection, IAsyncDisposa
             _ = BeginStop(run.Slot); // another task owns the join; the actor never joins itself.
         }
         finally { run.Initial.TrySetResult(); }
+    }
+
+    private async Task AcquireAsync(Run run, Attempt attempt)
+    {
+        var atomic = false;
+        if (_claimMint is { } claimMint)
+        {
+            try
+            {
+                attempt.Fence = await claimMint.ClaimAndIssueTokenAsync(_redis.GetDatabase(), _lockKey,
+                    attempt.Owner, _options.LeaseDuration).ConfigureAwait(false);
+                attempt.Acquired = attempt.Fence is not null;
+                atomic = true;
+            }
+            catch (FencingTokenExhaustedException)
+            {
+                attempt.Acquired = true; // the script claimed, could not mint, and gave the key back
+                throw;
+            }
+        }
+        if (!atomic)
+        {
+            attempt.Acquired = await _redis.GetDatabase().StringSetAsync(_lockKey, attempt.Owner,
+                _options.LeaseDuration, When.NotExists).ConfigureAwait(false);
+        }
+        if (!attempt.Acquired)
+        {
+            var holder = await _redis.GetDatabase().StringGetAsync(_lockKey).ConfigureAwait(false);
+            attempt.OtherLeader = holder.HasValue ? DecodeDisplayIdentity(holder.ToString()) : null;
+        }
+        if (attempt.Acquired && AfterClaimForTesting is { } afterClaim) { await afterClaim(run.Stop.Token).ConfigureAwait(false); }
+        if (attempt.Acquired && !atomic && _fencingTokenProvider is not null)
+        {
+            attempt.Fence = await FencingTokenMinting.MintWithRetryAsync(_fencingTokenProvider,
+                _lockKey, run.Stop.Token, FencingTokenMintMaxAttempts).ConfigureAwait(false);
+        }
     }
 
     private async Task RetireAsync(Run run, RenewalTenureDeadline.Retirement retirement)

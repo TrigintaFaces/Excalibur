@@ -234,7 +234,7 @@ public sealed class NonVacuousErasureVerificationShould
         };
 
         A.CallTo(() => _auditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-            .Returns<IReadOnlyList<AuditEvent>>([completionEvent]);
+            .Returns(new AuditPage([completionEvent], null));
     }
 
     private ErasureVerificationService CreateService(ErasureOptions options) =>

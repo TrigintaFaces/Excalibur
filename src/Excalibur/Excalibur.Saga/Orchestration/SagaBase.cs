@@ -6,6 +6,7 @@ using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.Abstractions;
 using Excalibur.Saga.Diagnostics;
+using Excalibur.Saga.Telemetry;
 
 using Microsoft.Extensions.Logging;
 
@@ -49,6 +50,18 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// <value>The timeout store, or null if timeouts are not configured.</value>
 	protected internal ISagaTimeoutStore? TimeoutStore { get; set; }
 
+	// The clock timeouts are scheduled on; the coordinator supplies the host's TimeProvider.
+	private TimeProvider _clock = TimeProvider.System;
+
+	/// <summary>
+	/// Supplies the registered timeout store, when the saga did not set one itself, and the host's clock.
+	/// </summary>
+	internal void AttachTimerServices(IServiceProvider services)
+	{
+		TimeoutStore ??= services.GetService(typeof(ISagaTimeoutStore)) as ISagaTimeoutStore;
+		_clock = services.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
+	}
+
 	/// <summary>
 	/// Gets the message dispatcher used to flush the buffered commands and events after the saga state is
 	/// persisted. Private by design: a saga subclass cannot reach the dispatcher, so it can ONLY emit
@@ -72,6 +85,18 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// and handing it over makes the dependency visible instead of implicit.
 	/// </summary>
 	internal IMessageContext? HandlingContext { get; set; }
+
+	/// <summary>
+	/// Leaves on the context this saga is handling under the fact that it declined the event, for the
+	/// saga middleware, which owns the dispatch result and reports the dispatch as unsuccessful.
+	/// </summary>
+	internal void MarkEventDeclined()
+	{
+		if (HandlingContext is { } context)
+		{
+			context.Items[SagaHandlingMiddleware.DeclinedItemKey] = true;
+		}
+	}
 
 	// Save-then-dispatch buffer: commands/events emitted during HandleAsync are queued here with
 	// their saga-correlated context and dispatched by the coordinator ONLY after SaveAsync succeeds, in emit
@@ -169,7 +194,7 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 		cancellationToken.ThrowIfCancellationRequested();
 
 		var timeoutId = Guid.NewGuid().ToString();
-		var now = DateTimeOffset.UtcNow;
+		var now = _clock.GetUtcNow();
 
 		var timeout = new SagaTimeout(
 			TimeoutId: timeoutId,
@@ -300,11 +325,26 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// that half lives in the persisted state. Keeping them apart is what lets a saga reloaded in a fresh
 	/// process still know what it owes without anyone having to serialize a delegate.
 	/// </para>
+	/// <para>
+	/// A step whose compensating action is declared, by <c>[SagaCompensation]</c> or through
+	/// <see cref="DeclareSteps"/>, cannot also have one registered here: the saga is refused with an
+	/// <see cref="InvalidOperationException"/> the first time its steps or compensations are used.
+	/// </para>
 	/// </remarks>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when <paramref name="stepName"/> already has a declared compensating action.
+	/// </exception>
 	protected void RegisterCompensation(string stepName, Func<CancellationToken, Task> compensate)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(stepName);
 		ArgumentNullException.ThrowIfNull(compensate);
+
+		// One step, one way of declaring its undo. Replacing a declared action here would make which of
+		// the two runs depend on the order they were read in.
+		if (_declaredCompensations?.Contains(stepName) == true)
+		{
+			throw DeclaredBothWays(stepName);
+		}
 
 		_compensations[stepName] = compensate;
 	}
@@ -329,7 +369,8 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	}
 
 	/// <summary>
-	/// Runs every owed compensating action, most recent step first, and clears the obligation.
+	/// Runs every owed compensating action, most recent step first, and discharges each obligation whose
+	/// action succeeded.
 	/// </summary>
 	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
 	/// <returns>A task representing the asynchronous operation.</returns>
@@ -350,7 +391,7 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// available outcome: the obligation is cleared, the committed work stays, and nothing downstream can
 	/// tell that apart from a saga that compensated cleanly. The reachable cause is a saga edited so a step
 	/// still records an obligation its constructor no longer registers, which is a code defect and is
-	/// surfaced as one.
+	/// surfaced as one. That step and every step not yet attempted stay owed.
 	/// </para>
 	/// <para>
 	/// <b>One failing action does not strand the rest.</b> Every owed action is attempted, failures are
@@ -360,60 +401,137 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// <para>
 	/// Commands and events emitted through <see cref="SendCommandAsync{TCommand}"/> and
 	/// <see cref="PublishEventAsync{TEvent}"/> use the saga's buffered save-then-dispatch path. Direct
-	/// external calls made by an action do not acquire that persistence boundary. Pending obligations are
-	/// taken from the in-memory state before actions run; this method does not provide automatic durable
-	/// retry of failed compensations. The host must preserve or reconstruct retry obligations and use
-	/// idempotent actions when recovering from failures or crashes.
+	/// external calls made by an action do not acquire that persistence boundary.
+	/// </para>
+	/// <para>
+	/// <b>The first pass is recorded before it acts.</b> When the saga runs through the coordinator on the
+	/// ordinary state-only profile, the state is saved, marked as compensating and with every obligation
+	/// still on it, before the first action runs. If that save is refused, the refusal propagates and no
+	/// action has run.
+	/// </para>
+	/// <para>
+	/// <b>An obligation leaves the state only when its action succeeded.</b> After a pass, the state owes
+	/// exactly the actions that have not yet succeeded, in their original order, and the coordinator saves
+	/// that state even when the pass ends in failure, before the failure propagates. A later pass, on a
+	/// redelivery or a later event, therefore runs only what is still owed. Compensating actions are
+	/// <b>at-least-once and must be idempotent</b>: an action that succeeded is run again if the process
+	/// stops, or the save is refused, before the state recording its success is stored.
 	/// </para>
 	/// </remarks>
 	protected async Task CompensateAsync(CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 
-		var owed = State.TakePendingCompensations();
-		if (owed.Count == 0)
+		// Declared compensating actions are looked up in the same place as registered ones.
+		_ = EnsureStepsDeclared();
+
+		if (State.PendingCompensations.Count == 0)
 		{
 			return;
 		}
 
-		List<Exception>? failures = null;
-
-		foreach (var stepName in owed)
+		// THE FACT THAT COMPENSATION STARTED IS STORED BEFORE THE FIRST ACTION RUNS. From here on the step
+		// runner only continues what is owed and never runs a forward step, in this process or any other.
+		// Recording it only in memory would leave that to the save after the handler returns, and a
+		// handler that then throws, declines, is cancelled or loses its process would reload a state that
+		// says no undo ever ran and run the forward steps again on top of the work just undone.
+		//
+		// If the save is refused, by a version conflict for instance, the failure propagates from here and
+		// no action has run.
+		if (!State.CompensationStarted)
 		{
-			if (!_compensations.TryGetValue(stepName, out var compensate))
-			{
-				throw new InvalidOperationException(
-					$"Saga '{State.SagaId}' owes a compensating action for step '{stepName}', but no action "
-					+ "is registered for that name on this instance, so the work that step committed has no "
-					+ "reachable undo. Register it with RegisterCompensation in the saga's constructor, "
-					+ "using the same name passed to RecordPendingCompensation.");
-			}
+			State.CompensationStarted = true;
 
-			try
+			if (StateCheckpoint is { } checkpoint)
 			{
-				await compensate(cancellationToken).ConfigureAwait(false);
-			}
-			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-			{
-				throw;
-			}
-#pragma warning disable CA1031 // Every owed action is attempted; the aggregate is thrown below.
-			catch (Exception ex)
-#pragma warning restore CA1031
-			{
-				(failures ??= []).Add(ex);
+				await checkpoint(cancellationToken).ConfigureAwait(false);
 			}
 		}
+
+		var owed = State.TakePendingCompensations();
+
+		List<Exception>? failures = null;
+
+		// What has not succeeded yet, newest first. Whatever is left in it when this method exits, by any
+		// route, is put back on the state: an obligation is discharged by its action succeeding and by
+		// nothing else, so a failure, a cancellation or a missing registration leaves it owed.
+		var unsettled = new List<string>(owed);
+
+		try
+		{
+			foreach (var stepName in owed)
+			{
+				if (!_compensations.TryGetValue(stepName, out var compensate))
+				{
+					throw new InvalidOperationException(
+						$"Saga '{State.SagaId}' owes a compensating action for step '{stepName}', but no action "
+						+ "is registered for that name on this instance, so the work that step committed has no "
+						+ "reachable undo. Register it with RegisterCompensation in the saga's constructor, "
+						+ "using the same name passed to RecordPendingCompensation.");
+				}
+
+				try
+				{
+					await compensate(cancellationToken).ConfigureAwait(false);
+					_ = unsettled.Remove(stepName);
+				}
+				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+				{
+					throw;
+				}
+#pragma warning disable CA1031 // Every owed action is attempted; the aggregate is thrown below.
+				catch (Exception ex)
+#pragma warning restore CA1031
+				{
+					(failures ??= []).Add(ex);
+				}
+			}
+		}
+		finally
+		{
+			// Oldest first, which is the order the state records them in.
+			for (var i = unsettled.Count - 1; i >= 0; i--)
+			{
+				State.RecordPendingCompensation(unsettled[i]);
+			}
+
+			CompensationUnsettled = unsettled.Count != 0;
+		}
+
+		// THE COMPENSATED METRIC, recorded HERE and deliberately BEFORE the failure check below.
+		// Every owed action was attempted, so a compensation pass HAS run whether or not each individual
+		// undo succeeded -- a partial failure is a separate signal, carried by the aggregate thrown
+		// below. Recording it after the throw would leave the counter silent for exactly the
+		// compensations an operator most needs to see.
+		//
+		// It is recorded only when there was something to undo: the empty case returns early above, so a
+		// saga that completed cleanly never increments this.
+		SagaMetrics.RecordSagaCompensated(GetType().Name);
 
 		if (failures is not null)
 		{
 			throw new AggregateException(
 				$"Saga '{State.SagaId}' failed to run {failures.Count} of {owed.Count} compensating "
-				+ "actions. Every action was attempted, and the state no longer records them as owed, so a "
-				+ "retry must be driven by the host rather than by reloading the saga.",
+				+ "actions. Every action was attempted. The actions that failed are still recorded as owed, "
+				+ "and a later compensation pass runs only those.",
 				failures);
 		}
 	}
+
+	/// <summary>
+	/// Gets a value indicating whether the most recent compensation pass on this instance left an
+	/// obligation owed. The coordinator reads it to save that state before the failure propagates.
+	/// </summary>
+	internal bool CompensationUnsettled { get; private set; }
+
+	/// <summary>
+	/// Gets or sets the save the saga's driver supplies for use while a handler is still running: it
+	/// stores the state as it stands and applies what the handler has buffered so far. The step runner
+	/// calls it before each declared step, and a compensation pass calls it before its first action.
+	/// <see langword="null"/> when the saga is constructed and driven directly, in which case whoever
+	/// drives it owns every save.
+	/// </summary>
+	internal Func<CancellationToken, Task>? StateCheckpoint { get; set; }
 
 	private readonly Dictionary<string, Func<CancellationToken, Task>> _compensations =
 		new(StringComparer.Ordinal);
@@ -507,6 +625,13 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
     internal SagaTimerIntent[] CaptureOrdinaryTimerIntents() => _pendingTimerIntents.ToArray();
 
     internal void ClearOrdinaryTimerIntents() => _pendingTimerIntents.Clear();
+
+    /// <summary>
+    /// Records that the timer whose delivery is being handled has been consumed: a Cancel intent committed with
+    /// the handler's state, so the receiver stops reporting that delivery current and can drop its authority.
+    /// </summary>
+    internal void ConsumeDeliveredTimeout(string timeoutId) =>
+        _pendingTimerIntents.Add(new SagaTimerIntent(SagaTimerAction.Cancel, timeoutId, null));
 
 	internal async Task FlushPendingTimerIntentsAsync(CancellationToken cancellationToken)
 	{

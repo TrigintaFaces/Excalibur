@@ -266,12 +266,12 @@ public class AotPathPipelineBenchmarks
 
         public void SetContext(IMessageContext context) => Context = context;
 
-        public Task HandleAsync(PipelineBenchCommand command, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(PipelineBenchCommand command, IMessageContext messageContext, CancellationToken cancellationToken)
         {
             var context = Context ?? throw new InvalidOperationException("Handler did not receive the message context.");
             context.Items["benchmark-handler"] = true;
             _ = command.OrderId;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 

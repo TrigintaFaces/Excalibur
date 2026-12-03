@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
+
 using Excalibur.Data.DynamoDb.Projections;
 using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
-
-#pragma warning disable IL2091 // DI registration methods create stores with DynamicallyAccessedMembers-annotated TProjection; consumer types are preserved by the store contract
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -29,7 +29,8 @@ public static class DynamoDbProjectionStoreExtensions
 	/// delegate's. Validation is registered against the same name — validation attached to the unnamed
 	/// instance does not validate a named one.
 	/// </remarks>
-	public static IServiceCollection AddDynamoDbProjectionStore<TProjection>(
+	public static IServiceCollection AddDynamoDbProjectionStore<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] TProjection>(
 		this IServiceCollection services,
 		Action<DynamoDbProjectionStoreOptions>? configure = null)
 		where TProjection : class

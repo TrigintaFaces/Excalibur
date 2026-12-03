@@ -99,20 +99,28 @@ public record OutboxMessage : IOutboxMessage
 	/// This is the canonical conversion: provider outbox stores route their stage paths through it rather than
 	/// re-inlining the bare constructor (which omits <see cref="TenantId"/>). It owns the common-field mapping
 	/// (id, type, headers, payload, created-at, tenant).
+	/// <para>
+	/// Where reflection-based serialization is unavailable (a trimmed or Native AOT host), the headers are
+	/// written through generated JSON metadata, which covers values of type
+	/// <c>string</c>, <c>bool</c>, <c>byte</c>, <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
+	/// <c>decimal</c>, <c>Guid</c>, <c>DateTime</c>, <c>DateTimeOffset</c>, <c>JsonElement</c> and <c>null</c>.
+	/// A value of any other type throws <see cref="NotSupportedException"/> naming the type.
+	/// </para>
 	/// </remarks>
 	/// <param name="message">The outbound message to convert.</param>
 	/// <returns>An outbox message carrying the outbound message's id, type, headers, payload, and tenant.</returns>
+	/// <exception cref="ArgumentException">
+	/// The message's tenant identifier carries leading or trailing whitespace. It is refused rather than
+	/// trimmed, because trimming would stage the message under a different tenant.
+	/// </exception>
 	public static OutboxMessage FromOutboundMessage(Excalibur.Dispatch.OutboundMessage message)
 	{
 		ArgumentNullException.ThrowIfNull(message);
 
-#pragma warning disable IL2026, IL3050 // Serialization/reflection inherently not AOT-safe
-		var headersJson = System.Text.Json.JsonSerializer.Serialize(
-			message.Headers ?? new System.Collections.Generic.Dictionary<string, object>(System.StringComparer.Ordinal),
-			Excalibur.Dispatch.EventSerializationDefaults.Canonical);
-#pragma warning restore IL2026, IL3050
-
-		return FromOutboundMessage(message, headersJson);
+		return FromOutboundMessage(
+			message,
+			OutboxHeaderJsonWriter.Serialize(
+				message.Headers ?? new System.Collections.Generic.Dictionary<string, object>(System.StringComparer.Ordinal)));
 	}
 
 	// Both generated and legacy metadata paths use one envelope mapping so tenant, timing and
@@ -121,6 +129,12 @@ public record OutboxMessage : IOutboxMessage
 	{
 		ArgumentNullException.ThrowIfNull(message);
 		ArgumentNullException.ThrowIfNull(headersJson);
+
+		// ADMISSION, not read-back: this conversion is the one mapping every relational staging path goes
+		// through, so it is where a message is refused entry to the outbox. The tenant on an outbound
+		// message is a plain settable property, so nothing earlier has necessarily judged it. A padded
+		// identifier is refused rather than trimmed; a blank one is the untenanted partition and passes.
+		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(message.TenantId, nameof(message));
 
 		return new OutboxMessage(
 			message.Id,
@@ -132,6 +146,7 @@ public record OutboxMessage : IOutboxMessage
 			TenantId = message.TenantId,
 			LastError = message.LastError,
 			Attempts = message.RetryCount,
+			DeliveryCount = message.DeliveryCount,
 			Destination = message.Destination,
 			CorrelationId = message.CorrelationId,
 			CausationId = message.CausationId,
@@ -190,6 +205,13 @@ public record OutboxMessage : IOutboxMessage
 	/// </summary>
 	/// <value>The current <see cref="Attempts"/> value.</value>
 	public int Attempts { get; set; }
+
+	/// <summary>
+	/// Gets or sets how many times the message has been claimed for delivery, including the claim that returned it.
+	/// </summary>
+	/// <remarks>Counts every claim, unlike <see cref="Attempts"/>, which counts recorded failures.</remarks>
+	/// <value>The number of claims, or <c>0</c> when the store does not count them.</value>
+	public int DeliveryCount { get; set; }
 
 	/// <summary>Gets the persisted failure information used to resume a pending recovery disposition.</summary>
 	/// <value>The last recorded failure, or null before a failure is recorded.</value>

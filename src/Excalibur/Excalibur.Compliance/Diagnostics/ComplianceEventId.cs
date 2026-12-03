@@ -299,6 +299,9 @@ internal static class ComplianceEventId
 	/// <summary>Key rotation already in progress.</summary>
 	public const int KeyRotationAlreadyInProgress = 92556;
 
+	/// <summary>An overdue key is no longer retried by automatic rotation.</summary>
+	public const int KeyRotationRetriesExhausted = 92557;
+
 	// ========================================
 	// 92600-92699: Cloud Provider Compliance
 	// ========================================
@@ -351,6 +354,18 @@ internal static class ComplianceEventId
 	/// evidence of it does not.
 	/// </summary>
 	public const int ErasurePartialCertificateNotWritten = 92975;
+
+	/// <summary>
+	/// The erasure audit trail could not be written. The erasure itself stands: its keys are destroyed
+	/// and its certificate is signed, and only the audit-log half of the evidence is missing.
+	/// </summary>
+	public const int ErasureAuditTrailNotWritten = 92979;
+
+	/// <summary>
+	/// An erasure's completion was recorded and its certificate could not be written afterwards. The completion
+	/// stands, and the certificate can be regenerated from it under the recorded id.
+	/// </summary>
+	public const int ErasureCompletionCertificateNotWritten = 92980;
 
 	/// <summary>
 	/// A certificate was issued carrying a claim nobody established. The document is still evidence of what
@@ -541,6 +556,9 @@ internal static class ComplianceEventId
 	/// <summary>This instance could not record its retention declarations, so the record is incomplete.</summary>
 	public const int ErasureRetentionAdvanceFailed = 92779;
 
+	/// <summary>An erasure proceeded with no deployment-wide retention record over a store other processes can share.</summary>
+	public const int ErasureRetentionRecordAbsent = 92805;
+
 	/// <summary>Data inventory discovery started.</summary>
 	public const int DataInventoryDiscoveryStarted = 92770;
 
@@ -703,6 +721,9 @@ internal static class ComplianceEventId
 
 	/// <summary>A key was created but its mint confirmation could not be recorded.</summary>
 	public const int CryptoShreddingMintConfirmationNotRecorded = 92842;
+
+	/// <summary>An erasure store can seal a data subject, and this host's erasures will not use the seal.</summary>
+	public const int ErasureSubjectSealNotInUse = 92844;
 
 	/// <summary>An erasure stopped, and the terminal outcome could not be recorded against the request.</summary>
 	public const int ErasureOutcomeNotRecorded = 92843;

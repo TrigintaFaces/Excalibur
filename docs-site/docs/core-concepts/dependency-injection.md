@@ -63,7 +63,7 @@ When using `AddHandlersFromAssembly`, handlers are **automatically registered wi
 
 ```csharp
 // All handler types are scanned and registered automatically:
-// - IDispatchHandler<>, IActionHandler<>, IActionHandler<,>
+// - IActionHandler<>, IActionHandler<,>
 // - IEventHandler<>, IDocumentHandler<>
 // - IStreamingDocumentHandler<,>, IStreamConsumerHandler<>
 // - IStreamTransformHandler<,>, IProgressDocumentHandler<>
@@ -124,6 +124,33 @@ looking at the lifetime you registered it with — so a transient handler that d
 still gets a scope, in every host. Register a lifetime explicitly only when you want one for a reason of
 your own; the default exists so the framework does not impose the most restrictive option on a consumer
 who expressed no preference.
+
+### An Explicit Lifetime Is Honoured Whatever Order You Register In
+
+`AddDispatch()` scans your assemblies and registers every handler it finds, so a handler you never name is
+still resolvable. When you *do* name a lifetime, yours is the one that counts — and it does not matter
+whether you named it before or after `AddDispatch()`:
+
+```csharp
+// These two are equivalent. Both give you a singleton handler.
+services.AddDispatch();
+services.AddActionHandler<PlaceOrder, OrderId, PlaceOrderHandler>(ServiceLifetime.Singleton);
+
+services.AddActionHandler<PlaceOrder, OrderId, PlaceOrderHandler>(ServiceLifetime.Singleton);
+services.AddDispatch();
+```
+
+Registering the handler **yourself** wins over both — including a configured instance, which is kept as-is
+rather than replaced by type activation:
+
+```csharp
+services.AddSingleton(new PlaceOrderHandler(myExpensiveClient));
+services.AddDispatch();
+services.AddActionHandler<PlaceOrder, OrderId, PlaceOrderHandler>();  // your instance is preserved
+```
+
+The precedence is: **your own registration**, then **the lifetime you named here**, then **the scan's
+default of transient**.
 
 ### Lifetime Guidelines
 
@@ -186,16 +213,46 @@ Dispatch resolves handlers with the lifetime you registered. `Scoped` gives you 
 and `Singleton` gives you one for the process, exactly as `Microsoft.Extensions.DependencyInjection`
 defines them.
 
-There is one optimisation, and it applies only to `Transient`. A handler registered `Transient` that has
-no constructor dependencies and no instance state is indistinguishable from a shared instance — nothing
-can observe the difference except reference identity — so Dispatch may reuse one instance rather than
-activating a new one per dispatch. `Transient` is also the default, so a handler that got it by default
-has had no preference overridden. Disable this with:
+A handler you register as an instance, `services.AddSingleton<IActionHandler<PlaceOrder>>(myHandler)`, is
+that instance: Dispatch invokes it rather than constructing another.
+
+A handler that receives the message context on every dispatch — it implements `IMessageContextAware`, or
+has a settable `IMessageContext` property — holds that context as state, so it cannot be shared. Registered
+`Singleton` or as an instance, it is refused with an `InvalidOperationException` naming it, at host start or
+on the first dispatch. Register it `Transient`, or use the `context` parameter of `HandleAsync` instead
+of holding a context: a handler that only reads the parameter holds no per-message state and is safe as a
+`Singleton`. An action handler registered through a
+factory, `services.AddScoped<IActionHandler<PlaceOrder>>(sp => ...)`, is resolved through that factory with
+its lifetime. Event handlers may be registered as instances, one instance per handler type; a factory
+registration for an event handler is refused, because several handlers share one event interface and a
+factory names no type to tell them apart.
+
+There is one optional optimisation. It is **off by default**, and it applies only to `Transient`. Turn it
+on with:
 
 ```csharp
 dispatch.WithOptions(o =>
-    o.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = false);
+    o.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = true);
 ```
+
+With it on, a handler registered `Transient` that Dispatch can prove holds no per-message state is
+shared as one instance instead of being activated per dispatch. The proof is conservative, and a
+handler is shared only when all of these hold:
+
+- it does not receive the message context per dispatch (`IMessageContextAware` or a settable
+  `IMessageContext` property);
+- every constructor dependency is registered `Singleton`;
+- every instance field anywhere in its class hierarchy, base classes included, is `readonly` and holds an
+  immutable scalar, a `string`, or a service registered `Singleton`. A `readonly List<T>` is state, and so
+  is an auto-property declared on a base class.
+
+Under Native AOT the proof is not attempted and nothing is shared, because a field nothing references by
+reflection can be missing from the metadata the proof reads. Register a handler `Singleton` yourself when
+you know it is stateless.
+
+In an application published trimmed but not ahead-of-time compiled, the proof runs and is sound: the
+trimmer removes only fields that no code reads or writes, and such a field cannot hold per-message state.
+A published trimmed application confirms it, with stateful handlers isolated and a stateless one shared.
 
 Dispatch never applies this to `Scoped` or `Singleton`. Those are deliberate departures from the default,
 and `Scoped` in particular is what you choose when per-request isolation matters.
@@ -224,27 +281,25 @@ units.
 Inject services into handlers through constructor injection:
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IOrderRepository _repository;
     private readonly ILogger<CreateOrderHandler> _logger;
-    private readonly IMessageContextAccessor _contextAccessor;
 
     public CreateOrderHandler(
         IOrderRepository repository,
-        ILogger<CreateOrderHandler> logger,
-        IMessageContextAccessor contextAccessor)
+        ILogger<CreateOrderHandler> logger)
     {
         _repository = repository;
         _logger = logger;
-        _contextAccessor = contextAccessor;
     }
 
-    public async Task<Guid> HandleAsync(
+    public async ValueTask<Guid> HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
-        var correlationId = _contextAccessor.MessageContext?.CorrelationId;
+        var correlationId = context.CorrelationId;
         _logger.LogInformation(
             "Creating order for {CustomerId}, CorrelationId: {CorrelationId}",
             action.CustomerId,
@@ -525,6 +580,38 @@ builder.Services.AddExcalibur(excalibur =>
 });
 ```
 
+## Supplying Your Own Service Provider on a Context
+
+A dispatch carries an `IMessageContext`, and that context can carry its own `IServiceProvider` through
+`RequestServices` — a web host's per-request services, most commonly. When it does, handler activation has to
+decide which provider to use: the one on the context, or the application's root provider.
+
+The provider on the context is used first, and the root is the fallback. Only a context built without a
+provider (`new MessageContext()`) goes straight to the root:
+
+```csharp
+var context = new MessageContext(message, scope.ServiceProvider);
+await dispatcher.DispatchAsync<PlaceOrder, OrderId>(message, context, cancellationToken);
+```
+
+Scoped resolution works the way you would expect: a handler registered `Scoped`, and any scoped dependency
+it takes, is activated from the context's scope, and middleware and handler share one instance within a
+single dispatch.
+
+:::caution Implementing `IServiceProvider` yourself
+If you pass a **custom** `IServiceProvider` — your own implementation rather than one built by
+`Microsoft.Extensions.DependencyInjection` — it is attempted first, whatever it answers about itself. A
+custom provider that holds the handler activates it. One that does not hold the handler still works —
+activation falls back to the root provider — but the fallback costs a thrown-and-caught exception on
+**every dispatch**, because the only way to discover that the provider cannot supply the handler is to ask
+it for one and have the attempt fail. Implementing `IServiceProviderIsService` does not avoid that cost: the
+answer is not used to skip your provider, since a provider can decline to describe itself and still hold the
+handler. If your provider holds no handlers, leave it off the context and let the root activate them.
+
+A handler that takes a scoped dependency is not activated from a custom provider at all unless that
+provider is an `IServiceScope`; it runs in a scope created from the root provider.
+:::
+
 ## Common Services
 
 Dispatch registers these services automatically:
@@ -532,7 +619,7 @@ Dispatch registers these services automatically:
 | Service | Lifetime | Purpose |
 |---------|----------|---------|
 | `IDispatcher` | Singleton | Message dispatching (resolves scoped handlers from the active or a fresh scope) |
-| `IMessageContextAccessor` | Singleton | Access current message context (ambient via AsyncLocal) |
+| `IMessageContextAccessor` | Singleton | Access current message context (ambient via AsyncLocal). **Not registered by `AddDispatch()`**: call `services.AddMessageContextAccessor()` |
 | `IMessageContextFactory` | Singleton | Create new contexts |
 | `IPipelineProfileRegistry` | Singleton | Pipeline profile lookup |
 

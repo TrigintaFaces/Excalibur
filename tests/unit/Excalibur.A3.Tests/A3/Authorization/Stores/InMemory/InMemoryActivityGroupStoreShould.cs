@@ -42,7 +42,14 @@ public sealed class InMemoryActivityGroupStoreShould : UnitTestBase
 		var affected = await _sut.CreateActivityGroupAsync("tenant-1", "Orders", "View", _ct);
 
 		// Assert
-		affected.ShouldBe(0);
+		affected.ShouldBe(
+			0,
+			"IActivityGroupStore.CreateActivityGroupAsync states this postcondition for EVERY store: an "
+			+ "existing triple returns 0 and does not throw. This is a contract requirement rather than an "
+			+ "in-memory convenience -- the relational stores used to raise a provider exception here, so "
+			+ "store-agnostic code got a silent 0 in development and an unhandled exception in production. "
+			+ "The relational side of the same requirement is bound by "
+			+ "ActivityGroupStoreShippedSchemaShould.StoreTheSameTripleOnceAndReportThatTheSecondAddedNothing.");
 	}
 
 	[Fact]

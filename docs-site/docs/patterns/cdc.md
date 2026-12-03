@@ -549,8 +549,7 @@ public class OrderAntiCorruptionHandler : IDataChangeHandler
 
         if (domainEvent is not null)
         {
-            // Dispatch from within a handler; DispatchAsync auto-childs so causation/correlation
-            // identifiers propagate to the child message.
+            // A change handler is not running inside a dispatch, so this starts a new root message.
             await _dispatcher.DispatchAsync(domainEvent, ct);
         }
     }
@@ -1180,10 +1179,24 @@ services.AddCdcProcessor(cdc =>
 
 | Strategy | Description |
 |----------|-------------|
-| `Throw` | Throw an exception (default, requires manual intervention) |
-| `FallbackToEarliest` | Reset to earliest available position (may reprocess events) |
+| `Throw` | Throw an exception (requires manual intervention) |
+| `FallbackToEarliest` | Reset to earliest available position (may reprocess events). The default. |
 | `FallbackToLatest` | Skip to latest position (may lose unprocessed events) |
 | `InvokeCallback` | Call custom handler for advanced recovery logic |
+
+#### What each provider can honour
+
+The strategy is read from the shared CDC options, so the same `WithRecovery` call applies to every provider. What "earliest" can mean is a property of the source, so not every provider can honour every strategy:
+
+| Provider | Stale position | `FallbackToEarliest` | `FallbackToLatest` | `InvokeCallback` |
+|----------|----------------|----------------------|--------------------|------------------|
+| SQL Server | LSN outside the CDC retention window | earliest retained LSN | newest LSN | callback, then earliest |
+| DynamoDB | shard sequence number past the 24-hour trim horizon | `TRIM_HORIZON` | `LATEST` | callback, then `TRIM_HORIZON` |
+| Cosmos DB (`LatestVersion`) | continuation token rejected (410, 404, 412) | beginning of the feed | current time | callback, then beginning |
+| MongoDB | resume token no longer in the oplog (codes 286, 280, 136) | **stops** — a change stream cannot open before the oplog | current time | callback, then **stops** |
+| Firestore | none — the position is a watermark over current documents | not applicable | not applicable | not applicable |
+
+Because `FallbackToEarliest` is the default, a MongoDB processor stops on a lost resume point unless you choose `FallbackToLatest` and accept the gap.
 
 #### Reason Codes
 
@@ -1435,7 +1448,7 @@ This covers change detection queries, checkpoint updates, and event handler exec
 // into CdcProcessor, CdcChangeDetector, and CdcChangeApplier.
 // No additional configuration is required beyond registering the
 // SQL Server data access provider:
-builder.Services.AddExcaliburDataSqlServer(options =>
+builder.Services.AddExcaliburSqlServer(options =>
 {
     options.ConnectionString = connectionString;
 });
@@ -1842,9 +1855,74 @@ public class CdcProcessorFunction
                     new DataChangeNotification(changeEvent), ct);
             },
             CancellationToken.None);
+
     }
 }
 ```
+
+:::danger If your processor is an `ICdcStreamProcessor`, `ProcessBatchAsync` is only half the job
+The sample above injects `ISqlServerCdcProcessor`, and it is **complete as written** — SQL Server tracks
+its position in its own capture tables, so there is nothing of yours to confirm and no confirm method on
+the interface. Same for PostgreSQL (replication slot).
+
+**Cosmos DB, MongoDB, DynamoDB and Firestore are different.** Their position lives on the client, their processor
+interfaces derive from `ICdcStreamProcessor<TEvent, TPosition>`, and **processing a batch moves the
+in-memory position only**. A host that polls batches and never confirms re-reads the same window on every
+invocation, forever — and in a serverless function, where each invocation is a fresh process loading a
+stored checkpoint that nothing moved, it never advances at all while reporting a positive processed count
+every time.
+
+```csharp
+// Cosmos DB / MongoDB / DynamoDB — the confirm is REQUIRED, not optional
+public class CdcProcessorFunction
+{
+    private readonly ICosmosDbCdcProcessor _processor;   // : ICdcStreamProcessor<,>
+
+    [Function("ProcessCdc")]
+    public async Task Run([TimerTrigger("*/10 * * * * *")] TimerInfo timer)
+    {
+        var processed = await _processor.ProcessBatchAsync(
+            async (changeEvent, ct) => await _dispatcher.DispatchAsync(
+                new DataChangeNotification(changeEvent), ct),
+            CancellationToken.None);
+
+        if (processed > 0)
+        {
+            await CommitMyOwnWorkAsync();   // YOUR side durable FIRST
+
+            var position = await _processor.GetCurrentPositionAsync(CancellationToken.None);
+            await _processor.ConfirmPositionAsync(position, CancellationToken.None);
+        }
+    }
+}
+```
+
+**What each provider does on this path:**
+
+| Provider | A batch saves the position itself | The next batch starts from | The sequence above advances |
+|---|---|---|---|
+| Cosmos DB | No | the stored position | Yes |
+| MongoDB | No, with one exception: an invalidation met before any change was handed to your handler | the stored position | Yes |
+| DynamoDB | No | the in-memory position within one process; the stored position after a restart | Yes |
+| Firestore | Not applicable | Not applicable | **No: `ProcessBatchAsync` throws `NotSupportedException` on Firestore. Firestore has no change log, and a manual batch over current documents cannot advance a checkpoint without skipping changes. Use the continuous path (`StartAsync`).** |
+
+On Cosmos DB and MongoDB a host that does not confirm (because its own commit failed, say) gets the same changes
+again on its next call. On DynamoDB, within one process, the next batch moves on and a later confirm covers both
+batches, so do not confirm after a batch whose work you failed to commit earlier unless that commit has since
+succeeded.
+
+**Confirm after your own work is durable, not before.** That ordering is why you own the confirm rather
+than the processor: checkpointing first would lose changes on a crash in between, with nothing to replay
+them from.
+
+**It cannot skip a change.** The reported position advances only after a handler has returned for that
+change, so it never names a change no handler saw — including after a handler throws mid-batch, where it
+stays at the last change that succeeded. Under overlapping invocations two confirms may store positions
+out of order, which can re-deliver an already-handled change: duplication, not loss, and CDC handlers
+must be idempotent regardless.
+
+**Using `StartAsync` instead?** Then the processor confirms for you and none of this applies.
+:::
 
 :::info CDC Interface Hierarchy
 

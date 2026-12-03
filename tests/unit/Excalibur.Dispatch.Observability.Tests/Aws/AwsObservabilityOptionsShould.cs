@@ -38,13 +38,6 @@ public sealed class AwsObservabilityOptionsShould
 	}
 
 	[Fact]
-	public void DefaultRegionToNull()
-	{
-		var options = new AwsObservabilityOptions { ServiceName = "test" };
-		options.Region.ShouldBeNull();
-	}
-
-	[Fact]
 	public void DefaultXRayDaemonEndpointToNull()
 	{
 		var options = new AwsObservabilityOptions { ServiceName = "test" };
@@ -56,14 +49,6 @@ public sealed class AwsObservabilityOptionsShould
 	{
 		var options = new AwsObservabilityOptions { ServiceName = "my-service" };
 		options.ServiceName.ShouldBe("my-service");
-	}
-
-	[Fact]
-	public void AllowSettingRegion()
-	{
-		var options = new AwsObservabilityOptions { ServiceName = "test" };
-		options.Region = "us-east-1";
-		options.Region.ShouldBe("us-east-1");
 	}
 
 	[Fact]

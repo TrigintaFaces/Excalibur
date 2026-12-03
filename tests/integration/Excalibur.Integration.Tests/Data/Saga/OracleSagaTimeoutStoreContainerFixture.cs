@@ -89,6 +89,68 @@ public sealed class OracleSagaTimeoutStoreContainerFixture : ContainerFixtureBas
 	/// <returns>A new connection instance.</returns>
 	public OracleConnection CreateConnection() => new(ConnectionString);
 
+	/// <summary>Applies the shipped saga state and timer-recovery scripts the ordinary recovery profile needs.</summary>
+	public Task EnsureRecoverySchemaAsync() => _recoveryInitializer.RunAsync(async () =>
+	{
+		await EnsureInitializedAsync().ConfigureAwait(false);
+		await using var connection = CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using (var exists = connection.CreateCommand())
+		{
+			exists.CommandText = "SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER='DISPATCH' AND TABLE_NAME='SAGAS'";
+			if (Convert.ToInt32(await exists.ExecuteScalarAsync().ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 0)
+			{
+				foreach (var statement in ReadRecoveryScript("01-SagaSchema.sql").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{ await ExecuteAsync(connection, statement).ConfigureAwait(false); }
+			}
+		}
+		// One PL/SQL block; idempotent, so a second run proves the script upgrades an existing schema.
+		var recovery = ReadRecoveryScript("03-SagaTimerRecovery.sql");
+		await ExecuteAsync(connection, recovery).ConfigureAwait(false);
+		await ExecuteAsync(connection, recovery).ConfigureAwait(false);
+	});
+
+	/// <summary>Removes every saga, timeout and timer-recovery row the arms wrote, keeping the schema.</summary>
+	public async Task CleanupRecoveryAsync()
+	{
+		await using var connection = CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		foreach (var table in new[]
+		{
+			"SAGATIMERRECOVERYRESULTS", "SAGATIMERRECOVERYTOKENS", "SAGATIMERRECOVERYTIMERS", "SAGATIMERRECOVERYSCOPES", "SAGATIMEOUTS", "SAGAS",
+		})
+		{
+			await ExecuteAsync(connection,
+				$"BEGIN EXECUTE IMMEDIATE 'DELETE FROM DISPATCH.{table}'; EXCEPTION WHEN OTHERS THEN IF SQLCODE<>-942 THEN RAISE; END IF; END;").ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>Counts the timer-recovery rows retained for one saga scope.</summary>
+	public async Task<int> CountRecoveryTimerRowsAsync(Guid sagaId)
+	{
+		await using var connection = CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = connection.CreateCommand();
+		command.BindByName = true;
+		command.CommandText = "SELECT COUNT(*) FROM DISPATCH.SAGATIMERRECOVERYTIMERS t JOIN DISPATCH.SAGATIMERRECOVERYSCOPES s ON s.ScopeId=t.ScopeId WHERE s.SagaGuid=:Saga";
+		command.Parameters.Add("Saga", OracleDbType.Raw).Value = sagaId.ToByteArray();
+		return Convert.ToInt32(await command.ExecuteScalarAsync().ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+	}
+
+	private readonly OneTimeInitializer _recoveryInitializer = new();
+
+	private static string ReadRecoveryScript(string name)
+	{
+		for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+		{
+			var path = Path.Combine(directory.FullName, "src", "Excalibur", "Excalibur.Saga.Oracle", "Scripts", name);
+			if (!File.Exists(path)) { continue; }
+			return string.Join('\n', File.ReadAllLines(path).Where(line => !line.TrimStart().StartsWith("--", StringComparison.Ordinal)
+				&& !line.TrimStart().StartsWith("WHENEVER ", StringComparison.OrdinalIgnoreCase) && line.Trim() != "/"));
+		}
+		throw new FileNotFoundException("The shipped Oracle saga script was not found: " + name);
+	}
+
 	/// <summary>Removes all rows between tests.</summary>
 	public async Task CleanupTableAsync()
 	{

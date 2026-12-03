@@ -82,14 +82,14 @@ public sealed class LoadEventsRequest : DataRequestBase<IDbConnection, IReadOnly
 		// (no empty predicate can be emitted). COALESCE folds a legacy NULL tenant (a pre-migration
 		// untenanted row not yet backfilled) to the sentinel, matching the erase/IsErased siblings; a bare
 		// `= @TenantId` would miss those rows during the migration window.
-		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId";
+		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		var sql = $"""
 			SELECT EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp, ArchivedAt,
 			       Position AS GlobalPosition, COALESCE(TenantId, @UntenantedSentinel) AS TenantId
 			FROM {qualifiedTable}
-			WHERE AggregateId = @AggregateId AND AggregateType = @AggregateType AND Version > @FromVersion AND Version <= @UpToVersion{tenantPredicate}
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId) AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType) AND Version > @FromVersion AND Version <= @UpToVersion{tenantPredicate}
 			ORDER BY Version ASC
 			""";
 #pragma warning restore CA2100
@@ -107,23 +107,27 @@ public sealed class LoadEventsRequest : DataRequestBase<IDbConnection, IReadOnly
 		ResolveAsync = execute(this);
 	}
 
-	private static async Task<IReadOnlyList<StoredEvent>> ReadEventsAsync(DbDataReader rows, CancellationToken cancellationToken)
-	{
-			var events = new List<StoredEvent>();
-			while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
-			{
-				events.Add(new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
-					await rows.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(4), await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(5),
-					rows.GetInt64(6), (DateTimeOffset)rows.GetValue(7))
-				{
-					ArchivedAt = await rows.IsDBNullAsync(8, cancellationToken).ConfigureAwait(false) ? null : (DateTimeOffset)rows.GetValue(8),
-					GlobalPosition = rows.GetInt64(9),
-					TenantId = rows.GetString(10),
-				});
-			}
+    private static async Task<IReadOnlyList<StoredEvent>> ReadEventsAsync(DbDataReader rows, CancellationToken cancellationToken)
+    {
+        var events = new List<StoredEvent>();
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            events.Add(await ReadEventAsync(rows, cancellationToken).ConfigureAwait(false));
+        }
+        return events;
+    }
 
-			return events;
-	}
+    internal static async ValueTask<StoredEvent> ReadEventAsync(DbDataReader rows, CancellationToken cancellationToken) =>
+        new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
+            await rows.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(4),
+            await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(5),
+            rows.GetInt64(6), (DateTimeOffset)rows.GetValue(7))
+        {
+            ArchivedAt = await rows.IsDBNullAsync(8, cancellationToken).ConfigureAwait(false) ? null : (DateTimeOffset)rows.GetValue(8),
+            GlobalPosition = rows.GetInt64(9),
+            TenantId = rows.GetString(10),
+        };
+
 }
 
 /// <summary>

@@ -27,6 +27,14 @@ public sealed partial class MartenOutboxStore
         return CompleteClaimAsync(messageId, claimIdentity, 2, errorMessage, retryCount, nextAttemptAt, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public ValueTask<OutboxCompletionOutcome> MarkDeadLetteredAsync(string messageId, string reason, int attemptCount,
+        string claimIdentity, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+        return CompleteClaimAsync(messageId, claimIdentity, 3, reason, attemptCount, null, cancellationToken);
+    }
+
     private async ValueTask<OutboxCompletionOutcome> CompleteClaimAsync(string id, string acquisition, int operation,
         string? reason, int count, DateTimeOffset? requested, CancellationToken token)
     {
@@ -46,13 +54,23 @@ public sealed partial class MartenOutboxStore
         // Recheck the live exact generation in the mutation itself, after the fresh document read.
         var changed = await MartenOutboxClaims.TransitionAcquisitionAsync(connection, transaction,
             _options.ClaimsSchemaName, _options.ClaimsTableName, id, acquisition, _options.ClaimTimeout,
-            operation == 0, _options.FailureBackoffFloorSeconds, requested, token).ConfigureAwait(false);
+            operation is 0 or 3, _options.FailureBackoffFloorSeconds,
+            // The requested instant is on the dispatcher's clock; only the DELAY it encodes crosses to the
+            // server, which applies it to clock_timestamp(), so clock skew between the two cancels out.
+            requested is { } at ? (at - _timeProvider.GetUtcNow()).TotalSeconds : null, token).ConfigureAwait(false);
         if (!changed) { return OutboxCompletionOutcome.ClaimLost; }
         if (operation == 0)
         {
             document.Status = OutboxStatus.Sent;
             document.SentAt = _timeProvider.GetUtcNow();
             document.LastError = null;
+        }
+        else if (operation == 3)
+        {
+            // Terminal: the claim row above now carries the terminal marker, so no claim can return it.
+            document.Status = OutboxStatus.DeadLettered;
+            document.LastError = reason;
+            document.RetryCount = Math.Max(document.RetryCount, count);
         }
         else
         {
@@ -65,7 +83,7 @@ public sealed partial class MartenOutboxStore
         await session.SaveChangesAsync(token).ConfigureAwait(false);
         await transaction.CommitAsync(token).ConfigureAwait(false);
         if (operation == 0) { LogMessageSent(id); }
-        else { LogMessageFailed(id, reason!, count); }
+        else if (operation != 3) { LogMessageFailed(id, reason!, count); }
         return OutboxCompletionOutcome.Applied;
     }
 }

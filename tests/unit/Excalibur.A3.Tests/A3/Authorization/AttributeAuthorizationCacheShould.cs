@@ -34,12 +34,6 @@ public sealed class AttributeAuthorizationCacheShould
 	[RequirePermission("derived.permission")]
 	private class DerivedMessageWithOwnAttribute : BaseMessage { }
 
-	private class MessageWithResourceId
-	{
-		public Guid OrderId { get; set; } = Guid.NewGuid();
-		public string? CustomerId { get; set; }
-	}
-
 	#endregion
 
 	#region GetAttributes Tests
@@ -143,112 +137,6 @@ public sealed class AttributeAuthorizationCacheShould
 
 		// Assert
 		result.ShouldBeTrue();
-	}
-
-	#endregion
-
-	#region ExtractResourceId Tests
-
-	[Fact]
-	public void ExtractResourceId_ReturnNull_WhenPropertyNameIsNull()
-	{
-		// Arrange
-		var message = new MessageWithResourceId();
-
-		// Act
-		var result = _cache.ExtractResourceId(message, null);
-
-		// Assert
-		result.ShouldBeNull();
-	}
-
-	[Fact]
-	public void ExtractResourceId_ReturnNull_WhenPropertyNameIsEmpty()
-	{
-		// Arrange
-		var message = new MessageWithResourceId();
-
-		// Act
-		var result = _cache.ExtractResourceId(message, "");
-
-		// Assert
-		result.ShouldBeNull();
-	}
-
-	[Fact]
-	public void ExtractResourceId_ReturnNull_WhenPropertyDoesNotExist()
-	{
-		// Arrange
-		var message = new MessageWithResourceId();
-
-		// Act
-		var result = _cache.ExtractResourceId(message, "NonExistentProperty");
-
-		// Assert
-		result.ShouldBeNull();
-	}
-
-	[Fact]
-	public void ExtractResourceId_ReturnPropertyValue_AsString()
-	{
-		// Arrange
-		var expectedId = Guid.NewGuid();
-		var message = new MessageWithResourceId { OrderId = expectedId };
-
-		// Act
-		var result = _cache.ExtractResourceId(message, "OrderId");
-
-		// Assert
-		result.ShouldBe(expectedId.ToString());
-	}
-
-	[Fact]
-	public void ExtractResourceId_ReturnNull_WhenPropertyValueIsNull()
-	{
-		// Arrange
-		var message = new MessageWithResourceId { CustomerId = null };
-
-		// Act
-		var result = _cache.ExtractResourceId(message, "CustomerId");
-
-		// Assert
-		result.ShouldBeNull();
-	}
-
-	[Fact]
-	public void ExtractResourceId_ReturnStringValue_WhenPropertyIsString()
-	{
-		// Arrange
-		var message = new MessageWithResourceId { CustomerId = "CUST-123" };
-
-		// Act
-		var result = _cache.ExtractResourceId(message, "CustomerId");
-
-		// Assert
-		result.ShouldBe("CUST-123");
-	}
-
-	[Fact]
-	public void ExtractResourceId_CachePropertyInfo()
-	{
-		// Arrange
-		var message1 = new MessageWithResourceId { OrderId = Guid.NewGuid() };
-		var message2 = new MessageWithResourceId { OrderId = Guid.NewGuid() };
-
-		// Act - Two extractions with same property name
-		var result1 = _cache.ExtractResourceId(message1, "OrderId");
-		var result2 = _cache.ExtractResourceId(message2, "OrderId");
-
-		// Assert - Both should work (cache is being used internally)
-		result1.ShouldBe(message1.OrderId.ToString());
-		result2.ShouldBe(message2.OrderId.ToString());
-	}
-
-	[Fact]
-	public void ExtractResourceId_ThrowArgumentNullException_WhenMessageIsNull()
-	{
-		// Act & Assert
-		_ = Should.Throw<ArgumentNullException>(() => _cache.ExtractResourceId(null!, "OrderId"));
 	}
 
 	#endregion

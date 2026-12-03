@@ -166,7 +166,7 @@ public sealed class PipelineScenarioTests
 		PipelineCreateOrderHandler.LastOrderId = null;
 
 		var exception = await Record.ExceptionAsync(() =>
-			dispatcher.DispatchAsync<PipelineCreateOrderCommand, Guid>(command, context, CancellationToken.None));
+			dispatcher.DispatchAsync<PipelineCreateOrderCommand, Guid>(command, context, CancellationToken.None).AsTask());
 
 		// Assert -- pipeline should complete (handler invoked) or fail gracefully
 		// The key assertion is that the DI composition works and doesn't throw DI resolution errors
@@ -267,11 +267,10 @@ public sealed record PipelineOrderSubmitted(Guid OrderId) : DomainEvent
 /// <summary>
 /// Aggregate for pipeline scenario tests.
 /// </summary>
+[MessageName("PipelineOrder")]
 public sealed class PipelineOrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<PipelineOrderLineItem> _lines = [];
-
-	public override string AggregateType => "PipelineOrder";
 
 	public Guid CustomerId { get; private set; }
 	public string CustomerName { get; private set; } = string.Empty;
@@ -336,7 +335,7 @@ public sealed class PipelineCreateOrderHandler : IActionHandler<PipelineCreateOr
 		_repository = repository;
 	}
 
-	public async Task<Guid> HandleAsync(PipelineCreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(PipelineCreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var orderId = Guid.NewGuid();
 		var order = new PipelineOrderAggregate();

@@ -47,6 +47,8 @@ public sealed class AuthorizationGuardAcceptsTheDocumentedWiringShould
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		// The core middleware delegates to a consumer-supplied service; without one, startup is refused for that reason instead.
+		_ = services.AddSingleton(A.Fake<IAuthorizationService>());
 
 		// Registered BEFORE AddDispatch so the framework's TryAddSingleton defers to it: this pins the
 		// profile to one that DECLARES the authorization stage, which is what arms the guard at all.

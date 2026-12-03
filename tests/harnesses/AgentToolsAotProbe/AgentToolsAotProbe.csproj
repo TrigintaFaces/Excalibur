@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot><IsAotCompatible>true</IsAotCompatible>
+    <!-- The driver script reads the publish log and fails on any trim or AOT diagnostic attributed to a framework assembly. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch/Excalibur.Dispatch.csproj" />
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.AgentTools/Excalibur.Dispatch.AgentTools.csproj" />
+    <!-- The two generators a consumer gets from the packages: handler discovery and tool registration. -->
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.SourceGenerators/Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.AgentTools.SourceGenerators/Excalibur.Dispatch.AgentTools.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

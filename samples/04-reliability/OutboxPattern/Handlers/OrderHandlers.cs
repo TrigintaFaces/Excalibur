@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Outbox;
 
@@ -14,7 +15,7 @@ namespace OutboxPattern.Handlers;
 public sealed class PlaceOrderHandler(IOutboxWriter outbox) : IActionHandler<PlaceOrderCommand, string>
 {
 	/// <inheritdoc/>
-	public async Task<string> HandleAsync(PlaceOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<string> HandleAsync(PlaceOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(action.OrderId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(action.CustomerId);
@@ -24,7 +25,7 @@ public sealed class PlaceOrderHandler(IOutboxWriter outbox) : IActionHandler<Pla
 			OrderId = action.OrderId,
 			CustomerId = action.CustomerId,
 			TotalAmount = action.TotalAmount,
-		}, null, cancellationToken).ConfigureAwait(false);
+		}, null, context, cancellationToken).ConfigureAwait(false);
 		return action.OrderId;
 	}
 }
@@ -43,7 +44,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 	public OrderPlacedHandler(ILogger<OrderPlacedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderPlacedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderPlacedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order placed: {OrderId} for customer {CustomerId}, Total: {Amount:C}",
@@ -51,7 +52,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 			message.CustomerId,
 			message.TotalAmount);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -68,7 +69,7 @@ public sealed class PaymentProcessedHandler : IEventHandler<PaymentProcessedEven
 	public PaymentProcessedHandler(ILogger<PaymentProcessedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(PaymentProcessedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(PaymentProcessedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Payment processed for order {OrderId}: Transaction {TransactionId}, Amount: {Amount:C}",
@@ -76,7 +77,7 @@ public sealed class PaymentProcessedHandler : IEventHandler<PaymentProcessedEven
 			message.TransactionId,
 			message.Amount);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -93,7 +94,7 @@ public sealed class InventoryReservedHandler : IEventHandler<InventoryReservedEv
 	public InventoryReservedHandler(ILogger<InventoryReservedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(InventoryReservedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(InventoryReservedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Inventory reserved for order {OrderId}: {Quantity}x {ProductSku}",
@@ -101,7 +102,7 @@ public sealed class InventoryReservedHandler : IEventHandler<InventoryReservedEv
 			message.Quantity,
 			message.ProductSku);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -118,13 +119,13 @@ public sealed class OrderFailedHandler : IEventHandler<OrderFailedEvent>
 	public OrderFailedHandler(ILogger<OrderFailedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderFailedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderFailedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogWarning(
 			"[Handler] Order failed: {OrderId}, Reason: {Reason}",
 			message.OrderId,
 			message.Reason);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

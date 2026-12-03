@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.EventSourcing.Redis.EventSourcingBuilderRedisExtensions
 Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder
 Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder.BindConfiguration(string! sectionPath) -> Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!
 Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder.ConnectionMultiplexer(StackExchange.Redis.IConnectionMultiplexer! multiplexer) -> Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!
@@ -8,7 +7,7 @@ Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder.ConnectionString(string
 Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder.Database(int database) -> Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!
 Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder.KeyPrefix(string! prefix) -> Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!
 Excalibur.EventSourcing.Redis.RedisEventStore
-Excalibur.EventSourcing.Redis.RedisEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
+Excalibur.EventSourcing.Redis.RedisEventStore.AppendAsync(string! aggregateId, string! aggregateType, System.Collections.Generic.IEnumerable<Excalibur.EventSourcing.EventData!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.EventSourcing.AppendResult!>
 Excalibur.EventSourcing.Redis.RedisEventStore.LoadAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.Redis.RedisEventStore.LoadAsync(string! aggregateId, string! aggregateType, long fromVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.EventSourcing.StoredEvent!>!>
 Excalibur.EventSourcing.Redis.RedisEventStore.RedisEventStore(StackExchange.Redis.ConnectionMultiplexer! connection, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Redis.RedisEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.Redis.RedisEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
@@ -19,8 +18,6 @@ Excalibur.EventSourcing.Redis.RedisEventStoreOptions.DatabaseIndex.get -> int
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.DatabaseIndex.set -> void
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.DefaultBatchSize.get -> int
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.DefaultBatchSize.set -> void
-Excalibur.EventSourcing.Redis.RedisEventStoreOptions.EventTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
-Excalibur.EventSourcing.Redis.RedisEventStoreOptions.EventTypeInfoResolver.set -> void
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.RedisEventStoreOptions() -> void
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.RetryRecognitionWindow.get -> int
 Excalibur.EventSourcing.Redis.RedisEventStoreOptions.RetryRecognitionWindow.set -> void
@@ -42,4 +39,5 @@ Excalibur.EventSourcing.Redis.RedisSnapshotStoreOptions.KeyPrefix.set -> void
 Excalibur.EventSourcing.Redis.RedisSnapshotStoreOptions.RedisSnapshotStoreOptions() -> void
 Excalibur.EventSourcing.Redis.RedisSnapshotStoreOptions.SnapshotTtlSeconds.get -> int
 Excalibur.EventSourcing.Redis.RedisSnapshotStoreOptions.SnapshotTtlSeconds.set -> void
-static Excalibur.EventSourcing.Redis.EventSourcingBuilderRedisExtensions.UseRedis(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
+Microsoft.Extensions.DependencyInjection.EventSourcingBuilderRedisExtensions
+static Microsoft.Extensions.DependencyInjection.EventSourcingBuilderRedisExtensions.UseRedis(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder, System.Action<Excalibur.EventSourcing.Redis.IRedisEventSourcingBuilder!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!

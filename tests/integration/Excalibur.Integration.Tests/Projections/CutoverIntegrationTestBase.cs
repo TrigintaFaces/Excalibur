@@ -275,11 +275,11 @@ public abstract class CutoverIntegrationTestBase
 	/// </remarks>
 	private sealed class FixedHead(long head) : IGlobalStreamQuery
 	{
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
 			throw new NotSupportedException("The cutover gate reads only the head position.");
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
 			throw new NotSupportedException("The cutover gate reads only the head position.");
 

@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 using Excalibur.Data.CloudNative;
+using Excalibur.EventSourcing.Subscriptions;
 
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
@@ -25,8 +26,7 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 	private readonly Container _container;
 	private readonly IChangeFeedOptions _options;
 	private readonly ILogger _logger;
-	private readonly IChangeFeedCheckpointStore? _checkpointStore;
-	private readonly string _checkpointKey;
+	private readonly ChangeFeedCheckpointCursor? _checkpoint;
 	private readonly ChangeFeedCheckpointFailureTracker _checkpointFailures;
 
 	// Guards _cts so a stop/start cycle can atomically retire the canceled source and install a fresh one
@@ -59,16 +59,23 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 		_container = container ?? throw new ArgumentNullException(nameof(container));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_checkpointStore = checkpointStore;
 		// A mocked/faked IChangeFeedOptions (e.g. a test double) does not honor the interface's default
 		// implementation and reports 0 rather than the documented default of 10, so fall back explicitly
 		// instead of trusting the interface value blindly.
 		_checkpointFailures = new ChangeFeedCheckpointFailureTracker(
 			_options.MaxConsecutiveCheckpointFailures > 0 ? _options.MaxConsecutiveCheckpointFailures : 10);
 
-		// Stable, restart-invariant key for checkpoint persistence — deliberately NOT SubscriptionId
-		// (which carries a per-process Guid and would never match a prior run's checkpoint).
-		_checkpointKey = $"cf-{container.Id}";
+		// Stable, restart-invariant checkpoint key (NOT SubscriptionId, which carries a per-process Guid).
+		// It names the logical reader: one database, one container, one document type. Two subscriptions
+		// that differ in any of the three keep separate checkpoints; two that agree in all three are the
+		// same reader, and the second to advance is superseded. Type.ToString() rather than FullName so a
+		// generic document type's key does not carry its arguments' assembly versions.
+		if (checkpointStore is not null)
+		{
+			_checkpoint = new ChangeFeedCheckpointCursor(
+				checkpointStore, $"cf|{container.Database.Id}|{container.Id}|{typeof(TDocument)}");
+		}
+
 		SubscriptionId = $"cf-{container.Id}-{Guid.NewGuid():N}";
 	}
 
@@ -132,6 +139,10 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 	}
 
 	/// <inheritdoc/>
+	/// <exception cref="ChangeFeedCheckpointSupersededException">
+	/// Another reader of the same subscription advanced its checkpoint. This subscription has stopped; the
+	/// page it had just delivered was probably also delivered by the other reader.
+	/// </exception>
 	public async IAsyncEnumerable<IChangeFeedEvent<TDocument>> ReadChangesAsync(
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
@@ -151,10 +162,9 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 
 		// Resume from the durable checkpoint (if a store is configured) before the first iterator, so a
 		// restart continues where it left off instead of replaying from the configured start position.
-		if (CurrentContinuationToken is null && _checkpointStore is not null)
+		if (CurrentContinuationToken is null && _checkpoint is not null)
 		{
-			CurrentContinuationToken =
-				await _checkpointStore.LoadAsync(_checkpointKey, linkedToken).ConfigureAwait(false);
+			CurrentContinuationToken = await _checkpoint.LoadAsync(linkedToken).ConfigureAwait(false);
 		}
 
 		var startTime = GetStartTime();
@@ -240,13 +250,17 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 			// at-least-once guarantee already requires idempotent handlers, and losing this checkpoint only
 			// widens a future restart's replay, it does not lose data. Tracked and escalated by
 			// _checkpointFailures rather than left silent.
-			if (_checkpointStore is not null && !string.IsNullOrEmpty(pageContinuationToken))
+			var superseded = false;
+			if (_checkpoint is not null && !string.IsNullOrEmpty(pageContinuationToken))
 			{
 				try
 				{
-					await _checkpointStore.SaveAsync(_checkpointKey, pageContinuationToken, linkedToken)
-						.ConfigureAwait(false);
-					_checkpointFailures.RecordSuccess();
+					superseded = await _checkpoint.AdvanceAsync(pageContinuationToken, linkedToken).ConfigureAwait(false)
+						== CheckpointAdvanceOutcome.Superseded;
+					if (!superseded)
+					{
+						_checkpointFailures.RecordSuccess();
+					}
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
@@ -256,6 +270,16 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 						LogCheckpointDegraded(SubscriptionId, _checkpointFailures.ConsecutiveFailureCount);
 					}
 				}
+			}
+
+			// Another reader moved the checkpoint: this instance does not hold the current position, and
+			// overwriting would move the stored token backwards. Stop rather than continue as the owner.
+			if (superseded)
+			{
+				_isActive = false;
+				CurrentContinuationToken = null;
+				LogCheckpointSuperseded(SubscriptionId);
+				throw _checkpoint!.CreateSupersededException(SubscriptionId);
 			}
 		}
 	}

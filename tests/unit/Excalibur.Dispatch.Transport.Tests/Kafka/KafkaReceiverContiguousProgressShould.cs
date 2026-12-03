@@ -3,6 +3,8 @@
 
 #pragma warning disable CA2012 // FakeItEasy .Returns() stores ValueTask/Task
 
+using System.Text;
+
 using Confluent.Kafka;
 
 using Excalibur.Dispatch.Transport;
@@ -45,13 +47,34 @@ public sealed class KafkaReceiverContiguousProgressShould
 			Topic = Topic,
 			Partition = new Partition(0),
 			Offset = new Offset(offset),
-			Message = new Message<string, byte[]> { Key = key, Value = new byte[payloadBytes] },
+			// The message-id HEADER carries the identity, not the partition key. The key is the ENTITY id by
+			// Kafka convention and is shared by every message for that entity, so it was never an identifier
+			// of a message -- these arms used to assert it as the Id only because the receiver fell back to
+			// it. Stamping the header puts them on the producer-id rung the framework actually prefers, and
+			// keeps each assertion's meaning: 'the message I got back is the one I sent'.
+			Message = new Message<string, byte[]>
+			{
+				Key = key,
+				Value = new byte[payloadBytes],
+				Headers = [new Header("message-id", Encoding.UTF8.GetBytes(key))],
+			},
 		};
 
 	private static KafkaTransportReceiver CreateReceiver(
 		IConsumer<string, byte[]> consumer,
 		KafkaPartitionProgress? progress = null) =>
-		new(consumer, Topic, NullLogger<KafkaTransportReceiver>.Instance, MaxPayloadBytes, false, progress);
+		new(consumer, Topic, NullLogger<KafkaTransportReceiver>.Instance, MaxPayloadBytes, false, progress,
+			// A Reject without requeue is the dead-letter outcome; with no destination it is refused (see
+			// KafkaRejectNeverDiscardsShould), so these progress arms run with an accepting one.
+			new KafkaPoisonRecordRouter(AcceptingDeadLetter(), meter: null, Topic, NullLogger.Instance));
+
+	private static IDeadLetterQueueManager AcceptingDeadLetter()
+	{
+		var deadLetter = A.Fake<IDeadLetterQueueManager>();
+		A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, A<string>._, A<Exception?>._, A<CancellationToken>._))
+			.Returns(Task.FromResult("dlq"));
+		return deadLetter;
+	}
 
 	/// <summary>Queues poll results and records every offset the receiver commits or seeks to.</summary>
 	private static IConsumer<string, byte[]> FakeConsumer(

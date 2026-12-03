@@ -29,22 +29,25 @@ public sealed partial class PoisonMessageMiddleware : IDispatchMiddleware, IDisp
 	private readonly ActivitySource _activitySource;
 	private volatile bool _disposed;
 
-	// L5: dead-letter routing metrics. Static library Meter mirroring the
-	// ActivitySource name. Counts messages moved to the dead-letter queue, tagged by detector + reason.
-	private static readonly Meter PoisonMeter = new(DispatchTelemetryConstants.Meters.PoisonMessage, "1.0.0");
-	private static readonly Counter<long> DeadLetteredCounter = PoisonMeter.CreateCounter<long>(
-		"dispatch.poison.dead_lettered",
-		unit: "{messages}",
-		description: "Number of poison messages moved to the dead-letter queue, tagged with poison.detector and poison.reason.");
+	// Dead-letter routing metric, from the container's meter factory. Null when no factory was supplied.
+	private readonly Counter<long>? _deadLettered;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PoisonMessageMiddleware" /> class.
 	/// </summary>
+	/// <param name="poisonDetector"> The detector that decides whether a failing message is poison. </param>
+	/// <param name="poisonHandler"> The handler that moves a poison message to the dead-letter store. </param>
+	/// <param name="options"> The poison message options. </param>
+	/// <param name="logger"> The logger. </param>
+	/// <param name="meterFactory"> The container's meter factory; when null, no dead-letter metrics are recorded. </param>
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	public PoisonMessageMiddleware(
 		IPoisonMessageDetector poisonDetector,
 		IPoisonMessageHandler poisonHandler,
 		IOptions<PoisonMessageOptions> options,
-		ILogger<PoisonMessageMiddleware> logger)
+		ILogger<PoisonMessageMiddleware> logger,
+		IMeterFactory? meterFactory = null)
 	{
 		ArgumentNullException.ThrowIfNull(poisonDetector);
 		ArgumentNullException.ThrowIfNull(poisonHandler);
@@ -56,6 +59,12 @@ public sealed partial class PoisonMessageMiddleware : IDispatchMiddleware, IDisp
 		_options = options.Value;
 		_logger = logger;
 		_activitySource = new ActivitySource(DispatchTelemetryConstants.ActivitySources.PoisonMessageMiddleware);
+		_deadLettered = meterFactory?
+			.Create(DispatchTelemetryConstants.Meters.PoisonMessage, "1.0.0")
+			.CreateCounter<long>(
+				"dispatch.poison.dead_lettered",
+				unit: "{messages}",
+				description: "Number of poison messages moved to the dead-letter queue, tagged with poison.detector and poison.reason.");
 	}
 
 	/// <summary>
@@ -149,7 +158,7 @@ public sealed partial class PoisonMessageMiddleware : IDispatchMiddleware, IDisp
 					// detector name; the dead-letter reason is the bounded DeadLetterReason enum value
 					// for this poison-detection site. The rich free-form reason is preserved on the
 					// Activity span above (poison.reason tag) for per-message diagnostics.
-					DeadLetteredCounter.Add(
+					_deadLettered?.Add(
 						1,
 						new KeyValuePair<string, object?>("poison.detector", detectionResult.DetectorName),
 						new KeyValuePair<string, object?>("poison.reason", nameof(DeadLetterReason.PoisonMessage)));

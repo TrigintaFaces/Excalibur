@@ -137,6 +137,35 @@ internal sealed class ProjectionHealthCheck : IHealthCheck
 				? HealthCheckResult.Unhealthy(message)
 				: HealthCheckResult.Degraded(message);
 		}
+		// A CONTIGUITY GAP THAT HAS OUTLASTED ITS WINDOW. Checked before the lag conditions below for the
+		// same reason the halt latch is checked before them: a host stalled at a gap does not advance, so
+		// on a quiet stream it sits near the head with a small lag and no threshold ever fires. Distance
+		// from the head is the wrong question for a reader that has stopped moving.
+		//
+		// The comparison is "has it lasted longer than the window", not "did it happen within the window".
+		// The recorded instant is when the gap was FIRST seen and is not moved by later polls, so this
+		// reports persistence. Reading it as recency would invert the condition -- a gap present for days
+		// would fall outside any window and report healthy, which is exactly the invisibility this exists
+		// to end.
+		if (_state.GlobalStreamGapOverflowSince is { } overflowSince)
+		{
+			return HealthCheckResult.Degraded(
+				$"Global-stream gap tracking capacity was exceeded at {overflowSince:O}; the gap inventory is incomplete. "
+				+ "Verify and repair the event store independently before restarting the host to reset monitoring. "
+				+ "Restarting does not prove that the stream was repaired.");
+		}
+
+		if (_state.GlobalStreamGapSince is { } gapSince
+			&& DateTimeOffset.UtcNow - gapSince > opts.GlobalStreamGapWindow)
+		{
+			return HealthCheckResult.Degraded(
+				$"The global event stream has had a contiguity gap since {gapSince:O}, longer than the "
+				+ $"{opts.GlobalStreamGapWindow} this deployment allows. Readers trying to cross that position "
+				+ "cannot progress. A transient gap can result from a read overlapping commits; a persistent "
+				+ "gap requires checking retained event data and the provider's ordered-read contract. "
+				+ "Do not advance checkpoints past the missing position.");
+		}
+
 		// A recent error that did NOT halt the subscription -- a contested checkpoint, a fault the host has
 		// since applied past. Degraded is right for that, and the window is right for it too, because the
 		// host did make progress afterwards. It is only the wrong instrument for a halt, which is why the
@@ -144,9 +173,16 @@ internal sealed class ProjectionHealthCheck : IHealthCheck
 		if (_state.LastInlineError.HasValue &&
 			DateTimeOffset.UtcNow - _state.LastInlineError.Value < opts.InlineErrorWindow)
 		{
+			// NAMES BOTH CAUSES, because this signal carries both and the state cannot tell them apart.
+			// The comment above has always listed a contested checkpoint as an intended case, while the
+			// message said only "apply error" -- so an operator whose reader was losing a checkpoint race
+			// was sent to hunt a failing handler that does not exist. A reader repeatedly superseded now
+			// records here too, which makes the old wording actively misleading rather than merely narrow.
 			return HealthCheckResult.Degraded(
-				$"Projection apply error occurred at {_state.LastInlineError.Value:O}. " +
-				$"Projection: {_state.LastErrorProjectionType ?? "unknown"}.");
+				$"Projection degraded at {_state.LastInlineError.Value:O}: an apply error, or a reader "
+				+ "repeatedly losing the checkpoint race to another instance. Check for a second writer "
+				+ "on this subscription before looking for a handler fault. "
+				+ $"Projection: {_state.LastErrorProjectionType ?? "unknown"}.");
 		}
 
 		if (worst is { } lagging && lagging.Lag > opts.DegradedLagThreshold)

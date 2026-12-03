@@ -36,17 +36,24 @@ public interface IEventStore
         long fromVersion,
         CancellationToken cancellationToken);
 
-    // Append events with optimistic concurrency
+    // Append already-serialized events with optimistic concurrency
     ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,
         long expectedVersion,
         CancellationToken cancellationToken);
 }
 ```
 
-> **Note:** Methods return `ValueTask` to avoid allocations for synchronous completions (e.g., cache hits). `StoredEvent` is a wrapper that contains the deserialized event plus metadata like version and timestamp.
+> **Note:** Methods return `ValueTask` to avoid allocations for synchronous completions (e.g., cache hits). `StoredEvent` is the persisted envelope: the payload and metadata bytes the store wrote, plus the version, type name and timestamp.
+
+The store never serializes. `AppendAsync` takes `EventData` (event id, type name, occurrence time, payload bytes, optional metadata bytes) and persists those bytes exactly as given. `EventSourcedRepository` builds them for you. When you append directly, build them with the registered `EventDataEncoder`, which encodes each payload with the host's `IEventSerializer` (the serializer every reader decodes with) and refuses an event type your source-generated context does not declare before anything is written:
+
+```csharp
+var encoder = services.GetRequiredService<EventDataEncoder>();
+var eventData = encoder.Encode(domainEvents, aggregateId: "order-123", aggregateType: "Order");
+```
 
 ## Configuration
 
@@ -102,6 +109,10 @@ CREATE TABLE [events].[Events] (
     -- Assigned by the STORE, not the database: allocated from the [events].[EventsPosition] counter
     -- row inside the appending transaction. See that table below for why.
     [Position] BIGINT NOT NULL,
+    -- Original append ownership survives payload archival and erasure.
+    [BatchFirstPosition] BIGINT NOT NULL,
+    [BatchEventCount] INT NOT NULL,
+    [AppendKind] TINYINT NOT NULL,
     [EventId] NVARCHAR(256) NOT NULL,
     [AggregateId] NVARCHAR(256) NOT NULL,
     [AggregateType] NVARCHAR(256) NOT NULL,
@@ -167,6 +178,21 @@ The shared counter row provides contiguous positions. Writers hold its lock unti
 commit, so competing append transactions can wait for that lock. Preserve this
 ordering contract when considering alternative allocation schemes: an `IDENTITY`
 allocation alone does not establish contiguous committed visibility.
+
+**The append ceiling.** On SQL Server, PostgreSQL, Oracle and SQLite every append in
+one event-store database takes the same counter row, across all aggregates and all
+tenants, and holds it until its transaction commits. Appends to that database are
+therefore serialized: sustained append throughput cannot exceed one append per
+allocation-to-commit interval, whatever the number of writers or aggregates. A
+multi-event append pays that interval once. The cost is paid even by an application
+that never reads the global stream. If one database cannot sustain your append rate,
+split it with [tenant sharding](tenant-sharding.md), which gives each shard its own counter.
+
+Positions are allocated on every append, not only when a global reader is registered.
+The database is shared by every process that writes to it, and whether a process
+registered a projection is a property of that process: an append made without a
+position could never be read by a projection added later or running elsewhere, and
+assigning positions afterwards would put them out of commit order.
 
 **Historical SQL Server observation.** These retained figures came from an
 interleaved insert/counter experiment on one machine. The source revision,
@@ -256,11 +282,11 @@ Create the required tables using the SQL scripts above, or use database migratio
 ### Through Repository (Recommended)
 
 ```csharp
-public class OrderHandler : IActionHandler<CreateOrderAction>
+public sealed class OrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IEventSourcedRepository<Order, Guid> _repository;
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = Order.Create(Guid.NewGuid(), action.CustomerId);
         await _repository.SaveAsync(order, ct);
@@ -297,6 +323,7 @@ The event store uses version numbers for optimistic concurrency:
 
 ```csharp
 // Append expects specific version
+var newEvents = encoder.Encode(order.GetUncommittedEvents(), "order-123", "Order");
 var result = await eventStore.AppendAsync(
     aggregateId: "order-123",
     aggregateType: "Order",
@@ -338,7 +365,7 @@ have been acted on in between — present does not imply retrievable. A caller s
 must not assume they are what the store would now return; read them back if your next step depends on the
 stored form.
 
-The cloud-native stores return `CloudAppendResult` with the same discriminator as `CloudAppendOutcome`.
+Every provider, including Cosmos DB, DynamoDB and Firestore, returns this `AppendResult`.
 Full details, including the factory signatures for anyone implementing a store:
 [an append result states its outcome](../migration/append-result-outcome.md).
 
@@ -386,9 +413,9 @@ version, where nothing can detect it.
 For that case, re-present **the same events**:
 
 ```csharp
-// The events were built once, before the first attempt. On an ambiguous failure, present THE SAME
-// instances again at THE SAME expected version -- do NOT rebuild them from a reload.
-var events = order.DequeueUncommittedEvents();
+// The events were built and serialized once, before the first attempt. On an ambiguous failure,
+// present THE SAME events again at THE SAME expected version -- do NOT rebuild them from a reload.
+var events = _encoder.Encode(order.DequeueUncommittedEvents(), order.Id, nameof(Order));
 
 for (var attempt = 0; attempt < 3; attempt++)
 {
@@ -437,7 +464,10 @@ An event identifier names a **business event**, not an attempt at writing one.
 For global stream reading and projections, see the [Projections](projections.md) documentation.
 
 SQL Server and PostgreSQL global queries span tenants. Both `ReadAllAsync` and
-`ReadByEventTypeAsync` return each row's stored tenant term in `StoredEvent.TenantId`.
+`ReadByEventTypeAsync` return `PositionedEvent` items: `GlobalPosition` is the allocated position
+(always 1 or more) and `Event.TenantId` is each row's stored tenant term.
+`StoredEvent.GlobalPosition` on a per-aggregate load carries the same position on stores that allocate
+one and is `null` on Cosmos DB, DynamoDB, Firestore, MongoDB and Redis.
 Tenant identifiers retain their casing; `Acme` and `acme` remain distinct. Legacy database rows
 with a null tenant column are reported with the explicit `__untenanted__` term.
 
@@ -510,7 +540,9 @@ Store PII encrypted with user-specific encryption keys. When a GDPR erasure requ
 services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
 });
 ```
 
@@ -519,6 +551,109 @@ See [GDPR Erasure](../compliance/gdpr-erasure.md) for complete implementation in
 - Legal hold management
 - Compliance certificates
 - Data inventory tracking
+
+## Migrating an event stream
+
+`IMigrationRunner` copies one event stream into another: under a new aggregate identifier, a new aggregate
+type, or with each event filtered and reshaped on the way. It is separate from the SQL schema migration CLI
+described in [Migrations](migrations.md).
+
+Describe each copy with a `MigrationPlan` and add it to `MigrationRunnerOptions.Plans`:
+
+```csharp
+using Excalibur.EventSourcing.Migration;
+
+services.AddEventSourcingMigration(options =>
+{
+    options.Plans.Add(new MigrationPlan(
+        AggregateType: "Order",
+        SourceAggregateId: "order-42",
+        TargetAggregateId: "order-42-v2",
+        EventFilter: e => e.EventType != "Order.DebugNoteAdded"));
+    options.BatchSize = 200;
+});
+```
+
+```csharp
+var runner = serviceProvider.GetRequiredService<IMigrationRunner>();
+var options = serviceProvider.GetRequiredService<IOptions<MigrationRunnerOptions>>().Value;
+
+EventMigrationResult result = await runner.RunAsync(options, cancellationToken);
+
+foreach (MigrationPlanResult plan in result.Plans)
+{
+    if (plan.Outcome != MigrationPlanOutcome.Completed)
+    {
+        logger.LogError(
+            "{Source} -> {Target} ended {Outcome} after {Appended} events: {Error}",
+            plan.Plan.SourceAggregateId, plan.Plan.TargetAggregateId,
+            plan.Outcome, plan.EventsAppended, plan.Error);
+    }
+}
+```
+
+A plan names the source by `AggregateType` and `SourceAggregateId` and the target by `TargetAggregateId`
+and, optionally, `TargetAggregateType` (the source type when omitted). The source and the target must
+differ in identifier or in type. `TransformFunc` may change an event's `EventType`, `EventData`, `Metadata`
+and `Timestamp`; the identifier, aggregate and version it returns are ignored. The scalar settings
+(`DryRun`, `ContinueOnError`, `ParallelStreams`, `BatchSize`, `MaxEvents`) can be bound from configuration
+with `AddEventSourcingMigration(configuration.GetSection("EventMigration"))`; plans are added in code.
+
+### What a run guarantees
+
+- **The target only ever holds the start of the plan's output.** Events are appended in source order, in
+  batches, each batch conditional on the version the previous one produced. Nothing else is written.
+- **A reported count is never more than the store confirmed.** `EventsAppended` counts only events whose
+  append the store acknowledged.
+- **Running the same plan again finishes the copy.** There is no separate checkpoint: each run reads the
+  target, checks that every event already there is the one the plan produces at that position (same
+  identifier, type, payload bytes and metadata bytes), and appends the rest. A target that holds anything
+  else, or more events than the plan produces, fails the plan before any write. This also means a filter or
+  transform must give the same answer on every run; changing either between runs is refused.
+
+### Outcomes
+
+| `MigrationPlanOutcome` | Meaning | What to do |
+|---|---|---|
+| `Completed` | Every event the plan produces is in the target. | Nothing. |
+| `Truncated` | `MaxEvents` stopped the run with events left; `EventsRemaining` says how many. Later plans still run. | Run the plan again. |
+| `Failed` | The plan stopped; `EventsAppended` is exact. | Read `Error`, fix the cause, run again. |
+| `Unknown` | An append was neither confirmed nor refused; `EventsAppended` is a lower bound. | Run the plan again; it reads the target and continues from what is there. |
+| `NotRun` | An earlier plan ended `Failed` or `Unknown` and `ContinueOnError` is off. | Fix the earlier plan, run again. |
+
+A plan stops at its first append that is not confirmed. `ContinueOnError` decides only whether the
+*remaining plans* still start. A source event with no payload (erased or archived) fails the plan before
+anything is written; exclude such events with `EventFilter` if leaving them out is what you intend. An
+exception thrown by a plan's filter or transform becomes that plan's `Failed` result. Cancellation still
+throws.
+
+The runner refuses, before reading or writing anything, a run with no plan, two plans with the same target
+stream, and a plan whose target stream is the source of a plan in the same run.
+
+### Dry run
+
+Set `DryRun` to read, filter, transform and verify the target without writing. `EventsAppended` is `0` and
+`EventsRemaining` is the number of events a real run would append; `Completed` means the plan was accepted
+against the target as it stood. A dry run cannot promise the real
+run will succeed: only the first conditional append can claim the target.
+
+### What you must do
+
+- **Stop writers to the source for the duration.** Events appended to the source after it is read are not
+  copied by that run. `LastSourceVersionRead` tells you where the run stopped reading; a later run of the
+  same plan copies what was added.
+- **Expect migrated events to be new events.** Each has a new identifier (derived from the source event and
+  the two streams, so it is the same on every run) and a new position in the global stream. Projections and
+  subscriptions that read the global stream see them as events they have not seen before.
+- **Keep `BatchSize` within your provider's atomic append limit.** Each batch is one append. Firestore, for
+  example, limits a transaction to 500 writes by default.
+- **Do not rely on an erasure of the source reaching the copy.** The copy is a separate stream with its own
+  events; nothing links it back to the source. Treat it as needing its own erasure.
+- **Size the run for memory.** The source stream and the target stream are each read whole.
+
+This behaviour is verified against the in-memory event store. It relies on a provider enforcing the
+expected version on append and reporting the next one, which is part of the event store contract; it has
+not been separately verified against each provider.
 
 ## Health Checks
 
@@ -541,11 +676,12 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 services.AddOpenTelemetry()
     .WithMetrics(metrics =>
     {
-        metrics.AddExcaliburInstrumentation();
+        metrics.AddMeter("Excalibur.EventSourcing.EventStore");
         // Emits:
-        // - excalibur.eventstore.events.appended
-        // - excalibur.eventstore.events.loaded
-        // - excalibur.eventstore.concurrency.conflicts
+        // - excalibur.eventsourcing.eventstore.events_appended
+        // - excalibur.eventsourcing.eventstore.events_loaded
+        // - excalibur.eventsourcing.eventstore.append_duration
+        // - excalibur.eventsourcing.eventstore.load_duration
     });
 ```
 
@@ -555,7 +691,7 @@ services.AddOpenTelemetry()
 services.AddOpenTelemetry()
     .WithTracing(tracing =>
     {
-        tracing.AddExcaliburInstrumentation();
+        tracing.AddEventSourcingInstrumentation();
         // Creates spans for:
         // - Load events
         // - Append events
@@ -600,3 +736,160 @@ and tenant partition, with a dedicated transactional model table.
 This behavior belongs to the coordinated repository save, not ordinary `IEventStore.AppendAsync`.
 Existing Inline projections still run after the event commit with a bounded wait; Async projections
 still run independently. Neither mode becomes transactional simply by sharing a database.
+
+
+## Live subscription lifecycle
+
+Register the scoped manager through the event-sourcing builder alongside your store and serializer:
+
+```csharp
+services.AddExcalibur(x => x.AddEventSourcing(es =>
+{
+    es.UseInMemory(); // Development storage; choose your configured provider for persistence.
+    es.AddSubscriptions();
+}));
+
+await using var scope = serviceProvider.CreateAsyncScope();
+var manager = scope.ServiceProvider.GetRequiredService<IEventSubscriptionManager>();
+var subscription = manager.CreateSubscription("order-changes", new EventSubscriptionOptions
+{
+    StartPosition = SubscriptionStartPosition.End,
+    BufferSize = 100,
+    MaxBatchSize = 50
+});
+await subscription.SubscribeAsync(order.Id.ToString(), order.AggregateType, HandleEvents, cancellationToken);
+// Keep this scope alive for the subscription's intended lifetime.
+```
+
+`AddSubscriptions()` resolves the final outer store registered with the `"default"` key, your
+`IEventSerializer`, `ILoggerFactory`, and the governing `ITenantContext`. Missing dependencies fail
+resolution. Each scope owns its manager; repeated registration preserves an existing manager registration.
+Use asynchronous scope disposal so subscriptions finish before their scoped dependencies are disposed.
+Configure generated event metadata for native execution, as in the linked AggregateHandlers sample.
+
+`EventStoreLiveSubscription` owns one polling run at a time. Replacing a subscription cancels and
+awaits the old run before starting the new one. Each run retains its handler, stream, cursor, polling
+interval, captured tenant partition, reader, page bound and delivery batch size; changing options does not change an active run. Unsubscribe and disposal
+also wait for active reads and handlers to return. Concurrent disposal calls all wait for shutdown.
+A handler that never returns can prevent shutdown because the current handler delegate has no
+cancellation-token parameter.
+
+Call subscribe, unsubscribe and dispose from the owning host, outside the subscription's polling
+or lifecycle callbacks. Calling them from a handler, store, serializer or logger callback can wait on
+that same callback; the subscription rejects those calls with `InvalidOperationException`. The
+execution-context guard also applies to child tasks inheriting those callback contexts. Cancellation
+while waiting to enter a lifecycle operation leaves the active run alone. Once stopping starts, it
+joins the run even if the caller cancels, so a successful stop means delivery has actually stopped.
+An unrelated cancelled operation is treated as a polling failure, not as subscription shutdown.
+
+A subscription manager closes admission when disposal starts. Later creation is refused, including
+creation paused in a logger factory while shutdown begins. Every concurrent disposer awaits the same
+completion and observes the same failure outcome after all admitted subscriptions have been joined.
+Dispose the manager from its owning scope, outside its subscriptions' handlers and lifecycle callbacks;
+callback reentry is refused before changing manager ownership. Held subscription references are disposed
+as part of manager shutdown. The manager does not dispose the event store or tenant context it borrows.
+
+Positions remain process-local. Handler failure can replay previously delivered events, including
+an earlier successful batch from the same read; handlers must tolerate at-least-once delivery.
+This API is not a durable integration-event publication journal or a substitute for the transactional
+outbox.
+
+For an **all-stream** subscription whose position survives a restart, host an `IGlobalStreamProjection<TState>`
+with [`GlobalStreamProjectionHost<TState>`](global-stream-projection-host.md): it reads the global stream in
+position order and checkpoints through `ISubscriptionCheckpointStore`, which is durable on SQL Server,
+PostgreSQL, Oracle and SQLite. For a **category** subscription, implement
+`IGlobalStreamCategoryProjection<TState>` and declare the aggregate types it reads; the host delivers only
+those and checkpoints on the global position, so the categories keep their global order.
+
+Two capabilities are deliberately not provided. **Competing consumers**: one reader advances a
+subscription at a time (the checkpoint advance is a compare-and-set; other instances stand by and take
+over), because splitting one ordered subscription across readers gives up its order. To spread work
+across instances, publish integration events through the outbox to a transport and let the transport
+distribute them. **A decider abstraction**: aggregates already decide by raising events and evolve by
+pattern-matched `Apply`; a decide/evolve pair is expressible as an aggregate or a plain function without
+a framework type. `BufferSize` bounds stored rows before materialization; `MaxBatchSize` bounds handler delivery.
+Neither bounds payload bytes or storage latency. The store and its required `ITenantContext` must
+remain alive until the subscription stops. Exceptions from the subscription logger's `IsEnabled`
+and `Log` callbacks are isolated: they do not report failed startup for an active run, interrupt
+shutdown, terminate polling, or prevent tombstone/prefix cursor progress. Handler, decoding and storage
+failures retain their existing retry behavior. A callback that blocks can still delay polling or shutdown;
+this protection does not undo callback side effects. Logger-factory creation and scope callbacks are
+outside this guarantee.
+Do not infer production subscription parity from the lifecycle guarantees.
+
+Pass the stored aggregate type explicitly:
+
+```csharp
+await subscription.SubscribeAsync(order.Id.ToString(), order.AggregateType, HandleEvents, cancellationToken);
+```
+
+`Beginning` uses the exclusive cursor `-1`; `Position` starts strictly after `StartPositionValue`.
+Every start mode requires `IEventStoreStreamReader` resolved from the selected outer store.
+`End` starts after that reader's authoritative head observation, following shutdown of the previous run.
+A missing capability or failed head read fails setup. The constructor requires the `ITenantContext`
+governing that store; the run captures its partition before asynchronous setup and uses it for head
+and page reads. Providers authorize the explicit partition on every operation. Restricting, encrypting
+or tiering decorators must expose a mediated reader or refuse this capability; the subscription never
+unwraps them or falls back to unbounded reads. Separate reads do not form an erasure fence.
+`EncryptingEventStoreDecorator` mediates this capability when its inner store supports it. Each
+operation authorizes the explicit tenant; pages capture that tenant and the encryption settings before
+storage access. The complete bounded page is checked for tenant, stream identity and contiguous versions
+before any decryption. Personal fields and encrypted metadata pass through the same decryption pipeline
+as ordinary loads. Erasure markers remain unchanged and do not require keys. This preserves encryption
+through live subscriptions without loading the entire stream. The AggregateHandlers sample exercises
+the public crypto-shredding registration with real AES-GCM and generated event metadata.
+
+Tiered storage exposes bounded reading only when the selected hot store supplies
+`IEventStoreStreamReader` and the selected cold store implements `IColdEventStoreRangeReader`.
+The cold range contains sparse archive evidence; a missing row does not establish erasure or permit
+skipping a stream version. After fetching cold evidence, tiering obtains one complete fresh hot page
+and restores payloads against that observation. Changed membership, changed immutable identity or
+missing required cold data fails the read for retry. Erased rows in bounded tiered results have null
+payload and metadata. Separate reads still do not fence a later erasure. Cold range bounds limit
+materialized event rows, not archive bytes, scan time or validation memory; a provider that only offers
+full-stream reads cannot satisfy this capability by truncating its results.
+
+The Azure Blob, S3 and GCS cold stores implement this range capability for both archive layouts.
+They validate the complete archive before deserializing the selected events. The current object format
+still requires downloading and decompressing the entire archive. A migrated typed stream also reads
+its retained legacy archive and verifies that the typed copy preserves that baseline, including rows
+outside the requested range. These checks retain complete JSON buffers and identity indexes; baseline
+comparison temporarily decodes each pair of payload or metadata fields. A small row limit therefore
+does **not** provide a small memory or network budget. Account for archive size when sizing serverless
+instances; this capability does not change the archive format or remove retained migration objects.
+
+`TenantScopedEventStore` exposes this capability when its inner store supports it. Each call checks
+the requested partition against the current governing tenant using exact ordinal identity, including
+trailing spaces, then forwards the same partition and bounds. An unresolved or different tenant is
+refused before the inner read. Retaining a reader does not retain authorization across tenant changes;
+keep the execution flow's tenant scope stable through subscription shutdown.
+
+The tenant router also mediates bounded readers when the selected outer shard store supports them.
+It captures the tenant and outer store instance at resolution, then checks both on each read.
+Replacing that binding fails subsequent reads of the existing run rather than redirecting its cursor to another store;
+stop the run and resolve a new reader. This does not fence live migration, detect a replacement restored
+between observations, or detect changes hidden inside the same binding or an external endpoint.
+
+Each complete page is checked for exact identity, row bound and contiguous versions before decoding
+or delivering any prefix. A malformed page leaves the cursor unchanged. The
+[AggregateHandlers sample](https://github.com/TrigintaFaces/Excalibur/tree/main/samples/02-event-sourcing/AggregateHandlers)
+executes typed live delivery with generated event metadata in managed and native modes.
+
+### Diagnostic failures and throughput
+
+`TelemetryEventStore` and `EventStoreThroughputMetrics` isolate diagnostic callbacks from ordinary
+load and append outcomes. A throwing activity or metric listener does not replace the provider's
+result, exception or cancellation. Each metric instrument is attempted independently; failed activity
+startup or shutdown restores the preceding ambient activity. Diagnostic failures are not recursively logged.
+
+The throughput `events_appended` counter includes only newly committed events acknowledged by the
+provider. `AlreadyCommitted`, conflicts, failures and unknown outcomes contribute zero. This is observed
+throughput, not a durable census: uncertain acknowledgements and failed measurement delivery can leave
+events uncounted. Load counts represent returned stored rows, including tombstones. The AggregateHandlers
+sample verifies persistence and replay through both decorators with throwing listeners in managed and
+native executables. Both decorators also mediate `IEventStoreStreamReader` when the inner store exposes
+it. Operation tags are `get_head` and `load_page`, with activities `EventStore.GetHead` and
+`EventStore.LoadPage`. Page throughput counts returned stored rows, including tombstones. A head
+observation records operation count/duration but no loaded-row or payload-load-duration measurement.
+Other optional capabilities require their own mediated instrumentation; this does not establish
+coverage of every capability.

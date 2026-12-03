@@ -22,7 +22,7 @@ public sealed class OrderingTransportSenderFunctionalShould
 		TransportMessage? captured = null;
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Invokes((TransportMessage msg, CancellationToken _) => captured = msg)
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		var sut = new OrderingTransportSender(inner, msg => $"key-{msg.Id}");
 
@@ -78,7 +78,7 @@ public sealed class OrderingTransportSenderFunctionalShould
 		TransportMessage? captured = null;
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Invokes((TransportMessage msg, CancellationToken _) => captured = msg)
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		var sut = new OrderingTransportSender(inner, _ => null);
 
@@ -108,7 +108,7 @@ public sealed class OrderingTransportSenderFunctionalShould
 	public async Task Delegate_to_inner_sender()
 	{
 		var inner = A.Fake<ITransportSender>();
-		var expectedResult = new SendResult { IsSuccess = true, MessageId = "result-1" };
+		var expectedResult = SendResult.Success("result-1");
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Returns(expectedResult);
 
@@ -130,7 +130,7 @@ public sealed class OrderingTransportSenderFunctionalShould
 		TransportMessage? captured = null;
 		A.CallTo(() => inner.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
 			.Invokes((TransportMessage msg, CancellationToken _) => captured = msg)
-			.Returns(new SendResult { IsSuccess = true });
+			.Returns(SendResult.Success("sent"));
 
 		// Common pattern: use MessageId as ordering key for FIFO
 		var sut = new OrderingTransportSender(inner, msg => msg.Id);

@@ -226,6 +226,22 @@ builder-API projection, carry the `SaveResult` into `IProjectionSessionReader.Re
 See `Projections/CustomerOrderCountView.cs` for the complete
 `IMaterializedViewBuilder<T>` example and `Program.cs` for the registration.
 
+### Event-store schema provisioning
+
+Section 2 imports [canonical provider scripts](../../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/)
+001–004 and 006 using SQLCMD `:r` commands. Script 005 is a per-projection template, so it is
+not executed. This sample uses Elasticsearch projections. For a configured SQL projection instead,
+provision its named table with `SqlServerProjectionSchema.CreateTableScript(configuredTableName)`. Docker Compose mounts that directory read-only at `/canonical`;
+the setup script runs the event-store SQLCMD process with `/canonical` as its working directory.
+Keep this mount and working directory when running Section 2 manually. SQLCMD mode is required;
+the script cannot be sent as a plain SQL batch through an ADO.NET connection.
+
+Use a fresh database for this sample. The canonical CREATE statements are not rerunnable: they
+fail if their tables already exist and do not upgrade older tables. The canonical schema includes tenant-qualified length-sensitive keys,
+append-batch witnesses, cursor/checkpoint tables, and operation receipts. CDC source, processing
+state, and identity-map tables remain defined by this sample. These scripts provision storage;
+they do not establish end-to-end CDC delivery guarantees or NativeAOT compatibility.
+
 ## Troubleshooting
 
 ### CDC Not Capturing Changes

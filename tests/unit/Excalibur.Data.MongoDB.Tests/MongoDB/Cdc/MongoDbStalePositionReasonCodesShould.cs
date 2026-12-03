@@ -23,10 +23,12 @@ public sealed class MongoDbStalePositionReasonCodesShould
 
 	[Theory]
 	[InlineData(136, "MONGODB_RESUME_TOKEN_NOT_FOUND")]
-	[InlineData(286, "MONGODB_INVALID_RESUME_TOKEN")]
+	[InlineData(286, "MONGODB_RESUME_TOKEN_NOT_FOUND")]
+	[InlineData(280, "MONGODB_RESUME_TOKEN_NOT_FOUND")]
+	[InlineData(260, "MONGODB_INVALID_RESUME_TOKEN")]
 	[InlineData(26, "MONGODB_COLLECTION_DROPPED")]
 	[InlineData(73, "MONGODB_COLLECTION_RENAMED")]
-	[InlineData(133, "MONGODB_SHARD_MIGRATION")]
+	[InlineData(133, "MONGODB_UNKNOWN")]
 	[InlineData(999, "MONGODB_UNKNOWN")]
 	public void MapErrorCodeToReasonCode(int errorCode, string expectedReason)
 	{

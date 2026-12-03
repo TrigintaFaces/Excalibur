@@ -10,6 +10,7 @@ using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Transport;
 
 using Excalibur.Data.ElasticSearch.Diagnostics;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.Logging;
@@ -197,12 +198,13 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 
 		var documentId = CreateDocumentId(viewName, viewId);
 
-		var response = await _client!.GetAsync<MaterializedViewDocument>(
-			_options.ViewsIndexName,
-			documentId,
-			cancellationToken).ConfigureAwait(false);
+		// Read as JSON this package deserializes with generated metadata, not through the client's source
+		// serializer: on a trimmed host that serializer has no metadata for the document and cannot build it.
+		var document = await ManagementDocumentTransport
+			.GetAsync(_client!, _options.ViewsIndexName, documentId, FrameworkDocumentJson.For<MaterializedViewDocument>(), cancellationToken)
+			.ConfigureAwait(false);
 
-		if (!response.Found || response.Source == null)
+		if (document is null)
 		{
 			LogViewNotFound(viewName, viewId);
 			return null;
@@ -211,7 +213,7 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 		LogViewLoaded(viewName, viewId);
 
 		// Deserialize the view data from JSON string
-		return JsonSerializer.Deserialize<TView>(response.Source.Data, _jsonOptions);
+		return JsonSerializer.Deserialize<TView>(document.Data, _jsonOptions);
 	}
 	/// <inheritdoc/>
 	[RequiresUnreferencedCode("JSON serialization might require types that cannot be statically analyzed.")]
@@ -243,15 +245,22 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 			UpdatedAt = now
 		};
 
-		var response = await _client!.IndexAsync(
-			document,
-			idx => idx
-				.Index(_options.ViewsIndexName)
-				.Id(documentId)
-				.Refresh(GetRefresh()),
-			cancellationToken).ConfigureAwait(false);
+		// Written as JSON this package serializes with generated metadata. Handed to the client's source
+		// serializer instead, the document is stored as an empty object on a trimmed host and the write
+		// still reports success.
+		var response = await FrameworkDocumentTransport
+			.WriteAsync(
+				_client!,
+				_options.ViewsIndexName,
+				documentId,
+				document,
+				FrameworkDocumentJson.For<MaterializedViewDocument>(),
+				"refresh=" + _options.RefreshPolicy,
+				configuration: null,
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		if (!response.IsValidResponse)
+		if (!response.Success)
 		{
 			throw new InvalidOperationException(
 				$"Failed to save materialized view {viewName}/{viewId}: {response.DebugInformation}");
@@ -295,18 +304,22 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var response = await _client!.GetAsync<MaterializedViewPositionDocument>(
-			_options.PositionsIndexName,
-			CreatePositionDocumentId(viewName),
-			cancellationToken).ConfigureAwait(false);
+		var document = await ManagementDocumentTransport
+			.GetAsync(
+				_client!,
+				_options.PositionsIndexName,
+				CreatePositionDocumentId(viewName),
+				FrameworkDocumentJson.For<MaterializedViewPositionDocument>(),
+				cancellationToken)
+			.ConfigureAwait(false);
 
-		if (!response.Found || response.Source == null)
+		if (document is null)
 		{
 			return null;
 		}
 
-		LogPositionLoaded(viewName, response.Source.Position);
-		return response.Source.Position;
+		LogPositionLoaded(viewName, document.Position);
+		return document.Position;
 	}
 
 	/// <inheritdoc/>
@@ -561,7 +574,13 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 					})),
 			cancellationToken).ConfigureAwait(false);
 
-		if (!createResponse.IsValidResponse)
+		// A create refused because the index already exists is NOT a failure: two instances starting
+		// together both observe it absent above and both attempt it, and the loser was told the index is
+		// in the state it wanted. Throwing there crash-loops every follower on a rolling deploy or a
+		// scale-out, which is the deployment shape this store is built for. The exemption lives in the
+		// shared predicate so it cannot be present in one creator and missing from another -- which is
+		// exactly how this path came to be the one without it.
+		if (ElasticIndexProvisioning.Failed(createResponse))
 		{
 			throw new InvalidOperationException(
 				$"Failed to create views index: {createResponse.DebugInformation}");
@@ -597,7 +616,9 @@ public sealed partial class ElasticSearchMaterializedViewStore : IMaterializedVi
 					})),
 			cancellationToken).ConfigureAwait(false);
 
-		if (!createResponse.IsValidResponse)
+		// Same race, same exemption as the views index above: a loser told the index already exists got
+		// the state it wanted, and crashing it would take down every follower that started concurrently.
+		if (ElasticIndexProvisioning.Failed(createResponse))
 		{
 			throw new InvalidOperationException(
 				$"Failed to create positions index: {createResponse.DebugInformation}");

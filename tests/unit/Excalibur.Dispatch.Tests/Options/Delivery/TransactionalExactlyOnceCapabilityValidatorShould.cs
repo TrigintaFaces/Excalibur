@@ -40,7 +40,7 @@ public sealed class TransactionalExactlyOnceCapabilityValidatorShould
 		// The refusal has to be actionable: it names the store that fell short, the capability it
 		// lacks, and both ways out.
 		result.FailureMessage.ShouldNotBeNull();
-		result.FailureMessage.ShouldContain(nameof(ITransactionalInboxStore));
+		result.FailureMessage.ShouldContain(nameof(IScopedTransactionalInboxStore));
 		result.FailureMessage.ShouldContain(nameof(ExactlyOnceOptions.RequireTransactionalExactlyOnce));
 	}
 
@@ -50,6 +50,18 @@ public sealed class TransactionalExactlyOnceCapabilityValidatorShould
 		var result = Validate(TransactionalStore(), requireTransactional: true);
 
 		result.Failed.ShouldBeFalse();
+	}
+
+	/// <summary>
+	/// The inbox middleware takes its atomic path only on <see cref="IScopedTransactionalInboxStore"/>. A store
+	/// offering just <see cref="ITransactionalInboxStore"/> runs claim-then-mark, so the guarantee is refused for it.
+	/// </summary>
+	[Fact]
+	public void RefuseAStoreOfferingOnlyTheSeamTheMiddlewareDoesNotCommitThrough()
+	{
+		var result = Validate(TransactionalStoreWithoutTheScopedSeam(), requireTransactional: true);
+
+		result.Failed.ShouldBeTrue();
 	}
 
 	/// <summary>
@@ -70,6 +82,9 @@ public sealed class TransactionalExactlyOnceCapabilityValidatorShould
 	private static IInboxStore NonTransactionalStore() => A.Fake<IInboxStore>();
 
 	private static IInboxStore TransactionalStore() =>
+		A.Fake<IInboxStore>(o => o.Implements<IScopedTransactionalInboxStore>());
+
+	private static IInboxStore TransactionalStoreWithoutTheScopedSeam() =>
 		A.Fake<IInboxStore>(o => o.Implements<ITransactionalInboxStore>());
 
 	private static ValidateOptionsResult Validate(IInboxStore store, bool requireTransactional) =>

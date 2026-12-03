@@ -18,7 +18,7 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 /// <para>
 /// Mirrors the Cosmos snapshot/saga fixtures' emulator client setup (gateway mode + the emulator's
 /// self-signed cert via <c>HttpClientFactory</c>). The <c>CosmosDbEventStore</c> accepts a
-/// consumer-supplied <see cref="CosmosClient"/> and hardcodes its database name to <c>"events"</c>,
+/// consumer-supplied <see cref="CosmosClient"/> and defaults its database name to <c>"events"</c>,
 /// self-creating the events container inside that database. The fixture therefore owns the client and
 /// the per-run database, and exposes a unique container name per test for isolation.
 /// </para>
@@ -39,8 +39,7 @@ public sealed class CosmosDbEventStoreContainerFixture : ContainerFixtureBase
 	private CosmosDbContainer? _container;
 
 	/// <summary>
-	/// Gets the database name the store hardcodes (<c>CosmosDbEventStore</c> uses
-	/// <c>_cosmosClient.GetDatabase("events")</c>); the fixture owns/creates it.
+	/// Gets the database name configured for these tests; the fixture owns and creates it.
 	/// </summary>
 	public string DatabaseName { get; } = "events";
 
@@ -110,7 +109,8 @@ public sealed class CosmosDbEventStoreContainerFixture : ContainerFixtureBase
 			.Build();
 
 		// The store's injected-client path does NOT create the database — the fixture owns that.
-		_ = await Client.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken)
+		_ = await CosmosTransientFailure.ExecuteAsync(
+				() => Client.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken))
 			.ConfigureAwait(false);
 		
 		// Past the handshake, so this cannot be written by a run that never reached the

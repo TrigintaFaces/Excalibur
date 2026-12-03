@@ -26,7 +26,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => ((ControllerBase)null!).DispatchMessageAsync(message, CancellationToken.None));
+			() => ((ControllerBase)null!).DispatchMessageAsync(message, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -37,7 +37,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => controller.DispatchMessageAsync((TestAction)null!, CancellationToken.None));
+			() => controller.DispatchMessageAsync((TestAction)null!, CancellationToken.None).AsTask());
 	}
 
 	#endregion
@@ -53,7 +53,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
 			() => ((ControllerBase)null!).DispatchMessageAsync<TestActionWithResponse, TestResponse>(
-				message, CancellationToken.None));
+				message, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -65,7 +65,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 		// Act & Assert — cast to resolve overload ambiguity
 		await Should.ThrowAsync<ArgumentNullException>(
 			() => controller.DispatchMessageAsync<TestActionWithResponse, TestResponse>(
-				(TestActionWithResponse)null!, CancellationToken.None));
+				(TestActionWithResponse)null!, CancellationToken.None).AsTask());
 	}
 
 	#endregion
@@ -105,7 +105,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => ((ControllerBase)null!).DispatchEventAsync(evt, CancellationToken.None));
+			() => ((ControllerBase)null!).DispatchEventAsync(evt, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -116,7 +116,7 @@ public sealed class ControllerBaseExtensionsShould : UnitTestBase
 
 		// Act & Assert
 		await Should.ThrowAsync<ArgumentNullException>(
-			() => controller.DispatchEventAsync((TestEvent)null!, CancellationToken.None));
+			() => controller.DispatchEventAsync((TestEvent)null!, CancellationToken.None).AsTask());
 	}
 
 	#endregion

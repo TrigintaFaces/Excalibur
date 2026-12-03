@@ -60,15 +60,22 @@ public sealed class DataChangeEventProcessorHandlerLookupShould : UnitTestBase
 	}
 
 	/// <summary>
-	/// Invokes the private <c>GetHandler(string)</c> method on the processor via reflection.
+	/// Builds the handler map the processor builds for one call, then invokes its private
+	/// <c>GetHandler(map, string)</c> lookup via reflection.
 	/// </summary>
 	private static IDataChangeHandler InvokeGetHandler(DataChangeEventProcessor processor, string tableName)
 	{
+		var provider = (IServiceProvider)typeof(DataChangeEventProcessor)
+			.GetField("_serviceProvider", BindingFlags.NonPublic | BindingFlags.Instance)!
+			.GetValue(processor)!;
+		var map = typeof(DataChangeEventProcessor)
+			.GetMethod("BuildHandlerMap", BindingFlags.NonPublic | BindingFlags.Static)!
+			.Invoke(null, [provider])!;
 		var method = typeof(DataChangeEventProcessor)
 			.GetMethod("GetHandler", BindingFlags.NonPublic | BindingFlags.Instance)
 			?? throw new InvalidOperationException("GetHandler method not found.");
 
-		return (IDataChangeHandler)method.Invoke(processor, [tableName])!;
+		return (IDataChangeHandler)method.Invoke(processor, [map, tableName])!;
 	}
 
 	[Fact]

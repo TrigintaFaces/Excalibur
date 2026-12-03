@@ -357,14 +357,14 @@ public static class AwsSqsTransportServiceCollectionExtensions
 			? adapterOptions.QueueMappings.Values.First()
 			: name;
 
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.TryAddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var sqsClient = sp.GetRequiredKeyedService<IAmazonSQS>(name);
 			var logger = sp.GetRequiredService<ILogger<SqsTransportSender>>();
-			return new SqsTransportSender(sqsClient, queueUrl, logger);
+			return new SqsTransportSender(sqsClient, queueUrl, logger).WithCloudEventEncoding();
 		});
 
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var sqsClient = sp.GetRequiredKeyedService<IAmazonSQS>(name);
 			var logger = sp.GetRequiredService<ILogger<SqsTransportReceiver>>();
@@ -397,6 +397,7 @@ public static class AwsSqsTransportServiceCollectionExtensions
 		string name,
 		AwsSqsTransportAdapterOptions adapterOptions)
 	{
+		_ = services.AddMetrics();
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
 			var sqsClient = sp.GetRequiredKeyedService<IAmazonSQS>(name);
@@ -417,11 +418,10 @@ public static class AwsSqsTransportServiceCollectionExtensions
 				// them, on the same queue.
 				hasDeadLetterQueue: queueOptions?.HasDeadLetterQueue ?? false);
 
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
 			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
 
-			return new TransportSubscriberBuilder(nativeSubscriber)
+			return new TransportSubscriberBuilder(nativeSubscriber.WithCloudEventDecoding(CloudEventBinding.HouseConvention))
 				.UseTelemetry(name, meter, activitySource)
 				.Build();
 		});

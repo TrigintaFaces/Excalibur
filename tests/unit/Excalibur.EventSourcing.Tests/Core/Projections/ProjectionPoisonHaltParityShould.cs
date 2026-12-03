@@ -60,8 +60,8 @@ public sealed class ProjectionPoisonHaltParityShould
 			{
 				var c = Interlocked.Increment(ref readCount);
 				return c == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { poison })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { poison }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		var eventSerializer = A.Fake<IEventSerializer>();
@@ -113,7 +113,7 @@ public sealed class ProjectionPoisonHaltParityShould
 		var poison = new StoredEvent(
 			"evt-poison", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow)
 		{
-			GlobalPosition = 5,
+			GlobalPosition = 1,
 		};
 
 		var globalStreamQuery = A.Fake<IGlobalStreamQuery>();
@@ -123,8 +123,8 @@ public sealed class ProjectionPoisonHaltParityShould
 			{
 				var c = Interlocked.Increment(ref readCount);
 				return c == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { poison })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { poison }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		var eventSerializer = A.Fake<IEventSerializer>();
@@ -136,7 +136,9 @@ public sealed class ProjectionPoisonHaltParityShould
 		var store = new TestProjectionStore<RebuildPoisonProjection>();
 		var projection = new MultiStreamProjection<RebuildPoisonProjection>();
 
-		var serviceProvider = A.Fake<IServiceProvider>();
+		// The rebuild provider supplies a scope, a checkpoint store and subscription options, so the rebuild
+		// reaches the stream. A bare fake provider failed creating the scope, before any event was read.
+		var serviceProvider = SubscriptionCheckpointTestSetup.CreateRebuildProvider<RebuildPoisonProjection>();
 		A.CallTo(() => serviceProvider.GetService(typeof(IGlobalStreamQuery))).Returns(globalStreamQuery);
 		A.CallTo(() => serviceProvider.GetService(typeof(MultiStreamProjection<RebuildPoisonProjection>)))
 			.Returns(projection);
@@ -150,22 +152,29 @@ public sealed class ProjectionPoisonHaltParityShould
 			{
 				BatchSize = 500,
 				BatchDelay = TimeSpan.Zero,
+				OfflineRebuildAcknowledged = true, SingleHost = true,
 			}),
 			NullLogger<ProjectionRebuildService>.Instance);
 
 		// Act — rebuild over a stream containing a poison event. A halt-via-throw is an acceptable halt
 		// mechanism (mirrors the GlobalStreamProjectionHost fix), so we tolerate a throw and verify the
 		// structural invariant below.
+		Exception? halt = null;
 		try
 		{
 			await service.RebuildAsync<RebuildPoisonProjection>(CancellationToken.None).ConfigureAwait(false);
 		}
 #pragma warning disable CA1031 // Catch general exceptions — halt-by-throw is an acceptable halt mechanism
-		catch (Exception)
+		catch (Exception ex)
 #pragma warning restore CA1031
 		{
-			// Intentionally swallowed: the assertions below verify the rebuild did not advance past the poison.
+			halt = ex;
 		}
+
+		// The halt must be AT the poison event. The fixture used to place it at position 5 after an empty
+		// checkpoint, so the page was refused at the gap below it and this arm passed without reaching it.
+		halt.ShouldNotBeNull();
+		halt.Message.ShouldContain("deserialized to null");
 
 		// Assert — the rebuild must NOT persist a "complete" rebuilt state past the poison, nor report Completed.
 		// The WHOLE store, not one key. Asserting a single key is null cannot fail once the rebuild
@@ -213,8 +222,8 @@ public sealed class ProjectionPoisonHaltParityShould
 			{
 				var c = Interlocked.Increment(ref readCount);
 				return c == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { evt })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { evt }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		var eventSerializer = A.Fake<IEventSerializer>();

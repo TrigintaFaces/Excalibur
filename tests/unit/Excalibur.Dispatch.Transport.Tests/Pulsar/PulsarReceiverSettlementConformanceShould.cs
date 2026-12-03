@@ -38,7 +38,15 @@ public sealed class PulsarReceiverSettlementConformanceShould
 			.ReturnsLazily(() => new ValueTask<IMessage<byte[]>>(_available.Dequeue()));
 		public ValueTask DisposeAsync() => _consumer.DisposeAsync();
 		protected override Task<ITransportReceiver> CreateReceiverAsync() => Task.FromResult<ITransportReceiver>(
-			new PulsarTransportReceiver(_consumer, Topic, NullLogger<PulsarTransportReceiver>.Instance));
+			new PulsarTransportReceiver(_consumer, Topic, NullLogger<PulsarTransportReceiver>.Instance, deadLetterProducer: AcceptingProducer()));
+
+		private static IProducer<byte[]> AcceptingProducer()
+		{
+			var producer = A.Fake<IProducer<byte[]>>();
+			A.CallTo(() => producer.Send(A<MessageMetadata>._, A<byte[]>._, A<CancellationToken>._))
+				.Returns(new ValueTask<MessageId>(new MessageId(9, 9, -1, -1, Topic)));
+			return producer;
+		}
 		protected override Task SeedMessagesAsync(ITransportReceiver receiver, IReadOnlyList<TransportReceivedMessage> messages)
 		{
 			foreach (var message in messages)

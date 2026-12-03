@@ -44,9 +44,9 @@ public sealed class AwsEventBridgeBorrowedRetryBudgetShould
 		var context = new MessageContext();
 		await Should.ThrowAsync<OperationCanceledException>(() => overload switch
 		{
-			0 => bus.PublishAsync(A.Fake<IDispatchAction>(), context, caller.Token),
-			1 => bus.PublishAsync(A.Fake<IDispatchEvent>(), context, caller.Token),
-			_ => bus.PublishAsync(A.Fake<IDispatchDocument>(), context, caller.Token),
+			0 => bus.PublishAsync(A.Fake<IDispatchAction>(), context, caller.Token).AsTask(),
+			1 => bus.PublishAsync(A.Fake<IDispatchEvent>(), context, caller.Token).AsTask(),
+			_ => bus.PublishAsync(A.Fake<IDispatchDocument>(), context, caller.Token).AsTask(),
 		});
 		A.CallTo(serializer).MustNotHaveHappened();
 		handler.Requests.ShouldBe(0);
@@ -89,7 +89,7 @@ public sealed class AwsEventBridgeBorrowedRetryBudgetShould
 		await using var provider = Build(client, new PublishState(), named);
 		using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 		var fault = await Should.ThrowAsync<AmazonEventBridgeException>(() => Bus(provider, named).PublishAsync(
-			new EventBridgeBorrowedRetryEvent("unowned"), new MessageContext(), deadline.Token));
+			new EventBridgeBorrowedRetryEvent("unowned"), new MessageContext(), deadline.Token).AsTask());
 		fault.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
 		handler.Requests.ShouldBe(2, "the actual SDK must show its configured initial request plus one retry outside an owner");
 		client.Config.MaxErrorRetry.ShouldBe(1);
@@ -357,6 +357,7 @@ public sealed class AwsEventBridgeBorrowedRetryBudgetShould
 		services.AddSingleton(new AwsEventBridgePersistedAcceptanceShould.RetainingQueue());
 		services.AddSingleton<IDeadLetterQueue>(provider => provider.GetRequiredService<AwsEventBridgePersistedAcceptanceShould.RetainingQueue>());
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<RetryMiddleware>());
+		_ = services.AddMessageContextAccessor();
 		services.AddPluggableSerializer(SerializerIds.SystemTextJson, new SystemTextJsonSerializer(), setAsCurrent: true);
 		services.AddSingleton(Options());
 		if (named)
@@ -410,10 +411,10 @@ public sealed class AwsEventBridgeBorrowedRetryBudgetShould
 	private sealed class PublishHandler(AwsEventBridgeMessageBus bus, IMessageContextAccessor accessor, PublishState state)
 		: IEventHandler<EventBridgeBorrowedRetryEvent>
 	{
-		public Task HandleAsync(EventBridgeBorrowedRetryEvent message, CancellationToken token)
+		public ValueTask HandleAsync(EventBridgeBorrowedRetryEvent message, IMessageContext context, CancellationToken token)
 		{
 			Interlocked.Increment(ref state.Calls);
-			return bus.PublishAsync(message, accessor.MessageContext ?? throw new InvalidOperationException("Missing actual dispatch context."), token);
+			return new ValueTask(bus.PublishAsync(message, accessor.MessageContext ?? throw new InvalidOperationException("Missing actual dispatch context."), token).AsTask());
 		}
 	}
 	private sealed class OwnedHttpFactory(HttpClient http) : Amazon.Runtime.HttpClientFactory

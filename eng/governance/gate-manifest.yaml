@@ -110,7 +110,11 @@ gates:
     kind: UNREVIEWED
     kind_proxy: gate
     kind_evidence: "exit $E_SKIPPED=1"
-    runs_in: ci
+    # runs_in corrected to the measured state: no workflow reaches it and no hook invokes it. Only
+    # its own .test.sh lock does, which is a wired lock on an unwired gate. Worth WIRING rather than
+    # leaving honest -- it guards the false-green this project names explicitly, a zero failure count
+    # over a project that never compiled -- but declaring the truth comes first.
+    runs_in: nowhere
     published: true
     has_test: true
     has_lock: false
@@ -174,7 +178,12 @@ gates:
     kind: UNREVIEWED
     kind_proxy: gate
     kind_evidence: "exit $E_FAIL=1"
-    runs_in: pre-commit+ci
+    # runs_in corrected to the measured state. No workflow reaches this, and eng/hooks/pre-commit
+    # does not exist -- the pre-commit hooks were deleted deliberately under the standing order that
+    # no gate may slow a commit, so a pre-commit claim cannot be true for anything today. Declaring
+    # the honest value is not an invitation to re-wire a commit hook; where coverage is wanted, it
+    # belongs in CI against the pushed commit.
+    runs_in: nowhere
     published: true
     has_test: true
     has_lock: false
@@ -454,7 +463,19 @@ gates:
     kind: UNREVIEWED
     kind_proxy: gate
     kind_evidence: "exit 4"
-    runs_in: ci
+    # runs_in was "ci" and that was FALSE: measured at HEAD, zero workflows invoke this script. Its
+    # SELF-TEST is invoked (harness-gates-ci.sh), which is what made the row look true -- a wired lock on an
+    # unwired tool. The row asserted coverage that does not exist, which the gate rules call worse than no
+    # gate because it is read as protection.
+    #
+    # It cannot be wired, and that is a property of the tool rather than an omission: it decides the fate of
+    # ONE bead's premise against freeze-era history, taking a per-bead predicate and a stop epoch. CI has no
+    # bead context, so there is no commit-time or PR-time trigger to attach it to. Do not "fix" this row by
+    # adding a workflow step -- it would have nothing to evaluate.
+    #
+    # The tool is used, by hand, every sprint. Being invoked by nothing automated is therefore correct for
+    # what it is, and "nowhere" is the honest value; twelve other rows already carry it.
+    runs_in: nowhere
     published: true
     has_test: true
     has_lock: false
@@ -586,14 +607,6 @@ gates:
     published: true
     has_test: false
     has_lock: false
-  - path: "eng/ci/staged-secret-scan.sh"
-    kind: UNREVIEWED
-    kind_proxy: gate
-    kind_evidence: "exit 1"
-    runs_in: pre-commit+ci
-    published: true
-    has_test: false
-    has_lock: true
   - path: "eng/ci/staged-snapshot-coherence.sh"
     kind: UNREVIEWED
     kind_proxy: gate
@@ -654,7 +667,12 @@ gates:
     kind: reporter
     kind_proxy: reporter
     kind_evidence: "read: records one observation and returns 0 or 2, printing 'cache observation unavailable' on 2; an unavailability notice, not a verdict"
-    runs_in: ci
+    # runs_in corrected to the measured state. No workflow reaches this, and eng/hooks/pre-commit
+    # does not exist -- the pre-commit hooks were deleted deliberately under the standing order that
+    # no gate may slow a commit, so a pre-commit claim cannot be true for anything today. Declaring
+    # the honest value is not an invitation to re-wire a commit hook; where coverage is wanted, it
+    # belongs in CI against the pushed commit.
+    runs_in: nowhere
     published: true
     has_test: true
     has_lock: false
@@ -694,7 +712,12 @@ gates:
     kind: gate
     kind_proxy: gate
     kind_evidence: "read and mutation-tested: refuses unscheduled embedded integration cases by comparing independently discovered adapter identities against supported workflow routes; not execution certification"
-    runs_in: ci
+    # runs_in corrected to the measured state. No workflow reaches this, and eng/hooks/pre-commit
+    # does not exist -- the pre-commit hooks were deleted deliberately under the standing order that
+    # no gate may slow a commit, so a pre-commit claim cannot be true for anything today. Declaring
+    # the honest value is not an invitation to re-wire a commit hook; where coverage is wanted, it
+    # belongs in CI against the pushed commit.
+    runs_in: nowhere
     published: true
     has_test: true
     has_lock: false

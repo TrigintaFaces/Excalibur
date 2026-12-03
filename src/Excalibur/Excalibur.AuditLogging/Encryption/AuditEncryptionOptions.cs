@@ -18,14 +18,14 @@ namespace Excalibur.AuditLogging.Encryption;
 /// to allow key selection policies to differentiate audit encryption from other uses.
 /// </para>
 /// <para>
-/// <b>Encrypting a field costs you the ability to query by it.</b> The cipher is randomized, so equal
-/// values do not produce equal stored values and no equality comparison can find them; a query filtering
-/// on an encrypted field is refused with <see cref="NotSupportedException"/> rather than answered with an
-/// empty result. Two of these fields have a matching filter on <see cref="AuditQuery"/> and so carry that
-/// cost -- <see cref="EncryptActorId"/> and <see cref="EncryptIpAddress"/>. <see cref="EncryptReason"/>
-/// and <see cref="EncryptUserAgent"/> do not, because there is no filter over them to lose. Decide each
-/// field on which you need more: the value unreadable to anyone holding the database, or the ability to
-/// ask the trail about it.
+/// <b>Encrypting a field costs you the ability to query by it, unless the store indexes it.</b> The cipher
+/// is randomized, so equal values do not produce equal stored values and no equality comparison can find
+/// them; a query filtering on an encrypted field the store cannot serve is refused with
+/// <see cref="NotSupportedException"/> rather than answered with an empty result. Two of these fields have a
+/// matching filter on <see cref="AuditQuery"/>. <see cref="EncryptActorId"/> keeps its filter over the SQL
+/// Server and Postgres stores, which index the actor through a keyed hash; over any other store it carries
+/// the cost. <see cref="EncryptIpAddress"/> always carries it. <see cref="EncryptReason"/> and
+/// <see cref="EncryptUserAgent"/> do not, because there is no filter over them to lose.
 /// </para>
 /// </remarks>
 public sealed class AuditEncryptionOptions
@@ -35,10 +35,9 @@ public sealed class AuditEncryptionOptions
 	/// </summary>
 	/// <value><see langword="true"/> by default.</value>
 	/// <remarks>
-	/// While this is on, <see cref="AuditQuery.ActorId"/> cannot be served and a query naming it is
-	/// refused. Set it to <see langword="false"/> when "what did this actor do" is a question the trail
-	/// must be able to answer; the actor id is then stored in the clear and visible to anyone with
-	/// database access.
+	/// While this is on, <see cref="AuditQuery.ActorId"/> is served through the actor index of the SQL Server
+	/// and Postgres stores, and refused over a store that keeps no index. Set it to <see langword="false"/> to
+	/// store the actor id in the clear, visible to anyone with database access.
 	/// </remarks>
 	public bool EncryptActorId { get; set; } = true;
 

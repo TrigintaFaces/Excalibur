@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
 using Excalibur.Compliance.Diagnostics;
@@ -33,6 +34,14 @@ public sealed partial class RotatingEncryptionProvider : IEncryptionProvider, ID
 	private readonly IKeyManagementProvider _keyManagement;
 	private readonly ILogger<RotatingEncryptionProvider> _logger;
 	private readonly RotatingEncryptionOptions _options;
+	private readonly TimeProvider _timeProvider;
+
+	// SINGLE-FLIGHT. Concurrent encrypts that all find the key overdue would otherwise each rotate it.
+	private readonly SemaphoreSlim _rotationGate = new(1, 1);
+
+	// The instant this process last rotated a key, by key id. It dates a key the backend reports no creation
+	// instant for, so an undated key is rotated once per maximum age rather than on every encrypt.
+	private readonly ConcurrentDictionary<string, DateTimeOffset> _rotatedAt = new(StringComparer.Ordinal);
 	private volatile bool _disposed;
 
 	/// <summary>
@@ -42,16 +51,19 @@ public sealed partial class RotatingEncryptionProvider : IEncryptionProvider, ID
 	/// <param name="keyManagement">The key management provider for rotation operations.</param>
 	/// <param name="logger">The logger for diagnostics.</param>
 	/// <param name="options">Optional configuration options.</param>
+	/// <param name="timeProvider">The clock key age is measured against. Defaults to <see cref="TimeProvider.System"/>.</param>
 	public RotatingEncryptionProvider(
 		IEncryptionProvider inner,
 		IKeyManagementProvider keyManagement,
 		ILogger<RotatingEncryptionProvider> logger,
-		RotatingEncryptionOptions? options = null)
+		RotatingEncryptionOptions? options = null,
+		TimeProvider? timeProvider = null)
 	{
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
 		_keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options ?? new RotatingEncryptionOptions();
+		_timeProvider = timeProvider ?? TimeProvider.System;
 	}
 
 	/// <inheritdoc/>
@@ -190,6 +202,7 @@ public sealed partial class RotatingEncryptionProvider : IEncryptionProvider, ID
 		}
 
 		_disposed = true;
+		_rotationGate.Dispose();
 
 		if (_inner is IDisposable disposable)
 		{
@@ -199,13 +212,59 @@ public sealed partial class RotatingEncryptionProvider : IEncryptionProvider, ID
 
 	private async Task TryRotateIfNeededAsync(string? purpose, CancellationToken cancellationToken)
 	{
+		// Fast path, unlocked: the common case is a key well within its age, and that costs one key lookup.
 		var activeKey = await _keyManagement.GetActiveKeyAsync(purpose, cancellationToken).ConfigureAwait(false);
 
-		if (activeKey is null)
+		if (activeKey is null || !IsOverdue(activeKey))
 		{
 			return;
 		}
 
+		await _rotationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			// RE-READ UNDER THE GATE. A caller that waited here behind a rotation must see the key that rotation
+			// produced, or it rotates again.
+			activeKey = await _keyManagement.GetActiveKeyAsync(purpose, cancellationToken).ConfigureAwait(false);
+
+			if (activeKey is null || !IsOverdue(activeKey))
+			{
+				return;
+			}
+
+			var keyAge = KeyAge(activeKey);
+			LogKeyAgeExceedsMax(activeKey.KeyId, keyAge?.TotalDays ?? -1, _options.MaxKeyAge.TotalDays);
+
+			_ = await _keyManagement.RotateKeyAsync(
+				activeKey.KeyId,
+				activeKey.Algorithm,
+				purpose,
+				expiresAt: null,
+				cancellationToken: cancellationToken).ConfigureAwait(false);
+
+			_rotatedAt[activeKey.KeyId] = _timeProvider.GetUtcNow();
+		}
+		finally
+		{
+			_ = _rotationGate.Release();
+		}
+	}
+
+	// The key's age from the backend's creation instant, or else from when this process last rotated it.
+	private TimeSpan? KeyAge(KeyMetadata key)
+	{
+		var now = _timeProvider.GetUtcNow();
+
+		if (key.CreatedAt is { } createdAt)
+		{
+			return now - createdAt;
+		}
+
+		return _rotatedAt.TryGetValue(key.KeyId, out var rotatedAt) ? now - rotatedAt : null;
+	}
+
+	private bool IsOverdue(KeyMetadata activeKey)
+	{
 		// A KEY WHOSE AGE IS UNKNOWN COUNTS AS EXCEEDING THE MAXIMUM. The backend reported no creation
 		// instant, so nothing can show this key is still within MaxKeyAge, and the only safe reading of that is
 		// to rotate. Rotating a key that did not need it costs one rotation; leaving one that did costs the
@@ -215,19 +274,12 @@ public sealed partial class RotatingEncryptionProvider : IEncryptionProvider, ID
 		// with > yields false, so an undatable key would silently never rotate -- which is the shape of the
 		// defect this change exists to remove, arriving through the language instead of through a fabricated
 		// instant.
-		var keyAge = activeKey.CreatedAt is { } createdAt ? DateTimeOffset.UtcNow - createdAt : (TimeSpan?)null;
+		//
+		// An undated key that THIS PROCESS rotated is dated from that rotation, so a backend that never reports
+		// creation instants is rotated once per maximum age rather than on every encrypt.
+		var keyAge = KeyAge(activeKey);
 
-		if (keyAge is null || keyAge.Value > _options.MaxKeyAge)
-		{
-			LogKeyAgeExceedsMax(activeKey.KeyId, keyAge?.TotalDays ?? -1, _options.MaxKeyAge.TotalDays);
-
-			_ = await _keyManagement.RotateKeyAsync(
-				activeKey.KeyId,
-				activeKey.Algorithm,
-				purpose,
-				expiresAt: null,
-				cancellationToken: cancellationToken).ConfigureAwait(false);
-		}
+		return keyAge is null || keyAge.Value > _options.MaxKeyAge;
 	}
 
 	private async Task<bool> ShouldReEncryptAsync(EncryptedData encryptedData, CancellationToken cancellationToken)

@@ -28,7 +28,7 @@ public sealed class GetLatestSnapshotRequest : DataRequestBase<IDbConnection, IS
 	/// <param name="scope">
 	/// The tenant scope. The tenant predicate and its parameter are emitted unconditionally — an untenanted
 	/// scope binds the reserved sentinel — so the query is restricted to one partition's rows
-	/// (<c>AND TenantId = @TenantId</c>) in the same atomic statement. A tenant-scoped read cannot be
+	/// (<c>AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)</c>) in the same atomic statement. A tenant-scoped read cannot be
 	/// constructed without a tenant, so a predicate-less all-tenants query while tenancy is active is
 	/// unrepresentable.
 	/// </param>
@@ -73,7 +73,7 @@ public sealed class GetLatestSnapshotRequest : DataRequestBase<IDbConnection, IS
 		// a concrete term on every path, so there is nothing left to default. Note '' is not a portable
 		// encoding (Oracle folds it to NULL), which is why the shared representation lives in the type
 		// and each provider encodes it, rather than the SQL agreeing on a literal.
-		const string tenantPredicate = " AND TenantId = @TenantId";
+		const string tenantPredicate = " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)";
 
 		// Selected unconditionally, like the predicate above. The earlier conditional projected a literal
 		// NULL for unscoped reads to avoid naming a column an unmigrated table lacked -- but the statement
@@ -85,7 +85,7 @@ public sealed class GetLatestSnapshotRequest : DataRequestBase<IDbConnection, IS
 		var sql = $"""
 			SELECT SnapshotId, AggregateId, AggregateType, Version, Data, CreatedAt, Metadata, {tenantColumn}
 			FROM {qualifiedTable}
-			WHERE AggregateId = @AggregateId AND AggregateType = @AggregateType{tenantPredicate}
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId) AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType){tenantPredicate}
 			""";
 #pragma warning restore CA2100
 

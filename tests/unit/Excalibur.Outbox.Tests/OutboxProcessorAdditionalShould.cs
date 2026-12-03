@@ -50,7 +50,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 
 			envelopeDeserializer: null,
@@ -87,7 +87,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -124,7 +124,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -179,7 +179,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -212,7 +212,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -257,7 +257,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -299,7 +299,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -337,7 +337,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -371,7 +371,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			options,
 			outboxStore,
 			serializer,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
 
@@ -436,7 +436,7 @@ public sealed class OutboxProcessorAdditionalShould : UnitTestBase
 			outboxStore ?? CapabilityHonouringFakes.OutboxStore(fake => fake.Implements<IClaimScopedOutboxStore>()
 			.Implements<IClaimScopedDeadLetterableOutboxStore>()),
 			serializer ?? new DispatchJsonSerializer(),
-			serviceProvider ?? A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(serviceProvider ?? A.Fake<IServiceProvider>()),
 			logger ?? NullLogger<OutboxProcessor>.Instance,
 
 			envelopeDeserializer: null,

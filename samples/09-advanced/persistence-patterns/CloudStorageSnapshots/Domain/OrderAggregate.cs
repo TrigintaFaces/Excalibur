@@ -11,6 +11,7 @@ namespace CloudStorageSnapshots.Domain;
 /// The aggregate accumulates a running note log so an archive cycle has enough
 /// events to move to cold storage.
 /// </summary>
+[MessageName("OrderAggregate")]
 public sealed class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<string> _notes = [];

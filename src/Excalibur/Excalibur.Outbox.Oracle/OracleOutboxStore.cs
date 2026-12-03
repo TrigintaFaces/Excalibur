@@ -24,8 +24,11 @@ namespace Excalibur.Outbox.Oracle;
 /// </summary>
 [SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 	Justification = "Store class coordinates the Dapper request set, outbox message mapping, and leadership-fencing control-table CAS by design (parity with SqlServerOutboxStore).")]
-public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreCapabilities, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, IDisposable, ITenantPartitionedStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore
+public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreCapabilities, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, IDisposable, ITenantPartitionedStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.ReservationTimeout);
+
 	private readonly IDb _db;
 	private readonly OracleWorkerConnectionSource? _workerConnections;
 	private readonly bool _ownsStagingDb;
@@ -204,7 +207,9 @@ public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTran
 				_options.ReservationTimeout,
 				_options.QualifiedOutboxTableName,
 				DbTimeouts.RegularTimeoutSeconds,
-				cancellationToken);
+				transaction: null,
+				cancellationToken,
+				_options.EnforcePartitionOrder);
 
 			var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
 			return result;
@@ -222,7 +227,11 @@ public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTran
 	/// </summary>
 	/// <param name="messageId"> Unique identifier of the message to delete. </param>
 	/// <param name="cancellationToken"> Cancellation token for the operation. </param>
-	/// <returns> Number of records deleted (0 or 1). </returns>
+	/// <returns>
+	/// The number of records deleted. The caller requires EXACTLY ONE and refuses anything else: this is
+	/// not a 0-or-1 return, because the statement addresses the row by id and a table whose key does not
+	/// make the id unique can match more than one.
+	/// </returns>
 	public async Task<int> DeleteOutboxRecord(string messageId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -673,6 +682,7 @@ public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTran
 					// has never been tried. The retry ceiling is compared against this value, so an
 					// unrestored count is a message that can never dead-letter and retries for ever.
 					RetryCount = msg.Attempts,
+					DeliveryCount = (msg as OutboxMessage)?.DeliveryCount ?? 0,
 					LastError = msg.LastError,
 
 					// The CLAIM IDENTITY the reservation just stamped. The statement already selected
@@ -709,9 +719,27 @@ public sealed partial class OracleOutboxStore : IOutboxStore, IOutboxPayloadTran
 		// For Oracle implementation, we delete the message when it's sent
 		var deleted = await DeleteOutboxRecord(messageId, cancellationToken).ConfigureAwait(false);
 
-		if (deleted == 0)
+		// NOT `== 0`, AND THE DIFFERENCE IS A LOST MESSAGE. This path DELETES the row, and it addresses it
+		// by value -- WHERE message_id = @MessageId -- while the claim that handed this message to a
+		// transport addressed its row POSITIONALLY, inside a locked CTE. Those two agree only while the id
+		// is a key, and the only thing making it one is a primary key in a script the consumer applies BY
+		// HAND. Under a composite key -- (message_id, tenant_id), which the shipped dead-letter table
+		// itself uses -- a second row can share the id, and `== 0` passes a rowcount of two: both rows are
+		// deleted, one of them never dispatched, with no dead-letter copy and no row left to explain it.
+		//
+		// Refusing anything other than exactly one row is what SQL Server's completion already does
+		// (`IF @Changed <> 1 THROW`). This makes the three providers agree, and it converts a silent
+		// unrecoverable loss into a loud refusal with the claim still intact -- the message stays
+		// claimable and is redelivered, which at-least-once already permits.
+		if (deleted != 1)
 		{
-			throw new InvalidOperationException($"Message {messageId} not found or already sent.");
+			throw new InvalidOperationException(
+				$"Message {messageId} was not completed. Either it does not exist or was already sent, or "
+				+ "more than one row shares that id -- which this store refuses rather than resolving, "
+				+ "because a completion addresses the row by id and deleting every match would remove a "
+				+ "message that was never dispatched. NOTHING WAS DELETED in either case and the claim is "
+				+ "intact, so the message stays claimable. If your outbox table is keyed on more than "
+				+ "message_id, key it on message_id alone: this store requires the id to address one row.");
 		}
 	}
 

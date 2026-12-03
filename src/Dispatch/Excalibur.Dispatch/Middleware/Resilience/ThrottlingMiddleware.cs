@@ -1,18 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.RateLimiting;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Options.Middleware;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Middleware.Resilience;
 
 /// <summary>
@@ -24,24 +25,31 @@ namespace Excalibur.Dispatch.Middleware.Resilience;
 /// and global rate limiting with multiple algorithms (token bucket, sliding window, fixed window, concurrency).
 /// </para>
 /// <para>
-/// For identity-based abuse prevention (per-user, per-API-key, per-IP rate limiting),
-/// see <c>Excalibur.Security.RateLimitingMiddleware</c> instead.
+/// Every throttled message takes exactly one permit from its own partition and one from the global limiter.
+/// A partition is the message type, and additionally the tenant when per-tenant limiting is enabled and the
+/// context carries one, so each tenant has a separate budget for each message type and that budget is the
+/// one configured for the type, whichever message arrives first. Partitions are held by a
+/// <see cref="PartitionedRateLimiter{TResource}" />: one is created on first use and released once it has been
+/// idle with its full budget, so the number of distinct tenants does not grow the limiter set without bound.
+/// </para>
+/// <para>
+/// To charge by another identity -- user, API key, client IP, or a key of your own -- set
+/// <see cref="RateLimitingOptions.PartitionKeySelector" /> (see <see cref="RateLimitPartitionKeys" />); a selected
+/// partition is then the whole key, with its limit from <see cref="RateLimitingOptions.PartitionLimits" />.
 /// </para>
 /// </remarks>
 [AppliesTo(MessageKinds.Action | MessageKinds.Event)]
 public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDisposable, IDisposable
 {
-	/// <summary>
-	/// Maximum number of per-key rate limiters to cache. Prevents unbounded memory growth
-	/// under sustained load with many distinct keys. When the cap is reached, new keys
-	/// bypass per-key limiting and fall through to the global limiter only.
-	/// </summary>
-	private const int MaxPerKeyLimiters = 1024;
-
 	private readonly RateLimitingOptions _options;
 	private readonly ILogger<ThrottlingMiddleware> _logger;
-	private readonly ConcurrentDictionary<string, RateLimiter> _rateLimiters;
-	private readonly RateLimiter _globalRateLimiter;
+	private readonly PartitionedRateLimiter<ThrottleKey> _partitionLimiter;
+	private readonly PartitionedRateLimiter<ThrottleKey> _globalLimiter;
+
+	/// <summary>
+	/// The partition limiter chained with the global one: a permit from each, or neither.
+	/// </summary>
+	private readonly PartitionedRateLimiter<ThrottleKey> _limiter;
 	private volatile bool _disposed;
 
 	/// <summary>
@@ -56,8 +64,16 @@ public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDi
 
 		_options = options.Value;
 		_logger = logger;
-		_rateLimiters = new ConcurrentDictionary<string, RateLimiter>(StringComparer.Ordinal);
-		_globalRateLimiter = CreateRateLimiter(_options.GlobalLimit);
+
+		// The limiter factories are created once here so that resolving a partition allocates nothing per message.
+		Func<ThrottleKey, RateLimiter> createPartitionLimiter = CreatePartitionLimiter;
+		Func<int, RateLimiter> createGlobalLimiter = _ => CreateRateLimiter(_options.GlobalLimit);
+
+		_partitionLimiter = PartitionedRateLimiter.Create<ThrottleKey, ThrottleKey>(
+			key => RateLimitPartition.Get(key, createPartitionLimiter));
+		_globalLimiter = PartitionedRateLimiter.Create<ThrottleKey, int>(
+			_ => RateLimitPartition.Get(0, createGlobalLimiter));
+		_limiter = PartitionedRateLimiter.CreateChained(_partitionLimiter, _globalLimiter);
 	}
 
 	/// <inheritdoc />
@@ -88,36 +104,45 @@ public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDi
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
 
-		var rateLimiterKey = GetRateLimiterKey(message, context);
-		var rateLimiter = GetOrCreateRateLimiter(rateLimiterKey, message);
+		var key = SelectKey(message, context);
 
 		// Read-only: this activity belongs to the caller. Disposing it would call Stop(),
 		// ending the caller's span here and reparenting everything downstream.
 		var activity = Activity.Current;
-		_ = activity?.SetTag("ratelimit.key", rateLimiterKey);
-		_ = activity?.SetTag("ratelimit.message_type", message.GetType().Name);
+		if (activity is not null)
+		{
+			_ = activity.SetTag("ratelimit.key", key.ToString());
+			_ = activity.SetTag("ratelimit.message_type", message.GetType().Name);
+		}
 
-		using var lease = await AcquireLeaseAsync(rateLimiter, _globalRateLimiter, cancellationToken)
-			.ConfigureAwait(false);
+		using var lease = await _limiter.AcquireAsync(key, 1, cancellationToken).ConfigureAwait(false);
 
 		if (!lease.IsAcquired)
 		{
+			var rateLimiterKey = key.ToString();
+			var retryAfter = GetRetryAfter(lease);
+
 			LogRateLimitExceeded(rateLimiterKey, message.GetType().Name);
 			_ = activity?.SetTag("ratelimit.exceeded", value: true);
 
 			context.SetItem("RateLimit.Exceeded", value: true);
-			context.SetItem("RateLimit.RetryAfter", lease.RetryAfter);
+			context.SetItem("RateLimit.RetryAfter", retryAfter);
 
 			throw new RateLimitExceededException(
-				$"Rate limit exceeded for {rateLimiterKey}. Retry after {lease.RetryAfter}")
+				$"Rate limit exceeded for {rateLimiterKey}. Retry after {retryAfter}")
 			{
-				RetryAfter = lease.RetryAfter,
+				RetryAfter = retryAfter,
 				RateLimiterKey = rateLimiterKey,
 			};
 		}
 
 		_ = activity?.SetTag("ratelimit.exceeded", value: false);
-		LogRateLimitLeaseAcquired(rateLimiterKey, message.GetType().Name);
+
+		// Guarded so the key is only rendered to a string when something will read it.
+		if (_logger.IsEnabled(LogLevel.Debug))
+		{
+			LogRateLimitLeaseAcquired(key.ToString(), message.GetType().Name);
+		}
 
 		return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 	}
@@ -134,13 +159,10 @@ public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDi
 
 		_disposed = true;
 
-		foreach (var limiter in _rateLimiters.Values)
-		{
-			limiter.Dispose();
-		}
-
-		_rateLimiters.Clear();
-		_globalRateLimiter.Dispose();
+		// The chained limiter does not own the two it chains, so each is released here.
+		_limiter.Dispose();
+		_partitionLimiter.Dispose();
+		_globalLimiter.Dispose();
 	}
 
 	/// <summary>
@@ -152,68 +174,27 @@ public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDi
 		return ValueTask.CompletedTask;
 	}
 
-	/// <remarks>
-	/// Internal so the permit-release path can be driven directly by a test: the second acquire can
-	/// throw (cancellation, or disposal during shutdown), and a permit already taken from the first
-	/// limiter has to come back when it does.
-	/// </remarks>
-	internal static async Task<CombinedRateLimitLease> AcquireLeaseAsync(
-		RateLimiter specificLimiter,
-		RateLimiter globalLimiter,
-		CancellationToken cancellationToken)
-	{
-		var specificLease = await specificLimiter.AcquireAsync(1, cancellationToken)
-			.ConfigureAwait(false);
-
-		if (!specificLease.IsAcquired)
-		{
-			// Carried rather than disposed here: RetryAfter reads its metadata, and the combined
-			// lease disposes it. Only an ACQUIRED lease holds a permit that must come back promptly.
-			return new CombinedRateLimitLease(specificLease, globalLease: null);
-		}
-
-		RateLimitLease globalLease;
-		try
-		{
-			globalLease = await globalLimiter.AcquireAsync(1, cancellationToken)
-				.ConfigureAwait(false);
-		}
-		catch
-		{
-			// The specific permit is already held. Without this the throw -- a cancelled request, or
-			// the limiter being disposed during shutdown -- would strand it, and the per-key limiter
-			// would lose capacity permanently, one cancelled request at a time.
-			specificLease.Dispose();
-			throw;
-		}
-
-		if (!globalLease.IsAcquired)
-		{
-			specificLease.Dispose();
-			return new CombinedRateLimitLease(specificLease: null, globalLease);
-		}
-
-		return new CombinedRateLimitLease(specificLease, globalLease);
-	}
+	private static TimeSpan? GetRetryAfter(RateLimitLease lease) =>
+		lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter) ? retryAfter : TimeSpan.FromSeconds(1);
 
 	private static RateLimiter CreateRateLimiter(RateLimitOptions config) =>
 		config.Algorithm switch
 		{
-			MiddlewareRateLimitAlgorithm.TokenBucket => new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
+			RateLimitAlgorithm.TokenBucket => new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
 			{
 				TokenLimit = config.TokenLimit,
 				ReplenishmentPeriod = config.ReplenishmentPeriod,
 				TokensPerPeriod = config.TokensPerPeriod,
 				AutoReplenishment = true,
 			}),
-			MiddlewareRateLimitAlgorithm.SlidingWindow => new SlidingWindowRateLimiter(new SlidingWindowRateLimiterOptions
+			RateLimitAlgorithm.SlidingWindow => new SlidingWindowRateLimiter(new SlidingWindowRateLimiterOptions
 			{
 				PermitLimit = config.PermitLimit,
 				Window = config.Window,
 				SegmentsPerWindow = config.SegmentsPerWindow,
 				AutoReplenishment = true,
 			}),
-			MiddlewareRateLimitAlgorithm.FixedWindow => new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+			RateLimitAlgorithm.FixedWindow => new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
 			{
 				PermitLimit = config.PermitLimit,
 				Window = config.Window,
@@ -246,76 +227,36 @@ public sealed partial class ThrottlingMiddleware : IDispatchMiddleware, IAsyncDi
 		return _options.BypassRateLimitingForTypes?.Contains(messageType.Name) == true;
 	}
 
-	private string GetRateLimiterKey(IDispatchMessage message, IMessageContext context)
+	// The limit is a function of the key alone: the message type selects it and is part of the key,
+	// so a partition's limit cannot depend on which message created it.
+	private RateLimiter CreatePartitionLimiter(ThrottleKey key) =>
+		CreateRateLimiter(key.Partition is { } partition
+			? _options.PartitionLimits.GetValueOrDefault(partition) ?? _options.DefaultLimit
+			: _options.MessageTypeLimits?.GetValueOrDefault(key.MessageType!.Name) ?? _options.DefaultLimit);
+
+	// A selected partition is the whole key, as in ASP.NET Core's partitioned limiter: its limit is its own. The
+	// default partition keeps the tenant and the message type, and the type selects the limit.
+	private ThrottleKey SelectKey(IDispatchMessage message, IMessageContext context)
 	{
-		var tenantId = context.GetItem<string>("TenantId");
-		if (!string.IsNullOrEmpty(tenantId) && _options.EnablePerTenantLimiting)
+		if (_options.PartitionKeySelector?.Invoke(message, context) is { Length: > 0 } partition)
 		{
-			return $"tenant:{tenantId}";
+			return new ThrottleKey(partition, null, null);
 		}
 
-		return $"type:{message.GetType().Name}";
+		var tenantId = _options.EnablePerTenantLimiting ? context.GetTenantId() : null;
+		return new ThrottleKey(null, string.IsNullOrEmpty(tenantId) ? null : tenantId, message.GetType());
 	}
 
-	private RateLimiter GetOrCreateRateLimiter(string key, IDispatchMessage message)
+	/// <summary>
+	/// Identifies a partition: the message type, within a tenant when one applies.
+	/// </summary>
+	private readonly record struct ThrottleKey(string? Partition, string? TenantId, Type? MessageType)
 	{
-		// Bounded cache pattern: skip caching when full to prevent unbounded memory growth.
-		// Falls through to the global rate limiter only for uncached keys.
-		if (_rateLimiters.Count >= MaxPerKeyLimiters && !_rateLimiters.ContainsKey(key))
-		{
-			// Return the global limiter as a fallback when the per-key cache is full.
-			// The global limiter still applies, so the system remains protected.
-			return _globalRateLimiter;
-		}
-
-		return _rateLimiters.GetOrAdd(
-			key,
-			(_, state) =>
-			{
-				var messageType = state.Message.GetType();
-				var config = state.Self._options.MessageTypeLimits?.GetValueOrDefault(messageType.Name)
-					?? state.Self._options.DefaultLimit;
-				return CreateRateLimiter(config);
-			},
-			(Self: this, Message: message));
-	}
-
-	internal sealed class CombinedRateLimitLease(RateLimitLease? specificLease, RateLimitLease? globalLease) : IDisposable
-	{
-		public bool IsAcquired => specificLease?.IsAcquired == true && globalLease?.IsAcquired != false;
-
-		public TimeSpan? RetryAfter
-		{
-			get
-			{
-				if (specificLease?.IsAcquired == false)
-				{
-					return GetRetryAfter(specificLease);
-				}
-
-				if (globalLease?.IsAcquired == false)
-				{
-					return GetRetryAfter(globalLease);
-				}
-
-				return null;
-			}
-		}
-
-		public void Dispose()
-		{
-			specificLease?.Dispose();
-			globalLease?.Dispose();
-		}
-
-		private static TimeSpan? GetRetryAfter(RateLimitLease lease)
-		{
-			if (lease.TryGetMetadata("RetryAfter", out var retryAfter))
-			{
-				return retryAfter as TimeSpan?;
-			}
-
-			return TimeSpan.FromSeconds(1);
-		}
+		/// <summary>
+		/// The label reported in logs, activity tags and <see cref="RateLimitExceededException.RateLimiterKey"/>.
+		/// It is a diagnostic label, not the partition key; the message type is reported alongside it.
+		/// </summary>
+		public override string ToString() =>
+			Partition ?? (TenantId is null ? $"type:{MessageType!.Name}" : $"tenant:{TenantId}");
 	}
 }

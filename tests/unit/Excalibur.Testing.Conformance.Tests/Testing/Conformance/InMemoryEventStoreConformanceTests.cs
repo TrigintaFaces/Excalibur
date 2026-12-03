@@ -45,26 +45,10 @@ public sealed class InMemoryEventStoreConformanceTests : EventStoreConformanceTe
 	/// <c>ITenantContext</c> before this runs and <c>AddInMemoryEventStore</c> reaches its default through
 	/// <c>TryAdd</c>, so the kit's context survives and the tenancy arms address partitions it controls.
 	/// </remarks>
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 	{
 		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseInMemory(null)));
-
-		// The in-memory builder exposes no resolver method, so the consumer surface is the options type
-		// the store reads. Configure runs after the registration above and never touches this property
-		// itself, so setting it here is order-independent.
-		_ = services.Configure<InMemoryEventStoreOptions>(
-			options => options.EventTypeInfoResolver = eventTypeInfoResolver);
 	}
-
-	/// <summary>
-	/// An event type the configured resolver does not declare is refused by throwing, and nothing is
-	/// written.
-	/// </summary>
-	[Fact]
-	public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() =>
-		AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 
 	/// <summary>SAFETY: an append above this provider's atomic limit is refused whole rather than committed in pieces.</summary>
 	[Fact]
@@ -160,6 +144,11 @@ public sealed class InMemoryEventStoreConformanceTests : EventStoreConformanceTe
 	[Fact]
 	public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() =>
 		LoadAsync_ExistingStream_ShouldReturnAllEvents();
+
+	/// <summary>One event, one story: a load reports exactly the global position the append reported for each event, or none on both.</summary>
+	[Fact]
+	public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() =>
+		LoadAsync_ShouldReportThePositionTheAppendReported();
 
 	/// <summary>Events read back in strictly ascending version order - replay depends on it.</summary>
 	[Fact]

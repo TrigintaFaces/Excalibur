@@ -36,6 +36,7 @@ public sealed class CascadeErasureServiceShould
 
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = true,
             RelationshipDepth = 2
         };
@@ -59,6 +60,7 @@ public sealed class CascadeErasureServiceShould
 
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = true,
             RelationshipDepth = 2
         };
@@ -80,6 +82,7 @@ public sealed class CascadeErasureServiceShould
 
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = true,
             RelationshipDepth = 2,
             DryRun = true
@@ -101,6 +104,7 @@ public sealed class CascadeErasureServiceShould
     {
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = false,
             RelationshipDepth = 2
         };
@@ -123,6 +127,7 @@ public sealed class CascadeErasureServiceShould
 
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = false,
             RelationshipDepth = 1
         };
@@ -138,6 +143,7 @@ public sealed class CascadeErasureServiceShould
     {
         var options = new CascadeErasureOptions
         {
+            RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
             IncludeRelatedRecords = false,
             RelationshipDepth = 1
         };

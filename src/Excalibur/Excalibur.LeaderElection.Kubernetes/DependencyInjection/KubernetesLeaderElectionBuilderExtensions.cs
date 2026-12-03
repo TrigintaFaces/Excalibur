@@ -147,10 +147,11 @@ public static class KubernetesLeaderElectionBuilderExtensions
 		}
 
 		// Register the factory with telemetry wrapping
+		_ = builder.Services.AddMetrics();
 		_ = builder.Services.AddSingleton<ILeaderElectionFactory>(sp =>
 		{
 			var inner = ActivatorUtilities.CreateInstance<KubernetesLeaderElectionFactory>(sp);
-			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Kubernetes");
+			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Kubernetes");
 		});
 
 		// Fencing is on by default: a stalled ex-leader's writes landing after a new leader is

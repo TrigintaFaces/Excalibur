@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Security.Claims;
+
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Telemetry;
@@ -178,7 +180,7 @@ public sealed class AuthorizationMiddlewareShould
 		A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
@@ -199,12 +201,12 @@ public sealed class AuthorizationMiddlewareShould
 		var message = A.Fake<IDispatchMessage>();
 
 		// Setup a subject to avoid anonymous check
-		_items["UserId"] = "user-123";
+		_items["Principal"] = Authenticated(new Claim(ClaimTypes.NameIdentifier, "user-123"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Returns(MiddlewareAuthResult.Success());
 
@@ -216,7 +218,7 @@ public sealed class AuthorizationMiddlewareShould
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
@@ -232,12 +234,12 @@ public sealed class AuthorizationMiddlewareShould
 		var middleware = new AuthorizationMiddleware(options, _authorizationService, NullTelemetrySanitizer.Instance, _logger);
 		var message = A.Fake<IDispatchMessage>();
 
-		_items["UserId"] = "user-123";
+		_items["Principal"] = Authenticated(new Claim(ClaimTypes.NameIdentifier, "user-123"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Returns(MiddlewareAuthResult.Failure("Access denied"));
 
@@ -274,7 +276,7 @@ public sealed class AuthorizationMiddlewareShould
 		A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
@@ -324,7 +326,7 @@ public sealed class AuthorizationMiddlewareShould
 		A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
@@ -350,7 +352,7 @@ public sealed class AuthorizationMiddlewareShould
 		A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
@@ -378,7 +380,7 @@ public sealed class AuthorizationMiddlewareShould
 		A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
@@ -387,7 +389,7 @@ public sealed class AuthorizationMiddlewareShould
 	#region Context Extraction Tests
 
 	[Fact]
-	public async Task ExtractSubjectIdFromUserId()
+	public async Task ExtractSubjectFromPrincipalNameIdentifier()
 	{
 		// Arrange
 		var options = MsOptions.Create(new AuthorizationOptions
@@ -397,12 +399,12 @@ public sealed class AuthorizationMiddlewareShould
 		var middleware = new AuthorizationMiddleware(options, _authorizationService, NullTelemetrySanitizer.Instance, _logger);
 		var message = A.Fake<IDispatchMessage>();
 
-		_items["UserId"] = "user-from-userid";
+		_items["Principal"] = Authenticated(new Claim(ClaimTypes.NameIdentifier, "user-from-userid"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Returns(MiddlewareAuthResult.Success());
 
@@ -413,12 +415,12 @@ public sealed class AuthorizationMiddlewareShould
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
 	[Fact]
-	public async Task ExtractSubjectIdFromSubjectId_WhenUserIdNotPresent()
+	public async Task ExtractSubjectFromPrincipalSubClaim_WhenNameIdentifierNotPresent()
 	{
 		// Arrange
 		var options = MsOptions.Create(new AuthorizationOptions
@@ -428,13 +430,13 @@ public sealed class AuthorizationMiddlewareShould
 		var middleware = new AuthorizationMiddleware(options, _authorizationService, NullTelemetrySanitizer.Instance, _logger);
 		var message = A.Fake<IDispatchMessage>();
 
-		// UserId not present -- GetItem will return null from empty Items dictionary
-		_items["SubjectId"] = "subject-id-value";
+		// No NameIdentifier claim: the subject comes from the "sub" claim of the authenticated principal
+		_items["Principal"] = Authenticated(new Claim("sub", "subject-id-value"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Returns(MiddlewareAuthResult.Success());
 
@@ -445,12 +447,12 @@ public sealed class AuthorizationMiddlewareShould
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
 	[Fact]
-	public async Task ExtractSubjectIdFromServiceId_WhenOthersNotPresent()
+	public async Task ExtractSubjectFromPrincipalName_WhenOthersNotPresent()
 	{
 		// Arrange
 		var options = MsOptions.Create(new AuthorizationOptions
@@ -460,13 +462,13 @@ public sealed class AuthorizationMiddlewareShould
 		var middleware = new AuthorizationMiddleware(options, _authorizationService, NullTelemetrySanitizer.Instance, _logger);
 		var message = A.Fake<IDispatchMessage>();
 
-		// UserId and SubjectId not present -- GetItem will return null from Items dictionary
-		_items["ServiceId"] = "service-id-value";
+		// Neither claim present: the subject is the authenticated identity name
+		_items["Principal"] = Authenticated(new Claim(ClaimTypes.Name, "service-id-value"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Returns(MiddlewareAuthResult.Success());
 
@@ -477,7 +479,7 @@ public sealed class AuthorizationMiddlewareShould
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
@@ -496,12 +498,12 @@ public sealed class AuthorizationMiddlewareShould
 		var middleware = new AuthorizationMiddleware(options, _authorizationService, NullTelemetrySanitizer.Instance, _logger);
 		var message = A.Fake<IDispatchMessage>();
 
-		_items["UserId"] = "user-123";
+		_items["Principal"] = Authenticated(new Claim(ClaimTypes.NameIdentifier, "user-123"));
 
 		_ = A.CallTo(() => _authorizationService.AuthorizeAsync(
 			A<IDispatchMessage>._,
 			A<IMessageContext>._,
-			A<object>._,
+			A<ClaimsPrincipal>._,
 			A<CancellationToken>._))
 			.Throws(new InvalidOperationException("Service error"));
 
@@ -513,6 +515,9 @@ public sealed class AuthorizationMiddlewareShould
 	#endregion
 
 	#region Test Fixtures
+
+	private static ClaimsPrincipal Authenticated(Claim claim) =>
+		new(new ClaimsIdentity([claim], authenticationType: "Test"));
 
 	/// <summary>
 	/// Test action message for authorization tests.

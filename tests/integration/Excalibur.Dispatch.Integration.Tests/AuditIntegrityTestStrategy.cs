@@ -19,13 +19,18 @@ internal static class AuditIntegrityTestStrategy
     private static readonly byte[] TestSigningKey =
         Encoding.UTF8.GetBytes("qa71t5-test-signing-key-0123456789abcdef");
 
-    public static IAuditIntegrityStrategy Create()
+    public static IAuditIntegrityStrategy Create() => Provider().GetRequiredService<IAuditIntegrityStrategy>();
+
+    /// <summary>The signing-key provider the relational stores derive their actor index key from.</summary>
+    public static IAuditSigningKeyProvider SigningKeys() => Provider().GetRequiredService<IAuditSigningKeyProvider>();
+
+    private static ServiceProvider Provider()
     {
         var services = new ServiceCollection();
         _ = services.AddSingleton<IOptions<AuditIntegrityOptions>>(
             Microsoft.Extensions.Options.Options.Create(
                 new AuditIntegrityOptions { SigningKey = TestSigningKey, KeyId = "test" }));
         _ = services.AddAuditIntegrity();
-        return services.BuildServiceProvider().GetRequiredService<IAuditIntegrityStrategy>();
+        return services.BuildServiceProvider();
     }
 }

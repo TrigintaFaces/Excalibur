@@ -26,7 +26,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 			CleanupInterval = TimeSpan.FromMinutes(30),
 		});
 		_deduplicator = new InMemoryDeduplicator(
-			options,
+			options, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 	}
 
@@ -192,7 +192,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	{
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() => new InMemoryDeduplicator(
-			null!, NullLogger<InMemoryDeduplicator>.Instance));
+			null!, new global::Tests.Shared.Helpers.TestMeterFactory(), null, NullLogger<InMemoryDeduplicator>.Instance));
 	}
 
 	[Fact]
@@ -200,7 +200,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	{
 		// Act & Assert
 		var options = Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions());
-		Should.Throw<ArgumentNullException>(() => new InMemoryDeduplicator(options, null!));
+		Should.Throw<ArgumentNullException>(() => new InMemoryDeduplicator(options, new global::Tests.Shared.Helpers.TestMeterFactory(), null, null!));
 	}
 
 	[Fact]
@@ -208,7 +208,7 @@ public sealed class InMemoryDeduplicatorShould : IDisposable
 	{
 		// Act & Assert - should not throw
 		var options = Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions());
-		using var dedup = new InMemoryDeduplicator(options, NullLogger<InMemoryDeduplicator>.Instance);
+		using var dedup = new InMemoryDeduplicator(options, new global::Tests.Shared.Helpers.TestMeterFactory(), null, NullLogger<InMemoryDeduplicator>.Instance);
 		dedup.ShouldNotBeNull();
 	}
 

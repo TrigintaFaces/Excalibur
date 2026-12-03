@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch;
 
@@ -53,6 +54,11 @@ public static class DefaultTenantContextServiceCollectionExtensions
 	/// </summary>
 	/// <typeparam name="TMode">The mode to contribute.</typeparam>
 	/// <param name="services">The service collection.</param>
+	/// <param name="registeredBy">
+	/// The registration method contributing the mode. The compiler supplies the calling member's name, so a
+	/// registration method need not pass it. It is quoted when the host is refused at start-up because of the
+	/// mode, so the application's author can find the call that installed it.
+	/// </param>
 	/// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
 	/// <remarks>
 	/// <para>
@@ -67,12 +73,20 @@ public static class DefaultTenantContextServiceCollectionExtensions
 	/// </remarks>
 	public static IServiceCollection AddTenantContextMode<
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMode>(
-		this IServiceCollection services)
+		this IServiceCollection services,
+		[CallerMemberName] string registeredBy = "")
 		where TMode : class, ITenantContextMode
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
 		AddTenantContextResolution(services);
+
+		// The first contribution of a mode is the one that takes effect, so it is the one recorded.
+		if (!services.Any(static d => d.ServiceType == typeof(ITenantContextMode) && d.GetImplementationType() == typeof(TMode)))
+		{
+			_ = services.AddSingleton(new TenantContextModeRegistration(typeof(TMode), registeredBy));
+		}
+
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<ITenantContextMode, TMode>());
 
 		return services;
@@ -89,5 +103,10 @@ public static class DefaultTenantContextServiceCollectionExtensions
 		_ = services.AddOptions<TenantContextOptions>().ValidateOnStart();
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<TenantContextOptions>, TenantContextModeValidator>());
+
+		// The default tenant is a tenant identity like any other, and it is configurable without ever calling
+		// AddTenantContext, so its shape is validated wherever the options are.
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IValidateOptions<TenantContextOptions>, TenantContextOptionsValidator>());
 	}
 }

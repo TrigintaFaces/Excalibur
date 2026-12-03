@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Workflows.Tests" />
+    <InternalsVisibleTo Include="Excalibur.Workflows.Properties" />
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />

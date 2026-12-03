@@ -1,4 +1,5 @@
 using Company.ExcaliburOutbox.Messages;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Outbox;
 using Excalibur.Dispatch.Exceptions;
@@ -22,7 +23,7 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderCommand, Guid>
     }
 
     /// <inheritdoc />
-    public async Task<Guid> HandleAsync(PlaceOrderCommand action, CancellationToken cancellationToken)
+    public async ValueTask<Guid> HandleAsync(PlaceOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
     {
         var errors = new Dictionary<string, string[]>();
         if (string.IsNullOrWhiteSpace(action.ProductId))
@@ -63,7 +64,7 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderCommand, Guid>
         // This demonstration has no business database transaction; it shows eventual delivery.
         await _outbox.WriteAsync(
             new OrderPlacedEvent(orderId, action.ProductId, action.Quantity, totalAmount, DateTimeOffset.UtcNow),
-            null, cancellationToken);
+            null, context, cancellationToken);
 
         _logger.LogInformation("Order {OrderId} event buffered for outbox staging", orderId);
         return orderId;

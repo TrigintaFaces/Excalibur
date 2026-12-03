@@ -57,6 +57,64 @@ public sealed class GcsColdEventStoreShould
 	private const string AggregateId = "aggregate-1";
 
 	[Fact]
+	public async Task PropagateCancellationDuringAnAbsentArchiveResponse()
+	{
+		using var store = NewStore(out var client);
+		using (client)
+		using (var cancellation = new CancellationTokenSource())
+		{
+			client.MissingDownload = cancellation.Cancel;
+			await Should.ThrowAsync<OperationCanceledException>(async () =>
+				await ((IColdEventStoreRangeReader)store).ReadRangeAsync(Tenant, AggregateId, "Aggregate", -1, 0, 1, cancellation.Token));
+		}
+	}
+
+	[Theory]
+	[InlineData("truncated")]
+	[InlineData("checksum")]
+	[InlineData("trailing")]
+	[InlineData("concatenated")]
+	public async Task RejectInvalidGzipInOrdinaryAndBoundedReads(string damage)
+	{
+		using var store = NewStore(out var client);
+		using (client)
+		{
+			await store.WriteAsync(Tenant, AggregateId, "Aggregate", [Event(0)], CancellationToken.None);
+			var key = $"prefix/{ColdStorageKey.TenantSegment(Tenant)}/{ColdStorageKey.AggregateSegment(AggregateId)}/events.json.gz";
+			client.Transform(key, bytes =>
+			{
+				if (damage == "truncated") { return bytes[..^1]; }
+				if (damage == "trailing") { return [.. bytes, 99]; }
+				if (damage == "concatenated") { return [.. bytes, .. bytes]; }
+				var changed = bytes.ToArray();
+				changed[^8] ^= 1;
+				return changed;
+			});
+			await Should.ThrowAsync<InvalidDataException>(() => store.ReadAsync(Tenant, AggregateId, "Aggregate", CancellationToken.None));
+			await Should.ThrowAsync<InvalidDataException>(async () =>
+				await ((IColdEventStoreRangeReader)store).ReadRangeAsync(Tenant, AggregateId, "Aggregate", -1, 0, 1, CancellationToken.None));
+		}
+	}
+
+	[Fact]
+	public async Task ReadASparseBoundedLegacyRangeAndRejectCorruptExcludedRows()
+	{
+		using var store = NewStore(out var client);
+		using (client)
+		{
+			await store.WriteAsync(Tenant, AggregateId, "Aggregate", [Event(0), Event(2), Event(9)], CancellationToken.None);
+			var reader = store.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+			var selected = await reader.ReadRangeAsync(Tenant, AggregateId, "Aggregate", 0, 2, 2, CancellationToken.None);
+			selected.Select(e => e.Version).ShouldBe([2L]);
+			selected[0].EventData![0] = 99;
+			(await reader.ReadRangeAsync(Tenant, AggregateId, "Aggregate", 0, 2, 2, CancellationToken.None))[0].EventData.ShouldBe(Event(2).EventData);
+			var corrupted = System.Text.Json.JsonSerializer.Serialize(new List<StoredEvent> { Event(0), Event(9) with { TenantId = "foreign" } }, GcsColdEventStore.ArchiveTypeInfo);
+			await SeedArchiveAsync(client, corrupted);
+			await Should.ThrowAsync<InvalidDataException>(async () => await reader.ReadRangeAsync(Tenant, AggregateId, "Aggregate", -1, 0, 1, CancellationToken.None));
+		}
+	}
+
+	[Fact]
 	public async Task MigrateTypedHistoryAndRefuseMissingBaselineOnEveryReadPath()
 	{
 		var legacy = NewStore(out var client);
@@ -78,6 +136,8 @@ public sealed class GcsColdEventStoreShould
 			(await typed.WriteAsync(Tenant, AggregateId, "Aggregate", [Event(1)], CancellationToken.None)).ShouldBe(2);
 			(await typed.WriteAsync(Tenant, AggregateId, "Aggregate", [], CancellationToken.None)).ShouldBe(-1);
 			(await typed.ReadAsync(Tenant, AggregateId, "Aggregate", 0, CancellationToken.None)).Select(e => e.Version).ShouldBe([1L, 2L]);
+			var bounded = typed.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+			(await bounded.ReadRangeAsync(Tenant, AggregateId, "Aggregate", 0, 1, 1, CancellationToken.None)).Select(e => e.Version).ShouldBe([1L]);
 			var adapter = new GcsColdArchiveMigrationStorage(client, "bucket", "prefix");
 			var fresh = Event(0) with { AggregateId = "fresh", EventId = "fresh-event" };
 			(await typed.WriteAsync(Tenant, "fresh", "Aggregate", [fresh], CancellationToken.None)).ShouldBe(0);
@@ -89,6 +149,7 @@ public sealed class GcsColdEventStoreShould
 			(await typed.WriteAsync(Tenant, AggregateId, "Other", [other], CancellationToken.None)).ShouldBe(0);
 			(await typed.ReadAsync(Tenant, AggregateId, "Other", CancellationToken.None)).Single().EventId.ShouldBe("other-event");
 			client.Remove(adapter.GetLegacyKey(Tenant, AggregateId));
+			await Should.ThrowAsync<InvalidOperationException>(async () => await bounded.ReadRangeAsync(Tenant, AggregateId, "Aggregate", 0, 1, 1, CancellationToken.None));
 			await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, AggregateId, "Aggregate", [Event(1)], CancellationToken.None));
 			await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, AggregateId, "Aggregate", [], CancellationToken.None));
 			await Should.ThrowAsync<InvalidOperationException>(() => typed.ReadAsync(Tenant, AggregateId, "Aggregate", 100, CancellationToken.None));
@@ -367,6 +428,9 @@ public sealed class GcsColdEventStoreShould
 		}
 
 		public int ConditionalConflicts { get; private set; }
+		public Action? MissingDownload { get; set; }
+		public void Transform(string key, Func<byte[], byte[]> transform) =>
+			_objects[key] = (transform(_objects[key].Bytes), _nextGeneration++);
 		public void Remove(string key) => _objects.Remove(key).ShouldBeTrue();
 
 		private static GcsObject Metadata(string bucket, string name, (byte[] Bytes, long Generation) entry)
@@ -437,6 +501,7 @@ public sealed class GcsColdEventStoreShould
 			ReadCount++;
 			if (!_objects.TryGetValue(objectName, out var entry))
 			{
+				MissingDownload?.Invoke();
 				throw NotFound(objectName);
 			}
 			if ((options?.Generation is { } requested && requested != entry.Generation)

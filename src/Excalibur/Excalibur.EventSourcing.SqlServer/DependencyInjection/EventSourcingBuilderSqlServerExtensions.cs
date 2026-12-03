@@ -7,6 +7,7 @@ using Excalibur.Dispatch;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Queries;
+using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.SqlServer.DependencyInjection;
 using Excalibur.EventSourcing.TieredStorage;
 
@@ -16,8 +17,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.SqlServer;
 
-namespace Excalibur.EventSourcing.SqlServer;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring SQL Server event sourcing on <see cref="IEventSourcingBuilder"/>.
@@ -216,7 +219,7 @@ public static class EventSourcingBuilderSqlServerExtensions
 		// Register ValidateOnStart with connection awareness
 		services.AddSingleton<IValidateOptions<SqlServerEventSourcingOptions>>(
 			new SqlServerEventSourcingOptionsValidator { HasBuilderConnection = hasBuilderConnection });
-		services.AddOptions<SqlServerEventSourcingOptions>().ValidateOnStart();
+		AddValidatedOptions(services);
 
 		// Resolve the selected source and final locations once for this service provider.
 		// Re-running an outer factory can route the global reader to a different database.
@@ -304,11 +307,8 @@ public static class EventSourcingBuilderSqlServerExtensions
 				binding.ConnectionFactory,
 				sp.GetRequiredService<ILogger<SqlServerEventStore>>(),
 				tenantContext: tenantContext,
-				internalSerializer: sp.GetService<ISerializer>(),
-				payloadSerializer: sp.GetService<IPayloadSerializer>(),
 				schema: binding.EventStoreSchema,
 				table: binding.EventStoreTable,
-				eventTypeInfoResolver: binding.EventTypeInfoResolver,
 				capabilities: new SqlServerEventStoreCapabilities(binding.ConnectionFactory, binding.EventStoreSchema,
 					binding.EventStoreTable, tenantContext, binding.OwnsPrimaryConnections, binding.SourceIdentity));
 		});
@@ -358,7 +358,7 @@ public static class EventSourcingBuilderSqlServerExtensions
 			// the appending transaction, which is the precondition that makes waiting on a gap sound.
 			var provider = new SqlServerGlobalStreamQuery(
 				binding.ConnectionFactory,
-				Options.Create(new SqlServerEventSourcingOptions
+				Microsoft.Extensions.Options.Options.Create(new SqlServerEventSourcingOptions
 				{
 					EventStoreSchema = binding.EventStoreSchema,
 					EventStoreTable = binding.EventStoreTable,
@@ -366,7 +366,7 @@ public static class EventSourcingBuilderSqlServerExtensions
 
 			IGlobalStreamQuery global = new ContiguousGlobalStreamQuery(
 				provider,
-				sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>());
+				sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>(), sp.GetService<ProjectionHealthState>());
 			var cold = TieredStorageServiceCollectionExtensions.ResolveGlobalColdStore(sp, binding.SourceIdentity);
 			if (cold is null)
 			{
@@ -380,6 +380,12 @@ public static class EventSourcingBuilderSqlServerExtensions
 				binding.ConnectionFactory, binding.EventStoreSchema, binding.EventStoreTable, authorizedTenant: null)));
 		});
 		services.TryAddSingleton<IGlobalStreamQuery>(sp => sp.GetRequiredService<GlobalReaderBinding>().Query);
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it
+		// attests. The reader above is TryAdd -- correct, since a consumer may override it -- which
+		// means a SECOND provider's registration is a silent no-op and the host then reads the wrong
+		// store with every signal reporting healthy. This declaration is AddSingleton so duplicates
+		// accumulate and a startup validator can count them.
+		_ = services.DeclareGlobalStreamReader("UseSqlServer");
 	}
 
 	private sealed record GlobalReaderBinding(IGlobalStreamQuery Query);
@@ -421,4 +427,9 @@ public static class EventSourcingBuilderSqlServerExtensions
 		internal EventStoreSourceIdentity SourceIdentity { get; } = new();
 	}
 
+	// Separate so the registration method above stays under the class-coupling limit.
+	private static void AddValidatedOptions(IServiceCollection services) =>
+		services.AddOptions<SqlServerEventSourcingOptions>()
+			.UseRegisteredEventTypeInfoResolver(static o => o.EventTypeInfoResolver, static (o, r) => o.EventTypeInfoResolver = r)
+			.ValidateOnStart();
 }

@@ -81,4 +81,24 @@ public enum ErasureWriteOutcome
 	/// went away underneath a live claim. Report it.
 	/// </remarks>
 	NotFound = 4,
+
+	/// <summary>
+	/// The data subject is not sealed by the caller at the epoch it presented, so nothing was written.
+	/// </summary>
+	/// <remarks>
+	/// Returned only by a write that presented a seal. Another erasure of the same subject took the seal
+	/// over. Stand down as for <see cref="ClaimLost"/>: write nothing further and issue no certificate.
+	/// </remarks>
+	SealLost = 5,
+
+	/// <summary>
+	/// A mint intent for the data subject is neither confirmed nor abandoned, so the completion was not
+	/// recorded and the seal was not released.
+	/// </summary>
+	/// <remarks>
+	/// Returned only by a completion that presented a seal. A key may still come into existence behind that
+	/// intent, so the erasure does not cover it. List the handles under the seal again, which abandons the
+	/// intent, destroy what is live and record the completion again.
+	/// </remarks>
+	MintInFlight = 6,
 }

@@ -83,7 +83,6 @@ Excalibur.Dispatch.Observability.Context.ContextFieldOptions.RequiredContextFiel
 Excalibur.Dispatch.Observability.Context.ContextFieldOptions.TrackedFields.get -> System.Collections.Generic.List<string!>?
 Excalibur.Dispatch.Observability.Context.ContextFieldOptions.TrackedFields.set -> void
 Excalibur.Dispatch.Observability.Context.ContextFlowMetrics
-Excalibur.Dispatch.Observability.Context.ContextFlowMetrics.ContextFlowMetrics(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Observability.Context.ContextObservabilityOptions!>! options) -> void
 Excalibur.Dispatch.Observability.Context.ContextFlowMetrics.ContextFlowMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Observability.Context.ContextObservabilityOptions!>! options) -> void
 Excalibur.Dispatch.Observability.Context.ContextFlowMetrics.Dispose() -> void
 Excalibur.Dispatch.Observability.Context.ContextFlowMetrics.GetMetricsSummary() -> Excalibur.Dispatch.Observability.Context.ContextMetricsSummary!
@@ -300,10 +299,7 @@ Excalibur.Dispatch.Observability.Context.ServiceBoundaryTransition.TraceParent.s
 Excalibur.Dispatch.Observability.Metrics.DispatchActivitySource
 Excalibur.Dispatch.Observability.Metrics.DispatchBaggageExtensions
 Excalibur.Dispatch.Observability.Metrics.DispatchMetrics
-Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.DispatchMetrics() -> void
-Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.DispatchMetrics(Excalibur.Dispatch.Diagnostics.IDispatchTelemetryProvider! telemetryProvider) -> void
 Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.DispatchMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory) -> void
-Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.Dispose() -> void
 Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.Meter.get -> System.Diagnostics.Metrics.Meter!
 Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.RecordMessageFailed(string! messageType, string! errorType, int retryAttempt) -> void
 Excalibur.Dispatch.Observability.Metrics.DispatchMetrics.RecordMessageProcessed(string! messageType, string! handlerType, params (string! Key, object? Value)[]! tags) -> void
@@ -338,22 +334,6 @@ Excalibur.Dispatch.Observability.Metrics.ObservabilityOptions.ServiceName.set ->
 Excalibur.Dispatch.Observability.Metrics.ObservabilityOptions.ServiceVersion.get -> string!
 Excalibur.Dispatch.Observability.Metrics.ObservabilityOptions.ServiceVersion.set -> void
 Excalibur.Dispatch.Observability.Metrics.OpenTelemetryExtensions
-Excalibur.Dispatch.Observability.Sampling.ITraceSampler
-Excalibur.Dispatch.Observability.Sampling.ITraceSampler.ShouldSample(System.Diagnostics.ActivityContext context, string! name) -> bool
-Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.SamplingStrategy.AlwaysOff = 1 -> Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.SamplingStrategy.AlwaysOn = 0 -> Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.SamplingStrategy.ParentBased = 3 -> Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.SamplingStrategy.RatioBased = 2 -> Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.TraceSampler
-Excalibur.Dispatch.Observability.Sampling.TraceSampler.ShouldSample(System.Diagnostics.ActivityContext context, string! name) -> bool
-Excalibur.Dispatch.Observability.Sampling.TraceSampler.TraceSampler(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions!>! options) -> void
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions.SamplingRatio.get -> double
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions.SamplingRatio.set -> void
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions.Strategy.get -> Excalibur.Dispatch.Observability.Sampling.SamplingStrategy
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions.Strategy.set -> void
-Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions.TraceSamplerOptions() -> void
 Excalibur.Dispatch.Observability.Sanitization.ComplianceTelemetrySanitizer
 Excalibur.Dispatch.Observability.Sanitization.ComplianceTelemetrySanitizer.ComplianceTelemetrySanitizer(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Observability.Sanitization.ComplianceTelemetrySanitizerOptions!>! options, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Observability.Sanitization.TelemetrySanitizerOptions!>! sanitizerOptions) -> void
 Excalibur.Dispatch.Observability.Sanitization.ComplianceTelemetrySanitizer.SanitizePayload(string! payload) -> string!
@@ -428,9 +408,7 @@ static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExte
 static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseObservability(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseObservability(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.Observability.Context.ContextObservabilityOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseOpenTelemetry(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseTraceSampling(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.Observability.Sampling.TraceSamplerOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseTracing(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseW3CTraceContext(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.DispatchBuilderObservabilityExtensions.UseW3CTraceContextInjection(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.MetricsDispatchBuilderExtensions.UseMetricsInstrumentation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.MetricsDispatchBuilderExtensions.WithMetricsOptions(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!

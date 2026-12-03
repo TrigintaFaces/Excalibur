@@ -71,21 +71,29 @@ public sealed class ErasedJournalWorkflowReplayShould
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
 
-            var ex = await Should.ThrowAsync<InvalidOperationException>(async () =>
-                await executor.StartAsync(WorkflowName, instanceId, "acct-42", CancellationToken.None));
+            // A read reports the instance as unreplayable instead of throwing, so it can be observed.
+            (await executor.GetStatusAsync(instanceId, CancellationToken.None)).ShouldBe(WorkflowStatus.Unreplayable);
+            var state = await executor.GetStateAsync(instanceId, CancellationToken.None);
+            state.ShouldNotBeNull();
+            state.Status.ShouldBe(WorkflowStatus.Unreplayable);
 
             // The diagnosis must name the erasure. Pre-fix the erased entry fell through to the generic
-            // unknown-journal-event-type error and reported corruption or an engine mismatch: RED here,
-            // green on a test that only asserted "it throws".
-            ex.Message.ShouldContain(
+            // unknown-journal-event-type error and reported corruption or an engine mismatch.
+            state.FailureReason.ShouldNotBeNull();
+            state.FailureReason.ShouldContain(
                 "has been erased",
                 Case.Insensitive,
                 "an erased journal must be reported as erased, not as corruption");
-            ex.Message.ShouldNotContain(
+            state.FailureReason.ShouldNotContain(
                 "Unknown workflow journal event type",
                 Case.Insensitive,
                 "a lawful erasure must not fall through to the unknown-type error, which blames "
                 + "corruption or an incompatible engine version");
+
+            // Starting it again runs nothing, and the instance can be terminated, which the message advises.
+            await executor.StartAsync(WorkflowName, instanceId, "acct-42", CancellationToken.None);
+            (await executor.TerminateAsync(instanceId, "erased", CancellationToken.None)).ShouldBeTrue();
+            (await executor.GetStatusAsync(instanceId, CancellationToken.None)).ShouldBe(WorkflowStatus.Terminated);
         }
 
         // And the refusal is what protects the side effect: the already-charged activity was not re-run.
@@ -126,14 +134,14 @@ public sealed class ErasedJournalWorkflowReplayShould
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
 
-            var ex = await Should.ThrowAsync<InvalidOperationException>(async () =>
-                await executor.StartAsync(WorkflowName, instanceId, "acct-42", CancellationToken.None));
-
-            ex.Message.ShouldContain(
+            (await executor.GetStatusAsync(instanceId, CancellationToken.None)).ShouldBe(WorkflowStatus.Unreplayable);
+            var reason = (await executor.GetStateAsync(instanceId, CancellationToken.None))!.FailureReason;
+            reason.ShouldNotBeNull();
+            reason.ShouldContain(
                 "Unknown workflow journal event type",
                 Case.Insensitive,
                 "a genuinely unresolvable entry keeps the corruption/engine-mismatch diagnosis");
-            ex.Message.ShouldNotContain(
+            reason.ShouldNotContain(
                 "has been erased",
                 Case.Insensitive,
                 "genuine corruption must never be reclassified as a lawful erasure");
@@ -150,7 +158,8 @@ public sealed class ErasedJournalWorkflowReplayShould
         services.AddSingleton(counter);
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
             await context.CallActivityAsync<string>(ActivityName, input, cancellationToken));
         services.AddActivity<ChargeActivity, string, string>(ActivityName);
 
@@ -168,7 +177,7 @@ public sealed class ErasedJournalWorkflowReplayShould
 
     private sealed class ChargeActivity(InvocationCounter counter) : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken)
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken)
         {
             counter.Increment();
             return ValueTask.FromResult($"charged:{input}");

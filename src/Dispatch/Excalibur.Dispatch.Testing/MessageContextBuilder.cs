@@ -194,7 +194,6 @@ public sealed class MessageContextBuilder
 			CorrelationId = _correlationId ?? Guid.NewGuid().ToString(),
 			CausationId = _causationId,
 			Message = _message,
-			Result = null,
 			RequestServices = _requestServices!,
 		};
 
@@ -256,7 +255,6 @@ public sealed class MessageContextBuilder
 		public string? CorrelationId { get; set; }
 		public string? CausationId { get; set; }
 		public IDispatchMessage? Message { get; set; }
-		public object? Result { get; set; }
 		public IServiceProvider RequestServices { get; set; } = null!;
 		public IDictionary<string, object> Items => _items;
 		public IDictionary<Type, object> Features => _features;

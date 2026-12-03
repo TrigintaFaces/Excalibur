@@ -276,7 +276,7 @@ public sealed class TieredStorageArchiveRoundTripShould
                     .OrderBy(e => e.Version).ToList());
 
         public ValueTask<AppendResult> AppendAsync(
-            string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events,
+            string aggregateId, string aggregateType, IEnumerable<EventData> events,
             long expectedVersion, CancellationToken cancellationToken) =>
             ValueTask.FromResult(AppendResult.CreateSuccess(_events.Count, null, null));
 

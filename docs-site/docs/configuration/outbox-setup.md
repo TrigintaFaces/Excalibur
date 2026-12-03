@@ -247,25 +247,47 @@ Key `MongoDbOutboxOptions` properties (set via builder or configuration binding)
 ### Elasticsearch
 
 ```csharp
-outbox.UseElasticSearch(options =>
-{
-    options.IndexName = "excalibur-outbox";
-    options.DefaultBatchSize = 100;
+outbox.UseElasticSearch(es => es
+    .NodeUri(new Uri("http://localhost:9200"))
+    .IndexName("excalibur-outbox"));
 
+// Settings the builder does not expose are set on the options, before or after UseElasticSearch:
+// the builder applies only what was set through it and leaves every other option as configured.
+services.Configure<ElasticsearchOutboxOptions>(options =>
+{
     // Cover the entire claim-to-completion interval — see the note below.
     options.LeaseTimeoutSeconds = 300;
 });
 ```
+
+The Elasticsearch outbox builder (`IElasticSearchOutboxBuilder`) takes the connection as `NodeUri()`,
+`NodeUris()`, `CloudId()`, `Client()` or `ClientFactory()`. The store serializes its own document and uses
+the client only for the connection, so a client you supply needs no outbox-specific configuration and the
+store behaves the same in a trimmed or Native AOT executable.
+
+**The index.** The store creates its index when the host starts, with message headers stored and not
+indexed and only the fields its own queries use mapped. Two messages may carry the same header name with
+different value types. An index that already exists with any other mapping, including one Elasticsearch
+mapped dynamically for an earlier version, is refused: the host fails to start with an
+`InvalidOperationException` naming the index and what differs, and nothing is read from or written to it.
+To keep the messages in it, create a new index with the mapping in the package README (which also lets you
+choose shard, replica and lifecycle settings), reindex into it, and set `IndexName` to it. Otherwise delete
+the index and let the store recreate it: that deletes every message in it, including staged messages that
+have not been sent, which are then never sent.
+
+**Failed reads.** A search, count or read that Elasticsearch refuses throws `InvalidOperationException`;
+it is never reported as an empty batch, a zero count or a missing message. When the claim throws, the
+outbox background service logs the error, waits one polling interval and polls again.
 
 Key `ElasticsearchOutboxOptions` properties:
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `IndexName` | `string` | `"excalibur-outbox"` | Elasticsearch index name |
-| `DefaultBatchSize` | `int` | `100` | Default batch size for operations |
 | `RefreshPolicy` | `ElasticsearchRefreshPolicy` | `WaitFor` | Refresh policy applied after index **writes**. `None` avoids an explicit write refresh; measure its throughput and visibility tradeoffs. `Immediate` forces a refresh per write. Statistics refresh before reading, but counts can change concurrently. |
 | `LeaseTimeoutSeconds` | `int` | `300` | How long a claimed message stays hidden from other pollers |
 | `ProcessorId` | `string?` | `null` | Lease-owner identifier for diagnostics; generated per instance when unset |
+| `HeaderTypeInfoResolver` | `IJsonTypeInfoResolver?` | `null` | JSON metadata for your own types used as message header values. Needed only in a trimmed or Native AOT executable, where a header value of a type it does not cover is refused with `NotSupportedException` and nothing is stored. The builder's `SourceSerializer(...)` sets it. |
 
 **Sizing the lease.** When a poller claims a batch, each message is leased for `LeaseTimeoutSeconds` and
 hidden from other pollers until it reaches a terminal state or the lease expires. Set this comfortably
@@ -289,6 +311,11 @@ an expired lease can be reclaimed while the prior worker is still executing, and
 be repeated if completion marking fails. Keep effects idempotent.
 
 ### Firestore
+
+Firestore, Cosmos DB and DynamoDB (this section and the next two) register a store and a push subscription, not a
+delivery worker. The framework does not send what is stored in them, and the subscription alone is
+at-most-once: see
+[Change-feed stores: delivery is your code](../patterns/outbox.md#change-feed-stores-delivery-is-your-code).
 
 ```csharp
 outbox.UseFirestore(options =>
@@ -351,12 +378,25 @@ Key `DynamoDbOutboxOptions` properties:
 | `EnableStreams` | `bool` | `true` | Enable DynamoDB Streams |
 | `DefaultTimeToLiveSeconds` | `int` | `604800` (7 days) | TTL for items |
 
+**The pending index.** `GetPendingAsync` and `ClaimPendingAsync` read a global secondary index (default name
+`ix_pk_createdAt`: partition key `pk`, sort key `createdAt`, all attributes projected). With
+`CreateTableIfNotExists` the framework creates it together with the table; **a table you provision yourself
+must define this index**, and an existing table is not checked for it. An unpublished message carries
+`createdAt`; publishing removes it, so published messages drop out of the index and the creation instant
+stays in `createdOn`. A pending read therefore costs in proportion to what is pending.
+
+**Upgrading an existing table.** No schema change is needed. Messages an earlier version published still
+carry `createdAt` and stay in the index until their TTL removes them; pending reads page past them, at a
+higher read cost until then. If `DefaultTimeToLiveSeconds` is `0`, or the table has no TTL configured, they
+never leave: remove `createdAt` from the published items once.
+
 Cloud outbox query continuation tokens are opaque. The DynamoDB writer preserves String, Number and
 Binary key values without reflection, including numeric precision and full binary contents. Its format
 has changed from historical SDK-object JSON; consumers should retain the opaque string rather than
-depending on that representation. An empty filtered result can still have a continuation token and
-`HasMoreResults`. The current `GetPendingAsync` overload does not accept an incoming token, so emission
-alone does not provide a resumable pagination API. Native verification of the closed cursor writer does
+depending on that representation. `GetPendingAsync` follows the service's continuation itself until the
+batch is full or the index is exhausted, so a returned token means the batch was filled and more may be
+pending. The current overload does not accept an incoming token, so emission alone does not provide a
+resumable pagination API. Native verification of the closed cursor writer does
 not establish Native AOT compatibility for the complete DynamoDB provider.
 
 ### In-Memory (Testing)
@@ -579,7 +619,9 @@ Outbox operations are logged automatically. Configure log levels:
 
 ### Duplicate messages
 
-Ensure your handlers are idempotent. The outbox guarantees at-least-once delivery.
+Ensure your handlers are idempotent. The polling outbox stores guarantee at-least-once delivery; the
+Firestore, Cosmos DB and DynamoDB stores give no delivery guarantee of their own, and two subscribers on
+one of them each deliver every message.
 
 A separate existence check followed by an effect is not sufficient: concurrent deliveries can both
 pass the check. Use a stable message identity and an atomic deduplication decision coordinated with the

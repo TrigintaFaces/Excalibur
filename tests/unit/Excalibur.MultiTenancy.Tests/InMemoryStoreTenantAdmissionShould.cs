@@ -43,6 +43,9 @@ namespace Excalibur.MultiTenancy.Tests;
 /// </remarks>
 public sealed class InMemoryStoreTenantAdmissionShould
 {
+    // The store appends serialized events; encode them the way the repository does.
+    private static readonly EventDataEncoder Encoder = new(new JsonEventSerializer(registry: null));
+
     private const string TenantA = "tenant-a";
     private const string TenantB = "tenant-b";
 
@@ -93,7 +96,7 @@ public sealed class InMemoryStoreTenantAdmissionShould
             var appended = await store.AppendAsync(
                     aggregateId,
                     nameof(TestAggregate),
-                    [new TestEvent()],
+                    Encoder.Encode([new TestEvent()], aggregateId, nameof(TestAggregate)),
                     -1,
                     TestContext.Current.CancellationToken)
                 .ConfigureAwait(false);
@@ -131,7 +134,7 @@ public sealed class InMemoryStoreTenantAdmissionShould
             var appended = await store.AppendAsync(
                     aggregateId,
                     nameof(TestAggregate),
-                    [new TestEvent()],
+                    Encoder.Encode([new TestEvent()], aggregateId, nameof(TestAggregate)),
                     -1,
                     TestContext.Current.CancellationToken)
                 .ConfigureAwait(false);

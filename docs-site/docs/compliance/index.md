@@ -137,9 +137,22 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAuthorization();
 
 // 2. Encryption (FedRAMP, GDPR, SOC 2, HIPAA)
+// PRODUCTION. The key-management provider is what must be registered -- the encryption provider is
+// constructed over it. A host with no IKeyManagementProvider does not start: the key-durability gate
+// runs under ValidateOnStart and refuses, because key material that dies with the process orphans
+// every value encrypted under it while each encrypt call still reports success.
+builder.Services.AddAzureKeyVaultKeyManagement(options =>
+{
+    options.VaultUri = new Uri("https://your-vault.vault.azure.net/");
+});
 builder.Services.AddEncryption(encryption => encryption
-    .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
+
+// DEVELOPMENT ONLY. UseInMemoryKeyManagement sets AllowVolatileKeyProvider, which is the explicit
+// opt-in the gate requires -- so this starts, and loses every key when the process exits.
+// builder.Services.AddEncryption(encryption => encryption
+//     .UseInMemoryKeyManagement("dev")
+//     .SetAsPrimary("dev"));
 
 // 3. Audit Logging (All frameworks)
 builder.Services.AddSqlServerAuditStore(options =>
@@ -153,7 +166,9 @@ builder.Services.AddSqlServerAuditStore(options =>
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
 });
 ```
 
@@ -172,7 +187,8 @@ public class Patient
     public string FirstName { get; set; }
 
     [PersonalData]
-    [Sensitive]  // in every released version: classification + log masking only. Encryption of this
+    [Sensitive]  // As of 10.0.0-alpha.21 this ALSO selects the property for encryption at rest.
+                 // Selection is a union, so the value is encrypted exactly once. Encryption of this
                  // field comes from [PersonalData] above.
     public string SSN { get; set; }
 }
@@ -245,7 +261,8 @@ Automated scripts for collecting compliance evidence from CI/CD pipelines:
 - **Security Scans:** SAST (CodeQL), secrets (Gitleaks), dependency vulnerability scanning. **No DAST and no container scanning run in this pipeline.**
 - **SBOM:** CycloneDX JSON/XML (90-day retention)
 - **Audit Logs:** Sample templates (anonymized)
-- **Requirements Traceability:** RTM validation results
+- **Requirements Traceability:** not collected. The `rtm/` directory is created empty and is yours
+  to populate; no workflow produces or validates a traceability matrix.
 
 ### What the Manifest Asserts
 

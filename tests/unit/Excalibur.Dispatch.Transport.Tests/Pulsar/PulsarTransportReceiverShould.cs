@@ -37,7 +37,18 @@ public sealed class PulsarTransportReceiverShould : IAsyncDisposable
 			_fakeConsumer,
 			TestSource,
 			NullLogger<PulsarTransportReceiver>.Instance,
-			maxPayloadBytes: 1);
+			maxPayloadBytes: 1,
+			// A reject without requeue is the dead-letter outcome and is refused with no dead-letter topic
+			// (PulsarDeadLetterShould), so the settlement arms below run with an accepting one.
+			deadLetterProducer: AcceptingProducer());
+	}
+
+	private static IProducer<byte[]> AcceptingProducer()
+	{
+		var producer = A.Fake<IProducer<byte[]>>();
+		A.CallTo(() => producer.Send(A<MessageMetadata>._, A<byte[]>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageId>(NativeMessageId));
+		return producer;
 	}
 
 	public async ValueTask DisposeAsync()

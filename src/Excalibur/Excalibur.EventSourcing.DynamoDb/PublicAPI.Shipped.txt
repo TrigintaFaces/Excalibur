@@ -1,14 +1,10 @@
 #nullable enable
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.AppendAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDomainEvent!>! events, long expectedVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudAppendResult!>!
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.CloudProvider.get -> Excalibur.Data.CloudNative.CloudPersistenceProviderType
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.DynamoDbEventStore(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.DynamoDbEventStore(Amazon.DynamoDBv2.IAmazonDynamoDB! client, Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.GetCurrentVersionAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.GetService(System.Type! serviceType) -> object?
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.LoadAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, Excalibur.Data.CloudNative.IConsistencyOptions? consistencyOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudEventLoadResult!>!
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.LoadFromVersionAsync(string! aggregateId, string! aggregateType, Excalibur.Data.CloudNative.IPartitionKey! partitionKey, long fromVersion, Excalibur.Data.CloudNative.IConsistencyOptions? consistencyOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.CloudEventLoadResult!>!
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStore.SubscribeToChangesAsync(Excalibur.Data.CloudNative.IChangeFeedOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.CloudNative.IChangeFeedSubscription<Excalibur.Data.CloudNative.CloudStoredEvent!>!>!
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.CreateTableIfNotExists.get -> bool
@@ -16,8 +12,6 @@ Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.CreateTableIfNotExist
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.DynamoDbEventStoreOptions() -> void
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EnableStreams.get -> bool
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EnableStreams.set -> void
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EventTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
-Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EventTypeInfoResolver.set -> void
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EventsTableName.get -> string!
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.EventsTableName.set -> void
 Excalibur.EventSourcing.DynamoDb.DynamoDbEventStoreOptions.MaxBatchSize.get -> int

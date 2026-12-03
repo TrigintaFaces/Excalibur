@@ -13,77 +13,6 @@ namespace Excalibur.Dispatch.SourceGenerators.Tests.Messaging;
 public sealed class HandlerRegistryContextAwarenessShould
 {
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public async Task InvokeTheRegisteredInterfaceInstanceAndSetItsContextExactlyOnce(bool registerDifferentConcreteInstance)
-	{
-		const string source = """
-			using System;
-			using System.Threading;
-			using System.Threading.Tasks;
-			using Excalibur.Dispatch;
-			using Excalibur.Dispatch.Delivery;
-			using Excalibur.Dispatch.Messaging;
-			using Microsoft.Extensions.DependencyInjection;
-			namespace Consumer;
-			public sealed class Message : IDispatchAction;
-			public sealed class Handler : IActionHandler<Message>, IMessageContextAware
-			{
-			    public int ContextCalls { get; private set; }
-			    public int HandleCalls { get; private set; }
-			    public IMessageContext? Received { get; private set; }
-			    void IMessageContextAware.SetContext(IMessageContext context) { ContextCalls++; Received = context; }
-			    Task IActionHandler<Message>.HandleAsync(Message action, CancellationToken token) { HandleCalls++; return Task.CompletedTask; }
-			}
-			public static class Harness
-			{
-			    public static async Task VerifyAsync(bool registerDifferentConcreteInstance)
-			    {
-			        var selected = new Handler();
-			        var different = new Handler();
-			        var services = new ServiceCollection();
-			        services.AddSingleton<IActionHandler<Message>>(selected);
-			        if (registerDifferentConcreteInstance) { services.AddSingleton(different); }
-			        using var provider = services.BuildServiceProvider();
-			        var action = new Message();
-			        var context = new MessageContext(action, provider);
-			        await Excalibur.Dispatch.Generated.PrecompiledDirectActionDispatch.InvokeAsync(action, provider, context, CancellationToken.None);
-			        if (selected.HandleCalls != 1 || selected.ContextCalls != 1 || !ReferenceEquals(selected.Received, context)
-			            || different.HandleCalls != 0 || different.ContextCalls != 0)
-			        {
-			            throw new InvalidOperationException("The generated invocation replaced the registered interface instance or applied context incorrectly.");
-			        }
-			    }
-			}
-			""";
-		var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-			.Append(typeof(IDispatchMessage).Assembly.Location)
-			.Append(typeof(Excalibur.Dispatch.Delivery.Handlers.HandlerActivator).Assembly.Location)
-			.Distinct(StringComparer.Ordinal)
-			.Select(static path => MetadataReference.CreateFromFile(path));
-		var compilation = CSharpCompilation.Create("ContextInstanceConsumer" + Guid.NewGuid().ToString("N"),
-			[CSharpSyntaxTree.ParseText(source)], references,
-			new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-		GeneratorDriver driver = CSharpGeneratorDriver.Create(new HandlerRegistrySourceGenerator());
-		driver = driver.RunGenerators(compilation);
-		var direct = driver.GetRunResult().Results.Single().GeneratedSources
-			.Single(static generated => generated.HintName == "PrecompiledDirectActionDispatch.g.cs").SyntaxTree;
-		// Exercise the actual generated invocation body without mutating process-global registries.
-		// Module registration is independently covered by the native public-composition acceptance sample.
-		var root = direct.GetRoot();
-		var initializerAttribute = root.DescendantNodes().OfType<AttributeListSyntax>()
-			.Single(static list => list.Attributes.Any(static attribute => attribute.Name.ToString() == "ModuleInitializer"));
-		root = root.RemoveNode(initializerAttribute, SyntaxRemoveOptions.KeepNoTrivia)!;
-		var executable = compilation.AddSyntaxTrees(CSharpSyntaxTree.Create((CSharpSyntaxNode)root));
-		using var bytes = new MemoryStream();
-		executable.Emit(bytes).Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-		var assembly = System.Reflection.Assembly.Load(bytes.ToArray());
-		var method = assembly.GetType("Consumer.Harness", throwOnError: true)!.GetMethod("VerifyAsync")!;
-		var invocation = method.Invoke(null, [registerDifferentConcreteInstance]).ShouldBeAssignableTo<Task>();
-		await invocation.WaitAsync(TimeSpan.FromSeconds(10));
-	}
-
-	[Theory]
 	[InlineData("explicit")]
 	[InlineData("inherited")]
 	[InlineData("throwing-property")]
@@ -117,7 +46,7 @@ public sealed class HandlerRegistryContextAwarenessShould
 			    {{declaration}}
 			    {
 			        {{contextMember}}
-			        public Task HandleAsync(Message message, CancellationToken token) => Task.CompletedTask;
+			        public ValueTask HandleAsync(Message message, IMessageContext context, CancellationToken token) => ValueTask.CompletedTask;
 			    }
 			}
 			""";
@@ -135,27 +64,21 @@ public sealed class HandlerRegistryContextAwarenessShould
 		output.Emit(assembly).Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
 		var generated = driver.GetRunResult().Results.Single().GeneratedSources;
 		var setters = generated.Single(static source => source.HintName == "GeneratedHandlerActivatorRegistrations.g.cs").SourceText.ToString();
-		var direct = generated.Single(static source => source.HintName == "PrecompiledDirectActionDispatch.g.cs").SourceText.ToString();
 		if (kind == "foreign-interface")
 		{
 			setters.ShouldNotContain("RegisterContextSetter<");
-			direct.ShouldNotContain("requiresContext = true;");
 		}
 		else
 		{
-			direct.ShouldContain("requiresContext = true;");
 			setters.Split("RegisterContextSetter<", StringSplitOptions.None).Length.ShouldBe(2);
 			if (kind == "property-only")
 			{
 				setters.ShouldContain("handler.Context = context");
-				direct.ShouldContain("handler.Context = context");
 			}
 			else
 			{
 				setters.Split(".SetContext(context)", StringSplitOptions.None).Length.ShouldBe(2);
-				direct.Split(".SetContext(context)", StringSplitOptions.None).Length.ShouldBe(2);
 				setters.ShouldNotContain("handler.Context = context");
-				direct.ShouldNotContain("handler.Context = context");
 			}
 		}
 	}

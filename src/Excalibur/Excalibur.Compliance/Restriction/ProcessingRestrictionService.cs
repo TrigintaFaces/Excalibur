@@ -24,6 +24,7 @@ namespace Excalibur.Compliance.Restriction;
 public sealed partial class ProcessingRestrictionService : IProcessingRestrictionService
 {
 	private readonly ConcurrentDictionary<string, RestrictionEntry> _restrictions = new(StringComparer.Ordinal);
+	private readonly TimeProvider _timeProvider;
 	private readonly IOptions<ProcessingRestrictionOptions> _options;
 	private readonly ILogger<ProcessingRestrictionService> _logger;
 
@@ -32,10 +33,13 @@ public sealed partial class ProcessingRestrictionService : IProcessingRestrictio
 	/// </summary>
 	/// <param name="options">The processing restriction configuration options.</param>
 	/// <param name="logger">The logger instance.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public ProcessingRestrictionService(
 		IOptions<ProcessingRestrictionOptions> options,
-		ILogger<ProcessingRestrictionService> logger)
+		ILogger<ProcessingRestrictionService> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
@@ -45,7 +49,7 @@ public sealed partial class ProcessingRestrictionService : IProcessingRestrictio
 	{
 		ArgumentException.ThrowIfNullOrEmpty(subjectId);
 
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 		var duration = _options.Value.DefaultRestrictionDuration;
 
 		var entry = new RestrictionEntry(
@@ -85,7 +89,7 @@ public sealed partial class ProcessingRestrictionService : IProcessingRestrictio
 		}
 
 		// Check if the restriction has expired
-		if (entry.ExpiresAt < DateTimeOffset.UtcNow)
+		if (entry.ExpiresAt < _timeProvider.GetUtcNow())
 		{
 			_restrictions.TryRemove(subjectId, out _);
 			return Task.FromResult(false);

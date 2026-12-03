@@ -346,11 +346,16 @@ public sealed class ChainExecutor
 	public static readonly ChainExecutor Empty = new([]);
 
 	private readonly IDispatchMiddleware[] _middlewares;
+	private readonly bool _captureSynchronousExceptions;
 	private ConditionalWeakTable<Delegate, BoundChain>? _boundChain;
 	private ConditionalWeakTable<Delegate, BoundChain>? _typedBoundChain;
 
 	/// <summary>Initializes an immutable middleware snapshot.</summary>
-	internal ChainExecutor(IDispatchMiddleware[] middlewares) => _middlewares = [.. middlewares];
+	internal ChainExecutor(IDispatchMiddleware[] middlewares, bool captureSynchronousExceptions = false)
+    {
+        _middlewares = [.. middlewares];
+        _captureSynchronousExceptions = captureSynchronousExceptions;
+    }
 
 	/// <summary>Gets whether any middleware applies.</summary>
 	public bool HasMiddleware => _middlewares.Length > 0;
@@ -439,15 +444,77 @@ public sealed class ChainExecutor
 
 	private DispatchRequestDelegate Bind(DispatchRequestDelegate terminal)
 	{
-		var next = terminal;
+		var next = _captureSynchronousExceptions
+            ? CaptureTerminal(terminal)
+            : terminal;
 		for (var index = _middlewares.Length - 1; index >= 0; index--)
 		{
 			var middleware = _middlewares[index];
 			var continuation = next;
-			next = (message, context, token) => middleware.InvokeAsync(message, context, continuation, token);
+			next = _captureSynchronousExceptions
+                ? (message, context, token) => InvokeMiddlewareCaptured(middleware, message, context, continuation, token)
+                : (message, context, token) => middleware.InvokeAsync(message, context, continuation, token);
 		}
 		return next;
 	}
+
+    private static DispatchRequestDelegate CaptureTerminal(DispatchRequestDelegate terminal) =>
+        (message, context, token) => InvokeTerminalCaptured(terminal, message, context, token);
+
+    // DispatchPipeline historically exposes a completed faulted/canceled ValueTask at every
+    // continuation boundary, including synchronous throws. Other executor callers retain direct invocation.
+    //
+    // These capture the SYNCHRONOUS throw with a try/catch and otherwise return the callee's ValueTask
+    // unwrapped. They are deliberately NOT async: an async wrapper here builds a state machine on every
+    // hop of every dispatch purely so that it can convert a synchronous throw into a faulted ValueTask,
+    // which is a cost paid by the success path for the benefit of the failure path. Measured on a warmed
+    // three-middleware chain: 440 B per dispatch, roughly 110 B per hop, against a zero budget
+    // (DispatchPipelineContinuationShould.ReuseStableTerminalWithoutAllocatingPerMiddlewareHop).
+    //
+    // The failure path still routes through an async method, because the observable state of the returned
+    // ValueTask has to be preserved exactly: the async builder maps a thrown OperationCanceledException to
+    // CANCELED and anything else to FAULTED, which is what
+    // ReturnSynchronousDownstreamFailuresAsCompletedValueTasks asserts on the pending ValueTask mid-chain.
+    // ValueTask.FromException would report an OperationCanceledException as faulted rather than canceled,
+    // and ValueTask.FromCanceled throws when the token is not actually cancelled -- and a bare
+    // OperationCanceledException carries CancellationToken.None. Allocating on the failure path is free in
+    // the sense that matters: something has already thrown.
+    private static ValueTask<IMessageResult> InvokeTerminalCaptured(DispatchRequestDelegate terminal,
+        IDispatchMessage message, IMessageContext context, CancellationToken token)
+    {
+        try
+        {
+            return terminal(message, context, token);
+        }
+        catch (Exception failure)
+        {
+            return FailedAsync(failure);
+        }
+    }
+
+    private static ValueTask<IMessageResult> InvokeMiddlewareCaptured(IDispatchMiddleware middleware,
+        IDispatchMessage message, IMessageContext context, DispatchRequestDelegate next, CancellationToken token)
+    {
+        try
+        {
+            return middleware.InvokeAsync(message, context, next, token);
+        }
+        catch (Exception failure)
+        {
+            return FailedAsync(failure);
+        }
+    }
+
+    // IDE0390 suggests making this synchronous. Doing so would change observable behaviour, which is the
+    // whole reason the method exists: a synchronous `throw` propagates to the caller synchronously, whereas
+    // this must hand back an already-completed ValueTask in the CANCELED or FAULTED state so a middleware
+    // can inspect `pending.IsCanceled` / `pending.IsFaulted` mid-chain. The async state machine is what
+    // performs that mapping, and it preserves the original exception instance -- a TaskCompletionSource
+    // alternative would surface a TaskCanceledException in place of the caller's own
+    // OperationCanceledException. Allocating here costs nothing that matters: something has already thrown.
+#pragma warning disable IDE0390 // Method can be made synchronous
+    private static async ValueTask<IMessageResult> FailedAsync(Exception failure) => throw failure;
+#pragma warning restore IDE0390
 
 	private static async ValueTask<T> AwaitInvocation<T>(ValueTask<IMessageResult> invocation)
 		where T : IMessageResult => (T)await invocation.ConfigureAwait(false);

@@ -62,7 +62,7 @@ public sealed class ADestructionRecordSurvivesAShutdownMidLoopShould
 		InventoryIs("subject-key-1", "subject-key-2");
 
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
 		// THE SHUTDOWN ARRIVES AT THE DESTROY, which is the only instant that matters: the act is done
@@ -122,7 +122,7 @@ public sealed class ADestructionRecordSurvivesAShutdownMidLoopShould
 		InventoryIs("subject-key-1", "subject-key-2");
 
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
 		A.CallTo(() => _keyAdmin.DeleteKeyAsync(A<string>._, A<int>._, A<CancellationToken>._))
@@ -181,11 +181,11 @@ public sealed class ADestructionRecordSurvivesAShutdownMidLoopShould
 		var wrapped = A.Fake<IErasureStore>(options => options.Wrapping(store));
 
 		A.CallTo(() => wrapped.RecordKeyDestroyedAsync(
-				A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-			.ReturnsLazily((Guid requestId, string keyHandle, string keyGeneration, CancellationToken ct) =>
+				A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+			.ReturnsLazily((Guid requestId, string keyHandle, string keyGeneration, string claim, CancellationToken ct) =>
 				ct.IsCancellationRequested
-					? Task.FromException(new OperationCanceledException(ct))
-					: store.RecordKeyDestroyedAsync(requestId, keyHandle, keyGeneration, ct));
+					? Task.FromException<ErasureJournalWriteOutcome>(new OperationCanceledException(ct))
+					: store.RecordKeyDestroyedAsync(requestId, keyHandle, keyGeneration, claim, ct));
 
 		return wrapped;
 	}

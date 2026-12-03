@@ -3,6 +3,8 @@
 
 #pragma warning disable CA2012 // FakeItEasy .Returns() stores ValueTask/Task
 
+using System.Text;
+
 using Confluent.Kafka;
 
 using Excalibur.Dispatch.Transport;
@@ -42,7 +44,17 @@ public sealed class KafkaPayloadGuardShould
             Topic = Topic,
             Partition = new Partition(0),
             Offset = new Offset(offset),
-            Message = new Message<string, byte[]> { Key = key, Value = new byte[payloadBytes] },
+            // The message-id HEADER carries the identity, not the partition key. The key is the ENTITY id by
+            // Kafka convention and is shared by every message for that entity, so it was never an identifier
+            // of a message -- these arms used to assert it as the Id only because the receiver fell back to
+            // it. Stamping the header puts them on the producer-id rung the framework actually prefers, and
+            // keeps each assertion's meaning: 'the message I got back is the one I sent'.
+            Message = new Message<string, byte[]>
+            {
+                Key = key,
+                Value = new byte[payloadBytes],
+                Headers = [new Header("message-id", Encoding.UTF8.GetBytes(key))],
+            },
         };
 
     private static KafkaTransportReceiver CreateReceiver(IConsumer<string, byte[]> consumer, int? max = MaxPayloadBytes) =>

@@ -82,6 +82,11 @@ public sealed partial class SagaCoordinator
                 (saga, handlerToken) => InvokeGeneratedAtomicHandlerAsync<TSaga, TState, TEvent>(saga, evt, handlerToken),
                 saga => saga is ISagaTimeout<TEvent>, token), typeof(TEvent).Name, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception error) when (!Excalibur.Saga.Telemetry.SagaHandlerTelemetry.IsCallerCancellation(error, cancellationToken))
+        {
+            Excalibur.Saga.Telemetry.SagaHandlerTelemetry.RecordDispatchFailure(typeof(TSaga).Name);
+            throw;
+        }
         finally
         {
             _atomicAttemptScope.Value = previous;
@@ -97,12 +102,21 @@ public sealed partial class SagaCoordinator
     {
         if (saga is ISagaTimeout<TEvent> timeout)
         {
-            await timeout.HandleTimeoutAsync(evt, cancellationToken).ConfigureAwait(false);
+            using (Excalibur.Saga.Telemetry.SagaHandlerTelemetry.MeasureHandler(typeof(TSaga).Name))
+            {
+                await timeout.HandleTimeoutAsync(evt, cancellationToken).ConfigureAwait(false);
+            }
             return SagaEventOutcome.Handled;
         }
 
-        return saga.HandlesEvent(evt)
-            ? await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false)
-            : SagaEventOutcome.Declined;
+        if (!saga.HandlesEvent(evt))
+        {
+            return SagaEventOutcome.Declined;
+        }
+
+        using (Excalibur.Saga.Telemetry.SagaHandlerTelemetry.MeasureHandler(typeof(TSaga).Name))
+        {
+            return await saga.HandleAsync(evt, cancellationToken).ConfigureAwait(false);
+        }
     }
 }

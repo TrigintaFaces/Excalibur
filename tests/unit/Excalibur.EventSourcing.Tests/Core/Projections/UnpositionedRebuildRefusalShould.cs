@@ -28,6 +28,9 @@ public sealed class UnpositionedRebuildRefusalShould
 	private sealed class PositionedStore<T> : IProjectionStore<T>, IPositionedProjectionStore<T>
 		where T : class
 	{
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => Task.FromResult(true);
         object? IServiceProvider.GetService(Type type) => type == typeof(IProjectionTenantBoundary) ? ProjectionTenantBoundary.EstateWide : type.IsInstanceOfType(this) ? this : null;
 		public Task<T?> GetByIdAsync(string id, CancellationToken cancellationToken) =>
 			Task.FromResult<T?>(null);
@@ -51,6 +54,9 @@ public sealed class UnpositionedRebuildRefusalShould
 
 		public Task UpsertUnnumberedAsync(string id, T projection, CancellationToken cancellationToken) =>
 			Task.CompletedTask;
+
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, T projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+		    UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 			string id, T projection, long? expectedPosition, long newPosition,

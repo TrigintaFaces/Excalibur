@@ -99,7 +99,7 @@ public interface IMessageResult
     // Error message when failed
     string? ErrorMessage { get; }
 
-    // How the result was produced: Handled, ServedFromCache, or SuppressedAsDuplicate
+    // How the result was produced: Handled, ServedFromCache, SuppressedAsDuplicate, InFlightElsewhere, ...
     MessageDisposition Disposition { get; }
 
     // Validation context
@@ -151,7 +151,12 @@ switch (result.Disposition)
         _logger.LogDebug("Result served from cache");
         break;
     case MessageDisposition.SuppressedAsDuplicate:
-        _logger.LogDebug("Message already accepted for processing; no handler ran");
+        _logger.LogDebug("Message already processed; no handler ran");
+        break;
+    case MessageDisposition.InFlightElsewhere:
+        // A FAILED result: another consumer holds the message and has not finished it.
+        // Settle the delivery as retryable (requeue), never acknowledge it.
+        _logger.LogDebug("Message held by another consumer; retry the delivery later");
         break;
     case MessageDisposition.Handled:
     default:
@@ -297,7 +302,7 @@ For Minimal API endpoints, the terminal operators in `Excalibur.Dispatch.Hosting
 Return results from your handlers:
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, Order>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Order>
 {
     private readonly IOrderRepository _repository;
     private readonly IValidator<CreateOrderAction> _validator;
@@ -306,8 +311,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, Order>
     // The framework wraps the return value in IMessageResult automatically.
     // Use validation middleware for pre-validation, or throw exceptions
     // that exception mapping middleware converts to proper results.
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken ct)
     {
         // Validate (or use validation middleware for automatic validation)

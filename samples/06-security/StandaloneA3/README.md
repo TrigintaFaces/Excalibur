@@ -10,6 +10,7 @@ Demonstrates using `Excalibur.A3.Core` for lightweight grant management and auth
 - ISP sub-interfaces (`IGrantQueryStore`) are accessible via `GetService(Type)`
 - Activity group management works independently
 - Atomic tenant revocation includes every grant type, preserves another tenant's grants, and records a retryable outcome
+- Exact tenant identity is preserved: revoking `tenant-exact ` leaves `tenant-exact` untouched
 - Retrying the same operation ID preserves grants added after its first commit
 - A new policy acquisition in the same scope reflects revocation and the later addition
 

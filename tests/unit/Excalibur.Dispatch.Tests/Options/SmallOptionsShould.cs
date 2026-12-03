@@ -5,7 +5,6 @@ using Excalibur.Dispatch.Validation.Context;
 using Excalibur.Dispatch.Options.Channels;
 using Excalibur.Dispatch.Options.CloudEvents;
 using Excalibur.Dispatch.Options.ErrorHandling;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Options.Scheduling;
 using Excalibur.Dispatch.Options.Serialization;
 using Excalibur.Dispatch.Options.Threading;
@@ -156,37 +155,7 @@ public sealed class SmallOptionsShould
 
 	// === Threading ===
 
-	[Fact]
-	public void ThreadingOptions_CanBeCreated()
-	{
-		var opts = new ThreadingOptions();
-
-		opts.ShouldNotBeNull();
-	}
-
 	// === Routing ===
-
-	[Fact]
-	public void RoutingOptions_HaveDefaults()
-	{
-		var opts = new RoutingOptions();
-
-		opts.RoutingPolicyPath.ShouldBeNull();
-		opts.DefaultRemoteBusName.ShouldBeNull();
-	}
-
-	[Fact]
-	public void RoutingOptions_AllowSettingProperties()
-	{
-		var opts = new RoutingOptions
-		{
-			RoutingPolicyPath = "/config/routing.json",
-			DefaultRemoteBusName = "rabbitmq-bus",
-		};
-
-		opts.RoutingPolicyPath.ShouldBe("/config/routing.json");
-		opts.DefaultRemoteBusName.ShouldBe("rabbitmq-bus");
-	}
 
 	// === ErrorHandling ===
 

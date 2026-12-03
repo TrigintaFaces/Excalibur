@@ -4,7 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Elastic.Clients.Elasticsearch.Serialization;
+using Elastic.Transport;
 using Excalibur.Data.ElasticSearch.Persistence;
 using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Messaging;
@@ -23,16 +23,15 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
     private static readonly byte[] Canonical = Encoding.UTF8.GetBytes("{\"wire_name\":\"secret\"}");
 
     [Fact]
-    public async Task SnapshotStagePayloadBeforeTheSdkSourceSerializerObservesTheDocument()
+    public async Task SnapshotStagePayloadBeforeTheRequestIsSent()
     {
         var original = new byte[] { 0xE7, 0, 0xFF };
         var expected = Convert.ToBase64String(original);
         var visits = 0;
-        using var harness = new Harness(document =>
+        using var harness = new Harness(() =>
         {
             visits++;
             original[0] = 0;
-            document.PayloadBase64.ShouldBe(expected);
         });
         await harness.Store.StageMessageAsync(new OutboundMessage("type", original, "destination"), CancellationToken.None).ConfigureAwait(false);
         visits.ShouldBe(1);
@@ -41,7 +40,7 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
     }
 
     [Fact]
-    public async Task FreezePreparedEnvelopeAndBorrowedInputThenOwnTheBase64BeforeSdkSerialization()
+    public async Task FreezePreparedEnvelopeAndBorrowedInputThenOwnTheBase64BeforeTheRequestIsSent()
     {
         using var harness = new Harness();
         var facet = Facet(harness.Store);
@@ -52,11 +51,10 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
         var expected = Convert.ToBase64String(output);
         var callbacks = 0;
         var serialized = 0;
-        harness.ObserveDocument = document =>
+        harness.BeforeSend = () =>
         {
             serialized++;
             output[0] = 0;
-            document.PayloadBase64.ShouldBe(expected);
         };
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         async ValueTask<byte[]> Transform(ReadOnlyMemory<byte> input, string? tenant, CancellationToken token)
@@ -141,7 +139,7 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
         }
         calls.ShouldBe(1);
         harness.Bodies.ShouldBeEmpty();
-        harness.SourceVisits.ShouldBe(0);
+        harness.Sends.ShouldBe(0);
     }
 
     [Fact]
@@ -210,26 +208,35 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
 
     private sealed class Harness : IDisposable
     {
-        public Harness(Action<ElasticsearchOutboxDocument>? observe = null)
+        public Harness(Action? beforeSend = null)
         {
-            ObserveDocument = observe;
+            BeforeSend = beforeSend;
             const string response = "{\"_index\":\"outbox\",\"_id\":\"id\",\"_version\":1,\"result\":\"created\",\"_shards\":{\"total\":1,\"successful\":1,\"failed\":0}}";
-            var settings = new ElasticsearchClientSettings(new SingleNodePool(Node),
+            // The store's index check is answered outside the observed invoker: it is not a document request, so
+            // it is neither counted as a send nor recorded as a body.
+            var invoker = new OutboxIndexAnsweringInvoker(new ObservingInvoker(
                 new InMemoryRequestInvoker(Encoding.UTF8.GetBytes(response), 201, exception: null, contentType: "application/json",
                     headers: new Dictionary<string, IEnumerable<string>> { ["x-elastic-product"] = ["Elasticsearch"] }),
-                sourceSerializer: (_, configuration) => new DefaultSourceSerializer(configuration, options => options.Converters.Insert(0, new ObservingConverter(ElasticsearchOutboxSerializer.Create(configuration), document =>
+                () =>
                 {
-                    SourceVisits++;
-                    ObserveDocument?.Invoke(document);
-                }))))
-                .DisableDirectStreaming().OnRequestCompleted(details => Bodies.Add(Encoding.UTF8.GetString(details.RequestBodyInBytes ?? [])));
+                    Sends++;
+                    BeforeSend?.Invoke();
+                }));
+            var settings = new ElasticsearchClientSettings(new SingleNodePool(Node), invoker)
+                .DisableDirectStreaming().OnRequestCompleted(details =>
+                {
+                    if (!OutboxIndexAnsweringInvoker.IsIndexCheck(details.Uri!.PathAndQuery))
+                    {
+                        Bodies.Add(Encoding.UTF8.GetString(details.RequestBodyInBytes ?? []));
+                    }
+                });
             Store = new ElasticsearchOutboxStore(new ElasticsearchClient(settings), Options.Create(new ElasticsearchOutboxOptions { IndexName = "outbox" }), NullLogger<ElasticsearchOutboxStore>.Instance);
         }
 
         public ElasticsearchOutboxStore Store { get; }
         public List<string> Bodies { get; } = [];
-        public int SourceVisits { get; private set; }
-        public Action<ElasticsearchOutboxDocument>? ObserveDocument { get; set; }
+        public int Sends { get; private set; }
+        public Action? BeforeSend { get; set; }
         public JsonElement OneBody()
         {
             using var document = JsonDocument.Parse(Bodies.ShouldHaveSingleItem());
@@ -238,17 +245,27 @@ public sealed class ElasticsearchOutboxEnqueueTransformShould
         public void Dispose() { }
     }
 
-    private sealed class ObservingConverter(Serializer inner, Action<ElasticsearchOutboxDocument> observe) : JsonConverter<ElasticsearchOutboxDocument>
+    // Runs a callback after the store has handed the request to the transport and before the transport reads its
+    // body, which is the last moment a change to the caller's buffer could still reach what is sent.
+    private sealed class ObservingInvoker(IRequestInvoker inner, Action beforeSend) : IRequestInvoker
     {
-        public override ElasticsearchOutboxDocument? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-            throw new InvalidOperationException("source reads are not part of the index-only control");
+        public ResponseFactory ResponseFactory => inner.ResponseFactory;
 
-        public override void Write(Utf8JsonWriter writer, ElasticsearchOutboxDocument value, JsonSerializerOptions options)
+        public TResponse Request<TResponse>(Endpoint endpoint, BoundConfiguration boundConfiguration, PostData? postData)
+            where TResponse : TransportResponse, new()
         {
-            observe(value);
-            using var document = JsonDocument.Parse(inner.SerializeToString(value));
-            document.RootElement.WriteTo(writer);
+            beforeSend();
+            return inner.Request<TResponse>(endpoint, boundConfiguration, postData);
         }
+
+        public Task<TResponse> RequestAsync<TResponse>(Endpoint endpoint, BoundConfiguration boundConfiguration, PostData? postData, CancellationToken cancellationToken)
+            where TResponse : TransportResponse, new()
+        {
+            beforeSend();
+            return inner.RequestAsync<TResponse>(endpoint, boundConfiguration, postData, cancellationToken);
+        }
+
+        public void Dispose() => inner.Dispose();
     }
 
     private sealed record WireMessage([property: JsonPropertyName("wire_name")] string Secret) : IDispatchMessage;

@@ -333,6 +333,32 @@ public sealed class RedisTenureProtocolShould
         A.CallTo(() => classifier.Classify(error)).MustHaveHappenedOnceExactly();
     }
 
+    /// <summary>
+    /// LIVENESS. A candidate that loses the race releases its attempt on every tick; a release that fails while
+    /// the election is still running must not end its participation. RED input: the actor treating a failed
+    /// retirement as terminal, which leaves the candidate out for the life of the process.
+    /// The stop-time half (a failed release at stop is reported and restart refused) is the arm below.
+    /// </summary>
+    [Fact]
+    public async Task KeepCompetingAfterAReleaseFailsWhileStillRunning()
+    {
+        var fixture = new Harness(acquire: false, releaseFailure: new IOException("conditional release failed"));
+        try
+        {
+            await fixture.Sut.StartAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (fixture.Owners.Count < 3 && DateTime.UtcNow < deadline) { await Task.Delay(50); }
+
+            fixture.Owners.Count.ShouldBeGreaterThanOrEqualTo(3, "the candidate stopped competing after a failed release");
+            fixture.Owners.Distinct().Count().ShouldBe(fixture.Owners.Count, "each attempt must use a fresh owner proof");
+        }
+        finally
+        {
+            // A stop that lands inside an attempt reports that attempt's failed release, as the next arm requires.
+            try { await fixture.DisposeAsync(); } catch (IOException) { }
+        }
+    }
+
     [Fact]
     public async Task ReportCleanupFailureAndRefuseRestartInsteadOfClaimingQuiescence()
     {

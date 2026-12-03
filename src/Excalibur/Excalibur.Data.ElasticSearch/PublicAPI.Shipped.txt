@@ -126,6 +126,8 @@ Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.DeadLetterIndexPrefi
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.ElasticsearchDeadLetterOptions() -> void
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.MaxRetryCount.get -> int
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.MaxRetryCount.set -> void
+Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.PayloadTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.PayloadTypeInfoResolver.set -> void
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.RetentionPeriod.get -> System.TimeSpan
 Excalibur.Data.ElasticSearch.ElasticsearchDeadLetterOptions.RetentionPeriod.set -> void
 Excalibur.Data.ElasticSearch.ElasticsearchHealthClient
@@ -202,6 +204,7 @@ Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.BindConfiguration(string!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.Client(Elastic.Clients.Elasticsearch.ElasticsearchClient! client) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.ClientFactory(System.Func<System.IServiceProvider!, Elastic.Clients.Elasticsearch.ElasticsearchClient!>! factory) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.CloudId(string! cloudId) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
+Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.CloudId(string! cloudId, Elastic.Transport.AuthorizationHeader! credentials) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.IndexPrefix(string! prefix) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.NodeUri(System.Uri! uri) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
 Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder.NodeUris(System.Collections.Generic.IEnumerable<System.Uri!>! uris) -> Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!
@@ -224,10 +227,16 @@ Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IndexRouting.get ->
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IndexRouting.set -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.Indices.get -> System.Collections.Generic.IEnumerable<string!>!
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.Indices.init -> void
+Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsHidden.get -> bool?
+Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsHidden.set -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsWriteIndex.get -> bool?
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsWriteIndex.set -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.SearchRouting.get -> string?
 Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.SearchRouting.set -> void
+Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint
+Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.AliasGenerationRepoint(Excalibur.Data.ElasticSearch.IndexManagement.IIndexAliasManager! aliases, string! aliasName) -> void
+Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.AliasName.get -> string!
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.AliasName.init -> void
@@ -236,6 +245,8 @@ Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.ConfigurationJson.ge
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.ConfigurationJson.init -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.IndexName.get -> string!
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.IndexName.init -> void
+Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.MustExist.get -> bool
+Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.MustExist.init -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.OperationType.get -> Excalibur.Data.ElasticSearch.IndexManagement.AliasOperationType
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.OperationType.init -> void
 Excalibur.Data.ElasticSearch.IndexManagement.AliasOperationType
@@ -553,7 +564,6 @@ Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchAuthOptions.Password
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchAuthOptions.Password.set -> void
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchAuthOptions.Username.get -> string?
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchAuthOptions.Username.set -> void
-Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewExtensions
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewStore
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewStore.DeleteAsync(string! viewName, string! viewId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -645,7 +655,7 @@ Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchHealthMonitor.LastClusterHe
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchHealthMonitor.LastHealthCheckTime.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.Dispose() -> void
-Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchMetrics(string! meterName = "Excalibur.Data.ElasticSearch", string? version = null, double[]? durationHistogramBuckets = null) -> void
+Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, string! meterName = "Excalibur.Data.ElasticSearch", string? version = null, double[]? durationHistogramBuckets = null) -> void
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchOperationContext
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchOperationContext.Dispose() -> void
 Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchOperationContext.RecordFailure(string! errorType, long? documentCount = null) -> void
@@ -968,18 +978,21 @@ Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexOptions.Wai
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionRegistrar
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionRegistrar.Add<TProjection>(System.Action<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>? configureOptions = null) -> Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionRegistrar!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>
+Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.DeleteAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.ElasticSearchProjectionStore(Elastic.Clients.Elasticsearch.ElasticsearchClient! client, Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection!>!>! logger) -> void
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.ElasticSearchProjectionStore(Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection!>!>! logger) -> void
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
+Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.RebuildAtPositionAsync(string! id, TProjection! projection, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRebuildResult>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions
 Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions.Auth.get -> Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionAuthOptions!
@@ -1051,6 +1064,7 @@ Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.CancelRebuild
 Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.GetRebuildStatusAsync(string! operationId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildStatus!>!
 Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.ListRebuildOperationsAsync(System.DateTime fromDate, System.DateTime toDate, string? projectionType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildSummary!>!>!
 Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.StartRebuildAsync(Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildResult!>!
+Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.ValidateRebuildAsync(System.Type! projectionType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildValidation!>!
 Excalibur.Data.ElasticSearch.Projections.ISchemaEvolutionHandler
 Excalibur.Data.ElasticSearch.Projections.ISchemaEvolutionHandler.CompareSchemaAsync(string! sourceIndex, string! targetIndex, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.SchemaComparisonResult!>!
 Excalibur.Data.ElasticSearch.Projections.ISchemaEvolutionHandler.DryRunMigrationAsync(Excalibur.Data.ElasticSearch.Projections.SchemaMigrationPlan! plan, int sampleSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.SchemaMigrationDryRunResult!>!
@@ -1157,6 +1171,9 @@ Excalibur.Data.ElasticSearch.Projections.ProjectionErrorRecord.ResolvedAt.get ->
 Excalibur.Data.ElasticSearch.Projections.ProjectionErrorRecord.ResolvedAt.init -> void
 Excalibur.Data.ElasticSearch.Projections.ProjectionErrorRecord.Timestamp.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Projections.ProjectionErrorRecord.Timestamp.init -> void
+Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
+Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism.EventRefold = 1 -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
+Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism.IndexCopy = 0 -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.BatchSize.get -> int
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.BatchSize.init -> void
@@ -1166,9 +1183,11 @@ Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.FromTimestamp.
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.FromTimestamp.init -> void
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.MaxDegreeOfParallelism.get -> int
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.MaxDegreeOfParallelism.init -> void
+Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.Mechanism.get -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.Metadata.get -> System.Collections.Generic.IDictionary<string!, object!>?
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.Metadata.init -> void
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ProjectionRebuildRequest() -> void
+Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ProjectionType.get -> System.Type!
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ProjectionType.init -> void
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.SourceIndexName.get -> string?
 Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.SourceIndexName.init -> void
@@ -1506,7 +1525,7 @@ Excalibur.Data.ElasticSearch.Security.AuditIntegrityRequest.EndTime.set -> void
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityRequest.StartTime.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityRequest.StartTime.set -> void
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult
-Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult.AuditIntegrityResult(System.Guid validationId, bool isValid, long totalEventsValidated, long corruptedEvents) -> void
+Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult.AuditIntegrityResult(System.Guid validationId, long totalEventsValidated, long corruptedEvents) -> void
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult.CorruptedEventIds.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult.CorruptedEventIds.init -> void
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityResult.CorruptedEvents.get -> long
@@ -1536,7 +1555,7 @@ Excalibur.Data.ElasticSearch.Security.AuditIntegrityViolationEventArgs.Severity.
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityViolationEventArgs.Severity.init -> void
 Excalibur.Data.ElasticSearch.Security.AuditIntegrityViolationEventArgs.ViolationType.get -> string!
 Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult
-Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult.AuditLogIntegrityResult(bool isValid, int totalEvents, int corruptedEvents, string! message) -> void
+Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult.AuditLogIntegrityResult(int totalEvents, int corruptedEvents, string! message) -> void
 Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult.CorruptedEvents.get -> int
 Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult.IsValid.get -> bool
 Excalibur.Data.ElasticSearch.Security.AuditLogIntegrityResult.Message.get -> string!
@@ -1715,7 +1734,6 @@ Excalibur.Data.ElasticSearch.Security.AuthenticationRotatedEventArgs.Authenticat
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotatedEventArgs.NextRotationDue.get -> System.DateTimeOffset?
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotatedEventArgs.RotatedAt.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult
-Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.AuthenticationRotationResult(bool success, string? message = null, System.DateTimeOffset? rotatedAt = null, System.DateTimeOffset? nextRotationDue = null) -> void
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.Message.get -> string?
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.NextRotationDue.get -> System.DateTimeOffset?
 Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.RotatedAt.get -> System.DateTimeOffset
@@ -1953,7 +1971,6 @@ Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotatedEventArgs.RotatedAt.ge
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.AffectedDocumentCount.get -> int
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.Classification.get -> Excalibur.Data.ElasticSearch.Security.ElasticSearchDataClassification
-Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.EncryptionKeyRotationResult(bool success, Excalibur.Data.ElasticSearch.Security.ElasticSearchDataClassification classification, string? newKeyVersion = null, string? previousKeyVersion = null, int affectedDocumentCount = 0, string? errorMessage = null) -> void
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.ErrorMessage.get -> string?
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.NewKeyVersion.get -> string?
 Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.PreviousKeyVersion.get -> string?
@@ -2194,6 +2211,10 @@ Excalibur.Data.ElasticSearch.Security.SecurityAlert.AlertId.get -> System.Guid
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.AlertId.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.AlertType.get -> string!
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.AlertType.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.ClaimedAt.get -> System.DateTimeOffset?
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.ClaimedAt.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.ClaimedBy.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.ClaimedBy.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Context.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>!
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Context.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Description.get -> string!
@@ -2218,6 +2239,8 @@ Excalibur.Data.ElasticSearch.Security.SecurityAlert.Severity.get -> Excalibur.Da
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Severity.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Source.get -> string?
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Source.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.Status.get -> Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus
+Excalibur.Data.ElasticSearch.Security.SecurityAlert.Status.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Timestamp.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Timestamp.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlert.Title.get -> string!
@@ -2255,6 +2278,10 @@ Excalibur.Data.ElasticSearch.Security.SecurityAlertResult.GenerationTimestamp.se
 Excalibur.Data.ElasticSearch.Security.SecurityAlertResult.RequestId.get -> string!
 Excalibur.Data.ElasticSearch.Security.SecurityAlertResult.RequestId.set -> void
 Excalibur.Data.ElasticSearch.Security.SecurityAlertResult.SecurityAlertResult() -> void
+Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus
+Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus.Claimed = 1 -> Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus
+Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus.Pending = 0 -> Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus
+Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus.Processed = 2 -> Excalibur.Data.ElasticSearch.Security.SecurityAlertStatus
 Excalibur.Data.ElasticSearch.Security.SecurityAnalysisContext
 Excalibur.Data.ElasticSearch.Security.SecurityAnalysisContext.AnalysisStartTime.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Security.SecurityAnalysisContext.AnalysisStartTime.set -> void
@@ -2436,16 +2463,38 @@ Excalibur.Data.ElasticSearch.Security.SecurityMonitoringEvent.EventType.set -> v
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringEvent.SecurityMonitoringEvent() -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringEvent.Timestamp.get -> System.DateTimeOffset
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringEvent.Timestamp.set -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Alerts.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Alerts.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.MonitoringEvents.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.MonitoringEvents.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Prefix.get -> string!
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Prefix.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.SecurityEvents.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.SecurityEvents.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.SecurityMonitoringIndexOptions() -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.SignIns.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.SignIns.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.ThreatIndicators.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.ThreatIndicators.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Threats.get -> string?
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions.Threats.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.AlertClaimLeaseDuration.get -> System.TimeSpan
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.AlertClaimLeaseDuration.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.AutomatedResponseEnabled.get -> bool
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.AutomatedResponseEnabled.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.Enabled.get -> bool
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.Enabled.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.FailedLoginThreshold.get -> int
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.FailedLoginThreshold.init -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.Indices.get -> Excalibur.Data.ElasticSearch.Security.SecurityMonitoringIndexOptions!
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.Indices.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.MonitoringInterval.get -> System.TimeSpan
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.MonitoringInterval.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.SecurityMonitoringOptions() -> void
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.SignInRetentionPeriod.get -> System.TimeSpan
+Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.SignInRetentionPeriod.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.StoreAlertsInElasticsearch.get -> bool
 Excalibur.Data.ElasticSearch.Security.SecurityMonitoringOptions.StoreAlertsInElasticsearch.init -> void
 Excalibur.Data.ElasticSearch.Security.SecurityRiskLevel
@@ -2532,6 +2581,7 @@ Excalibur.Data.ElasticSearch.TimeoutOptions.SearchTimeout.get -> System.TimeSpan
 Excalibur.Data.ElasticSearch.TimeoutOptions.SearchTimeout.init -> void
 Excalibur.Data.ElasticSearch.TimeoutOptions.TimeoutOptions() -> void
 Microsoft.Extensions.DependencyInjection.ElasticSearchHealthChecksBuilderExtensions
+Microsoft.Extensions.DependencyInjection.ElasticSearchMaterializedViewExtensions
 Microsoft.Extensions.DependencyInjection.ElasticSearchProjectionStoreExtensions
 Microsoft.Extensions.DependencyInjection.ElasticSearchProjectionsEventSourcingBuilderExtensions
 Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions
@@ -2552,22 +2602,26 @@ static Excalibur.Data.ElasticSearch.IndexManagement.IndexOperationsManagerExtens
 static Excalibur.Data.ElasticSearch.IndexManagement.IndexTemplateManagerExtensions.CreateOrUpdateComponentTemplateAsync(this Excalibur.Data.ElasticSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, Excalibur.Data.ElasticSearch.IndexManagement.ComponentTemplateConfiguration! template, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Excalibur.Data.ElasticSearch.IndexManagement.IndexTemplateManagerExtensions.DeleteComponentTemplateAsync(this Excalibur.Data.ElasticSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Excalibur.Data.ElasticSearch.IndexManagement.IndexTemplateManagerExtensions.MigrateTemplateAsync(this Excalibur.Data.ElasticSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, Excalibur.Data.ElasticSearch.IndexManagement.IndexTemplateConfiguration! newTemplate, Excalibur.Data.ElasticSearch.IndexManagement.TemplateMigrationOptions! migrationOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.IndexManagement.TemplateMigrationResult!>!
-static Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewExtensions.UseElasticSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, System.Action<Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewStoreOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
-static Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewExtensions.UseElasticSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, string! nodeUri) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithCircuitBreakerDetails(System.Diagnostics.Activity? activity, string! state, int? failureCount = null, int? successCount = null) -> void
 static Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithRequestDetails(System.Diagnostics.Activity? activity, object! request, bool recordRequestBody = false) -> void
 static Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithResponseDetails(System.Diagnostics.Activity? activity, Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse! response, bool recordResponseBody = false) -> void
 static Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithRetryDetails(System.Diagnostics.Activity? activity, int attemptNumber, int maxAttempts, System.TimeSpan? delay = null, System.Exception? exception = null) -> void
 static Excalibur.Data.ElasticSearch.Projections.DefaultIndexMappingConvention.Instance.get -> Excalibur.Data.ElasticSearch.Projections.DefaultIndexMappingConvention!
 static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionHostExtensions.VerifyElasticSearchProjectionConnectivityAsync(this Microsoft.Extensions.Hosting.IHost! host, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetIndexName(Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions! options, System.Type! projectionType) -> string!
 static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetIndexName(Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions! options, string! projectionTypeName) -> string!
 static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetIndexName<TProjection>(Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions! options) -> string!
+static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetOptionsName(System.Type! projectionType) -> string!
 static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetOptionsName<TProjection>() -> string!
+static Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ForEventRefold<TProjection>() -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest!
+static Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ForIndexMove(System.Type! projectionType, string! sourceIndexName, string! targetIndexName) -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest!
 static Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.CreateSuccess(string? message = null, System.DateTimeOffset? nextRotationDue = null) -> Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult!
 static Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult.Failure(string! message) -> Excalibur.Data.ElasticSearch.Security.AuthenticationRotationResult!
 static Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.CreateFailure(Excalibur.Data.ElasticSearch.Security.ElasticSearchDataClassification classification, string! errorMessage) -> Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult!
 static Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult.CreateSuccess(Excalibur.Data.ElasticSearch.Security.ElasticSearchDataClassification classification, string! newKeyVersion, string! previousKeyVersion, int affectedDocumentCount = 0) -> Excalibur.Data.ElasticSearch.Security.EncryptionKeyRotationResult!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchHealthChecksBuilderExtensions.AddElasticHealthCheck(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! healthChecks, string! name, System.TimeSpan timeout) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
+static Microsoft.Extensions.DependencyInjection.ElasticSearchMaterializedViewExtensions.UseElasticSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, System.Action<Excalibur.Data.ElasticSearch.MaterializedViews.ElasticSearchMaterializedViewStoreOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
+static Microsoft.Extensions.DependencyInjection.ElasticSearchMaterializedViewExtensions.UseElasticSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, string! nodeUri) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchProjectionStoreExtensions.AddElasticSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! section, System.Action<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchProjectionStoreExtensions.AddElasticSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchProjectionStoreExtensions.AddElasticSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Elastic.Clients.Elasticsearch.ElasticsearchClient!>! clientFactory, System.Action<Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -2589,6 +2643,7 @@ static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionEx
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddElasticsearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Elastic.Clients.Elasticsearch.ElasticsearchClient! client, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddElasticsearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry, System.Action<Elastic.Clients.Elasticsearch.ElasticsearchClientSettings!>? configureSettings = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddExcaliburElasticSearch(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.ElasticSearch.IElasticSearchDataBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddMonitoredResilientElasticsearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Elastic.Clients.Elasticsearch.ElasticsearchClient! client, Excalibur.Data.ElasticSearch.ElasticsearchConfigurationOptions! options, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddMonitoredResilientElasticsearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry = null, System.Action<Elastic.Clients.Elasticsearch.ElasticsearchClientSettings!>? configureSettings = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddRepository<TRepositoryInterface, TRepository>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddResilientElasticsearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Elastic.Clients.Elasticsearch.ElasticsearchClient! client, Excalibur.Data.ElasticSearch.ElasticsearchConfigurationOptions! resilienceOptions, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -2612,21 +2667,3 @@ virtual Excalibur.Data.ElasticSearch.ElasticRepositoryBase<TDocument>.RemoveAsyn
 virtual Excalibur.Data.ElasticSearch.ElasticRepositoryBase<TDocument>.SearchAsync(Elastic.Clients.Elasticsearch.SearchRequestDescriptor<TDocument!> searchRequest, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Elastic.Clients.Elasticsearch.SearchResponse<TDocument!>!>!
 virtual Excalibur.Data.ElasticSearch.ElasticRepositoryBase<TDocument>.UpdateAsync(string! documentId, System.Collections.Generic.Dictionary<string!, object!>! updatedFields, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 virtual Excalibur.Data.ElasticSearch.SecureElasticRepositoryBase<TEntity>.IsIpInRange(string! ipAddress, string! rangeOrIp) -> bool
-Excalibur.Data.ElasticSearch.Projections.IProjectionRebuildManager.ValidateRebuildAsync(System.Type! projectionType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildValidation!>!
-Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
-Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism.EventRefold = 1 -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
-Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism.IndexCopy = 0 -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
-Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.Mechanism.get -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildMechanism
-Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ProjectionType.get -> System.Type!
-static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetOptionsName(System.Type! projectionType) -> string!
-static Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionIndexConvention.GetIndexName(Excalibur.Data.ElasticSearch.Projections.ElasticSearchProjectionStoreOptions! options, System.Type! projectionType) -> string!
-static Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ForEventRefold<TProjection>() -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest!
-static Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest.ForIndexMove(System.Type! projectionType, string! sourceIndexName, string! targetIndexName) -> Excalibur.Data.ElasticSearch.Projections.ProjectionRebuildRequest!
-Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint
-Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.AliasGenerationRepoint(Excalibur.Data.ElasticSearch.IndexManagement.IIndexAliasManager! aliases, string! aliasName) -> void
-Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
-Excalibur.Data.ElasticSearch.IndexManagement.AliasGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsHidden.get -> bool?
-Excalibur.Data.ElasticSearch.IndexManagement.AliasDefinition.IsHidden.set -> void
-Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.MustExist.get -> bool
-Excalibur.Data.ElasticSearch.IndexManagement.AliasOperation.MustExist.init -> void

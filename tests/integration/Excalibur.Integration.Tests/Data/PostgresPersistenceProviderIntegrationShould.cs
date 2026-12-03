@@ -29,7 +29,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act - Initialize the provider first (sets _initialized = true)
 		var persistenceOptions = new PostgresPersistenceOptions
@@ -49,7 +49,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		var result = await provider.TestConnectionAsync(CancellationToken.None);
@@ -64,7 +64,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 		// Arrange
 		var connectionString = _fixture.ConnectionString;
 		var options = CreateOptions(connectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act & Assert
 		provider.ConnectionString.ShouldNotBeNullOrEmpty();
@@ -80,7 +80,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		using var connection = provider.CreateConnection();
@@ -97,7 +97,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		using var connection = await provider.CreateConnectionAsync(CancellationToken.None);
@@ -111,7 +111,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		using var scope = provider.CreateTransactionScope();
@@ -129,7 +129,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Initialize provider first
 		var persistenceOptions = new PostgresPersistenceOptions
@@ -157,7 +157,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		provider.Dispose();
@@ -171,7 +171,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 	{
 		// Arrange
 		var options = CreateOptions(_fixture.ConnectionString);
-		var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Act
 		await provider.DisposeAsync();

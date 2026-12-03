@@ -7,6 +7,7 @@
     <PackageTags>excalibur;inbox;idempotent;messaging;postgres;dapper</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.Postgres.Tests" />
@@ -35,5 +36,7 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+    <!-- Also embedded, so AddPostgresMigrator applies the schema without the consumer copying it. -->
+    <EmbeddedResource Include="Scripts\001_CreateInboxSchema.sql" LogicalName="Excalibur.Inbox.Postgres.Schema.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

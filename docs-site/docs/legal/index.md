@@ -76,6 +76,27 @@ table below sets out.
 
 If your use falls outside this table, read the license text and consult your own legal counsel.
 
+### Sample code is Apache-2.0, not the framework licence
+
+**The `samples/` directory is licensed under Apache-2.0**, which is a separate and more permissive
+licence than the one above. Every source file there declares
+`SPDX-License-Identifier: Apache-2.0`, and the full text is in
+[`samples/LICENSE-APACHE-2.0.txt`](https://github.com/TrigintaFaces/Excalibur/blob/main/samples/LICENSE-APACHE-2.0.txt).
+
+This is deliberate, and the reason is what samples are for: **reading one and pasting it into your own
+application is the intended use.** Code you are meant to copy has to be licensed so that you can
+actually copy it, including into a closed-source or commercial product, with no obligation to publish
+your own source.
+
+| Can I… | Answer |
+|---|---|
+| Copy a sample file into my application? | **Yes.** That file reaches you under Apache-2.0. |
+| Keep my application closed-source after copying a sample? | **Yes.** Apache-2.0 asks for attribution, not disclosure. |
+| Does copying a sample give me Apache-2.0 rights to the framework it calls? | **No.** The sample is Apache-2.0; the framework packages it references stay under the licence described above. |
+
+The Apache-2.0 text governs the sample files; the summary in this table is a plain-language guide and
+does not replace it.
+
 ---
 
 *For legal questions, consult qualified legal counsel in your jurisdiction.*

@@ -65,6 +65,8 @@ public sealed class AnUnmarkedInboxExitMustReadAsRefusedShould
 		_ = A.CallTo(() => ((IClaimableDeduplicator)deduplicator).TryClaimAsync(
 				A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(null));
+		_ = A.CallTo(() => ((IClaimableDeduplicator)deduplicator).IsCompletedAsync(A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(true));
 
 		var context = CreateContext();
 		var handlerInvoked = false;
@@ -136,7 +138,6 @@ public sealed class AnUnmarkedInboxExitMustReadAsRefusedShould
 			Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true }),
 			inboxStore: null,
 			deduplicator,
-			new DispatchJsonSerializer(),
 			NullLogger<InboxMiddleware>.Instance);
 
 	private static IMessageResult Succeeded()

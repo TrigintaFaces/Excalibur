@@ -5,6 +5,7 @@
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.InMemory;
 using Excalibur.EventSourcing.Queries;
+using Excalibur.EventSourcing.Projections;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -55,13 +56,6 @@ public static class InMemoryEventSourcingServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(services);
 		ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
 
-		// Registers IOptions<InMemoryEventStoreOptions> so the store's constructor can be handed the host's
-		// configuration. A host opts into reflection-free serialization with
-		// Configure<InMemoryEventStoreOptions>(o => o.EventTypeInfoResolver = MyContext.Default); with nothing
-		// configured this resolves the default instance and the store serializes through reflection as before.
-		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<InMemoryEventStoreOptions>, InMemoryEventStoreOptionsValidator>());
-		_ = services.AddOptions<InMemoryEventStoreOptions>().ValidateOnStart();
-
 		// TryAdd, so a host that established its own tenancy keeps it and a single-tenant host still gets a
 		// context. The store's constructor requires ITenantContext -- the tenant term is part of its stream
 		// key -- so without this the registration is not self-sufficient.
@@ -86,7 +80,13 @@ public static class InMemoryEventSourcingServiceCollectionExtensions
 		// Keep standalone registration usable without a logging provider.
 		services.TryAddSingleton<IGlobalStreamQuery>(sp => new ContiguousGlobalStreamQuery(
 			new InMemoryGlobalStreamQuery(sp.GetRequiredService<InMemoryEventStore>()),
-			sp.GetService<ILogger<ContiguousGlobalStreamQuery>>() ?? NullLogger<ContiguousGlobalStreamQuery>.Instance));
+			sp.GetService<ILogger<ContiguousGlobalStreamQuery>>() ?? NullLogger<ContiguousGlobalStreamQuery>.Instance, sp.GetService<ProjectionHealthState>()));
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it
+		// attests. The reader above is TryAdd -- correct, since a consumer may override it -- which
+		// means a SECOND provider's registration is a silent no-op and the host then reads the wrong
+		// store with every signal reporting healthy. This declaration is AddSingleton so duplicates
+		// accumulate and a startup validator can count them.
+		_ = services.DeclareGlobalStreamReader("UseInMemory");
 
 		// A process-lifetime checkpoint is the COHERENT choice here and the consumer should not be asked
 		// to confirm it: this event store does not outlive the process either, so there is no stream left

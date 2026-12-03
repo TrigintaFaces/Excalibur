@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Patients.Shared;
@@ -16,11 +17,11 @@ public sealed class GetPatientHandler : IActionHandler<GetPatientQuery, PatientD
 		_repository = repository;
 	}
 
-	public Task<PatientDto> HandleAsync(GetPatientQuery action, CancellationToken cancellationToken)
+	public ValueTask<PatientDto> HandleAsync(GetPatientQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var patient = _repository.GetById(action.PatientId)
 			?? throw new KeyNotFoundException($"Patient {action.PatientId} not found.");
 
-		return Task.FromResult(patient);
+		return ValueTask.FromResult(patient);
 	}
 }

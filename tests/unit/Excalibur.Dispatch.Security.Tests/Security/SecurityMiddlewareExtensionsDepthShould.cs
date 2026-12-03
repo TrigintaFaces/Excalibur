@@ -37,7 +37,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 			{
 				["Security:Encryption:Enabled"] = "true",
 				["Security:Signing:Enabled"] = "true",
-				["Security:RateLimiting:Enabled"] = "true",
 				["Security:Authentication:Enabled"] = "true",
 			})
 			.Build();
@@ -45,10 +44,9 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		// Act
 		services.AddDispatchSecurityMiddleware(config);
 
-		// Assert — encryption, signing, rate limiting, JWT authentication should all be registered
+		// Assert — encryption, signing and JWT authentication should all be registered
 		services.ShouldContain(sd => sd.ServiceType == typeof(IMessageEncryptionService));
 		services.ShouldContain(sd => sd.ServiceType == typeof(IMessageSigningService));
-		services.ShouldContain(sd => sd.ServiceType == typeof(RateLimitingMiddleware));
 	}
 
 	[Fact]
@@ -97,7 +95,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		{
 			opts.Encryption.EnableEncryption = true;
 			opts.Signing.EnableSigning = false;
-			opts.RateLimiting.EnableRateLimiting = false;
 			opts.Authentication.EnableAuthentication = false;
 		});
 
@@ -118,32 +115,11 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		{
 			opts.Encryption.EnableEncryption = false;
 			opts.Signing.EnableSigning = true;
-			opts.RateLimiting.EnableRateLimiting = false;
 			opts.Authentication.EnableAuthentication = false;
 		});
 
 		// Assert
 		services.ShouldContain(sd => sd.ServiceType == typeof(IMessageSigningService));
-	}
-
-	[Fact]
-	public void AddDispatchSecurityWithAction_RegistersRateLimitingWhenEnabled()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		services.AddLogging();
-
-		// Act
-		services.AddDispatchSecurityMiddleware(opts =>
-		{
-			opts.Encryption.EnableEncryption = false;
-			opts.Signing.EnableSigning = false;
-			opts.RateLimiting.EnableRateLimiting = true;
-			opts.Authentication.EnableAuthentication = false;
-		});
-
-		// Assert
-		services.ShouldContain(sd => sd.ServiceType == typeof(RateLimitingMiddleware));
 	}
 
 	[Fact]
@@ -159,7 +135,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		{
 			opts.Encryption.EnableEncryption = false;
 			opts.Signing.EnableSigning = false;
-			opts.RateLimiting.EnableRateLimiting = false;
 			opts.Authentication.EnableAuthentication = true;
 			opts.Authentication.RequireAuthentication = true;
 			opts.Authentication.JwtIssuer = "test-issuer";
@@ -184,14 +159,12 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		{
 			opts.Encryption.EnableEncryption = false;
 			opts.Signing.EnableSigning = false;
-			opts.RateLimiting.EnableRateLimiting = false;
 			opts.Authentication.EnableAuthentication = false;
 		});
 
 		// Assert — none of the middleware services registered
 		services.ShouldNotContain(sd => sd.ServiceType == typeof(IMessageEncryptionService));
 		services.ShouldNotContain(sd => sd.ServiceType == typeof(IMessageSigningService));
-		services.ShouldNotContain(sd => sd.ServiceType == typeof(RateLimitingMiddleware));
 		services.ShouldNotContain(sd =>
 			sd.ServiceType == typeof(JwtAuthenticationMiddleware));
 	}
@@ -269,42 +242,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 	}
 
 	[Fact]
-	public void AddRateLimitingWithConfiguration_ThrowsWhenServicesIsNull()
-	{
-		var config = new ConfigurationBuilder().AddInMemoryCollection([]).Build();
-		Should.Throw<ArgumentNullException>(() =>
-			SecurityMiddlewareExtensions.AddRateLimiting(null!, config));
-	}
-
-	[Fact]
-	public void AddRateLimitingWithConfiguration_ThrowsWhenConfigIsNull()
-	{
-		var services = new ServiceCollection();
-		Should.Throw<ArgumentNullException>(() =>
-			services.AddRateLimiting((IConfiguration)null!));
-	}
-
-	[Fact]
-	public void AddRateLimitingWithConfiguration_RegistersServices()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		services.AddLogging();
-		var config = new ConfigurationBuilder()
-			.AddInMemoryCollection(new Dictionary<string, string?>
-			{
-				["Enabled"] = "true",
-			})
-			.Build();
-
-		// Act
-		services.AddRateLimiting(config);
-
-		// Assert
-		services.ShouldContain(sd => sd.ServiceType == typeof(RateLimitingMiddleware));
-	}
-
-	[Fact]
 	public void AddJwtAuthenticationWithConfiguration_ThrowsWhenServicesIsNull()
 	{
 		var config = new ConfigurationBuilder().AddInMemoryCollection([]).Build();
@@ -371,20 +308,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 	}
 
 	[Fact]
-	public void AddRateLimitingWithNullDelegate_StillRegistersServices()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		services.AddLogging();
-
-		// Act
-		services.AddRateLimiting(configureOptions: null);
-
-		// Assert
-		services.ShouldContain(sd => sd.ServiceType == typeof(RateLimitingMiddleware));
-	}
-
-	[Fact]
 	public void AddJwtAuthenticationWithNullDelegate_StillRegistersServices()
 	{
 		// Arrange
@@ -415,23 +338,6 @@ public sealed class SecurityMiddlewareExtensionsDepthShould
 		services.ShouldContain(sd =>
 			sd.ServiceType == typeof(IValidateOptions<JwtAuthenticationOptions>));
 	}
-
-	[Fact]
-	public void AddRateLimitingResolvesSingletonMiddleware()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-		services.AddLogging();
-		services.AddRateLimiting(opt => opt.Enabled = true);
-
-		// Act
-		var provider = services.BuildServiceProvider();
-		var middleware1 = provider.GetRequiredService<RateLimitingMiddleware>();
-		var middleware2 = provider.GetRequiredService<RateLimitingMiddleware>();
-
-		// Assert — singleton registration means same instance
-		middleware1.ShouldBeSameAs(middleware2);
-	}
-}
+}
 
 #pragma warning restore IL2026, IL3050

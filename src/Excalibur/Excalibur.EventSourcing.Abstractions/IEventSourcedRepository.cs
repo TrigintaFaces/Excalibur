@@ -47,13 +47,13 @@ public interface IEventSourcedRepository<TAggregate, TKey>
 	/// <param name="aggregateId">The aggregate identifier.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>
-	/// The aggregate if found; <see langword="null"/> if no stream exists for the identifier; or an
-	/// aggregate in its initial state -- <c>Version</c> 0, no history applied -- if the stream exists
-	/// but has been erased. The erased case is deliberately distinct from both: it is not
-	/// <see langword="null"/>, because the subject did exist, and it does not throw, because the
-	/// erasure was lawful rather than a corruption. A caller that only null-checks will treat an
-	/// erased stream as a live aggregate that happens to have no history.
+	/// The aggregate if found; <see langword="null"/> if, and only if, no stream exists for the identifier.
+	/// A fabricated or empty aggregate is never returned.
 	/// </returns>
+	/// <exception cref="ErasedStreamException">
+	/// The stream exists and has been erased. The exception carries no identifier. Do not retry, and do not
+	/// log the identifier you passed beside it.
+	/// </exception>
 	Task<TAggregate?> GetByIdAsync(TKey aggregateId, CancellationToken cancellationToken);
 
 	/// <summary>
@@ -65,11 +65,25 @@ public interface IEventSourcedRepository<TAggregate, TKey>
 	Task<SaveResult> SaveAsync(TAggregate aggregate, CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Saves an aggregate with ETag-based optimistic concurrency check.
+	/// Saves an aggregate after checking a caller-supplied ETag precondition.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the check behind an HTTP <c>If-Match</c>: the client sends back the ETag it was given, the host
+	/// loads the aggregate, and this overload refuses the save when the loaded aggregate's ETag differs, meaning
+	/// the aggregate changed since the client read it. The repository sets the aggregate's ETag from the stream
+	/// version when it loads or saves it; the comparison is against that value and does not read the store again.
+	/// </para>
+	/// <para>
+	/// A writer that commits between this host's load and its save is refused by the event store's
+	/// expected-version check on append, which every save performs whether or not an ETag is passed. The two
+	/// checks together give optimistic concurrency from the client's read to the append. Do not assign the
+	/// aggregate's ETag yourself; a value you set is the one this precondition is compared against.
+	/// </para>
+	/// </remarks>
 	/// <param name="aggregate">The aggregate to save.</param>
 	/// <param name="expectedETag">
-	/// The expected ETag value. If the current ETag doesn't match,
+	/// The ETag the caller last saw. If the loaded aggregate's ETag differs,
 	/// a <see cref="Excalibur.Data.ConcurrencyException"/> is thrown.
 	/// Pass <see langword="null"/> to skip ETag validation.
 	/// </param>
@@ -85,20 +99,13 @@ public interface IEventSourcedRepository<TAggregate, TKey>
 	/// </summary>
 	/// <param name="aggregateId">The aggregate identifier.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
-	/// <returns><see langword="true"/> if the aggregate exists; otherwise, <see langword="false"/>.</returns>
-	Task<bool> ExistsAsync(TKey aggregateId, CancellationToken cancellationToken);
-
-	/// <summary>
-	/// Soft-deletes an aggregate by appending a tombstone event.
-	/// </summary>
-	/// <param name="aggregate">The aggregate to delete.</param>
-	/// <param name="cancellationToken">The cancellation token.</param>
-	/// <returns>A task that represents the asynchronous delete operation.</returns>
+	/// <returns><see langword="true"/> if the aggregate's stream holds any event; otherwise, <see langword="false"/>.</returns>
 	/// <remarks>
-	/// This performs a soft delete by marking the aggregate as deleted.
-	/// The aggregate's event history is preserved for audit purposes.
+	/// A store that can report a stream's highest version answers this without loading the stream. An erased
+	/// stream still holds its tombstoned events, so this can be <see langword="true"/> for an aggregate whose
+	/// <see cref="GetByIdAsync"/> throws <see cref="ErasedStreamException"/>.
 	/// </remarks>
-	Task DeleteAsync(TAggregate aggregate, CancellationToken cancellationToken);
+	Task<bool> ExistsAsync(TKey aggregateId, CancellationToken cancellationToken);
 }
 
 /// <summary>

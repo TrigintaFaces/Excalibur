@@ -67,7 +67,7 @@ public sealed class TombstoneArchivedEventsRequest : DataRequestBase<IDbConnecti
 		// tenant (a pre-migration untenanted row not yet backfilled) folds to the reserved sentinel, matching
 		// the erase and load siblings. A bare `= @TenantId` would skip those rows and leave their payloads
 		// in the hot store after they were archived; an omitted predicate would tombstone across every tenant.
-		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId";
+		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		// TOMBSTONE, not DELETE. The payload goes; the row, its Version and its Position stay, so the
@@ -85,8 +85,8 @@ public sealed class TombstoneArchivedEventsRequest : DataRequestBase<IDbConnecti
 			UPDATE {qualifiedTable}
 			SET EventData = NULL,
 			    ArchivedAt = SYSDATETIMEOFFSET()
-			WHERE AggregateId = @AggregateId
-			  AND AggregateType = @AggregateType
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			  AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType)
 			  AND Version <= @ToVersion
 			  AND EventData IS NOT NULL{tenantPredicate}
 			""";

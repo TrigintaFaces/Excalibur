@@ -140,6 +140,8 @@ public sealed partial class FirestoreCdcStateStore : IFirestoreCdcStateStore
 		// Optimistic-concurrency guard (native Firestore transaction): refuse to regress the CDC
 		// watermark. Reading the current position and writing the new one inside one transaction
 		// makes the check-and-set atomic against a concurrent processor advancing the same key.
+		// The order is the processor's own: (update time, then document id ordinal). Every document in
+		// one commit shares an update time, so comparing the time alone would admit a regression there.
 		await _db.RunTransactionAsync(
 			async transaction =>
 			{
@@ -148,11 +150,15 @@ public sealed partial class FirestoreCdcStateStore : IFirestoreCdcStateStore
 					&& snapshot.TryGetValue<string>("positionData", out var existingData)
 					&& FirestoreCdcPosition.TryFromBase64(existingData, out var current)
 					&& current!.UpdateTime is { } currentWatermark
-					&& position.UpdateTime is { } incomingWatermark
-					&& currentWatermark > incomingWatermark)
+					// An incoming position with NO update time is the beginning of the collection, which is
+					// behind every real watermark. Comparing only when both carry a time let it overwrite one.
+					&& (position.UpdateTime is not { } incomingWatermark
+						|| currentWatermark > incomingWatermark
+						|| (currentWatermark == incomingWatermark
+							&& string.CompareOrdinal(current.LastDocumentId, position.LastDocumentId) > 0)))
 				{
 					throw new FirestoreStalePositionException(
-						$"Refusing to persist a stale CDC position for processor '{processorName}': the stored watermark ({currentWatermark:O}) is newer than the incoming position ({incomingWatermark:O}).");
+						$"Refusing to persist a stale CDC position for processor '{processorName}': the stored watermark ({currentWatermark:O}, '{current.LastDocumentId}') is later than the incoming position ({(position.UpdateTime is { } incoming ? incoming.ToString("O", System.Globalization.CultureInfo.InvariantCulture) : "the beginning")}, '{position.LastDocumentId}').");
 				}
 
 				transaction.Set(docRef, data, SetOptions.Overwrite);

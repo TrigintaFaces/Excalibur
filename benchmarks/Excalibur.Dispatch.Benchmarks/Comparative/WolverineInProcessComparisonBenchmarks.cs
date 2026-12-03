@@ -77,7 +77,6 @@ public class WolverineInProcessComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -147,14 +146,14 @@ public class WolverineInProcessComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Baseline = true, Description = "Dispatch (local): Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand()
 	{
 		var command = new WolverineInProcessDispatchCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(command);
 	}
 
 	[Benchmark(Description = "Dispatch (context-less 2-arg): Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand_UltraLocal()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_UltraLocal()
 	{
 		var command = new WolverineInProcessDispatchCommand { Value = 42 };
 		return _contextLessDispatcher!.DispatchAsync(command, CancellationToken.None);
@@ -172,7 +171,7 @@ public class WolverineInProcessComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Description = "Dispatch (local): Notification to 2 handlers")]
-	public Task<IMessageResult> Dispatch_NotificationTwoHandlers()
+	public ValueTask<IMessageResult> Dispatch_NotificationTwoHandlers()
 	{
 		var evt = new WolverineInProcessDispatchEvent { Message = "test" };
 		return DispatchWithFreshContextAsync(evt);
@@ -206,7 +205,7 @@ public class WolverineInProcessComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Description = "Dispatch (local): Query with return")]
-	public Task<IMessageResult<int>> Dispatch_QueryWithReturn()
+	public ValueTask<MessageResult<int>> Dispatch_QueryWithReturn()
 	{
 		var query = new WolverineInProcessDispatchQuery { Id = 123 };
 		return DispatchWithFreshContextTypedAsync<WolverineInProcessDispatchQuery, int>(query);
@@ -230,7 +229,7 @@ public class WolverineInProcessComparisonBenchmarks
 		for (int i = 0; i < 10; i++)
 		{
 			tasks[i] = DispatchWithFreshContextAsync(
-				new WolverineInProcessDispatchCommand { Value = i });
+				new WolverineInProcessDispatchCommand { Value = i }).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -255,7 +254,7 @@ public class WolverineInProcessComparisonBenchmarks
 		for (int i = 0; i < 100; i++)
 		{
 			tasks[i] = DispatchWithFreshContextAsync(
-				new WolverineInProcessDispatchCommand { Value = i });
+				new WolverineInProcessDispatchCommand { Value = i }).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -325,7 +324,7 @@ public class WolverineInProcessComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
+	private ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
 		where TMessage : IDispatchMessage
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage>(_dispatcher, _dispatchContextFactory, message);
@@ -337,7 +336,7 @@ public class WolverineInProcessComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
+	private ValueTask<MessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
 		where TMessage : IDispatchAction<TResponse>
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage, TResponse>(_dispatcher, _dispatchContextFactory, message);
@@ -354,10 +353,10 @@ public record WolverineInProcessDispatchCommand : IDispatchAction
 
 public class WolverineInProcessDispatchCommandHandler : IActionHandler<WolverineInProcessDispatchCommand>
 {
-	public Task HandleAsync(WolverineInProcessDispatchCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(WolverineInProcessDispatchCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -368,12 +367,12 @@ public record WolverineInProcessDispatchEvent : IDispatchEvent
 
 public class WolverineInProcessDispatchEventHandler1 : IEventHandler<WolverineInProcessDispatchEvent>
 {
-	public Task HandleAsync(WolverineInProcessDispatchEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(WolverineInProcessDispatchEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 public class WolverineInProcessDispatchEventHandler2 : IEventHandler<WolverineInProcessDispatchEvent>
 {
-	public Task HandleAsync(WolverineInProcessDispatchEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(WolverineInProcessDispatchEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 public record WolverineInProcessDispatchQuery : IDispatchAction<int>
@@ -383,8 +382,8 @@ public record WolverineInProcessDispatchQuery : IDispatchAction<int>
 
 public class WolverineInProcessDispatchQueryHandler : IActionHandler<WolverineInProcessDispatchQuery, int>
 {
-	public Task<int> HandleAsync(WolverineInProcessDispatchQuery message, CancellationToken cancellationToken)
-		=> Task.FromResult(message.Id * 2);
+	public ValueTask<int> HandleAsync(WolverineInProcessDispatchQuery message, IMessageContext context, CancellationToken cancellationToken)
+		=> ValueTask.FromResult(message.Id * 2);
 }
 
 public record WolverineInProcessCommand

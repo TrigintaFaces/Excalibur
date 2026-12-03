@@ -41,10 +41,6 @@ public static class SagaBuilderFirestoreExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static ISagaBuilder UseFirestore(
 		this ISagaBuilder builder,
 		Action<IFirestoreSagaBuilder> configure)
@@ -64,10 +60,6 @@ public static class SagaBuilderFirestoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		ISagaBuilder builder,
 		FirestoreSagaBuilder firestoreBuilder,
@@ -137,6 +129,42 @@ public static class SagaBuilderFirestoreExtensions
 		builder.Services.AddKeyedSingleton<ISagaStore>("firestore", (sp, _) => sp.GetRequiredService<FirestoreSagaStore>());
 		builder.Services.TryAddKeyedSingleton<ISagaStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ISagaStore>("firestore"));
+
+		// The durable timeout store, registered before WithTimeouts() can add the in-memory default, so
+		// timeouts survive a restart alongside the saga state waiting for them. TryAdd keeps a host's own.
+		builder.Services.TryAddSingleton(sp =>
+		{
+			var options = sp.GetRequiredService<IOptions<FirestoreSagaOptions>>().Value;
+			return Excalibur.Saga.Storage.Durable.DurableSagaTimeoutStore.WithHostServices(new FirestoreSagaTimeoutStore(
+				sp.GetService<FirestoreDb>() ?? CreateDb(options),
+				options,
+				sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>()), sp);
+		});
+		builder.Services.TryAddSingleton<Excalibur.Saga.Abstractions.ISagaTimeoutStore>(
+			sp => sp.GetRequiredService<FirestoreSagaTimeoutStore>());
+	}
+
+	private static FirestoreDb CreateDb(FirestoreSagaOptions options)
+	{
+		var builder = new FirestoreDbBuilder { ProjectId = options.ProjectId };
+		if (!string.IsNullOrEmpty(options.EmulatorHost))
+		{
+			// An explicit endpoint, never the process-wide emulator variable, so two stores cannot cross.
+			builder.Endpoint = options.EmulatorHost;
+			builder.ChannelCredentials = ChannelCredentials.Insecure;
+		}
+		else if (!string.IsNullOrEmpty(options.CredentialsJson))
+		{
+#pragma warning disable CS0618 // The saga store binds the same obsolete credential options.
+			builder.JsonCredentials = options.CredentialsJson;
+		}
+		else if (!string.IsNullOrEmpty(options.CredentialsPath))
+		{
+			builder.CredentialsPath = options.CredentialsPath;
+#pragma warning restore CS0618
+		}
+
+		return builder.Build();
 	}
 
 	private static void RegisterBuilderManagedClient(

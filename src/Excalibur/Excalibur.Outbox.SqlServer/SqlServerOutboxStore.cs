@@ -48,8 +48,11 @@ namespace Excalibur.Outbox.SqlServer;
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 	Justification = "Store class implements multiple ISP sub-interfaces (IMultiTransportOutboxStore, IOutboxStoreAdmin, IOutboxStoreBatch, ITransactionalOutboxWriter) by design.")]
-public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore, IMultiTransportOutboxStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IMultiTransportOutboxStoreAdmin, IOutboxStoreAdmin, IOutboxStoreBatch, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, ITenantPartitionedStore
+public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore, IMultiTransportOutboxStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IMultiTransportOutboxStoreAdmin, IOutboxStoreAdmin, IOutboxStoreBatch, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, ITenantPartitionedStore, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.Processing.LeaseTimeoutSeconds);
+
 	private readonly Func<SqlConnection> _connectionFactory;
 	private readonly SqlServerOutboxOptions _options;
 	private readonly SqlServerInboxOptions? _inboxOptions;
@@ -1336,6 +1339,8 @@ public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore,
 		await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
+			await CleanupExpiredPreparedSubmissionsAsync(connection, transaction, batchSize, cancellationToken).ConfigureAwait(false);
+
 			// Delete transport deliveries first
 			_ = await connection.ResolveAsync(
 					new Requests.CleanupTransportDeliveriesRequest(
@@ -2358,6 +2363,7 @@ public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore,
 			SentAt = row.SentAt,
 			Status = (OutboxStatus)row.Status,
 			RetryCount = row.RetryCount,
+			DeliveryCount = row.DeliveryCount,
 			LastError = row.LastError,
 			LastAttemptAt = row.LastAttemptAt,
 			CorrelationId = row.CorrelationId,

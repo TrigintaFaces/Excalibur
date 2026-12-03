@@ -22,10 +22,10 @@ It serves as:
 
 ### 1. Microsoft-First: Minimal Core Interface
 
-Following the `HttpContext` pattern, `IMessageContext` exposes only 8 properties. All cross-cutting concerns are accessed through typed feature interfaces, keeping the core interface stable as new concerns are added.
+Following the `HttpContext` pattern, `IMessageContext` exposes only 7 properties. All cross-cutting concerns are accessed through typed feature interfaces, keeping the core interface stable as new concerns are added.
 
 **Before:** 40 direct properties on `IMessageContext`
-**After:** 8 core properties + 7 feature interfaces
+**After:** 7 core properties + 7 feature interfaces
 
 ### 2. Type Safety via Feature Interfaces
 
@@ -64,11 +64,13 @@ string? MessageId           // Unique message identifier
 string? CorrelationId       // Groups related messages
 string? CausationId         // Links to parent message
 IDispatchMessage? Message   // The message payload
-object? Result              // Handler return value
 IServiceProvider RequestServices // Scoped DI container
 IDictionary<string, object> Items    // Transport metadata, custom data
 IDictionary<Type, object> Features   // Typed feature collection
 ```
+
+The handler's response is not on the context: it travels on the `IMessageResult` a dispatch, and each
+middleware's next delegate, returns.
 
 ## Feature Access Patterns
 

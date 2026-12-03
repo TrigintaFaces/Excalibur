@@ -10,7 +10,6 @@ using Excalibur.Data.Observability;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Serialization;
-using Excalibur.Dispatch.Serialization.MemoryPack;
 using Excalibur.EventSourcing.Observability;
 using Excalibur.EventSourcing.Postgres.Requests;
 using Excalibur.EventSourcing.Sharding;
@@ -40,68 +39,62 @@ namespace Excalibur.EventSourcing.Postgres;
 /// </list>
 /// </para>
 /// <para>
-/// Supports pluggable serialization via <see cref="IPayloadSerializer"/> for event payloads,
-/// with backward compatibility for existing JSON-serialized events.
+/// Events arrive already serialized as <see cref="EventData"/>, and their payload and metadata bytes are
+/// stored exactly as given.
 /// </para>
 /// </remarks>
 [SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling", Justification = "The event transaction owner implements the append, erasure, archive and transactional projection capabilities together; payload history reading is delegated to PostgresTransactionalHistory.")]
 public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure, IEventStoreArchive, IEventStoreVersionProbe, ITransactionalEventStore, ITransactionalProjectionEventStore
 {
-	// Format markers for envelope detection
-	private const byte EnvelopeFormatMarker = 0x01;
-
 	private readonly NpgsqlDataSource _dataSource;
 	private readonly PostgresEventStoreCapabilities _capabilities;
 	private readonly ILogger<PostgresEventStore> _logger;
-	private readonly JsonSerializerOptions _jsonOptions;
+    private sealed record CapturedAppend(EventData[] Events, string[] EventIds, TenantScope Scope, int Kind);
 
-	/// <summary>
-	/// Asks whether the rows carrying THIS call's event identifiers are already durably present.
-	/// </summary>
-	/// <param name="connection">An open connection.</param>
-	/// <param name="eventList">The events this call attempted to write.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The committed outcome, or <see langword="null"/> when there is no identity to ask with.</returns>
-	/// <remarks>
-	/// Sound outside the write transaction because the store is append-only: once a row carrying event id e
-	/// exists it exists in every later state, so a stale read can only MISS it -- which yields the conflict
-	/// that would have been reported anyway. It must never fail the append: a probe that throws would turn a
-	/// recoverable lost acknowledgement into a hard failure, which is worse than the defect it closes.
-	/// </remarks>
-	private async Task<CommittedAppendOutcome?> ReadCommittedAppendOutcomeAsync(
-		NpgsqlConnection connection,
-		IReadOnlyCollection<IDomainEvent> eventList,
-		CancellationToken cancellationToken)
-	{
-		var eventIds = eventList
-			.Select(static e => e.EventId)
-			.Where(static id => !string.IsNullOrWhiteSpace(id))
-			.ToList();
+    private static CapturedAppend CaptureAppend(IEnumerable<EventData> events, TenantScope scope, int kind, long expectedVersion)
+    {
+        var snapshot = events.ToArray();
+        var ids = snapshot.Select(static item =>
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            return item.EventId;
+        }).ToArray();
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(id);
+            if (!unique.Add(id)) { throw new ArgumentException("An append requires distinct event identifiers.", nameof(events)); }
+        }
+        _ = checked(expectedVersion + snapshot.Length);
+        return new CapturedAppend(snapshot, ids, scope, kind);
+    }
 
-		if (eventIds.Count == 0)
-		{
-			return null;
-		}
+    private async Task<CommittedAppendOutcome?> ReadCommittedAppendOutcomeAsync(NpgsqlConnection connection,
+        string aggregateId, string aggregateType, CapturedAppend captured, long expectedVersion, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connection.ResolveAsync(new GetCommittedAppendOutcomeRequest(captured.EventIds,
+                captured.Scope, cancellationToken, _schema, _table, aggregateId, aggregateType, expectedVersion, captured.Kind)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is NpgsqlException or OperationFailedException)
+        {
+            return null;
+        }
+    }
 
-		try
-		{
-			return await connection.ResolveAsync(
-				new GetCommittedAppendOutcomeRequest(
-					eventIds, CurrentTenantScope, cancellationToken, _schema, _table)).ConfigureAwait(false);
-		}
-		catch (NpgsqlException)
-		{
-			return null;
-		}
-	}
+    private async Task<bool> HasOwnedIdentityAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CapturedAppend captured, CancellationToken token)
+    {
+        var table = PgTableName.Format(_schema, _table);
+#pragma warning disable CA2100 // Validated identifier; all values explicitly bound.
+        await using var command = new NpgsqlCommand($"SELECT EXISTS(SELECT 1 FROM {table} WHERE tenant_id = @tenant AND event_id = ANY(@ids))", connection, transaction);
+#pragma warning restore CA2100
+        _ = command.Parameters.AddWithValue("tenant", KeyedTenantPartition.FromScope(captured.Scope).TenantId);
+        _ = command.Parameters.AddWithValue("ids", captured.EventIds);
+        return (bool)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+    }
 
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
-	private readonly ISerializer? _internalSerializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly string _schema;
 	private readonly string _table;
 
@@ -140,55 +133,11 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
 	/// <remarks>
 	/// This is the simple constructor for most users.
-	/// Use <see cref="PostgresEventStore(NpgsqlDataSource, ILogger{PostgresEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
+	/// Use <see cref="PostgresEventStore(NpgsqlDataSource, ILogger{PostgresEventStore}, ITenantContext, string, string)"/>
 	/// for advanced scenarios like multi-database setups or custom connection pooling.
 	/// </remarks>
 	public PostgresEventStore(string connectionString, ILogger<PostgresEventStore> logger, ITenantContext tenantContext)
-		: this(CreateDataSource(connectionString), logger, internalSerializer: null, payloadSerializer: null, schema: "public", table: "events", tenantContext: tenantContext)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="PostgresEventStore"/> class with optional internal serializer.
-	/// </summary>
-	/// <param name="connectionString">The Postgres connection string.</param>
-	/// <param name="logger">The logger instance.</param>
-	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <remarks>
-	/// This is the simple constructor for most users.
-	/// Use <see cref="PostgresEventStore(NpgsqlDataSource, ILogger{PostgresEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
-	/// for advanced scenarios like multi-database setups or custom connection pooling.
-	/// </remarks>
-	public PostgresEventStore(
-		string connectionString,
-		ILogger<PostgresEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer)
-		: this(CreateDataSource(connectionString), logger, tenantContext, internalSerializer, payloadSerializer: null)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="PostgresEventStore"/> class with optional serializers.
-	/// </summary>
-	/// <param name="connectionString">The Postgres connection string.</param>
-	/// <param name="logger">The logger instance.</param>
-	/// <param name="tenantContext">The ambient tenant context. Required: this store resolves the tenant partition it reads and writes from here.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	/// <remarks>
-	/// This is the simple constructor for most users.
-	/// Use <see cref="PostgresEventStore(NpgsqlDataSource, ILogger{PostgresEventStore}, ITenantContext, ISerializer, IPayloadSerializer, string, string, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)"/>
-	/// for advanced scenarios like multi-database setups or custom connection pooling.
-	/// </remarks>
-	public PostgresEventStore(
-		string connectionString,
-		ILogger<PostgresEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer)
-		: this(CreateDataSource(connectionString), logger, tenantContext, internalSerializer, payloadSerializer)
+		: this(CreateDataSource(connectionString), logger, tenantContext, schema: "public", table: "events")
 	{
 	}
 
@@ -200,15 +149,13 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	/// Using NpgsqlDataSource is the recommended pattern per Npgsql documentation.
 	/// </param>
 	/// <param name="logger">The logger instance.</param>
-	/// <param name="internalSerializer">Optional internal serializer for high-performance binary envelope serialization.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	/// <param name="schema">The schema name for the event store table. Default: "public".</param>
-	/// <param name="table">The event store table name. Default: "events".</param>
 	/// <param name="tenantContext">
 	/// The ambient tenant context. Required: this store partitions rows by tenant, and it resolves that
 	/// partition from here, so there is no state in which the partition is undecided. A single-tenant host
 	/// receives the framework default context and operates as the one canonical tenant.
 	/// </param>
+	/// <param name="schema">The schema name for the event store table. Default: "public".</param>
+	/// <param name="table">The event store table name. Default: "events".</param>
 	/// <remarks>
 	/// <para>
 	/// This is the advanced constructor for scenarios that need custom connection management:
@@ -219,25 +166,14 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	/// <item><description>Integration with <see cref="IDb"/> abstraction</description></item>
 	/// </list>
 	/// </remarks>
-	/// <param name="eventTypeInfoResolver">
-	/// An optional source-generated JSON type-info resolver covering the application's domain event types
-	/// and the runtime types of the values it places in
-	/// <see cref="Excalibur.Dispatch.IDomainEvent.Metadata"/>. Supplied, the store serializes without
-	/// reflection, which is what a native-AOT host published with reflection-based serialization disabled
-	/// requires. Omitted, the store serializes through the reflection-based serializer exactly as before, so
-	/// an existing caller is unaffected. The stored wire format is byte-identical either way.
-	/// </param>
 	public PostgresEventStore(
 		NpgsqlDataSource dataSource,
 		ILogger<PostgresEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer = null,
-		IPayloadSerializer? payloadSerializer = null,
 		string schema = "public",
-		string table = "events",
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null)
-		: this(dataSource, logger, tenantContext, internalSerializer, payloadSerializer, schema, table,
-			eventTypeInfoResolver, new PostgresEventStoreCapabilities(dataSource, schema, table, tenantContext))
+		string table = "events")
+		: this(dataSource, logger, tenantContext, schema, table,
+			new PostgresEventStoreCapabilities(dataSource, schema, table, tenantContext))
 	{
 	}
 
@@ -245,20 +181,13 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		NpgsqlDataSource dataSource,
 		ILogger<PostgresEventStore> logger,
 		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer,
 		string schema,
 		string table,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver,
 		PostgresEventStoreCapabilities capabilities)
 	{
 		_dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
 		_capabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_jsonOptions = Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions();
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, eventTypeInfoResolver);
-		_internalSerializer = internalSerializer;
-		_payloadSerializer = payloadSerializer;
 		_schema = schema;
 		_table = table;
 		_positionTable = table + "_position";
@@ -338,7 +267,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	public ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken) =>
 		AppendCommitBoundary.ExecuteAsync(state => AppendCoreAsync(
@@ -347,7 +276,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	private async ValueTask<AppendResult> AppendCoreAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		AppendCommitBoundary state,
 		CancellationToken cancellationToken)
@@ -357,9 +286,8 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		// Performance optimization: - avoid ToList() when possible
-		// If already a collection with Count, use directly; otherwise materialize once
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? events.ToList();
+		var captured = CaptureAppend(events, CurrentTenantScope, 0, expectedVersion);
+        IReadOnlyCollection<EventData> eventList = captured.Events;
 
 		if (eventList.Count == 0)
 		{
@@ -373,7 +301,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		try
 		{
 			var appendResult = await ExecuteAppendTransactionAsync(
-					aggregateId, aggregateType, eventList, expectedVersion, activity, state, cancellationToken)
+					aggregateId, aggregateType, eventList, expectedVersion, activity, state, captured, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (appendResult.IsConcurrencyConflict)
@@ -401,7 +329,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			// its version precondition to another writer, which is a concurrency conflict, or failed for its
 			// own reasons, which is not.
 			var currentVersion = await ReadCurrentVersionAfterFailedAppendAsync(
-				aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				aggregateId, aggregateType, captured.Scope, cancellationToken).ConfigureAwait(false);
 
 			if (IsLostRace(ex, currentVersion, expectedVersion))
 			{
@@ -442,7 +370,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		CancellationToken cancellationToken) =>
@@ -452,18 +380,19 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	private async ValueTask<AppendResult> AppendWithOutboxStagingCoreAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		AppendCommitBoundary state,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken, int appendKind = 1, TenantScope? capturedScope = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		ArgumentNullException.ThrowIfNull(events);
 		ArgumentNullException.ThrowIfNull(stageOutbox);
 
-		var eventList = events as IReadOnlyCollection<IDomainEvent> ?? [.. events];
+		var captured = CaptureAppend(events, capturedScope ?? CurrentTenantScope, appendKind, expectedVersion);
+        IReadOnlyCollection<EventData> eventList = captured.Events;
 		if (eventList.Count == 0)
 		{
 			return AppendResult.CreateSuccess(expectedVersion, null, null);
@@ -479,7 +408,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			try
 			{
 				var currentVersion = await connection.ResolveAsync(
-						new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+						new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, captured.Scope, cancellationToken, _schema, _table))
 					.ConfigureAwait(false);
 
 				if (currentVersion != expectedVersion)
@@ -491,7 +420,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 					// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 					// acknowledgement was lost arrives HERE: its own committed write is what moved the version, so any
 					// read-back further down cannot help -- nothing throws on this path.
-					var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+					var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, captured, expectedVersion, cancellationToken)
 						.ConfigureAwait(false);
 
 					if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
@@ -507,10 +436,14 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 					return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
 				}
 
-				await stageOutbox(transaction, cancellationToken).ConfigureAwait(false);
+                if (await HasOwnedIdentityAsync(connection, transaction, captured, cancellationToken).ConfigureAwait(false))
+                {
+                    return AppendResult.CreateFailure("An event identifier already belongs to a committed append in this tenant.");
+                }
+                await stageOutbox(transaction, cancellationToken).ConfigureAwait(false);
 
 				var appended = await InsertEventsAsync(
-						connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+						connection, transaction, aggregateId, aggregateType, eventList, currentVersion, captured, cancellationToken)
 					.ConfigureAwait(false);
 
 				state.MarkDispatched();
@@ -532,7 +465,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		catch (Exception ex) when (!state.Dispatched && (ex is NpgsqlException or OperationFailedException))
 		{
 			var currentVersion = await ReadCurrentVersionAfterFailedAppendAsync(
-				aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				aggregateId, aggregateType, captured.Scope, cancellationToken).ConfigureAwait(false);
 
 			if (IsLostRace(ex, currentVersion, expectedVersion))
 			{
@@ -561,11 +494,11 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	private async ValueTask<AppendResult> ExecuteAppendTransactionAsync(
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		IReadOnlyCollection<EventData> eventList,
 		long expectedVersion,
 		System.Diagnostics.Activity? activity,
 		AppendCommitBoundary state,
-		CancellationToken cancellationToken)
+		CapturedAppend captured, CancellationToken cancellationToken)
 	{
 		await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
@@ -578,7 +511,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 
 		// Check current version using IDataRequest
 		var currentVersion = await connection.ResolveAsync(
-				new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+				new GetCurrentVersionRequest(aggregateId, aggregateType, transaction, captured.Scope, cancellationToken, _schema, _table))
 			.ConfigureAwait(false);
 
 		if (currentVersion != expectedVersion)
@@ -586,7 +519,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 			// acknowledgement was lost arrives HERE: its own committed write is what moved the version, so any
 			// read-back further down cannot help -- nothing throws on this path.
-			var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, eventList, cancellationToken)
+			var committedOnRetry = await ReadCommittedAppendOutcomeAsync(connection, aggregateId, aggregateType, captured, expectedVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (committedOnRetry is { CommittedCount: > 0 } retryLanded && retryLanded.LastVersion is { } retryVersion)
@@ -602,8 +535,13 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			return AppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion);
 		}
 
+        if (await HasOwnedIdentityAsync(connection, transaction, captured, cancellationToken).ConfigureAwait(false))
+        {
+            return AppendResult.CreateFailure("An event identifier already belongs to a committed append in this tenant.");
+        }
+
 		var appended = await InsertEventsAsync(
-				connection, transaction, aggregateId, aggregateType, eventList, currentVersion, cancellationToken)
+				connection, transaction, aggregateId, aggregateType, eventList, currentVersion, captured, cancellationToken)
 			.ConfigureAwait(false);
 
 		state.MarkDispatched();
@@ -650,41 +588,21 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		static (transaction, token) => transaction.CommitAsync(token);
 
 
-	/// <summary>
-	/// Determines whether the exception is the stream unique-constraint violation used for optimistic
-	/// concurrency.
-	/// </summary>
-	/// <param name="ex"> The exception to classify. </param>
-	/// <returns> <see langword="true"/> when the error is a unique-key violation. </returns>
-	/// <remarks>
-	/// <para>
-	/// The events table declares exactly one uniqueness constraint, on
-	/// <c>(aggregate_id, aggregate_type, version, tenant_id)</c>, so a uniqueness violation raised by an
-	/// append to that table is a collision on the stream key and nothing else.
-	/// </para>
-	/// <para>
-	/// The inner-exception chain is walked rather than the exception typed directly, because the insert
-	/// runs through the data-request seam, which wraps whatever the driver raised in an
-	/// <see cref="OperationFailedException"/>. Matching on the outermost type alone silently never
-	/// matched: every lost race arrived wrapped, missed this classification, and was reported to the
-	/// caller as an ordinary failure rather than the concurrency conflict it is -- so a caller's
-	/// reload-and-retry policy, which keys on the conflict flag, never fired. A pre-check hid that from
-	/// ordinary use, because it rejects a stale expected version before the insert is attempted; only a
-	/// genuinely concurrent writer, arriving between the pre-check and the insert, reaches here at all.
-	/// </para>
-	/// </remarks>
-	private static bool IsStreamUniqueViolation(Exception? ex)
-	{
-		for (var current = ex; current is not null; current = current.InnerException)
-		{
-			if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
+    // Only the canonical stream constraint proves a lost version precondition if the reread fails.
+    // Identity and position uniqueness failures are definite rejection, not proof of a stream race.
+    private bool IsStreamUniqueViolation(Exception? ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException error && error.SqlState == PostgresErrorCodes.UniqueViolation
+                && error.ConstraintName == "uq_events_aggregate_version_tenant"
+                && error.SchemaName == _schema && error.TableName == _table)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
 	/// <summary>
 	/// Determines whether a failed append lost an optimistic-concurrency race, rather than failing on its
@@ -694,54 +612,12 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	/// <param name="currentVersion"> The stream's version re-read after rollback, or <see langword="null"/> if it could not be read. </param>
 	/// <param name="expectedVersion"> The version the append required the stream to be at. </param>
 	/// <returns> <see langword="true"/> when the append is a concurrency conflict; otherwise <see langword="false"/>. </returns>
-	/// <remarks>
-	/// <para>
-	/// Every loser of an optimistic-concurrency race is a concurrency conflict regardless of which error
-	/// the engine happened to raise, and under contention Postgres does not always raise the same one: a
-	/// racing writer may be refused by the unique constraint, but it may equally be chosen as a deadlock
-	/// victim or be cancelled while waiting on the winner's locks. Those are different error codes for
-	/// one logical outcome. Classifying by error code alone therefore reports most losers correctly and
-	/// mislabels the rest, and a caller whose retry policy keys on the conflict flag does not reload and
-	/// retry the ones it mislabels -- it surfaces an opaque failure for an ordinary, expected conflict.
-	/// </para>
-	/// <para>
-	/// So the primary test is structural rather than a list of codes: the append's transaction has been
-	/// rolled back, so this writer wrote nothing; if the stream is no longer at the version this append
-	/// required, the precondition was lost to another writer, whatever surfaced. That test needs no
-	/// maintenance as engines and versions change, and it cannot over-report -- a stream still sitting at
-	/// the expected version proves nothing else claimed it, so the failure is the append's own and is
-	/// reported as one.
-	/// </para>
-	/// <para>
-	/// The unique-constraint code is kept as a first branch because a violation of the stream key is a
-	/// proof of conflict from the error alone, and it stands even when the re-read cannot be performed.
-	/// Without it, a lost race whose follow-up read also failed would be demoted to an ordinary failure.
-	/// </para>
-	/// <para>
-	/// <b>The re-read is authoritative whenever it succeeds; the SQLSTATE is only a FALLBACK for when it
-	/// does not.</b> The ordering is load-bearing. <c>23505</c> was a total discriminator while
-	/// <c>position</c> came from a sequence â€” the database chose it, so the stream key was the only unique
-	/// constraint an append could violate. <c>position</c> is now a primary key whose value the
-	/// APPLICATION supplies, from a counter row with an independent lifecycle, so a position collision (a
-	/// counter restored from an older backup than the events table, a hand-seeded counter that skipped the
-	/// <c>SELECT MAX(position)</c> seed, two stores over one table with differently-named counters) raises
-	/// <c>23505</c> exactly like a lost race.
-	/// </para>
-	/// <para>
-	/// Reporting that as a concurrency conflict is harmful rather than merely imprecise: the documented
-	/// remedy is reload-and-retry, the reloaded version still satisfies the precondition because the
-	/// version was never the problem, and the caller retries into the same collision â€” or appends a
-	/// duplicate once the counter passes the obstruction. The re-read separates them cleanly: a position
-	/// collision leaves the stream exactly where the append required it; a lost race does not.
-	/// </para>
-	/// <para>
-	/// When the re-read itself fails there is nothing better than the SQLSTATE, and the original reasoning
-	/// holds there â€” a lost race whose follow-up read also failed would otherwise be demoted to an
-	/// ordinary failure. That residual window mis-reports a position collision, which is accepted because
-	/// it requires both faults at once.
-	/// </para>
-	/// </remarks>
-	private static bool IsLostRace(Exception ex, long? currentVersion, long expectedVersion) =>
+    /// <remarks>
+    /// A successful fresh read proves whether the stream version precondition changed. If that read
+    /// fails, only the named canonical stream constraint on this table proves a conflict. Other unique
+    /// constraints (including tenant event identity and global position) cannot establish that fact.
+    /// </remarks>
+	private bool IsLostRace(Exception ex, long? currentVersion, long expectedVersion) =>
 		currentVersion is { } version
 			? version != expectedVersion
 			: IsStreamUniqueViolation(ex);
@@ -771,6 +647,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	/// Re-reads the stream's committed version on a fresh connection after an append failed.
 	/// </summary>
 	/// <param name="aggregateId"> The aggregate whose append failed. </param>
+    /// <param name="scope">The tenant scope captured before the append.</param>
 	/// <param name="aggregateType"> The aggregate type whose append failed. </param>
 	/// <param name="cancellationToken"> Cancellation token. </param>
 	/// <returns> The current persisted version, or <see langword="null"/> if it cannot be read. </returns>
@@ -799,6 +676,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 	private async Task<long?> ReadCurrentVersionAfterFailedAppendAsync(
 		string aggregateId,
 		string aggregateType,
+        TenantScope scope,
 		CancellationToken cancellationToken)
 	{
 		try
@@ -806,7 +684,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 			return await connection.ResolveAsync(
 					new GetCurrentVersionRequest(
-						aggregateId, aggregateType, transaction: null, CurrentTenantScope, cancellationToken, _schema, _table))
+						aggregateId, aggregateType, transaction: null, scope, cancellationToken, _schema, _table))
 				.ConfigureAwait(false);
 		}
 		catch (Exception ex) when (ex is NpgsqlException or OperationFailedException)
@@ -823,33 +701,29 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		NpgsqlTransaction transaction,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
+		IReadOnlyCollection<EventData> eventList,
 		long currentVersion,
+        CapturedAppend captured,
 		CancellationToken cancellationToken)
 	{
 		var version = currentVersion;
+        var eventIndex = 0;
 
 		// Build all event rows up front (assigning sequential versions), then insert them with one
 		// multi-row INSERT ... RETURNING per chunk inside the caller's transaction â€” replacing the former
 		// per-event round-trip loop. The whole append remains atomic (single transaction), now with far
 		// fewer round-trips.
 		var rows = new List<EventInsertRow>(eventList.Count);
-		foreach (var named in eventList.AsNamedEvents())
+		foreach (var @event in eventList)
 		{
-			var (@event, eventTypeName) = named;
 			version++;
-			var eventData = SerializeEventWithEnvelopeSupport(named, aggregateId, aggregateType, version);
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			var metadata = @event.Metadata != null ? SerializeMetadata(@event.Metadata) : null;
-#pragma warning restore IL2026, IL3050
-
 			rows.Add(new EventInsertRow(
-				@event.EventId,
+				captured.EventIds[eventIndex++],
 				aggregateId,
 				aggregateType,
-				eventTypeName,
-				eventData,
-				metadata,
+				@event.EventType,
+				EventDataBytes.Of(@event.Data),
+				EventDataBytes.Of(@event.Metadata),
 				version,
 				@event.OccurredAt));
 		}
@@ -868,11 +742,11 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 					rows.GetRange(0, firstChunkSize),
 					rows.Count,
 					transaction,
-					CurrentTenantScope,
+					captured.Scope,
 					cancellationToken,
 					_schema,
 					_table,
-					_positionTable))
+					_positionTable, captured.Kind))
 			.ConfigureAwait(false);
 
 		// Any REMAINING chunks â€” only for an append larger than one statement â€” are written with positions
@@ -894,7 +768,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			}
 
 			_ = await connection.ResolveAsync(
-					new InsertEventsBatchRequest(chunk, transaction, CurrentTenantScope, cancellationToken, _schema, _table))
+					new InsertEventsBatchRequest(chunk, transaction, captured.Scope, cancellationToken, _schema, _table, firstPosition, rows.Count, captured.Kind))
 				.ConfigureAwait(false);
 		}
 
@@ -920,10 +794,9 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		Exception ex,
 		string aggregateId,
 		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList)
+		IReadOnlyCollection<EventData> eventList)
 	{
-		var correlationId = ExtractCorrelationId(eventList);
-		var messageId = ExtractEventId(eventList);
+		var messageId = eventList.Count == 0 ? null : eventList.First().EventId;
 
 		using var scope = WriteStoreTelemetry.BeginLogScope(
 			_logger,
@@ -931,7 +804,7 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 			WriteStoreTelemetry.Providers.Postgres,
 			"append",
 			messageId,
-			correlationId);
+			correlationId: null);
 		_logger.LogError(ex, "Failed to append events to {AggregateType}/{AggregateId}", aggregateType, aggregateId);
 	}
 
@@ -941,111 +814,6 @@ public sealed partial class PostgresEventStore : IEventStore, IEventStoreErasure
 		return NpgsqlDataSource.Create(connectionString);
 	}
 
-
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
-	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
-		{
-			if (@event.CorrelationId is { } correlationId)
-			{
-				return correlationId;
-			}
-		}
-
-		return null;
-	}
-
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
-	{
-		foreach (var @event in events)
-		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
-			{
-				return @event.EventId;
-			}
-		}
-
-		return null;
-	}
-
-	/// <summary>
-	/// Serializes a domain event using the configured serializer.
-	/// Uses <see cref="IPayloadSerializer"/> when available,
-	/// otherwise falls back to System.Text.Json.
-	/// </summary>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeEvent(IDomainEvent @event, string? aggregateId, string? aggregateType)
-	{
-		if (_payloadSerializer != null)
-		{
-			return _payloadSerializer.Serialize(@event);
-		}
-
-		// Fallback to System.Text.Json for backward compatibility
-		return _hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(@event, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(@event, @event.GetType(), _jsonOptions);
-	}
-
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
-
-	/// <summary>
-	/// Serializes an event with envelope support if internal serializer is available.
-	/// Falls back to JSON serialization if serializer is not configured.
-	/// </summary>
-	private byte[] SerializeEventWithEnvelopeSupport(
-		NamedEvent named,
-		string aggregateId,
-		string aggregateType,
-		long version)
-	{
-		var (@event, eventTypeName) = named;
-
-		if (_internalSerializer is null)
-		{
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			return SerializeEvent(@event, aggregateId, aggregateType);
-#pragma warning restore IL2026, IL3050
-		}
-
-		// Create envelope with event data
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-		var eventBytes = SerializeEvent(@event, aggregateId, aggregateType);
-#pragma warning restore IL2026, IL3050
-
-		var envelope = new EventEnvelope
-		{
-			EventId = Guid.TryParse(@event.EventId, out var guid) ? guid : Guid.NewGuid(),
-			AggregateId = Guid.TryParse(aggregateId, out var aggGuid) ? aggGuid : Guid.NewGuid(),
-			AggregateType = aggregateType,
-			EventType = eventTypeName,
-			Version = version,
-			Payload = eventBytes,
-			OccurredAt = @event.OccurredAt,
-			Metadata = @event.Metadata?.ToDictionary(
-				kvp => kvp.Key,
-				kvp => kvp.Value?.ToString() ?? string.Empty,
-				StringComparer.OrdinalIgnoreCase),
-			SchemaVersion = 1,
-		};
-
-		var envelopeData = _internalSerializer.SerializeToBytes(envelope);
-
-		// Prepend format marker
-		var result = new byte[envelopeData.Length + 1];
-		result[0] = EnvelopeFormatMarker;
-		envelopeData.CopyTo(result, 1);
-		return result;
-	}
 
 	/// <inheritdoc/>
 	public async Task<int> EraseEventsAsync(

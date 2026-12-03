@@ -597,43 +597,37 @@ public sealed class CachingMiddlewareShould : UnitTestBase
 	}
 
 	[Fact]
-	public async Task InvokeAsync_WithTypedCachePolicy_RespectsTypedPolicy()
+	public async Task InvokeAsync_WhenTypedPolicyRefusesTheResult_AsksItWithTheHandlerResultAndRunsTheHandlerAgain()
 	{
-		// Arrange — typed policy that rejects caching for AttributeCacheableAction
-		var serviceCollection = new ServiceCollection();
-		serviceCollection.AddSingleton<IResultCachePolicy<AttributeCacheableAction>>(
-			new TestTypedResultCachePolicy((_, _) => false));
-		var serviceProvider = serviceCollection.BuildServiceProvider();
+		// Arrange — a typed policy that refuses every result for AttributeCacheableAction, against a REAL cache:
+		// the policy decides whether a RESULT is stored, so the observable outcome is on the next request.
+		var askedWith = new List<object?>();
+		await using var provider = RefusedResultProbe.CreateRealCacheProvider(services =>
+			services.AddSingleton<IResultCachePolicy<AttributeCacheableAction>>(
+				new TestTypedResultCachePolicy((_, result) =>
+				{
+					askedWith.Add(result);
+					return false;
+				})));
 
 		var options = new CacheOptions { Enabled = true, CacheMode = CacheMode.Hybrid };
 		var middleware = new CachingMiddleware(
 			_meterFactory,
-			_cache,
+			provider.GetRequiredService<HybridCache>(),
 			_keyBuilder,
-			serviceProvider,
+			provider,
 			MsOptions.Options.Create(options),
 			_logger);
 
-		var message = new AttributeCacheableAction();
-		var expected = A.Fake<IMessageResult>();
-
-		ValueTask<IMessageResult> Next(IDispatchMessage m, IMessageContext c, CancellationToken ct) =>
-			new(expected);
-
 		// Act
-		var result = await middleware.InvokeAsync(message, _context, Next, _ct);
+		var handlerRuns = await RefusedResultProbe.CountHandlerRunsOverTwoRequestsAsync(
+			middleware, new AttributeCacheableAction(), "handler-value");
 
-		// Assert — typed policy says don't cache, so next is called directly
-		result.ShouldBe(expected);
+		// Assert — the refused result was not stored, so the second request reached the handler
+		handlerRuns.ShouldBe(2, "a result the policy refuses must not be served from cache on the next request");
 
-		// HybridCache should not have been called
-		A.CallTo(() => _cache.GetOrCreateAsync(
-			A<string>._,
-			A<Func<CancellationToken, ValueTask<CachedValue>>>._,
-			A<Func<Func<CancellationToken, ValueTask<CachedValue>>, CancellationToken, ValueTask<CachedValue>>>._,
-			A<HybridCacheEntryOptions?>._,
-			A<IEnumerable<string>?>._,
-			A<CancellationToken>._)).MustNotHaveHappened();
+		// The policy is asked once per handler run, with the handler's result, never with null beforehand
+		askedWith.ShouldBe(["handler-value", "handler-value"]);
 	}
 
 	[Fact]
@@ -1146,40 +1140,35 @@ public sealed class CachingMiddlewareShould : UnitTestBase
 	}
 
 	[Fact]
-	public async Task InvokeAsync_WithGlobalPolicyReturnsFalse_SkipsCachingViaICacheable()
+	public async Task InvokeAsync_WhenGlobalPolicyRefusesTheResult_AsksItWithTheHandlerResultAndRunsTheHandlerAgainViaICacheable()
 	{
-		// Arrange — global policy says don't cache, ICacheable message
+		// Arrange — global policy refuses every result, ICacheable message, REAL cache
+		var askedWith = new List<object?>();
 		var globalPolicy = A.Fake<IResultCachePolicy>();
-		A.CallTo(() => globalPolicy.ShouldCache(A<IDispatchMessage>._, A<object?>._)).Returns(false);
+		A.CallTo(() => globalPolicy.ShouldCache(A<IDispatchMessage>._, A<object?>._))
+			.Invokes((IDispatchMessage _, object? result) => askedWith.Add(result))
+			.Returns(false);
 
+		await using var provider = RefusedResultProbe.CreateRealCacheProvider();
 		var options = new CacheOptions { Enabled = true, CacheMode = CacheMode.Hybrid };
 		var middleware = new CachingMiddleware(
 			_meterFactory,
-			_cache,
+			provider.GetRequiredService<HybridCache>(),
 			_keyBuilder,
-			_services,
+			provider,
 			MsOptions.Options.Create(options),
 			_logger,
 			globalPolicy);
 
-		var message = new CacheableTestQuery();
-		var expected = A.Fake<IMessageResult>();
-
-		ValueTask<IMessageResult> Next(IDispatchMessage m, IMessageContext c, CancellationToken ct) =>
-			new(expected);
-
 		// Act
-		var result = await middleware.InvokeAsync(message, _context, Next, _ct);
+		var handlerRuns = await RefusedResultProbe.CountHandlerRunsOverTwoRequestsAsync(
+			middleware, new CacheableTestQuery(), "handler-value");
 
-		// Assert — global policy returns false, so handler called directly
-		result.ShouldBe(expected);
-		A.CallTo(() => _cache.GetOrCreateAsync(
-			A<string>._,
-			A<Func<CancellationToken, ValueTask<CachedValue>>>._,
-			A<Func<Func<CancellationToken, ValueTask<CachedValue>>, CancellationToken, ValueTask<CachedValue>>>._,
-			A<HybridCacheEntryOptions?>._,
-			A<IEnumerable<string>?>._,
-			A<CancellationToken>._)).MustNotHaveHappened();
+		// Assert — the refused result was not stored, so the second request reached the handler
+		handlerRuns.ShouldBe(2, "a result the policy refuses must not be served from cache on the next request");
+
+		// The policy is asked once per handler run, with the handler's result, never with null beforehand
+		askedWith.ShouldBe(["handler-value", "handler-value"]);
 	}
 
 	[Fact]

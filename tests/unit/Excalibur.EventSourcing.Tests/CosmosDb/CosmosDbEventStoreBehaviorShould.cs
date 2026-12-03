@@ -65,17 +65,17 @@ public sealed class CosmosDbEventStoreBehaviorShould : UnitTestBase
 		};
 
 		await Should.ThrowAsync<NullReferenceException>(() =>
-			sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 0, CancellationToken.None));
+			sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 0, CancellationToken.None));
 	}
 
 	[Fact]
-	public async Task AppendAsync_Throw_WhenSequentialPathCannotAccessContainer()  // one event -> single-write path
+	public async Task AppendAsync_Throw_WhenSingleEventAdmissionCannotAccessContainer()  // one event still requires head admission
 	{
 		var sut = CreateInitializedStore();
 		var events = new IDomainEvent[] { new TestDomainEvent("evt-1") };
 
 		await Should.ThrowAsync<NullReferenceException>(() =>
-			sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 0, CancellationToken.None));
+			sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 0, CancellationToken.None));
 	}
 
 	[Fact]

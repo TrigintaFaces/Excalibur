@@ -13,7 +13,6 @@ public sealed class KeyEscrowBackupOptionsValidatorShould
 
 	private static KeyEscrowBackupOptions CreateValidOptions() => new()
 	{
-		EscrowProvider = "InMemory",
 		SplitThreshold = 3,
 		TotalShares = 5,
 	};
@@ -79,19 +78,5 @@ public sealed class KeyEscrowBackupOptionsValidatorShould
 
 		result.Failed.ShouldBeTrue();
 		result.FailureMessage.ShouldContain(nameof(KeyEscrowBackupOptions.TotalShares));
-	}
-
-	[Theory]
-	[InlineData("")]
-	[InlineData("   ")]
-	public void FailWhenEscrowProviderIsEmpty(string provider)
-	{
-		var options = CreateValidOptions();
-		options.EscrowProvider = provider;
-
-		var result = _validator.Validate(null, options);
-
-		result.Failed.ShouldBeTrue();
-		result.FailureMessage.ShouldContain(nameof(KeyEscrowBackupOptions.EscrowProvider));
 	}
 }

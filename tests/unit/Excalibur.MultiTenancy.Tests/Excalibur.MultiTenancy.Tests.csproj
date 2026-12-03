@@ -18,6 +18,12 @@
     <!-- Composition package under test (AddMultiTenancy + MultiTenancyOptions/Validator).
          Transitively brings Excalibur.EventSourcing and the Dispatch packages. -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.MultiTenancy\Excalibur.MultiTenancy.csproj" />
+    <!-- Shipped providers whose real registrations the per-store tenant-capability arms start. -->
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.InMemory\Excalibur.Inbox.InMemory.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Outbox.SqlServer\Excalibur.Outbox.SqlServer.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance.Postgres\Excalibur.Compliance.Postgres.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.AuditLogging\Excalibur.AuditLogging.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Workflows\Excalibur.Workflows.csproj" />
     <!-- TenantScoped{EventStore,SagaStore,ProjectionStore} decorators + IEventStore/IProjectionStore. -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.EventSourcing.InMemory\Excalibur.EventSourcing.InMemory.csproj" />

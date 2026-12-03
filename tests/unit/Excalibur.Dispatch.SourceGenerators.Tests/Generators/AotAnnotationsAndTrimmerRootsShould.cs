@@ -76,18 +76,19 @@ public sealed class AotAnnotationsAndTrimmerRootsShould
 	}
 
 	[Fact]
-	public void TrimmerRoots_ShouldPreserveHandlerInterfacesInDeliveryNamespace()
+	public void TrimmerRoots_ShouldPreserveHandlerInterfacesInTheRootNamespace()
 	{
-		// Handler interfaces are in Excalibur.Dispatch.Delivery (not .Delivery.Handlers)
+		// Handler interfaces are in Excalibur.Dispatch, beside the message interfaces
 		var doc = LoadTrimmerRoots();
 		var handlerTypes = doc.Descendants("type")
 			.Select(t => t.Attribute("fullname")?.Value)
 			.Where(n => n != null && (n.Contains("IActionHandler") || n.Contains("IEventHandler") || n.Contains("IDocumentHandler")))
 			.ToList();
 
+		handlerTypes.Count.ShouldBe(4);
 		foreach (var typeName in handlerTypes)
 		{
-			typeName.ShouldContain("Excalibur.Dispatch.Delivery.I");
+			typeName.ShouldStartWith("Excalibur.Dispatch.I");
 		}
 	}
 

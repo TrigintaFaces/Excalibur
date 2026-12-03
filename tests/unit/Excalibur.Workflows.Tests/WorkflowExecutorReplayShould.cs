@@ -36,9 +36,9 @@ public sealed class WorkflowExecutorReplayShould
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            var crashEx = await Should.ThrowAsync<InvalidOperationException>(async () =>
+            // A crash is an engine condition: the episode is released for retry and the error surfaces.
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
                 await executor.StartAsync(WorkflowName, instanceId, "acct-42", CancellationToken.None));
-            crashEx.Message.ShouldContain("simulated process crash");
         }
 
         counter.Count.ShouldBe(1, "the activity must have executed exactly once on the first run");
@@ -51,13 +51,13 @@ public sealed class WorkflowExecutorReplayShould
                 .ShouldBe(WorkflowStatus.Running);
         }
 
-        // Phase 2 — "process restart": a FRESH executor instance replays the SAME durable journal and
-        // resumes. The completed activity's journaled result short-circuits re-execution.
+        // Phase 2 — the pump resumes the instance: a FRESH episode replays the SAME durable journal. The
+        // completed activity's journaled result short-circuits re-execution.
         crash.ShouldCrash = false;
+        (await provider.ResumeDueAsync()).ShouldBe(1, "the crashed instance is due again and is resumed");
         await using (var scope = provider.CreateAsyncScope())
         {
             var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
-            await executor.StartAsync(WorkflowName, instanceId, "acct-42", CancellationToken.None);
             (await executor.GetStatusAsync(instanceId, CancellationToken.None))
                 .ShouldBe(WorkflowStatus.Completed);
         }
@@ -112,12 +112,13 @@ public sealed class WorkflowExecutorReplayShould
         services.AddSingleton(crash);
 
         services.AddWorkflows();
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.RetryEngineErrorsImmediately();
+        services.AddWorkflow<string, object?>(WorkflowName, async (context, input, cancellationToken) =>
         {
             var charged = await context.CallActivityAsync<string>(ActivityName, input, cancellationToken);
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException(
+                throw new OperationCanceledException(
                     "simulated process crash after the activity completed, before workflow completion");
             }
 
@@ -146,7 +147,7 @@ public sealed class WorkflowExecutorReplayShould
 
     private sealed class ChargeActivity(InvocationCounter counter) : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken)
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken)
         {
             counter.Increment();
             return ValueTask.FromResult($"charged:{input}");

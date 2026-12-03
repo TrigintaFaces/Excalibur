@@ -43,6 +43,7 @@ Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQBindingBuilder.RoutingKey(string!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQBindingBuilder.WithArgument(string! key, object! value) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQBindingBuilder!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder.AutomaticRecovery(bool enabled, System.TimeSpan? networkRecoveryInterval = null) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
+Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder.ConnectRetry(int maxRetryCount, System.TimeSpan? initialDelay = null) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder.ConnectionString(string! connectionString) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder.Credentials(string! username, string! password) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQConnectionBuilder.HostName(string! hostName) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
@@ -89,8 +90,6 @@ Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTopologyBuilder.ConfigureExchange
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTopologyBuilder.ConfigureQueue(System.Action<Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQQueueBuilder!>! configure) -> Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMQTransportBuilder
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqCloudEventAdapter
-Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqCloudEventAdapter.IsValidCloudEventMessage(RabbitMQ.Client.IBasicProperties! properties, System.ReadOnlyMemory<byte> body) -> bool
-Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqCloudEventAdapter.TryDetectMode(RabbitMQ.Client.IBasicProperties! properties, System.ReadOnlyMemory<byte> body, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.CloudEvents.CloudEventMode?>
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqManagementClient
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqManagementClient.GetConnectionInfoAsync(string! connectionName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Transport.RabbitMQ.ConnectionInfo!>!
 Excalibur.Dispatch.Transport.RabbitMQ.IRabbitMqManagementClient.GetExchangeInfoAsync(string! exchangeName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Transport.RabbitMQ.ExchangeInfo!>!
@@ -118,6 +117,12 @@ Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQBindingOptions.Queue.set -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQBindingOptions.RabbitMQBindingOptions() -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQBindingOptions.RoutingKey.get -> string!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQBindingOptions.RoutingKey.set -> void
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions.Delay.get -> System.TimeSpan
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions.Delay.set -> void
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions.MaxRetryCount.get -> int
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions.MaxRetryCount.set -> void
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectRetryOptions.RabbitMQConnectRetryOptions() -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectionOptions
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectionOptions.AutomaticRecoveryEnabled.get -> bool
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectionOptions.AutomaticRecoveryEnabled.set -> void
@@ -211,6 +216,8 @@ Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.AdditionalConfig.get -> System.Collections.Generic.Dictionary<string!, string!>!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.CloudEvents.get -> Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqCloudEventOptions!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.Connection.get -> Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQConnectionOptions!
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.ConnectionStringName.get -> string?
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.ConnectionStringName.set -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.DeadLetter.get -> Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQDeadLetterOptions!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.EnableDeadLetter.get -> bool
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMQTransportOptions.EnableDeadLetter.set -> void
@@ -298,6 +305,8 @@ Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.DeadLetter.get -> Excalibu
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.DeadLetter.set -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.Exchange.get -> string!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.Exchange.set -> void
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.PublishCloudEventAttributes.get -> bool
+Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.PublishCloudEventAttributes.set -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.Queue.get -> Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqQueueOptions!
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.Queue.set -> void
 Excalibur.Dispatch.Transport.RabbitMQ.RabbitMqOptions.RabbitMqOptions() -> void

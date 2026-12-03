@@ -44,6 +44,20 @@ Excalibur.AuditLogging.AuditChainPartition.Successor.get -> Excalibur.Compliance
 Excalibur.AuditLogging.AuditChainPartition.Successor.init -> void
 Excalibur.AuditLogging.AuditChainVerifier
 Excalibur.AuditLogging.AuditEventCanonicalizer
+Excalibur.AuditLogging.AuditExportOptions
+Excalibur.AuditLogging.AuditExportOptions.AuditExportOptions() -> void
+Excalibur.AuditLogging.AuditExportOptions.BatchSize.get -> int
+Excalibur.AuditLogging.AuditExportOptions.BatchSize.set -> void
+Excalibur.AuditLogging.AuditExportOptions.LeaseDuration.get -> System.TimeSpan
+Excalibur.AuditLogging.AuditExportOptions.LeaseDuration.set -> void
+Excalibur.AuditLogging.AuditExportOptions.MaxAttempts.get -> int
+Excalibur.AuditLogging.AuditExportOptions.MaxAttempts.set -> void
+Excalibur.AuditLogging.AuditExportOptions.PollingInterval.get -> System.TimeSpan
+Excalibur.AuditLogging.AuditExportOptions.PollingInterval.set -> void
+Excalibur.AuditLogging.AuditExportOptions.RetryBaseDelay.get -> System.TimeSpan
+Excalibur.AuditLogging.AuditExportOptions.RetryBaseDelay.set -> void
+Excalibur.AuditLogging.AuditExportOptions.TableName.get -> string?
+Excalibur.AuditLogging.AuditExportOptions.TableName.set -> void
 Excalibur.AuditLogging.AuditLogRole
 Excalibur.AuditLogging.AuditLogRole.Administrator = 4 -> Excalibur.AuditLogging.AuditLogRole
 Excalibur.AuditLogging.AuditLogRole.ComplianceOfficer = 3 -> Excalibur.AuditLogging.AuditLogRole
@@ -72,12 +86,14 @@ Excalibur.AuditLogging.Encryption.AuditEncryptionOptions.EncryptionPurpose.get -
 Excalibur.AuditLogging.Encryption.AuditEncryptionOptions.EncryptionPurpose.set -> void
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.CountAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
-Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.EncryptingAuditEventStore(Excalibur.Compliance.IAuditStore! inner, Excalibur.Compliance.IEncryptionProvider! encryption, Microsoft.Extensions.Options.IOptions<Excalibur.AuditLogging.Encryption.AuditEncryptionOptions!>! options) -> void
+Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.EncryptingAuditEventStore(Excalibur.Compliance.IAuditStore! inner, Excalibur.Compliance.IEncryptionProvider! encryption, Microsoft.Extensions.Options.IOptions<Excalibur.AuditLogging.Encryption.AuditEncryptionOptions!>! options, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.GetByIdAsync(string! eventId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.GetLastEventAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
-Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>!>!
+Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditPage!>!
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.StoreAsync(Excalibur.Compliance.AuditEvent! auditEvent, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEventId>!
 Excalibur.AuditLogging.Encryption.EncryptingAuditEventStore.VerifyChainIntegrityAsync(System.DateTimeOffset startDate, System.DateTimeOffset endDate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditIntegrityResult!>!
+Excalibur.AuditLogging.IAuditActorIndexMaintenance
+Excalibur.AuditLogging.IAuditActorIndexMaintenance.ReindexActorsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.AuditLogging.IAuditActorProvider
 Excalibur.AuditLogging.IAuditActorProvider.GetCurrentActorIdAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
 Excalibur.AuditLogging.IAuditRoleProvider
@@ -86,7 +102,7 @@ Excalibur.AuditLogging.RbacAuditStore
 Excalibur.AuditLogging.RbacAuditStore.CountAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.AuditLogging.RbacAuditStore.GetByIdAsync(string! eventId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
 Excalibur.AuditLogging.RbacAuditStore.GetLastEventAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
-Excalibur.AuditLogging.RbacAuditStore.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>!>!
+Excalibur.AuditLogging.RbacAuditStore.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditPage!>!
 Excalibur.AuditLogging.RbacAuditStore.RbacAuditStore(Excalibur.Compliance.IAuditStore! innerStore, Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Microsoft.Extensions.Logging.ILogger<Excalibur.AuditLogging.RbacAuditStore!>! logger) -> void
 Excalibur.AuditLogging.RbacAuditStore.StoreAsync(Excalibur.Compliance.AuditEvent! auditEvent, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEventId>!
 Excalibur.AuditLogging.RbacAuditStore.VerifyChainIntegrityAsync(System.DateTimeOffset startDate, System.DateTimeOffset endDate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditIntegrityResult!>!

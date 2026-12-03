@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using System.Text.Json;
 
 using Elastic.Clients.Elasticsearch;
 using Elastic.Transport;
@@ -21,7 +19,6 @@ internal sealed class ElasticsearchRequestLogger
 {
 	private readonly ILogger<ElasticsearchRequestLogger> _logger;
 	private readonly RequestLoggingOptions _settings;
-	private readonly JsonSerializerOptions _jsonOptions;
 	private readonly IReadOnlySet<string> _allowedBodyProperties;
 
 	/// <summary>
@@ -36,8 +33,6 @@ internal sealed class ElasticsearchRequestLogger
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_settings = options?.Value?.RequestLogging ?? throw new ArgumentNullException(nameof(options));
 
-		_jsonOptions = new JsonSerializerOptions { WriteIndented = false, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
 		// Copied so that later mutation of the caller's set cannot widen what is logged after construction.
 		var allowed = _settings.AllowedBodyProperties;
 		_allowedBodyProperties = allowed is null
@@ -49,12 +44,19 @@ internal sealed class ElasticsearchRequestLogger
 	/// Logs the details of an Elasticsearch request if logging is enabled.
 	/// </summary>
 	/// <param name="operationType"> The type of operation being performed. </param>
-	/// <param name="request"> The Elasticsearch request object. </param>
+	/// <param name="requestType"> The name of the request type. </param>
 	/// <param name="indexName"> The name of the index being operated on. </param>
 	/// <param name="documentId"> The document ID for single-document operations. </param>
-	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
-	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
-	public void LogRequest(string operationType, object request, string? indexName = null, string? documentId = null)
+	/// <param name="requestBody">
+	/// Produces the request body as it is sent, or <see langword="null"/> when it cannot be produced. Called only
+	/// when body logging is enabled.
+	/// </param>
+	public void LogRequest(
+		string operationType,
+		string requestType,
+		string? indexName = null,
+		string? documentId = null,
+		Func<string?>? requestBody = null)
 	{
 		if (!_settings.Enabled)
 		{
@@ -80,7 +82,7 @@ internal sealed class ElasticsearchRequestLogger
 				(StringComparer.Ordinal)
 			{
 				["OperationType"] = operationType,
-				["RequestType"] = request.GetType().Name,
+				["RequestType"] = requestType,
 				["Timestamp"] = DateTimeOffset.UtcNow,
 			};
 
@@ -94,16 +96,13 @@ internal sealed class ElasticsearchRequestLogger
 				logData["DocumentId"] = documentId;
 			}
 
-			// Add request routing information
-			AddRoutingInformation(logData, request);
-
 			// Add request body if enabled
-			if (_settings.LogRequestBody)
+			if (_settings.LogRequestBody && requestBody is not null)
 			{
-				var requestBody = RedactAndBound(SerializeRequestBody(request));
-				if (!string.IsNullOrEmpty(requestBody))
+				var body = RedactAndBound(requestBody());
+				if (!string.IsNullOrEmpty(body))
 				{
-					logData["RequestBody"] = requestBody;
+					logData["RequestBody"] = body;
 				}
 			}
 
@@ -123,8 +122,10 @@ internal sealed class ElasticsearchRequestLogger
 	/// <param name="duration"> The operation duration. </param>
 	/// <param name="indexName"> The name of the index that was operated on. </param>
 	/// <param name="documentId"> The document ID for single-document operations. </param>
-	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
-	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
+	/// <remarks>
+	/// The response body that is logged is the one Elasticsearch sent, and only when the client captured it
+	/// (<c>DisableDirectStreaming</c> on the client or the request). A body that was not captured is not logged.
+	/// </remarks>
 	public void LogResponse(
 		string operationType,
 		TransportResponse response,
@@ -195,7 +196,7 @@ internal sealed class ElasticsearchRequestLogger
 			// Add response body if enabled
 			if (_settings.LogResponseBody && isValidResponse)
 			{
-				var responseBody = RedactAndBound(SerializeResponseBody(response));
+				var responseBody = RedactAndBound(CapturedBody(response));
 				if (!string.IsNullOrEmpty(responseBody))
 				{
 					logData["ResponseBody"] = responseBody;
@@ -303,38 +304,6 @@ internal sealed class ElasticsearchRequestLogger
 		catch (Exception ex)
 		{
 			_logger.LogError(ex, "Failed to log circuit breaker state change from {FromState} to {ToState}", fromState, toState);
-		}
-	}
-
-	/// <summary>
-	/// Adds routing information from the request to the log data.
-	/// </summary>
-	/// <param name="logData"> The log data dictionary to populate. </param>
-	/// <param name="request"> The Elasticsearch request. </param>
-	private static void AddRoutingInformation(Dictionary<string, object> logData, object request)
-	{
-		try
-		{
-			// Use reflection to extract routing information since IRequest interface is no longer available
-			var requestType = request.GetType();
-#pragma warning disable IL2075 // Serialization/reflection inherently not AOT-safe
-			var routeValuesProperty = requestType.GetProperty("RouteValues");
-#pragma warning restore IL2075
-
-			if (routeValuesProperty?.GetValue(request) is IDictionary<string, object> routeValues)
-			{
-				var routeInfo = new Dictionary<string, object>(StringComparer.Ordinal);
-				foreach (var kvp in routeValues)
-				{
-					routeInfo[kvp.Key] = kvp.Value;
-				}
-
-				logData["RouteValues"] = routeInfo;
-			}
-		}
-		catch (Exception)
-		{
-			// Ignore errors when extracting routing information
 		}
 	}
 
@@ -470,45 +439,9 @@ internal sealed class ElasticsearchRequestLogger
 		}
 	}
 
-	/// <summary>
-	/// Serializes a request object to JSON string.
-	/// </summary>
-	/// <param name="request"> The request object to serialize. </param>
-	/// <returns> The serialized JSON string, or null if serialization fails. </returns>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	private string? SerializeRequestBody(object request)
-	{
-		try
-		{
-			var json = JsonSerializer.Serialize(request, _jsonOptions);
-			return json;
-		}
-		catch (Exception)
-		{
-			return null;
-		}
-	}
-
-	/// <summary>
-	/// Serializes a response object to JSON string.
-	/// </summary>
-	/// <param name="response"> The response object to serialize. </param>
-	/// <returns> The serialized JSON string, or null if serialization fails. </returns>
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	private string? SerializeResponseBody(TransportResponse response)
-	{
-		try
-		{
-			var json = JsonSerializer.Serialize(response, _jsonOptions);
-			return json;
-		}
-		catch (Exception)
-		{
-			return null;
-		}
-	}
+	// The body Elasticsearch sent, when the client kept it; nothing otherwise.
+	private static string? CapturedBody(TransportResponse response) =>
+		response.ApiCallDetails?.ResponseBodyInBytes is { Length: > 0 } body ? Encoding.UTF8.GetString(body) : null;
 
 	/// <summary>
 	/// Redacts a serialized body against the configured allow list and bounds it to the configured size.

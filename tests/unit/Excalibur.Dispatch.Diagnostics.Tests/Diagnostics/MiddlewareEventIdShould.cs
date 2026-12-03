@@ -698,6 +698,12 @@ public sealed class MiddlewareEventIdShould : UnitTestBase
 		MiddlewareEventId.ContractUpgradeRequired.ShouldBe(31303);
 	}
 
+	[Fact]
+	public void HaveContractVersionPropertyConventionUnreliableInContractVersionRange()
+	{
+		MiddlewareEventId.ContractVersionPropertyConventionUnreliable.ShouldBe(31304);
+	}
+
 	#endregion ContractVersion Event IDs (31300-31399)
 
 	#region AuditLogging Event IDs (31400-31499)

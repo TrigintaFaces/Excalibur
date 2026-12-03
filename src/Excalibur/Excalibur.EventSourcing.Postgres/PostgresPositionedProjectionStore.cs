@@ -116,6 +116,7 @@ internal sealed class PostgresPositionedProjectionStore<TProjection>
 		long? expectedPosition,
 		long newPosition,
 		string tenantId,
+		long? fencingToken,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -192,8 +193,26 @@ internal sealed class PostgresPositionedProjectionStore<TProjection>
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+		// A REBUILD'S WRITE runs in a transaction that first holds the fence row FOR SHARE, which a clear's FOR UPDATE
+		// waits on, so a clear cannot commit between the comparison and the write. The live path opens no transaction.
+		await using var transaction = fencingToken is null
+			? null
+			: await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
+		if (fencingToken is { } token
+			&& await ReadSharedFenceAsync(connection, transaction!, tenantId, cancellationToken).ConfigureAwait(false) is var recorded
+			&& (recorded is null || token < recorded))
+		{
+			await transaction!.RollbackAsync(cancellationToken).ConfigureAwait(false);
+			return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+		}
+
 		var outcome = await connection.QuerySingleAsync<WriteOutcomeRow>(
-			new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
+			new CommandDefinition(sql, parameters, transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		}
 
 		if (outcome.Wrote > 0)
 		{
@@ -410,6 +429,115 @@ internal sealed class PostgresPositionedProjectionStore<TProjection>
 		return current < 0
 			? new ProjectionRefoldResult(ProjectionRefoldOutcome.RequiresRebuild, null)
 			: new ProjectionRefoldResult(ProjectionRefoldOutcome.Superseded, current);
+	}
+
+	/// <summary>The reserved key of the per-partition rebuild fence, held as a retired row.</summary>
+	internal const string RebuildFenceId = "_excalibur_rebuild_fence";
+
+	/// <summary>Reads the token this tenant partition's fence records.</summary>
+	internal async Task<long?> GetRebuildFenceAsync(string tenantId, CancellationToken cancellationToken)
+	{
+#pragma warning disable CA2100 // Schema and table are validated configured identifiers, quoted by the owning store
+		var sql = $"SELECT (data->>'fence')::bigint FROM {_qualifiedTable} WHERE id = @FenceId AND tenant_id = @TenantId";
+#pragma warning restore CA2100
+		await using var connection = _connectionFactory();
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(sql,
+			new { FenceId = RebuildFenceId, TenantId = tenantId }, cancellationToken: cancellationToken)).ConfigureAwait(false);
+	}
+
+	/// <summary>Creates the fence row if absent, holds it FOR SHARE inside <paramref name="transaction"/>, and returns its token.</summary>
+	private async Task<long?> ReadSharedFenceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string tenantId,
+		CancellationToken cancellationToken)
+	{
+#pragma warning disable CA2100 // Schema and table are validated configured identifiers, quoted by the owning store
+		var ensureFence = $"""
+		                   INSERT INTO {_qualifiedTable} (id, data, created_at, updated_at, tenant_id, last_applied_position)
+		                   VALUES (@FenceId, '{"{}"}'::jsonb, @Now, @Now, @TenantId, @Retired)
+		                   ON CONFLICT (id, tenant_id) DO NOTHING
+		                   """;
+		var readFence = $"""
+		                 SELECT (data->>'fence')::bigint FROM {_qualifiedTable}
+		                 WHERE id = @FenceId AND tenant_id = @TenantId FOR SHARE
+		                 """;
+#pragma warning restore CA2100
+		var parameters = new
+		{
+			TenantId = tenantId,
+			Retired = ProjectionPosition.RetiredSentinel,
+			FenceId = RebuildFenceId,
+			Now = DateTimeOffset.UtcNow,
+		};
+		_ = await connection.ExecuteAsync(new CommandDefinition(ensureFence, parameters, transaction, cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
+		return await connection.ExecuteScalarAsync<long?>(new CommandDefinition(readFence, parameters, transaction,
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+	}
+
+	/// <summary>Removes every live row in one tenant partition, keeping retirement markers, behind the rebuild fence.</summary>
+	/// <remarks>
+	/// One transaction. The fence row is created if absent and locked with <c>FOR UPDATE</c>, a lower token is
+	/// refused before anything is deleted, and the accepted token is recorded before the commit, so a stale
+	/// clear can never delete rows written after a newer clear. The fence is a retired row, so reads, queries
+	/// and counts skip it and the delete keeps it.
+	/// </remarks>
+	internal async Task<bool> ClearAsync(string tenantId, long? fencingToken, CancellationToken cancellationToken)
+	{
+#pragma warning disable CA2100 // Schema and table are validated configured identifiers, quoted by the owning store
+		var ensureFence = $"""
+		                   INSERT INTO {_qualifiedTable} (id, data, created_at, updated_at, tenant_id, last_applied_position)
+		                   VALUES (@FenceId, '{"{}"}'::jsonb, @Now, @Now, @TenantId, @Retired)
+		                   ON CONFLICT (id, tenant_id) DO NOTHING
+		                   """;
+		var readFence = $"""
+		                 SELECT (data->>'fence')::bigint FROM {_qualifiedTable}
+		                 WHERE id = @FenceId AND tenant_id = @TenantId FOR UPDATE
+		                 """;
+		var clear = $"""
+		             DELETE FROM {_qualifiedTable}
+		             WHERE tenant_id = @TenantId AND last_applied_position IS DISTINCT FROM @Retired
+		             """;
+		var recordFence = $"""
+		                   UPDATE {_qualifiedTable} SET data = jsonb_build_object('fence', @Token), updated_at = @Now
+		                   WHERE id = @FenceId AND tenant_id = @TenantId
+		                   """;
+#pragma warning restore CA2100
+
+		var parameters = new
+		{
+			TenantId = tenantId,
+			Retired = ProjectionPosition.RetiredSentinel,
+			FenceId = RebuildFenceId,
+			Token = fencingToken,
+			Now = DateTimeOffset.UtcNow,
+		};
+
+		await using var connection = _connectionFactory();
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		if (fencingToken is { } token)
+		{
+			_ = await connection.ExecuteAsync(new CommandDefinition(ensureFence, parameters, transaction, cancellationToken: cancellationToken))
+				.ConfigureAwait(false);
+			var recorded = await connection.ExecuteScalarAsync<long?>(new CommandDefinition(readFence, parameters, transaction,
+				cancellationToken: cancellationToken)).ConfigureAwait(false);
+			if (recorded is { } highest && token < highest)
+			{
+				await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+				return false;
+			}
+		}
+
+		_ = await connection.ExecuteAsync(new CommandDefinition(clear, parameters, transaction, cancellationToken: cancellationToken))
+			.ConfigureAwait(false);
+		if (fencingToken is not null)
+		{
+			_ = await connection.ExecuteAsync(new CommandDefinition(recordFence, parameters, transaction, cancellationToken: cancellationToken))
+				.ConfigureAwait(false);
+		}
+
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		return true;
 	}
 
 	private sealed record PositionedRow(string? Data, long? LastAppliedPosition);

@@ -326,8 +326,10 @@ public interface IErasureStore
 	/// then the erasure would be done with no certificate able to attest it.
 	/// </para>
 	/// <para>
-	/// <b>What this never touches:</b> the staged intents and the destruction ledger. Those record what
-	/// has already physically happened and are shared across claims on purpose — see
+	/// <b>What this never touches:</b> the rows already in the staged intents and the destruction ledger.
+	/// Those record what has already physically happened, and a later claim on the same request reads
+	/// and completes them. WRITING to either is a different matter: both writes present the identity
+	/// minted here and are refused once it is superseded — see <see cref="StageKeyDestructionAsync"/> and
 	/// <see cref="RecordKeyDestroyedAsync"/>.
 	/// </para>
 	/// </remarks>
@@ -381,8 +383,36 @@ public interface IErasureStore
 	/// The generation identifier of the material about to be destroyed, read from the key backend while that
 	/// material still existed.
 	/// </param>
+	/// <param name="claimIdentity">
+	/// The identity of the claim this caller holds on the request. Required: the staged row is the commit of
+	/// a decision to destroy, so it is written only for the holder of the claim the request currently
+	/// carries, in the same statement that writes it.
+	/// </param>
 	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>
+	/// <see cref="ErasureWriteOutcome.Applied"/> when the generation is staged, including when it already
+	/// was; or <see cref="ErasureWriteOutcome.ClaimLost"/> when another claim has superseded this one, in
+	/// which case NOTHING was staged and the caller must not send the key for destruction.
+	/// </returns>
 	/// <remarks>
+	/// <para>
+	/// <b>THIS IS THE LAST POINT AT WHICH A SUPERSEDED EXECUTOR CAN BE STOPPED BEFORE IT DESTROYS A KEY.</b>
+	/// An executor paused past its lease resumes with no knowledge that a successor claimed the request,
+	/// finished it and certified it. Without the claim term here it stages and destroys whatever the handle
+	/// holds by then, which may be material written after that certificate was issued. The refusal comes
+	/// before the key provider is called, so a lost claim costs no key.
+	/// </para>
+	/// <para>
+	/// <b>What it does not stop:</b> a claim lost AFTER this write and before the destruction that follows
+	/// it. The key provider takes no token from this framework, so that one call still goes through. The
+	/// record of it is still written (<see cref="RecordKeyDestroyedAsync"/>) and answers
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/>, which is how the superseded executor learns.
+	/// </para>
+	/// <para>
+	/// <b>An intent is removed only after its destruction record exists.</b> A conforming store never deletes
+	/// a staged row on any other occasion: the row is the only copy of the generation once the material is
+	/// gone, and it is what entitles a superseded executor to record the destruction it performed.
+	/// </para>
 	/// <para>
 	/// <b>The destruction destroys this write's own input, which is why it has to happen first.</b> On every
 	/// backend the framework supports, the generation identifier IS backend material — a key-vault version id,
@@ -406,35 +436,55 @@ public interface IErasureStore
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">
-	/// Thrown when <paramref name="keyHandle"/> or <paramref name="keyGeneration"/> is null or empty.
+	/// Thrown when <paramref name="keyHandle"/>, <paramref name="keyGeneration"/> or
+	/// <paramref name="claimIdentity"/> is null or empty.
 	/// </exception>
 	/// <exception cref="KeyNotFoundException">
 	/// No request with the given <paramref name="requestId"/> exists in this tenant, so there is nothing a
-	/// destruction could be staged against.
+	/// destruction could be staged against. An absent request is an exception on every journal write, never
+	/// a returned value.
 	/// </exception>
-	Task StageKeyDestructionAsync(
+	Task<ErasureJournalWriteOutcome> StageKeyDestructionAsync(
 		Guid requestId,
 		string keyHandle,
 		string keyGeneration,
+		string claimIdentity,
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Gets the generations this request staged for destruction at <paramref name="keyHandle"/>.
+	/// Gets the generations staged for destruction at <paramref name="keyHandle"/> by ANY erasure request of
+	/// the data subject <paramref name="requestId"/> belongs to, in that request's tenant.
 	/// </summary>
-	/// <param name="requestId">The request whose staged intents to read.</param>
+	/// <param name="requestId">
+	/// A request of the data subject whose staged intents to read. It selects the subject and the tenant; it
+	/// does not restrict the answer to its own intents.
+	/// </param>
 	/// <param name="keyHandle">The key handle the intents were staged against.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>
-	/// The staged generations, in no particular order; empty when nothing was staged for this request and
-	/// handle. Never <see langword="null"/>.
+	/// The staged generations, each once, in no particular order; empty when no request of this subject has
+	/// an intent at the handle, or when <paramref name="requestId"/> does not exist in this tenant. Never
+	/// <see langword="null"/>. The answer MAY INCLUDE a generation that is already recorded as destroyed: an
+	/// intent is removed after its record is written, as a separate step that is allowed to fail, so a caller
+	/// must not read membership here as "not yet recorded".
 	/// </returns>
 	/// <remarks>
+	/// <para>
+	/// <b>Scoped to the SUBJECT, not to the request, and the difference decides whether a later erasure can
+	/// finish.</b> A handle one request scheduled for destruction is deleted-but-recoverable when the next
+	/// request of the same subject reaches it: the key lookup reports nothing there, so that request can
+	/// read no generation of its own. If it could not see the earlier request's intent it would have
+	/// nothing to record once the material is gone, and no read of the subject's data under that
+	/// generation could ever report the erasure.
+	/// </para>
+	/// <para>
 	/// This is the recovery read, and it is the ONLY member that may name a staged intent. It exists because a
 	/// pass that destroyed material and then failed before recording it can no longer read the generation from
 	/// the backend — the destruction took it — so the staged row is the only remaining copy. A caller that uses
 	/// an answer here to write a destruction record is asserting that the material is gone, and it owes
 	/// positive evidence of that: this member reports what was STAGED, which is a statement about an intention,
 	/// never about an outcome.
+	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">Thrown when <paramref name="keyHandle"/> is null or empty.</exception>
 	Task<IReadOnlyList<string>> GetStagedKeyGenerationsAsync(
@@ -449,12 +499,24 @@ public interface IErasureStore
 	/// <param name="requestId">The request whose pass destroyed the key.</param>
 	/// <param name="keyHandle">The key handle whose material is now irrecoverable.</param>
 	/// <param name="keyGeneration">
-	/// The generation identifier of the destroyed material. This is the ledger's KEY: a generation is minted
-	/// once and never reused, so one generation is one destruction and a second row for it is a contradiction
-	/// the store refuses. <paramref name="requestId"/> and <paramref name="keyHandle"/> are audit attributes
-	/// and are never part of that key.
+	/// The generation identifier of the destroyed material. The ledger's KEY is the pair
+	/// (<paramref name="keyHandle"/>, <paramref name="keyGeneration"/>): one generation at one handle is one
+	/// destruction, and a second record for the pair is absorbed. <paramref name="requestId"/> is an audit
+	/// attribute and is never part of that key.
+	/// </param>
+	/// <param name="claimIdentity">
+	/// The identity of the claim this caller holds on the request. It decides the ANSWER; it does not alone
+	/// decide whether the record is written (see the remarks).
 	/// </param>
 	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>
+	/// <see cref="ErasureJournalWriteOutcome.Applied"/> when the caller holds the request's claim and the
+	/// destruction is on the ledger, including when it already was; or
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/> when the request no longer carries the caller's
+	/// claim, in which case the caller must stop before it calls the key provider again. On
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/> the record HAS been written if this request staged
+	/// that generation at that handle, and nothing has been written otherwise.
+	/// </returns>
 	/// <remarks>
 	/// <para>
 	/// <b>This exists because "the key is gone" and "we never held it" are different facts with opposite
@@ -471,8 +533,8 @@ public interface IErasureStore
 	/// in the only case that matters.
 	/// </para>
 	/// <para>
-	/// <b>Idempotent on the GENERATION, and appends rather than replaces.</b> Recording a generation already
-	/// recorded is a no-op. Two DIFFERENT generations destroyed at one handle are two destructions and produce
+	/// <b>Idempotent on the (handle, generation) pair, and appends rather than replaces.</b> Recording a pair
+	/// already recorded is a no-op. Two DIFFERENT generations destroyed at one handle are two destructions and produce
 	/// TWO records with their own instants — keying the record on the handle instead would silently drop the
 	/// second, which is a destruction that happened and is not on file.
 	/// </para>
@@ -481,24 +543,96 @@ public interface IErasureStore
 	/// ciphertext can ever report their erasure, so this is required rather than an optional capability.
 	/// </para>
 	/// <para>
-	/// <b>DELIBERATELY OUTSIDE THE CLAIM FENCE, and this is stated rather than left to inference.</b>
-	/// Every attestation write on the request row is refused when the caller's claim has been superseded.
-	/// This one is not, and must never become so. It records a physical act that has ALREADY happened: if
-	/// a superseded caller were refused here, the generation it destroyed would be unreadable forever —
-	/// the destruction took it — so no successor could record it either, and the subject's erasure would
-	/// become permanently unreportable. The sharing across claims is not an oversight: the ledger is keyed
-	/// on the generation, which is minted once and never reused, so two claims recording one generation
-	/// produce a single row idempotently. That is how a retried erasure attests what an earlier pass
-	/// achieved.
+	/// <b>A conforming store can also ANSWER for what it records here.</b> It implements
+	/// <see cref="IKeyDestructionLedger"/>, directly or through <see cref="GetService"/>, over the same
+	/// records. The erasure service never reads the ledger itself, so an erasure-only composition starts
+	/// without one registered; the composition that reads it, the crypto-shredding decrypt path, refuses to
+	/// start when no <see cref="IKeyDestructionLedger"/> is registered. The conformance kit requires the
+	/// capability of every store because a record nothing can read back cannot be verified.
+	/// </para>
+	/// <para>
+	/// <b>THE RECORD IS WRITTEN FOR A STAGED INTENT WHOEVER HOLDS THE CLAIM, AND THE ANSWER STILL STOPS A
+	/// SUPERSEDED CALLER.</b> The statement writes the row when the request carries the caller's claim, OR
+	/// when this request's own staged intent for the pair exists. It answers
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/> whenever the claim does not match, written or not.
+	/// </para>
+	/// <para>
+	/// <b>Why a lost claim must not lose the record.</b> A caller that staged a generation, was told by the
+	/// key provider that it is destroyed, and then lost its claim is the only holder of that answer. A key
+	/// provider that cannot report destruction status afterwards gives the new holder no way to learn it, so
+	/// a refused record here is a destruction no pass can ever put on the ledger, and a request that can
+	/// never complete.
+	/// </para>
+	/// <para>
+	/// <b>What the caller owes in exchange.</b> The staged intent proves this request DECIDED to destroy the
+	/// generation; it does not prove the caller destroyed it. Another claim on the same request can stage a
+	/// NEWER generation at the handle while this caller is between its destruction and its record, so a
+	/// caller must record only generations it read BEFORE its call to the key provider and must never read
+	/// the staged set again after it. Recording a set read afterwards writes a destruction record over live
+	/// material.
+	/// </para>
+	/// <para>
+	/// <b>Why the answer is still fenced.</b> <see cref="ErasureJournalWriteOutcome.ClaimLost"/> is the first
+	/// thing that tells a superseded executor it lost the request after its last staged decision. Without
+	/// it the executor carried on to the next key and destroyed that too.
+	/// </para>
+	/// <para>
+	/// <i>Superseded wording, quoted so a reader who acted on it recognises it: "INSIDE THE CLAIM FENCE, and
+	/// the refusal loses nothing ... the holder of the request records the destruction from the staged row
+	/// once the key provider confirms the material is gone." That holds only for a key provider that can be
+	/// asked afterwards. With one that cannot, the refusal lost the only copy of the answer.</i>
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">
-	/// Thrown when <paramref name="keyHandle"/> or <paramref name="keyGeneration"/> is null or empty.
+	/// Thrown when <paramref name="keyHandle"/>, <paramref name="keyGeneration"/> or
+	/// <paramref name="claimIdentity"/> is null or empty.
 	/// </exception>
-	Task RecordKeyDestroyedAsync(
+	/// <exception cref="KeyNotFoundException">No such request exists in this tenant.</exception>
+	Task<ErasureJournalWriteOutcome> RecordKeyDestroyedAsync(
 		Guid requestId,
 		string keyHandle,
 		string keyGeneration,
+		string claimIdentity,
+		CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Records what this request established about one key handle it enumerated.
+	/// </summary>
+	/// <param name="requestId">The request that enumerated the handle.</param>
+	/// <param name="outcome">The handle and what was established about it.</param>
+	/// <param name="claimIdentity">The identity of the claim this caller holds on the request.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>
+	/// <see cref="ErasureJournalWriteOutcome.Applied"/> when the outcome is on the request's record; or
+	/// <see cref="ErasureJournalWriteOutcome.ClaimLost"/> when the request no longer carries the caller's
+	/// claim, in which case nothing was written.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// <b>One outcome per handle, and the latest stands.</b> A handle recorded as
+	/// <see cref="ErasureHandleDisposition.AwaitingProviderDestruction"/> is recorded again once the key
+	/// provider confirms or the confirmation becomes impossible; <see cref="ErasureStatus.HandleOutcomes"/>
+	/// reports the last one written for each handle.
+	/// </para>
+	/// <para>
+	/// <b>This is what makes a skipped handle visible.</b> An erasure completes only when every handle it
+	/// enumerated is recorded here as <see cref="ErasureHandleDisposition.Destroyed"/> or
+	/// <see cref="ErasureHandleDisposition.Absent"/>, so a handle that was looked at and left with nothing
+	/// recorded keeps the request from completing instead of disappearing from it. That rule is enforced by
+	/// the erasure service, not by the store: a store records what it is given and accepts
+	/// <see cref="RecordCompletionAsync"/> on the claim alone.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="ArgumentNullException">Thrown when <paramref name="outcome"/> is null.</exception>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="claimIdentity"/> is null or empty, or when <paramref name="outcome"/> names
+	/// no handle or states <see cref="ErasureHandleDisposition.NotDetermined"/>.
+	/// </exception>
+	/// <exception cref="KeyNotFoundException">No such request exists in this tenant.</exception>
+	Task<ErasureJournalWriteOutcome> RecordHandleOutcomeAsync(
+		Guid requestId,
+		ErasureHandleOutcome outcome,
+		string claimIdentity,
 		CancellationToken cancellationToken);
 
 	/// <summary>

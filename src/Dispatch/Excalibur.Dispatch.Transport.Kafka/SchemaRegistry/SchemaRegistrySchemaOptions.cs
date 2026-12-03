@@ -42,9 +42,11 @@ public sealed class SchemaRegistrySchemaOptions
 	public SubjectNameStrategy SubjectNameStrategy { get; set; } = SubjectNameStrategy.TopicName;
 
 	/// <summary>
-	/// Gets or sets the custom subject name strategy type, if using a custom implementation.
+	/// Gets or sets the factory for a custom subject name strategy, if using a custom implementation.
 	/// </summary>
-	/// <value>The custom strategy type, or <see langword="null"/> to use the enum-based strategy.</value>
-	[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
-	public Type? CustomSubjectNameStrategyType { get; set; }
+	/// <value>
+	/// The factory that creates the custom strategy, or <see langword="null"/> to use the enum-based strategy.
+	/// A factory rather than a type, so constructing the strategy needs no reflection.
+	/// </value>
+	public Func<ISubjectNameStrategy>? CustomSubjectNameStrategyFactory { get; set; }
 }

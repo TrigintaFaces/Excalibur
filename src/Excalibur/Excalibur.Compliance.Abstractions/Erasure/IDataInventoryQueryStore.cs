@@ -45,6 +45,24 @@ public interface IDataInventoryQueryStore
 		CancellationToken cancellationToken);
 
 	/// <summary>
+	/// Gets all discovered locations for a data subject identified by the HASH the store records it under.
+	/// </summary>
+	/// <param name="dataSubjectIdHash">
+	/// The subject's pseudonymized identifier, as produced by the deployment's data-subject hasher. It is
+	/// compared as-is and never hashed again.
+	/// </param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>List of discovered locations.</returns>
+	/// <remarks>
+	/// The erasure execution path holds only the subject's hash, never the raw identifier. This is the read
+	/// it uses, so a location recorded through <see cref="IDataInventoryStore.RecordDiscoveredLocationAsync"/>
+	/// is reached by erasure.
+	/// </remarks>
+	Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsByHashAsync(
+		string dataSubjectIdHash,
+		CancellationToken cancellationToken);
+
+	/// <summary>
 	/// Gets data map entries for RoPA reporting.
 	/// </summary>
 	/// <param name="tenantId">Optional tenant filter.</param>

@@ -169,14 +169,10 @@ public static class ErasureServiceCollectionExtensions
 		// Deliberately NOT TryAdd. A real legal-hold service already registered would win a TryAdd race
 		// silently, leaving a deployment that asked for "no holds" quietly enforcing them, or the reverse
 		// depending on call order. An explicit declaration should be unambiguous, so this replaces.
+		// The registration IS the declaration. Startup validation asks whether a legal-hold service is
+		// registered and erasure needs one to call, so there is no separate flag to set and no way to
+		// make the declaration without supplying the service that honours it.
 		services.AddScoped<ILegalHoldService, NoLegalHoldsService>();
-
-		// ONE call, BOTH effects, and that is the point rather than a convenience. Declaring "no holds"
-		// has to satisfy two different things -- the startup validator, which asks whether the decision
-		// was made, and the service resolution, which needs something to actually call. Leaving those to
-		// two separate consumer actions means a deployment can do one and not the other, and the half it
-		// is most likely to skip is the one that fails latest.
-		_ = services.Configure<ErasureOptions>(static o => o.OperatesNoLegalHolds = true);
 		return services;
 	}
 
@@ -224,7 +220,10 @@ public static class ErasureServiceCollectionExtensions
 		// default context and the TenantContextOptions binding; TryAdd keeps a host's own context, which the
 		// multi-tenancy composition replaces with the resolver-driven one.
 		_ = services.AddDefaultTenantContext();
-		services.TryAddSingleton<InMemoryDataInventoryStore>();
+		services.TryAddSingleton(sp => new InMemoryDataInventoryStore(
+			sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>(),
+			sp.GetRequiredService<IOptions<Excalibur.Dispatch.TenantContextOptions>>(),
+			sp.GetService<IDataSubjectHasher>()));
 		services.TryAddSingleton<IDataInventoryStore>(sp => sp.GetRequiredService<InMemoryDataInventoryStore>());
 		services.TryAddSingleton<IDataInventoryQueryStore>(sp => sp.GetRequiredService<InMemoryDataInventoryStore>());
 		return services;
@@ -515,8 +514,19 @@ public static class ErasureServiceCollectionExtensions
 			sp.GetServices<IErasureContributor>(),
 			// OPTIONAL: a store with no deployment-wide retention record hands null, and the staleness
 			// gate then passes everything -- correct for a single-process deployment, where no other
-			// instance can hold a view this one is behind.
-			sp.GetService<IErasureRetentionDeclarationLedger>()));
+			// instance can hold a view this one is behind. That is an assumption about the deployment, so
+			// over any store but the in-memory one the gate logs a warning on each erasure that relies on it.
+			sp.GetService<IErasureRetentionDeclarationLedger>(),
+
+			// OPTIONAL, and WIRED HERE because an unwired optional dependency is the same thing as the
+			// feature not existing. This is the sink the erasure writes its audit trail to, and that trail
+			// is the audit-log half of the evidence an erasure verification reads back. A deployment that
+			// registers no audit store hands null: it still destroys keys, writes the destruction ledger and
+			// signs a certificate, and a verification reports the audit-log half as unestablished rather
+			// than assuming it. Requiring one would refuse to start every deployment that performs erasures
+			// without an audit log, which this extension does not register.
+			sp.GetService<IAuditStore>(),
+			sp.GetService<TimeProvider>()));
 
 		services.TryAddScoped<IErasureService>(static sp => sp.GetRequiredService<ErasureService>());
 		services.TryAddScoped<IErasureExecutor>(static sp => sp.GetRequiredService<ErasureService>());
@@ -538,7 +548,8 @@ public static class ErasureServiceCollectionExtensions
 		services.TryAddScoped<IErasureHoldReevaluationProcessor>(static sp => new ErasureHoldReevaluationProcessor(
 			sp.GetRequiredService<IErasureStore>(),
 			sp.GetRequiredService<ILegalHoldService>(),
-			sp.GetRequiredService<ILogger<ErasureHoldReevaluationProcessor>>()));
+			sp.GetRequiredService<ILogger<ErasureHoldReevaluationProcessor>>(),
+			sp.GetService<TimeProvider>()));
 
 		// startup fail-fast: reject an erasure registration that has no data-inventory discovery
 		// source AND no key-shred-only opt-in, so a completion certificate is never issued over unverified

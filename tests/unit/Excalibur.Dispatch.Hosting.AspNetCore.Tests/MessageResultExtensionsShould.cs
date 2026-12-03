@@ -271,6 +271,19 @@ public sealed class MessageResultExtensionsShould : UnitTestBase
 	}
 
 	[Fact]
+	public async Task ToApiResult_ChainFromTheDispatcherAwaitable()
+	{
+		// The dispatcher's typed and untyped awaitables both end in an HTTP result.
+		var typed = await new ValueTask<MessageResult<string>>(new MessageResult<string>("value")).ToApiResult();
+		var untyped = await new ValueTask<IMessageResult>(MessageResult.Success()).ToApiResult();
+		var refused = await new ValueTask<MessageResult<string>>(new MessageResult<string>(MessageResult.Failed<string>("no"))).ToApiResult();
+
+		((IStatusCodeHttpResult)typed).StatusCode.ShouldBe(200);
+		((IStatusCodeHttpResult)untyped).StatusCode.ShouldBe(202);
+		((IStatusCodeHttpResult)refused).StatusCode.ShouldNotBe(200);
+	}
+
+	[Fact]
 	public async Task ToApiResult_ReturnAccepted_WhenSucceeded()
 	{
 		// Arrange

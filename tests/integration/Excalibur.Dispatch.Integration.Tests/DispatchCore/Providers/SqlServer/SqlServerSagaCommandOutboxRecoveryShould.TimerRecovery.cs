@@ -228,11 +228,21 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = budget.Token;
         await InstallTimerReceiver(harness, token);
+        // "tenantA " can no longer be a caller (every tenant door refuses surrounding whitespace). Its saga and timer
+        // authority are authored under a staging tenant and then PLANTED as "tenantA " across every tenant-bearing
+        // table, so tenantA's cancellation still runs against a stored same-saga "tenantA " neighbour: the property is
+        // that tenantA's predicates do not match it (SQL Server pads on '=' unless the length term holds).
+        const string Padded = "tenantA ";
+        var staging = "staging-" + Guid.NewGuid().ToString("N");
         var a = new SqlServerSagaTimeoutStore(harness.Connection, NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant("tenantA"));
-        var b = new SqlServerSagaTimeoutStore(harness.Connection, NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant("tenantA "));
+        var b = new SqlServerSagaTimeoutStore(harness.Connection, NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant(staging));
         var shared = Guid.NewGuid();
+        var paddedReceiver = Receiver(new SqlServerSagaTimeoutStore(harness.Connection,
+            NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant(Padded)));
+        _ = await Should.ThrowAsync<ArgumentException>(async () =>
+            await paddedReceiver.ObserveFenceAsync(new SagaTimerRecoveryDomain(Padded, shared), token));
         var domainA = new SagaTimerRecoveryDomain("tenantA", shared);
-        var domainB = new SagaTimerRecoveryDomain("tenantA ", shared);
+        var domainB = new SagaTimerRecoveryDomain(staging, shared);
         var domainC = new SagaTimerRecoveryDomain("tenantA", Guid.NewGuid());
         var receiverA = Receiver(a);
         var receiverB = Receiver(b);
@@ -246,6 +256,9 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould
         (await receiverB.ApplyAsync(journalB, token)).Outcome.ShouldBe(SagaTimerRecoveryApplyOutcome.Applied);
         (await receiverA.ApplyAsync(journalC, token)).Outcome.ShouldBe(SagaTimerRecoveryApplyOutcome.Applied);
         await Should.ThrowAsync<InvalidOperationException>(() => receiverB.ApplyAsync(journalA, token).AsTask());
+        (await PlantTenantAsync(harness, staging, Padded, token)).ShouldBeGreaterThanOrEqualTo(2,
+            "the neighbour's timeout row and its recovery scope must both be re-stamped");
+        (await CountExactTenantAsync(harness, "dbo.SagaTimeouts", Padded, idB, token)).ShouldBe(1);
         await a.CancelTimeoutAsync(shared.ToString(), idA + " ", token);
         var claims = await a.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, 10, token);
         claims.Count.ShouldBe(3, "a padded opaque timeout ID is not the original ID");
@@ -254,13 +267,59 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould
         var claimC = claims.Single(row => row.Timeout.TimeoutId == idC);
         await a.CancelAllTimeoutsAsync(shared.ToString(), token);
         (await receiverA.IsTimeoutDeliveryCurrentAsync(claimA.OwnedDelivery.ShouldNotBeNull(), token)).ShouldBeFalse();
-        (await receiverB.IsTimeoutDeliveryCurrentAsync(claimB.OwnedDelivery.ShouldNotBeNull(), token)).ShouldBeTrue();
         (await receiverA.IsTimeoutDeliveryCurrentAsync(claimC.OwnedDelivery.ShouldNotBeNull(), token)).ShouldBeTrue();
+        // SAFETY — tenantA's cancel-all of the shared saga left the planted "tenantA " neighbour's timeout in place,
+        // and tenantA cannot retire it. The neighbour is not a caller any more, so its row is observed exactly.
+        _ = claimB.OwnedDelivery.ShouldNotBeNull();
+        (await CountExactTenantAsync(harness, "dbo.SagaTimeouts", Padded, idB, token)).ShouldBe(1);
         (await a.MarkDeliveredAsync(claimB, token)).ShouldBe(SagaTimeoutRetirementOutcome.Superseded);
-        (await b.MarkDeliveredAsync(claimB, token)).ShouldBe(SagaTimeoutRetirementOutcome.Retired);
+        (await CountExactTenantAsync(harness, "dbo.SagaTimeouts", Padded, idB, token)).ShouldBe(1);
         (await a.MarkDeliveredAsync(claimC, token)).ShouldBe(SagaTimeoutRetirementOutcome.Retired);
-        (await harness.Count("dbo.SagaTimeouts", token)).ShouldBe(0);
+        (await harness.Count("dbo.SagaTimeouts", token)).ShouldBe(1, "only the planted neighbour's timeout remains");
     });
+
+    /// <summary>
+    /// Re-stamps every row owned by exactly <paramref name="from"/> to <paramref name="to"/> in every table carrying a
+    /// stored TenantId, recomputing a stored TenantKey hash in the same statement. A tenant with surrounding whitespace
+    /// is refused at every door, so the arms below author its rows under a staging tenant and plant them here.
+    /// </summary>
+    private static async Task<int> PlantTenantAsync(Harness harness, string from, string to, CancellationToken token)
+    {
+        const string Sql = """
+            DECLARE @total INT = 0, @rows INT, @statement NVARCHAR(MAX);
+            DECLARE retag CURSOR LOCAL FAST_FORWARD FOR
+              SELECT N'UPDATE ' + QUOTENAME(s.name) + N'.' + QUOTENAME(t.name) + N' SET TenantId = @To'
+                + CASE WHEN k.column_id IS NOT NULL AND k.is_computed = 0
+                       THEN N', TenantKey = HASHBYTES(''SHA2_256'', CONVERT(VARBINARY(128), @To))' ELSE N'' END
+                + N' WHERE TenantId = @From AND DATALENGTH(TenantId) = DATALENGTH(@From); SET @Rows = @@ROWCOUNT;'
+              FROM sys.tables t
+              JOIN sys.schemas s ON s.schema_id = t.schema_id
+              JOIN sys.columns tc ON tc.object_id = t.object_id AND tc.name = N'TenantId' AND tc.is_computed = 0
+              LEFT JOIN sys.columns k ON k.object_id = t.object_id AND k.name = N'TenantKey';
+            OPEN retag;
+            FETCH NEXT FROM retag INTO @statement;
+            WHILE @@FETCH_STATUS = 0
+            BEGIN
+              EXEC sp_executesql @statement, N'@From NVARCHAR(64), @To NVARCHAR(64), @Rows INT OUTPUT', @From, @To, @rows OUTPUT;
+              SET @total += @rows;
+              FETCH NEXT FROM retag INTO @statement;
+            END;
+            CLOSE retag; DEALLOCATE retag;
+            SELECT @total;
+            """;
+        await using var connection = new SqlConnection(harness.Connection);
+        return await connection.ExecuteScalarAsync<int>(new CommandDefinition(Sql, new { From = from, To = to }, cancellationToken: token));
+    }
+
+    private static async Task<int> CountExactTenantAsync(Harness harness, string table, string tenant, string timeoutId, CancellationToken token)
+    {
+        await using var connection = new SqlConnection(harness.Connection);
+#pragma warning disable CA2100 // The table name is a literal supplied by the arm; every value is a parameter.
+        return await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT COUNT(*) FROM " + table + " WHERE TenantId = @Tenant AND DATALENGTH(TenantId) = DATALENGTH(@Tenant) AND TimeoutId = @TimeoutId",
+            new { Tenant = tenant, TimeoutId = timeoutId }, cancellationToken: token));
+#pragma warning restore CA2100
+    }
 
     private sealed class ReceiverTenant(string tenant) : ITenantContext
     {

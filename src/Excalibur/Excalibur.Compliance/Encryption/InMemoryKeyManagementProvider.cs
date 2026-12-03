@@ -28,11 +28,12 @@ namespace Excalibur.Compliance.Encryption;
 /// </list>
 /// </para>
 /// </remarks>
-public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvider, IKeyManagementAdmin, IKeyMaterialProvider, IKeyDestructionStatusProvider, IDisposable
+public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvider, IKeyManagementAdmin, IKeyMaterialProvider, IKeyDestructionStatusProvider, IKeyGenerationDestructionStatusProvider, IDisposable
 {
 	private const int KeySizeBytes = 32; // AES-256
 
 	private readonly ConcurrentDictionary<string, KeyEntry> _keys = new();
+	private readonly TimeProvider _timeProvider;
 	private readonly ILogger<InMemoryKeyManagementProvider> _logger;
 	private readonly InMemoryKeyManagementOptions _options;
 	private readonly Lazy<KeyMetadata?> _defaultKeyLazy;
@@ -43,10 +44,13 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 	/// </summary>
 	/// <param name="logger">The logger for diagnostics.</param>
 	/// <param name="options">Optional configuration options.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public InMemoryKeyManagementProvider(
 		ILogger<InMemoryKeyManagementProvider> logger,
-		InMemoryKeyManagementOptions? options = null)
+		InMemoryKeyManagementOptions? options = null,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options ?? new InMemoryKeyManagementOptions();
 
@@ -242,11 +246,11 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 			}
 
 			LogKeyDestroyed(keyId);
-			return Task.FromResult(KeyDestructionOutcome.CompletedAt(DateTimeOffset.UtcNow));
+			return Task.FromResult(KeyDestructionOutcome.CompletedAt(_timeProvider.GetUtcNow()));
 		}
 
 		// Mark all versions as pending destruction with scheduled deletion — recoverable until the window elapses.
-		var irreversibleAt = DateTimeOffset.UtcNow.AddDays(retentionDays);
+		var irreversibleAt = _timeProvider.GetUtcNow().AddDays(retentionDays);
 		foreach (var versionEntry in keyEntry.Versions.Values)
 		{
 			versionEntry.Status = KeyStatus.PendingDestruction;
@@ -271,6 +275,25 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 
 		return Task.FromResult(
 			!_keys.TryGetValue(keyId, out var keyEntry)
+			|| keyEntry.Versions.Values.All(static v => v.Status == KeyStatus.Destroyed && v.KeyMaterial is null));
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// This provider keeps one entry per handle and one generation per entry, and an entry is replaced only
+	/// after its predecessor was removed with every version's material zeroed. So a generation is still held
+	/// exactly when the handle's present entry carries it and some version of it still has material; a handle
+	/// re-provisioned since holds a different generation and says nothing about the earlier one.
+	/// </remarks>
+	public Task<bool> IsGenerationDestroyedAsync(string keyId, string keyGeneration, CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		ArgumentException.ThrowIfNullOrEmpty(keyId);
+		ArgumentException.ThrowIfNullOrEmpty(keyGeneration);
+
+		return Task.FromResult(
+			!_keys.TryGetValue(keyId, out var keyEntry)
+			|| !string.Equals(keyEntry.Generation.ToString(), keyGeneration, StringComparison.Ordinal)
 			|| keyEntry.Versions.Values.All(static v => v.Status == KeyStatus.Destroyed && v.KeyMaterial is null));
 	}
 
@@ -348,7 +371,7 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 				if (versionEntry.Status == KeyStatus.Active)
 				{
 					// Check expiration
-					if (versionEntry.ExpiresAt.HasValue && versionEntry.ExpiresAt.Value <= DateTimeOffset.UtcNow)
+					if (versionEntry.ExpiresAt.HasValue && versionEntry.ExpiresAt.Value <= _timeProvider.GetUtcNow())
 					{
 						continue;
 					}
@@ -480,7 +503,7 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 		return true;
 	}
 
-	private static KeyVersionEntry CreateVersionEntry(DateTimeOffset? expiresAt)
+	private KeyVersionEntry CreateVersionEntry(DateTimeOffset? expiresAt)
 	{
 		var keyMaterial = new byte[KeySizeBytes];
 		RandomNumberGenerator.Fill(keyMaterial);
@@ -489,7 +512,7 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 		{
 			KeyMaterial = keyMaterial,
 			Status = KeyStatus.Active,
-			CreatedAt = DateTimeOffset.UtcNow,
+			CreatedAt = _timeProvider.GetUtcNow(),
 			ExpiresAt = expiresAt,
 			IsFipsCompliant = CryptoConfig.AllowOnlyFipsAlgorithms
 		};
@@ -570,7 +593,7 @@ public sealed partial class InMemoryKeyManagementProvider : IKeyManagementProvid
 				{
 					previousKeyMetadata = CreateMetadata(existingEntry, currentVersion, currentVersionEntry);
 					currentVersionEntry.Status = KeyStatus.DecryptOnly;
-					currentVersionEntry.RotatedAt = DateTimeOffset.UtcNow;
+					currentVersionEntry.RotatedAt = _timeProvider.GetUtcNow();
 				}
 
 				// Create new version

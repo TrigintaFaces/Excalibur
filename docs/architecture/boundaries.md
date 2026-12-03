@@ -366,7 +366,7 @@ If `Excalibur.Dispatch` references `System.Text.Json`:
    public static IServiceCollection AddExcaliburPatterns(this IServiceCollection services)
    {
        // Register concrete implementation from Excalibur.Dispatch.Patterns
-       services.AddDispatchPatterns(); // This brings in concrete types
+       services.AddDispatchHandlers(); // This brings in concrete types
 
        // Excalibur code only references ICommandDispatcher, IQueryHandler, etc.
        return services;

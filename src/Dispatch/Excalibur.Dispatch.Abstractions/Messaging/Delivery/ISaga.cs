@@ -19,7 +19,8 @@ namespace Excalibur.Dispatch.Messaging;
 /// <item>Eventual consistency acceptable</item>
 /// </list>
 /// <para><strong>Alternatives:</strong> For step-based orchestration with explicit compensation logic,
-/// use <c>ISaga{TSagaData}</c> from the Excalibur.Saga.Abstractions package instead.</para>
+/// derive from <c>SagaBase&lt;TSagaState&gt;</c> in the Excalibur.Saga package: declare the steps and their
+/// compensating actions on its methods and run them with <c>RunStepsAsync</c>.</para>
 /// <para><strong>Examples:</strong> Order fulfillment workflows, user onboarding journeys, multi-tenant provisioning processes.</para>
 /// <para>The saga pattern implements process management in distributed systems, handling both success and failure scenarios through compensating
 /// actions. Sagas maintain their own state and can span multiple bounded contexts or microservices.</para>

@@ -3,6 +3,8 @@
 
 using Excalibur.Security;
 
+using Excalibur.Dispatch.Resilience;
+
 namespace Excalibur.Dispatch.Security.Tests.Security.RateLimiting;
 
 /// <summary>

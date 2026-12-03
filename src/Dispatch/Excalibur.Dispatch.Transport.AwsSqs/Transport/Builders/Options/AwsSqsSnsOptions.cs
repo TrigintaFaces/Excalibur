@@ -200,8 +200,10 @@ public sealed class AwsSqsFilterPolicyOptions
 	/// Converts the filter policy to AWS JSON format.
 	/// </summary>
 	/// <returns>The filter policy as a JSON string.</returns>
-	[RequiresUnreferencedCode("Uses untyped JsonSerializer.Serialize with Dictionary<string, object> which requires runtime type metadata for polymorphic values.")]
-	[RequiresDynamicCode("Uses untyped JsonSerializer.Serialize which may require dynamic code generation for polymorphic serialization.")]
+	/// <remarks>
+	/// Written with <see cref="System.Text.Json.Utf8JsonWriter"/>, so it needs no reflection: condition values
+	/// are strings, booleans, numbers and lists of them, and any other value is written as its string form.
+	/// </remarks>
 	public string ToJson()
 	{
 		// Use System.Text.Json for serialization
@@ -219,7 +221,66 @@ public sealed class AwsSqsFilterPolicyOptions
 			policy[attribute] = values;
 		}
 
-		return System.Text.Json.JsonSerializer.Serialize(policy);
+		var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+		using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+		{
+			WriteValue(writer, policy);
+		}
+
+		return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+	}
+
+	private static void WriteValue(System.Text.Json.Utf8JsonWriter writer, object? value)
+	{
+		switch (value)
+		{
+			case null:
+				writer.WriteNullValue();
+				break;
+			case string text:
+				writer.WriteStringValue(text);
+				break;
+			case bool flag:
+				writer.WriteBooleanValue(flag);
+				break;
+			case int number:
+				writer.WriteNumberValue(number);
+				break;
+			case long number:
+				writer.WriteNumberValue(number);
+				break;
+			case double number:
+				writer.WriteNumberValue(number);
+				break;
+			case float number:
+				writer.WriteNumberValue(number);
+				break;
+			case decimal number:
+				writer.WriteNumberValue(number);
+				break;
+			case IEnumerable<KeyValuePair<string, object>> map:
+				writer.WriteStartObject();
+				foreach (var (key, item) in map)
+				{
+					writer.WritePropertyName(key);
+					WriteValue(writer, item);
+				}
+
+				writer.WriteEndObject();
+				break;
+			case System.Collections.IEnumerable items:
+				writer.WriteStartArray();
+				foreach (var item in items)
+				{
+					WriteValue(writer, item);
+				}
+
+				writer.WriteEndArray();
+				break;
+			default:
+				writer.WriteStringValue(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture));
+				break;
+		}
 	}
 }
 

@@ -11,12 +11,12 @@ namespace Excalibur.Dispatch.Tests.Validation;
 public sealed class ContextValidationResultShould
 {
 	[Fact]
-	public void DefaultConstructor_SetValidToTrue()
+	public void Success_CarriesNoReasonFieldsOrDetails()
 	{
 		var lowerBound = DateTimeOffset.UtcNow;
 
 		// Act
-		var result = new ContextValidationResult();
+		var result = ContextValidationResult.Success();
 		var upperBound = DateTimeOffset.UtcNow;
 
 		// Assert
@@ -135,16 +135,21 @@ public sealed class ContextValidationResultShould
 	}
 
 	[Fact]
-	public void Details_CanAddEntries()
+	public void FailureWithDetails_CarriesTheDetailsItWasGiven()
 	{
-		// Arrange
-		var result = new ContextValidationResult();
-
 		// Act
-		result.Details["key1"] = "value1";
-		result.Details["key2"] = 42;
+		var result = ContextValidationResult.FailureWithDetails(
+			"Corrupted fields detected",
+			missingFields: null,
+			corruptedFields: ["TraceParent"],
+			new Dictionary<string, object?>(StringComparer.Ordinal) { ["key1"] = "value1", ["key2"] = 42 },
+			ValidationSeverity.Warning);
 
 		// Assert
+		result.IsValid.ShouldBeFalse();
+		result.Severity.ShouldBe(ValidationSeverity.Warning);
+		result.CorruptedFields.ShouldBe(["TraceParent"]);
+		result.MissingFields.ShouldBeEmpty();
 		result.Details.Count.ShouldBe(2);
 		result.Details["key1"].ShouldBe("value1");
 		result.Details["key2"].ShouldBe(42);

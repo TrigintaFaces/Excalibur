@@ -170,6 +170,41 @@ public sealed class AzureLogicAppsJobProviderShould
 	}
 
 	[Fact]
+	public async Task ApplyTheConfiguredTagsToTheWorkflowItCreates()
+	{
+		LogicWorkflowData? sent = null;
+		var armClient = A.Fake<IArmClientSeam>();
+		_ = A.CallTo(() => armClient.CreateOrUpdateWorkflowAsync(
+				A<string>._, A<string>._, A<LogicWorkflowData>._, A<CancellationToken>._))
+			.Invokes((string _, string _, LogicWorkflowData data, CancellationToken _) => sent = data);
+		var options = CreateOptions();
+		options.Tags["cost-center"] = "ops";
+		var provider = new AzureLogicAppsJobProvider(armClient, Opt(options), A.Fake<ILogger<AzureLogicAppsJobProvider>>());
+
+		await provider.ScheduleJobAsync<TestBackgroundJob>("sync-orders", "*/5 * * * *", CancellationToken.None);
+
+		sent.ShouldNotBeNull();
+		sent.Tags.TryGetValue("cost-center", out var costCenter).ShouldBeTrue("the configured tag was not sent with the workflow");
+		costCenter.ShouldBe("ops");
+	}
+
+	[Fact]
+	public async Task SendNoTagsWhenNoneAreConfigured()
+	{
+		LogicWorkflowData? sent = null;
+		var armClient = A.Fake<IArmClientSeam>();
+		_ = A.CallTo(() => armClient.CreateOrUpdateWorkflowAsync(
+				A<string>._, A<string>._, A<LogicWorkflowData>._, A<CancellationToken>._))
+			.Invokes((string _, string _, LogicWorkflowData data, CancellationToken _) => sent = data);
+		var provider = new AzureLogicAppsJobProvider(armClient, Opt(CreateOptions()), A.Fake<ILogger<AzureLogicAppsJobProvider>>());
+
+		await provider.ScheduleJobAsync<TestBackgroundJob>("sync-orders", "*/5 * * * *", CancellationToken.None);
+
+		sent.ShouldNotBeNull();
+		sent.Tags.Count.ShouldBe(0);
+	}
+
+	[Fact]
 	public async Task RethrowWhenScheduleSeamCallFails()
 	{
 		var armClient = A.Fake<IArmClientSeam>();

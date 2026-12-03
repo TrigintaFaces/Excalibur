@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Application.Requests;
 using Excalibur.Application.Requests.Commands;
 using Excalibur.EventSourcing;
@@ -66,7 +67,7 @@ public sealed class CreateOrderHandler : ICommandHandler<CreateOrderCommand, Gui
 	}
 
 	/// <inheritdoc />
-	public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -93,7 +94,7 @@ public sealed class AppendOrderNotesHandler : ICommandHandler<AppendOrderNotesCo
 	}
 
 	/// <inheritdoc />
-	public async Task<int> HandleAsync(AppendOrderNotesCommand action, CancellationToken cancellationToken)
+	public async ValueTask<int> HandleAsync(AppendOrderNotesCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(action.Count);

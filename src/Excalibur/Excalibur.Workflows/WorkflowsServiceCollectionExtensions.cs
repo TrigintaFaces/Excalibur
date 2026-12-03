@@ -99,14 +99,17 @@ public static class WorkflowsServiceCollectionExtensions
     /// <summary>
     /// Registers version 1 of a durable workflow body under the given name.
     /// </summary>
+    /// <typeparam name="TInput">The workflow input type. It must be covered by the payload resolver: a resumed instance reads its journaled input back as this type.</typeparam>
+    /// <typeparam name="TResult">The workflow result type.</typeparam>
     /// <param name="services">The service collection.</param>
     /// <param name="name">The workflow name used to start and journal instances.</param>
     /// <param name="body">The workflow body, whose only legal non-determinism flows through its context.</param>
     /// <returns>The same service collection, for chaining.</returns>
-    public static IServiceCollection AddWorkflow(
+    public static IServiceCollection AddWorkflow<TInput, TResult>(
         this IServiceCollection services,
         string name,
-        WorkflowBody body) =>
+        WorkflowBody<TInput, TResult> body)
+        where TInput : notnull =>
         services.AddWorkflow(name, version: 1, body);
 
     /// <summary>
@@ -114,23 +117,33 @@ public static class WorkflowsServiceCollectionExtensions
     /// versions of one name may be registered together: new instances bind the latest version, while
     /// in-flight instances continue to replay against the version they started on.
     /// </summary>
+    /// <remarks>
+    /// The registration is typed because an instance is resumed by a worker that has only its journal: the
+    /// input type is what the journaled input is read back as, through the payload resolver, with no
+    /// reflection over a stored type name.
+    /// </remarks>
+    /// <typeparam name="TInput">The workflow input type. It must be covered by the payload resolver.</typeparam>
+    /// <typeparam name="TResult">The workflow result type.</typeparam>
     /// <param name="services">The service collection.</param>
     /// <param name="name">The workflow name used to start and journal instances.</param>
     /// <param name="version">The definition version. Versions start at 1.</param>
     /// <param name="body">The workflow body, whose only legal non-determinism flows through its context.</param>
     /// <returns>The same service collection, for chaining.</returns>
-    public static IServiceCollection AddWorkflow(
+    public static IServiceCollection AddWorkflow<TInput, TResult>(
         this IServiceCollection services,
         string name,
         int version,
-        WorkflowBody body)
+        WorkflowBody<TInput, TResult> body)
+        where TInput : notnull
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentOutOfRangeException.ThrowIfLessThan(version, 1);
         ArgumentNullException.ThrowIfNull(body);
 
-        services.AddSingleton(new WorkflowDescriptor(name, version, body));
+        ErasedWorkflowBody erased = async (context, input, cancellationToken) =>
+            await body(context, (TInput)input, cancellationToken).ConfigureAwait(false);
+        services.AddSingleton(new WorkflowDescriptor(name, version, erased, typeof(TInput)));
         return services;
     }
 
@@ -144,26 +157,50 @@ public static class WorkflowsServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="name">The activity name referenced from a workflow body.</param>
     /// <returns>The same service collection, for chaining.</returns>
+    /// <remarks>The activity is attempted once: its first failure is terminal.</remarks>
     public static IServiceCollection AddActivity<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TActivity,
         TInput,
         TOutput>(
         this IServiceCollection services,
         string name)
+        where TActivity : class, IActivity<TInput, TOutput> =>
+        services.AddActivity<TActivity, TInput, TOutput>(name, ActivityRetryPolicy.None);
+
+    /// <summary>
+    /// Registers an at-least-once activity under the given name with a retry policy. The activity type is
+    /// resolved from the service provider on each invocation.
+    /// </summary>
+    /// <typeparam name="TActivity">The activity implementation type.</typeparam>
+    /// <typeparam name="TInput">The activity input type.</typeparam>
+    /// <typeparam name="TOutput">The activity output type.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="name">The activity name referenced from a workflow body.</param>
+    /// <param name="retryPolicy">How often, and how far apart, a failing activity is attempted.</param>
+    /// <returns>The same service collection, for chaining.</returns>
+    public static IServiceCollection AddActivity<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TActivity,
+        TInput,
+        TOutput>(
+        this IServiceCollection services,
+        string name,
+        ActivityRetryPolicy retryPolicy)
         where TActivity : class, IActivity<TInput, TOutput>
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(retryPolicy);
+        retryPolicy.Validate();
 
         services.TryAddTransient<TActivity>();
 
-        ActivityInvoker invoker = async (serviceProvider, input, cancellationToken) =>
+        ActivityInvoker invoker = async (serviceProvider, input, context, cancellationToken) =>
         {
             var activity = serviceProvider.GetRequiredService<TActivity>();
-            return await activity.ExecuteAsync((TInput)input, cancellationToken).ConfigureAwait(false);
+            return await activity.ExecuteAsync((TInput)input, context, cancellationToken).ConfigureAwait(false);
         };
 
-        services.AddSingleton(new ActivityDescriptor(name, invoker));
+        services.AddSingleton(new ActivityDescriptor(name, invoker, retryPolicy));
         return services;
     }
 
@@ -207,10 +244,27 @@ public static class WorkflowsServiceCollectionExtensions
 
     private static IServiceCollection AddCoreServices(IServiceCollection services)
     {
+        // A workflow IS its journal, so a store that cannot replay cannot host workflows at all. Refuse at
+        // startup, naming the registration that fixes it, rather than letting the consumer's FIRST workflow
+        // throw NotSupportedException from inside LoadHistoryAsync. Registered on the core path because the
+        // requirement is unconditional: it holds for every workflow registration, not an opt-in subset.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, WorkflowReplayPrerequisiteValidator>());
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, WorkflowReplayPrerequisiteValidator>());
+
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<WorkflowRegistry>();
         services.TryAddSingleton<ActivityRegistry>();
-        services.TryAddSingleton<WorkflowSignalNotifier>();
+        services.TryAddSingleton<WorkflowWorkerIdentity>();
+
+        // One semantics on every host: without a durable index the driver runs over an in-process one, so
+        // a test and a production host suspend, wake and resume the same way.
+        services.TryAddSingleton<InMemoryWorkflowInstanceIndex>();
+        services.TryAddSingleton<IWorkflowInstanceIndex>(static sp => sp.GetRequiredService<InMemoryWorkflowInstanceIndex>());
+        services.TryAddSingleton<IWorkflowStoreAdmin>(static sp => sp.GetRequiredService<InMemoryWorkflowInstanceIndex>());
+        services.TryAddSingleton<IWorkflowResumer, WorkflowResumer>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, WorkflowResumptionService>());
 
         // TryAdd, so a host that established its own tenancy keeps it and a single-tenant host still gets a
         // context. The in-process inbox's constructor requires ITenantContext — the tenant term is part of
@@ -226,7 +280,14 @@ public static class WorkflowsServiceCollectionExtensions
         _ = services.AddTenantAwareStore<IWorkflowSignalInbox, InMemoryWorkflowSignalInbox>();
         services.TryAddSingleton<IWorkflowSignalInbox>(
             static sp => sp.GetRequiredService<InMemoryWorkflowSignalInbox>());
-        services.TryAddScoped<IWorkflowExecutor, WorkflowExecutor>();
+        // One encoder per host: it carries the host's serializer and type-info resolver, and building one
+        // is the cost of its serializer options, which must not be paid per episode.
+        services.TryAddSingleton(static sp => new Excalibur.EventSourcing.EventDataEncoder(
+            sp.GetRequiredService<Excalibur.Dispatch.IEventSerializer>(),
+            sp.GetKeyedService<IJsonTypeInfoResolver>(Excalibur.Dispatch.EventSerializationDefaults.TypeInfoResolverServiceKey)));
+        services.TryAddScoped<WorkflowExecutor>();
+        services.TryAddScoped<IWorkflowExecutor>(static sp => sp.GetRequiredService<WorkflowExecutor>());
+        services.TryAddScoped<IWorkflowInstanceControl>(static sp => sp.GetRequiredService<WorkflowExecutor>());
 
         services.AddOptions<WorkflowOptions>().ValidateOnStart();
         services.TryAddEnumerable(

@@ -261,7 +261,7 @@ public class TracingEventStore : IEventStore
     public async ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,
         long expectedVersion,
         CancellationToken cancellationToken)
     {
@@ -481,13 +481,14 @@ app.Run();
 ### Structured Logging
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly ILogger<CreateOrderHandler> _logger;
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         _logger.LogInformation(

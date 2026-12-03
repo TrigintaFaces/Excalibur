@@ -255,6 +255,10 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 	public async Task Not_attest_completion_over_data_written_while_the_erasure_ran()
 	{
 		await using var stack = new HonestCertificateStack(writeDuringErasure: true);
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
 
 		var outcome = await stack.EraseAsync();
 
@@ -290,6 +294,10 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 	public async Task Distinguish_a_concurrent_write_from_a_partial_failure()
 	{
 		await using var stack = new HonestCertificateStack(writeDuringErasure: true);
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
 
 		var outcome = await stack.EraseAsync();
 
@@ -301,6 +309,110 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 
 		outcome.Certificate.Signature.ShouldNotBeNullOrWhiteSpace(
 			"the destruction happened, so the evidence is owed here too");
+	}
+
+	/// <summary>
+	/// SAFETY: a run superseded before it records "completed except for concurrent writes" leaves no
+	/// certificate for that outcome.
+	/// </summary>
+	/// <remarks>
+	/// RED input: the certificate was written before the fenced status write, so a run that lost its claim
+	/// between them left a signed certificate for a request another instance held.
+	/// </remarks>
+	[Fact]
+	public async Task Leave_no_certificate_when_superseded_before_recording_a_concurrent_write_outcome()
+	{
+		await using var stack = new HonestCertificateStack(writeDuringErasure: true);
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
+		string? supersedingClaim = null;
+		stack.ClaimDuration = TimeSpan.Zero;
+		stack.DecorateStore = inner =>
+		{
+			var store = A.Fake<IErasureStore>(o => o.Wrapping(inner));
+			A.CallTo(() => store.UpdateStatusAsync(
+					A<Guid>._, ErasureRequestStatus.CompletedExceptConcurrentWrites, A<ErasureRequestStatus?>._,
+					A<string?>._, A<string?>._, A<CancellationToken>._))
+				.ReturnsLazily(async (Guid id, ErasureRequestStatus status, ErasureRequestStatus? expected, string? error, string? claim, CancellationToken ct) =>
+				{
+					// The run's claim has already lapsed (zero duration), so another instance can take it over here.
+					var takeover = await inner.ClaimForExecutionAsync(id, ErasureRequestStatus.InProgress, TimeSpan.FromMinutes(15), ct);
+					supersedingClaim = takeover.ClaimIdentity;
+					return await inner.UpdateStatusAsync(id, status, expected, error, claim, ct);
+				});
+			return store;
+		};
+
+		var (status, certificate) = await stack.EraseAndReadAsync();
+
+		supersedingClaim.ShouldNotBeNull("the premise: the run must have reached the concurrent-write outcome and been superseded");
+		status.ShouldBe(ErasureRequestStatus.InProgress);
+		certificate.ShouldBeNull("a superseded run must not leave a certificate for an outcome it did not record");
+	}
+
+	/// <summary>
+	/// With the subject seal, a write made while the contributors ran is destroyed by the sealed final pass, and
+	/// the erasure then completes over nothing live.
+	/// </summary>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Destroy_under_the_seal_what_was_written_while_it_ran_and_then_complete(bool atANewHandle)
+	{
+		await using var stack = new HonestCertificateStack(
+			writeDuringErasure: !atANewHandle, writeANewClassDuringErasure: atANewHandle);
+
+		var outcome = await stack.EraseAsync();
+
+		outcome.Status.ShouldBe(
+			ErasureRequestStatus.Completed,
+			"the write landed while the subject was unsealed, so its key was validated and is live; the final "
+			+ "sealed pass must destroy it and complete. What the erasure reported instead: " + outcome.Detail);
+
+		(await stack.LiveHandlesAsync(stack.LastRequestId)).ShouldBeEmpty(
+			"a completion recorded while a key of this data subject still holds material is a certificate over "
+			+ "live personal data");
+	}
+
+	/// <summary>
+	/// The seal is used only when the store that holds it is the mint ledger the service was given. With any
+	/// other ledger the service enumerates through that ledger and reports a write made during the erasure;
+	/// it does not seal against a mint table the writers may never touch and then certify.
+	/// </summary>
+	[Fact]
+	public async Task Report_a_write_made_during_the_erasure_when_the_mint_ledger_is_not_the_store_that_seals()
+	{
+		await using var stack = new HonestCertificateStack(writeANewClassDuringErasure: true);
+		stack.LedgerApartFromTheStore = true;
+
+		var outcome = await stack.EraseAsync();
+
+		outcome.Status.ShouldBe(
+			ErasureRequestStatus.CompletedExceptConcurrentWrites,
+			"the service was handed a mint ledger that is not the sealing store, so the seal protects nothing "
+			+ "the writers do. It must fall back to detecting the write and naming the handle. What the erasure "
+			+ "reported instead: " + outcome.Detail);
+	}
+
+	/// <summary>
+	/// With the subject seal, an intent whose writer never finished is abandoned by the erasure and no longer
+	/// withholds its completion.
+	/// </summary>
+	[Fact]
+	public async Task Complete_under_the_seal_over_an_intent_whose_writer_never_finished()
+	{
+		await using var stack = new HonestCertificateStack();
+
+		stack.LeaveAMintPendingDuringTheErasure();
+
+		var outcome = await stack.EraseAsync();
+
+		outcome.Status.ShouldBe(
+			ErasureRequestStatus.Completed,
+			"an intent with no writer behind it used to make its data subject uncompletable for ever. What the "
+			+ "erasure reported instead: " + outcome.Detail);
 	}
 
 	/// <summary>
@@ -352,6 +464,10 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 	public async Task Not_attest_completion_while_a_mint_is_still_pending()
 	{
 		await using var stack = new HonestCertificateStack();
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
 
 		stack.LeaveAMintPendingDuringTheErasure();
 
@@ -406,6 +522,10 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 	public async Task Not_attest_completion_when_a_handle_it_found_empty_is_minted_before_the_attestation()
 	{
 		await using var stack = new HonestCertificateStack();
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
 
 		stack.CompleteAPendingMintDuringTheErasure();
 
@@ -455,6 +575,10 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 	public async Task Not_attest_completion_when_a_write_lands_at_a_handle_it_never_enumerated()
 	{
 		await using var stack = new HonestCertificateStack(writeANewClassDuringErasure: true);
+		// A store that presents no subject seal: the erasure cannot exclude a write, so it detects and
+		// reports one. With the seal the same write is destroyed and the erasure completes; see the
+		// arms named for the seal below.
+		stack.WithoutSubjectSeal = true;
 
 		var outcome = await stack.EraseAsync();
 
@@ -623,6 +747,7 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 				TestContext.Current.CancellationToken);
 
 			var requestId = await GivenAnErasureAsync();
+			LastRequestId = requestId;
 
 			if (_completePendingMintDuringErasure)
 			{
@@ -645,6 +770,12 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 			status.ShouldNotBeNull("every arm here reads the outcome the store recorded; it must have recorded");
 
 			var certificate = await Store.GetCertificateAsync(requestId, TestContext.Current.CancellationToken);
+			_lastRead = (status!.Status, certificate);
+			if (_readOnly)
+			{
+				return default!;
+			}
+
 			certificate.ShouldNotBeNull(
 				"the certificate is ALWAYS owed: the destruction is irreversible, so a consumer left without "
 				+ "one has an act performed and no evidence of it");
@@ -659,9 +790,25 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 		public async ValueTask DisposeAsync() => await _provider.DisposeAsync();
 
 		private bool _pendingMintDuringErasure;
+		private bool _readOnly;
+		private (ErasureRequestStatus Status, ErasureCertificate? Certificate) _lastRead;
+
+		/// <summary>Runs the erasure and returns what the store holds, without requiring a certificate.</summary>
+		internal async Task<(ErasureRequestStatus Status, ErasureCertificate? Certificate)> EraseAndReadAsync()
+		{
+			_readOnly = true;
+			_ = await EraseAsync();
+			return _lastRead;
+		}
 		private bool _completePendingMintDuringErasure;
 
 		private InMemoryErasureStore Store => _provider.GetRequiredService<InMemoryErasureStore>();
+
+		/// <summary>Wraps the store the erasure service writes through; reads still go to the store itself.</summary>
+		internal Func<InMemoryErasureStore, IErasureStore>? DecorateStore { get; set; }
+
+		/// <summary>Overrides how long the erasure service's execution claim lasts.</summary>
+		internal TimeSpan? ClaimDuration { get; set; }
 
 		/// <summary>
 		/// Arranges for an unconfirmed mint-ledger row to exist when the erasure enumerates.
@@ -749,7 +896,7 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 				TestContext.Current.CancellationToken);
 
 			A.CallTo(() => _legalHolds.CheckHoldsAsync(
-					A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+					A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 				.Returns(Task.FromResult(
 					new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
@@ -788,13 +935,64 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 			return blind;
 		}
 
+		internal bool WithoutSubjectSeal { get; set; }
+
+		/// <summary>Hands the service a mint ledger that is not the store holding the seal.</summary>
+		internal bool LedgerApartFromTheStore { get; set; }
+
+		private sealed class ApartLedger(IKeyMintLedger inner) : IKeyMintLedger
+		{
+			public bool IsDurable => inner.IsDurable;
+
+			public Task<long> RecordMintIntentAsync(string keyHandle, TenantId tenantId, string dataSubjectIdHash, CancellationToken cancellationToken) =>
+				inner.RecordMintIntentAsync(keyHandle, tenantId, dataSubjectIdHash, cancellationToken);
+
+			public Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken) =>
+				inner.MarkMintedAsync(keyHandle, sealEpoch, cancellationToken);
+
+			public Task<MintLedgerSnapshot> ListHandlesAsync(TenantId tenantId, string dataSubjectIdHash, CancellationToken cancellationToken) =>
+				inner.ListHandlesAsync(tenantId, dataSubjectIdHash, cancellationToken);
+		}
+
+		private IErasureStore StoreForService()
+		{
+			var store = DecorateStore?.Invoke(Store) ?? Store;
+
+			return WithoutSubjectSeal
+				? (ReferenceEquals(store, Store) ? A.Fake<IErasureStore>(o => o.Wrapping(Store)) : store).HidingTheSubjectSeal()
+				: store;
+		}
+
+		/// <summary>The subject's key handles that hold live material now, deliberately retained ones excluded.</summary>
+		internal async Task<IReadOnlyList<string>> LiveHandlesAsync(Guid requestId)
+		{
+			var status = await Store.GetStatusAsync(requestId, TestContext.Current.CancellationToken);
+			var ledger = await ((IKeyMintLedger)Store).ListHandlesAsync(
+				new TenantId(status!.TenantId!), status.DataSubjectIdHash, TestContext.Current.CancellationToken);
+			var keys = _provider.GetRequiredService<IKeyManagementProvider>();
+			var live = new List<string>();
+
+			foreach (var handle in ledger.All)
+			{
+				if (await keys.GetKeyAsync(handle, TestContext.Current.CancellationToken) is not null)
+				{
+					live.Add(handle);
+				}
+			}
+
+			return live;
+		}
+
+		internal Guid LastRequestId { get; private set; }
+
 		private ErasureService NewService() =>
-			new(Store,
+			new(StoreForService(),
 				KeyAdmin(),
 				Microsoft.Extensions.Options.Options.Create(new ErasureOptions
 				{
 					KeyShredOnlyErasure = true,
 					Retention = new ErasureRetentionOptions { SigningKey = _signingKey },
+					Execution = { ClaimDuration = ClaimDuration ?? new ErasureOptions().Execution.ClaimDuration },
 				}),
 				NullLogger<ErasureService>.Instance,
 				_provider.GetRequiredService<IDataSubjectHasher>(),
@@ -813,7 +1011,7 @@ public sealed class ACertificateAssertsOnlyWhatTheErasureEstablishedShould
 				// THE SAME INSTANCE as the destruction ledger and the erasure store, deliberately: the
 				// production registration resolves all three from one store, so a separate mint ledger
 				// here would let these arms pass against a composition the framework cannot produce.
-				Store,
+				LedgerApartFromTheStore ? new ApartLedger(Store) : Store,
 				[
 					new RetainedContributor(
 						_contributorBasis,

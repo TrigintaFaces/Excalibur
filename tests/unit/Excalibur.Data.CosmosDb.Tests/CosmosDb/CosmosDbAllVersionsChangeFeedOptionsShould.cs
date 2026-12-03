@@ -26,14 +26,6 @@ public sealed class CosmosDbAllVersionsChangeFeedOptionsShould
 	}
 
 	[Fact]
-	public void HaveNullStartTimeByDefault()
-	{
-		var options = new CosmosDbAllVersionsChangeFeedOptions();
-
-		options.StartTime.ShouldBeNull();
-	}
-
-	[Fact]
 	public void HaveDefaultMaxBatchSize()
 	{
 		var options = new CosmosDbAllVersionsChangeFeedOptions();
@@ -52,19 +44,16 @@ public sealed class CosmosDbAllVersionsChangeFeedOptionsShould
 	[Fact]
 	public void AcceptCustomValues()
 	{
-		var startTime = DateTimeOffset.UtcNow;
 		var options = new CosmosDbAllVersionsChangeFeedOptions
 		{
 			LeaseContainer = "custom-leases",
 			FeedPollInterval = TimeSpan.FromSeconds(10),
-			StartTime = startTime,
 			MaxBatchSize = 500,
 			ProcessorName = "my-processor"
 		};
 
 		options.LeaseContainer.ShouldBe("custom-leases");
 		options.FeedPollInterval.ShouldBe(TimeSpan.FromSeconds(10));
-		options.StartTime.ShouldBe(startTime);
 		options.MaxBatchSize.ShouldBe(500);
 		options.ProcessorName.ShouldBe("my-processor");
 	}

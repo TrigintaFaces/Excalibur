@@ -42,7 +42,6 @@ public static class DispatchBuilderExtensions
 	/// </summary>
 	private static readonly Type[] HandlerInterfaceTypes =
 	[
-		typeof(IDispatchHandler<>),
 		typeof(IActionHandler<>),
 		typeof(IActionHandler<,>),
 		typeof(IEventHandler<>),
@@ -70,7 +69,6 @@ public static class DispatchBuilderExtensions
 	/// This method scans the assembly for all handler implementations and registers them:
 	/// </para>
 	/// <list type="bullet">
-	/// <item><description><see cref="IDispatchHandler{TMessage}"/> - General dispatch handlers</description></item>
 	/// <item><description><see cref="IActionHandler{TAction}"/> and <see cref="IActionHandler{TAction, TResponse}"/> - Action handlers</description></item>
 	/// <item><description><see cref="IEventHandler{TEvent}"/> - Event handlers</description></item>
 	/// <item><description><see cref="IDocumentHandler{TDocument}"/> - Document handlers</description></item>
@@ -82,8 +80,14 @@ public static class DispatchBuilderExtensions
 	/// <para>
 	/// By default, handlers are registered with the DI container so they can be resolved without explicit registration.
 	/// Set <paramref name="registerWithContainer"/> to <c>false</c> for advanced scenarios where you want to control
-	/// handler registration separately. The call still marks handler registration as caller-owned, so the
-	/// zero-configuration scan of the entry assembly does not run.
+	/// handler registration separately: the assembly is still scanned, and the discovered handlers reach the
+	/// handler registry, but no interface descriptors are added to the container, so your own registrations
+	/// are the only ones there.
+	/// </para>
+	/// <para>
+	/// The entry-assembly scan is not a concern here either way. It runs only when a host supplies no
+	/// configure action at all, and calling this method IS supplying one — so the scan is already not
+	/// running by the time you reach this parameter.
 	/// </para>
 	/// <para>
 	/// Scanning never displaces a handler you registered yourself, in either call order. A handler you register for a
@@ -112,16 +116,7 @@ public static class DispatchBuilderExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("Trimming", "IL2026:Members annotated with RequiresUnreferencedCodeAttribute may break with trimming",
-		Justification = "Handler types are preserved through assembly scanning and DI registration")]
-	[UnconditionalSuppressMessage("Trimming", "IL2070:'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.Interfaces'",
-		Justification = "Handler types are preserved through assembly scanning and DI registration")]
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2072:'target parameter' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicConstructors'",
-		Justification = "Handler types are preserved through assembly scanning and DI registration")]
-	[UnconditionalSuppressMessage("Trimming", "IL2075:'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.Interfaces'",
-		Justification = "Handler types are preserved through assembly scanning and DI registration")]
+	[RequiresUnreferencedCode("Scans the assembly for handler types, which trimming may remove. Use the source-generated AddDiscoveredHandlers() registration for a trimmed or ahead-of-time compiled application.")]
 	public static IDispatchBuilder AddHandlersFromAssembly(
 		this IDispatchBuilder builder,
 		Assembly assembly,
@@ -131,19 +126,19 @@ public static class DispatchBuilderExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(assembly);
 
-		if (builder is DispatchBuilder concreteBuilder)
-		{
-			concreteBuilder.HasHandlerRegistrations = true;
-		}
-
 		if (!registerWithContainer)
 		{
 			// The caller owns handler registration entirely. Registering the interface descriptors
 			// anyway would put scanned handlers in the container the caller just opted out of, where
 			// they would compose with -- and could displace -- the registrations the caller makes
-			// instead. Marking HasHandlerRegistrations above is the whole effect of the call: it
-			// stops the zero-configuration entry-assembly scan from registering handlers behind the
-			// caller's back.
+			// instead. Returning here is the whole effect of the flag.
+			//
+			// This used to also set a HasHandlerRegistrations marker, described as what "stops the
+			// zero-configuration entry-assembly scan from registering handlers behind the caller's
+			// back". Nothing ever read that marker, and nothing could usefully have read it: every
+			// entry-assembly scan is a `configure ?? (d => d.AddHandlersFromEntryAssembly())` default,
+			// so it runs only when the host supplies NO configure action -- and reaching this method
+			// means one was supplied. The suppression the marker claimed is already structural.
 			return builder;
 		}
 

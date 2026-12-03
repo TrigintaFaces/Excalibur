@@ -262,10 +262,24 @@ internal sealed class InMemoryAuditAnnotationStore : IAuditAnnotationStore
 	}
 
 	/// <inheritdoc />
-	public Task<IReadOnlyList<string>> QueryByAnnotationAsync(AuditAnnotationQuery query, CancellationToken cancellationToken)
+	public async Task<IReadOnlyList<string>> QueryByAnnotationAsync(AuditAnnotationQuery query, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(query);
 		cancellationToken.ThrowIfCancellationRequested();
+
+		// THE AUTHORSHIP TERM, AND IT BELONGS HERE RATHER THAN IN A DECORATOR. An annotation counts toward
+		// a match -- and toward a NOT-match -- only when it is Shared or was written by this caller. The SQL
+		// sibling has always applied it inside its existence subquery (SqlServerAuditAnnotationStore.cs:437)
+		// and this store applied nothing, so the two returned OPPOSITE answers for the same state and the
+		// same query, with no decorator and no paging involved.
+		// 
+		// The HasBookmark=false arm is why no post-filter can reconcile them, and the SQL store says it in
+		// its own words: a post-hoc row filter can only REMOVE an identifier, never restore one. An event
+		// whose only bookmark belongs to another actor is invisible to that store, so it reads as having NO
+		// bookmark and MATCHES HasBookmark=false. This store saw the bookmark and excluded the event from
+		// that same arm. Reconciling requires ADDING an identifier back, which no filter can do -- so the
+		// term has to be part of what the query evaluates over, which is what this is.
+		var currentActorId = await GetCurrentActorIdAsync(cancellationToken).ConfigureAwait(false);
 
 		var matchingEventIds = new List<string>();
 		var tenantId = CurrentTenantTerm;
@@ -289,7 +303,14 @@ internal sealed class InMemoryAuditAnnotationStore : IAuditAnnotationStore
 				snapshot = [.. annotations];
 			}
 
-			if (!MatchesQuery(snapshot, query))
+			// Narrowed BEFORE the query is evaluated, never after. Evaluating over the full set and then
+			// dropping identifiers gives a different answer on every negative arm.
+			var readable = snapshot
+				.Where(a => a.Visibility == AuditAnnotationVisibility.Shared
+					|| string.Equals(a.ActorId, currentActorId, StringComparison.Ordinal))
+				.ToList();
+
+			if (!MatchesQuery(readable, query))
 			{
 				continue;
 			}
@@ -297,12 +318,28 @@ internal sealed class InMemoryAuditAnnotationStore : IAuditAnnotationStore
 			matchingEventIds.Add(key.EventId);
 		}
 
+		// ORDERED BEFORE IT IS PAGED, and the order is part of the contract rather than a tidiness choice.
+		// matchingEventIds is accumulated by walking _annotationsByEvent, and a ConcurrentDictionary
+		// enumeration has NO defined order -- so paging it directly could return the same identifier on
+		// two pages and omit another WITH NO MUTATION AT ALL. That is strictly worse than the offset
+		// hazard this store shares with its SQL sibling: an offset only misbehaves when a row is inserted
+		// or deleted below the cursor, whereas an undefined order misbehaves on a completely quiet store.
+		// It also broke conformance parity, which is the part a consumer feels: SqlServerAuditAnnotationStore
+		// orders by event id before paging, so a consumer who developed against this store and deployed
+		// against SQL Server got different enumeration semantics out of one contract.
+		//
+		// Ordinal to match how identifiers and tenant terms are compared everywhere else here. Note this
+		// is NOT byte-identical to the SQL sibling in every deployment: that store's ORDER BY runs under
+		// the column's collation, which is case-insensitive by default, so the two agree on any
+		// identifier set that does not differ only by case. Agreeing on a STABLE TOTAL ORDER is the
+		// property paging needs; agreeing on the same one is a stronger claim and is not made here.
 		IReadOnlyList<string> result = matchingEventIds
+			.OrderBy(static id => id, StringComparer.Ordinal)
 			.Skip(query.Skip)
 			.Take(query.MaxResults)
 			.ToList();
 
-		return Task.FromResult(result);
+		return result;
 	}
 
 	/// <summary>

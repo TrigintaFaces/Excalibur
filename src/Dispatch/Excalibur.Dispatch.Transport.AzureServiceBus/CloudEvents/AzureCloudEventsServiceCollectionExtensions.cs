@@ -81,7 +81,7 @@ public static class AzureCloudEventsServiceCollectionExtensions
 
 		// Register Azure-specific CloudEvent adapters
 		services.AddCloudEventEncoder<ServiceBusMessage, AzureServiceBusCloudEventAdapter>();
-		services.AddCloudEventEncoder<EventData, AzureEventHubsCloudEventAdapter>();
+		services.AddCloudEventEncoder<EventData>(static sp => sp.GetRequiredService<IAzureEventHubsCloudEventAdapter>());
 		services.TryAddSingleton<IAzureEventHubsCloudEventAdapter, AzureEventHubsCloudEventAdapter>();
 
 		return services;

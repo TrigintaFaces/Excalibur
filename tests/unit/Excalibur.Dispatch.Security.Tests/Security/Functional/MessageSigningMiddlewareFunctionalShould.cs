@@ -1,6 +1,11 @@
 // Functional tests for MessageSigningMiddleware — incoming verification, outgoing signing, disabled bypass, tenant override
 
+using System.Globalization;
+
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Routing;
 using Excalibur.Security;
 
 #pragma warning disable CA2012
@@ -30,23 +35,20 @@ public sealed class MessageSigningMiddlewareFunctionalShould
             NullLogger<MessageSigningMiddleware>.Instance);
     }
 
-    private static (IDispatchMessage Message, IMessageContext Context, Dictionary<string, object> Items, DispatchRequestDelegate Next, IMessageResult SuccessResult)
+    // "Incoming" marks the context as received (the pipeline's typed direction, plus the signing time and
+    // nonce a sender transmits); "Outgoing" routes it to a transport endpoint. Neither is an Items entry,
+    // because direction never comes from anything a sender can write.
+    private static (IDispatchMessage Message, IMessageContext Context, IDictionary<string, object> Items, DispatchRequestDelegate Next, IMessageResult SuccessResult)
         CreatePipelineFakes(string? direction = null, string? existingSignature = null)
     {
         var message = A.Fake<IDispatchMessage>();
-        var items = new Dictionary<string, object>();
-        if (direction != null)
-        {
-            items["MessageDirection"] = direction;
-        }
+        var context = CreateContext(direction);
+        var items = context.Items;
 
         if (existingSignature != null)
         {
             items["MessageSignature"] = existingSignature;
         }
-
-        var context = A.Fake<IMessageContext>();
-        A.CallTo(() => context.Items).Returns(items);
 
         var successResult = A.Fake<IMessageResult>();
         A.CallTo(() => successResult.Succeeded).Returns(true);
@@ -54,6 +56,23 @@ public sealed class MessageSigningMiddlewareFunctionalShould
         DispatchRequestDelegate next = (msg, ctx, ct) => new ValueTask<IMessageResult>(successResult);
 
         return (message, context, items, next, successResult);
+    }
+
+    private static MessageContext CreateContext(string? direction)
+    {
+        var context = new MessageContext();
+        if (direction == "Incoming")
+        {
+            context.SetMessageDirection(MessageDirection.Inbound);
+            context.Items["SignedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            context.Items["SignatureNonce"] = "nonce";
+        }
+        else if (direction == "Outgoing")
+        {
+            context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("rabbitmq", ["rabbitmq"]);
+        }
+
+        return context;
     }
 
     [Fact]
@@ -68,14 +87,12 @@ public sealed class MessageSigningMiddlewareFunctionalShould
     }
 
     [Fact]
-    public async Task SignOutgoingMessageAfterProcessing()
+    public async Task SignOutgoingMessageBeforeItIsSent()
     {
         var signingService = A.Fake<IMessageSigningService>();
-        var stampedAt = DateTimeOffset.UtcNow;
-        // Simulate the real signing service stamping the exact HMAC timestamp onto the context
-        // (qtogpu): the middleware must transmit THAT value, not a separately-generated UtcNow.
+        SigningContext? signedWith = null;
         A.CallTo(() => signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
-            .Invokes((string _, SigningContext ctx, CancellationToken _) => ctx.SignedAt = stampedAt)
+            .Invokes((string _, SigningContext ctx, CancellationToken _) => signedWith = ctx)
             .Returns("test-signature-base64");
 
         var middleware = CreateMiddleware(signingService);
@@ -88,12 +105,13 @@ public sealed class MessageSigningMiddlewareFunctionalShould
         A.CallTo(() => signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
 
-        // Verify signature stored in context Items via SetProperty
-        items["MessageSignature"].ShouldBe("test-signature-base64");
-        items["SignatureAlgorithm"].ShouldNotBeNull();
-        // The transmitted SignedAt is the EXACT timestamp the signing service stamped on the context
-        // (round-trip "O" string), not a separately-generated UtcNow (qtogpu).
-        items["SignedAt"].ShouldBe(stampedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        // The signature and the EXACT signing time it authenticates travel as propagated items, which is what a
+        // transport writes as headers. The algorithm does not travel: the receiver chooses it.
+        context.GetPropagatedItem("MessageSignature").ShouldBe("test-signature-base64");
+        context.GetPropagatedItem("SignedAt").ShouldBe(
+            signedWith!.SignedAt!.Value.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+        context.GetPropagatedItem("SignatureNonce").ShouldNotBeNullOrEmpty();
+        items.ContainsKey("SignatureAlgorithm").ShouldBeFalse();
     }
 
     [Fact]
@@ -172,16 +190,14 @@ public sealed class MessageSigningMiddlewareFunctionalShould
     }
 
     [Fact]
-    public async Task NotSignOutgoingMessageOnProcessingFailure()
+    public async Task SignOutgoingMessageBeforeTheSend_EvenWhenTheSendFails()
     {
         var signingService = A.Fake<IMessageSigningService>();
 
         var middleware = CreateMiddleware(signingService);
 
         var message = A.Fake<IDispatchMessage>();
-        var items = new Dictionary<string, object> { ["MessageDirection"] = "Outgoing" };
-        var context = A.Fake<IMessageContext>();
-        A.CallTo(() => context.Items).Returns(items);
+        var context = CreateContext("Outgoing");
 
         var failedResult = A.Fake<IMessageResult>();
         A.CallTo(() => failedResult.Succeeded).Returns(false);
@@ -190,9 +206,9 @@ public sealed class MessageSigningMiddlewareFunctionalShould
         var result = await middleware.InvokeAsync(message, context, next, CancellationToken.None);
 
         result.Succeeded.ShouldBeFalse();
-        // Signing should NOT have been called
+        // The signature must exist before the transport sends, so it is produced whatever the send then does
         A.CallTo(() => signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
-            .MustNotHaveHappened();
+            .MustHaveHappenedOnceExactly();
     }
 
     [Fact]
@@ -271,13 +287,8 @@ public sealed class MessageSigningMiddlewareFunctionalShould
         var middleware = CreateMiddleware(signingService, signingOptions);
 
         var message = A.Fake<IDispatchMessage>();
-        var items = new Dictionary<string, object>
-        {
-            ["MessageDirection"] = "Outgoing",
-            ["TenantId"] = "premium-tenant",
-        };
-        var context = A.Fake<IMessageContext>();
-        A.CallTo(() => context.Items).Returns(items);
+        var context = CreateContext("Outgoing");
+        context.GetOrCreateIdentityFeature().TenantId = "premium-tenant";
 
         var successResult = A.Fake<IMessageResult>();
         A.CallTo(() => successResult.Succeeded).Returns(true);

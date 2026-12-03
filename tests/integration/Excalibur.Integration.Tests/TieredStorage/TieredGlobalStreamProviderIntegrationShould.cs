@@ -130,7 +130,7 @@ internal static class TieredGlobalStreamScenario
             marker.ArchivedAt.ShouldNotBeNull();
             marker.GlobalPosition.ShouldBe(persisted.GlobalPosition);
         }
-        originals[0].GlobalPosition.ShouldBeGreaterThan(start.Position);
+        originals[0].GlobalPosition!.Value.ShouldBeGreaterThan(start.Position);
         originals[1].GlobalPosition.ShouldBe(originals[0].GlobalPosition + 1);
         originals[0].EventType.ShouldBe(originals[1].EventType);
 
@@ -163,9 +163,14 @@ internal static class TieredGlobalStreamScenario
 
         context.TenantId = "unrelated-global-caller";
         IReadOnlyList<StoredEvent>? delivered = null;
-        async Task ReadAsync() => delivered = filtered
-            ? await global.ReadByEventTypeAsync(originals[0].EventType, start, 2, CancellationToken.None)
-            : await global.ReadAllAsync(start, 2, CancellationToken.None);
+        async Task ReadAsync()
+        {
+            var page = filtered
+                ? await global.ReadByEventTypeAsync(originals[0].EventType, start, 2, CancellationToken.None)
+                : await global.ReadAllAsync(start, 2, CancellationToken.None);
+            page.ShouldAllBe(p => p.GlobalPosition == p.Event.GlobalPosition, "the envelope and the event agree");
+            delivered = [.. page.Select(p => p.Event)];
+        }
         if (scenario == "failure")
         {
             (await Should.ThrowAsync<InvalidOperationException>(ReadAsync)).Message.ShouldBe("injected B cold failure");

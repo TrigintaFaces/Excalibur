@@ -25,7 +25,7 @@ namespace Excalibur.Dispatch.Middleware.Auth;
 /// <remarks>
 /// This middleware operates after authentication and tenant resolution to enforce authorization policies. It:
 /// <list type="bullet">
-/// <item> Extracts user/service identity from context </item>
+/// <item> Reads identity only from the authenticated principal an authentication step stored in the context, never from inbound metadata </item>
 /// <item> Evaluates authorization policies against message types </item>
 /// <item> Supports role-based, claim-based, and resource-based authorization </item>
 /// <item> Integrates with external authorization systems (OPA, etc.) </item>
@@ -35,17 +35,7 @@ namespace Excalibur.Dispatch.Middleware.Auth;
 [AppliesTo(MessageKinds.Action | MessageKinds.Event)]
 public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 {
-	private static readonly ClaimLookup[] CommonClaimLookups =
-	[
-		new ClaimLookup("UserId", "claim:UserId"),
-		new ClaimLookup("TenantId", "claim:TenantId"),
-		new ClaimLookup("Role", "claim:Role"),
-		new ClaimLookup("Email", "claim:Email"),
-		new ClaimLookup("Name", "claim:Name"),
-		new ClaimLookup("Sub", "claim:Sub"),
-		new ClaimLookup("Aud", "claim:Aud"),
-		new ClaimLookup("Iss", "claim:Iss"),
-	];
+	private const string PrincipalItemKey = "Principal";
 	private const int MaxCacheEntries = 1024;
 	private static readonly ConcurrentDictionary<Type, bool> AllowAnonymousAttributeCache = new();
 	private static readonly Func<ILogger, string, string, string, IDisposable?> AuthorizationLogScope =
@@ -188,95 +178,67 @@ public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 	}
 
 	/// <summary>
-	/// Extracts authorization identity context from the message context.
+	/// Builds the identity used for authorization from the principal an authentication step established.
 	/// </summary>
+	/// <remarks>
+	/// Identity comes only from an authenticated <see cref="ClaimsPrincipal"/> stored under the <c>Principal</c> context
+	/// item, which is an object an authentication middleware places in-process. String items such as <c>UserId</c>,
+	/// <c>Roles</c> or <c>claim:*</c> are never read: inbound metadata is copied into the context as strings, so reading
+	/// them would let a publisher choose the identity it is authorized as.
+	/// </remarks>
 	private static AuthorizationIdentityContext ExtractAuthorizationIdentityContext(
 		IMessageContext context,
 		Type messageType)
 	{
-		var contextUserId = context.GetUserId();
+		var principal = context.GetItem<ClaimsPrincipal>(PrincipalItemKey);
 
-		// Extract subject/user identity
-		var subjectId = (string.IsNullOrEmpty(contextUserId) ? GetPropertyValue(context, "UserId") : contextUserId) ??
-						GetPropertyValue(context, "SubjectId") ??
-						GetPropertyValue(context, "ServiceId");
-
-		var contextTenantId = context.GetTenantId();
-
-		// Extract tenant context if available
-		var tenantId = string.IsNullOrEmpty(contextTenantId) ? GetPropertyValue(context, "TenantId") : contextTenantId;
-
-		// Extract roles if available
-		var roles = GetPropertyValue(context, "Roles")?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
-
-		return new AuthorizationIdentityContext(
-			subjectId,
-			tenantId,
-			roles,
-			messageType);
-	}
-
-	private static AuthorizationContext CreateAuthorizationContext(
-		IMessageContext context,
-		AuthorizationIdentityContext identityContext) =>
-		new(
-			identityContext.SubjectId,
-			identityContext.TenantId,
-			identityContext.Roles,
-			ExtractClaims(context),
-			identityContext.MessageType);
-
-	/// <summary>
-	/// Extracts claims from the message context.
-	/// </summary>
-	private static List<Claim> ExtractClaims(IMessageContext context)
-	{
-		var claims = new List<Claim>(capacity: 10);
-
-		// Since we can't iterate over context items directly, we'll check for common claim types that might be stored
-		foreach (var claimLookup in CommonClaimLookups)
+		// A caller stated by the entry point that received this invocation is the identity to authorize.
+		// It is read here and never written: an authentication step that produced a principal for the same
+		// invocation must name the same subject, and a disagreement is refused rather than resolved, because
+		// either choice would authorize one party's request on another party's rights.
+		if (context.GetCallerFeature() is { } caller)
 		{
-			var value = context.GetItem<object>(claimLookup.ContextKey);
-			if (value != null)
+			if (principal?.Identity?.IsAuthenticated == true
+				&& !NamesSameSubject(principal, caller.Principal))
 			{
-				claims.Add(new Claim(claimLookup.ClaimType, value.ToString() ?? string.Empty));
+				throw new UnauthorizedAccessException(
+					"The authenticated principal for this message does not name the same subject as the caller its entry point stated.");
 			}
+
+			principal = caller.Principal;
 		}
 
-		// Also check for direct UserId and TenantId
-		var contextUserId = context.GetUserId();
-		var userId = string.IsNullOrEmpty(contextUserId) ? context.GetItem<object>("UserId") : contextUserId;
-		if (userId != null)
+		if (principal?.Identity?.IsAuthenticated != true)
 		{
-			claims.Add(new Claim(ClaimTypes.NameIdentifier, userId.ToString() ?? string.Empty));
+			return new AuthorizationIdentityContext(null, null, context.GetTenantId(), [], messageType);
 		}
 
-		var contextTenantId = context.GetTenantId();
-		var tenantId = string.IsNullOrEmpty(contextTenantId) ? context.GetItem<object>("TenantId") : contextTenantId;
-		if (tenantId != null)
-		{
-			claims.Add(new Claim("TenantId", tenantId.ToString() ?? string.Empty));
-		}
+		var subjectId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+						?? principal.FindFirst("sub")?.Value
+						?? principal.Identity.Name;
 
-		// Check if there's a principal stored in context
-		var principalObj = context.GetItem<object>("Principal");
-		if (principalObj is ClaimsPrincipal principal)
-		{
-			claims.AddRange(principal.Claims);
-		}
+		var roles = principal.FindAll(ClaimTypes.Role).Select(static c => c.Value).ToArray();
 
-		return claims;
+		return new AuthorizationIdentityContext(principal, subjectId, context.GetTenantId(), roles, messageType);
 	}
 
 	/// <summary>
-	/// Gets a property value from the message context.
+	/// Two principals agree only when both name a subject and the names are ordinally equal. A principal that
+	/// names no subject agrees with nothing.
 	/// </summary>
-	private static string? GetPropertyValue(IMessageContext context, string propertyName)
+	private static bool NamesSameSubject(ClaimsPrincipal first, ClaimsPrincipal second)
 	{
-		// Use GetItem instead of Properties
-		var value = context.GetItem<object>(propertyName);
-		return value?.ToString();
+		var firstSubject = SubjectOf(first);
+		var secondSubject = SubjectOf(second);
+		return !string.IsNullOrEmpty(firstSubject)
+			&& !string.IsNullOrEmpty(secondSubject)
+			&& string.Equals(firstSubject, secondSubject, StringComparison.Ordinal);
 	}
+
+	private static string? SubjectOf(ClaimsPrincipal principal) =>
+		principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+		?? principal.FindFirst("sub")?.Value
+		?? principal.Identity?.Name;
 
 	/// <summary>
 	/// Sets OpenTelemetry activity tags for authorization tracing.
@@ -349,8 +311,8 @@ public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 		AuthorizationIdentityContext authIdentityContext,
 		CancellationToken cancellationToken)
 	{
-		// Allow anonymous access if configured and no subject is present
-		if (string.IsNullOrEmpty(authIdentityContext.SubjectId))
+		// Allow anonymous access if configured and no authenticated principal is present
+		if (authIdentityContext.Principal is null)
 		{
 			if (_options.AllowAnonymousAccess)
 			{
@@ -361,19 +323,26 @@ public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 			return AuthorizationResult.Failure(ErrorMessages.NoAuthenticatedSubjectFound);
 		}
 
-		var authContext = CreateAuthorizationContext(context, authIdentityContext);
-
 		// Delegate to authorization service for policy evaluation
-		return await _authorizationService.AuthorizeAsync(message, context, authContext, cancellationToken)
+		return await _authorizationService.AuthorizeAsync(message, context, authIdentityContext.Principal, cancellationToken)
 			.ConfigureAwait(false);
 	}
 
 	/// <summary>
-	/// Determines if a message type requires authorization.
+	/// Answers, from the message type and the options alone, whether this middleware refuses a caller that is
+	/// not authenticated. An entry point uses it to refuse such a call before it reads the message's content.
+	/// It is the same decision this middleware makes on the path, from the same inputs, so the early answer
+	/// can only be a refusal the path would also make.
 	/// </summary>
-	private bool RequiresAuthorization(Type messageType, string messageTypeName)
+	internal static bool DeniesUnauthenticatedCaller(Type messageType, AuthorizationOptions options) =>
+		options.Enabled
+		&& !options.AllowAnonymousAccess
+		&& !HasAllowAnonymousAttribute(messageType)
+		&& (options.BypassAuthorizationForTypes is not { Length: > 0 } bypassed
+			|| Array.IndexOf(bypassed, messageType.Name) < 0);
+
+	private static bool HasAllowAnonymousAttribute(Type messageType)
 	{
-		// Check for explicit bypass attributes
 		if (!AllowAnonymousAttributeCache.TryGetValue(messageType, out var hasAllowAnonymousAttribute))
 		{
 			hasAllowAnonymousAttribute = messageType.GetCustomAttributes(typeof(AllowAnonymousAttribute), inherit: true).Length != 0;
@@ -383,7 +352,16 @@ public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 			}
 		}
 
-		if (hasAllowAnonymousAttribute)
+		return hasAllowAnonymousAttribute;
+	}
+
+	/// <summary>
+	/// Determines if a message type requires authorization.
+	/// </summary>
+	private bool RequiresAuthorization(Type messageType, string messageTypeName)
+	{
+		// Check for explicit bypass attributes
+		if (HasAllowAnonymousAttribute(messageType))
 		{
 			return false;
 		}
@@ -416,20 +394,9 @@ public sealed partial class AuthorizationMiddleware : IDispatchMiddleware
 	/// Internal structure to hold authorization identity context during processing.
 	/// </summary>
 	private readonly record struct AuthorizationIdentityContext(
+		ClaimsPrincipal? Principal,
 		string? SubjectId,
 		string? TenantId,
 		string[] Roles,
 		Type MessageType);
-
-	/// <summary>
-	/// Internal structure to hold authorization context during processing.
-	/// </summary>
-	private readonly record struct AuthorizationContext(
-		string? SubjectId,
-		string? TenantId,
-		string[] Roles,
-		List<Claim> Claims,
-		Type MessageType);
-
-	private readonly record struct ClaimLookup(string ClaimType, string ContextKey);
 }

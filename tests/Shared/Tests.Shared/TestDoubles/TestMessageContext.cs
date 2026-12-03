@@ -38,9 +38,6 @@ public sealed class TestMessageContext : IMessageContext
 	public IDispatchMessage? Message { get; set; }
 
 	/// <inheritdoc />
-	public object? Result { get; set; }
-
-	/// <inheritdoc />
 	public IServiceProvider RequestServices { get; set; } = new TestServiceProvider();
 
 	/// <inheritdoc />

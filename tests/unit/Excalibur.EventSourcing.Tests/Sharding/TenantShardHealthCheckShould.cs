@@ -125,7 +125,7 @@ public sealed class TenantShardHealthCheckShould
 	public void PhysicalLookupNeverFallsBackToAHealthyDefault()
 	{
 		var healthy = new ShardInfo("healthy", "healthy-connection");
-		var map = new InMemoryTenantShardMap(new() { ["healthy"] = healthy }, new(), new() { DefaultShardId = "healthy" });
+		var map = new InMemoryTenantShardMap(new() { ["healthy"] = healthy }, new(), () => "healthy");
 		map.GetShardInfo("unmapped-tenant").ShouldBeSameAs(healthy);
 		Should.Throw<KeyNotFoundException>(() => map.GetShardById("not-a-shard"));
 	}

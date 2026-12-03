@@ -122,6 +122,23 @@ public sealed class PostgresAuthoritativeStandbyShould
 		current.EventType.ShouldBe(ErasedEventMarker.EventType);
 		var replicaStore = new PostgresEventStore(standbySource, NullLogger<PostgresEventStore>.Instance, new FixedTenant(tenant.TenantId));
 		var replicaReader = replicaStore.GetService(typeof(IEventStoreAuthoritativeReader)).ShouldBeAssignableTo<IEventStoreAuthoritativeReader>();
+        var primaryStream = store.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+        (await primaryStream.GetHeadAsync(tenant, original.AggregateId, "Order", token)).ShouldBe(0);
+        (await primaryStream.LoadPageAsync(tenant, original.AggregateId, "Order", -1, 1, token)).Single()
+            .EventType.ShouldBe(ErasedEventMarker.EventType);
+        var replicaStream = replicaStore.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+        foreach (var stream in new[] { original.AggregateId, "absent-stream" })
+        {
+            var headError = await Should.ThrowAsync<InvalidOperationException>(async () =>
+                await replicaStream.GetHeadAsync(tenant, stream, "Order", token));
+            headError.Message.ShouldContain("replica");
+            var pageError = await Should.ThrowAsync<InvalidOperationException>(async () =>
+                await replicaStream.LoadPageAsync(tenant, stream, "Order", -1, 1, token));
+            pageError.Message.ShouldContain("replica");
+        }
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await replicaStream.LoadPageAsync(tenant, original.AggregateId, "Order", long.MaxValue, 1, token));
+
 		foreach (var eventId in new[] { original.EventId, Guid.NewGuid().ToString("N") })
 		{
 			var error = await Should.ThrowAsync<InvalidOperationException>(async () =>

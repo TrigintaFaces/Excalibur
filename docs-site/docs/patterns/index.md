@@ -91,12 +91,12 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 }));
 
 // In your handler
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IOutbox _outbox;
     private readonly IDb _db;
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         using var transaction = await _db.BeginTransactionAsync(ct);
 
@@ -131,9 +131,9 @@ services.AddSqlServerInboxStore(options =>
 });
 
 // Messages are automatically deduplicated
-public class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // This handler is guaranteed to run only once per message ID
         await _emailService.SendOrderConfirmationAsync(@event.OrderId, ct);

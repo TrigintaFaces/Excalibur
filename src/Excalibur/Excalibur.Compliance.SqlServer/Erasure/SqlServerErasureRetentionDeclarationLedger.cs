@@ -69,27 +69,9 @@ public sealed class SqlServerErasureRetentionDeclarationLedger : IErasureRetenti
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// <para>
-	/// <b>The PRIMARY KEY is the arbiter, and the duplicate it raises is caught precisely.</b> SQL Server
-	/// has no single-statement equivalent of an insert-if-absent that reports nothing on a conflict, so
-	/// the insert is plain and the constraint decides. A lost race is a SUCCESS: several processes
-	/// starting together each contribute, exactly one insert wins per pair, and every other raises a
-	/// duplicate that is swallowed. Only those two error numbers are swallowed — a blanket catch would
-	/// turn a transient fault into a silent pass, and a silently skipped advance is a declaration this
-	/// deployment never records.
-	/// </para>
-	/// <para>
-	/// <b>ONE STATEMENT PER PAIR, and that is load-bearing rather than tidy.</b> Batching the pairs into
-	/// one command would abort the remaining pairs the moment any one of them was already recorded — and
-	/// a pair already recorded is the NORMAL case for every instance but the first. The batch would then
-	/// silently skip every declaration after the first collision, which is precisely the failure the
-	/// precise catch exists to prevent, reintroduced by the batching.
-	/// </para>
-	/// <para>
-	/// A test-then-insert under a range lock was the alternative considered and rejected: it adds a
-	/// deadlock surface on a path that every instance of a deployment hits at the same moment, to avoid
-	/// an exception that is expected, cheap and precisely identifiable.
-	/// </para>
+	/// Each declaration is attempted independently. An exact durable row, including a tombstone,
+	/// confirms success; a duplicate error alone does not. Failures are collected so later declarations
+	/// can still be recorded, and an incomplete advance never reports success.
 	/// </remarks>
 	public async Task RecordDeclaredRetentionsAsync(
 		IReadOnlyCollection<DeclaredRetentionKey> declarations,
@@ -120,15 +102,36 @@ public sealed class SqlServerErasureRetentionDeclarationLedger : IErasureRetenti
 		{
 			try
 			{
-				_ = await connection.ExecuteAsync(new CommandDefinition(
-					sql,
+				try
+				{
+					_ = await connection.ExecuteAsync(new CommandDefinition(
+						sql,
+						new { declaration.TenantId, declaration.AggregateType },
+						cancellationToken: cancellationToken,
+						commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
+				}
+				catch (SqlException ex) when (IsDuplicateKey(ex))
+				{
+					// Reconcile below: another unique key could have rejected a different declaration.
+				}
+
+				var recorded = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+					$@"SELECT CAST(CASE WHEN EXISTS (
+						SELECT 1 FROM {_options.FullRetentionDeclarationsTableName}
+						WHERE [TenantId] = @TenantId
+						AND DATALENGTH([TenantId]) = DATALENGTH(@TenantId)
+						AND CONVERT(VARBINARY(128), [TenantId]) = CONVERT(VARBINARY(128), @TenantId)
+						AND [AggregateType] = @AggregateType
+						AND DATALENGTH([AggregateType]) = DATALENGTH(@AggregateType)
+						AND CONVERT(VARBINARY(1024), [AggregateType]) = CONVERT(VARBINARY(1024), @AggregateType)
+					) THEN 1 ELSE 0 END AS BIT)",
 					new { declaration.TenantId, declaration.AggregateType },
 					cancellationToken: cancellationToken,
 					commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
-			}
-			catch (SqlException ex) when (IsDuplicateKey(ex))
-			{
-				// Another process recorded this pair first. That is the specified no-op, not a fault.
+				if (!recorded)
+				{
+					throw new InvalidOperationException("No exact retention declaration was recorded.");
+				}
 			}
 			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 			{
@@ -156,7 +159,7 @@ public sealed class SqlServerErasureRetentionDeclarationLedger : IErasureRetenti
 	/// <inheritdoc />
 	/// <remarks>
 	/// Filtered to the requesting tenant by a KEY LOOKUP rather than by an added predicate — the tenant is
-	/// the leading column of the clustered primary key, so this is the key addressing the rows it owns.
+	/// the leading column of the natural unique key, so this is the key addressing the rows it owns.
 	/// Withdrawn rows are returned FLAGGED, because a caller that cannot see a tombstone cannot detect the
 	/// mirror case: an instance still declaring a retention the deployment has withdrawn.
 	/// </remarks>
@@ -171,6 +174,8 @@ public sealed class SqlServerErasureRetentionDeclarationLedger : IErasureRetenti
 				CAST(CASE WHEN [WithdrawnAt] IS NULL THEN 0 ELSE 1 END AS BIT) AS is_withdrawn
 			FROM {_options.FullRetentionDeclarationsTableName}
 			WHERE [TenantId] = @TenantId
+			AND DATALENGTH([TenantId]) = DATALENGTH(@TenantId)
+			AND CONVERT(VARBINARY(128), [TenantId]) = CONVERT(VARBINARY(128), @TenantId)
 			ORDER BY [AggregateType]";
 
 		await using var connection = new SqlConnection(_options.ConnectionString);
@@ -193,28 +198,8 @@ public sealed class SqlServerErasureRetentionDeclarationLedger : IErasureRetenti
 	/// Whether the engine reported a duplicate-key violation among the errors it raised.
 	/// </summary>
 	/// <remarks>
-	/// <para>
-	/// <b>CONTAINS a duplicate, not CONSISTS ONLY of one, and the real engine is what settled that.</b>
-	/// This first required every error in the collection to be a duplicate, on the reasoning that a
-	/// collection carrying a duplicate AND a real fault must not read as merely a duplicate. SQL Server
-	/// raises the violation together with a second, informational error saying the statement was
-	/// terminated — so that predicate rejected its own catch, the exception escaped, and the conformance
-	/// arms failed on the very first duplicate. Measured, not reasoned: the arms ran against a real
-	/// server before this comment was written.
-	/// </para>
-	/// <para>
-	/// <b>Why the looser predicate is still precise enough here.</b> The statement is a single-row
-	/// INSERT, and a statement reports at most one constraint violation, so the only shape this can
-	/// swallow is the expected duplicate and its own termination notice. An exception carrying NO
-	/// duplicate-key error at all is rethrown, which is the direction that matters: a transient fault
-	/// must never be read as a specified no-op, because a silently skipped advance is a declaration this
-	/// deployment never records.
-	/// </para>
-	/// <para>
-	/// The companion error's number is deliberately NOT named here. Its behaviour is observable and
-	/// consistent, but it is not something this code should assert a documented meaning for; keying on
-	/// the presence of the violation needs no claim about what accompanies it.
-	/// </para>
+	/// SQL Server may include a statement-termination error alongside the duplicate error.
+	/// This classification permits reconciliation; only the exact durable witness proves success.
 	/// </remarks>
 	/// <param name="exception">The exception the insert raised.</param>
 	/// <returns><see langword="true"/> when the insert lost a race for this pair.</returns>

@@ -169,7 +169,7 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 			{
 				var decryptResult = await VerifyDecryptionFailsAsync(
 					status,
-					keyIdsToVerify,
+					certificate,
 					cancellationToken).ConfigureAwait(false);
 
 				if (decryptResult.Success)
@@ -346,7 +346,7 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 		{
 			stepStart = ValueStopwatch.StartNew();
 			var decryptResult = await VerifyDecryptionFailsAsync(
-				status, keyIdsToVerify, cancellationToken).ConfigureAwait(false);
+				status, certificate, cancellationToken).ConfigureAwait(false);
 
 			steps.Add(new VerificationStep
 			{
@@ -601,7 +601,20 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 	{
 		var warnings = new List<string>();
 
-		// Build audit query for erasure-related events
+		// EVERY matching event, not the first page of them. This read is the evidence a compliance
+		// verification is built from: three values below are derived from the set, and two of them are
+		// COUNTS fed into consumer-visible warnings. A capped single read made those counts a function
+		// of how much happened to fit.
+		//
+		// And it truncated in the direction that matters. The order defaults to descending, so a cap
+		// keeps the NEWEST events and discards the OLDEST -- while key deletions happen DURING the
+		// erasure and are therefore among the oldest. A request with more compliance events than the
+		// cap would report a key-deletion shortfall against its own certificate with every key in fact
+		// deleted: a false compliance warning on the artifact a controller reconciles by hand.
+		//
+		// The page size stays a page size. Enumeration runs to an ABSENT TOKEN, never to a short page:
+		// a page may be empty and still continue, so stopping on Records.Count would reintroduce the
+		// truncation one layer up.
 		var query = new AuditQuery
 		{
 			ResourceId = status.RequestId.ToString(),
@@ -612,9 +625,35 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 			MaxResults = 1000
 		};
 
-		// Query the audit store for erasure events
-		var events = await _auditStore.QueryAsync(query, cancellationToken)
-			.ConfigureAwait(false);
+		var events = new List<AuditEvent>();
+		string? pageToken = null;
+
+		// A store that keeps issuing a token it has already issued is not advancing, and the loop below
+		// would spin and accumulate until the process died -- no exception, no timeout, no diagnostic.
+		// Measured on a store that returned a constant token: 68 GB of working set at 92% CPU over eighty
+		// minutes, whose only symptom was a machine out of memory. IAuditStore is a pluggable provider
+		// interface, so the loop cannot assume the token advances; a repeat is a provider defect and
+		// saying so is strictly better than hanging. Blank tokens are already normalised away by AuditPage.
+		var tokensSeen = new HashSet<string>(StringComparer.Ordinal);
+		do
+		{
+			var page = await _auditStore
+				.QueryAsync(query with { PageToken = pageToken }, cancellationToken)
+				.ConfigureAwait(false);
+
+			events.AddRange(page.Records);
+			pageToken = page.NextPageToken;
+
+			if (pageToken is not null && !tokensSeen.Add(pageToken))
+			{
+				throw new InvalidOperationException(
+					"The audit store returned a continuation token it had already returned, so the "
+					+ "enumeration cannot advance. Erasure verification reads the whole matching set, so it "
+					+ "cannot complete against a store that does not advance. Each page must return a token "
+					+ "that positions the next page, and the final page must return none.");
+			}
+		}
+		while (pageToken is not null);
 
 		// Check for completion event
 		var completionEvent = events.FirstOrDefault(e =>
@@ -666,17 +705,26 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 
 	private async Task<DecryptionVerificationResult> VerifyDecryptionFailsAsync(
 		ErasureStatus status,
-		IReadOnlyList<string> deletedKeyIds,
+		ErasureCertificate? certificate,
 		CancellationToken cancellationToken)
 	{
 		var failures = new List<VerificationFailure>();
 
-		// Get data inventory for this data subject
+		// The request holds only the subject's HASH, so the inventory is asked with that id TYPE. Passing the
+		// request's natural id type made the inventory hash the hash again and find nothing, and a method that
+		// discovers no location cannot fail.
 		var inventory = await _inventoryService.DiscoverAsync(
-			status.DataSubjectIdHash, // Using hash since we don't have original
-			status.IdType,
+			status.DataSubjectIdHash,
+			DataSubjectIdType.Hash,
 			status.TenantId,
 			cancellationToken).ConfigureAwait(false);
+
+		// Keys the erasure deliberately spared under a declared retention, and named on the certificate. Those
+		// are lawfully live; every other discovered key must be confirmed destroyed.
+		var retainedHandles = certificate?.Payload.Exceptions
+			.Select(e => e.RetainedKeyHandle)
+			.OfType<string>()
+			.ToHashSet(StringComparer.Ordinal) ?? [];
 
 		// For each location with an associated key, verify decryption fails
 		foreach (var location in inventory.Locations.Where(l => !string.IsNullOrEmpty(l.KeyId)))
@@ -685,8 +733,11 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 			// that finds nothing is not that confirmation: a backend with a recovery window answers "not found" for a
 			// key it can still restore, and passing here on that answer would report the data irrecoverable while its
 			// key can be brought back.
-			if (deletedKeyIds.Contains(location.KeyId)
-				&& !await VerifyKeyDeletionAsync(location.KeyId, cancellationToken).ConfigureAwait(false))
+			//
+			// EVERY discovered key, not only the ones the erasure says it deleted. This method exists for the key the
+			// erasure forgot; checking only the deleted list made that case unreachable.
+			if (!retainedHandles.Contains(location.KeyId!)
+				&& !await VerifyKeyDeletionAsync(location.KeyId!, cancellationToken).ConfigureAwait(false))
 			{
 				failures.Add(new VerificationFailure
 				{
@@ -729,31 +780,6 @@ public sealed partial class ErasureVerificationService : IErasureVerificationSer
 		public required IReadOnlyList<VerificationFailure> Failures { get; init; }
 	}
 
-	/// <summary>
-	/// Constants for erasure-related audit event actions.
-	/// </summary>
-	private static class ErasureAuditActions
-	{
-		/// <summary>
-		/// Action for when a key was deleted as part of erasure.
-		/// </summary>
-		public const string KeyDeleted = "DataErasure.KeyDeleted";
-
-		/// <summary>
-		/// Action for when erasure completed successfully.
-		/// </summary>
-		public const string Completed = "DataErasure.Completed";
-
-		/// <summary>
-		/// Action for when erasure operation failed.
-		/// </summary>
-		public const string Failed = "DataErasure.Failed";
-
-		/// <summary>
-		/// Action for when erasure was rolled back.
-		/// </summary>
-		public const string RolledBack = "DataErasure.RolledBack";
-	}
 }
 
 /// <summary>

@@ -16,7 +16,7 @@ public sealed class MaterializedViewMetricsShould : IDisposable
 	public MaterializedViewMetricsShould()
 	{
 		// Use parameterless constructor (creates its own Meter internally)
-		_sut = new MaterializedViewMetrics();
+		_sut = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	public void Dispose()
@@ -190,7 +190,7 @@ public sealed class MaterializedViewMetricsShould : IDisposable
 	public void Dispose_NotThrowOnDoubleDispose()
 	{
 		// Arrange — use parameterless constructor to create a separate instance
-		var metrics = new MaterializedViewMetrics();
+		var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert — should not throw
 		metrics.Dispose();

@@ -4,7 +4,7 @@
 namespace Excalibur.Dispatch.Outbox;
 
 /// <summary>
-/// Defines the consistency guarantee for outbox message staging.
+/// Defines the infrastructure prerequisites checked by outbox staging configuration.
 /// </summary>
 public enum OutboxConsistencyMode
 {
@@ -16,10 +16,10 @@ public enum OutboxConsistencyMode
 	EventuallyConsistent = 0,
 
 	/// <summary>
-	/// Messages are written to the outbox store within the ambient transaction,
-	/// guaranteeing atomicity with the business state change.
-	/// Requires a registered <see cref="IOutboxStore"/> and
-	/// <c>TransactionMiddleware</c> in the pipeline.
+	/// Requires a registered <see cref="IOutboxStore"/> and <c>TransactionMiddleware</c>
+	/// during startup validation. This value does not select a transactional writer or guarantee
+	/// atomicity. Atomic staging requires explicit provider transaction participation or the
+	/// event-sourced repository's transactional staging strategy.
 	/// </summary>
 	Transactional = 1,
 }

@@ -50,6 +50,24 @@ public sealed class PostgresSagaOptions
 	public int CommandTimeoutSeconds { get; set; } = 30;
 
 	/// <summary>
+	/// Gets or sets the table, in <see cref="Schema"/>, that holds the durable timeout store's saga scopes.
+	/// </summary>
+	/// <value>The timeout table name. Defaults to "saga_timeout_scopes", the table <c>03-SagaTimeoutStore.sql</c> creates.</value>
+	[Required]
+	public string TimeoutTableName { get; set; } = "saga_timeout_scopes";
+
+	/// <summary>
+	/// Gets or sets how long a claimed timeout stays leased to its processor before another may claim it.
+	/// </summary>
+	/// <value>The lease in seconds, judged on the database clock. Defaults to 120.</value>
+	/// <remarks>
+	/// Hosted delivery renews each timeout's lease immediately before delivering it, so the lease only has to
+	/// cover one delivery. A delivery that outlasts it can be delivered a second time by another processor.
+	/// </remarks>
+	[Range(1, int.MaxValue)]
+	public int TimeoutLeaseSeconds { get; set; } = 120;
+
+	/// <summary>
 	/// Gets the fully qualified table name including schema.
 	/// </summary>
 	/// <value>The qualified table name in format "schema"."table".</value>
@@ -69,6 +87,9 @@ public sealed class PostgresSagaOptions
 		ArgumentException.ThrowIfNullOrWhiteSpace(ConnectionString);
 		ArgumentException.ThrowIfNullOrWhiteSpace(Schema);
 		ArgumentException.ThrowIfNullOrWhiteSpace(TableName);
+
+		ArgumentException.ThrowIfNullOrWhiteSpace(TimeoutTableName);
+		ArgumentOutOfRangeException.ThrowIfLessThan(TimeoutLeaseSeconds, 1);
 
 		if (CommandTimeoutSeconds <= 0)
 		{

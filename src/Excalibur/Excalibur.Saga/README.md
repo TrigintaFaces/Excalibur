@@ -410,12 +410,13 @@ public class ExternalApiStep : ISagaStep<OrderSagaData>
 Sagas work seamlessly with event-sourced aggregates:
 
 ```csharp
-public class OrderSagaEventHandler : IEventHandler<OrderPlaced>
+public sealed class OrderSagaEventHandler : IEventHandler<OrderPlaced>
 {
     private readonly ISagaCoordinator _coordinator;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderPlaced @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Start saga when order is placed

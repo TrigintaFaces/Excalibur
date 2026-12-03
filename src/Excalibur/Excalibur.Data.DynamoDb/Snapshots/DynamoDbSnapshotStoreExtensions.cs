@@ -56,6 +56,15 @@ public static class DynamoDbSnapshotStoreExtensions
 		// resolvable, at the same singleton lifetime it had before.
 		services.TryAddSingleton<ISnapshotStore>(sp => sp.GetRequiredService<DynamoDbSnapshotStore>());
 
+		// The contract is also published under the provider key and as the keyed "default" store. The
+		// event sourcing core reads the keyed "default" store and not the plain registration above: its
+		// snapshot manager writes through it and its erasure contributor deletes through it. A store
+		// published only as the plain contract is one neither of them can see, so the built-in manager
+		// writes no snapshot and an erasure leaves a snapshot written by any other route at rest.
+		services.TryAddKeyedSingleton<ISnapshotStore>("dynamodb", (sp, _) => sp.GetRequiredService<DynamoDbSnapshotStore>());
+		services.TryAddKeyedSingleton<ISnapshotStore>("default", (sp, _) =>
+			sp.GetRequiredKeyedService<ISnapshotStore>("dynamodb"));
+
 		return services;
 	}
 

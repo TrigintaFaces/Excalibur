@@ -175,6 +175,9 @@ public sealed class PositionedProjectionApplyShould
 	/// </remarks>
 	private sealed class RecordingPositionedStore : IPositionedProjectionStore<Counter>
 	{
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) { _rows.Clear(); return Task.FromResult(true); }
         object? IServiceProvider.GetService(Type type) => type == typeof(IProjectionTenantBoundary) ? ProjectionTenantBoundary.EstateWide : type.IsInstanceOfType(this) ? this : null;
 		private readonly Dictionary<string, (Counter State, long Position)> _rows = new(StringComparer.Ordinal);
 
@@ -201,6 +204,9 @@ public sealed class PositionedProjectionApplyShould
 			Task.FromResult(_rows.TryGetValue(id, out var r)
 				? (Clone(r.State), ProjectionPosition.FromStored(r.Position))
 				: ((Counter?)null, ProjectionPosition.Unnumbered));
+
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Counter projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+		    UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 			string id, Counter projection, long? expectedPosition, long newPosition,

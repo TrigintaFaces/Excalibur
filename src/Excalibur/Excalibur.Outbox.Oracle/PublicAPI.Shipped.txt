@@ -23,21 +23,24 @@ Excalibur.Outbox.Oracle.DeleteOutboxMessage
 Excalibur.Outbox.Oracle.DeleteOutboxMessage.DeleteOutboxMessage(string! messageId, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Oracle.GetDeadLetterMessages
 Excalibur.Outbox.Oracle.GetDeadLetterMessages.GetDeadLetterMessages(string! deadLetterTableName, int maxRetries, System.DateTimeOffset? olderThan, int batchSize, int offset, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, Excalibur.Data.IDb!>! dbFactory) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.DeadLetterTableName(string! tableName) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-Excalibur.Outbox.Oracle.IOracleOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
 Excalibur.Outbox.Oracle.IncrementOutboxMessageAttempts
 Excalibur.Outbox.Oracle.IncrementOutboxMessageAttempts.IncrementOutboxMessageAttempts(string! messageId, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Oracle.InsertOutboxMessage
 Excalibur.Outbox.Oracle.InsertOutboxMessage.InsertOutboxMessage(string! messageId, string! messageType, string! messageMetadata, byte[]! messageBody, System.DateTimeOffset createdAt, string? tenantId, string? destination, string? correlationId, string? causationId, int priority, System.DateTimeOffset? scheduledAt, string? partitionKey, string? groupKey, long sequenceNumber, string? targetTransports, bool isMultiTransport, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Oracle.MoveOutboxMessageToDeadLetter
 Excalibur.Outbox.Oracle.MoveOutboxMessageToDeadLetter.MoveOutboxMessageToDeadLetter(string! messageId, string! outboxTableName, string! deadLetterTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-Excalibur.Outbox.Oracle.OracleOutboxBuilderExtensions
+Excalibur.Outbox.Oracle.OracleOutboxBuilder
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.CommandTimeout(System.TimeSpan timeout) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, Excalibur.Data.IDb!>! dbFactory) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.DeadLetterTableName(string! tableName) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.MaxAttempts(int maxAttempts) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.ReservationTimeout(System.TimeSpan timeout) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
+Excalibur.Outbox.Oracle.OracleOutboxBuilder.WorkerConnectionFactory(System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Oracle.ManagedDataAccess.Client.OracleConnection!>>! factory) -> Excalibur.Outbox.Oracle.OracleOutboxBuilder!
 Excalibur.Outbox.Oracle.OracleOutboxStore
 Excalibur.Outbox.Oracle.OracleOutboxStore.CleanupAllTenantsSentMessagesAsync(System.DateTimeOffset olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Outbox.Oracle.OracleOutboxStore.DeleteOutboxRecord(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
@@ -88,6 +91,8 @@ Excalibur.Outbox.Oracle.OracleOutboxStoreMetrics.RecordSaveMessages(double durat
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.DeadLetterTableName.get -> string!
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.DeadLetterTableName.set -> void
+Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.EnforcePartitionOrder.get -> bool
+Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.EnforcePartitionOrder.set -> void
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.FailureBackoffFloorSeconds.get -> int
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.FailureBackoffFloorSeconds.set -> void
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.FenceTableName.get -> string!
@@ -102,11 +107,7 @@ Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.ReservationTimeout.get -> int
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.ReservationTimeout.set -> void
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.SchemaName.get -> string!
 Excalibur.Outbox.Oracle.OracleOutboxStoreOptions.SchemaName.set -> void
-Excalibur.Outbox.Oracle.OutboxBuilderOracleExtensions
 Excalibur.Outbox.Oracle.ReserveOutboxMessages
 Excalibur.Outbox.Oracle.ReserveOutboxMessages.ReserveOutboxMessages(string! dispatcherId, int batchSize, int reservationTimeout, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-static Excalibur.Outbox.Oracle.OracleOutboxBuilderExtensions.CommandTimeout(this Excalibur.Outbox.Oracle.IOracleOutboxBuilder! builder, System.TimeSpan timeout) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-static Excalibur.Outbox.Oracle.OracleOutboxBuilderExtensions.MaxAttempts(this Excalibur.Outbox.Oracle.IOracleOutboxBuilder! builder, int maxAttempts) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-static Excalibur.Outbox.Oracle.OracleOutboxBuilderExtensions.ReservationTimeout(this Excalibur.Outbox.Oracle.IOracleOutboxBuilder! builder, System.TimeSpan timeout) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-static Excalibur.Outbox.Oracle.OracleOutboxBuilderExtensions.WorkerConnectionFactory(this Excalibur.Outbox.Oracle.IOracleOutboxBuilder! builder, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Oracle.ManagedDataAccess.Client.OracleConnection!>>! factory) -> Excalibur.Outbox.Oracle.IOracleOutboxBuilder!
-static Excalibur.Outbox.Oracle.OutboxBuilderOracleExtensions.UseOracle(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.Oracle.IOracleOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
+Microsoft.Extensions.DependencyInjection.OutboxBuilderOracleExtensions
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderOracleExtensions.UseOracle(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.Oracle.OracleOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!

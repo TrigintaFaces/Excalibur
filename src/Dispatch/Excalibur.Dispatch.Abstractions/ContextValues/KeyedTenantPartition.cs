@@ -64,7 +64,9 @@ public sealed class KeyedTenantPartition : IEquatable<KeyedTenantPartition>
 	/// <paramref name="tenantId"/> is the reserved framework sentinel and therefore cannot name a real tenant;
 	/// or is longer than <see cref="Excalibur.Dispatch.TenantId.MaxLength"/> characters, which no shipped provider can store
 	/// whole — rejected here rather than truncated later by a store, where a truncated identifier could
-	/// collide with another tenant's.
+	/// collide with another tenant's; or carries leading or trailing whitespace, which is refused rather
+	/// than trimmed because trimming would silently merge the caller's tenant with the one the trimmed
+	/// form names.
 	/// </exception>
 	public static KeyedTenantPartition Scoped(string? tenantId)
 	{
@@ -86,6 +88,9 @@ public sealed class KeyedTenantPartition : IEquatable<KeyedTenantPartition>
 				$"Tenant identifier exceeds the maximum length of {Excalibur.Dispatch.TenantId.MaxLength} characters supported by every shipped provider.",
 				nameof(tenantId));
 		}
+
+		// One rule, one definition: a padded identifier is refused, never trimmed.
+		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
 
 		return new KeyedTenantPartition(tenantId);
 	}
@@ -129,6 +134,9 @@ public sealed class KeyedTenantPartition : IEquatable<KeyedTenantPartition>
 	/// is not bypassed here.
 	/// </remarks>
 	/// <exception cref="TenantRequiredException"><paramref name="tenantId"/> is null or whitespace.</exception>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="tenantId"/> is over-length or carries leading or trailing whitespace.
+	/// </exception>
 	internal static KeyedTenantPartition FromTenantTerm(string? tenantId)
 		=> string.Equals(tenantId, TenantScope.UntenantedSentinel, StringComparison.Ordinal)
 			? Untenanted
@@ -152,6 +160,12 @@ public sealed class KeyedTenantPartition : IEquatable<KeyedTenantPartition>
 	/// aborting a whole cross-tenant pass on the first legacy row. This factory is therefore
 	/// <strong>total</strong>: it has no rejecting input, and callers reading persisted tenant columns must
 	/// use it rather than hand-branching on the sentinel.
+	/// </para>
+	/// <para>
+	/// Totality includes a stored identifier carrying leading or trailing whitespace, which
+	/// <see cref="Scoped(string?)"/> refuses. A row written under one before that refusal existed stays
+	/// readable through here, bound to its exact stored value; it can no longer be <em>addressed</em> by
+	/// authoring that identifier.
 	/// </para>
 	/// <para>
 	/// By the store's own contract, <see langword="null"/>, empty, whitespace and the sentinel are all
@@ -226,6 +240,10 @@ public sealed class KeyedTenantPartition : IEquatable<KeyedTenantPartition>
 	/// <exception cref="ArgumentNullException"><paramref name="tenantContext"/> is <see langword="null"/>.</exception>
 	/// <exception cref="TenantRequiredException">
 	/// <paramref name="tenantContext"/> resolves a null/whitespace tenant.
+	/// </exception>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="tenantContext"/> resolves an over-length tenant, or one carrying leading or trailing
+	/// whitespace.
 	/// </exception>
 	public static KeyedTenantPartition FromContext(ITenantContext tenantContext)
 	{

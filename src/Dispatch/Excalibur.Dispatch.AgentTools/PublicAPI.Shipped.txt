@@ -1,0 +1,46 @@
+#nullable enable
+Excalibur.Dispatch.AgentTools.AgentToolAttribute
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.AgentToolAttribute(string! name) -> void
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.Description.get -> string?
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.Description.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.Name.get -> string!
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.RequiresApproval.get -> bool
+Excalibur.Dispatch.AgentTools.AgentToolAttribute.RequiresApproval.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolCaller
+Excalibur.Dispatch.AgentTools.AgentToolCaller.AgentToolCaller(System.Security.Claims.ClaimsPrincipal! principal, string? tenantId = null) -> void
+Excalibur.Dispatch.AgentTools.AgentToolCaller.Principal.get -> System.Security.Claims.ClaimsPrincipal!
+Excalibur.Dispatch.AgentTools.AgentToolCaller.TenantId.get -> string?
+Excalibur.Dispatch.AgentTools.AgentToolCatalog
+Excalibur.Dispatch.AgentTools.AgentToolCatalog.Tools.get -> System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!
+Excalibur.Dispatch.AgentTools.AgentToolCatalog.TryGetTool(string! name, out Microsoft.Extensions.AI.AIFunction? tool) -> bool
+Excalibur.Dispatch.AgentTools.AgentToolInvocationContext
+Excalibur.Dispatch.AgentTools.AgentToolInvocationContext.CallId.get -> string?
+Excalibur.Dispatch.AgentTools.AgentToolInvocationContext.HostServices.get -> System.IServiceProvider?
+Excalibur.Dispatch.AgentTools.AgentToolInvocationContext.ToolName.get -> string!
+Excalibur.Dispatch.AgentTools.AgentToolOptions
+Excalibur.Dispatch.AgentTools.AgentToolOptions.AgentToolOptions() -> void
+Excalibur.Dispatch.AgentTools.AgentToolOptions.Description.get -> string?
+Excalibur.Dispatch.AgentTools.AgentToolOptions.Description.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolOptions.MemberDescriptions.get -> System.Collections.Generic.IDictionary<string!, string!>!
+Excalibur.Dispatch.AgentTools.AgentToolOptions.Name.get -> string?
+Excalibur.Dispatch.AgentTools.AgentToolOptions.Name.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolOptions.RequiresApproval.get -> bool
+Excalibur.Dispatch.AgentTools.AgentToolOptions.RequiresApproval.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolOptions.UseEnum<TEnum>() -> Excalibur.Dispatch.AgentTools.AgentToolOptions!
+Excalibur.Dispatch.AgentTools.AgentToolsOptions
+Excalibur.Dispatch.AgentTools.AgentToolsOptions.AgentToolsOptions() -> void
+Excalibur.Dispatch.AgentTools.AgentToolsOptions.CallerResolutionTimeout.get -> System.TimeSpan
+Excalibur.Dispatch.AgentTools.AgentToolsOptions.CallerResolutionTimeout.set -> void
+Excalibur.Dispatch.AgentTools.AgentToolsOptions.MaxResultBytes.get -> int
+Excalibur.Dispatch.AgentTools.AgentToolsOptions.MaxResultBytes.set -> void
+Excalibur.Dispatch.AgentTools.IAgentToolCallerResolver
+Excalibur.Dispatch.AgentTools.IAgentToolCallerResolver.ResolveAsync(Excalibur.Dispatch.AgentTools.AgentToolInvocationContext! invocation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.AgentTools.AgentToolCaller?>
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder.AddTool<TMessage, TResponse>(System.Action<Excalibur.Dispatch.AgentTools.AgentToolOptions!>! configure) -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder.AddTool<TMessage>(System.Action<Excalibur.Dispatch.AgentTools.AgentToolOptions!>! configure) -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder.UseCallerResolver(System.Func<System.IServiceProvider!, Excalibur.Dispatch.AgentTools.AgentToolInvocationContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Excalibur.Dispatch.AgentTools.AgentToolCaller?>>! resolve) -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder.UseCallerResolver<TResolver>() -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!
+Excalibur.Dispatch.AgentTools.IAgentToolsBuilder.UseJsonTypeInfoResolver(System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! resolver) -> Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!
+Microsoft.Extensions.DependencyInjection.AgentToolsDispatchBuilderExtensions
+const Excalibur.Dispatch.AgentTools.AgentToolInvocationContext.CallIdContextKey = "Excalibur.Dispatch.AgentTools.CallId" -> string!
+static Microsoft.Extensions.DependencyInjection.AgentToolsDispatchBuilderExtensions.AddAgentTools(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.AgentTools.IAgentToolsBuilder!>! configure) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!

@@ -169,6 +169,23 @@ authorizes deleting the old index.
 
 Prefer a new generation for online evolution. `IProjectionRebuildService` repairs an existing destination and requires `ProjectionRebuildOptions.OfflineRebuildAcknowledged = true` after all application writers, projection processors and other rebuild processes have stopped and drained for the entire operation.
 
+An in-place rebuild of a projection registered with `AddProjection` or `AddImmutableProjection` over a store that records positions (every persistent projection store the framework ships) works like this:
+
+1. With no rebuild in progress, it clears the destination with `IPositionedProjectionStore<T>.ClearAsync`. Retired keys stay retired. It then records its progress in the subscription checkpoint store under the subscription `rebuild:<subscription name>`.
+2. It folds the stream page by page through the projection's normal apply path and checkpoints its progress after each page.
+3. If it is interrupted by a crash, a restart or the end of a serverless instance's lifetime, the next `RebuildAsync<T>` call resumes after the last checkpointed page. The result is the same rows an uninterrupted rebuild would produce.
+4. When it finishes, it releases its progress, so the next call starts a new rebuild.
+
+Register a leader election so that only one process rebuilds a projection at a time. The rebuild uses the registered `ILeaderElectionFactory`, for example from SQL Server's `UseSqlServerFactory(...)` or PostgreSQL's `AddPostgresLeaderElection(...)`, and holds an election keyed by the projection for its whole run. While another process holds it, `RebuildAsync<T>` throws without touching the destination. If the rebuild loses the election mid-run, it stops without checkpointing the page it was on; re-run it to resume. Without a registered factory there is no exclusion between processes and no fence, so `RebuildAsync<T>` refuses an in-place rebuild unless `ProjectionRebuildOptions.SingleHost` is set; set it only on a host that is the only one ever to rebuild the destination.
+
+The clear and every page write are fenced at the destination. The rebuild passes its election's fencing token to `ClearAsync` and to a fenced overload of `UpsertAtPositionAsync`, and the store refuses a token lower than the highest it has recorded, in the same transaction as the delete or the write. Page writes carry the token of the clear the rebuild's progress rests on, so progress that a later clear has undone cannot be continued: a run that resumes it starts over instead, and a rebuild is reported complete only if no newer clear ran before it finished. So a process that stalled past its lease, at its clear or before a page write, cannot remove or overwrite rows another process has rebuilt since; its rebuild stops instead. The live projection processor does not use the fenced overload and pays nothing for it. A rebuild refuses to start under a leader election whose tenure carries no fencing token. Elasticsearch and OpenSearch can refuse a stale token, but cannot make the delete or the write itself conditional on it, because neither has a transaction spanning two documents.
+
+`GetStatusAsync<T>` reports an unfinished rebuild as `Rebuilding`, with the share of the stream already checkpointed, in any process that can read the checkpoint store.
+
+To abandon an unfinished rebuild, release its member of the `rebuild:<subscription name>` subscription with `ISubscriptionCheckpointStore.ReleaseSubscriptionMemberAsync`. The next call then clears and starts again.
+
+Immutable projections rebuild through the same path, including positional records with no parameterless constructor. A projection resolved only as a `MultiStreamProjection<T>` service, or a store with no positioned capability admitted by `AllowUnpositionedProjectionRebuild()`, is rebuilt in memory without a clear and without durable progress. That rebuild starts again from the beginning of the stream on every call.
+
 `ProjectionRebuildOptions.MaxParallelism` limits active rebuild calls on the registered rebuild service (default `1`). Additional calls wait before reading the source or releasing a subscription member; cancellation removes a waiting call without consuming capacity. The permit covers replay and destination writes, and is released after success, failure, or cancellation. Calls for the same projection are rejected while an earlier call is running or waiting. This local limit works together with the shared storage admission limits below. Budget the total across processes against available database capacity. `BatchSize` and `BatchDelay` control each rebuild’s read batches and pacing.
 
 
@@ -176,7 +193,7 @@ Before repair, stop and drain readers too, then remove every reader pointer that
 
 This acknowledgement is an operator prerequisite, not an enforced distributed lock. Checkpoint fencing alone cannot prevent a destination write that was already in flight. Do not run an in-place rebuild concurrently with a writer.
 
-An in-place rebuild resets that member's cursor, folds events from an empty state and repairs the rows produced by the replay. It can rewrite an already-current row without advancing its ordinal. It does not enumerate and remove rows whose keys no longer occur in the retained stream. Use a new empty generation when a complete replacement is required.
+An in-place rebuild releases the projection's subscription member, so its processor folds from the beginning again once restarted. Because the destination is cleared first, rows whose keys no longer occur in the retained stream are removed. Readers see an empty or partial read model while the rebuild runs; use a new generation when reads must continue.
 
 ## Shared storage capacity
 

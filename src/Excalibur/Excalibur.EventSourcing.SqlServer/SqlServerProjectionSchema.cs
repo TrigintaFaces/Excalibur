@@ -136,7 +136,8 @@ public static class SqlServerProjectionSchema
 			        [{5}]  DATETIMEOFFSET  NOT NULL,
 			        [{6}]  DATETIMEOFFSET  NOT NULL,
 			        [{7}]  BIGINT          NOT NULL CONSTRAINT [DF_{1}_{7}] DEFAULT ({8}),
-			        CONSTRAINT [PK_{1}] PRIMARY KEY ([{2}], [{3}])
+			        [TenantIdLength] AS DATALENGTH([{2}]) PERSISTED,
+			        CONSTRAINT [PK_{1}] PRIMARY KEY ([{2}], [TenantIdLength], [{3}])
 			    );
 			END;
 			""",

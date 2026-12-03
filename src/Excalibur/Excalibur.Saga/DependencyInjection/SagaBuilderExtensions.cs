@@ -69,7 +69,10 @@ public static class SagaBuilderExtensions
 	/// <returns>The saga builder for chaining.</returns>
 	/// <remarks>
 	/// This registers the <see cref="Excalibur.Saga.Storage.InMemorySagaTimeoutStore"/> as the default
-	/// timeout store. For production use, configure a durable store (e.g., SQL Server) separately.
+	/// timeout store when no timeout store is registered yet. For production use, register a durable
+	/// store (for example through the SQL Server saga provider) before calling this method. Startup
+	/// throws when the in-memory timeout store is paired with a saga store that is not in-memory, unless
+	/// <see cref="SagaTimeoutOptions.AllowVolatileTimeoutStore"/> is set.
 	/// </remarks>
 	public static ISagaBuilder WithTimeouts(
 		this ISagaBuilder builder,

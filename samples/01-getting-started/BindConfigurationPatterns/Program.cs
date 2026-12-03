@@ -21,7 +21,9 @@
 // ============================================================================
 
 using System.Text.RegularExpressions;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.EventSourcing.SqlServer.DependencyInjection;
 using Excalibur.Outbox.SqlServer;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -55,24 +57,24 @@ builder.Services.AddExcalibur(excalibur =>
 	// section "EventSourcing:Sql". You can still override any value in code.
 	excalibur.AddEventSourcing(es =>
 	{
-		es.UseSqlServer(sql =>
-		{
-			sql.ConnectionString(eventStoreCs);
-			sql.BindConfiguration("EventSourcing:Sql");
-		});
+		es.UseSqlServer(sql => sql.BindConfiguration("EventSourcing:Sql"));
 	});
 
 	// Outbox options (polling interval, batch size, retry policy) bound from
 	// "Outbox" section.
 	excalibur.AddOutbox(outbox =>
 	{
-		outbox.UseSqlServer(sql =>
-		{
-			sql.ConnectionString(eventStoreCs);
-			sql.BindConfiguration("Outbox:Sql");
-		});
+		outbox.UseSqlServer(sql => sql.BindConfiguration("Outbox:Sql"));
 	});
 });
+
+// ConnectionString(), ConnectionStringName(), ConnectionFactory() and BindConfiguration() each select
+// where the connection comes from, and the last one called wins. BindConfiguration reads it from the
+// bound section, so calling ConnectionString() beside it leaves one of the two without effect. To keep
+// the connection string under "ConnectionStrings" and still bind everything else from a section, set it
+// on the options after the section is bound.
+builder.Services.Configure<SqlServerEventSourcingOptions>(options => options.ConnectionString = eventStoreCs);
+builder.Services.Configure<SqlServerOutboxOptions>(options => options.ConnectionString = eventStoreCs);
 
 // Register event types so the serializer resolves them without an assembly scan.
 builder.Services.AddEventTypesFromAssembly(typeof(Program).Assembly);
@@ -124,3 +126,8 @@ internal static partial class PasswordRedactor
 		matchTimeoutMilliseconds: 1000)]
 	public static partial Regex PasswordRegex();
 }
+
+// Event sourcing refuses to start when no event type is registered, because no aggregate could then be
+// loaded. A real application registers its own events; this one stands in for them.
+[MessageName("Sample.CustomerRegistered")]
+public sealed record CustomerRegistered(string Name) : DomainEvent;

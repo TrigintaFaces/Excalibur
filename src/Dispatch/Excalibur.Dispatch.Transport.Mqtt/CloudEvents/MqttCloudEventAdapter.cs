@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
 using System.Buffers;
-using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
-using System.Net.Mime;
 using System.Text;
-using System.Text.Json;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Options.CloudEvents;
@@ -87,21 +81,6 @@ internal sealed class MqttCloudEventAdapter : ICloudEventEncoder<MqttApplication
 			? Options.DispatchExtensionPrefix
 			: Options.DispatchExtensionPrefix + "-";
 
-	/// <summary>
-	/// Attempts to detect the CloudEvents mode from an MQTT application message.
-	/// </summary>
-	public static CloudEventMode? DetectMode(MqttApplicationMessage message)
-	{
-		ArgumentNullException.ThrowIfNull(message);
-
-		if (IsStructuredMode(message))
-		{
-			return CloudEventMode.Structured;
-		}
-
-		return IsBinaryMode(message) ? CloudEventMode.Binary : null;
-	}
-
 	/// <inheritdoc />
 	public Task<MqttApplicationMessage> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
@@ -155,39 +134,6 @@ internal sealed class MqttCloudEventAdapter : ICloudEventEncoder<MqttApplication
 		return Task.FromResult(message);
 	}
 
-	/// <inheritdoc />
-	public Task<CloudEvent> FromTransportMessageAsync(
-		MqttApplicationMessage transportMessage,
-		CancellationToken cancellationToken) =>
-		FromTransportMessageCoreAsync(transportMessage, cancellationToken);
-
-
-	private async Task<CloudEvent> FromTransportMessageCoreAsync(
-		MqttApplicationMessage transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var mode = DetectMode(transportMessage) ?? Options.DefaultMode;
-
-		var cloudEvent = mode switch
-		{
-			CloudEventMode.Structured => await ParseStructuredModeAsync(transportMessage).ConfigureAwait(false),
-			CloudEventMode.Binary => ParseBinaryMode(transportMessage),
-			_ => throw new NotSupportedException($"CloudEvent mode '{mode}' is not supported for MQTT."),
-		};
-
-		EnrichFromUserProperties(cloudEvent, transportMessage);
-
-		_logger.LogDebug(
-			"Converted MQTT application message to CloudEvent {EventId} using {Mode} mode",
-			cloudEvent.Id,
-			mode);
-
-		return cloudEvent;
-	}
-
 	private byte[] EncodeBinaryBody(CloudEvent cloudEvent) => cloudEvent.Data switch
 	{
 		null => [],
@@ -196,84 +142,6 @@ internal sealed class MqttCloudEventAdapter : ICloudEventEncoder<MqttApplication
 		string text => Encoding.UTF8.GetBytes(text),
 		_ => _serializer.SerializePayloadToUtf8Bytes(cloudEvent.Data),
 	};
-
-	private static object DeserializeMessageBody(byte[] body, string? contentType)
-	{
-		if (body.Length == 0)
-		{
-			return string.Empty;
-		}
-
-		if (IsJsonContentType(contentType))
-		{
-			return JsonDocument.Parse(body).RootElement;
-		}
-
-		return IsContentType(contentType, "application/x-base64")
-			? body
-			: Encoding.UTF8.GetString(body);
-	}
-
-	// Mirrors CloudEventContentType.Is/IsJson (Transport.Abstractions, internal to that assembly) --
-	// bare-media-type comparison ignoring RFC 9110 parameters (e.g. "; charset=utf-8").
-	private static bool IsContentType(string? contentType, string mediaType) =>
-		string.Equals(BareMediaType(contentType), mediaType, StringComparison.OrdinalIgnoreCase);
-
-	private static bool IsJsonContentType(string? contentType) =>
-		BareMediaType(contentType)?.EndsWith("json", StringComparison.OrdinalIgnoreCase) == true;
-
-	private static string? BareMediaType(string? contentType)
-	{
-		if (string.IsNullOrWhiteSpace(contentType))
-		{
-			return null;
-		}
-
-		var separator = contentType.IndexOf(';', StringComparison.Ordinal);
-		var bare = (separator < 0 ? contentType : contentType[..separator]).Trim();
-		return bare.Length == 0 ? null : bare;
-	}
-
-	private static bool IsStructuredMode(MqttApplicationMessage message)
-	{
-		if (message.ContentType?.Contains("cloudevents", StringComparison.OrdinalIgnoreCase) == true)
-		{
-			return true;
-		}
-
-		var payload = message.Payload.ToArray();
-		if (payload.Length == 0)
-		{
-			return false;
-		}
-
-		try
-		{
-			using var document = JsonDocument.Parse(payload);
-			var root = document.RootElement;
-
-			return root.TryGetProperty("specversion", out _) &&
-				   root.TryGetProperty("type", out _) &&
-				   root.TryGetProperty("source", out _) &&
-				   root.TryGetProperty("id", out _);
-		}
-		catch (JsonException)
-		{
-			return false;
-		}
-	}
-
-	private static bool IsBinaryMode(MqttApplicationMessage message) =>
-		HasUserProperty(message, CeSpecVersionAttribute) &&
-		HasUserProperty(message, CeTypeAttribute) &&
-		HasUserProperty(message, CeSourceAttribute) &&
-		HasUserProperty(message, CeIdAttribute);
-
-	private static bool HasUserProperty(MqttApplicationMessage message, string name) =>
-		message.UserProperties?.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
-
-	private static string? GetUserProperty(MqttApplicationMessage message, string name) =>
-		message.UserProperties?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Value;
 
 	private static bool IsRequiredCloudEventAttribute(string attributeName) =>
 		attributeName.Equals(CeSpecVersionAttribute, StringComparison.OrdinalIgnoreCase) ||
@@ -361,108 +229,5 @@ internal sealed class MqttCloudEventAdapter : ICloudEventEncoder<MqttApplication
 		}
 
 		properties.Add(new MQTTnet.Packets.MqttUserProperty(DispatchPrefix + attributeName, value.ToString()!));
-	}
-
-	private async Task<CloudEvent> ParseStructuredModeAsync(MqttApplicationMessage message)
-	{
-		var payload = message.Payload.ToArray();
-		if (payload.Length == 0)
-		{
-			throw new InvalidOperationException("Structured CloudEvent MQTT payload is empty.");
-		}
-
-		await using var stream = new MemoryStream(payload);
-		return await _serializer.Formatter.DecodeStructuredModeMessageAsync(
-				stream,
-				new ContentType("application/json"),
-				extensionAttributes: null)
-			.ConfigureAwait(false);
-	}
-
-	private CloudEvent ParseBinaryMode(MqttApplicationMessage message)
-	{
-		var type = GetUserProperty(message, CeTypeAttribute);
-		var source = GetUserProperty(message, CeSourceAttribute);
-		var id = GetUserProperty(message, CeIdAttribute);
-
-		if (type is null || source is null || id is null)
-		{
-			throw new InvalidOperationException("MQTT message is missing required CloudEvent user properties.");
-		}
-
-		var cloudEvent = new CloudEvent(Options.SpecVersion)
-		{
-			Type = type,
-			Id = id,
-			Source = Uri.TryCreate(source, UriKind.RelativeOrAbsolute, out var sourceUri) ? sourceUri : Options.DefaultSource,
-		};
-
-		var time = GetUserProperty(message, CeTimeAttribute);
-		if (time is not null &&
-			DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp))
-		{
-			cloudEvent.Time = timestamp;
-		}
-
-		var dataContentType = GetUserProperty(message, CeDataContentTypeAttribute);
-		if (dataContentType is not null)
-		{
-			cloudEvent.DataContentType = dataContentType;
-		}
-
-		var subject = GetUserProperty(message, CeSubjectAttribute);
-		if (subject is not null)
-		{
-			cloudEvent.Subject = subject;
-		}
-
-		var dataSchema = GetUserProperty(message, CeDataSchemaAttribute);
-		if (dataSchema is not null && Uri.TryCreate(dataSchema, UriKind.RelativeOrAbsolute, out var schemaUri))
-		{
-			cloudEvent.DataSchema = schemaUri;
-		}
-
-		var payload = message.Payload.ToArray();
-		if (payload.Length > 0)
-		{
-			cloudEvent.Data = DeserializeMessageBody(payload, cloudEvent.DataContentType);
-		}
-
-		return cloudEvent;
-	}
-
-	private void EnrichFromUserProperties(CloudEvent cloudEvent, MqttApplicationMessage message)
-	{
-		if (message.UserProperties is null)
-		{
-			return;
-		}
-
-		foreach (var property in message.UserProperties)
-		{
-			if (property.Name.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				var extensionName = property.Name[DispatchPrefix.Length..];
-				if (!string.IsNullOrEmpty(property.Value))
-				{
-					cloudEvent[extensionName] = property.Value;
-				}
-
-				continue;
-			}
-
-			// No prefix to filter on: the MQTT binding puts attribute names in User Properties unchanged, so a
-			// property carrying an extension is indistinguishable from any other property the producer set.
-			// That is the binding's design, not an omission here -- discrimination by name is only available
-			// for the core attributes, which are read by name above. Everything else is taken as an extension,
-			// except the two names this adapter already owns for other purposes.
-			if (IsRequiredCloudEventAttribute(property.Name) ||
-				property.Name.Equals(TraceParentAttribute, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			cloudEvent[property.Name] ??= property.Value;
-		}
 	}
 }

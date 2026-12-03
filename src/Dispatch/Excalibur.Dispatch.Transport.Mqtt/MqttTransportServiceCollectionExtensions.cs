@@ -49,16 +49,21 @@ public static class MqttTransportServiceCollectionExtensions
 			return new MqttConnectionProvider(options);
 		});
 
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.TryAddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var provider = sp.GetRequiredKeyedService<IMqttConnectionProvider>(name);
 			var options = sp.GetRequiredService<IOptionsMonitor<MqttOptions>>().Get(name);
 			var logger = sp.GetRequiredService<ILogger<MqttTransportSender>>();
 			var cloudEventEncoder = sp.GetService<ICloudEventEncoder<MqttApplicationMessage>>();
-			return new MqttTransportSender(provider, options, logger, cloudEventEncoder);
+			ITransportSender sender = new MqttTransportSender(provider, options, logger, cloudEventEncoder);
+
+			// With no MQTT CloudEvents binding registered, the sender has nothing to consume a message's
+			// attached CloudEvent, and would publish it as a user property. The shared structured encoder
+			// consumes it instead; with a binding registered, the sender's own binding stays in charge.
+			return cloudEventEncoder is null ? sender.WithCloudEventEncoding() : sender;
 		});
 
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var provider = sp.GetRequiredKeyedService<IMqttConnectionProvider>(name);
 			var options = sp.GetRequiredService<IOptionsMonitor<MqttOptions>>().Get(name);

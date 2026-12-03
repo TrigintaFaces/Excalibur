@@ -1,5 +1,5 @@
 -- SQL Server Schema for Excalibur.Inbox.SqlServer — MULTI-TENANT
--- Version: 2.0
+-- Version: 3.0
 --
 -- Creates the table required by the SQL Server inbox store for idempotent message
 -- processing in a MULTI-TENANT deployment (an ITenantContext is registered). The store
@@ -50,9 +50,10 @@ BEGIN
         CorrelationId      NVARCHAR(255)    NULL,
         TenantId           NVARCHAR(64) COLLATE Latin1_General_BIN2    NOT NULL,
         Source             NVARCHAR(255)    NULL,
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED,
 
-        -- Multi-tenant: tenant is part of identity. The dedup/claim key is the triple.
-        CONSTRAINT PK_inbox_messages PRIMARY KEY (MessageId, HandlerType, TenantId)
+        -- Length distinguishes tenant identifiers that SQL string comparison pads.
+        CONSTRAINT PK_inbox_messages PRIMARY KEY NONCLUSTERED (MessageId, HandlerType, TenantId, TenantIdLength)
     );
 END
 GO

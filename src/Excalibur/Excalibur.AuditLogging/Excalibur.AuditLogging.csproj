@@ -7,6 +7,7 @@
     <Description>Audit logging implementation for the Excalibur framework. Provides SHA-256 hash-chained, tamper-evident audit logging SOC2 compliance requirements.</Description>
     <PackageTags>audit;logging;compliance;hash-chain;tamper-evident;soc2;security</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Update="Resources.resx">
@@ -46,6 +47,14 @@
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>Excalibur.Testing.Conformance.Tests</_Parameter1>
+    </AssemblyAttribute>
+    <!-- The relational audit stores share the export forwarder and its outbox contract rather than each
+         carrying a copy of a delivery protocol that must stay identical. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Excalibur.AuditLogging.SqlServer</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Excalibur.AuditLogging.Postgres</_Parameter1>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>DynamicProxyGenAssembly2</_Parameter1>

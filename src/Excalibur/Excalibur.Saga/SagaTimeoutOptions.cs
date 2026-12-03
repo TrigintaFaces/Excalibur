@@ -39,4 +39,20 @@ public sealed class SagaTimeoutOptions
 	/// </summary>
 	/// <value>True to enable verbose logging; otherwise false.</value>
 	public bool EnableVerboseLogging { get; set; } = true;
+
+	/// <summary>
+	/// Gets or sets a value indicating whether the host accepts the in-memory timeout store alongside a
+	/// saga store that is not in-memory. Default: false.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> to start with the in-memory timeout store even though saga state is stored
+	/// elsewhere; otherwise, <see langword="false"/>.
+	/// </value>
+	/// <remarks>
+	/// The in-memory timeout store keeps scheduled timeouts in process memory, so every pending timeout
+	/// is lost when the process restarts, while the saga state that is waiting for it survives. Startup
+	/// refuses that pairing unless this is set. Set it only for development and test hosts, or when a
+	/// lost timeout is acceptable.
+	/// </remarks>
+	public bool AllowVolatileTimeoutStore { get; set; }
 }

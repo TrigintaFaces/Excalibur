@@ -18,6 +18,28 @@ namespace Excalibur.Cdc.MongoDB;
 /// </summary>
 public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 {
+	/// <summary>
+	/// MongoDB's duplicate-key write-error code. This store's UNIQUE index on
+	/// (ProcessorId, Namespace) is what makes it reachable: under that index two processors upserting
+	/// the same key concurrently can surface a duplicate key instead of one winning silently.
+	/// </summary>
+	private const int DuplicateKeyErrorCode = 11000;
+
+	/// <summary>
+	/// Whether a MongoDB write-error code is the concurrent-upsert race rather than a fault.
+	/// </summary>
+	/// <param name="errorCode">The code the driver reported, or <see langword="null"/> if absent.</param>
+	/// <returns><see langword="true"/> when the write lost a race; otherwise <see langword="false"/>.</returns>
+	/// <remarks>
+	/// Internal and taking the CODE rather than the exception so the classification can be asserted
+	/// without constructing a driver exception. Only duplicate key qualifies, and only because this
+	/// store creates (ProcessorId, Namespace) as a UNIQUE index. WriteConflict (112) is excluded: a
+	/// single-document upsert is atomic and this store never opens a session, so it cannot arise.
+	/// A null code is not contention -- an absent code says nothing, and guessing would retry forever.
+	/// </remarks>
+	internal static bool IsConcurrentWriteConflict(int? errorCode) =>
+		errorCode == DuplicateKeyErrorCode;
+
 	private readonly IMongoCollection<CdcStateDocument> _collection;
 	private readonly SemaphoreSlim _indexLock = new(1, 1);
 	private volatile bool _indexesCreated;
@@ -97,7 +119,30 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The checkpoint never moves backwards. A resume token whose <c>_data</c> sorts before the stored one
+	/// is not written, and this overload returns normally, because the stored position is already later; the
+	/// <see cref="ICdcStateStore"/> overload reports that case as <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>.
+	/// </remarks>
 	public async Task SavePositionAsync(
+		string processorId,
+		MongoDbCdcPosition position,
+		CancellationToken cancellationToken) =>
+		_ = await SaveMonotonicAsync(processorId, position, cancellationToken).ConfigureAwait(false);
+
+	/// <summary>
+	/// Writes the checkpoint only if it does not sort before the stored one, deciding that in the server's
+	/// filter so no read can race the write.
+	/// </summary>
+	/// <remarks>
+	/// The order key is the resume token's hex-encoded <c>_data</c> string (MongoDB 4.2 and later), which is a
+	/// key-string encoding whose byte order is event order, so an ordinal string comparison is the server's own
+	/// order. A filter that excludes a later stored token makes the upsert attempt an insert, which the UNIQUE
+	/// (ProcessorId, Namespace) index rejects as a duplicate key; that key is then re-read to tell a stale save
+	/// from a first-write race. A token with no string <c>_data</c> has no order key and is written
+	/// unconditionally.
+	/// </remarks>
+	private async Task<CdcPositionSaveOutcome> SaveMonotonicAsync(
 		string processorId,
 		MongoDbCdcPosition position,
 		CancellationToken cancellationToken)
@@ -106,20 +151,67 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 		ArgumentException.ThrowIfNullOrWhiteSpace(processorId);
 		await EnsureIndexesAsync(cancellationToken).ConfigureAwait(false);
 
-		var filter = Builders<CdcStateDocument>.Filter.And(
-			Builders<CdcStateDocument>.Filter.Eq(x => x.ProcessorId, processorId),
-			Builders<CdcStateDocument>.Filter.Eq(x => x.Namespace, null));
-
 		var update = Builders<CdcStateDocument>.Update
 			.Set(x => x.ResumeToken, position.TokenString)
-			.Set(x => x.UpdatedAt, DateTimeOffset.UtcNow)
-			.SetOnInsert(x => x.ProcessorId, processorId)
-			.SetOnInsert(x => x.Namespace, null);
+			.Set(x => x.UpdatedAt, DateTimeOffset.UtcNow);
 
-		_ = await _collection
-			.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken)
+		return await WriteIfNotBehindAsync(processorId, null, OrderKeyOf(position), update, cancellationToken)
 			.ConfigureAwait(false);
 	}
+
+	/// <summary>
+	/// The single conditional write behind <see cref="SavePositionAsync"/> and <see cref="SaveStateAsync"/>:
+	/// applies <paramref name="update"/> to the (processor, namespace) document unless its stored order key sorts
+	/// after <paramref name="orderKey"/>.
+	/// </summary>
+	private async Task<CdcPositionSaveOutcome> WriteIfNotBehindAsync(
+		string processorId,
+		string? @namespace,
+		string? orderKey,
+		UpdateDefinition<CdcStateDocument> update,
+		CancellationToken cancellationToken)
+	{
+		var keyFilter = Builders<CdcStateDocument>.Filter.And(
+			Builders<CdcStateDocument>.Filter.Eq(x => x.ProcessorId, processorId),
+			Builders<CdcStateDocument>.Filter.Eq(x => x.Namespace, @namespace));
+
+		var filter = orderKey is null
+			? keyFilter
+			: keyFilter & Builders<CdcStateDocument>.Filter.Or(
+				Builders<CdcStateDocument>.Filter.Exists(x => x.OrderKey, exists: false),
+				Builders<CdcStateDocument>.Filter.Lte(x => x.OrderKey, orderKey));
+
+		update = update
+			.SetOnInsert(x => x.ProcessorId, processorId)
+			.SetOnInsert(x => x.Namespace, @namespace);
+		update = orderKey is null ? update.Unset(x => x.OrderKey) : update.Set(x => x.OrderKey, orderKey);
+
+		try
+		{
+			_ = await _collection
+				.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken)
+				.ConfigureAwait(false);
+			return CdcPositionSaveOutcome.Advanced;
+		}
+		catch (MongoWriteException write)
+			when (orderKey is not null && IsConcurrentWriteConflict(write.WriteError?.Code))
+		{
+			var stored = await _collection.Find(keyFilter).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+			if (stored?.OrderKey is { } storedKey && string.CompareOrdinal(storedKey, orderKey) > 0)
+			{
+				return CdcPositionSaveOutcome.RefusedAsStale;
+			}
+
+			throw;
+		}
+	}
+
+	private static string? OrderKeyOf(MongoDbCdcPosition position) =>
+		position.ResumeToken is { } token
+		&& token.TryGetValue("_data", out var data)
+		&& data.IsString
+			? data.AsString
+			: null;
 
 	/// <inheritdoc/>
 	public async Task<IReadOnlyList<MongoDbCdcStateEntry>> GetAllStatesAsync(
@@ -159,21 +251,20 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 		ArgumentException.ThrowIfNullOrWhiteSpace(entry.ProcessorId);
 		await EnsureIndexesAsync(cancellationToken).ConfigureAwait(false);
 
-		var filter = Builders<CdcStateDocument>.Filter.And(
-			Builders<CdcStateDocument>.Filter.Eq(x => x.ProcessorId, entry.ProcessorId),
-			Builders<CdcStateDocument>.Filter.Eq(x => x.Namespace, entry.Namespace));
-
 		var update = Builders<CdcStateDocument>.Update
 			.Set(x => x.ResumeToken, entry.ResumeToken)
 			.Set(x => x.LastEventTime, entry.LastEventTime)
 			.Set(x => x.UpdatedAt, DateTimeOffset.UtcNow)
-			.Inc(x => x.EventCount, entry.EventCount)
-			.SetOnInsert(x => x.ProcessorId, entry.ProcessorId)
-			.SetOnInsert(x => x.Namespace, entry.Namespace);
+			.Inc(x => x.EventCount, entry.EventCount);
 
-		_ = await _collection
-			.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken)
-			.ConfigureAwait(false);
+		// The same monotonic guard as SavePositionAsync: an entry carrying an earlier resume token than the one
+		// stored for its namespace is not written, and its event count is not added.
+		_ = await WriteIfNotBehindAsync(
+			entry.ProcessorId,
+			entry.Namespace,
+			OrderKeyOf(MongoDbCdcPosition.FromString(entry.ResumeToken)),
+			update,
+			cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>
@@ -204,10 +295,29 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 	{
 		ArgumentNullException.ThrowIfNull(position);
 		var mongoPosition = MongoDbCdcPosition.FromChangePosition(position);
-		await SavePositionAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
 
-		// No watermark guard on this store: the write is unconditional, so it always advanced.
-		return CdcPositionSaveOutcome.Advanced;
+		try
+		{
+			return await SaveMonotonicAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
+		}
+		catch (MongoWriteException write)
+			when (IsConcurrentWriteConflict(write.WriteError?.Code))
+		{
+			// CONTENTION, NOT A CALLER ERROR, and it reaches here only because this store creates
+			// (ProcessorId, Namespace) as a UNIQUE index. Under that index two processors upserting the
+			// same key concurrently can surface a duplicate-key error instead of one of them winning
+			// silently. Nothing was decided and the position did not move, which is exactly Contended.
+			//
+			// Returning it rather than throwing is the contract: ICdcStateStore.SavePositionAsync answers
+			// with CdcPositionSaveOutcome, so a consumer who had to catch MongoWriteException to handle a
+			// declined checkpoint would need a reference to the driver to use this interface at all --
+			// and no two providers threw the same type, so there was no portable catch to write.
+			//
+			// WriteConflict (112) is deliberately NOT mapped: a single-document upsert is atomic and this
+			// store never opens a session, so it cannot arise here. Mapping an error that cannot happen
+			// would be a guess dressed as a guarantee.
+			return CdcPositionSaveOutcome.Contended;
+		}
 	}
 
 	/// <inheritdoc/>
@@ -300,6 +410,8 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 		[BsonElement("namespace")] public string? Namespace { get; set; }
 
 		[BsonElement("resume_token")] public string? ResumeToken { get; set; }
+
+		[BsonElement("order_key")] public string? OrderKey { get; set; }
 
 		[BsonElement("last_event_time")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? LastEventTime { get; set; }
 

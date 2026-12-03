@@ -65,11 +65,11 @@ public record PlaceOrderCommand(
     List<OrderLineDto> Lines) : IDispatchAction;
 
 // Command handler
-public class PlaceOrderHandler : IActionHandler<PlaceOrderCommand>
+public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderCommand>
 {
     private readonly IEventSourcedRepository<Order, Guid> _repository;
 
-    public async Task HandleAsync(PlaceOrderCommand command, CancellationToken ct)
+    public async ValueTask HandleAsync(PlaceOrderCommand command, IMessageContext context, CancellationToken ct)
     {
         // Load or create aggregate
         var order = new Order(command.OrderId, command.CustomerId);
@@ -97,12 +97,13 @@ Queries read from optimized projections:
 public record GetOrderSummaryQuery(Guid OrderId) : IDispatchAction<OrderSummaryDto>;
 
 // Query handler reads from projection
-public class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery, OrderSummaryDto>
+public sealed class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery, OrderSummaryDto>
 {
     private readonly IDbConnection _readDb;
 
-    public async Task<OrderSummaryDto> HandleAsync(
+    public async ValueTask<OrderSummaryDto> HandleAsync(
         GetOrderSummaryQuery query,
+        IMessageContext context,
         CancellationToken ct)
     {
         // Read from denormalized view (not event store)
@@ -146,7 +147,7 @@ Events flow from write side to read side using projection handlers:
 
 ```csharp
 // Projection handler updates read model when events occur
-public class OrderSummaryProjectionHandler :
+public sealed class OrderSummaryProjectionHandler :
     IEventHandler<OrderCreated>,
     IEventHandler<OrderLineAdded>,
     IEventHandler<OrderSubmitted>
@@ -158,7 +159,7 @@ public class OrderSummaryProjectionHandler :
         _readDb = readDb;
     }
 
-    public async Task HandleAsync(OrderCreated e, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreated e, IMessageContext context, CancellationToken ct)
     {
         await _readDb.ExecuteAsync(@"
             INSERT INTO OrderSummaries
@@ -167,7 +168,7 @@ public class OrderSummaryProjectionHandler :
             e);
     }
 
-    public async Task HandleAsync(OrderLineAdded e, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderLineAdded e, IMessageContext context, CancellationToken ct)
     {
         await _readDb.ExecuteAsync(@"
             UPDATE OrderSummaries
@@ -177,7 +178,7 @@ public class OrderSummaryProjectionHandler :
             e);
     }
 
-    public async Task HandleAsync(OrderSubmitted e, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderSubmitted e, IMessageContext context, CancellationToken ct)
     {
         await _readDb.ExecuteAsync(@"
             UPDATE OrderSummaries
@@ -299,7 +300,7 @@ public class OrderSearchProjection { }
 When read models need data from multiple aggregates:
 
 ```csharp
-public class OrderWithCustomerProjectionHandler :
+public sealed class OrderWithCustomerProjectionHandler :
     IEventHandler<OrderCreated>,
     IEventHandler<CustomerNameChanged>
 {
@@ -314,7 +315,7 @@ public class OrderWithCustomerProjectionHandler :
         _customerReadModel = customerReadModel;
     }
 
-    public async Task HandleAsync(OrderCreated e, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreated e, IMessageContext context, CancellationToken ct)
     {
         // Fetch customer name from customer read model
         var customerName = await _customerReadModel.GetNameAsync(e.CustomerId, ct);
@@ -326,7 +327,7 @@ public class OrderWithCustomerProjectionHandler :
             new { e.OrderId, e.CustomerId, CustomerName = customerName, e.OccurredAt });
     }
 
-    public async Task HandleAsync(CustomerNameChanged e, CancellationToken ct)
+    public async ValueTask HandleAsync(CustomerNameChanged e, IMessageContext context, CancellationToken ct)
     {
         // Update all orders for this customer
         await _db.ExecuteAsync(@"
@@ -345,9 +346,9 @@ public class OrderWithCustomerProjectionHandler :
 ```csharp
 public record GetOrderByIdQuery(Guid OrderId) : IDispatchAction<OrderDto?>;
 
-public class GetOrderByIdHandler : IActionHandler<GetOrderByIdQuery, OrderDto?>
+public sealed class GetOrderByIdHandler : IActionHandler<GetOrderByIdQuery, OrderDto?>
 {
-    public async Task<OrderDto?> HandleAsync(GetOrderByIdQuery query, CancellationToken ct)
+    public async ValueTask<OrderDto?> HandleAsync(GetOrderByIdQuery query, IMessageContext context, CancellationToken ct)
     {
         return await _db.QuerySingleOrDefaultAsync<OrderDto>(
             "SELECT * FROM Orders WHERE Id = @OrderId",
@@ -365,10 +366,11 @@ public record GetOrdersQuery(
     string? Status,
     string? SortBy) : IDispatchAction<PagedResult<OrderDto>>;
 
-public class GetOrdersHandler : IActionHandler<GetOrdersQuery, PagedResult<OrderDto>>
+public sealed class GetOrdersHandler : IActionHandler<GetOrdersQuery, PagedResult<OrderDto>>
 {
-    public async Task<PagedResult<OrderDto>> HandleAsync(
+    public async ValueTask<PagedResult<OrderDto>> HandleAsync(
         GetOrdersQuery query,
+        IMessageContext context,
         CancellationToken ct)
     {
         var offset = (query.Page - 1) * query.PageSize;
@@ -466,7 +468,7 @@ public class CreateProductCommand : CommandBase<ProductDto>
 // Handler
 public class PlaceOrderHandler : ICommandHandler<PlaceOrderCommand>
 {
-    public async Task HandleAsync(PlaceOrderCommand command, CancellationToken ct)
+    public async ValueTask HandleAsync(PlaceOrderCommand command, IMessageContext context, CancellationToken ct)
     {
         // Access correlation ID for tracing
         var correlationId = command.CorrelationId;
@@ -510,6 +512,7 @@ public class GetOrderSummaryHandler : IQueryHandler<GetOrderSummaryQuery, OrderS
 
     public async Task<OrderSummaryDto> HandleAsync(
         GetOrderSummaryQuery query,
+        IMessageContext context,
         CancellationToken ct)
     {
         return await _db.QuerySingleOrDefaultAsync<OrderSummaryDto>(@"
@@ -541,8 +544,9 @@ public class ProcessOrderBatchJob : JobBase
 // Handler inherits from JobHandlerBase
 public class ProcessOrderBatchHandler : JobHandlerBase<ProcessOrderBatchJob>
 {
-    public override async Task<JobResult> HandleAsync(
+    public override async ValueTask<JobResult> HandleAsync(
         ProcessOrderBatchJob job,
+        IMessageContext context,
         CancellationToken ct)
     {
         var orders = await GetPendingOrdersAsync(job.BatchDate, ct);

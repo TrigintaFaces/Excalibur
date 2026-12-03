@@ -11,15 +11,18 @@ namespace Excalibur.EventSourcing.Tests.Core.Subscriptions;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Contract")]
 public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 {
 	private readonly IEventStore _eventStore = A.Fake<IEventStore>();
+	private readonly IEventStoreStreamReader _reader = A.Fake<IEventStoreStreamReader>();
 	private readonly IEventSerializer _eventSerializer = A.Fake<IEventSerializer>();
 	private readonly EventSubscriptionOptions _options;
 	private readonly EventStoreLiveSubscription _sut;
 
 	public EventStoreLiveSubscriptionDepthShould()
 	{
+		A.CallTo(() => _eventStore.GetService(typeof(IEventStoreStreamReader))).Returns(_reader);
 		_options = new EventSubscriptionOptions
 		{
 			PollingInterval = TimeSpan.FromMilliseconds(50),
@@ -31,7 +34,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 			_eventStore,
 			_eventSerializer,
 			_options,
-			NullLogger<EventStoreLiveSubscription>.Instance);
+			NullLogger<EventStoreLiveSubscription>.Instance, UntenantedContext.Instance);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -46,7 +49,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 			null!,
 			_eventSerializer,
 			_options,
-			NullLogger<EventStoreLiveSubscription>.Instance));
+			NullLogger<EventStoreLiveSubscription>.Instance, UntenantedContext.Instance));
 	}
 
 	[Fact]
@@ -56,7 +59,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 			_eventStore,
 			null!,
 			_options,
-			NullLogger<EventStoreLiveSubscription>.Instance));
+			NullLogger<EventStoreLiveSubscription>.Instance, UntenantedContext.Instance));
 	}
 
 	[Fact]
@@ -66,7 +69,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 			_eventStore,
 			_eventSerializer,
 			null!,
-			NullLogger<EventStoreLiveSubscription>.Instance));
+			NullLogger<EventStoreLiveSubscription>.Instance, UntenantedContext.Instance));
 	}
 
 	[Fact]
@@ -76,28 +79,28 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 			_eventStore,
 			_eventSerializer,
 			_options,
-			null!));
+			null!, UntenantedContext.Instance));
 	}
 
 	[Fact]
 	public async Task SubscribeAsyncThrowsWhenStreamIdIsNull()
 	{
 		await Should.ThrowAsync<ArgumentException>(async () =>
-			await _sut.SubscribeAsync(null!, _ => Task.CompletedTask, CancellationToken.None));
+			await _sut.SubscribeAsync(null!, "Order", _ => Task.CompletedTask, CancellationToken.None));
 	}
 
 	[Fact]
 	public async Task SubscribeAsyncThrowsWhenStreamIdIsEmpty()
 	{
 		await Should.ThrowAsync<ArgumentException>(async () =>
-			await _sut.SubscribeAsync("", _ => Task.CompletedTask, CancellationToken.None));
+			await _sut.SubscribeAsync("", "Order", _ => Task.CompletedTask, CancellationToken.None));
 	}
 
 	[Fact]
 	public async Task SubscribeAsyncThrowsWhenHandlerIsNull()
 	{
 		await Should.ThrowAsync<ArgumentNullException>(async () =>
-			await _sut.SubscribeAsync("stream-1", null!, CancellationToken.None));
+			await _sut.SubscribeAsync("stream-1", "Order", null!, CancellationToken.None));
 	}
 
 	[Fact]
@@ -105,7 +108,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 	{
 		// Arrange
 		var firstPollObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		A.CallTo(() => _eventStore.LoadAsync(A<string>._, A<string>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, A<string>._, A<string>._, A<long>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily(() =>
 			{
 				_ = firstPollObserved.TrySetResult();
@@ -115,12 +118,12 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		using var cts = new CancellationTokenSource();
 
 		// Act
-		await _sut.SubscribeAsync("stream-1", _ => Task.CompletedTask, cts.Token);
+		await _sut.SubscribeAsync("stream-1", "Order", _ => Task.CompletedTask, cts.Token);
 		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
 			firstPollObserved.Task,
 			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30)));
-		// Assert - polling should call LoadAsync at least once
-		A.CallTo(() => _eventStore.LoadAsync("stream-1", "stream-1", A<long>._, A<CancellationToken>._))
+		// Assert - polling should call LoadPageAsync at least once
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, "stream-1", "Order", A<long>._, A<int>._, A<CancellationToken>._))
 			.MustHaveHappened();
 		await _sut.UnsubscribeAsync(CancellationToken.None).ConfigureAwait(false);
 	}
@@ -131,7 +134,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		// Arrange
 		var firstPollObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		var loadCalls = 0;
-		A.CallTo(() => _eventStore.LoadAsync(A<string>._, A<string>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, A<string>._, A<string>._, A<long>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily(() =>
 			{
 				var count = Interlocked.Increment(ref loadCalls);
@@ -156,7 +159,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		// Nothing here needs it: the test unsubscribes explicitly and teardown disposes the subject.
 		using var cts = new CancellationTokenSource();
 
-		await _sut.SubscribeAsync("stream-1", _ => Task.CompletedTask, cts.Token);
+		await _sut.SubscribeAsync("stream-1", "Order", _ => Task.CompletedTask, cts.Token);
 		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
 			firstPollObserved.Task,
 			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30)));
@@ -174,12 +177,12 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 	{
 		// Arrange
 		var storedEvent = new StoredEvent(
-			"evt-1", "agg-1", "TestAgg", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow);
+			"evt-1", "stream-1", "Order", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { TenantId = KeyedTenantPartition.Untenanted.TenantId };
 
 		var domainEvent = A.Fake<IDomainEvent>();
 		var callCount = 0;
 
-		A.CallTo(() => _eventStore.LoadAsync("stream-1", "stream-1", A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, "stream-1", "Order", A<long>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily(_ =>
 			{
 				callCount++;
@@ -196,7 +199,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		using var cts = new CancellationTokenSource();
 
 		// Act
-		await _sut.SubscribeAsync("stream-1", events =>
+		await _sut.SubscribeAsync("stream-1", "Order", events =>
 		{
 			deliveredEvents.AddRange(events);
 			if (events.Count > 0)
@@ -220,11 +223,11 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 	{
 		// Arrange
 		var storedEvent = new StoredEvent(
-			"evt-1", "agg-1", "TestAgg", "BadEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow);
+			"evt-1", "stream-1", "Order", "BadEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { TenantId = KeyedTenantPartition.Untenanted.TenantId };
 
 		var loadCalls = 0;
 		var secondPollObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		A.CallTo(() => _eventStore.LoadAsync("stream-1", "stream-1", A<long>._, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, "stream-1", "Order", A<long>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily(call =>
 			{
 				var count = Interlocked.Increment(ref loadCalls);
@@ -243,7 +246,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		using var cts = new CancellationTokenSource();
 
 		// Act - should not throw, deserialization errors are skipped
-		await _sut.SubscribeAsync("stream-1", events =>
+		await _sut.SubscribeAsync("stream-1", "Order", events =>
 		{
 			deliveredEvents.AddRange(events);
 			return Task.CompletedTask;
@@ -264,10 +267,9 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		_options.StartPosition = SubscriptionStartPosition.Beginning;
 		var observedBeginningPosition = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-		A.CallTo(() => _eventStore.LoadAsync(A<string>._, A<string>._, A<long>._, A<CancellationToken>._))
-			.ReturnsLazily((FakeItEasy.Core.IFakeObjectCall call) =>
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, A<string>._, A<string>._, A<long>._, A<int>._, A<CancellationToken>._))
+			.ReturnsLazily((KeyedTenantPartition _, string _, string _, long fromPosition, int _, CancellationToken _) =>
 			{
-				var fromPosition = call.GetArgument<long>(2);
 				if (fromPosition == -1L)
 				{
 					observedBeginningPosition.TrySetResult();
@@ -279,14 +281,14 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		using var cts = new CancellationTokenSource();
 
 		// Act
-		await _sut.SubscribeAsync("stream-1", _ => Task.CompletedTask, cts.Token);
+		await _sut.SubscribeAsync("stream-1", "Order", _ => Task.CompletedTask, cts.Token);
 		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
 			observedBeginningPosition.Task,
 			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30)));
 		await cts.CancelAsync().ConfigureAwait(false);
 
 		// Assert - polling should eventually query from beginning
-		A.CallTo(() => _eventStore.LoadAsync("stream-1", "stream-1", -1L, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, "stream-1", "Order", -1L, A<int>._, A<CancellationToken>._))
 			.MustHaveHappened();
 		await _sut.UnsubscribeAsync(CancellationToken.None).ConfigureAwait(false);
 	}
@@ -301,10 +303,9 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 
 		var observedConfiguredPosition = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-		A.CallTo(() => _eventStore.LoadAsync(A<string>._, A<string>._, A<long>._, A<CancellationToken>._))
-			.ReturnsLazily((FakeItEasy.Core.IFakeObjectCall call) =>
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, A<string>._, A<string>._, A<long>._, A<int>._, A<CancellationToken>._))
+			.ReturnsLazily((KeyedTenantPartition _, string _, string _, long fromPosition, int _, CancellationToken _) =>
 			{
-				var fromPosition = call.GetArgument<long>(2);
 				if (fromPosition == 42L)
 				{
 					observedConfiguredPosition.TrySetResult();
@@ -316,14 +317,14 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 		using var cts = new CancellationTokenSource();
 
 		// Act
-		await _sut.SubscribeAsync("stream-1", _ => Task.CompletedTask, cts.Token);
+		await _sut.SubscribeAsync("stream-1", "Order", _ => Task.CompletedTask, cts.Token);
 		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
 			observedConfiguredPosition.Task,
 			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30)));
 		await cts.CancelAsync().ConfigureAwait(false);
 
 		// Assert - polling should eventually use configured start position
-		A.CallTo(() => _eventStore.LoadAsync("stream-1", "stream-1", 42L, A<CancellationToken>._))
+		A.CallTo(() => _reader.LoadPageAsync(A<KeyedTenantPartition>._, "stream-1", "Order", 42L, A<int>._, A<CancellationToken>._))
 			.MustHaveHappened();
 		await _sut.UnsubscribeAsync(CancellationToken.None).ConfigureAwait(false);
 	}
@@ -336,7 +337,7 @@ public sealed class EventStoreLiveSubscriptionDepthShould : IAsyncDisposable
 
 		// Act & Assert
 		await Should.ThrowAsync<ObjectDisposedException>(async () =>
-			await _sut.SubscribeAsync("stream-1", _ => Task.CompletedTask, CancellationToken.None));
+			await _sut.SubscribeAsync("stream-1", "Order", _ => Task.CompletedTask, CancellationToken.None));
 	}
 
 	[Fact]

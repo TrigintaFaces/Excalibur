@@ -98,7 +98,6 @@ public sealed class DataPortabilityServiceShould
 
 	private static DataPortabilityService CreateService() =>
 		new(
-			Options.Create(new DataPortabilityOptions()),
 			NullLogger<DataPortabilityService>.Instance,
 			dataInventoryService: null);
 }

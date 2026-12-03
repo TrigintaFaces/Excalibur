@@ -64,7 +64,7 @@ public class AllocationOptimizationBenchmarks
 	/// Single dispatch measuring end-to-end allocation.
 	/// </summary>
 	[Benchmark(Baseline = true)]
-	public Task<IMessageResult> SingleDispatch()
+	public ValueTask<IMessageResult> SingleDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
@@ -156,7 +156,7 @@ public class AllocationOptimizationBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_command, context, CancellationToken.None).AsTask();
 		}
 
 		var results = await Task.WhenAll(tasks);
@@ -183,11 +183,11 @@ public class AllocationOptimizationBenchmarks
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestCommand command, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand command, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Minimal work
 			_ = command.OrderId;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

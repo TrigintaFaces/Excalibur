@@ -151,11 +151,14 @@ public sealed class PostgresOutboxBuilderUpgradeShould : UnitTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Release_Failed_Connections_And_Respect_Source_Ownership(bool ownsSource)
+    public async Task Connect_To_Nothing_When_Created_And_Respect_Source_Ownership(bool ownsSource)
     {
+        // The database is unreachable. Creating the owner must not notice: it opens nothing, so resolving the
+        // store neither fails nor waits on a server. RED input: a connection opened as a probe at creation.
         await using var source = NpgsqlDataSource.Create(
             "Host=127.0.0.1;Port=1;Database=unavailable;Username=test;Password=test;Timeout=1;Pooling=false");
-        Should.Throw<NpgsqlException>(() => PostgresOutboxConnectionOwner.Create(source, ownsSource));
+        var owner = PostgresOutboxConnectionOwner.Create(source, ownsSource);
+        await owner.DisposeAsync();
         if (ownsSource)
         {
             await Should.ThrowAsync<ObjectDisposedException>(async () =>

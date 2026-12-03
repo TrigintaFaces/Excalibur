@@ -81,7 +81,7 @@ public sealed class AwsSqsRetryBudgetShould
 		var bus = provider.GetRequiredService<AwsSqsMessageBus>();
 		using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(5)); // deadline-ok: bounds the foreground publish, so an unbounded SDK retry budget fails this test rather than stalling the shard
 		_ = await Should.ThrowAsync<AmazonSQSException>(() =>
-			bus.PublishAsync(new BudgetEvent("foreground"), new MessageContext(), caller.Token)).ConfigureAwait(false);
+			bus.PublishAsync(new BudgetEvent("foreground"), new MessageContext(), caller.Token).AsTask()).ConfigureAwait(false);
 		handler.Requests.ShouldBe(frameworkRetries + 1, "the foreground policy is the sole owner of HTTP attempts when SDK retries are zero");
 		client.Config.MaxErrorRetry.ShouldBe(0);
 		client.Config.MaxStaleConnectionRetries.ShouldBe(0);
@@ -96,7 +96,7 @@ public sealed class AwsSqsRetryBudgetShould
 		await using var provider = Controls.Build(client, new Controls.PublishState(), SendOptions());
 		var bus = provider.GetRequiredService<AwsSqsMessageBus>();
 		using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(5)); // deadline-ok: bounds the foreground publish, so an unbounded SDK retry budget fails this test rather than stalling the shard
-		var running = bus.PublishAsync(new BudgetEvent("caller-cancel"), new MessageContext(), caller.Token);
+		var running = bus.PublishAsync(new BudgetEvent("caller-cancel"), new MessageContext(), caller.Token).AsTask();
 		try
 		{
 			_ = await Task.WhenAny(handler.Entered.Task, running).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
@@ -123,7 +123,7 @@ public sealed class AwsSqsRetryBudgetShould
 		await using var provider = Controls.Build(client, new Controls.PublishState(), options);
 		var bus = provider.GetRequiredService<AwsSqsMessageBus>();
 		using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(5)); // deadline-ok: bounds the foreground publish, so an unbounded SDK retry budget fails this test rather than stalling the shard
-		var running = bus.PublishAsync(new BudgetEvent("send-deadline"), new MessageContext(), caller.Token);
+		var running = bus.PublishAsync(new BudgetEvent("send-deadline"), new MessageContext(), caller.Token).AsTask();
 		try
 		{
 			_ = await Task.WhenAny(handler.Entered.Task, running).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
@@ -168,7 +168,7 @@ public sealed class AwsSqsRetryBudgetShould
 		using var client = Controls.CreateClient(http, maxErrorRetry: 1);
 		await using var provider = Controls.Build(client, new Controls.PublishState(), SendOptions());
 		_ = await Should.ThrowAsync<AmazonSQSException>(() => provider.GetRequiredService<AwsSqsMessageBus>()
-			.PublishAsync(new BudgetEvent("unowned-sdk-retries"), new MessageContext(), TestContext.Current.CancellationToken))
+			.PublishAsync(new BudgetEvent("unowned-sdk-retries"), new MessageContext(), TestContext.Current.CancellationToken).AsTask())
 			.ConfigureAwait(false);
 		handler.Requests.ShouldBe(2, "the caller-configured SDK remains the sole retry owner outside a Dispatch retry scope");
 		client.Config.MaxErrorRetry.ShouldBe(1);
@@ -356,10 +356,10 @@ public sealed class AwsSqsRetryBudgetShould
 		var context = new MessageContext();
 		_ = await Should.ThrowAsync<AmazonSQSException>(() => path switch
 		{
-			0 => bus.PublishAsync(new BudgetAction("action"), context, TestContext.Current.CancellationToken),
-			1 => bus.PublishAsync(new BudgetEvent("event"), context, TestContext.Current.CancellationToken),
-			2 => bus.PublishAsync(new BudgetDocument("document"), context, TestContext.Current.CancellationToken),
-			_ => bus.PublishAsync(new BudgetEvent("cloud-event"), context, TestContext.Current.CancellationToken),
+			0 => bus.PublishAsync(new BudgetAction("action"), context, TestContext.Current.CancellationToken).AsTask(),
+			1 => bus.PublishAsync(new BudgetEvent("event"), context, TestContext.Current.CancellationToken).AsTask(),
+			2 => bus.PublishAsync(new BudgetDocument("document"), context, TestContext.Current.CancellationToken).AsTask(),
+			_ => bus.PublishAsync(new BudgetEvent("cloud-event"), context, TestContext.Current.CancellationToken).AsTask(),
 		}).ConfigureAwait(false);
 		handler.Requests.ShouldBe(2);
 	}
@@ -386,7 +386,7 @@ public sealed class AwsSqsRetryBudgetShould
 		using var client = Controls.CreateClient(http, maxErrorRetry: 0);
 		await using var provider = Controls.Build(client, new Controls.PublishState(), SendOptions());
 		var error = await Should.ThrowAsync<AmazonSQSException>(() => provider.GetRequiredService<AwsSqsMessageBus>()
-			.PublishAsync(new BudgetEvent("non-transient"), new MessageContext(), TestContext.Current.CancellationToken)).ConfigureAwait(false);
+			.PublishAsync(new BudgetEvent("non-transient"), new MessageContext(), TestContext.Current.CancellationToken).AsTask()).ConfigureAwait(false);
 		error.ErrorCode.ShouldBe(code);
 		handler.Requests.ShouldBe(1);
 	}
@@ -425,7 +425,7 @@ public sealed class AwsSqsRetryBudgetShould
 		using var client = Controls.CreateClient(http, maxErrorRetry: 0);
 		await using var provider = Controls.Build(client, new Controls.PublishState(), SendOptions());
 		_ = await Should.ThrowAsync<AmazonSQSException>(() => provider.GetRequiredService<AwsSqsMessageBus>()
-			.PublishAsync(new BudgetEvent("transient"), new MessageContext(), TestContext.Current.CancellationToken)).ConfigureAwait(false);
+			.PublishAsync(new BudgetEvent("transient"), new MessageContext(), TestContext.Current.CancellationToken).AsTask()).ConfigureAwait(false);
 		handler.Requests.ShouldBe(2);
 	}
 

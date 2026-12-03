@@ -184,21 +184,7 @@ services.AddAwsSqsTransport("orders", sqs => sqs
 
 #### Payload Compression
 
-Compress large payloads when publishing to stay within the 256 KB SQS limit:
-
-```csharp
-var publishOptions = new PublishOptions
-{
-    Compression = CompressionAlgorithm.Gzip,
-    CompressionThresholdBytes = 10 * 1024, // 10 KB
-};
-
-var publisher = serviceProvider.GetRequiredService<ICloudMessagePublisher>();
-await publisher.PublishAsync(new CloudMessage
-{
-    Body = Encoding.UTF8.GetBytes("payload"),
-}, CancellationToken.None);
-```
+The receive path decompresses a payload that was published compressed.
 
 Compressed messages include `dispatch-compression` and `dispatch-body-encoding=base64` attributes; the SQS consumer automatically decodes them.
 Supported compression algorithms for SQS payloads are Gzip, Deflate, and Brotli. Snappy is not supported.

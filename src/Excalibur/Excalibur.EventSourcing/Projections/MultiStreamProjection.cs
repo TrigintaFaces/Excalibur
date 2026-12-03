@@ -15,10 +15,17 @@ namespace Excalibur.EventSourcing.Projections;
 /// Contains event handlers and can apply events to a projection instance.
 /// </para>
 /// </remarks>
-internal sealed class MultiStreamProjection<TProjection>
+internal sealed class MultiStreamProjection<TProjection> : IInMemoryRebuildFold
 	where TProjection : class, new()
 {
 	private readonly Dictionary<Type, ProjectionHandlerEntry> _handlers = [];
+
+	/// <inheritdoc />
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Folds and flushes through IProjectionStore, which serializes the projection type reflectively.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Folds and flushes through IProjectionStore, which serializes the projection type reflectively.")]
+	Task IInMemoryRebuildFold.ReplayInMemoryAsync(ProjectionRebuildService service, IServiceProvider services, object store,
+		ProjectionMode mode, Queries.IGlobalStreamQuery query, CancellationToken cancellationToken) =>
+		service.ReplayProjectionAsync(services, this, (IProjectionStore<TProjection>)store, mode, query, cancellationToken);
 	private readonly Dictionary<Type, Func<IDomainEvent, string>> _keySelectors = [];
 
 	/// <summary>

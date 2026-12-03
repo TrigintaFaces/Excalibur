@@ -80,6 +80,32 @@ public interface IKeyWrappingProvider
 		int version,
 		WrappedDataKey wrappedKey,
 		CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Returns the metadata of the exact key version that produced <paramref name="wrappedKey"/>, identified by
+	/// its <see cref="WrappedDataKey.WrappingKeyId"/> rather than by an integer version number.
+	/// </summary>
+	/// <param name="keyId"> The identifier of the wrapping key held by this provider. </param>
+	/// <param name="wrappedKey"> The wrapped key whose wrapping version is wanted. </param>
+	/// <param name="cancellationToken"> A token to cancel the operation. </param>
+	/// <returns>
+	/// The metadata of the wrapping version, or <see langword="null"/> when this provider does not identify
+	/// versions through <see cref="WrappedDataKey.WrappingKeyId"/>; the caller then resolves the version by
+	/// its number. The default implementation returns <see langword="null"/>.
+	/// </returns>
+	/// <remarks>
+	/// A provider whose service names versions with opaque identifiers, and derives the integer number, should
+	/// implement this: the derived number need not be unique among a key's versions, while the identifier the
+	/// wrap recorded always is.
+	/// </remarks>
+	/// <exception cref="EncryptionException">
+	/// Thrown when <paramref name="wrappedKey"/> names a version this provider will not resolve for
+	/// <paramref name="keyId"/>, or that does not exist.
+	/// </exception>
+	Task<KeyMetadata?> GetWrappingKeyVersionAsync(
+		string keyId,
+		WrappedDataKey wrappedKey,
+		CancellationToken cancellationToken) => Task.FromResult<KeyMetadata?>(null);
 }
 
 /// <summary>

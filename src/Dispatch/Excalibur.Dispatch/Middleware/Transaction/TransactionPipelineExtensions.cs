@@ -5,6 +5,8 @@ using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Middleware.Transaction;
 using Excalibur.Dispatch;
 
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>
 /// Extension methods for adding transaction middleware to the dispatch pipeline.
@@ -23,8 +25,11 @@ public static class TransactionPipelineExtensions
 	/// back atomically.
 	/// </para>
 	/// <para>
-	/// Transaction services must be registered separately in the DI container. This method
-	/// only adds the middleware to the pipeline.
+	/// Transactions are <see cref="System.Transactions.TransactionScope"/>s that flow across
+	/// <see langword="await"/>, unless the application registers its own
+	/// <see cref="ITransactionService"/>, before or after this call, which then takes its place. A connection
+	/// opened by the handler takes part when its ADO.NET provider enlists in an ambient
+	/// <c>System.Transactions</c> transaction.
 	/// </para>
 	/// <para>
 	/// Recommended pipeline order:
@@ -40,6 +45,8 @@ public static class TransactionPipelineExtensions
 	public static IDispatchBuilder UseTransaction(this IDispatchBuilder builder)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
+
+		builder.Services.TryAddSingleton<ITransactionService, TransactionScopeTransactionService>();
 
 		return builder.UseMiddleware<TransactionMiddleware>();
 	}

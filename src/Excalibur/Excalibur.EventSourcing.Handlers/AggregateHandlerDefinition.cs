@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch;
+using Excalibur.Data;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 
@@ -54,4 +55,16 @@ internal sealed class AggregateHandlerDefinition<TAggregate, TKey, TMessage>
 
 	/// <summary>Gets the domain decision supplied at registration.</summary>
 	public Func<TAggregate, TMessage, CancellationToken, Task> Decide { get; }
+
+    internal async Task<SaveResult> ExecuteAsync(
+        IEventSourcedRepository<TAggregate, TKey> repository, TMessage message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var aggregateId = ResolveId(message);
+        var aggregate = await repository.GetByIdAsync(aggregateId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ResourceNotFoundException(typeof(TAggregate).Name, aggregateId.ToString());
+        var expectedETag = aggregate.ETag;
+        await Decide(aggregate, message, cancellationToken).ConfigureAwait(false);
+        return await repository.SaveAsync(aggregate, expectedETag, cancellationToken).ConfigureAwait(false);
+    }
 }

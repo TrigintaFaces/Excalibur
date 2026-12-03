@@ -31,6 +31,17 @@ public sealed class TransportContextFactoryShould
 		context.GetMessageType().ShouldBe(expected);
 	}
 
+	[Fact]
+	public void CreateForReceive_MarksTheContextAsReceived_AndCreateForSend_DoesNot()
+	{
+		var message = new NamedMessage();
+
+		TransportContextFactory.CreateForReceive(message, _fakeServiceProvider, "r").GetMessageDirection()
+			.ShouldBe(MessageDirection.Inbound);
+		TransportContextFactory.CreateForSend(message, _fakeServiceProvider, "s").GetMessageDirection()
+			.ShouldBe(MessageDirection.Unspecified);
+	}
+
 	[MessageName("context.named")]
 	private sealed class NamedMessage : IDispatchMessage;
 

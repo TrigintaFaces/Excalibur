@@ -268,7 +268,8 @@ services.AddConsulLeaderElection(options =>
     // Retry acquiring leadership every 5 seconds
     options.RetryInterval = TimeSpan.FromSeconds(5);
 
-    // Grace period before declaring leader dead
+    // Additional local uncertainty budget beyond RenewInterval.
+    // This does not determine when another candidate is declared dead.
     options.GracePeriod = TimeSpan.FromSeconds(5);
 
     // Unique identifier for this instance

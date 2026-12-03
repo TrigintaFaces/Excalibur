@@ -11,9 +11,10 @@ using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Core.Search;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
-using Microsoft.Extensions.Logging;
-
 using Excalibur.AuditLogging;
+using Excalibur.Data.ElasticSearch.Internal;
+
+using Microsoft.Extensions.Logging;
 
 namespace Excalibur.Data.ElasticSearch.Security;
 
@@ -221,7 +222,7 @@ internal sealed class SecurityAuditMaintenanceService
 	{
 		if (!_configuration.EnsureLogIntegrity)
 		{
-			return new AuditLogIntegrityResult(isValid: true, 0, 0, "Audit log integrity checking is disabled");
+			return new AuditLogIntegrityResult(0, 0, "Audit log integrity checking is disabled");
 		}
 
 		try
@@ -229,20 +230,25 @@ internal sealed class SecurityAuditMaintenanceService
 			_logger.LogInformation("Validating audit log integrity from {StartTime} to {EndTime}", startTime, endTime);
 
 			var maxResults = _configuration.MaxQueryResultSize;
-			var searchResponse = await _elasticsearchClient.SearchAsync<SecurityAuditEvent>(
-				s => s
-					.Indices("security-audit-*")
-					.Query(new MatchAllQuery())
-					.Size(maxResults)
-					.Sort(static so => so.Field(static f => f.Field("timestamp").Order(SortOrder.Asc))),
-				cancellationToken).ConfigureAwait(false);
+			var searchResponse = await SecurityAuditDocuments
+				.SearchAsync(
+					_elasticsearchClient,
+					writer =>
+					{
+						writer.WriteNumber("size", maxResults);
+						FrameworkDocumentTransport.WriteMatchAll(writer);
+						ManagementDocumentTransport.WriteSort(writer, "timestamp", descending: false);
+					},
+					scroll: null,
+					cancellationToken)
+				.ConfigureAwait(false);
 
-			if (!searchResponse.IsValidResponse)
+			if (!searchResponse.Success)
 			{
 				throw new InvalidOperationException($"Failed to retrieve audit logs: {searchResponse.DebugInformation}");
 			}
 
-			var events = searchResponse.Documents.ToList();
+			var events = searchResponse.Hits.Select(static hit => hit.Source).ToList();
 			var totalEvents = events.Count;
 			var corruptedEvents = 0;
 
@@ -256,14 +262,14 @@ internal sealed class SecurityAuditMaintenanceService
 				}
 			}
 
-			var isValid = corruptedEvents == 0;
-			var message = isValid
+			var message = corruptedEvents == 0
 				? "All audit logs passed integrity validation"
 				: $"{corruptedEvents} corrupted events detected out of {totalEvents} total events";
+			var result = new AuditLogIntegrityResult(totalEvents, corruptedEvents, message);
 
-			_logger.LogInformation("Audit log integrity validation completed: {IsValid} ({Message})", isValid, message);
+			_logger.LogInformation("Audit log integrity validation completed: {IsValid} ({Message})", result.IsValid, message);
 
-			return new AuditLogIntegrityResult(isValid, totalEvents, corruptedEvents, message);
+			return result;
 		}
 		catch (Exception ex)
 		{
@@ -295,7 +301,6 @@ internal sealed class SecurityAuditMaintenanceService
 
 			return new AuditIntegrityResult(
 				validationId,
-				result.IsValid,
 				result.TotalEvents,
 				result.CorruptedEvents)
 			{ ExecutionTimeMs = executionTime, Message = result.Message };
@@ -326,16 +331,21 @@ internal sealed class SecurityAuditMaintenanceService
 			// Date-bound the selection: only events at or before the cutoff are candidates for
 			// archival. Previously this used MatchAllQuery, which scrolled the ENTIRE index into
 			// the archive regardless of age.
-			var cutoff = DateMath.Anchored(cutoffDate.UtcDateTime);
-			var searchResponse = await _elasticsearchClient.SearchAsync<SecurityAuditEvent>(
-				s => s
-					.Indices("security-audit-*")
-					.Query(new DateRangeQuery("timestamp") { Lte = cutoff })
-					.Size(maxResults)
-					.Scroll("5m"), // Enable scrolling for large result sets
-				cancellationToken).ConfigureAwait(false);
+			var cutoff = cutoffDate.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
+			var searchResponse = await SecurityAuditDocuments
+				.SearchAsync(
+					_elasticsearchClient,
+					writer =>
+					{
+						writer.WriteNumber("size", maxResults);
+						writer.WritePropertyName("query");
+						FrameworkDocumentTransport.WriteRangeClause(writer, "timestamp", gte: null, cutoff);
+					},
+					ArchiveScroll, // Enable scrolling for large result sets
+					cancellationToken)
+				.ConfigureAwait(false);
 
-			if (!searchResponse.IsValidResponse)
+			if (!searchResponse.Success)
 			{
 				throw new InvalidOperationException($"Failed to retrieve audit events for archival: {searchResponse.DebugInformation}");
 			}
@@ -369,13 +379,13 @@ internal sealed class SecurityAuditMaintenanceService
 				var scrollId = searchResponse.ScrollId;
 				var hasMoreDocuments = searchResponse.Hits.Count != 0;
 
-				while (!string.IsNullOrEmpty(scrollId?.ToString()) && hasMoreDocuments)
+				while (!string.IsNullOrEmpty(scrollId) && hasMoreDocuments)
 				{
-					var scrollRequest = new ScrollRequest { ScrollId = scrollId, Scroll = "5m" };
-					var scrollResponse = await _elasticsearchClient.ScrollAsync<SecurityAuditEvent>(
-						scrollRequest, cancellationToken).ConfigureAwait(false);
+					var scrollResponse = await FrameworkDocumentTransport
+						.ScrollAsync(_elasticsearchClient, scrollId, ArchiveScroll, SecurityAuditDocuments.TypeInfo, cancellationToken)
+						.ConfigureAwait(false);
 
-					if (!scrollResponse.IsValidResponse)
+					if (!scrollResponse.Success)
 					{
 						break;
 					}
@@ -389,10 +399,9 @@ internal sealed class SecurityAuditMaintenanceService
 				}
 
 				// Clear scroll context
-				if (!string.IsNullOrEmpty(scrollId?.ToString()))
+				if (!string.IsNullOrEmpty(scrollId))
 				{
-					var clearScrollRequest = new ClearScrollRequest { ScrollId = scrollId };
-					_ = await _elasticsearchClient.ClearScrollAsync(clearScrollRequest, cancellationToken).ConfigureAwait(false);
+					await FrameworkDocumentTransport.ClearScrollAsync(_elasticsearchClient, scrollId, cancellationToken).ConfigureAwait(false);
 				}
 
 				// Flush buffered data through the writer before the streams dispose at the end
@@ -482,7 +491,7 @@ internal sealed class SecurityAuditMaintenanceService
 	/// </summary>
 	private static async Task<(int archivedCount, long totalSize)> ProcessArchiveBatch(
 		StreamWriter writer,
-		IReadOnlyCollection<Hit<SecurityAuditEvent>> hits,
+		IReadOnlyList<DocumentHit<SecurityAuditEvent>> hits,
 		List<string> archivedIds,
 		int currentArchivedCount,
 		long currentTotalSize)
@@ -492,11 +501,6 @@ internal sealed class SecurityAuditMaintenanceService
 
 		foreach (var hit in hits)
 		{
-			if (hit.Source is null)
-			{
-				continue;
-			}
-
 			var json = JsonSerializer.Serialize(hit.Source, SecurityAuditEventSerializerContext.Default.SecurityAuditEvent);
 
 			await writer.WriteLineAsync(json).ConfigureAwait(false);
@@ -513,6 +517,8 @@ internal sealed class SecurityAuditMaintenanceService
 
 		return (archivedCount, totalSize);
 	}
+
+	private const string ArchiveScroll = "5m";
 
 	/// <summary>
 	/// The fallback page size for the paginated delete when the configured query size is non-positive.

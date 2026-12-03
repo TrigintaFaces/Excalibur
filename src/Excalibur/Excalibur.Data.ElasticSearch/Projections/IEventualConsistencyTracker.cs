@@ -18,6 +18,11 @@ public interface IEventualConsistencyTracker
 	/// <param name="timestamp"> The timestamp when the event was written. </param>
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> A task representing the asynchronous tracking operation. </returns>
+	/// <remarks>
+	/// Tracking is diagnostic and is called from the write path, so it does not fail that path: a tracking
+	/// write the store does not accept is logged as a warning naming the event and the call returns
+	/// normally. The event is then absent from lag and pending-event figures.
+	/// </remarks>
 	Task TrackWriteModelEventAsync(
 		string eventId,
 		string aggregateId,
@@ -33,6 +38,11 @@ public interface IEventualConsistencyTracker
 	/// <param name="timestamp"> The timestamp when the projection was updated. </param>
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> A task representing the asynchronous tracking operation. </returns>
+	/// <remarks>
+	/// Tracking is diagnostic and is called from the projection path, so it does not fail that path: a read
+	/// record or a checkpoint the store does not accept is logged as a warning naming the projection and the
+	/// call returns normally. Lag figures for the projection are then computed without that write.
+	/// </remarks>
 	Task TrackReadModelProjectionAsync(
 		string eventId,
 		string projectionType,

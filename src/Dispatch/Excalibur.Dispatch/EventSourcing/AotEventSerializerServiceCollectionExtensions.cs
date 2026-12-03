@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 using Excalibur.Dispatch;
 
@@ -78,6 +81,59 @@ public static class AotEventSerializerServiceCollectionExtensions
 		// plain Add would leave both descriptors present and make the winner depend on call order.
 		services.Replace(ServiceDescriptor.Singleton<IEventSerializer>(
 			sp => new AotJsonEventSerializer(sp.GetRequiredService<IEventTypeRegistry>(), jsonContext)));
+
+		// Event stores whose own resolver option is unset serialize through the same context.
+		services.AddKeyedSingleton<IJsonTypeInfoResolver>(EventSerializationDefaults.TypeInfoResolverServiceKey, jsonContext);
+
+		return services;
+	}
+
+	/// <summary>
+	/// Replaces the registered <see cref="IEventSerializer"/> with the source-generated serializer backed by
+	/// <paramref name="jsonContext"/>, and registers every <see cref="IDomainEvent"/> type the context declares
+	/// for name-based resolution.
+	/// </summary>
+	/// <typeparam name="TContext">The source-generated context type.</typeparam>
+	/// <param name="services">The service collection.</param>
+	/// <param name="jsonContext">The source-generated context; see the non-generic overload for its requirements.</param>
+	/// <returns>The same <see cref="IServiceCollection"/> for chaining.</returns>
+	/// <remarks>
+	/// The context's <c>[JsonSerializable]</c> declarations are the application's statement of its event types,
+	/// so they need not be repeated with <c>AddEventTypes(...)</c>. Event types are read from the context's
+	/// generated properties, which <typeparamref name="TContext"/>'s annotation preserves under trimming.
+	/// An event store whose own type-info resolver is unset serializes through the same context.
+	/// </remarks>
+	/// <exception cref="ArgumentNullException">
+	/// <paramref name="services"/> or <paramref name="jsonContext"/> is <see langword="null"/>.
+	/// </exception>
+	public static IServiceCollection AddAotEventSerializer<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TContext>(
+		this IServiceCollection services,
+		TContext jsonContext)
+		where TContext : JsonSerializerContext
+	{
+		_ = services.AddAotEventSerializer((JsonSerializerContext)jsonContext);
+
+		List<Type>? eventTypes = null;
+		foreach (var property in typeof(TContext).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+		{
+			var propertyType = property.PropertyType;
+			if (!propertyType.IsGenericType || propertyType.GetGenericTypeDefinition() != typeof(JsonTypeInfo<>))
+			{
+				continue;
+			}
+
+			var declared = propertyType.GetGenericArguments()[0];
+			if (declared is { IsAbstract: false, IsInterface: false } && typeof(IDomainEvent).IsAssignableFrom(declared))
+			{
+				(eventTypes ??= []).Add(declared);
+			}
+		}
+
+		if (eventTypes is not null)
+		{
+			_ = services.AddEventTypes([.. eventTypes]);
+		}
 
 		return services;
 	}

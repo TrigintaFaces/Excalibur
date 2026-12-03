@@ -3,7 +3,6 @@
 
 
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 
 using Elastic.Transport;
 using Elastic.Transport.Products.Elasticsearch;
@@ -52,17 +51,20 @@ internal sealed class ElasticsearchMonitoringService(
 	/// Starts comprehensive monitoring for an Elasticsearch operation.
 	/// </summary>
 	/// <param name="operationType"> The type of operation being monitored. </param>
-	/// <param name="request"> The Elasticsearch request object. </param>
-	/// <param name="indexName"> The name of the index being operated on. </param>
-	/// <param name="documentId"> The document ID for single-document operations. </param>
+	/// <param name="requestType"> The name of the request type. </param>
+	/// <param name="indexName"> The name of the index being operated on, or <see langword="null"/> when the request names none. </param>
+	/// <param name="documentId"> The document ID for single-document operations, or <see langword="null"/> when the request names none. </param>
+	/// <param name="requestBody">
+	/// Produces the request body as it is sent. Called at most once, and only when a body is to be recorded; a
+	/// body it cannot produce is not recorded and does not affect the operation.
+	/// </param>
 	/// <returns> A monitoring context that tracks the operation lifecycle. </returns>
-	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
-	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
 	public ElasticsearchMonitoringContext StartOperation(
 		string operationType,
-		object request,
+		string requestType,
 		string? indexName = null,
-		string? documentId = null)
+		string? documentId = null,
+		Func<string?>? requestBody = null)
 	{
 		if (!_settings.Enabled)
 		{
@@ -71,6 +73,28 @@ internal sealed class ElasticsearchMonitoringService(
 
 		try
 		{
+			// The body is produced once however many of the sinks below record it.
+			string? body = null;
+			var bodyProduced = requestBody is null;
+			string? Body()
+			{
+				if (!bodyProduced)
+				{
+					bodyProduced = true;
+					try
+					{
+						body = requestBody!();
+					}
+					catch (Exception)
+					{
+						// Telemetry fails open: a request that cannot be rendered is recorded without its body.
+						body = null;
+					}
+				}
+
+				return body;
+			}
+
 			// Start metrics collection
 			var metricsContext = _metrics.StartOperation(operationType, indexName);
 
@@ -82,7 +106,7 @@ internal sealed class ElasticsearchMonitoringService(
 
 				if (activity != null && _settings.Tracing.RecordRequestResponse)
 				{
-					ElasticsearchActivitySource.EnrichWithRequestDetails(activity, request, _settings.Tracing.RecordRequestResponse);
+					ElasticsearchActivitySource.EnrichWithRequest(activity, requestType, Body());
 				}
 			}
 
@@ -92,7 +116,7 @@ internal sealed class ElasticsearchMonitoringService(
 			// Log request details
 			if (ShouldLogForLevel(_settings.RequestLogging.Enabled, _settings.Level))
 			{
-				_requestLogger.LogRequest(operationType, request, indexName, documentId);
+				_requestLogger.LogRequest(operationType, requestType, indexName, documentId, Body);
 			}
 
 			return new ElasticsearchMonitoringContext(
@@ -300,8 +324,6 @@ internal sealed class ElasticsearchMonitoringService(
 	/// <param name="activity"> The tracing activity. </param>
 	/// <param name="performanceContext"> The performance context. </param>
 	/// <param name="documentCount"> The number of documents processed. </param>
-	[RequiresUnreferencedCode("Calls Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithResponseDetails(Activity, ElasticsearchResponse, Boolean)")]
-	[RequiresDynamicCode("Calls Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchActivitySource.EnrichWithResponseDetails(Activity, ElasticsearchResponse, Boolean)")]
 	internal void CompleteOperation(
 		string operationType,
 		TransportResponse response,
@@ -336,7 +358,7 @@ internal sealed class ElasticsearchMonitoringService(
 			{
 				if (_settings.Tracing.RecordRequestResponse && response is ElasticsearchResponse elasticResponse)
 				{
-					ElasticsearchActivitySource.EnrichWithResponseDetails(activity, elasticResponse,
+					ElasticsearchActivitySource.EnrichWithResponse(activity, elasticResponse,
 						_settings.Tracing.RecordRequestResponse);
 				}
 
@@ -454,9 +476,7 @@ internal sealed class ElasticsearchMonitoringService(
 			}
 
 			var duration = DateTimeOffset.UtcNow - _startTime;
-#pragma warning disable IL2026, IL3050 // CompleteOperation uses reflection-based monitoring
 			_service.CompleteOperation(
-#pragma warning restore IL2026, IL3050
 				_operationType,
 				response,
 				duration,

@@ -12,6 +12,7 @@ using System.Runtime.CompilerServices;
 using Excalibur.Data;
 using Excalibur.Domain.Model;
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Versioning;
 using Excalibur.EventSourcing.Snapshots;
 
@@ -64,22 +65,38 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	private static readonly CompositeFormat SaveFailedFormat =
 		CompositeFormat.Parse(Resources.EventSourcedRepository_SaveFailedFormat);
 
-	private static readonly CompositeFormat DeleteRequiresTombstoneFormat =
-		CompositeFormat.Parse(Resources.EventSourcedRepository_DeleteRequiresTombstoneFormat);
-
 	private readonly IEventStore _eventStore;
-	private readonly IUpcastingPipeline? _upcastingPipeline;
+	private readonly StoredEventResolver _eventResolver;
+	private readonly IEventSerializer _eventSerializer;
+	private EventDataEncoder? _eventDataEncoder;
+
+	/// <summary>Gets the encoder that serializes each event before it is appended.</summary>
+	/// <value>
+	/// The encoder supplied by event-sourcing registration, which carries the host's type-info resolver; by
+	/// default, one built from this repository's event serializer with no resolver. The same serializer
+	/// decodes on load, so what the store persists is what this repository reads back.
+	/// </value>
+	public EventDataEncoder EventDataEncoder
+	{
+		get => _eventDataEncoder ??= new EventDataEncoder(_eventSerializer);
+		init => _eventDataEncoder = value ?? throw new ArgumentNullException(nameof(value));
+	}
+
     /// <summary>Gets the optional coordinator used for transactionally registered read models.</summary>
     /// <value>The coordinator supplied by event-sourcing registration, or null.</value>
     public ITransactionalProjectionCoordinator? TransactionalProjections { get; init; }
+
+	// Set by the registration when a change-feed outbox is registered: one that declares the staging
+	// capability and gives this repository no IOutboxStore to stage through.
+	internal bool OutboxRegisteredThatCannotBeStagedThrough { get; init; }
 	private readonly ISnapshotManager? _snapshotManager;
 	private readonly ISnapshotStrategy? _snapshotStrategy;
-	private readonly IEventSerializer _eventSerializer;
+	private readonly IPayloadSerializer? _outboxPayloadSerializer;
+	private readonly ITenantContext? _tenantContext;
 	private readonly ITransactionalOutboxWriter? _transactionalOutboxWriter;
 	private readonly IOutboxStore? _outboxStore;
 	private readonly OutboxStagingStrategy _outboxStagingStrategy;
 	private readonly SnapshotVersionManager? _snapshotVersionManager;
-	private readonly bool _enableAutoUpcast;
 	private readonly bool _verifyStreamReachesSnapshot;
 	private readonly bool _enableAutoSnapshotUpgrade;
 	private readonly int _targetSnapshotVersion;
@@ -87,6 +104,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	private readonly IOptionsMonitor<AutoSnapshotOptions>? _autoSnapshotOptions;
 	private readonly IEventNotificationBroker? _eventNotificationBroker;
 	private readonly TimeProvider _timeProvider;
+	private readonly TimeSpan _outboxAdmissionWindow;
 	private readonly ILogger? _logger;
 
 	// Tracked per aggregate ID for auto-snapshot decision context (thread-safe for concurrent loads/saves).
@@ -96,31 +114,30 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 	private readonly record struct SnapshotTrackingState(long Version, DateTimeOffset Timestamp);
 
-	// Records events that were appended on the eventually-consistent (non-transactional) path but whose
-	// integration-event outbox staging had not yet completed. A staging failure leaves this
-	// breadcrumb so a retried SaveAsync re-stages the SAME events idempotently (event-id keyed) WITHOUT
-	// re-appending — re-appending would raise a stale-version ConcurrencyException and orphan the events.
-	// Bounded by MaxPendingStages (same skip-when-full policy as _snapshotTracking) so a pathological run
-	// of staging failures cannot grow the map without limit. In-process only: this is the in-sprint slice
-	// of the exactly-once epic; durable cross-process exactly-once is out of scope here.
+	// Admission and execution ownership use a short lock; callbacks and awaits run outside it.
+	// Reservations survive uncertain appends and staging failures until the original operation resolves.
 	private const int MaxPendingStages = 1024;
-	private readonly ConcurrentDictionary<string, PendingOutboxStage> _pendingStages = new(StringComparer.Ordinal);
+	private readonly System.Threading.Lock _pendingStageLock = new();
+	private readonly Dictionary<PendingStageKey, PendingOutboxStage> _pendingStages = new();
 
-	/// <param name="Events">The events the earlier attempt appended but did not finish staging.</param>
-	/// <param name="LastEventPosition">
-	/// The global position that append produced, carried so a recovered save can still return a session
-	/// token.
-	/// </param>
-	/// <remarks>
-	/// <b>The position is part of the breadcrumb because the recovery path SKIPS the append.</b> It has
-	/// to: re-appending the same events would raise a stale-version conflict and orphan the rows that
-	/// already landed. But skipping the append also skipped the only place the token was assigned, so a
-	/// recovery that succeeded returned a null token — and a null token silently downgrades a requested
-	/// consistent read to NotRequested, against a store that knew the position perfectly well.
-	/// </remarks>
-	private sealed record PendingOutboxStage(
-		IReadOnlyList<IDomainEvent> Events,
-		long? LastEventPosition);
+	private readonly record struct PendingStageKey(TenantScope Tenant, string AggregateType, string AggregateId);
+
+	private sealed record CapturedSave(
+		PendingStageKey? Scope, string AggregateId, string AggregateType, long Version, string[] EventIds);
+
+	private sealed class PendingOutboxStage(IReadOnlyList<string> eventIds, long expectedVersion)
+	{
+		public IReadOnlyList<string> EventIds { get; } = eventIds;
+		public long ExpectedVersion { get; } = expectedVersion;
+		public IReadOnlyList<IPreparedOutboxStage>? Submissions { get; set; }
+		public DateTimeOffset AdmissionExpiresAt { get; set; }
+		public int AcceptedCount { get; set; }
+		public bool AppendAdmissionClosed { get; set; }
+		public long? LastEventPosition { get; set; }
+		public bool Appended { get; set; }
+		public bool MayHaveCommitted { get; set; }
+		public bool InUse { get; set; } = true;
+	}
 
 	/// <summary>
 	/// Records the latest snapshot-tracking state for an aggregate while bounding the total number of
@@ -142,23 +159,86 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		}
 	}
 
-	/// <summary>
-	/// Records an appended-but-not-yet-staged breadcrumb for the eventually-consistent path while bounding
-	/// the total number of tracked entries.
-	/// </summary>
-	/// <remarks>
-	/// Mirrors the bounded skip-when-full policy of <see cref="TrackSnapshotState" />: an existing entry is
-	/// always refreshed; a new entry is added only while the map is below <see cref="MaxPendingStages" />.
-	/// Beyond the cap a later miss simply means a retry re-appends (the pre-fix behavior), so the safety
-	/// degrades to the original semantics rather than leaking memory.
-	/// </remarks>
-	/// <param name="aggregateId"> The aggregate identifier. </param>
-	/// <param name="stage"> The pending-stage breadcrumb to record. </param>
-	private void TrackPendingStage(string aggregateId, PendingOutboxStage stage)
+	private PendingOutboxStage ReservePendingStage(PendingStageKey key, IReadOnlyList<string> eventIds, long expectedVersion)
 	{
-		if (_pendingStages.ContainsKey(aggregateId) || _pendingStages.Count < MaxPendingStages)
+		lock (_pendingStageLock)
 		{
-			_pendingStages[aggregateId] = stage;
+			if (_pendingStages.TryGetValue(key, out var existing))
+			{
+				if (existing.InUse || existing.ExpectedVersion != expectedVersion
+					|| !existing.EventIds.SequenceEqual(eventIds, StringComparer.Ordinal))
+				{
+					throw new InvalidOperationException("This stream already has an unresolved outbox save. Complete its original operation before saving another.");
+				}
+				existing.InUse = true;
+				return existing;
+			}
+			if (_pendingStages.Count >= MaxPendingStages)
+			{
+				throw new InvalidOperationException("Pending outbox recovery capacity is exhausted. Resolve existing operations before appending more events.");
+			}
+			var stage = new PendingOutboxStage(eventIds, expectedVersion);
+			_pendingStages.Add(key, stage);
+			return stage;
+		}
+	}
+
+	private void ReleasePendingStage(PendingStageKey? key, PendingOutboxStage? stage)
+	{
+		if (key is not { } capturedKey || stage is null) { return; }
+		lock (_pendingStageLock)
+		{
+			if (!_pendingStages.TryGetValue(capturedKey, out var current) || !ReferenceEquals(current, stage)) { return; }
+			stage.InUse = false;
+			if (!stage.MayHaveCommitted) { _pendingStages.Remove(capturedKey); }
+		}
+	}
+
+	private void RemovePendingStage(PendingStageKey? key, PendingOutboxStage? stage)
+	{
+		if (key is not { } capturedKey || stage is null) { return; }
+		lock (_pendingStageLock)
+		{
+			if (_pendingStages.TryGetValue(capturedKey, out var current) && ReferenceEquals(current, stage))
+			{
+				_pendingStages.Remove(capturedKey);
+			}
+		}
+	}
+
+	private static void QuarantinePendingStage(PendingOutboxStage? stage)
+	{
+		if (stage is null) { return; }
+		stage.Appended = false;
+		stage.MayHaveCommitted = true;
+	}
+
+	private void EnsureSaveUnchanged(TAggregate aggregate, CapturedSave captured, bool mayHaveCommitted, PendingOutboxStage? pending)
+	{
+		bool unchanged;
+		try
+		{
+			unchanged = string.Equals(StreamId(aggregate), captured.AggregateId, StringComparison.Ordinal)
+				&& string.Equals(aggregate.AggregateType, captured.AggregateType, StringComparison.Ordinal)
+				&& aggregate.Version == captured.Version
+				&& EventIdsMatch(captured.EventIds, aggregate.GetUncommittedEvents())
+				&& (captured.Scope is not { } key || TenantScope.FromContext(_tenantContext!) == key.Tenant);
+		}
+		catch (Exception ex) when (mayHaveCommitted)
+		{
+			QuarantinePendingStage(pending);
+			throw new AppendOutcomeUnknownException("The save identity could not be verified after an append may have committed.", ex);
+		}
+
+		if (!unchanged)
+		{
+			if (mayHaveCommitted)
+			{
+				QuarantinePendingStage(pending);
+				throw new AppendOutcomeUnknownException("The save identity changed after an append may have committed. Reconcile the original operation before retrying.");
+			}
+
+			throw new InvalidOperationException("The save identity changed before append. Restore the original tenant, aggregate and event identities before retrying.");
 		}
 	}
 
@@ -173,7 +253,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// <param name="recorded"> The events recorded by the prior attempt. </param>
 	/// <param name="current"> The events submitted by the current attempt. </param>
 	/// <returns> <see langword="true" /> if both sequences have identical ordered event ids. </returns>
-	private static bool EventIdsMatch(IReadOnlyList<IDomainEvent> recorded, IReadOnlyList<IDomainEvent> current)
+	private static bool EventIdsMatch(IReadOnlyList<string> recorded, IReadOnlyList<IDomainEvent> current)
 	{
 		if (recorded.Count != current.Count)
 		{
@@ -182,7 +262,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 		for (var i = 0; i < recorded.Count; i++)
 		{
-			if (!string.Equals(recorded[i].EventId, current[i].EventId, StringComparison.Ordinal))
+			if (!string.Equals(recorded[i], current[i].EventId, StringComparison.Ordinal))
 			{
 				return false;
 			}
@@ -199,7 +279,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// <param name="eventSerializer"> The event serializer for deserialization. </param>
 	/// <param name="aggregateFactory"> Factory function to create aggregate instances from a key. </param>
 	/// <param name="options"> Configuration options for the repository. </param>
-	/// <param name="upcastingPipeline"> Optional upcasting pipeline for version transformation. </param>
+	/// <param name="upcastingPipeline"> Optional upcasting pipeline. When supplied, every loaded versioned event is upcast through it; supply it only when the host enables upcasting on replay, so the repository folds the same shape every other reader does. </param>
 	/// <param name="snapshotManager"> Optional snapshot manager. </param>
 	/// <param name="snapshotStrategy"> Optional snapshot strategy. </param>
 	/// <param name="transactionalOutboxWriter"> Optional transactional outbox writer for staging integration events atomically with event appends. </param>
@@ -209,11 +289,14 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// <param name="eventNotificationBroker"> Optional broker for the post-commit notification handlers. </param>
 	/// <param name="autoSnapshotOptions"> Optional auto-snapshot configuration for automatic snapshot creation after save. </param>
 	/// <param name="timeProvider"> Optional time provider for deterministic testing. </param>
+	/// <param name="outboxPayloadSerializer"> Framed messaging codec required when staging integration events. </param>
+	/// <param name="tenantContext">The same tenant context used by the event store. Without it, cached retry append-skipping is disabled.</param>
 	public EventSourcedRepository(
 		IEventStore eventStore,
 		IEventSerializer eventSerializer,
 		Func<TKey, TAggregate> aggregateFactory,
 		IOptions<EventSourcedRepositoryOptions> options,
+		ITenantContext tenantContext,
 		IOptionsMonitor<AutoSnapshotOptions>? autoSnapshotOptions = null,
 		IUpcastingPipeline? upcastingPipeline = null,
 		ISnapshotManager? snapshotManager = null,
@@ -223,7 +306,8 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		SnapshotVersionManager? snapshotVersionManager = null,
 		IEventNotificationBroker? eventNotificationBroker = null,
 		TimeProvider? timeProvider = null,
-		ILogger<EventSourcedRepository<TAggregate, TKey>>? logger = null)
+		ILogger<EventSourcedRepository<TAggregate, TKey>>? logger = null,
+		IPayloadSerializer? outboxPayloadSerializer = null)
 	{
 		ArgumentNullException.ThrowIfNull(eventStore);
 		ArgumentNullException.ThrowIfNull(eventSerializer);
@@ -231,16 +315,22 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		ArgumentNullException.ThrowIfNull(options);
 
 		_eventStore = eventStore;
-		_eventSerializer = eventSerializer;
+		_outboxPayloadSerializer = outboxPayloadSerializer;
+		_tenantContext = tenantContext;
 		_aggregateFactory = aggregateFactory;
-		_upcastingPipeline = upcastingPipeline;
+		_eventResolver = new StoredEventResolver(eventSerializer, upcastingPipeline);
+		_eventSerializer = eventSerializer;
 		_snapshotManager = snapshotManager;
 		_snapshotStrategy = snapshotStrategy;
 		_transactionalOutboxWriter = transactionalOutboxWriter;
 		_outboxStore = outboxStore;
 		_outboxStagingStrategy = options.Value.OutboxStagingStrategy;
+		_outboxAdmissionWindow = options.Value.OutboxAdmissionWindow;
+		if (_outboxAdmissionWindow <= TimeSpan.Zero)
+		{
+			throw new ArgumentOutOfRangeException(nameof(options), "OutboxAdmissionWindow must be positive.");
+		}
 		_snapshotVersionManager = snapshotVersionManager;
-		_enableAutoUpcast = options.Value.EnableAutoUpcast;
 		_verifyStreamReachesSnapshot = options.Value.VerifyStreamReachesSnapshot;
 		_enableAutoSnapshotUpgrade = options.Value.EnableAutoSnapshotUpgrade;
 		_targetSnapshotVersion = options.Value.TargetSnapshotVersion;
@@ -251,24 +341,19 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	}
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026:RequiresUnreferencedCode",
-		Justification = "Optional snapshot upgrading and serialization use reflection; the repository's own rehydration is a delegate-factory + pattern-matched apply (no reflection). AOT consumers select an AOT-safe serializer and the interface contract stays clean.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Optional snapshot upgrading and serialization may use dynamic code; the repository's own rehydration does not.")]
 	public async Task<TAggregate?> GetByIdAsync(TKey aggregateId, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregateId);
 
 		var aggregate = _aggregateFactory(aggregateId);
 		var aggregateType = aggregate.AggregateType;
-		var stringId = aggregateId.ToString() ?? throw new InvalidOperationException(
-			Resources.EventSourcedRepository_AggregateIdCannotConvertToNullString);
+		var stringId = StreamId(aggregate);
 
 		// Try to load from snapshot first
 		var snapshotVersion = -1L;
 		if (_snapshotManager is not null)
 		{
-			var snapshot = await _snapshotManager.GetLatestSnapshotAsync(stringId, cancellationToken)
+			var snapshot = await _snapshotManager.GetLatestSnapshotAsync(stringId, aggregateType, cancellationToken)
 				.ConfigureAwait(false);
 			// A snapshot is discarded when the stream beneath it has been erased. Applying it would make the
 			// load request only events above its own floor, and an erased stream's tombstoned rows all sit
@@ -388,12 +473,13 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 			// GDPR erasure: an erased stream is tombstoned in place with the closed,
 			// framework-controlled ErasedEventMarker.EventType discriminator (its payload nulled/replaced).
 			// Recognize the tombstone STRUCTURALLY — by the marker constant, checked positively and BEFORE
-			// any deserialization attempt — and return the defined erased sentinel instead of failing loud.
+			// any deserialization attempt — and refuse the load with the defined, identifier-free exception.
 			// This is never a "deserialize failed => assume erased" heuristic (which would mask genuine
 			// corruption as erasure); strict no-skip is preserved for every other deserialization failure.
+			// Nothing is returned: an empty aggregate would read as live, and null would read as never-existed.
 			if (ErasedEventMarker.IsErased(storedEvent.EventType))
 			{
-				return CreateErasedSentinel(aggregateId);
+				throw new ErasedStreamException();
 			}
 
 			// Do NOT silently skip a stored event during rehydration — skipping corrupts the
@@ -405,13 +491,10 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 					$"deserialized to null while rehydrating aggregate '{stringId}' ({aggregateType}). Refusing to " +
 					$"skip it and return a corrupt aggregate; ensure the event type is registered and resolvable.");
 
-			// Upcast if enabled and event is versioned
-			var eventToApply = TryUpcastEvent(domainEvent);
-
 			// The store's version is authoritative and travels in the persistence envelope, never on the
 			// event payload. Pair each event with its stream position so replay reconstructs the aggregate
 			// from the envelope rather than trusting the payload to carry its own version.
-			eventsToApply.Add(new HistoricEvent(eventToApply, storedEvent.Version));
+			eventsToApply.Add(new HistoricEvent(domainEvent, storedEvent.Version));
 		}
 
 		// Use LoadFromHistory to properly replay events with version tracking
@@ -420,35 +503,18 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		// A loaded aggregate participates in the same conditional-save contract as the instance
 		// returned from SaveAsync. Derive its ETag after both snapshot and tail replay establish
 		// the committed version; snapshot metadata or a factory-provided ETag is not authoritative.
-		aggregate.ETag = $"{aggregate.AggregateType}:{aggregate.Id}:v{aggregate.Version}";
+		aggregate.ETag = $"{aggregate.AggregateType}:{StreamId(aggregate)}:v{aggregate.Version}";
 
 		return aggregate;
 	}
 
-	/// <summary>
-	/// Builds the defined erased sentinel returned when an aggregate's event stream has been GDPR-erased
-	/// (tombstoned).
-	/// </summary>
-	/// <remarks>
-	/// The sentinel is a non-null aggregate in its initial state (Version 0) with no event or snapshot
-	/// data applied. It is deliberately distinct from <see langword="null"/> (the never-existed result of
-	/// <see cref="GetByIdAsync"/>) and from a thrown exception (genuine corruption). It is built fresh from
-	/// the factory so no residual snapshot data is surfaced for an aggregate whose history was erased.
-	/// </remarks>
-	/// <param name="aggregateId"> The aggregate identifier. </param>
-	/// <returns> A non-null aggregate in its initial (erased) state. </returns>
-	private TAggregate CreateErasedSentinel(TKey aggregateId) => _aggregateFactory(aggregateId);
-
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026:RequiresUnreferencedCode",
-		Justification = "Optional serialization uses reflection; the repository's own persistence path does not. AOT consumers select an AOT-safe serializer and the interface contract stays clean.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Optional serialization may use dynamic code; the repository's own persistence path does not.")]
 	[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 		Justification = "SaveAsync orchestrates event append, transactional outbox, fallback outbox, snapshots, and notifications -- coupling is inherent to the coordination role.")]
 	public async Task<SaveResult> SaveAsync(TAggregate aggregate, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
+		var entryTenant = _tenantContext is null ? (TenantScope?)null : TenantScope.FromContext(_tenantContext);
 
 		var rawEvents = aggregate.GetUncommittedEvents();
 		if (rawEvents.Count == 0)
@@ -462,11 +528,19 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		// The snapshot is used for event notification after commit.
 		var uncommittedEvents = rawEvents.ToList();
 
-		var stringId = aggregate.Id.ToString() ?? throw new InvalidOperationException(
-			Resources.EventSourcedRepository_AggregateIdCannotConvertToNullString);
+		var stringId = StreamId(aggregate);
+
+		PendingStageKey? pendingKey = entryTenant is { } tenant
+			? new PendingStageKey(tenant, aggregate.AggregateType, stringId) : null;
+		var capturedSave = new CapturedSave(pendingKey, stringId, aggregate.AggregateType, aggregate.Version,
+			uncommittedEvents.Select(static e => e.EventId).ToArray());
 
 		// Propagate CorrelationId/TenantId from current Activity into event metadata
 		EnrichEventsWithActivityContext(uncommittedEvents);
+
+		// Serialize every event before anything is written: a payload the serializer refuses must fail the
+		// save while nothing has been appended or staged. The store persists these bytes exactly.
+		var eventData = EventDataEncoder.Encode(uncommittedEvents, stringId, aggregate.AggregateType);
 
 		// Calculate expected version for optimistic concurrency: Version represents count of committed events (0 = none, 5 = five events
 		// committed) Event store expects the max version of stored events (-1 = no events, 4 = five events with versions 0-4)
@@ -476,233 +550,336 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		// Resolve effective staging strategy
 		var strategy = ResolveEffectiveStagingStrategy();
 
-		// The session token: the global position of the LAST event this save writes, captured from whichever
-		// append path runs. Null stays null when the store assigns no global ordering, or when a recognised
-		// retry appended nothing because an earlier call already had.
-		long? sessionToken = null;
-
-		// Ask the store for the capability rather than testing its type: a decorated store -- telemetry,
-		// tenant scoping, encryption, tiered storage -- does not itself implement ITransactionalEventStore
-		// even when the store beneath it does, and a type test would silently drop us off the atomic path.
-        if (TransactionalProjections?.Handles(aggregate.AggregateType) == true)
-        {
-            if (strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is null)
-            {
-                throw new InvalidOperationException("TransactionalInline with Transactional outbox staging requires an ITransactionalOutboxWriter.");
-            }
-
-            if (strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null)
-            {
-                throw new InvalidOperationException("TransactionalInline with integration outbox staging requires Transactional or Deferred staging.");
-            }
-
-            var result = await TransactionalProjections.AppendAsync(_eventStore, stringId, aggregate.AggregateType,
-                uncommittedEvents, expectedVersion,
-                stored => TryUpcastEvent(DeserializeEvent(stored)
-                    ?? throw new InvalidOperationException("Transactional projection history contains an erased event.")),
-                strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is not null
-                    ? async (transaction, token) =>
-                    {
-                        foreach (var domainEvent in uncommittedEvents)
-                        {
-                            if (domainEvent is IIntegrationEvent)
-                            {
-                                await _transactionalOutboxWriter.StageMessageAsync(
-                                    CreateOutboundMessage(domainEvent, stringId, aggregate.AggregateType), transaction, token).ConfigureAwait(false);
-                            }
-                        }
-                    }
-                    : null,
-                cancellationToken).ConfigureAwait(false);
-            ThrowIfAppendFailed(result, aggregate);
-            sessionToken = result.LastEventPosition;
-        }
-        else if (strategy == OutboxStagingStrategy.Transactional
-			&& _transactionalOutboxWriter is not null
-			&& _eventStore.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore txStore)
+		var eventualPublication = strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null
+			&& uncommittedEvents.Any(static e => e is IIntegrationEvent);
+		// The default strategy beside an outbox the repository cannot stage through resolves to Deferred. Saving
+		// here would append the event and stage it nowhere, with nothing to say so; refuse before the append. A
+		// repository that states Deferred itself has said it publishes integration events, and is not refused.
+		if (OutboxRegisteredThatCannotBeStagedThrough
+			&& _outboxStagingStrategy == OutboxStagingStrategy.Auto
+			&& strategy == OutboxStagingStrategy.Deferred
+			&& uncommittedEvents.Any(static e => e is IIntegrationEvent))
 		{
-			// Transactional: append events and stage outbox messages in a single atomic transaction.
-			var txResult = await SaveWithTransactionalOutboxAsync(
-					txStore, stringId, aggregate, uncommittedEvents, expectedVersion, cancellationToken)
-				.ConfigureAwait(false);
-
-			// A recognised retry stages nothing new -- the original transaction already staged -- but the
-			// notification below still runs from the LIVE payloads, so the guard belongs on this path too.
-			sessionToken = txResult.LastEventPosition;
-
-			if (txResult.Outcome == AppendOutcome.AlreadyCommitted)
-			{
-				await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, cancellationToken)
-					.ConfigureAwait(false);
-			}
+			throw new InvalidOperationException(
+				"This aggregate raised an integration event, and the registered outbox is a change-feed store " +
+				"(Cosmos DB, DynamoDB or Firestore) that the event-sourced repository cannot stage through, so the " +
+				"event would be saved and never staged. Nothing was saved. Set " +
+				$"{nameof(EventSourcedRepositoryOptions)}.{nameof(EventSourcedRepositoryOptions.OutboxStagingStrategy)} " +
+				"to OutboxStagingStrategy.Deferred and publish integration events yourself, or to " +
+				"OutboxStagingStrategy.Transactional with a transactional event store and outbox writer.");
 		}
-		else
+
+		var ordinaryPreparer = eventualPublication
+			? _outboxStore!.GetService(typeof(IOutboxPreparer)) as IOutboxPreparer
+				?? throw OutboxStoreCannotPrepare(_outboxStore)
+			: null;
+		if (eventualPublication && _tenantContext is null)
 		{
-			// Non-transactional path: append events first.
-			// Idempotent re-stage: a prior attempt may have appended these exact events but then
-			// failed during outbox staging, leaving a pending-stage breadcrumb. In that case re-appending
-			// would raise a stale-version ConcurrencyException and orphan the appended events — so skip the
-			// re-append and go straight to re-staging the SAME events.
-			var pending = _pendingStages.GetValueOrDefault(stringId);
-			var alreadyAppended = pending is not null && EventIdsMatch(pending.Events, uncommittedEvents);
+			throw new InvalidOperationException("Eventually-consistent publication requires an explicit ITenantContext for retained recovery ownership.");
+		}
 
-			// The two ways this call can be a RECOGNISED RETRY rather than a fresh append: the in-memory
-			// breadcrumb above, and the store recognising its own durable rows by identity. Both mean the
-			// events were written by an EARLIER call, so present no longer implies retrievable.
-			var recognisedRetry = alreadyAppended;
-
-			// RECOVER THE TOKEN the earlier attempt produced. The append is deliberately skipped below,
-			// so this is the only place the position can come from on a recovery -- and without it a
-			// successful recovery reported no token at all.
-			if (alreadyAppended)
+		EnsureSaveUnchanged(aggregate, capturedSave, false, null);
+		var pending = eventualPublication && pendingKey is { } key
+			? ReservePendingStage(key, capturedSave.EventIds, expectedVersion) : null;
+		try
+		{
+			var alreadyAppended = pending?.Appended == true;
+			var willStage = (strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is not null)
+				|| (strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null);
+			cancellationToken.ThrowIfCancellationRequested();
+			// Capture all framed payloads before any append. A later codec failure must not
+			// leave an eventually-consistent append committed without a recoverable message.
+			if (pending is not null && pending.Submissions is null)
 			{
-				sessionToken = pending!.LastEventPosition;
+				// The deadline is read from the repository's OWN TimeProvider, which is the same clock the
+				// expiry check below uses. An earlier change derived it from the first event's OccurredAt
+				// to make it recomputable by another process; that was REVERTED because DomainEvent stamps
+				// OccurredAt from TimeProvider.System, so the deadline came from wall-clock time while
+				// expiry was checked against the injected provider -- a clock-source split that silently
+				// disabled admission expiry for any consumer supplying a TimeProvider.
+				//
+				// Recomputability is not needed: a reconciling sweeper does not have to match this
+				// identity. The receipt and the message row are inserted in one conditional write, so a
+				// receipt existing means this message was accepted -- which makes Staged, AlreadyStaged
+				// AND Conflict all mean "accepted" from a sweeper's seat. A sweeper presenting a fresh
+				// deadline is always admissible (floor < E) and can treat Conflict as already handled.
+				pending.AdmissionExpiresAt = _timeProvider.GetUtcNow() + _outboxAdmissionWindow;
 			}
-
-			if (!alreadyAppended)
+			var preparedMessages = pending?.Submissions is not null ? Array.Empty<OutboundMessage>()
+				: willStage ? PrepareIntegrationMessages(uncommittedEvents, stringId, aggregate.AggregateType)
+				: Array.Empty<OutboundMessage>();
+			if (pending is not null && pending.Submissions is null)
 			{
-				var result = await _eventStore.AppendAsync(
-					stringId,
-					aggregate.AggregateType,
-					uncommittedEvents,
-					expectedVersion,
-					cancellationToken).ConfigureAwait(false);
+				pending.Submissions = await PrepareOrdinarySubmissionsAsync(preparedMessages, ordinaryPreparer!,
+					pendingKey!.Value.Tenant, pending.AdmissionExpiresAt, cancellationToken).ConfigureAwait(false);
+			}
+			cancellationToken.ThrowIfCancellationRequested();
+			EnsureSaveUnchanged(aggregate, capturedSave, pending?.MayHaveCommitted == true, pending);
 
-				ThrowIfAppendFailed(result, aggregate);
+			// The session token: the global position of the LAST event this save writes, captured from whichever
+			// append path runs. Null stays null when the store assigns no global ordering, or when a recognised
+			// retry appended nothing because an earlier call already had.
+			long? sessionToken = null;
 
-				sessionToken = result.LastEventPosition;
+			// Ask the store for the capability rather than testing its type: a decorated store -- telemetry,
+			// tenant scoping, encryption, tiered storage -- does not itself implement ITransactionalEventStore
+			// even when the store beneath it does, and a type test would silently drop us off the atomic path.
+			if (TransactionalProjections?.Handles(aggregate.AggregateType) == true)
+			{
+				if (strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is null)
+				{
+					throw new InvalidOperationException("TransactionalInline with Transactional outbox staging requires an ITransactionalOutboxWriter.");
+				}
 
-				recognisedRetry = result.Outcome == AppendOutcome.AlreadyCommitted;
-
-				// Append committed. Record the appended-but-not-yet-staged breadcrumb BEFORE staging so a
-				// staging failure below leaves a retry trail that skips the (now stale-version) re-append.
 				if (strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null)
 				{
-					TrackPendingStage(stringId, new PendingOutboxStage(uncommittedEvents, sessionToken));
+					throw new InvalidOperationException("TransactionalInline with integration outbox staging requires Transactional or Deferred staging.");
+				}
+
+				var result = await TransactionalProjections.AppendAsync(_eventStore, stringId, aggregate.AggregateType,
+					uncommittedEvents, eventData, expectedVersion,
+					stored => DeserializeEvent(stored)
+						?? throw new InvalidOperationException("Transactional projection history contains an erased event."),
+					strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is not null
+						? async (transaction, token) =>
+						{
+							foreach (var message in preparedMessages)
+							{
+								EnsureSaveUnchanged(aggregate, capturedSave, false, pending);
+								await _transactionalOutboxWriter.StageMessageAsync(message, transaction, token).ConfigureAwait(false);
+							}
+						}
+						: null,
+					cancellationToken).ConfigureAwait(false);
+				EnsureSaveUnchanged(aggregate, capturedSave, result.Success || result.Outcome == AppendOutcome.Unknown, pending);
+				ThrowIfAppendFailed(result, aggregate);
+				sessionToken = result.LastEventPosition;
+			}
+			else if (strategy == OutboxStagingStrategy.Transactional
+				&& _transactionalOutboxWriter is not null
+				&& _eventStore.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore txStore)
+			{
+				// Transactional: append events and stage outbox messages in a single atomic transaction.
+				var txResult = await SaveWithTransactionalOutboxAsync(
+						txStore, stringId, aggregate, eventData, preparedMessages, expectedVersion, capturedSave, cancellationToken)
+					.ConfigureAwait(false);
+				EnsureSaveUnchanged(aggregate, capturedSave, true, pending);
+
+				// A recognised retry stages nothing new -- the original transaction already staged -- but the
+				// notification below still runs from the LIVE payloads, so the guard belongs on this path too.
+				sessionToken = txResult.LastEventPosition;
+
+				if (txResult.Outcome == AppendOutcome.AlreadyCommitted)
+				{
+					await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, pendingKey, pending, cancellationToken)
+						.ConfigureAwait(false);
 				}
 			}
-
-			if (recognisedRetry)
+			else
 			{
-				await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, cancellationToken)
-					.ConfigureAwait(false);
+				// Non-transactional path: append events first.
+				// Retry after append: a prior attempt may have appended these exact events but then
+				// failed during outbox staging, leaving a pending-stage breadcrumb. In that case re-appending
+				// would raise a stale-version ConcurrencyException and orphan the appended events — so skip the
+				// re-append and go straight to re-staging the SAME events.
+				// The two ways this call can be a RECOGNISED RETRY rather than a fresh append: the in-memory
+				// breadcrumb above, and the store recognising its own durable rows by identity. Both mean the
+				// events were written by an EARLIER call, so present no longer implies retrievable.
+				var recognisedRetry = alreadyAppended;
+
+				// RECOVER THE TOKEN the earlier attempt produced. The append is deliberately skipped below,
+				// so this is the only place the position can come from on a recovery -- and without it a
+				// successful recovery reported no token at all.
+				if (alreadyAppended)
+				{
+					sessionToken = pending!.LastEventPosition;
+				}
+
+				if (!alreadyAppended)
+				{
+					var priorUncertainty = pending?.MayHaveCommitted == true;
+					if (pending is not null && (pending.AppendAdmissionClosed || _timeProvider.GetUtcNow() >= pending.AdmissionExpiresAt))
+					{
+						pending.AppendAdmissionClosed = true;
+						if (priorUncertainty)
+						{
+							throw new AppendOutcomeUnknownException("The original outbox admission window expired before append reconciliation. Preserve the unresolved operation; an append-capable retry is unsafe.");
+						}
+						throw new InvalidOperationException("The outbox admission window expired before append. No events were appended by this attempt.");
+					}
+					EnsureSaveUnchanged(aggregate, capturedSave, priorUncertainty, pending);
+					if (pending is not null) { pending.MayHaveCommitted = true; }
+					var result = await _eventStore.AppendAsync(
+						stringId,
+						aggregate.AggregateType,
+						eventData,
+						expectedVersion,
+						cancellationToken).ConfigureAwait(false);
+
+					if (pending is not null && !result.Success && result.Outcome != AppendOutcome.Unknown)
+					{
+						// Rejection of this attempt does not resolve an earlier unknown attempt.
+						pending.MayHaveCommitted = priorUncertainty;
+					}
+					EnsureSaveUnchanged(aggregate, capturedSave, result.Success || result.Outcome == AppendOutcome.Unknown || priorUncertainty, pending);
+					if (priorUncertainty && !result.Success)
+					{
+						throw new AppendOutcomeUnknownException("This retry did not reconcile the earlier uncertain append. Preserve the original operation.");
+					}
+					ThrowIfAppendFailed(result, aggregate);
+
+					sessionToken = result.LastEventPosition;
+
+					recognisedRetry = result.Outcome == AppendOutcome.AlreadyCommitted;
+
+					if (pending is not null)
+					{
+						pending.LastEventPosition = sessionToken;
+						pending.Appended = true;
+					}
+
+				}
+
+				if (recognisedRetry)
+				{
+					await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, pendingKey, pending, cancellationToken)
+						.ConfigureAwait(false);
+				}
+
+				// Eventually-consistent: stage integration events after successful append.
+				if (strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null)
+				{
+					EnsureSaveUnchanged(aggregate, capturedSave, true, pending);
+					await StageIntegrationEventsAsync(
+						aggregate, capturedSave, pending, cancellationToken).ConfigureAwait(false);
+
+				}
+
+				// Deferred: no staging here; events are picked up later by a background service.
 			}
 
-			// Eventually-consistent: stage integration events after successful append.
-			if (strategy == OutboxStagingStrategy.EventuallyConsistent && _outboxStore is not null)
+			EnsureSaveUnchanged(aggregate, capturedSave, true, pending);
+			aggregate.MarkEventsAsCommitted();
+			RemovePendingStage(pendingKey, pending);
+
+			// Update ETag to reflect the new version
+			// Format: "{AggregateType}:{Id}:v{Version}" provides deterministic, version-linked ETags
+			aggregate.ETag = $"{aggregate.AggregateType}:{StreamId(aggregate)}:v{aggregate.Version}";
+
+			// Notify the registered event notification handlers.
+			// Events are already committed -- the broker handles failure per the configured policy.
+			// When no broker is registered in DI, this is a no-op (zero behavioral change).
+			// NotRequested until a broker says otherwise: no broker, or no Inline projection, means no wait was
+			// ever asked for -- which is a different answer from a wait that was asked for and did not finish.
+			var completion = new ProjectionCompletion(ProjectionFreshness.NotRequested);
+			if (_eventNotificationBroker is not null)
 			{
-				await StageIntegrationEventsAsync(
-					stringId, aggregate, uncommittedEvents, cancellationToken).ConfigureAwait(false);
-
-				// Staging completed for the whole stream — clear the retry breadcrumb.
-				_pendingStages.TryRemove(stringId, out _);
-			}
-
-			// Deferred: no staging here; events are picked up later by a background service.
-		}
-
-		aggregate.MarkEventsAsCommitted();
-
-		// Update ETag to reflect the new version
-		// Format: "{AggregateType}:{Id}:v{Version}" provides deterministic, version-linked ETags
-		aggregate.ETag = $"{aggregate.AggregateType}:{aggregate.Id}:v{aggregate.Version}";
-
-		// Notify the registered event notification handlers.
-		// Events are already committed -- the broker handles failure per the configured policy.
-		// When no broker is registered in DI, this is a no-op (zero behavioral change).
-		// NotRequested until a broker says otherwise: no broker, or no Inline projection, means no wait was
-		// ever asked for -- which is a different answer from a wait that was asked for and did not finish.
-		var completion = new ProjectionCompletion(ProjectionFreshness.NotRequested);
-		if (_eventNotificationBroker is not null)
-		{
-			var context = new EventNotificationContext(
-				stringId,
-				aggregate.AggregateType,
-				aggregate.Version,
-				_timeProvider.GetUtcNow(), GlobalPosition: sessionToken);
-
-			// No token passed, and none accepted: the events above are already durable, so the caller's
-			// cancellation can no longer undo anything here -- it can only leave the read model behind
-			// while reporting the durable save as failed. The broker bounds this phase on its own clock.
-			completion = await _eventNotificationBroker.NotifyAsync(uncommittedEvents, context)
-				.ConfigureAwait(false);
-		}
-
-		// Check if we should create a snapshot (failure must not propagate as save failure)
-		if (_snapshotManager is not null && _snapshotStrategy is not null && _snapshotStrategy.ShouldCreateSnapshot(aggregate))
-		{
-			try
-			{
-				var snapshot = await _snapshotManager.CreateSnapshotAsync(aggregate, cancellationToken)
-					.ConfigureAwait(false);
-				await _snapshotManager.SaveSnapshotAsync(stringId, snapshot, cancellationToken)
-					.ConfigureAwait(false);
-
-				// Update tracked state after successful snapshot
-				TrackSnapshotState(stringId, new SnapshotTrackingState(aggregate.Version, _timeProvider.GetUtcNow()));
-			}
-			// Catches OperationCanceledException deliberately, and the exclusion must not be restored. The
-			// events are already durable here, so a cancellation during snapshotting cannot undo anything --
-			// it can only report a durable save as failed, which is the one outcome this phase must never
-			// produce. The token is still passed so a caller who gives up stops paying for derived work it no
-			// longer wants; abandoning the snapshot is free, because the next save rebuilds it.
-			catch (Exception ex)
-			{
-				_logger?.LogWarning(
-					ex,
-					"Snapshot creation failed after successful save for aggregate '{AggregateId}'. " +
-					"The aggregate was saved correctly; snapshot will be retried on next save.",
-					stringId);
-			}
-		}
-
-		// Auto-snapshot check: evaluate configured thresholds (best-effort, failure must not fail save)
-		if (_autoSnapshotOptions is not null && _snapshotManager is not null)
-		{
-			var autoOptions = _autoSnapshotOptions.Get(aggregate.AggregateType);
-
-			// Skip evaluation when no thresholds are configured (zero overhead)
-			if (autoOptions.EventCountThreshold is not null
-				|| autoOptions.TimeThreshold is not null
-				|| autoOptions.VersionThreshold is not null
-				|| autoOptions.CustomPolicy is not null)
-			{
-				var tracked = _snapshotTracking.GetValueOrDefault(stringId);
-				var lastVersion = tracked.Version > 0 ? (long?)tracked.Version : null;
-				var lastTimestamp = tracked.Timestamp != default ? (DateTimeOffset?)tracked.Timestamp : null;
-				// Checked: a version wildly out of range would otherwise wrap to a NEGATIVE count, which
-				// reads as "fewer events than any threshold" and silently suppresses every snapshot.
-				var eventsSinceSnapshot = checked((int)(aggregate.Version - (lastVersion ?? 0)));
-				var decisionContext = new SnapshotDecisionContext(
+				var context = new EventNotificationContext(
 					stringId,
 					aggregate.AggregateType,
 					aggregate.Version,
-					lastVersion,
-					lastTimestamp,
-					eventsSinceSnapshot);
+					_timeProvider.GetUtcNow(), GlobalPosition: sessionToken);
 
-				AutoSnapshotMetrics.Evaluated.Add(1);
+				// No token passed, and none accepted: the events above are already durable, so the caller's
+				// cancellation can no longer undo anything here -- it can only leave the read model behind
+				// while reporting the durable save as failed. The broker bounds this phase on its own clock.
+				completion = await _eventNotificationBroker.NotifyAsync(uncommittedEvents, context)
+					.ConfigureAwait(false);
+			}
 
-				if (AutoSnapshotPolicy.ShouldSnapshot(autoOptions, decisionContext, _timeProvider))
+			// One snapshot decision per save. The strategy is asked first; when it decides to snapshot, the
+			// auto-snapshot thresholds below are not also evaluated, so one save never writes two snapshots.
+			var strategyDecidedToSnapshot = false;
+
+			// Check if we should create a snapshot (failure must not propagate as save failure)
+			if (_snapshotManager is not null && _snapshotStrategy is not null)
+			{
+				try
 				{
-					try
+					if (_snapshotStrategy.ShouldCreateSnapshot(aggregate))
 					{
+						strategyDecidedToSnapshot = true;
 						var snapshot = await _snapshotManager.CreateSnapshotAsync(aggregate, cancellationToken)
 							.ConfigureAwait(false);
 						await _snapshotManager.SaveSnapshotAsync(stringId, snapshot, cancellationToken)
 							.ConfigureAwait(false);
 
-						// Update tracked state after successful auto-snapshot
+						// Update tracked state after successful snapshot
 						TrackSnapshotState(stringId, new SnapshotTrackingState(aggregate.Version, _timeProvider.GetUtcNow()));
-
-						AutoSnapshotMetrics.Created.Add(1);
 					}
-					// Catches OperationCanceledException for the same reason as the strategy-driven snapshot
-					// above: after the commit, cancellation can only turn a durable save into a reported
-					// failure.
-					catch (Exception ex)
+				}
+				// Catches OperationCanceledException deliberately, and the exclusion must not be restored. The
+				// events are already durable here, so a cancellation during snapshotting cannot undo anything --
+				// it can only report a durable save as failed, which is the one outcome this phase must never
+				// produce. The token is still passed so a caller who gives up stops paying for derived work it no
+				// longer wants; abandoning the snapshot is free, because the next save rebuilds it.
+				catch (Exception ex)
+				{
+					try
 					{
-						AutoSnapshotMetrics.Failed.Add(1);
+						_logger?.LogWarning(
+							ex,
+							"Snapshot creation failed after successful save for aggregate '{AggregateId}'. " +
+							"The aggregate was saved correctly; snapshot will be retried on next save.",
+							stringId);
+					}
+					catch (Exception)
+					{
+						// Diagnostic sinks are optional too; do not revoke the committed save or recurse into logging.
+					}
+				}
+			}
+
+			// Auto-snapshot check: evaluate configured thresholds (best-effort, failure must not fail save)
+			if (_autoSnapshotOptions is not null && _snapshotManager is not null && !strategyDecidedToSnapshot)
+			{
+				try
+				{
+					var autoOptions = _autoSnapshotOptions.Get(aggregate.AggregateType);
+
+					// Skip evaluation when no thresholds are configured (zero overhead)
+					if (autoOptions.EventCountThreshold is not null
+						|| autoOptions.TimeThreshold is not null
+						|| autoOptions.VersionThreshold is not null
+						|| autoOptions.CustomPolicy is not null)
+					{
+						var tracked = _snapshotTracking.GetValueOrDefault(stringId);
+						var lastVersion = tracked.Version > 0 ? (long?)tracked.Version : null;
+						var lastTimestamp = tracked.Timestamp != default ? (DateTimeOffset?)tracked.Timestamp : null;
+						// Keep the stream's full version range when evaluating consumer policies.
+						var eventsSinceSnapshot = checked(aggregate.Version - (lastVersion ?? 0));
+						var decisionContext = new SnapshotDecisionContext(
+							stringId,
+							aggregate.AggregateType,
+							aggregate.Version,
+							lastVersion,
+							lastTimestamp,
+							eventsSinceSnapshot);
+
+						AutoSnapshotMetrics.RecordEvaluated();
+
+						if (AutoSnapshotPolicy.ShouldSnapshot(autoOptions, decisionContext, _timeProvider))
+						{
+							var snapshot = await _snapshotManager.CreateSnapshotAsync(aggregate, cancellationToken)
+								.ConfigureAwait(false);
+							await _snapshotManager.SaveSnapshotAsync(stringId, snapshot, cancellationToken)
+								.ConfigureAwait(false);
+
+							// Update tracked state after successful auto-snapshot
+							TrackSnapshotState(stringId, new SnapshotTrackingState(aggregate.Version, _timeProvider.GetUtcNow()));
+
+							AutoSnapshotMetrics.RecordCreated();
+						}
+					}
+				}
+				// Catches OperationCanceledException for the same reason as the strategy-driven snapshot
+				// above: after the commit, cancellation can only turn a durable save into a reported
+				// failure.
+				catch (Exception ex)
+				{
+					try
+					{
+						AutoSnapshotMetrics.RecordFailed();
 
 						_logger?.LogWarning(
 							ex,
@@ -711,20 +888,24 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 							stringId,
 							aggregate.Version);
 					}
+					catch (Exception)
+					{
+						// A failing metric listener or logger cannot change the already durable outcome.
+					}
 				}
 			}
-		}
 
-		// Snapshots above are best-effort and deliberately cannot fail the save, so the token is reported
-		// regardless of how they went: it describes the durable events, not the derived copies.
-		return new SaveResult(aggregate.Version, sessionToken, completion.Freshness) { Attestation = completion.Attestation };
+			// Snapshots above are best-effort and deliberately cannot fail the save, so the token is reported
+			// regardless of how they went: it describes the durable events, not the derived copies.
+			return new SaveResult(aggregate.Version, sessionToken, completion.Freshness) { Attestation = completion.Attestation };
+		}
+		finally
+		{
+			ReleasePendingStage(pendingKey, pending);
+		}
 	}
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026:RequiresUnreferencedCode",
-		Justification = "Optional serialization uses reflection; the repository's own persistence path does not. AOT consumers select an AOT-safe serializer and the interface contract stays clean.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Optional serialization may use dynamic code; the repository's own persistence path does not.")]
 	public async Task<SaveResult> SaveAsync(TAggregate aggregate, string? expectedETag, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
@@ -733,8 +914,8 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		if (expectedETag is not null && aggregate.ETag != expectedETag)
 		{
 			throw new ConcurrencyException(
-				aggregate.Id.ToString() ?? string.Empty,
-				typeof(TAggregate).Name,
+				StreamId(aggregate),
+				aggregate.AggregateType,
 				expectedETag,
 				aggregate.ETag ?? string.Empty);
 		}
@@ -743,30 +924,44 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	}
 
 	/// <inheritdoc />
-	public virtual Task DeleteAsync(TAggregate aggregate, CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(aggregate);
-
-		// Soft delete requires a tombstone event to be raised by the aggregate itself.
-		throw new NotSupportedException(
-			string.Format(
-				CultureInfo.CurrentCulture,
-				DeleteRequiresTombstoneFormat,
-				typeof(TAggregate).Name));
-	}
-
-	/// <inheritdoc />
 	public async Task<bool> ExistsAsync(TKey aggregateId, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregateId);
 
 		var aggregate = _aggregateFactory(aggregateId);
-		var stringId = aggregateId.ToString() ?? throw new InvalidOperationException(
-			Resources.EventSourcedRepository_AggregateIdCannotConvertToNullString);
+		var stringId = StreamId(aggregate);
+
+		// A store that can report the stream's highest version answers without loading the stream.
+		if (_eventStore.GetService(typeof(IEventStoreVersionProbe)) is IEventStoreVersionProbe versionProbe)
+		{
+			return await versionProbe.GetMaxVersionAsync(stringId, aggregate.AggregateType, cancellationToken)
+				.ConfigureAwait(false) >= 0;
+		}
+
 		var events = await _eventStore.LoadAsync(stringId, aggregate.AggregateType, cancellationToken)
 			.ConfigureAwait(false);
 
 		return events.Count > 0;
+	}
+
+	/// <summary>
+	/// The stream key the aggregate itself declares: <see cref="Domain.Model.IAggregateRoot.Id"/>, which
+	/// <see cref="Domain.Model.AggregateRoot{TKey}"/> formats with the invariant culture. Never the key's
+	/// default <see cref="object.ToString"/>.
+	/// </summary>
+	private static string StreamId(TAggregate aggregate)
+	{
+		var id = ((Domain.Model.IAggregateRoot)aggregate).Id;
+
+		// Refused here, by name: left to the store, an empty identifier fails an argument check on a parameter the
+		// caller never passed empty, which says nothing about the factory that dropped the key.
+		return !string.IsNullOrWhiteSpace(id)
+			? id
+			: throw new InvalidOperationException(
+				$"The {typeof(TAggregate).Name} aggregate has no identifier. The repository addresses a stream by the " +
+				"aggregate's own Id, so the factory passed to AddRepository must construct the aggregate with the key " +
+				$"it is given, for example AddRepository<{typeof(TAggregate).Name}>(id => new {typeof(TAggregate).Name}(id)), " +
+				"and a new aggregate must have its identifier before it is saved.");
 	}
 
 	/// <summary>
@@ -821,8 +1016,6 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// Deserializes a stored event to a domain event.
 	/// </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Event deserialization may require types that cannot be statically analyzed.")]
-	[RequiresDynamicCode("Event deserialization may require dynamic code generation.")]
 	private IDomainEvent? DeserializeEvent(StoredEvent storedEvent)
 	{
 		// Only explicit erasure permits omission. A missing archived payload must fail the load.
@@ -833,8 +1026,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 		try
 		{
-			var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-			return _eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType);
+			return _eventResolver.Resolve(storedEvent);
 		}
 		catch (Exception ex) when (ex is JsonException or TypeLoadException or InvalidOperationException)
 		{
@@ -858,6 +1050,21 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	}
 
 	/// <summary>
+	/// Reads a snapshot schema version from a metadata value. A store that round-trips metadata through
+	/// JSON hands the stamped <see cref="int"/> back as a <see cref="JsonElement"/>, a <see cref="long"/>
+	/// or a string, so each of those is accepted; anything else is treated as absent.
+	/// </summary>
+	private static int? ReadSchemaVersion(object? value) => value switch
+	{
+		int version => version,
+		long version when version is >= int.MinValue and <= int.MaxValue => (int)version,
+		JsonElement { ValueKind: JsonValueKind.Number } element when element.TryGetInt32(out var version) => version,
+		JsonElement { ValueKind: JsonValueKind.String } element => ReadSchemaVersion(element.GetString()),
+		string text when int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version) => version,
+		_ => null,
+	};
+
+	/// <summary>
 	/// Attempts to upgrade snapshot data if auto-upgrading is enabled and the version differs.
 	/// </summary>
 	/// <remarks>
@@ -867,8 +1074,6 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// snapshot from an unsupported schema would silently corrupt the rehydrated aggregate.
 	/// </remarks>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Snapshot upgrading may reference types not preserved during trimming.")]
-	[RequiresDynamicCode("Snapshot upgrading may require dynamic code generation for serialization.")]
 	private Domain.Model.ISnapshot TryUpgradeSnapshot(Domain.Model.ISnapshot snapshot, string aggregateType)
 	{
 		if (!_enableAutoSnapshotUpgrade || _snapshotVersionManager is null)
@@ -879,7 +1084,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		// Get schema version from metadata (default: 1)
 		var currentSchemaVersion = 1;
 		if (snapshot.Metadata?.TryGetValue("SnapshotSchemaVersion", out var versionObj) == true
-			&& versionObj is int schemaVersion)
+			&& ReadSchemaVersion(versionObj) is { } schemaVersion)
 		{
 			currentSchemaVersion = schemaVersion;
 		}
@@ -912,39 +1117,16 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	}
 
 	/// <summary>
-	/// Attempts to upcast an event if auto-upcasting is enabled and the event is versioned.
-	/// </summary>
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	private IDomainEvent TryUpcastEvent(IDomainEvent domainEvent)
-	{
-		// Fast path: upcasting not enabled or no pipeline
-		if (!_enableAutoUpcast || _upcastingPipeline is null)
-		{
-			return domainEvent;
-		}
-
-		// Only upcast versioned messages
-		if (domainEvent is not IVersionedMessage)
-		{
-			return domainEvent;
-		}
-
-		// Perform upcasting - pipeline handles multi-hop internally
-		var upcasted = _upcastingPipeline.Upcast(domainEvent);
-		return upcasted as IDomainEvent ?? domainEvent;
-	}
-
-	/// <summary>
 	/// Appends events and stages outbox messages within a single database transaction.
 	/// </summary>
-	[RequiresUnreferencedCode("Aggregate persistence may require types that cannot be statically analyzed.")]
-	[RequiresDynamicCode("Aggregate persistence may require dynamic code generation.")]
 	private async Task<AppendResult> SaveWithTransactionalOutboxAsync(
 		ITransactionalEventStore txStore,
 		string aggregateId,
 		TAggregate aggregate,
-		IReadOnlyList<IDomainEvent> uncommittedEvents,
+		IReadOnlyList<EventData> eventData,
+		IReadOnlyList<OutboundMessage> preparedMessages,
 		long expectedVersion,
+		CapturedSave capturedSave,
 		CancellationToken cancellationToken)
 	{
 		// Store-owned atomic unit of work: the event store opens and owns a single connection/transaction,
@@ -953,19 +1135,14 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		var result = await txStore.AppendWithOutboxStagingAsync(
 			aggregateId,
 			aggregate.AggregateType,
-			uncommittedEvents,
+			eventData,
 			expectedVersion,
 			async (transaction, ct) =>
 			{
-				foreach (var @event in uncommittedEvents)
+				foreach (var message in preparedMessages)
 				{
-					if (@event is not IIntegrationEvent)
-					{
-						continue;
-					}
-
-					var outboundMessage = CreateOutboundMessage(@event, aggregateId, aggregate.AggregateType);
-					await _transactionalOutboxWriter!.StageMessageAsync(outboundMessage, transaction, ct)
+					EnsureSaveUnchanged(aggregate, capturedSave, false, null);
+					await _transactionalOutboxWriter!.StageMessageAsync(message, transaction, ct)
 						.ConfigureAwait(false);
 				}
 			},
@@ -1076,6 +1253,8 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	private async Task RefuseRepublicationIfErasedAsync(
 		string aggregateId,
 		string aggregateType,
+		PendingStageKey? pendingKey,
+		PendingOutboxStage? pending,
 		CancellationToken cancellationToken)
 	{
 		if (_eventStore.GetService(typeof(IEventStoreErasure)) is not IEventStoreErasure erasure)
@@ -1093,7 +1272,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 		// Drop the breadcrumb. Leaving it would keep sending every later retry of this aggregate down the
 		// recognised-retry path holding the same live payloads, which is the state we are refusing.
-		_ = _pendingStages.TryRemove(aggregateId, out _);
+		RemovePendingStage(pendingKey, pending);
 
 		// No identifier, no payload, and no log line. The exception TYPE is the whole signal — a caller
 		// that needs to know catches it — because the message and any log built from it are surfaces the
@@ -1104,155 +1283,144 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// <summary>
 	/// Resolves the effective outbox staging strategy based on configuration and available infrastructure.
 	/// </summary>
-	private OutboxStagingStrategy ResolveEffectiveStagingStrategy()
-	{
-		if (_outboxStagingStrategy != OutboxStagingStrategy.Auto)
-		{
-			return _outboxStagingStrategy;
-		}
-
-		// Auto: select best available strategy
-		if (_transactionalOutboxWriter is not null
-			&& _eventStore.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore)
-		{
-			return OutboxStagingStrategy.Transactional;
-		}
-
-		if (_outboxStore is not null)
-		{
-			return OutboxStagingStrategy.EventuallyConsistent;
-		}
-
-		return OutboxStagingStrategy.Deferred;
-	}
+	private OutboxStagingStrategy ResolveEffectiveStagingStrategy() =>
+		OutboxStagingResolution.Resolve(
+			_outboxStagingStrategy,
+			hasTransactionalPair: _outboxStagingStrategy == OutboxStagingStrategy.Auto
+				&& _transactionalOutboxWriter is not null
+				&& _eventStore.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore,
+			hasOutboxStore: _outboxStore is not null);
 
 	/// <summary>
 	/// Stages integration events to the outbox without transaction atomicity (eventually-consistent fallback).
 	/// </summary>
-	[RequiresUnreferencedCode("Aggregate persistence may require types that cannot be statically analyzed.")]
-	[RequiresDynamicCode("Aggregate persistence may require dynamic code generation.")]
 	private async Task StageIntegrationEventsAsync(
-		string aggregateId,
 		TAggregate aggregate,
-		IReadOnlyList<IDomainEvent> uncommittedEvents,
+		CapturedSave capturedSave,
+		PendingOutboxStage? pending,
 		CancellationToken cancellationToken)
 	{
-		foreach (var @event in uncommittedEvents)
+		if (pending is null) { return; } // No integration events in this save.
+		var submissions = pending.Submissions!;
+		while (pending.AcceptedCount < submissions.Count)
 		{
-			if (@event is not IIntegrationEvent)
+			EnsureSaveUnchanged(aggregate, capturedSave, true, pending);
+			OutboxStageResult result;
+			try
+			{
+				result = await submissions[pending.AcceptedCount].StageAsync(cancellationToken).ConfigureAwait(false);
+			}
+			// CANCELLATION IS THE ONE SHAPE A CALLER CANNOT RECOVER FROM, and it is the only one wrapped
+			// here. The events are already durable at this point, and the three failure shapes are not
+			// equivalent from the caller's seat:
+			//
+			//   a timeout or a connection fault  -- convention says retry, and retrying IS correct here:
+			//                                       the retained breadcrumb re-stages the same prepared
+			//                                       handles, so the cause type is diagnostic and the
+			//                                       preserved operation is the remedy;
+			//   ObjectDisposedException          -- names a programming error the caller must fix, and
+			//                                       retrying cannot help, so the type is the answer;
+			//   OperationCanceledException       -- the caller asked to stop and WILL NOT RETRY. It reads
+			//                                       as "nothing happened", the append committed, and the
+			//                                       message stays owed with nobody left intending to act.
+			//
+			// So only cancellation is converted. The breadcrumb is deliberately NOT quarantined: the
+			// retry path is what resolves the operation, and the conversion changes only what a caller
+			// who has stopped is told, so it can reconcile instead of assuming nothing was written.
+			catch (OperationCanceledException ex)
+			{
+				throw new AppendOutcomeUnknownException(
+					"The save was cancelled after its events were appended and before an integration message was staged. Preserve the original operation, its event identities and its fixed deadline, and reconcile before retrying or publishing effects.",
+					ex);
+			}
+
+			if (result is not (OutboxStageResult.Staged or OutboxStageResult.AlreadyStaged))
+			{
+				throw new InvalidOperationException($"Prepared outbox submission remains unresolved ({result}). Preserve the original operation and its fixed deadline.");
+			}
+			// Retain acknowledged acceptance before any later callback or cancellation can fail.
+			// Receipt expiry must not force an already accepted prefix to be attested again.
+			pending.AcceptedCount++;
+		}
+	}
+
+	// No event has been appended when this is thrown: the preparer is resolved before the append.
+	private static InvalidOperationException OutboxStoreCannotPrepare(IOutboxStore store) => new(
+		$"This aggregate raised an integration event, and the registered outbox store ({store.GetType().Name}) does not " +
+		$"offer {nameof(IOutboxPreparer)}, which eventually-consistent publication stages through. Nothing was saved. " +
+		"Use an outbox store that offers it, or OutboxStagingStrategy.Transactional with a transactional event store " +
+		"and outbox writer, or OutboxStagingStrategy.Deferred and publish integration events yourself.");
+
+	private static async Task<IReadOnlyList<IPreparedOutboxStage>> PrepareOrdinarySubmissionsAsync(
+		IReadOnlyList<OutboundMessage> messages, IOutboxPreparer preparer, TenantScope tenant,
+		DateTimeOffset deadline, CancellationToken cancellationToken)
+	{
+		var submissions = new List<IPreparedOutboxStage>(messages.Count);
+		foreach (var message in messages)
+		{
+			if (message.TenantId is not null && !string.Equals(message.TenantId, tenant.TenantId, StringComparison.Ordinal))
+			{
+				throw new InvalidOperationException("Integration event tenant provenance differs from the captured repository tenant.");
+			}
+			message.TenantId = tenant.TenantId;
+			message.Headers[OutboxHeaderNames.TenantId] = tenant.TenantId;
+			var aggregateId = (string)message.Headers[OutboxHeaderNames.AggregateId];
+			var aggregateType = (string)message.Headers[OutboxHeaderNames.AggregateType];
+			message.PartitionKey = BuildStreamPartitionKey(tenant == TenantScope.Untenanted ? null : tenant.TenantId, aggregateType, aggregateId);
+			var messageId = message.Id;
+			var submission = await preparer.PrepareMessageAsync(message, deadline, cancellationToken).ConfigureAwait(false);
+			if (!string.Equals(submission.MessageId, messageId, StringComparison.Ordinal)
+				|| !string.Equals(submission.TenantId, tenant.TenantId, StringComparison.Ordinal)
+				|| submission.AdmissionExpiresAt != deadline)
+			{
+				throw new InvalidOperationException("The selected outbox preparer returned different submission identity, tenant or deadline.");
+			}
+			submissions.Add(submission);
+		}
+		return submissions;
+	}
+
+	/// <summary>
+	/// Prepares every integration message before appending any events.
+	/// </summary>
+	private IReadOnlyList<OutboundMessage> PrepareIntegrationMessages(
+		IReadOnlyList<IDomainEvent> events, string aggregateId, string aggregateType)
+	{
+		List<OutboundMessage>? messages = null;
+		foreach (var domainEvent in events)
+		{
+			if (domainEvent is not IIntegrationEvent)
 			{
 				continue;
 			}
 
-			var outboundMessage = CreateOutboundMessage(@event, aggregateId, aggregate.AggregateType);
-			try
+			if (_outboxPayloadSerializer is null)
 			{
-				await _outboxStore!.StageMessageAsync(outboundMessage, cancellationToken).ConfigureAwait(false);
+				throw new InvalidOperationException("Integration-event outbox staging requires a registered IPayloadSerializer.");
 			}
-			catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
-			{
-				// Idempotent re-stage: per IOutboxStore.StageMessageAsync's contract, staging a
-				// message whose (event-id keyed) id already exists throws InvalidOperationException. That
-				// happens when a prior attempt staged this event before failing later in the loop; treat the
-				// duplicate as an idempotent no-op and continue so the retry completes the remaining events
-				// without re-appending or producing duplicates.
-				//
-				//: scope this catch to the duplicate-id contract ONLY. ObjectDisposedException
-				// derives from InvalidOperationException, so a disposed/faulted outbox store would otherwise be
-				// silently swallowed here as a no-op — a silent integration-event drop (data-loss-adjacent).
-				// The `when` filter lets ObjectDisposedException (and any non-duplicate fault surfaced as one)
-				// propagate so the failure is loud, never a lost message.
-			}
-		}
-	}
 
-	/// <summary>
-	/// Creates an <see cref="OutboundMessage"/> from a domain event for outbox staging.
-	/// </summary>
-	private OutboundMessage CreateOutboundMessage(IDomainEvent @event, string aggregateId, string aggregateType)
-	{
-		var headers = new Dictionary<string, object>(StringComparer.Ordinal)
-		{
-			[OutboxHeaderNames.AggregateId] = aggregateId,
-			[OutboxHeaderNames.AggregateType] = aggregateType,
-		};
-
-		if (@event.Metadata is { Count: > 0 })
-		{
-			foreach (var kvp in @event.Metadata)
-			{
-				headers.TryAdd(kvp.Key, kvp.Value);
-			}
+			(messages ??= []).Add(CreateOutboundMessage(domainEvent, aggregateId, aggregateType));
 		}
 
-		// Extract tenant and correlation IDs from event metadata for outbox routing
-		var tenantId = @event.Metadata is not null && @event.Metadata.TryGetValue(OutboxHeaderNames.TenantId, out var tid)
-			? tid?.ToString() : null;
-		var correlationId = @event.Metadata is not null && @event.Metadata.TryGetValue(OutboxHeaderNames.CorrelationId, out var cid)
-			? cid?.ToString() : null;
-		var causationId = @event.Metadata is not null && @event.Metadata.TryGetValue(OutboxHeaderNames.CausationId, out var csid)
-			? csid?.ToString() : null;
-
-		return new OutboundMessage
-		{
-			// Idempotency key: derive the message id deterministically from the event id so a
-			// re-stage of the same event produces the same message id. The outbox store rejects a duplicate
-			// id, making a retried stage a no-op rather than a duplicate. EventId is a required, stable,
-			// per-event identifier on IDomainEvent (framework-stamped UUID v7 for DomainEvent-derived events).
-			Id = @event.EventId,
-			// The outbox message type a consumer routes on: the event's declared name, the same
-			// identity the event store and the CloudEvents `type` carry. It previously came from a
-			// property each event set for itself, so the value a subscriber matched on depended on
-			// what the event happened to put there.
-			MessageType = MessageNameHelper.GetName(@event.GetType()),
-			// Route through the injected IEventSerializer (single serialization seam) so the outbox
-			// payload casing matches the event-store write — never a raw JsonSerializer default-PascalCase variant.
-			Payload = _eventSerializer.SerializeEvent(@event),
-			Headers = headers,
-			CreatedAt = _timeProvider.GetUtcNow(),
-			TenantId = tenantId,
-			CorrelationId = correlationId,
-			CausationId = causationId,
-			// THE PARTITION IS THE STREAM, NOT THE TENANT.
-			//
-			// OutboundMessage's own contract says messages sharing a PartitionKey "MUST be delivered in
-			// ascending SequenceNumber order", and the outbox claims order by PartitionKey, then
-			// SequenceNumber, then creation time. Keying on the tenant therefore declared every aggregate a
-			// tenant owns to be ONE ordered partition -- a promise nothing keeps, since SequenceNumber is
-			// left at 0 here (see the note below), so ordering inside it collapsed to CreatedAt across the
-			// whole tenant. It also serialises a tenant's entire event flow onto a single partition on any
-			// transport that honours partition ordering: a Kafka key, a Service Bus session, an SQS message
-			// group.
-			//
-			// The stream is the unit that actually has an order, so the stream is the partition. Qualified by
-			// tenant and type because an aggregate id is only unique within them -- two tenants using the
-			// same id must not share a partition, which is the failure keying on the id ALONE would produce.
-			//
-			// KNOWN GAP, deliberately not fixed in this change: SequenceNumber stays 0, which the contract
-			// defines as "no explicit sequencing requested -- ordering falls back to CreatedAt". The correct
-			// value is the event's stream version, and the arithmetic differs between the two staging call
-			// sites (one holds expectedVersion, the other runs after the append has moved aggregate.Version),
-			// so writing it from here without settling that would produce a WRONG sequence number -- worse
-			// than the documented unsequenced state, because the contract would then be read as honoured.
-			// Narrowing the partition is correct on its own and is strictly better than the tenant-wide
-			// claim it replaces. Tracked separately.
-			PartitionKey = BuildStreamPartitionKey(tenantId, aggregateType, aggregateId),
-		};
+		return messages ?? (IReadOnlyList<OutboundMessage>)Array.Empty<OutboundMessage>();
 	}
+
+	// Delegates to the shared factory rather than building the message here. A reconciling sweeper
+	// replaying an event read back from the event store must produce the SAME message, and it walks a
+	// global stream of every aggregate type so it cannot reach a member of this generic type. One
+	// construction path is what keeps the two from drifting; see IntegrationMessageFactory.
+	private OutboundMessage CreateOutboundMessage(IDomainEvent @event, string aggregateId, string aggregateType) =>
+		IntegrationMessageFactory.Create(@event, aggregateId, aggregateType, _outboxPayloadSerializer!, _timeProvider);
 
 	/// <summary>
 	/// Builds the outbox partition key for an aggregate's event stream.
 	/// </summary>
 	/// <remarks>
-	/// Tenant-qualified because an aggregate id is unique only within its tenant and type: two tenants
-	/// using the same id must land in different partitions. The untenanted case omits the tenant segment
-	/// rather than substituting a blank one, so an untenanted stream cannot collide with a tenant whose
-	/// identifier is empty.
+	/// Forwards to the shared factory so both staging call sites and any reconciling reader derive the
+	/// same partition from the same code.
 	/// </remarks>
 	internal static string BuildStreamPartitionKey(string? tenantId, string aggregateType, string aggregateId) =>
-		string.IsNullOrEmpty(tenantId)
-			? $"{aggregateType}/{aggregateId}"
-			: $"{tenantId}/{aggregateType}/{aggregateId}";
+		IntegrationMessageFactory.BuildStreamPartitionKey(tenantId, aggregateType, aggregateId);
 
 	/// <summary>
 	/// Throws appropriate exception if the append result indicates failure.
@@ -1355,7 +1523,7 @@ public class EventSourcedRepository<TAggregate> : EventSourcedRepository<TAggreg
 	/// <param name="aggregateFactory"> Factory function to create aggregate instances from a string key. </param>
 	/// <param name="options"> Configuration options for the repository. </param>
 	/// <param name="autoSnapshotOptions"> Optional auto-snapshot configuration for automatic snapshot creation after save. </param>
-	/// <param name="upcastingPipeline"> Optional upcasting pipeline for version transformation. </param>
+	/// <param name="upcastingPipeline"> Optional upcasting pipeline. When supplied, every loaded versioned event is upcast through it; supply it only when the host enables upcasting on replay, so the repository folds the same shape every other reader does. </param>
 	/// <param name="snapshotManager"> Optional snapshot manager. </param>
 	/// <param name="snapshotStrategy"> Optional snapshot strategy. </param>
 	/// <param name="transactionalOutboxWriter"> Optional transactional outbox writer for staging integration events atomically with event appends. </param>
@@ -1364,11 +1532,14 @@ public class EventSourcedRepository<TAggregate> : EventSourcedRepository<TAggreg
 	/// <param name="eventNotificationBroker"> Optional broker for the post-commit notification handlers. </param>
 	/// <param name="timeProvider"> Optional time provider for deterministic testing. </param>
 	/// <param name="logger"> Optional logger for diagnostics. </param>
+	/// <param name="outboxPayloadSerializer"> Framed messaging codec required when staging integration events. </param>
+	/// <param name="tenantContext">The same tenant context used by the event store. Without it, cached retry append-skipping is disabled.</param>
 	public EventSourcedRepository(
 		IEventStore eventStore,
 		IEventSerializer eventSerializer,
 		Func<string, TAggregate> aggregateFactory,
 		IOptions<EventSourcedRepositoryOptions> options,
+		ITenantContext tenantContext,
 		IOptionsMonitor<AutoSnapshotOptions>? autoSnapshotOptions = null,
 		IUpcastingPipeline? upcastingPipeline = null,
 		ISnapshotManager? snapshotManager = null,
@@ -1378,10 +1549,11 @@ public class EventSourcedRepository<TAggregate> : EventSourcedRepository<TAggreg
 		SnapshotVersionManager? snapshotVersionManager = null,
 		IEventNotificationBroker? eventNotificationBroker = null,
 		TimeProvider? timeProvider = null,
-		ILogger<EventSourcedRepository<TAggregate, string>>? logger = null)
-		: base(eventStore, eventSerializer, aggregateFactory, options, autoSnapshotOptions,
+		ILogger<EventSourcedRepository<TAggregate, string>>? logger = null,
+		IPayloadSerializer? outboxPayloadSerializer = null)
+		: base(eventStore, eventSerializer, aggregateFactory, options, tenantContext, autoSnapshotOptions,
 			upcastingPipeline, snapshotManager, snapshotStrategy, transactionalOutboxWriter,
-			outboxStore, snapshotVersionManager, eventNotificationBroker, timeProvider, logger)
+			outboxStore, snapshotVersionManager, eventNotificationBroker, timeProvider, logger, outboxPayloadSerializer)
 	{
 	}
 }

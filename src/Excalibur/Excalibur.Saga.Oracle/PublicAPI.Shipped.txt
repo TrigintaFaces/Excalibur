@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Saga.Oracle.DependencyInjection.SagaBuilderOracleExtensions
 Excalibur.Saga.Oracle.IOracleSagaBuilder
 Excalibur.Saga.Oracle.IOracleSagaBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Saga.Oracle.IOracleSagaBuilder!
 Excalibur.Saga.Oracle.IOracleSagaBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, System.Func<Oracle.ManagedDataAccess.Client.OracleConnection!>!>! connectionFactory) -> Excalibur.Saga.Oracle.IOracleSagaBuilder!
@@ -60,7 +59,7 @@ Excalibur.Saga.Oracle.Requests.LoadSagaRequest<TSagaState>.LoadSagaRequest(Syste
 Excalibur.Saga.Oracle.Requests.SaveSagaRequest<TSagaState>
 Excalibur.Saga.Oracle.Requests.SaveSagaRequest<TSagaState>.SaveSagaRequest(TSagaState! sagaState, Excalibur.Dispatch.Serialization.DispatchJsonSerializer! serializer, string! qualifiedTableName, Excalibur.Dispatch.TenantScope scope, System.Threading.CancellationToken cancellationToken) -> void
 Microsoft.Extensions.DependencyInjection.OracleSagaExtensions
-static Excalibur.Saga.Oracle.DependencyInjection.SagaBuilderOracleExtensions.UseOracle(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.Oracle.IOracleSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!
+Microsoft.Extensions.DependencyInjection.SagaBuilderOracleExtensions
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.AddOracleSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.Oracle.OracleSagaStoreOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.AddOracleSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Func<Oracle.ManagedDataAccess.Client.OracleConnection!>!>! connectionFactoryProvider, System.Action<Excalibur.Saga.Oracle.OracleSagaStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.AddOracleSagaStore<TDb>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.Oracle.OracleSagaStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -68,3 +67,4 @@ static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.AddOracleSa
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.AddOracleSagaTimeoutStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Func<Oracle.ManagedDataAccess.Client.OracleConnection!>!>! connectionFactoryProvider, System.Action<Excalibur.Saga.Oracle.OracleSagaTimeoutStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.UseOracleSagaStore(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Saga.Oracle.OracleSagaStoreOptions!>! configure) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.OracleSagaExtensions.UseOracleSagaTimeoutStore(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Saga.Oracle.OracleSagaTimeoutStoreOptions!>! configure) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
+static Microsoft.Extensions.DependencyInjection.SagaBuilderOracleExtensions.UseOracle(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.Oracle.IOracleSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Patients.Events;
@@ -21,8 +22,9 @@ public sealed class RegisterPatientHandler : IActionHandler<RegisterPatientComma
 		_repository = repository;
 	}
 
-	public Task<RegisterPatientResult> HandleAsync(
+	public ValueTask<RegisterPatientResult> HandleAsync(
 		RegisterPatientCommand action,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var patientId = Guid.NewGuid();
@@ -40,6 +42,6 @@ public sealed class RegisterPatientHandler : IActionHandler<RegisterPatientComma
 		// In a real app, you'd dispatch the PatientRegistered event through the pipeline.
 		// For simplicity, the event flow is shown in the Appointments slice.
 
-		return Task.FromResult(new RegisterPatientResult { PatientId = patientId });
+		return ValueTask.FromResult(new RegisterPatientResult { PatientId = patientId });
 	}
 }

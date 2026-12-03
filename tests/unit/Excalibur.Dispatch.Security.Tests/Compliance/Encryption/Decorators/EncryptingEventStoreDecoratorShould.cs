@@ -157,7 +157,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		_options.Mode = EncryptionMode.DecryptOnlyReadOnly;
 		var sut = CreateSut();
-		var events = new List<Dispatch.IDomainEvent>();
+		var events = new List<global::Excalibur.EventSourcing.EventData>();
 
 		_ = await Should.ThrowAsync<InvalidOperationException>(() =>
 			sut.AppendAsync("agg-1", "TestAggregate", events, 0, CancellationToken.None).AsTask());
@@ -168,7 +168,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		_options.Mode = EncryptionMode.Disabled;
 		var sut = CreateSut();
-		var events = new List<Dispatch.IDomainEvent>();
+		var events = new List<global::Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 
 		_ = A.CallTo(() => _innerStore.AppendAsync("agg-1", "TestAggregate", events, 0L, A<CancellationToken>._))
@@ -186,7 +186,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		_options.Mode = EncryptionMode.DecryptOnlyWritePlaintext;
 		var sut = CreateSut();
-		var events = new List<Dispatch.IDomainEvent>();
+		var events = new List<global::Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 
 		_ = A.CallTo(() => _innerStore.AppendAsync("agg-1", "TestAggregate", events, 0L, A<CancellationToken>._))
@@ -202,7 +202,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		_options.Mode = EncryptionMode.EncryptAndDecrypt;
 		var sut = CreateSut();
-		var events = new List<Dispatch.IDomainEvent>();
+		var events = new List<global::Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 
 		_ = A.CallTo(() => _innerStore.AppendAsync("agg-1", "TestAggregate", events, 0L, A<CancellationToken>._))
@@ -218,7 +218,7 @@ public sealed class EncryptingEventStoreDecoratorShould
 	{
 		_options.Mode = EncryptionMode.EncryptNewDecryptAll;
 		var sut = CreateSut();
-		var events = new List<Dispatch.IDomainEvent>();
+		var events = new List<global::Excalibur.EventSourcing.EventData>();
 		var expectedResult = AppendResult.CreateSuccess(1, 0, 0);
 
 		_ = A.CallTo(() => _innerStore.AppendAsync("agg-1", "TestAggregate", events, 0L, A<CancellationToken>._))

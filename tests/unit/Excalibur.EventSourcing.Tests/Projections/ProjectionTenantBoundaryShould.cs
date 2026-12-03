@@ -35,7 +35,7 @@ public sealed class ProjectionTenantBoundaryShould
         await publicCheckpoints.BindSubscriptionAsync("Inline:orders", [member], CancellationToken.None);
         var query = A.Fake<IGlobalStreamQuery>();
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .ReturnsLazily(() => ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]));
+            .ReturnsLazily(() => ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]));
         A.CallTo(() => query.GetHeadPositionAsync(A<CancellationToken>._)).Returns(0L);
         var registry = new InMemoryProjectionRegistry();
         var builder = new ProjectionBuilder<TenantBoundaryTestRow>(registry);
@@ -49,7 +49,7 @@ public sealed class ProjectionTenantBoundaryShould
         services.AddSingleton(Options.Create(new GlobalStreamProjectionOptions { ProjectionName = "orders" }));
         await using var provider = services.BuildServiceProvider();
         var sut = new ProjectionRebuildService(provider, A.Fake<IEventSerializer>(),
-            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }), NullLogger<ProjectionRebuildService>.Instance);
+            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }), NullLogger<ProjectionRebuildService>.Instance);
         if (wrongTenant)
         {
             await Should.ThrowAsync<InvalidOperationException>(() => sut.RebuildAsync<TenantBoundaryTestRow>(CancellationToken.None));

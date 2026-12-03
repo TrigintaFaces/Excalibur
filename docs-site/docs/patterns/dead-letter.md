@@ -352,11 +352,30 @@ Every entry in `IDeadLetterQueue` carries a `DeadLetterReason`:
 | `HandlerNotFound` | No handler was registered for the message type | No |
 | `ValidationFailed` | The message failed validation | No |
 | `ManualRejection` | A handler explicitly rejected the message | No |
-| `MessageExpired` | The message expired before it was processed | No |
+| `MessageExpired` | **Defined but never produced today.** Nothing in the framework expires a message, so no dead letter carries this reason. See the note below. | No |
 | `AuthorizationFailed` | An authorization check failed | No |
 | `UnhandledException` | An unhandled exception occurred during processing | No |
 | `PoisonMessage` | The message was classified as poison | No — see below |
 | `Unknown` | The reason is unknown or unclassified | No |
+
+:::caution `MessageExpired` is defined and never raised
+The reason exists on the enum, and the framework contains no code that produces it. Message
+time-to-live is **not enforced**: no outbox provider persists an expiry and nothing compares a message
+against one.
+
+`OutboxDeliveryOptions.DefaultMessageTimeToLive` **has been removed.** It stamped an expiry that was then
+dropped before persistence, so setting it did nothing and a consumer who set it to bound a retention
+window had no bound at all and no way to discover that. A member that does not exist reaches you at
+compile time; a setting that silently does nothing does not reach you at all. When an expiry is actually
+persisted and compared, the option returns as a pure addition.
+
+**So do not build on this reason.** A handler or dead-letter consumer that branches on
+`MessageExpired` has a branch that never executes, and a consumer who sets a time-to-live expecting
+undelivered messages to be dropped gets messages delivered late instead.
+
+It is documented rather than removed because enforcing it is intended work, and removing the reason
+now would break the enum's published values for a second time when it lands.
+:::
 
 **The framework assigns two of these.** A built-in component writes an entry with
 `MaxRetriesExceeded` when a message exhausts its retries (the inbox and outbox processors, and the
@@ -793,6 +812,20 @@ builder.Services.AddSqlServerDeadLetterStore(options =>
     options.SchemaName = "dbo";  // default
 });
 ```
+
+Provision `scripts/001_CreateDeadLetterSchema.sql` from `Excalibur.Data.SqlServer` before starting
+message processing. The default table is `[dbo].[DeadLetterMessages]`; if you configure another table
+or schema, adapt the script to the same names.
+
+The store binds tenant identity from `ITenantContext`. Lookup, listing, counts, replay claims and
+releases, deletion, and retention cleanup all stay within that exact tenant. `tenant` and `tenant `
+are distinct; an untenanted host is also separate from a named `__untenanted__ ` tenant. The store
+combines the indexed tenant predicate with byte-length and binary checks because SQL Server's BIN2
+equality still pads trailing spaces. The global row `Id` key remains unchanged; the same `MessageId`
+can belong to different tenants.
+
+These checks establish tenant isolation, not recovery from an uncertain replay outcome. Keep the
+existing replay error-handling and idempotency requirements when processing a failed message again.
 
 ### PostgreSQL Provider
 

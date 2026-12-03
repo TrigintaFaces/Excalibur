@@ -52,7 +52,7 @@ This checklist provides step-by-step guidance for HIPAA compliance preparation u
 |----------|------------|-----------|-------------------|
 | **Administrative Safeguards** | §164.308 | Required | ⚠️ Partial (policies + training consumer responsibility) |
 | **Physical Safeguards** | §164.310 | Required | ⚠️ Partial (data center security consumer responsibility) |
-| **Technical Safeguards** | §164.312 | Required | ✅ Full (encryption, access control, audit, transmission security) |
+| **Technical Safeguards** | §164.312 | Required | ⚠️ Mostly (encryption, access control, audit, transmission security; Emergency Access and Automatic Logoff are yours — see the rows below) |
 
 **Focus:** This checklist covers **Technical Safeguards (§164.312)** where the framework provides direct implementation.
 
@@ -430,6 +430,11 @@ services.AddSession(options =>
 ```csharp
 using Excalibur.Compliance;
 
+// The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed over
+// it. A host that registers none does NOT START -- the key-durability gate runs under
+// ValidateOnStart and refuses. Register one of the three durable providers
+// (AddAwsKmsKeyManagement, AddAzureKeyVaultKeyManagement, AddVaultKeyManagement), or
+// UseInMemoryKeyManagement for development, which sets the explicit volatile opt-in.
 services.AddEncryption(encryption => encryption
     .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
@@ -451,7 +456,8 @@ public class PatientRecord
     public string SSN { get; set; }
 
     [PersonalData]
-    [Sensitive]  // in every released version: classification + log masking only, no encryption.
+    [Sensitive]  // As of 10.0.0-alpha.21 this ALSO selects the property for encryption at rest,
+                 // as well as masking it in logs. Up to alpha.11 it classified and masked only.
                  // On the main branch it also selects the property for encryption at rest.
     public string Diagnosis { get; set; }
 
@@ -600,6 +606,7 @@ Implement policies and procedures to protect ePHI from improper alteration or de
 [MessageName("Contoso.Clinical.DiagnosisUpdated")]
 public sealed record DiagnosisUpdatedEvent(string PatientId, string NewDiagnosis) : DomainEvent;
 
+[MessageName("Patient")]
 public class Patient : AggregateRoot
 {
     public void UpdateDiagnosis(string newDiagnosis)
@@ -844,9 +851,16 @@ do not substitute a plain SHA-256 checksum for it. The two are different securit
 | keyed HMAC-SHA256 (message signing) | yes | yes, while the key stays secret |
 
 §164.312(e)(2)(i) is about **tampering**, so only the keyed form satisfies it. Signing is **opt-in and
-off by default** — the framework composes it only when `Security:Signing:Enabled` is true *and* you have
-supplied an `IKeyProvider`. A deployment that has not done both transmits ePHI unsigned, and neither the
-statement above nor the checksum sample below evidences this control for it.
+off by default**: the framework composes it when `Security:Signing:Enabled` is true, or when
+`options.Signing.EnableSigning` is set on the code-first overload. That flag alone is the condition.
+
+**You must also supply an `IKeyProvider`, and forgetting it is loud rather than silent.** Enabling signing
+without one fails at host start with an `InvalidOperationException` carrying actionable guidance, so that
+deployment cannot run at all — it cannot quietly transmit unsigned ePHI.
+
+**The silent case is the other one: signing never enabled.** Nothing refuses to start, ePHI is transmitted
+unsigned, and neither the statement above nor the checksum sample below evidences this control. If you are
+claiming §164.312(e)(2)(i), confirm the flag is actually on in the environment you are evidencing.
 
 :::
 

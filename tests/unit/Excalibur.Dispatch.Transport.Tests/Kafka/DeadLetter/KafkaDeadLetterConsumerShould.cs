@@ -122,7 +122,21 @@ public sealed class KafkaDeadLetterConsumerShould : IDisposable
 			1,
 			"a message was available to read, so the consumer must surface it -- if this is zero the "
 			+ "'returns empty' arms are passing against a consumer that reads nothing at all");
-		messages[0].OriginalMessage.Id.ShouldBe("message-key");
+		// NOT the partition key. This consumer used to assign result.Message.Key as the Id while the
+		// very next line recorded that same value under the PartitionKey property name -- the code named
+		// it correctly one line below using it as an identifier. The key is the entity id, so every
+		// dead-lettered message for one entity carried the same Id.
+		messages[0].OriginalMessage.Id.ShouldNotBe(
+			"message-key",
+			"the Id must never be the partition key: two distinct dead-lettered messages for one entity "
+			+ "would carry the same identifier, and this property is documented as unique per message.");
+		messages[0].OriginalMessage.Id.ShouldNotBeNullOrEmpty(
+			"a dead-lettered message still needs an identifier for an operator to refer to it by.");
+		messages[0].OriginalMessage.Properties["dispatch.partition.key"]
+			.ShouldBe(
+				"message-key",
+				"the partition key is still recorded -- under its OWN property name, which is the one place "
+				+ "it belongs. Removing it from the Id must not lose it.");
 		Encoding.UTF8.GetString(messages[0].OriginalMessage.Body.ToArray()).ShouldBe("payload");
 	}
 

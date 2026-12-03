@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // ============================================================================
 // Excalibur.Dispatch.Aot.Sample - Native AOT Compatible Dispatch Example
@@ -101,16 +101,14 @@ services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Warning));
 // that default compiles expressions, which a Native AOT build cannot do.
 services.AddSingleton<IHandlerActivator, AotHandlerActivator>();
 
-// Event serialization for a runtime without dynamic code. There is no default here and there cannot
-// be one: the serializer reads and writes through a JsonSerializerContext generated in THIS assembly
-// over THIS application's event types, which the framework cannot synthesize. A composition that
-// omits this call is rejected at startup rather than failing on the first event written.
-services.AddAotEventSerializer(AppJsonSerializerContext.Default);
-
-// Configure Dispatch with source-generator-discovered handlers (AOT-safe, zero reflection)
+// One call states the source-generation relationship. It registers the source-generator-discovered
+// handlers, selects the event serializer generated over AppJsonSerializerContext, registers every domain
+// event the context declares, and gives the event store the same context as its type-info resolver.
+// There is no default and there cannot be one: the context is generated in THIS assembly over THIS
+// application's types. A store left without a resolver is refused at startup under Native AOT.
 services.AddDispatch(dispatch =>
 {
-	dispatch.AddDiscoveredHandlers();
+	dispatch.UseSourceGeneration(AppJsonSerializerContext.Default);
 	dispatch.UseMiddleware<Excalibur.Dispatch.Aot.Sample.VerificationMiddleware>();
 });
 
@@ -123,13 +121,6 @@ services.AddInMemoryEventStore();
 
 // Configure source-generated JSON serializer options
 services.AddSingleton(AppJsonSerializerContext.Default.Options);
-
-// Hand the event store the same source-generated context. Registering the options above is not
-// enough on its own: the store reads its resolver from its own options, so without this line it
-// falls back to reflection and a PublishAot build fails at the first append rather than at build
-// time. Declare every type the store writes -- the events, and the value types your metadata holds.
-services.Configure<InMemoryEventStoreOptions>(
-	options => options.EventTypeInfoResolver = AppJsonSerializerContext.Default);
 
 await using var provider = services.BuildServiceProvider();
 
@@ -330,10 +321,14 @@ Console.WriteLine("--- Demo 8: InMemory Event Store Round-Trip ---");
 var eventStore = provider.GetRequiredKeyedService<IEventStore>("default");
 var uncommittedEvents = account.GetUncommittedEvents();
 
+// The store appends serialized events. The registered encoder serializes them with the source-generated
+// serializer and resolver, so this path stays reflection-free under Native AOT.
+var encoder = provider.GetRequiredService<EventDataEncoder>();
+
 var appendResult = await eventStore.AppendAsync(
 	account.Id,
 	account.AggregateType,
-	uncommittedEvents,
+	encoder.Encode(uncommittedEvents, account.Id, account.AggregateType),
 	-1, // expected version: -1 means new aggregate (no prior events)
 	CancellationToken.None).ConfigureAwait(false);
 
@@ -361,15 +356,18 @@ Console.WriteLine();
 // ============================================================================
 Console.WriteLine("--- Demo 9: Aggregate Reconstruction from History ---");
 
-// Create a fresh aggregate and replay events (simulating load from store).
+// Create a fresh aggregate and replay the stored payloads through their registered event names.
 //
 // Replay pairs each event with the version the event store assigned it on append. The version is a
 // persistence fact that belongs to the stream, not a property the event knows about itself, so it
 // travels alongside the event in a HistoricEvent rather than inside the payload.
 var history = new HistoricEvent[storedEvents.Count];
+var eventSerializer = provider.GetRequiredService<IEventSerializer>();
 for (var i = 0; i < storedEvents.Count; i++)
 {
-	history[i] = new HistoricEvent(uncommittedEvents[i], storedEvents[i].Version);
+	var stored = storedEvents[i];
+	var eventType = eventSerializer.ResolveType(stored.EventType);
+	history[i] = new HistoricEvent(eventSerializer.DeserializeEvent(stored.EventData, eventType), stored.Version);
 }
 
 var reconstructed = new BankAccountAggregate();
@@ -384,8 +382,7 @@ var stateMatch = reconstructed.Balance == account.Balance
 	&& reconstructed.Id == account.Id;
 Console.WriteLine($"State matches original: {stateMatch}");
 Console.WriteLine($"Uncommitted after replay: {reconstructed.GetUncommittedEvents().Count} (expected: 0)");
-// This reconstruction deliberately pairs ORIGINAL events with the stored versions.
-// Demo 8 separately checks the persisted payload; this is not a persisted-payload replay.
+// This reconstruction uses only persisted event names, payloads and versions.
 DemoOutcomes.VerifyReconstruction(account, reconstructed);
 Console.WriteLine();
 
@@ -453,8 +450,8 @@ Console.WriteLine();
 // S4: Compliance - SOC 2 Configuration Binding + Report Export
 // ============================================================================
 // Roots Excalibur.Compliance for AOT publish validation: configuration binding
-// of Soc2Options (including the nested SystemDescription and ControlDefinition
-// report-content types) via AddSoc2ComplianceWithBuiltInValidators(IConfiguration), and the
+// of Soc2Options (including the nested SystemDescription
+// report-content type) via AddSoc2ComplianceWithBuiltInValidators(IConfiguration), and the
 // reflection-free Soc2ReportExporter (JSON/CSV/XML/text; PDF is opt-in via
 // Excalibur.Compliance.Pdf). The demo checks representative typed configuration
 // values before exporting, so a binding regression fails the native smoke test
@@ -567,6 +564,6 @@ Console.WriteLine("  - Event dispatch through pipeline to handler");
 Console.WriteLine("  - Transport health check API");
 Console.WriteLine();
 Console.WriteLine("S4 - Compliance:");
-Console.WriteLine("  - Configuration binding of Soc2Options (SystemDescription, ControlDefinition)");
+Console.WriteLine("  - Configuration binding of Soc2Options (SystemDescription)");
 Console.WriteLine("  - Reflection-free SOC 2 report export (JSON)");
 Console.WriteLine("================================================");

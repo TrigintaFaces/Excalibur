@@ -24,7 +24,7 @@ public sealed class SchemaRegistrySchemaOptionsShould : UnitTestBase
 		options.ValidateBeforeRegister.ShouldBeTrue();
 		options.DefaultCompatibility.ShouldBe(CompatibilityMode.Backward);
 		options.SubjectNameStrategy.ShouldBe(SubjectNameStrategy.TopicName);
-		options.CustomSubjectNameStrategyType.ShouldBeNull();
+		options.CustomSubjectNameStrategyFactory.ShouldBeNull();
 	}
 
 	[Fact]
@@ -69,15 +69,16 @@ public sealed class SchemaRegistrySchemaOptionsShould : UnitTestBase
 	}
 
 	[Fact]
-	public void AllowCustomSubjectNameStrategyType()
+	public void AllowCustomSubjectNameStrategyFactory()
 	{
 		// Arrange & Act
+		Func<ISubjectNameStrategy> factory = static () => new TopicNameStrategy();
 		var options = new SchemaRegistrySchemaOptions
 		{
-			CustomSubjectNameStrategyType = typeof(TopicNameStrategy)
+			CustomSubjectNameStrategyFactory = factory
 		};
 
 		// Assert
-		options.CustomSubjectNameStrategyType.ShouldBe(typeof(TopicNameStrategy));
+		options.CustomSubjectNameStrategyFactory.ShouldBeSameAs(factory);
 	}
 }

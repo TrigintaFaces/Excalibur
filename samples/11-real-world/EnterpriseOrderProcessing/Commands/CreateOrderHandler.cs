@@ -3,6 +3,7 @@
 
 using EnterpriseOrderProcessing.Domain;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -27,7 +28,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid
 		_logger = logger;
 	}
 
-	public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 

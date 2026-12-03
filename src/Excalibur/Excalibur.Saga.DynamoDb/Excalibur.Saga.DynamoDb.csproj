@@ -10,6 +10,7 @@
          publishes this package with PublishAot. Claiming compatibility here would be a
          promise the shipped assembly cannot keep. -->
     <IsAotCompatible>false</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.Data.DynamoDb\Excalibur.Data.DynamoDb.csproj" />

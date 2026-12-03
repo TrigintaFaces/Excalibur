@@ -35,11 +35,25 @@ public interface IProjectionRebuildService
     /// <exception cref="NotSupportedException">
     /// The projection uses TransactionalInline. Global-stream rebuilding cannot preserve its event-transaction ownership.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// No global stream query is registered, or no projection is registered for <typeparamref name="TProjection"/>;
+    /// another process holds this projection's rebuild lease; the lease was lost mid-run; or a page cannot be folded.
+    /// The rebuild never returns normally without having rebuilt; the status also reports Failed.
+    /// </exception>
 	/// <remarks>
+	/// <para>
+	/// For a projection registered through <c>AddProjection</c> or <c>AddImmutableProjection</c> over a store that
+	/// records positions, the rebuild clears the destination, folds the stream through the projection's apply path
+	/// and checkpoints its progress after every page in the subscription checkpoint store. A call after an
+	/// interruption resumes from the last checkpoint and produces the rows an uninterrupted rebuild produces. When a
+	/// leader-election factory is registered, one process at a time holds the rebuild of a projection.
+	/// </para>
+	/// <para>
 	/// Rebuilding writes the rebuilt read model through <c>IProjectionStore</c>, which serializes
 	/// <typeparamref name="TProjection"/> reflectively, and the rebuild path does not consult the
 	/// source-generated projection-store capability. A trimmed or Native AOT host therefore cannot perform
 	/// a rebuild: run it from a host that permits reflection while the trimmed host serves reads.
+	/// </para>
 	/// </remarks>
 	[RequiresUnreferencedCode(
 		"Rebuilding re-folds the event stream and persists the result through IProjectionStore, which "
@@ -50,7 +64,7 @@ public interface IProjectionRebuildService
 		+ "serializes the projection type reflectively; the rebuild path does not consult the source-generated "
 		+ "projection-store capability. Run rebuilds from a host that permits reflection.")]
 	Task RebuildAsync<TProjection>(CancellationToken cancellationToken)
-		where TProjection : class, new();
+		where TProjection : class;
 
 	/// <summary>
 	/// Gets the current rebuild status for a specific projection type.
@@ -59,6 +73,12 @@ public interface IProjectionRebuildService
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The rebuild status for the specified projection, or a status with
 	/// <see cref="ProjectionRebuildState.Idle"/> if no rebuild has been initiated for this type.</returns>
+	/// <remarks>
+	/// A rebuild running or failed in this process is reported as such. Otherwise an unfinished in-place rebuild
+	/// whose progress is recorded in the subscription checkpoint store is reported as
+	/// <see cref="ProjectionRebuildState.Rebuilding"/>, with the checkpointed share of the stream, whichever
+	/// process started it; the next <see cref="RebuildAsync{TProjection}"/> resumes it.
+	/// </remarks>
 	Task<ProjectionRebuildStatus> GetStatusAsync<TProjection>(CancellationToken cancellationToken)
 		where TProjection : class;
 

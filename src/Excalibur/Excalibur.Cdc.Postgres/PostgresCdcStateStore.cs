@@ -316,17 +316,66 @@ public sealed partial class PostgresCdcStateStore : IPostgresCdcStateStore
 			DO UPDATE SET position = @Position, updated_at = @UpdatedAt
 			WHERE EXCLUDED.position::pg_lsn > {_fullTableName}.position::pg_lsn";
 
-		var affected = await connection
-			.ExecuteAsync(new CommandDefinition(sql,
-				new { ProcessorId = consumerId, SlotName = GenericSlotDiscriminator, Position = pgPosition.LsnString, UpdatedAt = DateTimeOffset.UtcNow },
-				cancellationToken: cancellationToken))
-			.ConfigureAwait(false);
+		int affected;
+
+		try
+		{
+			affected = await connection
+				.ExecuteAsync(new CommandDefinition(sql,
+					new { ProcessorId = consumerId, SlotName = GenericSlotDiscriminator, Position = pgPosition.LsnString, UpdatedAt = DateTimeOffset.UtcNow },
+					cancellationToken: cancellationToken))
+				.ConfigureAwait(false);
+		}
+		catch (PostgresException pg) when (IsConcurrentWriteConflict(pg.SqlState))
+		{
+			// CONTENTION, NOT A CALLER ERROR. PostgreSQL documents that ON CONFLICT DO UPDATE can still
+			// raise unique_violation under genuinely concurrent insertion of the same key, so this is the
+			// race between two processors rather than a malformed write. Nothing was decided and the
+			// position did not move: Contended.
+			//
+			// Returning it rather than letting NpgsqlException escape is the contract:
+			// ICdcStateStore.SavePositionAsync answers with CdcPositionSaveOutcome, so a consumer who had
+			// to catch a Postgres type to handle a declined checkpoint would need a reference to Npgsql to
+			// use this interface at all -- and no two providers threw the same type, so there was no
+			// portable catch to write.
+			//
+			// serialization_failure (40001) is deliberately NOT mapped: nothing here sets an isolation
+			// level, so the connection runs at READ COMMITTED and 40001 needs REPEATABLE READ or
+			// SERIALIZABLE. deadlock_detected (40P01) is not mapped either: each call opens its own
+			// connection and issues one single-row upsert in implicit autocommit. Mapping an error that
+			// cannot arise would be a guess dressed as a guarantee -- and a wrong Contended tells the
+			// processor to carry on and retry forever.
+			return CdcPositionSaveOutcome.Contended;
+		}
 
 		// Zero rows means the guard declined; see the typed overload for why this count is the contract.
 		return affected > 0 ? CdcPositionSaveOutcome.Advanced : CdcPositionSaveOutcome.RefusedAsStale;
 	}
 
 	/// <inheritdoc/>
+	/// <summary>
+	/// Whether a PostgreSQL error code is the concurrent-write race rather than a fault.
+	/// </summary>
+	/// <param name="sqlState">The SQLSTATE the driver reported.</param>
+	/// <returns><see langword="true"/> when the write lost a race; otherwise <see langword="false"/>.</returns>
+	/// <remarks>
+	/// <para>
+	/// Internal and taking the CODE rather than the exception so the classification can be asserted
+	/// directly. The decision is the whole correctness of the mapping and it should not require
+	/// provoking a real race to check: a wrong <c>true</c> tells the processor to carry on and retry
+	/// forever against a fault that will never clear.
+	/// </para>
+	/// <para>
+	/// Only unique_violation qualifies. PostgreSQL documents that <c>ON CONFLICT DO UPDATE</c> can still
+	/// raise it under genuinely concurrent insertion of the same key. serialization_failure (40001) is
+	/// excluded because nothing here sets an isolation level, so the connection runs at READ COMMITTED
+	/// and 40001 needs REPEATABLE READ or SERIALIZABLE; deadlock_detected (40P01) is excluded because
+	/// each call opens its own connection and issues one single-row upsert in implicit autocommit.
+	/// </para>
+	/// </remarks>
+	internal static bool IsConcurrentWriteConflict(string? sqlState) =>
+		string.Equals(sqlState, PostgresErrorCodes.UniqueViolation, StringComparison.Ordinal);
+
 	async Task<bool> ICdcStateStore.DeletePositionAsync(string consumerId, CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);

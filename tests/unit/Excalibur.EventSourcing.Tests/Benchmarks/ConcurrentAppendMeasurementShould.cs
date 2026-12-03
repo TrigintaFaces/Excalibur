@@ -88,10 +88,11 @@ public sealed class ConcurrentAppendMeasurementShould
     {
         var events = new ConcurrentBag<(string Type, TestDomainEvent Event)>();
         var store = A.Fake<IEventStore>();
-        A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, -1, CancellationToken.None))
-            .ReturnsLazily((string aggregateId, string aggregateType, IEnumerable<IDomainEvent> batch, long version, CancellationToken token) =>
+        A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, -1, CancellationToken.None))
+            .ReturnsLazily((string aggregateId, string aggregateType, IEnumerable<EventData> batch, long version, CancellationToken token) =>
             {
-                var @event = batch.Single().ShouldBeOfType<TestDomainEvent>();
+                var @event = System.Text.Json.JsonSerializer.Deserialize<TestDomainEvent>(
+                    batch.Single().Data.Span, Excalibur.Dispatch.EventSerializationDefaults.Canonical).ShouldNotBeNull();
                 @event.AggregateId.ShouldBe(aggregateId);
                 @event.Version.ShouldBe(0);
                 events.Add((aggregateType, @event));
@@ -119,7 +120,7 @@ public sealed class ConcurrentAppendMeasurementShould
     private static IEventStore CreateStore(Func<AppendResult> append)
     {
         var store = A.Fake<IEventStore>();
-        A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, -1, CancellationToken.None))
+        A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, -1, CancellationToken.None))
             .ReturnsLazily(() => new ValueTask<AppendResult>(append()));
         return store;
     }

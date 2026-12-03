@@ -92,13 +92,7 @@ internal sealed partial class ServiceBusTransportSender : ITransportSender
 					.ConfigureAwait(false);
 
 				LogMessageSent(message.Id, Destination);
-				return new SendResult
-				{
-					IsSuccess = true,
-					MessageId = message.Id,
-					SequenceNumber = sequenceNumber,
-					AcceptedAt = DateTimeOffset.UtcNow,
-				};
+				return SendResult.Success(message.Id, sequenceNumber, partition: null, DateTimeOffset.UtcNow);
 			}
 
 			await _sender.SendMessageAsync(serviceBusMessage, cancellationToken).ConfigureAwait(false);
@@ -187,7 +181,7 @@ internal sealed partial class ServiceBusTransportSender : ITransportSender
 
 			var error = SendError.FromException(ex, IsTransient(ex));
 			var failedResults = messages
-				.Select(m => new SendResult { IsSuccess = false, MessageId = m.Id, Error = error })
+				.Select(m => SendResult.Failure(m.Id, error))
 				.ToList();
 
 			return new BatchSendResult
@@ -335,17 +329,9 @@ internal sealed partial class ServiceBusTransportSender : ITransportSender
 	/// would leave a caller unable to say which input a failed batch entry belongs to.
 	/// </summary>
 	private static SendResult WithInputIdentity(SendResult result, string inputMessageId) =>
-		result.MessageId is not null
+		result.IsSuccess || result.MessageId is not null
 			? result
-			: new SendResult
-			{
-				IsSuccess = result.IsSuccess,
-				MessageId = inputMessageId,
-				SequenceNumber = result.SequenceNumber,
-				Partition = result.Partition,
-				AcceptedAt = result.AcceptedAt,
-				Error = result.Error,
-			};
+			: SendResult.Failure(inputMessageId, result.Error);
 
 	private static IServiceBusSenderSeam CreateAdapter(ServiceBusSender sender)
 	{

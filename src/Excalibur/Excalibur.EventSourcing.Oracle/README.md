@@ -4,7 +4,7 @@ Oracle Database implementations of the Excalibur event-sourcing stores.
 
 Provides:
 
-- `OracleEventStore` — `IEventStore` with optimistic concurrency (read-current-version-then-compare inside a serializable transaction), atomic append, and GDPR erasure.
+- `OracleEventStore` — `IEventStore` with optimistic concurrency (read-current-version-then-compare inside a ReadCommitted transaction, backed by a tenant-qualified unique stream/version constraint), atomic append, and GDPR erasure.
 - `OracleSnapshotStore` — `ISnapshotStore` with `MERGE`-based upsert semantics.
 
 Data access uses Dapper over `Oracle.ManagedDataAccess.Core` (ODP.NET). No EntityFramework.
@@ -35,8 +35,8 @@ as a different user without switching creates them where the store will not look
 sqlplus excalibur/password@//host:1521/service @002_CreateEventStoreSchema.sql
 ```
 
-Oracle has no `CREATE TABLE IF NOT EXISTS`, so re-running a create script raises ORA-00955 (name
-already used), which is safe to ignore.
+These scripts create a fresh schema. Re-running them against existing objects can raise ORA-00955;
+an existing table is not evidence that its columns and constraints match the current schema.
 
 `TENANTID` is created `NOT NULL`, and an untenanted event stores the reserved `__untenanted__`
 sentinel rather than `NULL`. That is what makes the stream-identity constraint bind untenanted rows:
@@ -88,3 +88,39 @@ This project is multi-licensed under:
 - [SSPL-1.0](https://github.com/TrigintaFaces/Excalibur/blob/main/licenses/LICENSE-SSPL-1.0.txt)
 
 See [LICENSE](https://github.com/TrigintaFaces/Excalibur/blob/main/LICENSE) for details.
+
+## Append retry guarantees
+
+Retry using the original tenant, stream, expected version, and complete ordered event-ID list.
+Every row carries the original batch position, total count, and append kind (plain, outbox, or
+projection), including across array-bind chunks. Recognition checks the whole original version
+interval and returns its persisted positions. A subset, reordered list, combined independent commits,
+foreign stream, or different append kind is not recognized. Missing witness metadata proves nothing;
+provision the updated `002_CreateEventStoreSchema.sql` for new deployments.
+
+A failed witness read returns `Unknown`, distinct from a successful read finding no matching operation.
+Errors after commit dispatch also remain uncertain. A recognized projection retry remains `Unknown`
+because the event witness cannot establish participation of the current projection callback.
+The witness does not establish payload equality, permanent ID ownership, or stream incarnation identity.
+
+Callbacks execute in the append transaction. Two racing callbacks can both run; a losing append rolls
+back its transaction-enlisted effects. External callback side effects are not protected by that rollback.
+Observed conflicts and recognized retries return before invoking the callback.
+
+The [real Oracle retry scenarios](../../../tests/integration/Excalibur.Integration.Tests/Data/EventStore/OracleAppendRetryWitnessShould.cs)
+are executable examples, including cross-kind retries, array-bind boundaries, and unavailable witness reads.
+From the repository root with Docker available:
+
+```powershell
+dotnet test tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj `
+  -p:BuildExamplesAndTests=true -p:SolutionDir="$PWD/" -p:SolutionName=Excalibur `
+  --filter "FullyQualifiedName~OracleAppendRetryWitnessShould"
+```
+
+Registration is unchanged; templates require no new configuration option. These runtime tests do not
+certify Native AOT compatibility of the Oracle driver or the provider's remaining Dapper paths.
+
+For a complete consumer workflow, run the existing
+[TransactionalInline sample](../../../samples/02-event-sourcing/TransactionalInline/README.md)
+with `TRANSACTIONAL_INLINE_PROVIDER=oracle` and a disposable database. It verifies repository saves,
+projection updates, ETags, and rollback using the shipped schema.

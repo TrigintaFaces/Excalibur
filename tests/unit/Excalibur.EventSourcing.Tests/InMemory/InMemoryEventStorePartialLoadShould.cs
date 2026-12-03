@@ -91,7 +91,7 @@ public sealed class InMemoryEventStorePartialLoadShould
             actual.Count.ShouldBe(expected.Length);
             for (var index = 0; index < expected.Length; index++)
             {
-                actual[index].ShouldBeSameAs(expected[index]);
+                AssertDetachedEqual(actual[index], expected[index]);
             }
 
             if (actual.Count > 0)
@@ -100,10 +100,20 @@ public sealed class InMemoryEventStorePartialLoadShould
                 actual.ShouldNotBeSameAs(second);
                 var array = actual.ShouldBeOfType<StoredEvent[]>();
                 array[0] = null!;
-                second[0].ShouldBeSameAs(expected[0]);
-                (await store.LoadAsync(id, "Order", threshold, CancellationToken.None))[0].ShouldBeSameAs(expected[0]);
+                AssertDetachedEqual(second[0], expected[0]);
+                AssertDetachedEqual((await store.LoadAsync(id, "Order", threshold, CancellationToken.None))[0], expected[0]);
             }
         }
+    }
+
+    private static void AssertDetachedEqual(StoredEvent actual, StoredEvent expected)
+    {
+        actual.ShouldNotBeSameAs(expected);
+        actual.EventData.ShouldBe(expected.EventData);
+        actual.Metadata.ShouldBe(expected.Metadata);
+        if (expected.EventData is not null) { actual.EventData.ShouldNotBeSameAs(expected.EventData); }
+        if (expected.Metadata is not null) { actual.Metadata.ShouldNotBeSameAs(expected.Metadata); }
+        (actual with { EventData = expected.EventData, Metadata = expected.Metadata }).ShouldBe(expected);
     }
 
     private static IReadOnlyList<IDomainEvent> CreateEvents(string id, int count) => Enumerable.Range(0, count)

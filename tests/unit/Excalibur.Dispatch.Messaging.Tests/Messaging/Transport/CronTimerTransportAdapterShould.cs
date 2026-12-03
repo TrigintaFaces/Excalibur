@@ -34,6 +34,7 @@ public sealed class CronTimerTransportAdapterShould : IAsyncDisposable
 	{
 		var serviceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => serviceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => serviceProvider.GetService(typeof(TransportMeter))).Returns(null);
 		_ = A.CallTo(() => serviceProvider.GetService(typeof(IDispatcher))).Returns(A.Fake<IDispatcher>());
 		return serviceProvider;
 	}
@@ -164,7 +165,7 @@ public sealed class CronTimerTransportAdapterShould : IAsyncDisposable
 		IMessageContext? received = null;
 		A.CallTo(() => dispatcher.DispatchAsync(A<CronTimerTriggerMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Invokes(call => received = call.Arguments.Get<IMessageContext>(1))
-			.Returns(Task.FromResult<IMessageResult>(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 		var result = await _sut.ReceiveAsync(new CronTimerTriggerMessage { TimerName = "identity" }, dispatcher, CancellationToken.None);
 		result.Succeeded.ShouldBeTrue();
 		received.ShouldNotBeNull();
@@ -359,6 +360,7 @@ public sealed class CronTimerTransportAdapterShould : IAsyncDisposable
 		var fakeScheduler = A.Fake<ICronScheduler>();
 		var fakeServiceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TransportMeter))).Returns(null);
 
 		A.CallTo(() => fakeServiceProvider.GetService(typeof(Excalibur.Dispatch.IDispatcher)))
 			.Returns(fakeDispatcher);
@@ -397,6 +399,7 @@ public sealed class CronTimerTransportAdapterShould : IAsyncDisposable
 		var fakeScheduler = A.Fake<ICronScheduler>();
 		var fakeServiceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TransportMeter))).Returns(null);
 
 		A.CallTo(() => fakeServiceProvider.GetService(typeof(Excalibur.Dispatch.IDispatcher)))
 			.Returns(fakeDispatcher);
@@ -434,6 +437,7 @@ public sealed class CronTimerTransportAdapterShould : IAsyncDisposable
 		var fakeScheduler = A.Fake<ICronScheduler>();
 		var fakeServiceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => fakeServiceProvider.GetService(typeof(TransportMeter))).Returns(null);
 
 		A.CallTo(() => fakeServiceProvider.GetService(typeof(Excalibur.Dispatch.IDispatcher)))
 			.Returns(fakeDispatcher);

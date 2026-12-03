@@ -60,7 +60,7 @@ public sealed class DisabledMissedScheduleShould
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
             .Invokes((IDispatchAction action, IMessageContext _, CancellationToken _) =>
                 dispatched.Enqueue(((MissedScheduleAction)action).Marker))
-            .Returns(Task.FromResult(MessageResult.Success()));
+            .Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
         using var scopeProvider = new ServiceCollection().BuildServiceProvider();
 		var clock = new FakeTimeProvider(now);
 		using var authority = new ScheduleFixtureFailureAuthority(store, clock);

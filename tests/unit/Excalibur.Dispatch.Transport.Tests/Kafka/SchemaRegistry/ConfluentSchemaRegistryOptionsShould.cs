@@ -35,7 +35,7 @@ public sealed class ConfluentSchemaRegistryOptionsShould
 		options.Schema.DefaultCompatibility.ShouldBe(CompatibilityMode.Backward);
 		options.Schema.ValidateBeforeRegister.ShouldBeTrue();
 		options.Schema.SubjectNameStrategy.ShouldBe(SubjectNameStrategy.TopicName);
-		options.Schema.CustomSubjectNameStrategyType.ShouldBeNull();
+		options.Schema.CustomSubjectNameStrategyFactory.ShouldBeNull();
 	}
 
 	[Fact]

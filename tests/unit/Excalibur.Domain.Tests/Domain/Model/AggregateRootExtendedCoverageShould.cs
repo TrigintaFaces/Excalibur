@@ -111,7 +111,7 @@ public sealed class AggregateRootExtendedCoverageShould
         var aggregate = new TestAggregate();
 
         // Act & Assert
-        Should.Throw<ArgumentNullException>(() => aggregate.ApplyEvent(null!));
+        Should.Throw<ArgumentNullException>(() => aggregate.ApplyEventForTest(null!));
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class AggregateRootExtendedCoverageShould
         var evt = new TestEvent { Value = "applied" };
 
         // Act
-        aggregate.ApplyEvent(evt);
+        aggregate.ApplyEventForTest(evt);
 
         // Assert
         aggregate.LastValue.ShouldBe("applied");
@@ -271,8 +271,12 @@ public sealed class AggregateRootExtendedCoverageShould
         aggregate.Version.ShouldBe(4);
     }
 
+    [MessageName("TestAggregate")]
     private sealed class TestAggregate : AggregateRoot
     {
+    	// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
+    	public void ApplyEventForTest(IDomainEvent eventData) => ApplyEvent(eventData);
+
         public string? LastValue { get; private set; }
 
         public TestAggregate() { }

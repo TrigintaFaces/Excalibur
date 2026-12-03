@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Versioning;
@@ -27,15 +28,17 @@ namespace Excalibur.EventSourcing.Projections;
 /// and projection application to registered <see cref="MultiStreamProjection{TProjection}"/> instances.
 /// </para>
 /// </remarks>
+[SuppressMessage(
+	"Design",
+	"CA1506:AvoidExcessiveClassCoupling",
+	Justification = "The global-stream read yields PositionedEvent, which adds the envelope type to code that already sat at the coupling threshold. The envelope is what makes an unmeasured global position inexpressible, so the added type buys a correctness guarantee rather than structure.")]
 internal sealed partial class ProjectionRebuildService : IProjectionRebuildService, IDisposable
 {
 	private readonly IServiceProvider _serviceProvider;
 	private readonly SemaphoreSlim _rebuildCapacity;
-	private readonly IEventSerializer _eventSerializer;
 	private readonly IOptions<ProjectionRebuildOptions> _options;
 	private readonly ILogger<ProjectionRebuildService> _logger;
-	private readonly IUpcastingPipeline? _upcastingPipeline;
-	private readonly bool _enableAutoUpcast;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly ConcurrentDictionary<Type, ProjectionRebuildStatus> _statuses = new();
 
 	// Per-projection in-progress claim set: a rebuild atomically claims its projection name here so a
@@ -57,32 +60,15 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 		ILogger<ProjectionRebuildService> logger)
 	{
 		_serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
-		_eventSerializer = eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer));
+		ArgumentNullException.ThrowIfNull(eventSerializer);
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		var maximum = options.Value.MaxParallelism;
 		ArgumentOutOfRangeException.ThrowIfLessThan(maximum, 1);
 		_rebuildCapacity = new SemaphoreSlim(maximum, maximum);
 
-		// Apply the same upcasting the write side uses so a rebuilt read model does not diverge from the write
-		// model on an evolved event schema. Optional: resolved from DI, never fails.
-		_upcastingPipeline = serviceProvider.GetService(typeof(IUpcastingPipeline)) as IUpcastingPipeline;
-		_enableAutoUpcast = (serviceProvider.GetService(typeof(IOptions<UpcastingOptions>)) as IOptions<UpcastingOptions>)
-			?.Value.EnableAutoUpcastOnReplay ?? false;
-	}
-
-	/// <summary>
-	/// Upcasts a deserialized event to its latest registered version when auto-upcast-on-replay is enabled, so a
-	/// rebuild applies the same (current-schema) event the write-side aggregate would. Mirrors the repository.
-	/// </summary>
-	private IDomainEvent TryUpcastEvent(IDomainEvent domainEvent)
-	{
-		if (!_enableAutoUpcast || _upcastingPipeline is null || domainEvent is not IVersionedMessage)
-		{
-			return domainEvent;
-		}
-
-		return _upcastingPipeline.Upcast(domainEvent) as IDomainEvent ?? domainEvent;
+		// The same resolver every reader uses, so a rebuilt read model folds the shape the write model does.
+		_eventResolver = StoredEventResolver.Create(eventSerializer, serviceProvider);
 	}
 
 	/// <summary>
@@ -132,21 +118,21 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
     // correction to that wording has one site, not four.
     [RequiresUnreferencedCode("Rebuilding serializes the projection type reflectively through IProjectionStore.")]
     [RequiresDynamicCode("Rebuilding serializes the projection type reflectively through IProjectionStore.")]
-    public async Task RebuildAsync<TProjection>(CancellationToken cancellationToken) where TProjection : class, new()
+    public async Task RebuildAsync<TProjection>(CancellationToken cancellationToken) where TProjection : class
     {
         ProjectionCapacity.ValidateAdmission(ProjectionCapacityKind.Rebuild);
         await using var scope = _serviceProvider.CreateAsyncScope();
         await RebuildCoreAsync<TProjection>(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
     }
 
-    private static ValueTask<IReadOnlyList<StoredEvent>> ReadEventsAsync(IServiceProvider services, Queries.IGlobalStreamQuery query,
+    private static ValueTask<IReadOnlyList<PositionedEvent>> ReadEventsAsync(IServiceProvider services, Queries.IGlobalStreamQuery query,
         Queries.GlobalStreamPosition position, int count, CancellationToken token) =>
         ProjectionCapacitySource.ReadAsync(services, query, ct => query.ReadAllAsync(position, count, ct), token);
 
-    private static ValueTask<long> ReadHeadAsync(IServiceProvider services, Queries.IGlobalStreamQuery query, CancellationToken token) =>
+    internal static ValueTask<long> ReadHeadAsync(IServiceProvider services, Queries.IGlobalStreamQuery query, CancellationToken token) =>
         ProjectionCapacitySource.ReadAsync(services, query, query.GetHeadPositionAsync, token);
 
-    private static Queries.IGlobalStreamQuery? ResolveQuery(IServiceProvider services, ProjectionMode mode) =>
+    internal static Queries.IGlobalStreamQuery? ResolveQuery(IServiceProvider services, ProjectionMode mode) =>
         (mode == ProjectionMode.Inline ? services.GetService<InlineProjectionSource>()?.Query : null)
         ?? services.GetService<Queries.IGlobalStreamQuery>();
 
@@ -155,7 +141,7 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 	[RequiresUnreferencedCode("Rebuilding serializes the projection type reflectively through IProjectionStore.")]
 	[RequiresDynamicCode("Rebuilding serializes the projection type reflectively through IProjectionStore.")]
 	private async Task RebuildCoreAsync<TProjection>(IServiceProvider services, CancellationToken cancellationToken)
-		where TProjection : class, new()
+		where TProjection : class
 	{
 		var projectionName = typeof(TProjection).Name;
 
@@ -191,41 +177,34 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
                 throw new NotSupportedException("TransactionalInline projections cannot be rebuilt through the global-stream processor. Their models are written only inside the coordinated event transaction.");
             }
             // Resolve the global stream query from the same source that owns this mode's checkpoint.
+			// A rebuild that cannot run THROWS. Returning normally would hand the caller a completed task for a
+			// read model nothing rebuilt; the catch below still records Failed for status readers.
 			if (ResolveQuery(services, mode) is not { } globalQuery)
 			{
-				LogNoGlobalQueryRegistered(projectionName);
-
-				_statuses[typeof(TProjection)] = new ProjectionRebuildStatus(
-					projectionName,
-					ProjectionRebuildState.Failed,
-					Progress: 0,
-					LastRebuiltAt: null);
-
-				return;
+				throw new InvalidOperationException(
+					$"Cannot rebuild projection '{projectionName}': no IGlobalStreamQuery is registered, so there is no "
+					+ "global stream to replay. Register an event store provider that supplies one.");
 			}
 
-			// Resolve the multi-stream projection -- check DI first, then IProjectionRegistry (for registered projections)
-			var projection = services.GetService(typeof(MultiStreamProjection<TProjection>))
-				as MultiStreamProjection<TProjection>;
+			// The in-memory fold for the shapes the durable path does not cover: the registered mutable projection,
+			// or one registered only as a MultiStreamProjection<T> service. The registry is consulted first, so a
+			// projection registered through AddProjection never reaches the reflective service lookup.
+			var projection = registered?.Projection as IInMemoryRebuildFold ?? IInMemoryRebuildFold.Resolve<TProjection>(services);
 
-			if (projection is null
-				&& services.GetService(typeof(IProjectionRegistry)) is IProjectionRegistry registry)
+			if (projection is null && registered?.InlineApply is null)
 			{
-				var registration = registry.GetRegistration(typeof(TProjection));
-				projection = registration?.Projection as MultiStreamProjection<TProjection>;
-			}
+				if (registered?.Projection is { } other && other.GetType().IsGenericType
+					&& other.GetType().GetGenericTypeDefinition() == typeof(ImmutableMultiStreamProjection<>))
+				{
+					throw new NotSupportedException(
+						$"Projection '{projectionName}' is registered as an immutable projection with no persisted apply "
+						+ "path (an Ephemeral projection), so there is nothing in a store for an in-place rebuild to repair. "
+						+ "Register it with Async() or Inline() to persist and rebuild it.");
+				}
 
-			if (projection is null)
-			{
-				LogNoProjectionRegistered(projectionName);
-
-				_statuses[typeof(TProjection)] = new ProjectionRebuildStatus(
-					projectionName,
-					ProjectionRebuildState.Failed,
-					Progress: 0,
-					LastRebuiltAt: null);
-
-				return;
+				throw new InvalidOperationException(
+					$"Cannot rebuild projection '{projectionName}': no projection is registered for it. Register it with "
+					+ $"AddProjection<{projectionName}>() before rebuilding.");
 			}
 
             var store = services.GetService(typeof(IProjectionStore<TProjection>)) as IProjectionStore<TProjection>
@@ -234,18 +213,36 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
             {
                 throw new InvalidOperationException("In-place rebuild requires OfflineRebuildAcknowledged after all writers and other rebuilds have stopped and drained. For online evolution, populate a separate projection generation and switch its reader pointer.");
             }
+            // Without a leader election a second host's clear is neither excluded nor fenced, so the consumer must state
+            // that only this host rebuilds. Refused here, before anything is released or cleared.
+            if (services.GetService<Dispatch.LeaderElection.ILeaderElectionFactory>() is null && !_options.Value.SingleHost)
+            {
+                throw new InvalidOperationException(
+                    $"In-place rebuild of projection '{projectionName}' requires a registered ILeaderElectionFactory, so that "
+                    + "rebuilds on different hosts exclude each other and are fenced at the destination. On a host that is "
+                    + $"the only one that ever rebuilds this destination, set ProjectionRebuildOptions.{nameof(ProjectionRebuildOptions.SingleHost)} instead.");
+            }
+            // THE DURABLE PATH whenever the registration carries the live apply delegate and the store records
+            // positions: clear, then fold through the live apply path with a fenced progress checkpoint. Every
+            // other shape keeps the in-memory replay, which restarts from zero.
+            var positionedStore = PositionedProjectionWriter<TProjection>.Resolve(store);
+            Func<CancellationToken, Task> replay = registered?.InlineApply is not null && positionedStore is not null
+                ? token => ReplayDurablyAsync(services, registered, store, positionedStore, mode, globalQuery, token)
+                : token => (projection ?? throw new NotSupportedException(
+                    $"Projection '{projectionName}' can be rebuilt only through a store that records positions."))
+                    .ReplayInMemoryAsync(this, services, store, mode, globalQuery, token);
             if (services.GetService<ProjectionCapacity>() is { } capacity)
             {
                 var resource = await capacity.ResolveResourceAsync(store, cancellationToken).ConfigureAwait(false);
                 _ = await capacity.ExecuteAsync(resource, ProjectionCapacityKind.Rebuild, async token =>
                 {
-                    await ReplayProjectionAsync(services, projection, store, mode, globalQuery, token).ConfigureAwait(false);
+                    await replay(token).ConfigureAwait(false);
                     return true;
                 }, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                await ReplayProjectionAsync(services, projection, store, mode, globalQuery, cancellationToken).ConfigureAwait(false);
+                await replay(cancellationToken).ConfigureAwait(false);
             }
 		}
 		catch (Exception ex)
@@ -270,7 +267,7 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 
     [RequiresUnreferencedCode("Folds and flushes through IProjectionStore, which serializes the projection type reflectively.")]
     [RequiresDynamicCode("Folds and flushes through IProjectionStore, which serializes the projection type reflectively.")]
-    private async Task ReplayProjectionAsync<TProjection>(IServiceProvider services, MultiStreamProjection<TProjection> projection,
+    internal async Task ReplayProjectionAsync<TProjection>(IServiceProvider services, MultiStreamProjection<TProjection> projection,
         IProjectionStore<TProjection> store, ProjectionMode mode, Queries.IGlobalStreamQuery globalQuery, CancellationToken cancellationToken)
         where TProjection : class, new()
     {
@@ -303,7 +300,16 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 				var events = await ReadEventsAsync(services, globalQuery, position, opts.BatchSize, cancellationToken)
 					.ConfigureAwait(false);
 
-				if (events.Count == 0)
+				// A rebuild writes projection positions too, so it walks the page through the same loop as the
+				// projection hosts rather than relying on a decorator a consumer registration can displace: the
+				// page is cut at its first gap, an erasure tombstone is covered without being folded (mirroring
+				// EventSourcedRepository's rehydration path, so erasure omits the subject rather than making the
+				// projection unrebuildable), and a poison event halts the walk. A page cut to nothing meets the
+				// head check below, which refuses to report Completed.
+				var walk = await WalkRebuildPageAsync(fold, events, position.Position, globalQuery.GetType().Name, projectionName,
+					cancellationToken).ConfigureAwait(false);
+
+				if (walk.DeliveredThrough is not { } last)
 				{
 					// AN EMPTY READ IS AMBIGUOUS, and guessing wrong here persists a lie.
 					//
@@ -319,7 +325,7 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 					var head = await ReadHeadAsync(services, globalQuery, cancellationToken).ConfigureAwait(false);
 					if (head > position.Position)
 					{
-						// HALT, the same way a poison event halts below, and for the same reason: the partial
+						// HALT, the same way a poison event halts above, and for the same reason: the partial
 						// state must NOT be persisted as Completed. A gap that is merely an in-flight append
 						// clears on its own, so re-running the rebuild is the remedy; a PERMANENT hole needs
 						// the archival backfill applied first, and the caller is told which position to look at.
@@ -336,69 +342,13 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 					break;
 				}
 
-				foreach (var storedEvent in events)
-				{
-					cancellationToken.ThrowIfCancellationRequested();
-
-					// GDPR erasure tombstones an aggregate's events in place, overwriting EventType with the
-					// closed, framework-owned ErasedEventMarker.EventType discriminator ("$erased" -- never a
-					// user event type, so ResolveType/DeserializeEvent below cannot resolve it). Recognize the
-					// tombstone STRUCTURALLY, before any deserialization attempt, and skip it -- mirroring
-					// EventSourcedRepository's rehydration path. This is never a "deserialize failed => assume
-					// erased" heuristic (which would mask genuine corruption as erasure); every other
-					// deserialization failure still halts the rebuild via the poison-event path below.
-					// Without this, a rebuild of any projection whose stream contains an erased subject's
-					// aggregate halts permanently at the tombstone -- erasure would make that projection
-					// unrebuildable rather than merely omit the subject.
-					if (ErasedEventMarker.IsErased(storedEvent.EventType))
-					{
-						totalProcessed++;
-						continue;
-					}
-
-					try
-					{
-						var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-						var domainEvent = _eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType)
-							?? throw new InvalidOperationException(
-								$"Event '{storedEvent.EventId}' (type '{storedEvent.EventType}') deserialized to null " +
-								$"during rebuild of '{projectionName}'; refusing to skip it.");
-
-						domainEvent = TryUpcastEvent(domainEvent);
-
-						// Folded through the shared seam, which derives the projection id the SAME way the
-						// live apply path does, dispatches through ApplyAsync so an asynchronous handler
-						// is not silently dropped, and reproduces the OverrideProjectionId hatch.
-						_ = await fold.FoldAsync(
-								domainEvent,
-								storedEvent.AggregateId,
-								storedEvent.AggregateType,
-								storedEvent.Version,
-								storedEvent.Timestamp,
-								storedEvent.GlobalPosition,
-								cancellationToken, storedEvent.TenantId)
-							.ConfigureAwait(false);
-					}
-					catch (Exception ex) when (ex is not OperationCanceledException)
-					{
-						// Poison event (deserialize failure, null deserialization, or apply failure): HALT the
-						// rebuild at the failed event rather than skip-and-continue (which would advance past it
-						// and persist a read model silently missing the event). Rethrow so the rebuild is marked
-						// Failed and the partial state is NOT persisted as Completed.
-						LogEventProcessingError(projectionName, storedEvent.EventId, ex);
-						throw;
-					}
-
-					totalProcessed++;
-				}
+				totalProcessed += walk.Covered;
 
 				// Advance by the GLOBAL stream ordinal (GlobalPosition), not the per-aggregate Version,
 				// which skipped/duplicated events across aggregates during rebuild.
-				position = new Queries.GlobalStreamPosition(
-					events[events.Count - 1].GlobalPosition,
-					events[events.Count - 1].Timestamp);
+				position = new Queries.GlobalStreamPosition(last.GlobalPosition, last.Event.Timestamp);
 
-				LogBatchRebuilt(projectionName, events.Count, totalProcessed);
+				LogBatchRebuilt(projectionName, walk.Covered, totalProcessed);
 
 				if (opts.BatchDelay > TimeSpan.Zero)
 				{
@@ -437,21 +387,70 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 			LogRebuildCompleted(projectionName, totalProcessed);
     }
 
+    /// <summary>Folds one rebuild page through the shared page loop, rethrowing the poison event it halts at.</summary>
+    [RequiresUnreferencedCode("Folds through IProjectionStore, which serializes the projection type reflectively.")]
+    [RequiresDynamicCode("Folds through IProjectionStore, which serializes the projection type reflectively.")]
+    private async Task<GlobalStreamPageWalk> WalkRebuildPageAsync<TProjection>(ProjectionReplayFold<TProjection> fold,
+        IReadOnlyList<PositionedEvent> events, long position, string source, string projectionName, CancellationToken cancellationToken)
+        where TProjection : class, new()
+    {
+		var walk = await GlobalStreamPageLoop.WalkAsync(
+			position,
+			events,
+			source,
+			through: null,
+			include: null,
+			tombstone: null,
+			async (positioned, token) =>
+			{
+				var storedEvent = positioned.Event;
+				var domainEvent = _eventResolver.Resolve(storedEvent)!;
+
+				// Folded through the shared seam, which derives the projection id the SAME way the
+				// live apply path does, dispatches through ApplyAsync so an asynchronous handler
+				// is not silently dropped, and reproduces the OverrideProjectionId hatch.
+				_ = await fold.FoldAsync(
+						domainEvent,
+						storedEvent.AggregateId,
+						storedEvent.AggregateType,
+						storedEvent.Version,
+						storedEvent.Timestamp,
+						positioned.GlobalPosition,
+						token, storedEvent.TenantId)
+					.ConfigureAwait(false);
+			},
+			cancellationToken).ConfigureAwait(false);
+
+		if (walk.PoisonEvent is { } poisonEvent)
+		{
+			// Poison event (deserialize failure, null deserialization, or apply failure): HALT the
+			// rebuild at the failed event rather than skip-and-continue (which would advance past it
+			// and persist a read model silently missing the event). Rethrow so the rebuild is marked
+			// Failed and the partial state is NOT persisted as Completed.
+			LogEventProcessingError(projectionName, poisonEvent.Event.EventId, walk.PoisonError!);
+			ExceptionDispatchInfo.Capture(walk.PoisonError!).Throw();
+		}
+
+		return walk;
+    }
+
 	/// <inheritdoc />
-	public Task<ProjectionRebuildStatus> GetStatusAsync<TProjection>(CancellationToken cancellationToken)
+	public async Task<ProjectionRebuildStatus> GetStatusAsync<TProjection>(CancellationToken cancellationToken)
 		where TProjection : class
 	{
 		var projectionName = typeof(TProjection).Name;
+		_ = _statuses.TryGetValue(typeof(TProjection), out var found);
 
-		var status = _statuses.TryGetValue(typeof(TProjection), out var found)
-			? found
-			: new ProjectionRebuildStatus(
-				projectionName,
-				ProjectionRebuildState.Idle,
-				Progress: 0,
-				LastRebuiltAt: null);
+		// What this process is doing, or just failed doing, is the most specific answer. Otherwise the durable
+		// progress record answers for a rebuild running in another process or interrupted anywhere.
+		if (found is { State: ProjectionRebuildState.Rebuilding or ProjectionRebuildState.Failed })
+		{
+			return found;
+		}
 
-		return Task.FromResult(status);
+		return await ProjectionRebuildDurableStatus.ReadAsync<TProjection>(_serviceProvider, cancellationToken).ConfigureAwait(false)
+			?? found
+			?? new ProjectionRebuildStatus(projectionName, ProjectionRebuildState.Idle, Progress: 0, LastRebuiltAt: null);
 	}
 
 	/// <inheritdoc />
@@ -494,14 +493,6 @@ internal sealed partial class ProjectionRebuildService : IProjectionRebuildServi
 	[LoggerMessage(EventSourcingEventId.ProjectionBatchProcessed, LogLevel.Debug,
 		"Projection {ProjectionName}: batch of {BatchSize} events rebuilt, {TotalProcessed} total")]
 	private partial void LogBatchRebuilt(string projectionName, int batchSize, long totalProcessed);
-
-	[LoggerMessage(EventSourcingEventId.ProjectionBehind, LogLevel.Warning,
-		"No IGlobalStreamQuery registered. Cannot rebuild projection {ProjectionName}")]
-	private partial void LogNoGlobalQueryRegistered(string projectionName);
-
-	[LoggerMessage(EventSourcingEventId.ProjectionStopped, LogLevel.Warning,
-		"No MultiStreamProjection<{ProjectionName}> registered. Cannot rebuild")]
-	private partial void LogNoProjectionRegistered(string projectionName);
 
 	[LoggerMessage(EventSourcingEventId.ProjectionRebuildEventError, LogLevel.Error,
 		"Error processing event {EventId} during rebuild of projection {ProjectionName}")]

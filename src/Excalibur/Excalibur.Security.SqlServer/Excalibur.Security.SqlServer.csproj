@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RootNamespace>Excalibur.Security.SqlServer</RootNamespace>
+    <AssemblyName>Excalibur.Security.SqlServer</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- NuGet Package Metadata -->
+    <PackageId>Excalibur.Security.SqlServer</PackageId>
+    <Description>SQL Server store for Excalibur message signing replay protection: a replayed signature is refused across every instance that shares the database, with every claim and expiry decided by the server's clock.</Description>
+    <PackageTags>excalibur;security;signing;replay;sqlserver</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Excalibur.Integration.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Security\Excalibur.Security.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+</Project>

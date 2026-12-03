@@ -23,7 +23,7 @@ namespace Excalibur.Dispatch.Middleware.Tests.Caching;
 
 /// <summary>
 /// Targeted tests to cover remaining uncovered lines in Excalibur.Dispatch.Caching.
-/// Covers: CacheResilienceOptions defaults, CachedValueJsonConverter edge cases,
+/// Covers: CacheResilienceOptions defaults,
 /// CachingServiceCollectionExtensions wrapper classes, CachingDispatchBuilderExtensions
 /// Configure lambda, and DefaultCacheKeyBuilder fallback.
 /// </summary>

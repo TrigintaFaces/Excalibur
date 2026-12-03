@@ -44,9 +44,14 @@ internal static class BackgroundContextSnapshot
 				IMessageRoutingFeature routing => new MessageRoutingFeature
 				{
 					Source = routing.Source, PartitionKey = routing.PartitionKey,
-					RoutingDecision = routing.RoutingDecision is { } decision
-						? decision with { Endpoints = decision.Endpoints.ToArray(), MatchedRules = decision.MatchedRules.ToArray() }
-						: null,
+					// A failed decision holds only immutable empty lists, so there is nothing of the caller's
+					// to copy; a successful one is rebuilt over its own copies of the two lists.
+					RoutingDecision = routing.RoutingDecision switch
+					{
+						{ IsSuccess: true } decision => Routing.RoutingDecision.Success(
+							decision.Transport, decision.Endpoints.ToArray(), decision.MatchedRules.ToArray()),
+						var decision => decision,
+					},
 				},
 				IMessageProcessingFeature processing => new MessageProcessingFeature
 				{
@@ -60,6 +65,14 @@ internal static class BackgroundContextSnapshot
 				// to the refusal below and threw, which was a loud break rather than silent loss (that
 				// is what the catch-all buys) but a break on a path a consumer can reach.
 				MessagePropagationFeature propagation => propagation.Clone(),
+				// The caller of the invocation being handed to background. It is the same invocation
+				// continuing, so the same party caused it; the principal is copied so the snapshot owns it,
+				// and the new instance is bound to the snapshot's context. Refusing instead would make
+				// every background message unreachable from an entry point that states a caller.
+				MessageCallerFeature caller => new MessageCallerFeature(
+					new ClaimsPrincipal(caller.Principal.Identities.Select(static identity => CopyIdentity(identity, 0))),
+					caller.TenantId,
+					target),
 				_ => throw new InvalidOperationException($"Background feature '{feature.Key.Name}' cannot cross the ownership boundary. Use a durable handoff or await dispatch."),
 			};
 		}

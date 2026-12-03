@@ -39,6 +39,8 @@ public static class TenantIdentityPipelineExtensions
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 
+		Excalibur.Dispatch.Options.Middleware.TenantIdentityOptionsValidator.Register(builder.Services);
+
 		return builder.UseMiddleware<TenantIdentityMiddleware>();
 	}
 }

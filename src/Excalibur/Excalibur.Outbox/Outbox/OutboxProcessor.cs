@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -109,6 +110,8 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 	/// than by casting, because a cast sees only the outermost decorator and would silently report the
 	/// capability absent, disabling the split-brain guard on every decorated deployment.
 	/// </summary>
+	private readonly TimeProvider _timeProvider;
+
 	private IFencedOutboxStore? FencedStore => _outboxStore.GetService(typeof(IFencedOutboxStore)) as IFencedOutboxStore;
 
 	/// <summary>
@@ -137,16 +140,56 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 	/// Marks a message sent, presenting the leadership token when both a tenure and a fencing-capable store
 	/// exist.
 	/// </summary>
-	private ValueTask<OutboxCompletionOutcome> MarkSentFencedAsync(ProcessorTenure tenure, OutboxClaimEvidence claim, CancellationToken cancellationToken)
+	/// <remarks>
+	/// The Sent transition carries NO claim term. "The transport accepted it" is true whoever holds the claim
+	/// now, so a publish that outlasted its lease -- and whose row another poller has since re-claimed -- is
+	/// still recorded as sent. Refusing it on the claim guaranteed the row was published again. Failure,
+	/// release and dead-letter keep the claim term: those are claims about this caller's attempt, and a
+	/// lapsed claimant must not overwrite the live claimant's record of its own attempt. The fence (tenure)
+	/// is kept when fencing is active.
+	/// <para>
+	/// The claim-scoped member is still asked first, because on the normal path the caller does hold the
+	/// claim and that member settles the mark in one statement. Only its <see cref="OutboxCompletionOutcome.ClaimLost"/>
+	/// refusal is retried, through the member that carries no claim term, so the extra round trip is paid only
+	/// by a publish that outlasted its lease.
+	/// </para>
+	/// </remarks>
+	private async ValueTask<OutboxCompletionOutcome> MarkSentFencedAsync(ProcessorTenure tenure, OutboxClaimEvidence claim, CancellationToken cancellationToken)
 	{
+		OutboxCompletionOutcome outcome;
 		if (_fencingActive)
 		{
 			GuardActiveGateHasFencingToken(tenure);
-			return ((IFencedClaimScopedOutboxStore)_outboxStore.GetService(typeof(IFencedClaimScopedOutboxStore))!)
-				.MarkSentAsync(claim.MessageId, new OutboxWriteAuthority(tenure.Token!.Value, claim.ClaimIdentity), cancellationToken);
+			outcome = await ((IFencedClaimScopedOutboxStore)_outboxStore.GetService(typeof(IFencedClaimScopedOutboxStore))!)
+				.MarkSentAsync(claim.MessageId, new OutboxWriteAuthority(tenure.Token!.Value, claim.ClaimIdentity), cancellationToken)
+				.ConfigureAwait(false);
+			if (outcome is not OutboxCompletionOutcome.ClaimLost || FencedStore is not { } fenced)
+			{
+				return outcome;
+			}
+
+			return await fenced.MarkSentAsync(claim.MessageId, tenure.Token!.Value, cancellationToken).ConfigureAwait(false);
 		}
-		return ((IClaimScopedOutboxStore)_outboxStore.GetService(typeof(IClaimScopedOutboxStore))!)
-			.MarkSentAsync(claim.MessageId, claim.ClaimIdentity, cancellationToken);
+
+		outcome = await ((IClaimScopedOutboxStore)_outboxStore.GetService(typeof(IClaimScopedOutboxStore))!)
+			.MarkSentAsync(claim.MessageId, claim.ClaimIdentity, cancellationToken)
+			.ConfigureAwait(false);
+		if (outcome is not OutboxCompletionOutcome.ClaimLost)
+		{
+			return outcome;
+		}
+
+		try
+		{
+			await _outboxStore.MarkSentAsync(claim.MessageId, cancellationToken).ConfigureAwait(false);
+			return OutboxCompletionOutcome.Applied;
+		}
+		catch (InvalidOperationException)
+		{
+			// The unfenced member reports its two documented refusals by throwing: the row is missing or
+			// already terminal. Either way another writer has settled it and there is nothing left to mark.
+			return OutboxCompletionOutcome.AlreadyTerminal;
+		}
 	}
 
 	/// <summary>
@@ -301,6 +344,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		}
 
 		_outboxStore = outboxStore;
+		_timeProvider = serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
 		_serializer = serializer;
 		_envelopeDeserializer = envelopeDeserializer;
 		_serviceProvider = serviceProvider;
@@ -315,7 +359,10 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 			SingleWriter = false,
 			AllowSynchronousContinuations = false,
 		});
-		_batchMetrics = new BatchProcessingMetrics($"OutboxProcessor.{nameof(BatchProcessingMetrics)}");
+		_batchMetrics = new BatchProcessingMetrics(
+			serviceProvider.GetService(typeof(IMeterFactory)) as IMeterFactory
+				?? throw new InvalidOperationException(Excalibur.Outbox.Resources.OutboxProcessor_MeterFactoryNotRegistered),
+			$"OutboxProcessor.{nameof(BatchProcessingMetrics)}");
 
 		// Explicit discard remains available and is observable.
 		_circuitBreakerRegistry = circuitBreakerRegistry;
@@ -442,6 +489,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 			if (!tenure.TryAdmit())
 			{
 				LogTenureStopped(tenure.Token);
+				await RelinquishIfRefusedWhileLeadingAsync(tenure, runCancellation.Token).ConfigureAwait(false);
 				return 0;
 			}
 			// Neither worker may outlive the run, even when its sibling faults under backpressure.
@@ -453,7 +501,12 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 			}, runCancellation);
 			await Task.WhenAll(producer, consumer).ConfigureAwait(false);
 			runCancellation.Token.ThrowIfCancellationRequested();
-			if (tenure.IsStopped) { LogTenureStopped(tenure.Token); }
+			if (tenure.IsStopped)
+			{
+				LogTenureStopped(tenure.Token);
+				await RelinquishIfRefusedWhileLeadingAsync(tenure, runCancellation.Token).ConfigureAwait(false);
+			}
+
 			return consumerResult;
 		}
 		catch (OutboxFencingTokenUnavailableException)
@@ -549,17 +602,45 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 	/// </summary>
 	/// <param name="outboundMessage"> The outbound message to convert. </param>
 	/// <param name="claim"> The acquisition evidence captured before message conversion. </param>
+	/// <param name="leaseBudget"> The claim-lease budget started before the claim was taken. </param>
 	/// <returns> An IOutboxMessage implementation. </returns>
-	private IOutboxMessage ConvertToOutboxMessageWithEnvelopeSupport(OutboundMessage outboundMessage, OutboxClaimEvidence claim)
+	private IOutboxMessage ConvertToOutboxMessageWithEnvelopeSupport(OutboundMessage outboundMessage, OutboxClaimEvidence claim, OutboxClaimLeaseBudget leaseBudget)
 	{
-		return new ClaimedOutboxMessage((OutboxMessage)ConvertClaimedEnvelope(outboundMessage), claim);
+		return new ClaimedOutboxMessage((OutboxMessage)ConvertClaimedEnvelope(outboundMessage), claim, leaseBudget)
+		{
+			// The envelope path rebuilds the message from its payload, which carries no claim count.
+			DeliveryCount = outboundMessage.DeliveryCount,
+		};
 	}
 
 	private sealed record ClaimedOutboxMessage : OutboxMessage
 	{
 		[SetsRequiredMembers]
-		internal ClaimedOutboxMessage(OutboxMessage message, OutboxClaimEvidence claim) : base(message) => Claim = claim;
+		internal ClaimedOutboxMessage(OutboxMessage message, OutboxClaimEvidence claim, OutboxClaimLeaseBudget leaseBudget) : base(message)
+		{
+			Claim = claim;
+			LeaseBudget = leaseBudget;
+		}
+
 		internal OutboxClaimEvidence Claim { get; }
+
+		internal OutboxClaimLeaseBudget LeaseBudget { get; }
+	}
+
+	/// <summary>
+	/// Reports, and logs, a claimed message whose claim lease is too nearly spent to publish under. Publishing
+	/// it could overlap another poller that claims the row once the lease lapses, so it is left claimed and
+	/// recovered when the lease lapses.
+	/// </summary>
+	private bool IsClaimLeaseSpent(IOutboxMessage message)
+	{
+		if (message is not ClaimedOutboxMessage { LeaseBudget.IsSpent: true })
+		{
+			return false;
+		}
+
+		LogClaimLeaseSpent(message.MessageId);
+		return true;
 	}
 
 	private static OutboxClaimEvidence ClaimOf(IOutboxMessage message) => message is ClaimedOutboxMessage owned
@@ -798,6 +879,8 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 
 	private async Task<IReadOnlyCollection<IOutboxMessage>> ReserveBatchRecordsAsync(ProcessorTenure tenure, int batchSize, CancellationToken cancellationToken)
 	{
+		// Started before the claim is sent, so the local clock over-counts rather than under-counts the lease used.
+		var leaseBudget = OutboxClaimLeaseBudget.Start(_outboxStore, _timeProvider);
 		var records = await ClaimBatchAsync(tenure, batchSize, cancellationToken).ConfigureAwait(false);
 
 		// Convert OutboundMessage to IOutboxMessage with envelope format support. Pre-size and foreach-add
@@ -812,7 +895,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		}
 		foreach (var (record, claim) in claimed)
 		{
-			outboxMessages.Add(ConvertToOutboxMessageWithEnvelopeSupport(record, claim));
+			outboxMessages.Add(ConvertToOutboxMessageWithEnvelopeSupport(record, claim, leaseBudget));
 		}
 
 		return outboxMessages;
@@ -822,6 +905,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 	{
 		ArgumentNullException.ThrowIfNull(message);
 		if (!tenure.TryAdmit()) { return false; }
+		if (IsClaimLeaseSpent(message)) { return false; }
 
 		// Re-establish this message's originating tenant as ambient for the whole per-message body so the
 		// handler dispatch AND every tenant-aware store mark (sent/failed/dead-lettered) run under the right
@@ -831,7 +915,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		// rather than being passed raw. A raw null CLEARS the ambient, and a cleared ambient is "no tenant
 		// was established" -- which a multi-tenant store fails closed on (TenantRequiredException), aborting
 		// the mark after the handler already ran. An untenanted row is a different state with its own term.
-		using var tenantScope = TenantContextHolder.BeginScope(
+		using var tenantScope = TenantContextHolder.BeginStoredScope(
 			KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId);
 
 		var stopwatch = ValueStopwatch.StartNew();
@@ -997,7 +1081,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		};
 		// Applied releases this acquisition; refusal/unknown acknowledgement never authorizes
 		// a queue copy, retirement, or a second write with released authority.
-		using var tenant = TenantContextHolder.BeginScope(KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId);
+		using var tenant = TenantContextHolder.BeginStoredScope(KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId);
 		await MarkFailedForClaimAsync(tenure, ClaimOf(message).MessageId, ClaimOf(message).ClaimIdentity,
 			evidence.Encode(), attempts, applyBackoff: false, cancellationToken).ConfigureAwait(false);
 	}
@@ -1078,7 +1162,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 			Attempts = attempts, Classification = classification, Reason = reason.ToString(),
 			Error = fault?.Message ?? original.LastError ?? reason.ToString(),
 		};
-		using var tenant = TenantContextHolder.BeginScope(KeyedTenantPartition.FromStoredValue(original.TenantId).TenantId);
+		using var tenant = TenantContextHolder.BeginStoredScope(KeyedTenantPartition.FromStoredValue(original.TenantId).TenantId);
 		try
 		{
 			await MarkFailedForClaimAsync(tenure, ClaimOf(original).MessageId, ClaimOf(original).ClaimIdentity, evidence.Encode(), attempts,
@@ -1107,6 +1191,16 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		{
 			// An unreadable or future-version disposition never grants permission to deliver again.
 			LogDeadLetterRoutingFailed(message.MessageId, new InvalidOperationException("Pending outbox disposition evidence is unreadable or unsupported."));
+			return true;
+		}
+		// A claim counts as a delivery whether or not a failure was ever recorded, so this ceiling catches the
+		// message whose publish takes the process down and is therefore never seen by the MaxAttempts check below.
+		if (message is ClaimedOutboxMessage { DeliveryCount: var deliveries } && deliveries > _options.MaxDeliveryCount)
+		{
+			LogDeliveryCeilingReached(message.MessageId, deliveries, _options.MaxDeliveryCount);
+			await RouteObservedFailureAsync(tenure, message, DeadLetterReason.PoisonMessage,
+				new InvalidOperationException($"Claimed {deliveries} times without completing."), message.Attempts, "Poison",
+				cancellationToken).ConfigureAwait(false);
 			return true;
 		}
 		if (message.Attempts < _options.MaxAttempts)
@@ -1140,7 +1234,7 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 		if (!tenure.TryAdmit()) { return DeadLetterRoutingOutcome.Refused; }
 		// Store-read tenant term: folded through the total conversion so an untenanted row binds the reserved
 		// untenanted term rather than clearing the ambient, which a multi-tenant store fails closed on.
-		using var tenantScope = TenantContextHolder.BeginScope(
+		using var tenantScope = TenantContextHolder.BeginStoredScope(
 			KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId);
 
 		var reasonText = reason switch
@@ -1651,13 +1745,14 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 			async (message, ct) =>
 			{
 				if (!tenure.TryAdmit()) { return; }
+				if (IsClaimLeaseSpent(message)) { return; }
 				// Per-iteration tenant scope: re-establish this message's originating tenant as ambient so the
 				// handler dispatch runs under the right tenant, and (MinimizedWindow) the immediate MarkSentAsync
 				// scopes the store's composite (TenantId, Id) key. Wraps the single iteration only — each message
 				// may carry a different tenant. Store-read tenant term: folded through the total conversion so
 				// an untenanted row binds the reserved untenanted term rather than clearing the ambient,
 				// which a multi-tenant store fails closed on.
-				using var tenantScope = TenantContextHolder.BeginScope(
+				using var tenantScope = TenantContextHolder.BeginStoredScope(
 					KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId);
 
 				if (await ResumePendingDispositionAsync(tenure, message, ct).ConfigureAwait(false))
@@ -2392,4 +2487,12 @@ public sealed partial class OutboxProcessor : IOutboxProcessor
 	[LoggerMessage(OutboxEventId.OutboxMarkSentNotApplied, LogLevel.Warning,
 		"Mark-sent for message {MessageId} was not applied: the store reported {Outcome}. This concerns only this message -- the drain continues with the rest of the batch. The message was delivered; only the record of it did not land, so it becomes claimable again when its reservation ages out.")]
 	private partial void LogMarkSentNotApplied(string messageId, string outcome);
+
+	[LoggerMessage(OutboxEventId.OutboxClaimLeaseSpent, LogLevel.Warning,
+		"Message {MessageId} was left unpublished: too little of its claim lease remained to publish it without risking a concurrent publish by another poller. It is claimed again once the lease lapses.")]
+	private partial void LogClaimLeaseSpent(string messageId);
+
+	[LoggerMessage(OutboxEventId.OutboxDeliveryCeilingReached, LogLevel.Error,
+		"Message {MessageId} was claimed {DeliveryCount} times without completing, more than the configured MaxDeliveryCount of {MaxDeliveryCount}. It is dead-lettered as a poison message instead of being published again.")]
+	private partial void LogDeliveryCeilingReached(string messageId, int deliveryCount, int maxDeliveryCount);
 }

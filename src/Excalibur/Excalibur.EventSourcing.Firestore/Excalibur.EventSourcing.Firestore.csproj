@@ -7,6 +7,7 @@
     <PackageTags>excalibur;eventsourcing;firestore;google-cloud;cloud-native;event-store</PackageTags>
     <!-- AOT: NOT compatible. Google.Cloud.Firestore uses reflection-based attribute mapping for event conversion. -->
     <IsAotCompatible>false</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />
@@ -25,6 +26,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.Firestore.Tests" />
     <InternalsVisibleTo Include="Excalibur.Integration.Tests" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 </Project>

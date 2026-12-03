@@ -230,15 +230,16 @@ public static class SqlServerLeaderElectionBuilderExtensions
 			// optional classifier-accelerated self-demotion (null when none registered → grace-only).
 			var failureClassifier = sp.GetService<IMessageFailureClassifier>();
 			// optional fencing-token provider (null when WithFencingTokens not enabled → no fencing).
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = SqlServerFencingTokenProvider.Select(sp);
 			return new SqlServerLeaderElection(connStr, resolvedLockResource, leOptions, logger, failureClassifier, fencingTokenProvider);
 		});
 
 		// Register keyed telemetry wrapper
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElection>("sqlserver", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<SqlServerLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "SqlServer");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "SqlServer");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("sqlserver"));
@@ -278,6 +279,7 @@ public static class SqlServerLeaderElectionBuilderExtensions
 		ILeaderElectionBuilder builder,
 		Func<IServiceProvider, Func<SqlConnection>> connectionFactory)
 	{
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElectionFactory>("sqlserver", (sp, _) =>
 		{
 			var createConnection = connectionFactory(sp);
@@ -287,9 +289,9 @@ public static class SqlServerLeaderElectionBuilderExtensions
 			var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
 			var electionOptions = sp.GetRequiredService<IOptions<LeaderElectionOptions>>();
 			var failureClassifier = sp.GetService<IMessageFailureClassifier>();
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = SqlServerFencingTokenProvider.Select(sp);
 				var inner = new SqlServerLeaderElectionFactory(connStr, loggerFactory, electionOptions, failureClassifier, fencingTokenProvider);
-			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetService<IMeterFactory>(), "SqlServer");
+			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "SqlServer");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElectionFactory>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElectionFactory>("sqlserver"));

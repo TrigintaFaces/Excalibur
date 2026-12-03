@@ -13,8 +13,8 @@ internal sealed class TransactionalProjectionCoordinator(IProjectionRegistry reg
     public bool Handles(string aggregateType) => Registrations(aggregateType).Length != 0;
 
     public async ValueTask<AppendResult> AppendAsync(IEventStore eventStore, string aggregateId, string aggregateType,
-        IReadOnlyList<IDomainEvent> events, long expectedVersion, Func<StoredEvent, IDomainEvent> deserialize,
-        Func<IDbTransaction, CancellationToken, ValueTask>? stageOutbox, CancellationToken cancellationToken)
+        IReadOnlyList<IDomainEvent> events, IReadOnlyList<EventData> eventData, long expectedVersion,
+        Func<StoredEvent, IDomainEvent> deserialize, Func<IDbTransaction, CancellationToken, ValueTask>? stageOutbox, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -23,7 +23,14 @@ internal sealed class TransactionalProjectionCoordinator(IProjectionRegistry reg
         var registrations = Registrations(aggregateType);
         foreach (var registration in registrations) { registration.ValidateTransactionalStore!(services); }
 
-        return await capability.AppendWithProjectionsAsync(aggregateId, aggregateType, events, expectedVersion,
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (events.Count != eventData.Count)
+        {
+            throw new ArgumentException("Every pending event must have exactly one serialized form.", nameof(eventData));
+        }
+
+        return await capability.AppendWithProjectionsAsync(aggregateId, aggregateType, eventData, expectedVersion,
             async (transaction, token) =>
             {
                 var replay = new List<IDomainEvent>(transaction.History.Count + events.Count);

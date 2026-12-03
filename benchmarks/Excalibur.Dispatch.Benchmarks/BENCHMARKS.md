@@ -16,22 +16,41 @@ available default-config cases is not evidence that an unfiltered invocation ran
 the entire suite. CLI jobs can also add to attribute-defined jobs: inspect the
 expanded selection instead of assuming `--job short` shortens every selected job.
 
+> **Measure through `dotnet run --configuration Release`, not `dotnet build` followed by invoking the
+> built assembly.** Measured 2 December 2026: `dotnet build -c Release` from this directory produced the
+> framework ProjectReferences in their `bin/Debug` output, and the benchmark host then loaded those. The
+> framework under test was unoptimized and every timing and allocation figure from that run was invalid.
+> Nothing in the run announced it — discovery succeeded, 690 cases were enumerated, every filter resolved
+> 1:1, and all three processes completed with exit 0.
+>
+> **A positive control cannot catch this, because it validates the instrument rather than the subject.**
+> Verify the subject by hash before trusting any figure, and refuse to measure when it does not match:
+>
+> ```powershell
+> $a = (Get-FileHash bin/Release/net10.0/Excalibur.Dispatch.dll -Algorithm SHA256).Hash
+> $b = (Get-FileHash ../../src/Dispatch/Excalibur.Dispatch/bin/Release/net10.0/Excalibur.Dispatch.dll -Algorithm SHA256).Hash
+> if ($a -ne $b) { throw "Benchmark host is not bound to the Release framework build; refusing to measure." }
+> ```
+
 ```powershell
 Push-Location benchmarks/Excalibur.Dispatch.Benchmarks
 try {
-    dotnet build -c Release -m:1 -p:BuildExamplesAndTests=true -p:UseSharedCompilation=false -nodeReuse:false
-    if ($LASTEXITCODE -ne 0) { throw "Benchmark build failed." }
-    dotnet bin/Release/net10.0/Excalibur.Dispatch.Benchmarks.dll --list flat
+    $proj = "Excalibur.Dispatch.Benchmarks.csproj"
+    dotnet run --project $proj --configuration Release -- --list flat
     if ($LASTEXITCODE -ne 0) { throw "Benchmark discovery failed." }
     $runId = [Guid]::NewGuid().ToString("N")
     $artifacts = "BenchmarkDotNet.Artifacts/notification-$runId"
-    dotnet bin/Release/net10.0/Excalibur.Dispatch.Benchmarks.dll --filter "Excalibur.Dispatch.Benchmarks.Comparative.MediatRWarmPathComparisonBenchmarks.Dispatch_NotificationMultipleHandlers" --exporters fulljson --artifacts $artifacts
+    dotnet run --project $proj --configuration Release -- --filter "Excalibur.Dispatch.Benchmarks.Comparative.MediatRWarmPathComparisonBenchmarks.Dispatch_NotificationMultipleHandlers" --exporters fulljson --artifacts $artifacts
     if ($LASTEXITCODE -ne 0) { throw "Benchmark process failed; preserve its artifacts." }
 }
 finally {
     Pop-Location
 }
 ```
+
+Record the proof sheet for any run whose figures reach documentation: environment, binary hashes, exact
+commands and every per-process observation, committed alongside the reports. See
+`benchmarks/baselines/net10.0/dispatch-local-overhead-20261202/README.md` for the shape.
 
 The example measures the original managed WarmPath fixture with three empty
 notification handlers. It does not measure actual NativeAOT, cold start, broker
@@ -76,6 +95,34 @@ The repository matrix runners select fixture families and record their own
 configuration. `CiSmoke` is a selection subset, not a promise of `Job.Dry` duration.
 CLI job selections can add jobs alongside attribute-defined jobs; discover the
 resulting population before estimating coverage or runtime.
+
+## Native AOT numbers come from a published native probe, not from this project
+
+This project runs under the managed JIT (`RuntimeFeature.IsDynamicCodeSupported` is true in every job) and
+references competitor frameworks that cannot be published ahead-of-time, so no benchmark here measures the
+Native AOT dispatch path, whatever its class name. Every Native AOT figure is taken from
+`tests/harnesses/TypedDispatchAotProbe`, which has no competitor references and refuses to run its checks
+unless dynamic code is disabled:
+
+```powershell
+dotnet publish tests/harnesses/TypedDispatchAotProbe/TypedDispatchAotProbe.csproj -c Release -r win-x64 -p:BuildExamplesAndTests=true -o artifacts/typed-dispatch-aot
+./artifacts/typed-dispatch-aot/TypedDispatchAotProbe.exe                 # checks: generated typed plan only
+./artifacts/typed-dispatch-aot/TypedDispatchAotProbe.exe --measure-only  # numbers, shipped invoker
+# the same project under the JIT, for comparison:
+dotnet publish tests/harnesses/TypedDispatchAotProbe/TypedDispatchAotProbe.csproj -c Release -r win-x64 -p:BuildExamplesAndTests=true -p:PublishAot=false -o artifacts/typed-dispatch-jit
+```
+
+Measured 2026-11-25, Windows 11 x64, .NET 10, three runs each on a loaded machine (other builds were
+running), typed query dispatch:
+
+| | Native AOT | JIT (same project) |
+|---|---:|---:|
+| Bytes allocated per dispatch | 264 | 264 |
+| Mean per dispatch, one loop of 10,000 after 1,000 warm-up | 293–332 ns | 2,280–2,995 ns |
+| `Main` to first completed dispatch | 3.5–6.9 ms | 173–365 ms |
+
+The JIT timing loop is short enough to run largely before tiered compilation reaches optimized code, so it
+describes a cold process, not steady-state JIT throughput; use the managed BenchmarkDotNet jobs above for that.
 
 ## Historical targets
 

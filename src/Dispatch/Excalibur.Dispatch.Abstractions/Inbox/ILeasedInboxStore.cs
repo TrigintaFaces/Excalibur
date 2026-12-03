@@ -19,9 +19,10 @@ namespace Excalibur.Dispatch;
 /// inexpressible.
 /// </para>
 /// <para>
-/// <b>A claim is a term.</b> Acquisition returns a <see cref="LeaseToken"/>, and every later write
-/// carries it as a predicate the store enforces inside its own atomic step. A caller whose lease has
-/// lapsed therefore cannot alter or finalize the record of the caller that replaced it: it presents the
+/// <b>A claim is a term.</b> Acquisition returns a <see cref="LeaseToken"/>, and the failure write carries
+/// it as a predicate the store enforces inside its own atomic step. Completion does not: the processed
+/// mark is recorded by whoever finishes (see <see cref="CompleteAsync"/>). A caller whose lease has
+/// lapsed therefore cannot fail the record of the caller that replaced it: it presents the
 /// term of the lease it lost, which matches no row. This is why the protocol does not rely on a status
 /// predicate — at the instant of the bad write the entry is legitimately
 /// <see cref="InboxStatus.Processing"/>, its successor's, so status protects the terminal <i>state</i>
@@ -85,17 +86,21 @@ public interface ILeasedInboxStore
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Finalizes a leased message as terminal <see cref="InboxStatus.Processed"/>, but only while
-	/// <paramref name="lease"/> is still the entry's current term.
+	/// Finalizes a leased message as terminal <see cref="InboxStatus.Processed"/>.
 	/// </summary>
+	/// <remarks>
+	/// Not fenced by <paramref name="lease"/>: the handler's effects happened whoever holds the lease now, so
+	/// the processed mark is recorded by whoever finishes, including a caller whose lease lapsed and was
+	/// reclaimed, and it is never undone. The write clears the lease term, so a successor's later
+	/// <see cref="FailAsync"/> matches nothing and cannot clear the mark.
+	/// </remarks>
 	/// <param name="messageId">The unique identifier of the message.</param>
 	/// <param name="handlerType">The fully qualified type name of the handler processing the message.</param>
 	/// <param name="lease">The term returned by <see cref="TryAcquireLeaseAsync"/>.</param>
 	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
 	/// <returns>
-	/// <see langword="true"/> if the caller still held the lease and the entry is now terminal;
-	/// <see langword="false"/> if the lease had lapsed and been reclaimed, or the entry no longer exists —
-	/// in which case the caller has lost its term and MUST NOT treat the message as finalized by it.
+	/// <see langword="true"/> if the entry is now <see cref="InboxStatus.Processed"/>, whether by this call or
+	/// an earlier one; <see langword="false"/> if no entry exists.
 	/// </returns>
 	/// <exception cref="ArgumentException">Thrown when <paramref name="messageId"/> or <paramref name="handlerType"/> is null or empty.</exception>
 	ValueTask<bool> CompleteAsync(

@@ -10,6 +10,7 @@ using Excalibur.Data.Sharding;
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.EventSourcing.SqlServer;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -28,45 +29,24 @@ namespace Excalibur.Integration.Tests.Sharding;
 [Trait("Category", "Integration")]
 [Trait("Database", "SqlServer")]
 [Trait("Component", "Sharding")]
+[Trait("Pattern", "Regression")]
 [SuppressMessage("Design", "CA1506", Justification = "Integration test requires multiple dependencies")]
 public sealed class TenantShardIntegrationShould : IAsyncLifetime
 {
 	private MsSqlContainer? _container;
 	private string? _baseConnectionString;
-	private bool _dockerAvailable;
-	private Exception? _unavailableCause;
-
-	/// <summary>Appends the captured startup cause to a skip reason, so the log says WHY.</summary>
-	private string SkipReason(string reason) =>
-		_unavailableCause is null ? reason : reason + " Cause: " + _unavailableCause.GetType().Name + ": " + _unavailableCause.Message;
-
 	public async ValueTask InitializeAsync()
 	{
-		try
-		{
-			_container = new MsSqlBuilder()
-				.WithBoundedMemory()
-				.WithImage(TestContainerImages.SqlServer2022)
-				.Build();
-
-			await _container.StartAsync().ConfigureAwait(false);
-			_baseConnectionString = _container.GetConnectionString();
-			_dockerAvailable = true;
-
-			await CreateDatabaseAsync("ShardA").ConfigureAwait(false);
-			await CreateDatabaseAsync("ShardB").ConfigureAwait(false);
-
-			await InitializeEventStoreSchemaAsync("ShardA").ConfigureAwait(false);
-			await InitializeEventStoreSchemaAsync("ShardB").ConfigureAwait(false);
-		}
-		catch (Exception ex)
-		{
-			// Preserve the cause. Reporting every startup failure as "infrastructure unavailable"
-			// makes a fixable fault -- an image pull, a port collision, a schema-init error --
-			// indistinguishable from an absent daemon, and undiagnosable from the CI log.
-			_unavailableCause = ex;
-			_dockerAvailable = false;
-		}
+		_container = new MsSqlBuilder()
+			.WithBoundedMemory()
+			.WithImage(TestContainerImages.SqlServer2022)
+			.Build();
+		await _container.StartAsync().ConfigureAwait(false);
+		_baseConnectionString = _container.GetConnectionString();
+		await CreateDatabaseAsync("ShardA").ConfigureAwait(false);
+		await CreateDatabaseAsync("ShardB").ConfigureAwait(false);
+		await InitializeEventStoreSchemaAsync("ShardA").ConfigureAwait(false);
+		await InitializeEventStoreSchemaAsync("ShardB").ConfigureAwait(false);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -88,7 +68,6 @@ public sealed class TenantShardIntegrationShould : IAsyncLifetime
 	[Fact]
 	public async Task IsolateEventsBetweenTenantShards()
 	{
-		Assert.SkipWhen(!_dockerAvailable, SkipReason("[infrastructure-unavailable] the shard databases (Docker) is not available, so this fact did NOT execute. It is reported skipped, never passed: a test that returns early on missing infrastructure is satisfied by doing nothing."));
 
 		// Arrange -- two SQL Server databases as two shards
 		var shardAConn = GetShardConnectionString("ShardA");
@@ -130,7 +109,6 @@ public sealed class TenantShardIntegrationShould : IAsyncLifetime
 	[Fact]
 	public async Task ResolverCachesStorePerShard()
 	{
-		Assert.SkipWhen(!_dockerAvailable, SkipReason("[infrastructure-unavailable] the shard databases (Docker) is not available, so this fact did NOT execute. It is reported skipped, never passed: a test that returns early on missing infrastructure is satisfied by doing nothing."));
 
 		// Arrange
 		var shardAConn = GetShardConnectionString("ShardA");
@@ -159,7 +137,6 @@ public sealed class TenantShardIntegrationShould : IAsyncLifetime
 	[Fact]
 	public async Task MultipleAppendsThenLoadReturnsAllEvents()
 	{
-		Assert.SkipWhen(!_dockerAvailable, SkipReason("[infrastructure-unavailable] the shard databases (Docker) is not available, so this fact did NOT execute. It is reported skipped, never passed: a test that returns early on missing infrastructure is satisfied by doing nothing."));
 
 		// Arrange
 		var shardAConn = GetShardConnectionString("ShardA");
@@ -186,7 +163,6 @@ public sealed class TenantShardIntegrationShould : IAsyncLifetime
 	[Fact]
 	public void ThrowForUnknownTenantWithNoDefault()
 	{
-		Assert.SkipWhen(!_dockerAvailable, SkipReason("[infrastructure-unavailable] the shard databases (Docker) is not available, so this fact did NOT execute. It is reported skipped, never passed: a test that returns early on missing infrastructure is satisfied by doing nothing."));
 
 		var shardMap = new TestShardMap(new Dictionary<string, ShardInfo>
 		{
@@ -227,48 +203,8 @@ public sealed class TenantShardIntegrationShould : IAsyncLifetime
 		await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 	}
 
-	private async Task InitializeEventStoreSchemaAsync(string databaseName)
-	{
-		var connString = GetShardConnectionString(databaseName);
-		await using var connection = new SqlConnection(connString);
-		await connection.OpenAsync().ConfigureAwait(false);
-		await using var command = connection.CreateCommand();
-		command.CommandText = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEvents' AND xtype='U')
-			CREATE TABLE EventStoreEvents (
-				Position BIGINT NOT NULL PRIMARY KEY,
-				EventId NVARCHAR(255) NOT NULL UNIQUE,
-				AggregateId NVARCHAR(255) NOT NULL,
-				AggregateType NVARCHAR(255) NOT NULL,
-				EventType NVARCHAR(500) NOT NULL,
-				-- Nullable, matching shipped 001: erasure tombstones an event by setting EventData
-				-- to NULL. A fixture that restates this column NOT NULL drifts from the schema the
-				-- package ships and would reject any erase exercised against it.
-				EventData VARBINARY(MAX) NULL,
-				Metadata VARBINARY(MAX) NULL,
-				Version BIGINT NOT NULL,
-				Timestamp DATETIMEOFFSET NOT NULL,
-				-- Set when the payload has been moved to cold storage; the row and its position stay.
-				ArchivedAt DATETIMEOFFSET NULL,
-				TenantId NVARCHAR(255) NULL,
-				INDEX IX_EventStoreEvents_Aggregate (AggregateId, AggregateType, Version)
-			)
-
-			
-			-- The store allocates Position from this counter row inside the appending transaction
-			-- rather than from an IDENTITY, so an aborted append burns no position and the
-			-- committed stream stays contiguous. Mirrors shipped 001.
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEventsPosition' AND xtype='U')
-			CREATE TABLE EventStoreEventsPosition (
-				Id TINYINT NOT NULL PRIMARY KEY CHECK (Id = 1),
-				Value BIGINT NOT NULL
-			);
-			IF NOT EXISTS (SELECT 1 FROM EventStoreEventsPosition WHERE Id = 1)
-			INSERT INTO EventStoreEventsPosition (Id, Value)
-			SELECT 1, ISNULL((SELECT MAX(Position) FROM EventStoreEvents), 0);
-			""";
-		await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-	}
+	private Task InitializeEventStoreSchemaAsync(string databaseName) =>
+		ShippedEventStoreSchema.EnsureCreatedAsync(GetShardConnectionString(databaseName), TestContext.Current.CancellationToken);
 
 	#endregion
 

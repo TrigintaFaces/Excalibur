@@ -5,6 +5,7 @@ using Excalibur.A3.Authorization;
 using Excalibur.A3.Authorization.Grants;
 using Excalibur.A3.Governance.OrphanedAccess;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,8 +16,9 @@ namespace Excalibur.A3.Governance;
 /// via <see cref="IActivityGroupGrantStore"/> and checks each user's status via
 /// <see cref="IUserStatusProvider"/>.
 /// </summary>
+/// <remarks>A singleton over a scoped grant store: each scan resolves the store in a scope of its own.</remarks>
 internal sealed partial class DefaultOrphanedAccessDetector(
-	IGrantStore grantStore,
+	IServiceScopeFactory scopeFactory,
 	IUserStatusProvider userStatusProvider,
 	IOptions<OrphanedAccessOptions> options,
 	ILogger<DefaultOrphanedAccessDetector> logger) : IOrphanedAccessDetector
@@ -26,10 +28,23 @@ internal sealed partial class DefaultOrphanedAccessDetector(
 		string? tenantId,
 		CancellationToken cancellationToken)
 	{
+		var scope = scopeFactory.CreateAsyncScope();
+		await using (scope.ConfigureAwait(false))
+		{
+			return await DetectAsync(scope.ServiceProvider.GetRequiredService<IGrantStore>(), tenantId, cancellationToken)
+				.ConfigureAwait(false);
+		}
+	}
+
+	private async Task<OrphanedAccessReport> DetectAsync(
+		IGrantStore grantStore,
+		string? tenantId,
+		CancellationToken cancellationToken)
+	{
 		var opts = options.Value;
 
 		// Get all distinct user IDs across grant types
-		var userIds = await GetDistinctUserIdsAsync(cancellationToken).ConfigureAwait(false);
+		var userIds = await GetDistinctUserIdsAsync(grantStore, cancellationToken).ConfigureAwait(false);
 
 		LogScanStarted(logger, userIds.Count, tenantId);
 
@@ -133,7 +148,8 @@ internal sealed partial class DefaultOrphanedAccessDetector(
 		}
 	}
 
-	private async Task<IReadOnlyList<string>> GetDistinctUserIdsAsync(
+	private static async Task<IReadOnlyList<string>> GetDistinctUserIdsAsync(
+		IGrantStore grantStore,
 		CancellationToken cancellationToken)
 	{
 		if (grantStore.GetService(typeof(IActivityGroupGrantStore)) is not IActivityGroupGrantStore activityGroupGrantStore)

@@ -78,7 +78,7 @@ public sealed class GrantAndRoleRehydrationShould
 			.Returns(new List<StoredEvent> { ToStoredEvent(serializer, otherAdded, otherGrantId, "Grant", 0) });
 
 		var repository = new EventSourcedRepository<Grant>(
-			eventStore, serializer, Grant.Create, Options.Create(new EventSourcedRepositoryOptions()));
+			eventStore, serializer, Grant.Create, Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		var result = await repository.GetByIdAsync(grantId, CancellationToken.None);
 
@@ -142,7 +142,7 @@ public sealed class GrantAndRoleRehydrationShould
 			.Returns(new List<StoredEvent> { ToStoredEvent(serializer, otherCreated, otherRoleId, "Role", 0) });
 
 		var repository = new EventSourcedRepository<Role>(
-			eventStore, serializer, Role.Create, Options.Create(new EventSourcedRepositoryOptions()));
+			eventStore, serializer, Role.Create, Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		var result = await repository.GetByIdAsync(roleId, CancellationToken.None);
 

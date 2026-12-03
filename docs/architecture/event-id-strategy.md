@@ -52,7 +52,8 @@ These ranges were originally reserved for remapping packages with duplicate Even
 
 | Range | Status |
 |-------|--------|
-| 2800-2999 | Available for future use |
+| 2800-2819 | Excalibur.Dispatch.AgentTools | Tool outcome, caller resolution, omitted result (2800-2806) |
+| 2820-2999 | Available for future use |
 
 **Resolved Remappings:**
 

@@ -52,22 +52,22 @@ The source generator discovers handlers at compile time. Mark each handler:
 using Excalibur.Dispatch;
 
 // Before: handler discovered via assembly scanning (reflection)
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-        => Task.CompletedTask;
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
+        => ValueTask.CompletedTask;
 }
 
 // After: handler discovered at compile time (AOT-safe)
 [AutoRegister]
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-        => Task.CompletedTask;
+    public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
+        => ValueTask.CompletedTask;
 }
 ```
 
-The source generator produces `PrecompiledHandlerRegistry` with switch-based resolution -- no `Type.GetType()`, no assembly scanning.
+The source generator registers a typed invoker for every discovered handler (`PrecompiledDirectActionDispatch`) and emits `AddDiscoveredHandlers()` -- no `Type.GetType()`, no assembly scanning.
 
 ## Step 3: Register Generated Services
 
@@ -173,7 +173,7 @@ Not all packages are AOT-compatible. Check the [AOT Compatibility Matrix](aot-co
 | Reflection-Based | AOT-Safe Alternative |
 |------------------|---------------------|
 | `JsonEventSerializer` (default) | `AotJsonEventSerializer` (opt in with `AddAotEventSerializer(...)`) |
-| Assembly-scanned handler discovery | `[AutoRegister]` + `PrecompiledHandlerRegistry` |
+| Assembly-scanned handler discovery | `AddDiscoveredHandlers()` or `[AutoRegister]` |
 | `ResultFactoryCache` (reflection) | `ResultFactoryRegistry` (source-generated) |
 | `Type.GetType()` for deserialization | `TypeResolver` + `EventStoreTypeMap` (source-generated) |
 | Runtime `Expression.Lambda` invokers | Source-generated `HandlerInvoker` dispatch |

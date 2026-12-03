@@ -31,7 +31,7 @@ public sealed class RolePermissionResolverShould : UnitTestBase
 		{
 			PermissionCacheDurationSeconds = 300,
 		});
-		_sut = new RolePermissionResolver(_roleStore, _activityGroupStore, roleOptions, NullLogger<RolePermissionResolver>.Instance);
+		_sut = new RolePermissionResolver(RoleScopes(_roleStore, _activityGroupStore), roleOptions, NullLogger<RolePermissionResolver>.Instance);
 	}
 
 	private static RoleSummary MakeRole(
@@ -142,6 +142,30 @@ public sealed class RolePermissionResolverShould : UnitTestBase
 	#region Caching
 
 	[Fact]
+	public async Task CacheAgainOnceExpiredEntriesFillTheBoundedCache()
+	{
+		// The cache is bounded at 1024 entries and skips caching when full. Expired entries must give their slots
+		// back: otherwise, after 1024 distinct (tenant, role) keys have ever been seen, nothing is cached again.
+		var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UnixEpoch);
+		var resolver = new RolePermissionResolver(RoleScopes(_roleStore, _activityGroupStore),
+			Microsoft.Extensions.Options.Options.Create(new RoleOptions { PermissionCacheDurationSeconds = 60 }),
+			NullLogger<RolePermissionResolver>.Instance, clock);
+		A.CallTo(() => _roleStore.GetRoleAsync(A<string>._, A<CancellationToken>._))
+			.ReturnsLazily((string name, CancellationToken _) => Task.FromResult<RoleSummary?>(MakeRole(name, [], ["Read"])));
+		for (var i = 0; i < 1024; i++)
+		{
+			_ = await resolver.ResolveRolePermissionsAsync($"tenant-{i}", "Reader", CancellationToken.None);
+		}
+
+		clock.Advance(TimeSpan.FromMinutes(2));
+		Fake.ClearRecordedCalls(_roleStore);
+		_ = await resolver.ResolveRolePermissionsAsync(TenantId, "Fresh", CancellationToken.None);
+		_ = await resolver.ResolveRolePermissionsAsync(TenantId, "Fresh", CancellationToken.None);
+
+		A.CallTo(() => _roleStore.GetRoleAsync("Fresh", A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+	}
+
+	[Fact]
 	public async Task CacheResolvedPermissions()
 	{
 		A.CallTo(() => _roleStore.GetRoleAsync("Admin", A<CancellationToken>._))
@@ -165,7 +189,7 @@ public sealed class RolePermissionResolverShould : UnitTestBase
 		{
 			PermissionCacheDurationSeconds = 0,
 		});
-		var resolver = new RolePermissionResolver(_roleStore, _activityGroupStore, roleOptions, NullLogger<RolePermissionResolver>.Instance);
+		var resolver = new RolePermissionResolver(RoleScopes(_roleStore, _activityGroupStore), roleOptions, NullLogger<RolePermissionResolver>.Instance);
 
 		A.CallTo(() => _roleStore.GetRoleAsync("Admin", A<CancellationToken>._))
 			.Returns(MakeRole("Admin", [], ["ExportData"]));
@@ -248,7 +272,7 @@ public sealed class RolePermissionResolverShould : UnitTestBase
 			PermissionCacheDurationSeconds = 0,
 			MaxHierarchyDepth = 2,
 		});
-		var resolver = new RolePermissionResolver(_roleStore, _activityGroupStore, roleOptions,
+		var resolver = new RolePermissionResolver(RoleScopes(_roleStore, _activityGroupStore), roleOptions,
 			NullLogger<RolePermissionResolver>.Instance);
 
 		A.CallTo(() => _roleStore.GetRoleAsync("Level0", A<CancellationToken>._))
@@ -348,4 +372,8 @@ public sealed class RolePermissionResolverShould : UnitTestBase
 	}
 
 	#endregion
+
+	private static IServiceScopeFactory RoleScopes(IRoleStore roleStore, IActivityGroupStore activityGroupStore) =>
+		new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddSingleton(roleStore).AddSingleton(activityGroupStore).BuildServiceProvider()
+			.GetRequiredService<IServiceScopeFactory>();
 }

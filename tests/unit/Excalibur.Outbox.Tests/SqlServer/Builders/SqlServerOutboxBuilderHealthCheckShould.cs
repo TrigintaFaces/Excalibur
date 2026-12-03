@@ -115,7 +115,7 @@ public sealed class SqlServerOutboxBuilderHealthCheckShould
     public void EnableHealthChecks_ReturnBuilderForChaining()
     {
         var services = new ServiceCollection();
-        ISqlServerOutboxBuilder? chainResult = null;
+        SqlServerOutboxBuilder? chainResult = null;
 
         services.AddExcaliburOutbox(outbox =>
         {

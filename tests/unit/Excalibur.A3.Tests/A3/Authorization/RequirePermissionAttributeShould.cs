@@ -58,7 +58,6 @@ public sealed class RequirePermissionAttributeShould
 
 		// Assert
 		attr.ResourceTypes.ShouldBeNull();
-		attr.ResourceIdProperty.ShouldBeNull();
 		attr.When.ShouldBeNull();
 	}
 
@@ -73,7 +72,6 @@ public sealed class RequirePermissionAttributeShould
 		var attr = new RequirePermissionAttribute("orders.update")
 		{
 			ResourceTypes = ["Order", "LineItem"],
-			ResourceIdProperty = "OrderId",
 			When = "Order.Status != 'Completed'"
 		};
 
@@ -82,7 +80,6 @@ public sealed class RequirePermissionAttributeShould
 		_ = attr.ResourceTypes.ShouldNotBeNull();
 		attr.ResourceTypes.ShouldContain("Order");
 		attr.ResourceTypes.ShouldContain("LineItem");
-		attr.ResourceIdProperty.ShouldBe("OrderId");
 		attr.When.ShouldBe("Order.Status != 'Completed'");
 	}
 

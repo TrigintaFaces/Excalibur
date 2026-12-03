@@ -108,7 +108,7 @@ public sealed class VerificationScenarioTests
 
 		var exception = await Record.ExceptionAsync(() =>
 			dispatcher.DispatchAsync<ValidatedCreateOrderCommand, Guid>(
-				invalidCommand, context, CancellationToken.None));
+				invalidCommand, context, CancellationToken.None).AsTask());
 
 		// Assert -- the dispatch pipeline's own validation exception, not the DataAnnotations one. The
 		// distinction is consumer-visible: only this type carries a 400 status and the per-property error
@@ -166,7 +166,7 @@ public sealed class VerificationScenarioTests
 		RetryTrackingHandler.ShouldFailCount = 0; // Don't fail, just track calls
 		var exception = await Record.ExceptionAsync(() =>
 			dispatcher.DispatchAsync<RetryTrackingCommand, string>(
-				command, context, CancellationToken.None));
+				command, context, CancellationToken.None).AsTask());
 
 		// Assert -- handler was invoked through the resilience pipeline
 		exception.ShouldBeNull();
@@ -471,7 +471,7 @@ public sealed class ValidatedCreateOrderHandler : IActionHandler<ValidatedCreate
 		_repository = repository;
 	}
 
-	public async Task<Guid> HandleAsync(ValidatedCreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(ValidatedCreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var orderId = Guid.NewGuid();
 		var order = new PipelineOrderAggregate();
@@ -504,7 +504,7 @@ public sealed class RetryTrackingHandler : IActionHandler<RetryTrackingCommand, 
 	public static int ShouldFailCount;
 #pragma warning restore CA2211
 
-	public Task<string> HandleAsync(RetryTrackingCommand action, CancellationToken cancellationToken)
+	public ValueTask<string> HandleAsync(RetryTrackingCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var currentCall = Interlocked.Increment(ref CallCount);
 
@@ -514,6 +514,6 @@ public sealed class RetryTrackingHandler : IActionHandler<RetryTrackingCommand, 
 				$"Simulated transient failure (call {currentCall} of {ShouldFailCount} planned failures)");
 		}
 
-		return Task.FromResult($"Success on call {currentCall}");
+		return ValueTask.FromResult($"Success on call {currentCall}");
 	}
 }

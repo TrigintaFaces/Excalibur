@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
@@ -41,16 +42,23 @@ public static class GcsColdEventStoreExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
+	/// <remarks>
+	/// This provider is not supported in a Native AOT application. The Google Cloud Storage client library
+	/// builds every request by reflecting over the request object, so a native executable sends requests with
+	/// their parameters missing. The two attributes below report that when the application is built, and on a
+	/// host without dynamic code this method throws rather than registering a store that fails on first use.
+	/// The Amazon S3 and Azure Blob cold event stores are the providers to use in a Native AOT application.
+	/// </remarks>
+	/// <exception cref="PlatformNotSupportedException">The application is running without dynamic code (Native AOT).</exception>
+	[RequiresUnreferencedCode(GcsAheadOfTimeSupport.Message)]
+	[RequiresDynamicCode(GcsAheadOfTimeSupport.Message)]
 	public static IEventSourcingBuilder UseGcsColdEventStore(
 		this IEventSourcingBuilder builder,
 		Action<IEventSourcingGcsBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
+		GcsAheadOfTimeSupport.ThrowIfUnsupported(RuntimeFeature.IsDynamicCodeSupported);
 
 		var gcsBuilder = new EventSourcingGcsBuilder();
 		configure(gcsBuilder);
@@ -60,10 +68,8 @@ public static class GcsColdEventStoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
+	[RequiresUnreferencedCode(GcsAheadOfTimeSupport.Message)]
+	[RequiresDynamicCode(GcsAheadOfTimeSupport.Message)]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		EventSourcingGcsBuilder gcsBuilder)

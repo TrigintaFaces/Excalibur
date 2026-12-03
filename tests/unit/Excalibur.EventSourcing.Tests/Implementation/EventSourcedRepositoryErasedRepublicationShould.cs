@@ -74,7 +74,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 		var transaction = A.Fake<IDbTransaction>();
 		var staged = false;
 		A.CallTo(() => store.AppendWithOutboxStagingAsync(
-			A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._,
+			A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._,
 			A<Func<IDbTransaction, CancellationToken, ValueTask>>._, A<CancellationToken>._))
 			.ReturnsLazily(async call =>
 			{
@@ -96,7 +96,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 
 		staged.ShouldBeTrue("uncertainty can arise after the staging callback has run");
 		aggregate.GetUncommittedEvents().ShouldBe(pending);
-		A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 		A.CallTo(() => outbox.StageMessageAsync(A<OutboundMessage>._, A<CancellationToken>._)).MustNotHaveHappened();
 		A.CallTo(() => broker.NotifyAsync(A<IReadOnlyList<IDomainEvent>>._, A<EventNotificationContext>._))
@@ -107,7 +107,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 	public async Task PreservePendingIdentityAndRefuseEffectsForUnknownAppendOutcome()
 	{
 		var store = A.Fake<IEventStore>();
-		A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+		A.CallTo(() => store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.ReturnsLazily(() => new ValueTask<AppendResult>(AppendResult.CreateUnknown("commit acknowledgement unavailable")));
 		var outbox = A.Fake<IOutboxStore>();
 		var broker = A.Fake<IEventNotificationBroker>();
@@ -244,7 +244,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 	[Fact]
 	public async Task Still_stage_and_notify_on_a_recognised_retry_when_the_stream_was_not_erased()
 	{
-		// Arrange — identical to the probe arm, minus the erasure.
+		// A durable append exists, but no outbox submission has yet been accepted.
 		var store = new InMemoryEventStore(UntenantedContext.Instance);
 		var aggregateId = $"agg-{Guid.NewGuid():N}";
 		var eventId = Guid.NewGuid().ToString();
@@ -255,19 +255,18 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 
 		var first = new ErasureOutboxAggregate(aggregateId);
 		first.DoWork("order-placed", eventId);
-		await repository.SaveAsync(first, CancellationToken.None).ConfigureAwait(false);
+		(await store.AppendAsync(aggregateId, AggregateType, first.GetUncommittedEvents(), -1, CancellationToken.None)).Success.ShouldBeTrue();
 
 		Fake.ClearRecordedCalls(outboxStore);
 		Fake.ClearRecordedCalls(broker);
 
-		var retry = new ErasureOutboxAggregate(aggregateId);
-		retry.DoWork("order-placed", eventId);
+		var retry = first; // Reuse the exact events; do not manufacture a new accepted submission.
 
 		// Act
 		await Should.NotThrowAsync(
 			() => repository.SaveAsync(retry, CancellationToken.None)).ConfigureAwait(false);
 
-		// Assert — the recognised retry behaves exactly as it did before the guard existed.
+		// The erasure guard permits this first publication of the recognized, non-erased append.
 		A.CallTo(() => outboxStore.StageMessageAsync(A<OutboundMessage>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 		A.CallTo(() => broker.NotifyAsync(
@@ -339,7 +338,9 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 			{
 				OutboxStagingStrategy = OutboxStagingStrategy.Transactional
 			}),
-			outboxStore: outboxStore,
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore),
+			outboxPayloadSerializer: A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>(),
+			tenantContext: TestTenantContext.SingleTenantDefault,
 			eventNotificationBroker: broker,
 			transactionalOutboxWriter: transactionalWriter);
 
@@ -368,12 +369,12 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 			_inner.LoadAsync(aggregateId, aggregateType, fromVersion, cancellationToken);
 
 		public ValueTask<AppendResult> AppendAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events,
 			long expectedVersion, CancellationToken cancellationToken) =>
 			_inner.AppendAsync(aggregateId, aggregateType, events, expectedVersion, cancellationToken);
 
 		public async ValueTask<AppendResult> AppendWithOutboxStagingAsync(
-			string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events,
+			string aggregateId, string aggregateType, IEnumerable<EventData> events,
 			long expectedVersion, Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)
 		{
@@ -405,7 +406,9 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 			{
 				OutboxStagingStrategy = OutboxStagingStrategy.EventuallyConsistent
 			}),
-			outboxStore: outboxStore,
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore),
+			outboxPayloadSerializer: A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>(),
+			tenantContext: TestTenantContext.SingleTenantDefault,
 			eventNotificationBroker: broker);
 
 	[MessageName("Test.Es.ErasureRepublicationIntegrationEvent")]
@@ -414,6 +417,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
+	[MessageName("ErasureOutboxAggregate")]
 	internal sealed class ErasureOutboxAggregate : AggregateRoot
 	{
 		public ErasureOutboxAggregate() { }

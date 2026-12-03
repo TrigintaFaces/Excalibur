@@ -29,9 +29,20 @@ public static class EncryptionServiceCollectionExtensions
 	/// <returns>The service collection for chaining.</returns>
 	/// <example>
 	/// <code>
+	/// // The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed
+	/// // over it. A host with none does not start -- the key-durability gate runs under
+	/// // ValidateOnStart and refuses, because key material that dies with the process orphans every
+	/// // value encrypted under it while each encrypt call still reports success.
+	/// services.AddAzureKeyVaultKeyManagement(options =>
+	///     options.VaultUri = new Uri("https://your-vault.vault.azure.net/"));
 	/// services.AddEncryption(encryption => encryption
-	///     .UseKeyManagement&lt;AesGcmEncryptionProvider&gt;("aes-gcm-primary")
 	///     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
+	///
+	/// // Development only: UseInMemoryKeyManagement sets the explicit volatile opt-in the gate
+	/// // requires, so this starts -- and loses every key when the process exits.
+	/// services.AddEncryption(encryption => encryption
+	///     .UseInMemoryKeyManagement("dev")
+	///     .SetAsPrimary("dev"));
 	/// </code>
 	/// </example>
 	public static IServiceCollection AddEncryption(

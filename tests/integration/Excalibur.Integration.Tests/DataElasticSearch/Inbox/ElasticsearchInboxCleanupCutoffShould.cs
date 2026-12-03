@@ -40,14 +40,18 @@ public sealed class ElasticsearchInboxCleanupCutoffShould(ElasticsearchContainer
 			NewDoc("recent-2", now.AddDays(-1)),
 		};
 
-		await IndexDocumentsAsync(customIndex, documents).ConfigureAwait(false);
-		(await SearchDocumentsAsync<InboxTestDoc>(customIndex).ConfigureAwait(false)).Count.ShouldBe(5);
-
 		var store = new ElasticsearchInboxStore(
 			Client,
 			Options.Create(new ElasticsearchInboxOptions { IndexName = customIndex }),
 			LoggerFactory.CreateLogger<ElasticsearchInboxStore>(),
 			SingleTenantTestContext.Instance);
+
+		// The store creates its own index, and refuses one it did not; its first read is what creates it here,
+		// before the documents below are written to it directly.
+		(await store.GetAllTenantsEntriesAsync(CancellationToken.None)).ShouldBeEmpty();
+
+		await IndexDocumentsAsync(customIndex, documents).ConfigureAwait(false);
+		(await SearchDocumentsAsync<InboxTestDoc>(customIndex).ConfigureAwait(false)).Count.ShouldBe(5);
 
 		// Act
 		var deleted = await store.CleanupAllTenantsProcessedEntriesAsync(cutoff, CancellationToken.None);

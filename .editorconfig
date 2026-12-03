@@ -4544,3 +4544,21 @@ dotnet_diagnostic.IL2075.severity = suggestion
 # Enforced by IDE0073 (warning -> error under TreatWarningsAsErrors); samples/ keep their own Apache-2.0 header.
 [src/**.cs]
 file_header_template = SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project\nSPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+
+# CA1806 is already an error here, but by default it ignores user-defined methods.
+# These two return a REFUSAL the caller cannot otherwise tell apart from success:
+# the owned-operation latch refuses a launch once a stop has sealed it, and the tenure
+# kernel refuses to publish a tenure it will not record. Measured: this catches 14 real
+# call sites across the five providers and produces no other hit in src/.
+dotnet_code_quality.CA1806.additional_use_results_methods = TryLaunch|Publish
+
+# License header for SAMPLES, and it is a DIFFERENT licence from src/ on purpose.
+# Samples are copied into consumer applications -- that is what they are for -- so a sample
+# carrying the restrictive set is one a consumer cannot legally use for the purpose it was
+# published for. The note above has said samples keep their own Apache-2.0 header since
+# before this section existed, and nothing implemented it: the tree was mixed, with some
+# files carrying the restrictive set and some carrying no licence line at all.
+# IDE0073 enforces this one, so a new sample file cannot arrive under the wrong licence.
+[samples/**.cs]
+file_header_template = SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project\nSPDX-License-Identifier: Apache-2.0
+

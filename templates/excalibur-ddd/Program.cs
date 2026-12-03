@@ -14,7 +14,7 @@ builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    dispatch.AddDiscoveredHandlers();
 });
 
 builder.Services.AddExcalibur(excalibur =>

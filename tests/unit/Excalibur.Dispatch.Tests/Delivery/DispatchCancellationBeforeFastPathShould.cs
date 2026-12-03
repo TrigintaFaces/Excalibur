@@ -29,10 +29,10 @@ public sealed class DispatchCancellationBeforeFastPathShould
 	{
 		internal static int Executions;
 
-		public Task HandleAsync(CancelProbeCommand message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(CancelProbeCommand message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref Executions);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -50,7 +50,6 @@ public sealed class DispatchCancellationBeforeFastPathShould
 			_ = dispatch.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;

@@ -12,581 +12,124 @@ using Xunit;
 namespace Excalibur.Dispatch.SourceGenerators.Tests.Analyzers;
 
 /// <summary>
-/// Unit tests for <see cref="HandlerDiscoverabilityAnalyzer"/>.
+/// DISP001 reports a handler the source generator cannot register — an open generic handler class — and stays
+/// silent on a closed handler, which <c>AddDiscoveredHandlers()</c> registers with or without <c>[AutoRegister]</c>.
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
 public sealed class HandlerDiscoverabilityAnalyzerTests
 {
-	// Interface stubs file (separate from test code to avoid using statement issues)
-	private const string InterfaceStubs = """
+	// Stubs carry the real metadata names (Excalibur.Dispatch.IActionHandler`1, ...); OneUsingReachesTheSurfaceShould
+	// pins that the shipped interfaces live in that namespace, so the two together bind the analyzer to the real types.
+	private const string Messages = """
 		namespace Excalibur.Dispatch
 		{
 		    public interface IDispatchMessage { }
-		    public interface IDispatchHandler<in TMessage> where TMessage : IDispatchMessage
+		    public interface IDispatchAction : IDispatchMessage { }
+		    public interface IDispatchDocument : IDispatchMessage { }
+		    public interface IActionHandler<in TAction> where TAction : IDispatchAction
 		    {
-		        System.Threading.Tasks.Task<object> HandleAsync(TMessage message, System.Threading.CancellationToken ct);
+		        System.Threading.Tasks.Task HandleAsync(TAction action, System.Threading.CancellationToken cancellationToken);
 		    }
-		    [System.AttributeUsage(System.AttributeTargets.Class)]
-		    public class AutoRegisterAttribute : System.Attribute { }
+		    public interface IStreamingDocumentHandler<in TDocument, out TOutput> where TDocument : IDispatchDocument
+		    {
+		        System.Collections.Generic.IAsyncEnumerable<TOutput> HandleAsync(TDocument document, System.Threading.CancellationToken cancellationToken);
+		    }
+		}
+		namespace TestNamespace
+		{
+		    public sealed class Cmd : Excalibur.Dispatch.IDispatchAction { }
+		    public sealed class Doc : Excalibur.Dispatch.IDispatchDocument { }
 		}
 		""";
 
-	/// <summary>
-	/// Interface stubs including IActionHandler for testing the IActionHandler branch.
-	/// </summary>
-	private const string ActionHandlerInterfaceStubs = """
-		namespace Excalibur.Dispatch
-		{
-		    public interface IDispatchMessage { }
-		    public interface IDispatchHandler<in TMessage> where TMessage : IDispatchMessage
-		    {
-		        System.Threading.Tasks.Task<object> HandleAsync(TMessage message, System.Threading.CancellationToken ct);
-		    }
-		    public interface IActionHandler<in TMessage> where TMessage : IDispatchMessage
-		    {
-		        System.Threading.Tasks.Task HandleAsync(TMessage message, System.Threading.CancellationToken ct);
-		    }
-		    [System.AttributeUsage(System.AttributeTargets.Class)]
-		    public class AutoRegisterAttribute : System.Attribute { }
-		}
-		""";
-
-	/// <summary>
-	/// Interface stubs including IStreamingDocumentHandler for testing that branch.
-	/// </summary>
-	private const string StreamingHandlerInterfaceStubs = """
-		namespace Excalibur.Dispatch
-		{
-		    public interface IDispatchMessage { }
-		    public interface IDispatchHandler<in TMessage> where TMessage : IDispatchMessage
-		    {
-		        System.Threading.Tasks.Task<object> HandleAsync(TMessage message, System.Threading.CancellationToken ct);
-		    }
-		    public interface IStreamingDocumentHandler<in TMessage, TResult> where TMessage : IDispatchMessage
-		    {
-		        System.Collections.Generic.IAsyncEnumerable<TResult> HandleAsync(TMessage message, System.Threading.CancellationToken ct);
-		    }
-		    [System.AttributeUsage(System.AttributeTargets.Class)]
-		    public class AutoRegisterAttribute : System.Attribute { }
-		}
-		""";
-
-	/// <summary>
-	/// Interface stubs for the alternate Delivery namespace.
-	/// </summary>
-	private const string DeliveryNamespaceInterfaceStubs = """
-		namespace Excalibur.Dispatch.Delivery
-		{
-		    public interface IDispatchMessage { }
-		    public interface IDispatchHandler<in TMessage> where TMessage : IDispatchMessage
-		    {
-		        System.Threading.Tasks.Task<object> HandleAsync(TMessage message, System.Threading.CancellationToken ct);
-		    }
-		}
-		namespace Excalibur.Dispatch
-		{
-		    [System.AttributeUsage(System.AttributeTargets.Class)]
-		    public class AutoRegisterAttribute : System.Attribute { }
-		}
-		""";
-
-	/// <summary>
-	/// Verifies DISP001 is reported when a handler lacks [AutoRegister] attribute.
-	/// </summary>
 	[Fact]
-	public async Task Handler_WithoutAutoRegister_ReportsDISP001()
+	public async Task ReportAnOpenGenericActionHandler()
 	{
-		const string testCode = """
+		const string code = """
 			namespace TestNamespace
 			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public class {|#0:TestHandler|} : Excalibur.Dispatch.IDispatchHandler<TestMessage>
+			    public sealed class {|#0:GenericHandler|}<T> : Excalibur.Dispatch.IActionHandler<Cmd>
 			    {
-			        public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.FromResult<object>("done");
-			        }
+			        public System.Threading.Tasks.Task HandleAsync(Cmd action, System.Threading.CancellationToken cancellationToken) =>
+			            System.Threading.Tasks.Task.CompletedTask;
 			    }
 			}
 			""";
 
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
+		var test = CreateTest(code);
 		test.ExpectedDiagnostics.Add(
 			new DiagnosticResult(DiagnosticDescriptors.HandlerNotDiscoverable)
 				.WithLocation(0)
-				.WithArguments("TestHandler", "IDispatchHandler<TestMessage>"));
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.MissingAutoRegisterAttribute)
-				.WithLocation(0)
-				.WithArguments("TestHandler"));
+				.WithArguments("GenericHandler", "IActionHandler<Cmd>"));
 
 		await test.RunAsync();
 	}
 
-	/// <summary>
-	/// Verifies no diagnostics are reported when handler has [AutoRegister].
-	/// </summary>
 	[Fact]
-	public async Task Handler_WithAutoRegister_NoDiagnostics()
+	public async Task ReportAnOpenGenericStreamingHandler()
 	{
-		const string testCode = """
+		const string code = """
 			namespace TestNamespace
 			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    [Excalibur.Dispatch.AutoRegister]
-			    public class TestHandler : Excalibur.Dispatch.IDispatchHandler<TestMessage>
+			    public sealed class {|#0:GenericStreamer|}<T> : Excalibur.Dispatch.IStreamingDocumentHandler<Doc, string>
 			    {
-			        public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.FromResult<object>("done");
-			        }
+			        public System.Collections.Generic.IAsyncEnumerable<string> HandleAsync(Doc document, System.Threading.CancellationToken cancellationToken) =>
+			            throw new System.NotSupportedException();
 			    }
 			}
 			""";
 
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies abstract handler classes do not trigger diagnostics.
-	/// </summary>
-	[Fact]
-	public async Task AbstractHandler_NoDiagnostics()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public abstract class AbstractHandler : Excalibur.Dispatch.IDispatchHandler<TestMessage>
-			    {
-			        public abstract System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct);
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected for abstract classes
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies private handlers do not trigger diagnostics.
-	/// </summary>
-	[Fact]
-	public async Task PrivateHandler_NoDiagnostics()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public class OuterClass
-			    {
-			        private class PrivateHandler : Excalibur.Dispatch.IDispatchHandler<TestMessage>
-			        {
-			            public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			            {
-			                return System.Threading.Tasks.Task.FromResult<object>("done");
-			            }
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected for private classes
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies protected handlers do not trigger diagnostics.
-	/// </summary>
-	[Fact]
-	public async Task ProtectedHandler_NoDiagnostics()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public class OuterClass
-			    {
-			        protected class ProtectedHandler : Excalibur.Dispatch.IDispatchHandler<TestMessage>
-			        {
-			            public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			            {
-			                return System.Threading.Tasks.Task.FromResult<object>("done");
-			            }
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected for protected classes
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies internal handlers trigger diagnostics (they are discoverable).
-	/// </summary>
-	[Fact]
-	public async Task InternalHandler_WithoutAutoRegister_ReportsDISP001()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    internal class {|#0:InternalHandler|} : Excalibur.Dispatch.IDispatchHandler<TestMessage>
-			    {
-			        public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.FromResult<object>("done");
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
+		var test = CreateTest(code);
 		test.ExpectedDiagnostics.Add(
 			new DiagnosticResult(DiagnosticDescriptors.HandlerNotDiscoverable)
 				.WithLocation(0)
-				.WithArguments("InternalHandler", "IDispatchHandler<TestMessage>"));
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.MissingAutoRegisterAttribute)
-				.WithLocation(0)
-				.WithArguments("InternalHandler"));
+				.WithArguments("GenericStreamer", "IStreamingDocumentHandler<Doc, string>"));
 
 		await test.RunAsync();
 	}
 
-	/// <summary>
-	/// Verifies structs do not trigger diagnostics (TypeKind != Class).
-	/// </summary>
 	[Fact]
-	public async Task StructType_NoDiagnostics()
+	public async Task StaySilentOnAClosedHandlerWithoutAutoRegister()
 	{
-		const string testCode = """
+		const string code = """
 			namespace TestNamespace
 			{
-			    public struct MyStruct
+			    public sealed class CmdHandler : Excalibur.Dispatch.IActionHandler<Cmd>
 			    {
-			        public int Value;
+			        public System.Threading.Tasks.Task HandleAsync(Cmd action, System.Threading.CancellationToken cancellationToken) =>
+			            System.Threading.Tasks.Task.CompletedTask;
 			    }
 			}
 			""";
 
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected for structs
-		await test.RunAsync();
+		await CreateTest(code).RunAsync();
 	}
 
-	/// <summary>
-	/// Verifies a class not implementing any handler interface does not trigger diagnostics.
-	/// </summary>
 	[Fact]
-	public async Task NonHandlerClass_NoDiagnostics()
+	public async Task StaySilentOnAnAbstractGenericHandlerBase()
 	{
-		const string testCode = """
+		const string code = """
 			namespace TestNamespace
 			{
-			    public class RegularClass
+			    public abstract class HandlerBase<T> : Excalibur.Dispatch.IActionHandler<Cmd>
 			    {
-			        public void DoSomething() { }
+			        public abstract System.Threading.Tasks.Task HandleAsync(Cmd action, System.Threading.CancellationToken cancellationToken);
 			    }
 			}
 			""";
 
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected for non-handler classes
-		await test.RunAsync();
+		await CreateTest(code).RunAsync();
 	}
 
-	/// <summary>
-	/// Verifies DISP001 is reported for IActionHandler implementations without AutoRegister.
-	/// </summary>
-	[Fact]
-	public async Task ActionHandler_WithoutAutoRegister_ReportsDISP001()
+	private static CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier> CreateTest(string code)
 	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public class {|#0:TestActionHandler|} : Excalibur.Dispatch.IActionHandler<TestMessage>
-			    {
-			        public System.Threading.Tasks.Task HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.CompletedTask;
-			        }
-			    }
-			}
-			""";
-
 		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
 		{
 			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
 		};
-
-		test.TestState.Sources.Add(ActionHandlerInterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.HandlerNotDiscoverable)
-				.WithLocation(0)
-				.WithArguments("TestActionHandler", "IActionHandler<TestMessage>"));
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.MissingAutoRegisterAttribute)
-				.WithLocation(0)
-				.WithArguments("TestActionHandler"));
-
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies DISP001 is reported for IStreamingDocumentHandler implementations without AutoRegister.
-	/// </summary>
-	[Fact]
-	public async Task StreamingHandler_WithoutAutoRegister_ReportsDISP001()
-	{
-		const string testCode = """
-			using System.Collections.Generic;
-
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    public class {|#0:TestStreamingHandler|} : Excalibur.Dispatch.IStreamingDocumentHandler<TestMessage, string>
-			    {
-			        public async IAsyncEnumerable<string> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            yield return "result";
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(StreamingHandlerInterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.HandlerNotDiscoverable)
-				.WithLocation(0)
-				.WithArguments("TestStreamingHandler", "IStreamingDocumentHandler<TestMessage, string>"));
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.MissingAutoRegisterAttribute)
-				.WithLocation(0)
-				.WithArguments("TestStreamingHandler"));
-
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies DISP001 is reported for handler implementing the alternate Delivery namespace interface.
-	/// </summary>
-	[Fact]
-	public async Task DeliveryNamespaceHandler_WithoutAutoRegister_ReportsDISP001()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.Delivery.IDispatchMessage { }
-
-			    public class {|#0:DeliveryHandler|} : Excalibur.Dispatch.Delivery.IDispatchHandler<TestMessage>
-			    {
-			        public System.Threading.Tasks.Task<object> HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.FromResult<object>("done");
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(DeliveryNamespaceInterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.HandlerNotDiscoverable)
-				.WithLocation(0)
-				.WithArguments("DeliveryHandler", "IDispatchHandler<TestMessage>"));
-
-		test.ExpectedDiagnostics.Add(
-			new DiagnosticResult(DiagnosticDescriptors.MissingAutoRegisterAttribute)
-				.WithLocation(0)
-				.WithArguments("DeliveryHandler"));
-
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies no diagnostics for IActionHandler with [AutoRegister] attribute.
-	/// </summary>
-	[Fact]
-	public async Task ActionHandler_WithAutoRegister_NoDiagnostics()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public class TestMessage : Excalibur.Dispatch.IDispatchMessage { }
-
-			    [Excalibur.Dispatch.AutoRegister]
-			    public class TestActionHandler : Excalibur.Dispatch.IActionHandler<TestMessage>
-			    {
-			        public System.Threading.Tasks.Task HandleAsync(TestMessage message, System.Threading.CancellationToken ct)
-			        {
-			            return System.Threading.Tasks.Task.CompletedTask;
-			        }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(ActionHandlerInterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies class implementing non-generic interface (not a handler) does not trigger diagnostics.
-	/// </summary>
-	[Fact]
-	public async Task ClassWithNonGenericInterface_NoDiagnostics()
-	{
-		const string testCode = """
-			namespace TestNamespace
-			{
-			    public interface INotAHandler { }
-
-			    public class TestClass : INotAHandler
-			    {
-			        public void DoSomething() { }
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected
-		await test.RunAsync();
-	}
-
-	/// <summary>
-	/// Verifies class implementing unrelated generic interface does not trigger diagnostics.
-	/// </summary>
-	[Fact]
-	public async Task ClassWithUnrelatedGenericInterface_NoDiagnostics()
-	{
-		const string testCode = """
-			using System.Collections.Generic;
-
-			namespace TestNamespace
-			{
-			    public class TestClass : IEnumerable<string>
-			    {
-			        public IEnumerator<string> GetEnumerator() => throw new System.NotImplementedException();
-			        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new System.NotImplementedException();
-			    }
-			}
-			""";
-
-		var test = new CSharpAnalyzerTest<HandlerDiscoverabilityAnalyzer, DefaultVerifier>
-		{
-			ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
-		};
-
-		test.TestState.Sources.Add(InterfaceStubs);
-		test.TestState.Sources.Add(testCode);
-
-		// No diagnostics expected
-		await test.RunAsync();
+		test.TestState.Sources.Add(Messages);
+		test.TestState.Sources.Add(code);
+		return test;
 	}
 }

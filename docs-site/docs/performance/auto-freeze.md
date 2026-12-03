@@ -43,22 +43,33 @@ await host.RunAsync();
 
 ### Performance Impact
 
-The following figures are a historical snapshot from 2026-09-04. They have not
-been refreshed by the October benchmark campaign and are not current release
-measurements or a before/after-freeze comparison.
+These figures are measurements on one machine under stated conditions. They are **not** a
+before/after-freeze comparison: nothing here establishes what freezing saves, because no unfrozen
+arm was measured alongside them.
 
 | Metric | Measured | Notes |
 |--------|----------|-------|
-| Handler registry lookup (warm hit) | 4.09-4.12 ns, 0 B | Consistent across transient, scoped and singleton handlers |
-| Handler registry lookup (cold miss) | 6.35-6.41 ns, 0 B | A miss costs more than a hit |
-| Resolve action handler (singleton) | 5.50 ns, 0 B | |
-| Resolve action handler (transient) | 7.05 ns | |
-| Resolve action handler (scoped) | 69.76 ns | This observation does not isolate scope creation from other work |
+| Handler registry lookup (warm hit) | 3.54-3.67 ns, 0 B | Consistent across transient, scoped and singleton handlers |
+| Handler registry lookup (cold miss) | 5.57-5.88 ns, 0 B | A miss costs more than a hit |
+| Resolve action handler (singleton) | 5.49 ns, 0 B | |
+| Resolve action handler (transient) | 6.32 ns, 24 B | The one handler instance per dispatch |
+| Resolve action handler (scoped) | 61.14 ns, 336 B | This observation does not isolate scope creation from other work |
 | Memory overhead | Not measured in this table | No GC-pressure reduction established by these lookup timings |
 | CPU scalability | Not measured in this table | Lookup latency does not establish throughput under contention |
 
-Measured 2026-09-04, `HandlerResolutionBenchmarks`, BenchmarkDotNet 0.15.8 in-process on
-.NET 10.0.11 (i9-14900K).
+Measured 2026-12-02, `HandlerResolutionBenchmarks`, BenchmarkDotNet 0.15.8, in-process emit
+toolchain on .NET 10.0.15 / SDK 10.0.404, x64 RyuJIT, i9-14900K, Windows 11 build 26300.9974.
+Each figure is the median of three independent processes; the ranges above span all nine
+observations per row. Per-process figures, binary hashes and the exact commands are in the
+[proof sheet](https://github.com/TrigintaFaces/Excalibur/blob/main/benchmarks/baselines/net10.0/handler-resolution-20261202/README.md).
+
+**A warm hit beats a cold miss by about 1.55x here (3.6 ns against 5.7 ns), not by an order of
+magnitude.** Both are a few nanoseconds and both allocate nothing, so for most applications the
+lookup is not where dispatch cost lives — measure your own handler graph before tuning it.
+
+The previous snapshot on this page was taken 2026-09-04 against .NET 10.0.11. Its figures were
+10-13% higher across every row with the same ordering, and the runtime differs between the two, so
+the change is not attributable to this framework and no improvement is claimed from it.
 
 :::note Historical profile-selection measurements
 

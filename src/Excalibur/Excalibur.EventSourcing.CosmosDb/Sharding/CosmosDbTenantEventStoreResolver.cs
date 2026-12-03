@@ -36,6 +36,7 @@ internal sealed class CosmosDbTenantEventStoreResolver : ITenantStoreResolver<IE
 	private readonly ILoggerFactory _loggerFactory;
 	private readonly CosmosDbEventStoreOptions _defaultOptions;
 	private readonly ITenantContext _tenantContext;
+
 	private readonly Func<string, CosmosClientOptions, CosmosClient> _clientFactory;
 
 

@@ -115,17 +115,19 @@ public sealed class AzureKeyVaultProviderShould
 	}
 
 	[Fact]
-	public void ExtractVersionNumber_ReturnsOne_WhenVersionIsMissing()
+	public void ExtractVersionNumber_Refuses_WhenVersionIsMissing()
 	{
 		var extractVersion = typeof(AzureKeyVaultProvider).GetMethod(
 			"ExtractVersionNumber",
 			BindingFlags.NonPublic | BindingFlags.Static);
 		extractVersion.ShouldNotBeNull();
 
+		// A number is a function of the version id. With no id there is nothing to derive it from, and a
+		// made-up number would name a version that does not exist.
 		var properties = new KeyProperties("dispatch-orders");
-		var version = (int)extractVersion!.Invoke(null, [properties])!;
+		var ex = Should.Throw<TargetInvocationException>(() => extractVersion!.Invoke(null, [properties]));
 
-		version.ShouldBe(1);
+		ex.InnerException.ShouldBeOfType<InvalidOperationException>();
 	}
 
 	[Fact]
@@ -575,7 +577,8 @@ public sealed class AzureKeyVaultProviderShould
 
 		A.CallTo(() => keyClient.GetKeyAsync("dispatch-orders", A<string?>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(Response.FromValue(existing, A.Fake<Response>())));
-		A.CallTo(() => keyClient.RotateKeyAsync("dispatch-orders", A<CancellationToken>._))
+		// A rotation adds a version by creating under the existing name, in one request.
+		A.CallTo(() => keyClient.CreateRsaKeyAsync(A<CreateRsaKeyOptions>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(Response.FromValue(rotated, A.Fake<Response>())));
 
 		var result = await sut.RotateKeyAsync(
@@ -659,6 +662,9 @@ public sealed class AzureKeyVaultProviderShould
 
 		A.CallTo(() => keyClient.GetKeyAsync("dispatch-orders", A<string?>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(Response.FromValue(key, A.Fake<Response>())));
+		// Suspension covers every version of the key, so it reads the version listing rather than the key by name.
+		A.CallTo(() => keyClient.GetPropertiesOfKeyVersionsAsync("dispatch-orders", A<CancellationToken>._))
+			.Returns(CreateAsyncPageable(key.Properties));
 		A.CallTo(() => keyClient.UpdateKeyPropertiesAsync(
 			A<KeyProperties>._,
 			A<IEnumerable<KeyOperation>>._,
@@ -802,7 +808,8 @@ public sealed class AzureKeyVaultProviderShould
 		// 4bve3g: the Key Vault version -> integer mapping MUST be stable across processes. String.GetHashCode is
 		// randomized per process (since .NET Core), so the prior implementation mapped the same version to
 		// different integers across processes and GetKeyVersionAsync could miss a version another process
-		// returned. Pin the exact FNV-1a-derived value so a revert to GetHashCode (or algorithm drift) fails here.
+		// returned. Pin the exact value -- the low 31 bits of the SHA-256 of the version id -- so a revert to
+		// GetHashCode (or any drift in the function) fails here.
 		var props = KeyModelFactory.KeyProperties(
 			id: new Uri("https://unit-tests.vault.azure.net/keys/dispatch-orders/a1b2c3d4e5f6"),
 			vaultUri: new Uri("https://unit-tests.vault.azure.net/"),
@@ -821,10 +828,10 @@ public sealed class AzureKeyVaultProviderShould
 		// within a single run).
 		first.ShouldBe(second);
 
-		// Cross-process anchor: the pinned FNV-1a value is what actually proves process-stability — a
+		// Cross-process anchor: the pinned value is what actually proves process-stability — a
 		// randomized-per-process hash (or any algorithm drift) would match this exact constant only by
 		// ~1-in-2^31 chance, so a revert to String.GetHashCode fails here.
-		first.ShouldBe(53534);
+		first.ShouldBe(21628660);
 	}
 
 	private static int InvokeExtractVersionNumber(KeyProperties properties)

@@ -41,6 +41,7 @@ internal static class TransportContextFactory
 		context.ApplyAmbientTenantFallback();
 		context.SetMessageType(MessageNameHelper.GetDeclaredName(message.GetType()));
 		context.SetReceivedTimestampUtc(DateTimeOffset.UtcNow);
+		context.SetMessageDirection(MessageDirection.Inbound);
 
 		return context;
 	}

@@ -7,7 +7,6 @@ using Excalibur.Data;
 using Excalibur.Data.Sharding;
 using Excalibur.EventSourcing.Sharding;
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Serialization;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -32,17 +31,13 @@ internal sealed class MongoDbTenantEventStoreResolver : ITenantStoreResolver<IEv
 	private readonly Func<ShardInfo, ShardReadinessBinding> _bindingFactory;
 	private readonly ILoggerFactory _loggerFactory;
 	private readonly MongoDbEventStoreOptions _defaultOptions;
-	private readonly ISerializer? _serializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly ITenantContext _tenantContext;
 
 	internal MongoDbTenantEventStoreResolver(
 		ITenantShardMap shardMap,
 		ILoggerFactory loggerFactory,
 		IOptions<MongoDbEventStoreOptions> defaultOptions,
-		ITenantContext tenantContext,
-		ISerializer? serializer,
-		IPayloadSerializer? payloadSerializer)
+		ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(shardMap);
 		ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -54,8 +49,6 @@ internal sealed class MongoDbTenantEventStoreResolver : ITenantStoreResolver<IEv
 		_bindingFactory = CreateBinding;
 		_loggerFactory = loggerFactory;
 		_defaultOptions = defaultOptions.Value;
-		_serializer = serializer;
-		_payloadSerializer = payloadSerializer;
 	}
 
 	/// <inheritdoc />
@@ -100,9 +93,7 @@ internal sealed class MongoDbTenantEventStoreResolver : ITenantStoreResolver<IEv
 			client,
 			options,
 			_loggerFactory.CreateLogger<MongoDbEventStore>(),
-			_tenantContext,
-			_serializer,
-			_payloadSerializer);
+			_tenantContext);
 
 		return resources.Complete(store, async token =>
 		{

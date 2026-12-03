@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GoogleCloudFunctionsSample.Messages;
@@ -26,7 +27,7 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 	}
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderCreatedEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCreatedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -42,6 +43,6 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 		// 2. Send notification via Cloud Pub/Sub
 		// 3. Update BigQuery analytics
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

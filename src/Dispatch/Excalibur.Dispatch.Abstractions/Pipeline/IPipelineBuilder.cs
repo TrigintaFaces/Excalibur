@@ -73,6 +73,18 @@ public interface IPipelineBuilder
 	/// </summary>
 	/// <param name="profileName"> The name of the profile to use. </param>
 	/// <returns> The pipeline builder for method chaining. </returns>
+	/// <remarks>
+	/// <strong>Applying a profile REPLACES the middleware added to this pipeline so far; it does not add
+	/// to it.</strong> A profile states what the pipeline IS, which is what lets a profile declaring an
+	/// empty middleware list mean "this pipeline seats nothing" rather than "this profile contributes
+	/// nothing". Middleware added before this call is discarded, with no exception and no log.
+	/// <para>
+	/// The consequence is ordering, and it is reachable from ordinary registration. Two configurations of
+	/// the same pipeline name both run, in the order they were registered, so a profile applied by the
+	/// second one erases what the first one added. Add your own middleware AFTER any registration that
+	/// applies a profile to the same pipeline, or give your pipeline a name of its own.
+	/// </para>
+	/// </remarks>
 	IPipelineBuilder UseProfile(string profileName);
 
 	/// <summary>
@@ -80,6 +92,18 @@ public interface IPipelineBuilder
 	/// </summary>
 	/// <param name="profile"> The profile to use. </param>
 	/// <returns> The pipeline builder for method chaining. </returns>
+	/// <remarks>
+	/// <strong>Applying a profile REPLACES the middleware added to this pipeline so far; it does not add
+	/// to it.</strong> A profile states what the pipeline IS, which is what lets a profile declaring an
+	/// empty middleware list mean "this pipeline seats nothing" rather than "this profile contributes
+	/// nothing". Middleware added before this call is discarded, with no exception and no log.
+	/// <para>
+	/// The consequence is ordering, and it is reachable from ordinary registration. Two configurations of
+	/// the same pipeline name both run, in the order they were registered, so a profile applied by the
+	/// second one erases what the first one added. Add your own middleware AFTER any registration that
+	/// applies a profile to the same pipeline, or give your pipeline a name of its own.
+	/// </para>
+	/// </remarks>
 	IPipelineBuilder UseProfile(IPipelineProfile profile);
 
 	/// <summary>

@@ -110,12 +110,11 @@ public enum RetentionWithdrawalOutcome
 /// enforced by a unique key alone, with no trigger and no immutability claim.
 /// </para>
 /// <para>
-/// <b>THE TENANT GOES IN THE PRIMARY KEY AND NOWHERE ELSE.</b> The pair is the identity of a row, so the
-/// key addresses it completely — and a tenant predicate added to a statement the key already addresses can
-/// only ever turn the correct row into zero rows. That is not a hypothetical: a framework-wide sweep that
-/// added tenant terms uniformly is what stopped the outbox marking messages it had claimed. The acceptance
-/// criterion for tenancy here is "a new provider that omits the tenant from the key fails", never "every
-/// statement carries a predicate".
+/// Durable identity includes both tenant and aggregate type. Providers must preserve the ordinal pair
+/// in uniqueness and correctly scope reads and writes, including values that differ in case or trailing
+/// spaces. Physical representations may differ: a natural primary key or a surrogate primary key with
+/// a natural unique key can both enforce the contract. A tenant predicate cannot substitute for durable
+/// uniqueness, and the presence of a key does not remove an operation's obligation to address its owner.
 /// </para>
 /// <para>
 /// <b>Cost, stated rather than assumed.</b> Both operations are cold. The advance runs once per process at

@@ -133,6 +133,7 @@ public sealed class SizeBasedSnapshotStrategyShould
 	/// <summary>
 	/// Small test aggregate with minimal state for below-threshold tests.
 	/// </summary>
+	[Excalibur.Dispatch.MessageName("SmallTestAggregate")]
 	private sealed class SmallTestAggregate : AggregateRoot
 	{
 		public string Data { get; }
@@ -158,6 +159,7 @@ public sealed class SizeBasedSnapshotStrategyShould
 	/// <summary>
 	/// Large test aggregate with significant state for above-threshold tests.
 	/// </summary>
+	[Excalibur.Dispatch.MessageName("LargeTestAggregate")]
 	private sealed class LargeTestAggregate : AggregateRoot
 	{
 		public string Data { get; }

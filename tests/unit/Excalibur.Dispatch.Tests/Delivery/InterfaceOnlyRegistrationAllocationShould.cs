@@ -43,6 +43,20 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait("Component", "Core")]
 public sealed class InterfaceOnlyRegistrationAllocationShould
 {
+	/// <summary>
+	/// Starts every arm from unfrozen handler caches. They are process-wide, and a test that ran earlier may have
+	/// frozen them (the benchmark fixtures do, and leave them frozen). A handler type first seen after a freeze
+	/// is resolved on a slower path on every dispatch, which this class would then report as a registration-shape
+	/// penalty that has nothing to do with the registration shape.
+	/// </summary>
+	public InterfaceOnlyRegistrationAllocationShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvoker.ClearCache();
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry.ClearCache();
+		Excalibur.Dispatch.Delivery.Handlers.HandlerActivator.ClearCache();
+		Excalibur.Dispatch.Delivery.Handlers.FinalDispatchHandler.ClearResultFactoryCache();
+	}
+
 	/// <summary>Warmup dispatches, to retire JIT, plan resolution and the scope-verdict cache.</summary>
 	private const int WarmupDispatches = 2000;
 
@@ -72,13 +86,13 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 
 		internal static int Sum;
 
-		public Task HandleAsync(ShapeProbeCommand message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ShapeProbeCommand message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Real work, however small: a dispatcher that silently no-oped would allocate nothing at all and
 			// would otherwise sail through every allocation assertion below.
 			_ = Interlocked.Add(ref Sum, message.Value);
 			_ = Interlocked.Increment(ref Invocations);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -212,10 +226,10 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 	private sealed class ScopedShapeProbeCommandHandler(IScopedShapeDependency dependency)
 		: IActionHandler<ShapeProbeCommand>
 	{
-		public Task HandleAsync(ShapeProbeCommand message, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ShapeProbeCommand message, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = dependency.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -317,7 +331,6 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 			_ = dispatch.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;

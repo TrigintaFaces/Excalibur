@@ -30,8 +30,7 @@ public sealed class EntitlementReportsAgainstARealGrantStoreShould : UnitTestBas
 	private readonly InMemoryAccessReviewStore _reviews = new();
 
 	private DefaultEntitlementReportProvider CreateSut() =>
-		new(_grants, _reviews, sodEvaluator: null, orphanedDetector: null, principalTypeProvider: null,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+		new(Scopes.Over(_grants), NullLogger<DefaultEntitlementReportProvider>.Instance, _reviews);
 
 	private async Task SeedAsync()
 	{

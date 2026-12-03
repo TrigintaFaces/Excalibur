@@ -30,8 +30,9 @@ public sealed class ConsulLateSessionRuntimeShould(ConsulContainerFixture fixtur
         // through acquisition, and blocks on several rendezvous against a real agent, so a minute is
         // not a generous allowance for it.
         //
-        // Raising this is what stops the bound from misreporting load as cancellation; it is NOT a fix
-        // for the arm being slow, which is its own question and is left stated rather than hidden.
+        // A backstop, not a budget. The arm is not slow: when it failed at exactly this bound it was
+        // deadlocked on a missing clock rendezvous (fixed below), and raising the bound only changed how
+        // long it took to report that. Kept generous so a loaded shared runner is not reported as a fault.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
             int.TryParse(Environment.GetEnvironmentVariable("EXCALIBUR_TEST_CONSUL_DEADLINE_SECONDS"), out var configured)
             && configured > 0 ? configured : 180));
@@ -42,7 +43,12 @@ public sealed class ConsulLateSessionRuntimeShould(ConsulContainerFixture fixtur
         var options = Options.Create(new ConsulLeaderElectionOptions
         {
             ConsulAddress = fixture.ConsulAddress, KeyPrefix = prefix, InstanceId = "same-public-id",
-            LockDelay = TimeSpan.Zero, MaxRetryAttempts = 0
+            // RetryInterval is moved OFF 2s so that a 2s timer registration uniquely identifies the
+            // monitor lane for RuntimeClock.WaitForMonitorAsync below. It defaults to 2s
+            // (LeaderElectionOptions.cs:50) and reaches the same LeaderElectionDelay.WaitFromAsync from
+            // ConsulLeaderElection.cs:234 and :329, so on a frozen fake clock it registers EXACTLY 2s --
+            // indistinguishable from MonitorInterval at the gate.
+            LockDelay = TimeSpan.Zero, MaxRetryAttempts = 0, RetryInterval = TimeSpan.FromSeconds(3)
         });
         var clock = new RuntimeClock();
         var wrapped = A.Fake<IConsulClient>();
@@ -106,6 +112,12 @@ public sealed class ConsulLateSessionRuntimeShould(ConsulContainerFixture fixtur
             await old.StartAsync(deadline.Token);
             old.IsLeader.ShouldBeTrue();
             await clock.WaitForRenewalAsync(deadline.Token);
+            // Wait for BOTH lanes to arm before the one Advance that has to release both. Waiting only
+            // on the renewal timer let the monitor lane take its first timestamp AFTER the advance, so it
+            // armed for T+7 while the test's remaining Advance sits after the await below -- a permanent
+            // self-lock, not a slow arm. FakeTimeProvider fires in due order, so one Advance(5s) releases
+            // the 2s monitor timer and then the 5s renewal timer, which is what this arm always assumed.
+            await clock.WaitForMonitorAsync(deadline.Token);
             clock.Advance(TimeSpan.FromSeconds(5));
             await renewalEntered.Task.WaitAsync(deadline.Token);
             await monitorEntered.Task.WaitAsync(deadline.Token);
@@ -146,11 +158,23 @@ public sealed class ConsulLateSessionRuntimeShould(ConsulContainerFixture fixtur
     private sealed class RuntimeClock : FakeTimeProvider
     {
         private readonly TaskCompletionSource _renewalReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _monitorReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task WaitForRenewalAsync(CancellationToken token) => _renewalReady.Task.WaitAsync(token);
+        // The monitor lane is launched fire-and-forget and reads the clock as its FIRST statement, so
+        // the renewal timer's arrival says nothing about whether the monitor has armed. Both due times
+        // are exact rather than approximate: the lanes compute them from a FakeTimeProvider, where
+        // elapsed is exactly zero until Advance, so LeaderElectionDelay registers the full interval.
+        // CORRECTED: a previous revision of this comment claimed "MonitorInterval (2s) is the only 2s
+        // timer in the election source, so this cannot collide." That was true as a grep for the literal
+        // and FALSE about registered due times -- RetryInterval ALSO defaults to 2s, from an options
+        // default rather than a literal. The arm now overrides it to 3s, which is what actually makes a
+        // 2s registration mean the monitor lane. Keyed on a value, not on an identifier.
+        internal Task WaitForMonitorAsync(CancellationToken token) => _monitorReady.Task.WaitAsync(token);
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var timer = base.CreateTimer(callback, state, dueTime, period);
             if (dueTime == TimeSpan.FromSeconds(5)) { _renewalReady.TrySetResult(); }
+            if (dueTime == TimeSpan.FromSeconds(2)) { _monitorReady.TrySetResult(); }
             return timer;
         }
     }

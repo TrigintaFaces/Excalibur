@@ -52,7 +52,7 @@ internal sealed class NoErasureKeyMintLedger : IKeyMintLedger
 	/// records an intent on every first write per subject and obligation class, so throwing here would fail
 	/// ordinary personal-data writes in a composition this framework supports.
 	/// </remarks>
-	public Task RecordMintIntentAsync(
+	public Task<long> RecordMintIntentAsync(
 		string keyHandle,
 		TenantId tenantId,
 		string dataSubjectIdHash,
@@ -63,7 +63,8 @@ internal sealed class NoErasureKeyMintLedger : IKeyMintLedger
 		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		return Task.CompletedTask;
+		// No erasure, so no seal and no epoch to move.
+		return Task.FromResult(0L);
 	}
 
 	/// <inheritdoc />
@@ -74,12 +75,13 @@ internal sealed class NoErasureKeyMintLedger : IKeyMintLedger
 	/// deployment the intent step is itself a no-op, so raising it would fail ordinary personal-data writes
 	/// in a composition this framework supports.
 	/// </remarks>
-	public Task MarkMintedAsync(string keyHandle, CancellationToken cancellationToken)
+	public Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(keyHandle);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		return Task.CompletedTask;
+		// Nothing here can seal a subject, so every provisioning is valid.
+		return Task.FromResult(true);
 	}
 
 	/// <inheritdoc />

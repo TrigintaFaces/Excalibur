@@ -71,7 +71,7 @@ public class DispatcherThroughputBenchmarks
 	/// This is the primary throughput metric.
 	/// </summary>
 	[Benchmark(Baseline = true)]
-	public Task<IMessageResult> SingleCommandDispatch()
+	public ValueTask<IMessageResult> SingleCommandDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None);
@@ -81,7 +81,7 @@ public class DispatcherThroughputBenchmarks
 	/// Query with result return through full pipeline.
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult<SimpleQueryResult>> SingleQueryDispatch()
+	public ValueTask<MessageResult<SimpleQueryResult>> SingleQueryDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync<SimpleQuery, SimpleQueryResult>(_simpleQuery, context, CancellationToken.None);
@@ -91,7 +91,7 @@ public class DispatcherThroughputBenchmarks
 	/// Measures minimal handler overhead (no-op handler).
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult> NoOpCommandDispatch()
+	public ValueTask<IMessageResult> NoOpCommandDispatch()
 	{
 		var context = _contextFactory.CreateContext();
 		return _dispatcher.DispatchAsync(new NoOpCommand(), context, CancellationToken.None);
@@ -110,7 +110,7 @@ public class DispatcherThroughputBenchmarks
 	/// Dispatch with reused context (minimal allocation path).
 	/// </summary>
 	[Benchmark]
-	public Task<IMessageResult> DispatchWithReusedContext()
+	public ValueTask<IMessageResult> DispatchWithReusedContext()
 	{
 		// Reset context for next use
 		_reusableContext.Items.Clear();
@@ -145,7 +145,7 @@ public class DispatcherThroughputBenchmarks
 		for (var i = 0; i < 10; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -162,7 +162,7 @@ public class DispatcherThroughputBenchmarks
 		for (var i = 0; i < 100; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -179,7 +179,7 @@ public class DispatcherThroughputBenchmarks
 		for (var i = 0; i < 1000; i++)
 		{
 			var context = _contextFactory.CreateContext();
-			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None);
+			tasks[i] = _dispatcher.DispatchAsync(_simpleCommand, context, CancellationToken.None).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -208,20 +208,20 @@ public class DispatcherThroughputBenchmarks
 	// Test Handlers - Minimal work to measure framework overhead
 	public sealed class SimpleCommandHandler : IActionHandler<SimpleCommand>
 	{
-		public Task HandleAsync(SimpleCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(SimpleCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Minimal work - just access the data to prevent optimization
 			_ = action.Id;
 			_ = action.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	public sealed class SimpleQueryHandler : IActionHandler<SimpleQuery, SimpleQueryResult>
 	{
-		public Task<SimpleQueryResult> HandleAsync(SimpleQuery action, CancellationToken cancellationToken)
+		public ValueTask<SimpleQueryResult> HandleAsync(SimpleQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult(new SimpleQueryResult
+			return ValueTask.FromResult(new SimpleQueryResult
 			{
 				ResultCount = 1,
 				Results = [action.SearchTerm],
@@ -231,9 +231,9 @@ public class DispatcherThroughputBenchmarks
 
 	public sealed class NoOpCommandHandler : IActionHandler<NoOpCommand>
 	{
-		public Task HandleAsync(NoOpCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(NoOpCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

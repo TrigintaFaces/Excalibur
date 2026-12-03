@@ -60,8 +60,8 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 	private readonly ITenantContext _tenantContext;
 
 	// Row-level tenant discriminator predicate, single-sourced so the SQL Server column name and
-	// parameter (TenantId = @TenantId) are not repeated across the read/delete/query builders.
-	private const string TenantColumnPredicate = "TenantId = @TenantId";
+	// parameter (TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)) are not repeated across the read/delete/query builders.
+	private const string TenantColumnPredicate = "TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)";
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SqlServerProjectionStore{TProjection}"/> class.
@@ -274,7 +274,7 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 		// stamps the tenant. Tenant-facing write — fails closed: a null/blank ambient tenant is rejected up
 		// front. This must never degrade to a client-side check — the isolation is in the match key itself.
 		var sourceTenantSelect = ", @TenantId AS TenantId";
-		var onTenantPredicate = " AND target.TenantId = source.TenantId";
+		var onTenantPredicate = " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)";
 		var insertTenantColumn = ", TenantId";
 		var insertTenantValue = ", source.TenantId";
 
@@ -341,7 +341,7 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 		var sql = $"""
             MERGE {_qualifiedTable} WITH (UPDLOCK, HOLDLOCK) AS target
             USING (SELECT @Id AS Id, @TenantId AS TenantId) AS source
-            ON target.Id = source.Id AND target.TenantId = source.TenantId
+            ON target.Id = source.Id AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)
             WHEN MATCHED THEN
                 UPDATE SET Data = @Data, UpdatedAt = @UpdatedAt, LastAppliedPosition = @Retired
             WHEN NOT MATCHED THEN
@@ -496,7 +496,7 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 
 	/// <summary>
 	/// Builds the filter WHERE clause and appends the row-level tenant predicate
-	/// (<c>TenantId = @TenantId</c>) so every read is scoped to the current tenant in the same statement.
+	/// (<c>TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)</c>) so every read is scoped to the current tenant in the same statement.
 	/// Fails closed: a null or whitespace ambient tenant throws <see cref="System.ArgumentException"/>
 	/// rather than returning every tenant's rows.
 	/// </summary>
@@ -700,6 +700,26 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 			expectedPosition,
 			newPosition,
 			RequireTenant(),
+			null,
+			cancellationToken);
+
+	/// <inheritdoc />
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		Positioned().UpsertAtPositionAsync(
+			id,
+			JsonSerializer.Serialize(projection, _jsonOptions),
+			expectedPosition,
+			newPosition,
+			RequireTenant(),
+			fencingToken,
 			cancellationToken);
 
 	/// <inheritdoc />
@@ -731,6 +751,14 @@ public sealed partial class SqlServerProjectionStore<TProjection> : ITransaction
 			newPosition,
 			RequireTenant(),
 			cancellationToken);
+
+	/// <inheritdoc/>
+	public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) =>
+		Positioned().ClearAsync(RequireTenant(), fencingToken, cancellationToken);
+
+	/// <inheritdoc />
+	public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) =>
+		Positioned().GetRebuildFenceAsync(RequireTenant(), cancellationToken);
 
 	private SqlServerPositionedProjectionStore<TProjection> Positioned() =>
 		new(_connectionFactory, _qualifiedTable);

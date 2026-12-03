@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
+
+using Elastic.Clients.Elasticsearch;
 
 using ElasticSearch_Projections.ReadModels;
 using Excalibur.Data.ElasticSearch.Projections;
@@ -35,13 +37,19 @@ builder.Services.AddElasticSearchProjectionManagement(builder.Configuration);
 // Step 3: Register projection stores with named options per projection type.
 // Each projection type gets its own ElasticSearchProjectionStoreOptions keyed by typeof(T).Name.
 // The IndexName option overrides the default index naming convention.
-builder.Services.AddElasticSearchProjectionStore<OrderSummary>(options =>
+// Each store is given the client registered in step 1. A store registered without a client must be
+// told its own node address (NodeUri or NodeUris), and is refused at start-up when it has neither.
+builder.Services.AddElasticSearchProjectionStore<OrderSummary>(
+    sp => sp.GetRequiredService<ElasticsearchClient>(),
+    options =>
 {
     options.Index.IndexName = "order-summaries";
     options.Index.CreateIndexOnInitialize = true;
 });
 
-builder.Services.AddElasticSearchProjectionStore<CustomerDashboard>(options =>
+builder.Services.AddElasticSearchProjectionStore<CustomerDashboard>(
+    sp => sp.GetRequiredService<ElasticsearchClient>(),
+    options =>
 {
     options.Index.IndexName = "customer-dashboards";
     options.Index.CreateIndexOnInitialize = true;
@@ -53,10 +61,16 @@ Console.WriteLine("ElasticSearch Projections Sample");
 Console.WriteLine("================================");
 Console.WriteLine();
 
-using var scope = app.Services.CreateScope();
+// The projection store is disposed asynchronously only, so the scope that owns it must be too.
+await using var scope = app.Services.CreateAsyncScope();
 var orderStore = scope.ServiceProvider.GetRequiredService<IProjectionStore<OrderSummary>>();
 var customerStore = scope.ServiceProvider.GetRequiredService<IProjectionStore<CustomerDashboard>>();
 var ct = CancellationToken.None;
+
+// Step 8 deletes this order. A deleted projection key is retired: the store refuses to write it again
+// until the projection is rebuilt under a new generation. A fixed id would therefore make every run
+// after the first fail at step 1, so the order this sample deletes gets a new id on each run.
+var deletedOrderId = $"order-003-{Guid.NewGuid():N}";
 
 // --- 1. UPSERT: Create order summary projections ---
 Console.WriteLine("1. Upserting order summary projections...");
@@ -81,9 +95,9 @@ await orderStore.UpsertAsync("order-002", new OrderSummary
     LastUpdated = DateTimeOffset.UtcNow
 }, ct).ConfigureAwait(false);
 
-await orderStore.UpsertAsync("order-003", new OrderSummary
+await orderStore.UpsertAsync(deletedOrderId, new OrderSummary
 {
-    OrderId = "order-003",
+    OrderId = deletedOrderId,
     CustomerName = "Alice Johnson",
     TotalAmount = 299.00m,
     Status = "Shipped",
@@ -199,15 +213,15 @@ Console.WriteLine($"   Updated order-002 status: {updatedOrder?.Status}");
 Console.WriteLine();
 
 // --- 8. DELETE: Remove a projection ---
-Console.WriteLine("8. Deleting order-003...");
+Console.WriteLine($"8. Deleting {deletedOrderId}...");
 
-await orderStore.DeleteAsync("order-003", ct).ConfigureAwait(false);
+await orderStore.DeleteAsync(deletedOrderId, ct).ConfigureAwait(false);
 
 // Allow refresh
 await Task.Delay(1500, ct).ConfigureAwait(false);
 
-var deleted = await orderStore.GetByIdAsync("order-003", ct).ConfigureAwait(false);
-Console.WriteLine($"   order-003 after delete: {(deleted is null ? "not found (deleted)" : "still exists")}");
+var deleted = await orderStore.GetByIdAsync(deletedOrderId, ct).ConfigureAwait(false);
+Console.WriteLine($"   {deletedOrderId} after delete: {(deleted is null ? "not found (deleted)" : "still exists")}");
 Console.WriteLine();
 
 // --- 9. Verify customer dashboards ---

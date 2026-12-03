@@ -40,7 +40,7 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-2", resourceId: "res-xyz"), CancellationToken.None);
 
         var query = new AuditQuery { ResourceId = "res-abc" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].ResourceId.ShouldBe("res-abc");
@@ -53,7 +53,7 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-2", resourceType: "Order"), CancellationToken.None);
 
         var query = new AuditQuery { ResourceType = "Customer" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].ResourceType.ShouldBe("Customer");
@@ -68,7 +68,7 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-rest", classification: DataClassification.Restricted), CancellationToken.None);
 
         var query = new AuditQuery { MinimumClassification = DataClassification.Confidential };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(2);
         results.ShouldAllBe(e => e.ResourceClassification >= DataClassification.Confidential);
@@ -81,7 +81,7 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-2", ipAddress: "10.0.0.1"), CancellationToken.None);
 
         var query = new AuditQuery { IpAddress = "10.0.0.1" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].IpAddress.ShouldBe("10.0.0.1");
@@ -120,7 +120,7 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
             ResourceType = "Customer",
             IpAddress = "10.0.0.1"
         };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].EventId.ShouldBe("evt-match");
@@ -202,9 +202,9 @@ public sealed class InMemoryAuditStoreFilterShould : IDisposable
             ActorId = "user-1"
         }, CancellationToken.None);
 
-        var results = await _sut.QueryAsync(
+        var results = (await _sut.QueryAsync(
             new AuditQuery { OrderByDescending = false },
-            CancellationToken.None);
+            CancellationToken.None)).Records;
 
         results[0].EventId.ShouldBe("evt-first");
         results[1].EventId.ShouldBe("evt-second");

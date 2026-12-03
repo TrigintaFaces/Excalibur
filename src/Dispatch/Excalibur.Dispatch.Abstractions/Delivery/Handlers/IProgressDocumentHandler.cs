@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-namespace Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery;
+
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler that processes a document with progress reporting.
@@ -41,6 +43,7 @@ namespace Excalibur.Dispatch.Delivery;
 ///     public async Task HandleAsync(
 ///         ExportDocument document,
 ///         IProgress&lt;DocumentProgress&gt; progress,
+///         IMessageContext context,
 ///         CancellationToken cancellationToken)
 ///     {
 ///         var pages = document.GetPages();
@@ -72,6 +75,7 @@ public interface IProgressDocumentHandler<in TDocument>
 	/// </summary>
 	/// <param name="document">The document to process.</param>
 	/// <param name="progress">The progress reporter for status updates.</param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken">The cancellation token to observe throughout processing.</param>
 	/// <returns>A task that completes when the document has been fully processed.</returns>
 	/// <remarks>
@@ -93,5 +97,6 @@ public interface IProgressDocumentHandler<in TDocument>
 	Task HandleAsync(
 		TDocument document,
 		IProgress<DocumentProgress> progress,
+		IMessageContext context,
 		CancellationToken cancellationToken);
 }

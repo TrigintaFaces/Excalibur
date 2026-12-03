@@ -54,27 +54,111 @@ public sealed class SqlServerInboxStoreTenantIsolationShould : IClassFixture<Sql
 		_fixture = fixture;
 	}
 
-	[Fact]
-	public async Task Admit_the_same_message_id_once_per_tenant_without_cross_tenant_collision()
+	// A tenant with surrounding whitespace can no longer be AUTHORED through the store (every tenant door refuses
+	// it), so a padded tenant's claim is planted with the raw client: the claim is made under a one-off staging
+	// tenant and its row re-tagged. The SQL property is unchanged: SQL Server pads the shorter operand of '=', so
+	// the MERGE for "T" matches a stored "T " row unless its length term holds -- which would report the unpadded
+	// tenant's first claim as a duplicate.
+	[Theory]
+	[InlineData(TenantA, TenantB)]
+	[InlineData("tenant-A", "tenant-A ")]
+	[InlineData("tenant-A ", "tenant-A")]
+	[InlineData("__untenanted__ ", "__untenanted__  ")]
+	public async Task Admit_the_same_message_id_once_per_tenant_without_cross_tenant_collision(string firstTenant, string secondTenant)
 	{
 		await EnsureTableAsync().ConfigureAwait(false);
-
-		var storeA = CreateStore(TenantA);
-		var storeB = CreateStore(TenantB);
 
 		const string messageId = "msg-shared-across-tenants";
 		const string handlerType = "TestHandler";
 
-		// Tenant A claims the message first.
-		(await storeA.TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
-			.ShouldBeTrue("tenant A is the first writer for its own (MessageId, HandlerType, TenantId) row");
+		// Each tenant claims the SAME MessageId+HandlerType, in order, and must win exactly once. The CAS is keyed
+		// on the exact tenant, so an earlier tenant's row must not shadow a later one. RED on the
+		// drop-TenantId-from-ON mutant, and on a tenant term that compares without the length.
+		foreach (var tenant in new[] { firstTenant, secondTenant })
+		{
+			if (IsPadded(tenant))
+			{
+				await PlantClaimAsync(tenant, messageId, handlerType).ConfigureAwait(false);
+				await Should.ThrowAsync<ArgumentException>(async () => await CreateStore(tenant)
+					.TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+				continue;
+			}
 
-		// Tenant B claims the SAME MessageId+HandlerType — must ALSO win exactly once. The CAS is keyed on the
-		// tenant, so tenant A's row must not shadow tenant B. RED on the drop-TenantId-from-ON mutant.
-		(await storeB.TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
-			.ShouldBeTrue(
-				"tenant B must independently claim the same message id — dedup is PER-TENANT, not global "
-				+ "(a false here is the cross-tenant dedup collision this lock guards against)");
+			(await CreateStore(tenant).TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
+				.ShouldBeTrue(
+					$"tenant '{tenant}' must independently claim the same message id — dedup is PER-TENANT, not global "
+					+ "(a false here is the cross-tenant dedup collision this lock guards against)");
+		}
+
+		// The unpadded identity of every padded tenant is a third party to the pair when it is not already in it:
+		// its first claim must be admitted too, with the padded sibling rows already stored. A context resolving the
+		// reserved sentinel is the untenanted partition on this multi-tenant schema; RequireTenant = false would
+		// instead select the single-tenant deployment, whose schema contract (no TenantId column) this table fails.
+		var trimmed = firstTenant.TrimEnd();
+		if (!string.Equals(trimmed, firstTenant, StringComparison.Ordinal) && !string.Equals(trimmed, secondTenant, StringComparison.Ordinal))
+		{
+			(await CreateStore(trimmed).TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
+				.ShouldBeTrue("the unpadded tenant's first claim must not be shadowed by its padded siblings");
+			(await CreateStore(trimmed).TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
+				.ShouldBeFalse();
+			(await CountAsync(trimmed).ConfigureAwait(false)).ShouldBe(1);
+		}
+
+		foreach (var tenant in new[] { firstTenant, secondTenant })
+		{
+			if (!IsPadded(tenant))
+			{
+				(await CreateStore(tenant).TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false))
+					.ShouldBeFalse();
+			}
+
+			(await CountAsync(tenant).ConfigureAwait(false)).ShouldBe(1, $"exactly one claim row is stored for tenant '{tenant}'");
+		}
+	}
+
+	private static bool IsPadded(string tenant) => !string.Equals(tenant, tenant.Trim(), StringComparison.Ordinal);
+
+	private async Task PlantClaimAsync(string paddedTenant, string messageId, string handlerType)
+	{
+		var staging = "staging-" + Guid.NewGuid().ToString("N");
+		(await CreateStore(staging).TryMarkAsProcessedAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, $"[{SchemaName}].[{TableName}]", staging, paddedTenant)
+			.ConfigureAwait(false)).ShouldBe(1);
+	}
+
+	private Task<int> CountAsync(string tenant) =>
+		RawPaddedTenant.CountAsync(_fixture.ConnectionString, $"[{SchemaName}].[{TableName}]", tenant);
+
+	[Fact]
+	public async Task AdmitDeclaredMaximumKeyLengths()
+	{
+		await EnsureTableAsync().ConfigureAwait(false);
+		var store = CreateStore(new string('t', 64));
+		(await store.TryMarkAsProcessedAsync(new string('m', 255), new string('h', 500), CancellationToken.None)
+			.ConfigureAwait(false)).ShouldBeTrue();
+	}
+
+	[Theory]
+	[InlineData("AS LEN([TenantId]) PERSISTED")]
+	[InlineData("INT NOT NULL DEFAULT 0")]
+	[InlineData("AS (0) PERSISTED")]
+	[InlineData("AS DATALENGTH([tenantid]) PERSISTED")]
+	[InlineData("AS DATALENGTH([HandlerType]) PERSISTED")]
+	public async Task RejectUntrustedTenantLengthAndPermitRepair(string lengthDefinition)
+	{
+		await EnsureTableAsync(lengthDefinition).ConfigureAwait(false);
+		var store = CreateStore(TenantA);
+		await Should.ThrowAsync<InvalidOperationException>(async () =>
+			await store.TryMarkAsProcessedAsync("schema-validation", "handler", CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+		await using (var connection = _fixture.CreateConnection())
+		{
+			await connection.OpenAsync().ConfigureAwait(false);
+			await using var command = new SqlCommand($"SELECT COUNT(*) FROM [{SchemaName}].[{TableName}]", connection);
+			Convert.ToInt32(await command.ExecuteScalarAsync().ConfigureAwait(false)).ShouldBe(0);
+		}
+		await EnsureTableAsync().ConfigureAwait(false);
+		(await store.TryMarkAsProcessedAsync("schema-validation", "handler", CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeTrue("failed schema verification must not be cached");
 	}
 
 	[Fact]
@@ -94,7 +178,7 @@ public sealed class SqlServerInboxStoreTenantIsolationShould : IClassFixture<Sql
 			.ShouldBeFalse("a second claim within the SAME tenant must be deduplicated (exactly-once per tenant)");
 	}
 
-	private SqlServerInboxStore CreateStore(string tenantId)
+	private SqlServerInboxStore CreateStore(string? tenantId, bool requireTenant = true)
 	{
 		_fixture.DockerAvailable.ShouldBeTrue(
 			"SQL Server container must be available — real-infra tenant-isolation lock is never skipped.");
@@ -109,10 +193,10 @@ public sealed class SqlServerInboxStoreTenantIsolationShould : IClassFixture<Sql
 			options,
 			NullLogger<SqlServerInboxStore>.Instance,
 			new FixedTenantContext(tenantId),
-			Options.Create(new TenantContextOptions { RequireTenant = true }));
+			Options.Create(new TenantContextOptions { RequireTenant = requireTenant }));
 	}
 
-	private async Task EnsureTableAsync()
+	private async Task EnsureTableAsync(string lengthDefinition = "AS DATALENGTH([TenantId]) PERSISTED")
 	{
 		await using var connection = _fixture.CreateConnection();
 		await connection.OpenAsync().ConfigureAwait(false);
@@ -137,9 +221,10 @@ public sealed class SqlServerInboxStoreTenantIsolationShould : IClassFixture<Sql
 				[LastAttemptAt]    DATETIMEOFFSET NULL,
 				[NextAttemptAt]    DATETIMEOFFSET NULL,
 				[CorrelationId]    NVARCHAR(255)  NULL,
-				[TenantId]         NVARCHAR(255)  NOT NULL,
+				[TenantId]         NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+				[TenantIdLength] {lengthDefinition},
 				[Source]           NVARCHAR(255)  NULL,
-				CONSTRAINT [PK_{TableName}] PRIMARY KEY CLUSTERED ([MessageId], [HandlerType], [TenantId])
+				CONSTRAINT [PK_{TableName}] PRIMARY KEY NONCLUSTERED ([MessageId], [HandlerType], [TenantId], [TenantIdLength])
 			);
 			""";
 

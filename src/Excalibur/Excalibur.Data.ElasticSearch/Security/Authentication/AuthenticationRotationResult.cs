@@ -8,41 +8,45 @@ namespace Excalibur.Data.ElasticSearch.Security;
 /// Represents the result of an authentication credential rotation operation.
 /// </summary>
 /// <remarks>
-/// Initializes a new instance of the <see cref="AuthenticationRotationResult" /> class.
+/// A result is produced only by <see cref="CreateSuccess" /> and <see cref="Failure" />. A failure always
+/// says what failed and never schedules a next rotation.
 /// </remarks>
-/// <param name="success"> Whether the rotation operation was successful. </param>
-/// <param name="message"> Optional message providing details about the rotation result. </param>
-/// <param name="rotatedAt"> The timestamp when the rotation occurred. </param>
-/// <param name="nextRotationDue"> The timestamp when the next rotation should occur. </param>
-public sealed class AuthenticationRotationResult(
-	bool success,
-	string? message = null,
-	DateTimeOffset? rotatedAt = null,
-	DateTimeOffset? nextRotationDue = null)
+public sealed class AuthenticationRotationResult
 {
+	private AuthenticationRotationResult(bool success, string? message, DateTimeOffset? nextRotationDue)
+	{
+		Success = success;
+		Message = message;
+		RotatedAt = DateTimeOffset.UtcNow;
+		NextRotationDue = nextRotationDue;
+	}
+
 	/// <summary>
 	/// Gets a value indicating whether the rotation was successful.
 	/// </summary>
 	/// <value> True if the credential rotation completed successfully, false otherwise. </value>
-	public bool Success { get; } = success;
+	public bool Success { get; }
 
 	/// <summary>
 	/// Gets an optional message providing details about the rotation operation.
 	/// </summary>
-	/// <value> A descriptive message about the rotation result, or null if not provided. </value>
-	public string? Message { get; } = message;
+	/// <value>
+	/// A descriptive message about the rotation result. Never null for a failure; null for a success
+	/// that supplied none.
+	/// </value>
+	public string? Message { get; }
 
 	/// <summary>
 	/// Gets the timestamp when the rotation occurred.
 	/// </summary>
 	/// <value> The UTC timestamp of the credential rotation operation. </value>
-	public DateTimeOffset RotatedAt { get; } = rotatedAt ?? DateTimeOffset.UtcNow;
+	public DateTimeOffset RotatedAt { get; }
 
 	/// <summary>
 	/// Gets the timestamp when the next rotation should occur.
 	/// </summary>
 	/// <value> The UTC timestamp for the next scheduled rotation, or null if not applicable. </value>
-	public DateTimeOffset? NextRotationDue { get; } = nextRotationDue;
+	public DateTimeOffset? NextRotationDue { get; }
 
 	/// <summary>
 	/// Creates a successful rotation result.
@@ -51,13 +55,17 @@ public sealed class AuthenticationRotationResult(
 	/// <param name="nextRotationDue"> Optional timestamp for next rotation. </param>
 	/// <returns> A new instance representing a successful rotation. </returns>
 	public static AuthenticationRotationResult CreateSuccess(string? message = null, DateTimeOffset? nextRotationDue = null)
-		=> new(success: true, message, DateTimeOffset.UtcNow, nextRotationDue);
+		=> new(success: true, message, nextRotationDue);
 
 	/// <summary>
 	/// Creates a failed rotation result.
 	/// </summary>
 	/// <param name="message"> Error message describing the failure. </param>
 	/// <returns> A new instance representing a failed rotation. </returns>
+	/// <exception cref="ArgumentException"> Thrown when <paramref name="message" /> is null, empty or whitespace. </exception>
 	public static AuthenticationRotationResult Failure(string message)
-		=> new(success: false, message);
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(message);
+		return new(success: false, message, nextRotationDue: null);
+	}
 }

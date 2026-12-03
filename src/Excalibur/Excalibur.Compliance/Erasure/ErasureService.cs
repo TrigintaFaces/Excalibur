@@ -114,13 +114,46 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// Decides whether this instance holds every retention declaration the deployment has recorded.
 	/// </summary>
 	/// <remarks>
-	/// SCOPED WITH THIS SERVICE, so its refusal cache lives for one execution -- which is what dedupes
-	/// the pre-claim and pre-destruction reads into one. The per-PROCESS advance is NOT done here:
+	/// SCOPED WITH THIS SERVICE, and it is STATELESS -- its own class remark says so: it caches nothing
+	/// and latches nothing, and its only fields are the registry, the ledger and a logger. There are
+	/// TWO reads, not one: one before the execution claim is taken and one immediately before any key is
+	/// destroyed, and only the LATER one is the safety mechanism. The earlier is a liveness device that
+	/// keeps a stale instance's request in Scheduled rather than consuming its retry budget.
+	/// <para>
+	/// Described by POSITION rather than by line number, deliberately. This remark previously named the
+	/// two call sites as <c>:589</c> and <c>:910</c>; both had drifted by more than thirty lines before
+	/// anyone noticed, so a reader following either landed somewhere unrelated while the sentence still
+	/// read as precise. A guarantee-bearing comment that cites a line number acquires an expiry date the
+	/// moment anyone edits above it, and nothing re-checks it.
+	/// </para>
+	/// <para>
+	/// SUPERSEDED WORDING, quoted so anyone who absorbed it recognises it: "so its refusal cache lives
+	/// for one execution -- which is what dedupes the pre-claim and pre-destruction reads into one."
+	/// That described a cache this type does not have. It was wrong in the SAFE direction, and the
+	/// direction is the reason it mattered: had the cache existed, the pre-destruction read would have
+	/// replayed the pre-claim answer and the safety mechanism would have been the liveness device wearing
+	/// its coat.
+	/// </para>
+	/// The per-PROCESS advance is NOT done here:
 	/// the scheduler owns it, against the singleton registration, because an advance fired from the
 	/// executor would begin protecting other instances only at this instance's FIRST ERASURE, which
 	/// in a low-volume deployment is days after the deploy that created the hazard.
 	/// </remarks>
 	private readonly ErasureRetentionStalenessGate _retentionStaleness;
+
+	/// <summary>
+	/// The audit sink this erasure writes its trail to, or <see langword="null"/> when the deployment
+	/// registers none.
+	/// </summary>
+	/// <remarks>
+	/// OPTIONAL, and deliberately so: erasure is registered by an extension that does not register an
+	/// audit store, so requiring one would refuse to start every deployment that performs erasures
+	/// without an audit log. A deployment with no audit store still destroys keys, still writes the key
+	/// destruction ledger and still signs a certificate; what it does not have is the audit-log half of
+	/// the evidence, and a verification reports that half as unestablished rather than assuming it.
+	/// </remarks>
+	private readonly IAuditStore? _auditStore;
+	private readonly TimeProvider _timeProvider;
 
 	/// <summary>
 	/// The write-ahead record of every key handle minted for a data subject.
@@ -144,6 +177,41 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	private readonly IKeyMintLedger _mintLedger;
 
 	/// <summary>
+	/// The erasure store's hold-ordered staging, or <see langword="null"/> when a legal-hold placement and a
+	/// key's destruction decision cannot be ordered against each other.
+	/// </summary>
+	/// <remarks>
+	/// Non-null only when the erasure store presents <see cref="IHoldOrderedKeyDestructionStore"/> AND the
+	/// legal-hold store behind the hold service names the same ordering domain, which is to say when both are
+	/// one database. Then a hold whose placement commits before a key's decision commits always blocks that
+	/// key. Otherwise the capability is absent, nothing pretends otherwise, and the hold is still re-read
+	/// before every key and again before any outcome is recorded.
+	/// </remarks>
+	private readonly IHoldOrderedKeyDestructionStore? _holdOrderedStore;
+
+	/// <summary>
+	/// The erasure store's capability to seal a data subject, or <see langword="null"/> when it has none.
+	/// </summary>
+	/// <remarks>
+	/// With it, every pass that destroys keys runs under the subject's seal and a completion is recorded only
+	/// through it. Without it this service runs as it did before the seal existed: it detects a write made
+	/// during the erasure and reports it, and does not exclude one.
+	/// </remarks>
+	private readonly IErasureSubjectSealStore? _sealStore;
+
+	/// <summary>Whether this service seals a data subject while it destroys the subject's keys.</summary>
+	internal bool SealsItsDataSubject => _sealStore is not null;
+
+	private const string SealLostMessage =
+		"Another erasure of this data subject took over the subject's seal while this one was running. This "
+		+ "run stopped before sending any further key for destruction and certified nothing; the erasure "
+		+ "holding the seal now records its own outcome, and this request is executed again when its claim lapses.";
+
+	private const string SealHeldMessage =
+		"Another erasure of this data subject is destroying the subject's keys and holds the subject's seal. "
+		+ "This request is executed again when its claim lapses.";
+
+	/// <summary>
 	/// Initializes a new instance of the <see cref="ErasureService"/> class.
 	/// </summary>
 	/// <param name="store">The erasure store for persistence.</param>
@@ -163,7 +231,11 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// <param name="retentionLedger">
 	/// The deployment-wide record of declared retentions, or <see langword="null"/> when the configured
 	/// store provides none. With none this instance cannot be behind another, so the staleness gate
-	/// passes everything -- correct for a single-process deployment rather than blind.
+	/// passes everything -- correct for a single-process deployment rather than blind. <b>It is correct
+	/// only for one.</b> If more than one process performs erasures over the same store, pass a record:
+	/// without it an instance that lacks a retention declaration destroys data another instance declares
+	/// retained. The SQL Server and PostgreSQL erasure stores register one; with any store other than the
+	/// in-memory one and a retention declared, each erasure that proceeds without a record logs a warning.
 	/// </param>
 	/// <param name="retentions">
 	/// The aggregate types this deployment declares it must keep through an erasure, or <see langword="null"/>
@@ -178,6 +250,16 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// data stays readable under a signed completion. A deployment that performs no erasure registers the
 	/// no-erasure ledger, which refuses enumeration loudly rather than answering "no handles".
 	/// </param>
+	/// <param name="auditStore">
+	/// The audit sink this erasure writes its trail to, or <see langword="null"/> when the deployment
+	/// registers none. <b>Optional.</b> A deployment with no audit store still destroys keys, writes the
+	/// key destruction ledger and signs a certificate; what it does not have is the audit-log half of the
+	/// evidence, and a verification reports that half as unestablished rather than assuming it.
+	/// </param>
+	/// <param name="timeProvider">
+	/// The clock for the grace period, the retention-convergence window and every recorded instant;
+	/// <see cref="TimeProvider.System"/> when omitted.
+	/// </param>
 	public ErasureService(
  IErasureStore store,
  IKeyManagementAdmin keyAdmin,
@@ -190,9 +272,12 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  IErasureRetentionRegistry retentions,
  IKeyMintLedger mintLedger,
  IEnumerable<IErasureContributor>? contributors = null,
- IErasureRetentionDeclarationLedger? retentionLedger = null)
+ IErasureRetentionDeclarationLedger? retentionLedger = null,
+ IAuditStore? auditStore = null,
+ TimeProvider? timeProvider = null)
 : this(store, keyAdmin, options, logger, dataSubjectHasher, legalHoldService, dataInventoryService,
- keyEscrowService, IPersonalDataAnnotationSource.CreateDefault(), retentions, mintLedger, contributors, retentionLedger)
+ keyEscrowService, IPersonalDataAnnotationSource.CreateDefault(), retentions, mintLedger, contributors, retentionLedger, auditStore,
+ timeProvider)
 	{
 	}
 
@@ -213,8 +298,11 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  IErasureRetentionRegistry retentions,
  IKeyMintLedger mintLedger,
  IEnumerable<IErasureContributor>? contributors = null,
- IErasureRetentionDeclarationLedger? retentionLedger = null)
+ IErasureRetentionDeclarationLedger? retentionLedger = null,
+ IAuditStore? auditStore = null,
+ TimeProvider? timeProvider = null)
 	{
+ _timeProvider = timeProvider ?? TimeProvider.System;
  _store = store ?? throw new ArgumentNullException(nameof(store));
  _keyAdmin = keyAdmin ?? throw new ArgumentNullException(nameof(keyAdmin));
  _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -225,7 +313,9 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  _keyEscrowService = keyEscrowService;
  _annotationSource = annotationSource ?? throw new ArgumentNullException(nameof(annotationSource));
 		_retentions = retentions ?? throw new ArgumentNullException(nameof(retentions));
-		_retentionStaleness = new ErasureRetentionStalenessGate(retentions, retentionLedger, logger);
+		_retentionStaleness = new ErasureRetentionStalenessGate(
+			retentions, retentionLedger, logger, storeCanBeSharedAcrossProcesses: store is not InMemoryErasureStore);
+		_auditStore = auditStore;
 
 		// REQUIRED, never nullable, and for the same reason the retention registry is: an ABSENT ledger is
 		// not a failure but a DIFFERENT ANSWER. A null-tolerant field would make "this subject has no
@@ -234,6 +324,21 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 		// rows says so by registering the no-erasure ledger, which THROWS when enumerated -- loud at the
 		// first erasure rather than silent at every one.
 		_mintLedger = mintLedger ?? throw new ArgumentNullException(nameof(mintLedger));
+
+		// BOTH HALVES OR NEITHER. The erasure store taking its lock means nothing unless hold placements take
+		// the same lock in the same database, so the capability is switched on by comparing what each store
+		// says about itself rather than by a setting somebody could turn on for two different databases.
+		HoldOrdering = ErasureHoldOrderingState.Describe(store, legalHoldService, out _holdOrderedStore);
+
+		// THE SEAL IS USED ONLY WHEN THE STORE THAT HOLDS IT IS THE LEDGER WRITERS RECORD THEIR MINTS IN, the
+		// same object. A seal kept in one store is invisible to a ledger kept in another: writers would never
+		// be refused, and the sealed enumeration would read the seal store's own mint table, which those
+		// writers never touch, and certify over handles it cannot see. With any other ledger this service
+		// enumerates through that ledger and detects a concurrent write, as it did before the seal existed.
+		_sealStore = store.GetService(typeof(IErasureSubjectSealStore)) is IErasureSubjectSealStore presented
+			&& ReferenceEquals(presented, mintLedger)
+				? presented
+				: null;
  // materialize once — the injected IEnumerable is enumerated in both ExecuteAsync and
 		// EvaluateCoverage, so a lazy/once-only sequence would yield inconsistent results (or re-run
 		// factories). Matches RetentionEnforcementService's [.. contributors].
@@ -265,6 +370,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  request.DataSubjectId,
  request.IdType,
  request.TenantId,
+ _timeProvider.GetUtcNow(),
  cancellationToken).ConfigureAwait(false);
 
  if (holdCheck.ErasureBlocked)
@@ -285,7 +391,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  HoldId = Guid.Empty,
  Basis = LegalHoldBasis.LegalClaims,
  CaseReference = "unknown",
- CreatedAt = DateTimeOffset.UtcNow
+ CreatedAt = _timeProvider.GetUtcNow()
  });
  }
 
@@ -322,7 +428,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 
  // Calculate grace period
  var gracePeriod = CalculateGracePeriod(request);
- var scheduledTime = DateTimeOffset.UtcNow.Add(gracePeriod);
+ var scheduledTime = _timeProvider.GetUtcNow().Add(gracePeriod);
 
  // Persist the request
  await _store.SaveRequestAsync(request, scheduledTime, cancellationToken).ConfigureAwait(false);
@@ -458,11 +564,13 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // One completion instant, read once. Every field below that describes WHEN is derived from it rather
  // than from its own clock read, so they cannot disagree with each other or with the persisted status
  // this certificate reconstructs.
- var completedAt = status.CompletedAt ?? DateTimeOffset.UtcNow;
+ var completedAt = status.CompletedAt ?? _timeProvider.GetUtcNow();
 
  var reconstructed = new ErasureCertificatePayload
  {
- CertificateId = Guid.NewGuid(),
+ // The id the completion recorded, so a certificate the execution path could not write is reproduced under
+ // the id the request names and that verification looks up.
+ CertificateId = status.CertificateId ?? Guid.NewGuid(),
  RequestId = requestId,
  DataSubjectReference = status.DataSubjectIdHash,
  RequestReceivedAt = status.RequestedAt,
@@ -527,6 +635,19 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  return certificate;
 	}
 
+	/// <summary>
+	/// Gets a value indicating whether a legal-hold placement is ordered against each key's destruction
+	/// decision, so that a hold which commits first always blocks that key.
+	/// </summary>
+	internal bool OrdersHoldPlacementAgainstKeyDecisions => _holdOrderedStore is not null;
+
+	/// <summary>
+	/// Gets whether that ordering is in force in this composition and, when it is not, the reason: the two
+	/// stores name different databases, one of them names none, or the legal-hold service is not the
+	/// framework's own. The same statement is logged once at start-up.
+	/// </summary>
+	internal ErasureHoldOrderingState HoldOrdering { get; }
+
 	/// <inheritdoc/>
 	public async Task<ErasureExecutionResult> ExecuteAsync(
  Guid requestId,
@@ -589,9 +710,9 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  var preClaimRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantId, cancellationToken)
 .ConfigureAwait(false);
 
- if (preClaimRefusal is not null)
+ if (!preClaimRefusal.MayProceed)
  {
- return ErasureExecutionResult.Refused(preClaimRefusal);
+ return ErasureExecutionResult.Refused(preClaimRefusal.Reason!);
  }
 
  // TAKING CUSTODY, which is now a different act from advancing the status. The store mints an
@@ -620,11 +741,36 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  		ErasureClaimOutcome.StatusMismatch =>
  			"Request is no longer in Scheduled status (concurrent execution detected)",
  		ErasureClaimOutcome.NotFound => "No such erasure request exists for this tenant.",
+ 		ErasureClaimOutcome.NotDue =>
+ 			"The request's grace period has not elapsed, so it may still be cancelled. Nothing was erased; "
+ 			+ "it becomes executable at its scheduled execution time.",
  		_ => "The store did not grant custody of this request and did not say why.",
  	});
  }
 
  var claimIdentity = claim.ClaimIdentity!;
+
+ // A request filed before submission refused unsupported scopes may still be on file. It is ended here,
+ // terminal and named, rather than executed as a whole-subject erasure or left to be re-offered forever.
+ //
+ // ONLY FROM SCHEDULED. A request recovered from a lapsed in-progress claim may already have destroyed keys
+ // under an earlier run; recording it Failed would say nothing was erased when something irreversibly was,
+ // and no certificate could ever attest it. That run is finished under the semantics it started with.
+ if (status.Scope != ErasureScope.User && expectedStatus == ErasureRequestStatus.Scheduled)
+ {
+ 	var reason = UnsupportedScopeMessage(status.Scope);
+ 	ReportRefusedOutcomeWrite(
+ 		requestId,
+ 		await _store.UpdateStatusAsync(
+ 			requestId,
+ 			ErasureRequestStatus.Failed,
+ 			expectedStatus: null,
+ 			reason,
+ 			claimIdentity,
+ 			cancellationToken).ConfigureAwait(false),
+ 		"an erasure scope execution cannot honour");
+ 	return ErasureExecutionResult.Refused(reason);
+ }
 
  // NO EXECUTION DEADLINE, AND THE ABSENCE IS DELIBERATE. A lease-derived deadline was built here and
  // removed: the ruling it implemented -- "the lapse must cause the owner to stop" -- does not survive
@@ -647,8 +793,15 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // Re-check legal holds AFTER the atomic InProgress transition (TOCTOU fix: tightens the window
  // by ensuring we own the request exclusively before checking holds, and check holds immediately
  // before executing erasure operations)
+ //
+ // ONE LAPSE INSTANT FOR THE WHOLE PASS, taken here before the first hold check and handed to every
+ // later one, the per-key re-check included. Each check still READS the hold store afresh, so a hold
+ // placed mid-pass is observed; what is pinned is only the instant an observed hold's expiry is judged
+ // against. Taking a fresh instant per key would let a hold be in force for one key and lapsed for the
+ // next, so the pass would act on a hold set that was never simultaneously true.
+ var holdLapseEvaluatedAt = _timeProvider.GetUtcNow();
  var holdCheck = await _legalHoldService.CheckHoldsByHashAsync(
- status.DataSubjectIdHash, status.TenantId, cancellationToken)
+ status.DataSubjectIdHash, status.TenantId, holdLapseEvaluatedAt, cancellationToken)
 .ConfigureAwait(false);
 
  if (holdCheck.ErasureBlocked)
@@ -699,6 +852,10 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
   	+ "Nothing was erased. Release or narrow the hold, or erase the subject where the retained "
   	+ "categories are stored separately.");
  }
+
+ // THE SEAL THIS RUN HOLDS RIGHT NOW, or null. Only a release and a recorded completion clear a seal, so
+ // every way out of this method goes through the finally below, which releases whatever is still held.
+ ErasureSealGrant? heldSeal = null;
 
  try
  {
@@ -778,11 +935,20 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // a handle it omits would survive forever with this subject's data inside it. The declared set is small,
  // known at startup and fully enumerable, which is what makes widening on a foreign tenant's declaration
  // safe at all.
+ // THE TYPE IS RECORDED ON THE PATH THAT DECIDES TO DESTROY, which is the mirror of the placement
+ // argument stated above for sparing. Destruction happens hundreds of lines later and in another
+ // method, and a declaration arriving in between is never seen: the spare set above is built once and
+ // never re-derived. The legal hold is re-read per key immediately before each destroy for exactly
+ // this reason, with a written rationale that applies to a retention word for word -- and was not
+ // applied to it. This map is what lets the destroy loop ask the question again.
+ var destroyedHandleToType = new Dictionary<string, string>(StringComparer.Ordinal);
+
  foreach (var (aggregateType, handle) in declaredHandleByType)
  {
  	if (!retainedHandleByType.ContainsKey(aggregateType) && !keysToDelete.Contains(handle))
  	{
  		keysToDelete.Add(handle);
+ 		destroyedHandleToType[handle] = aggregateType;
  	}
  }
 
@@ -901,19 +1067,114 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  var destructionRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantId, cancellationToken)
 .ConfigureAwait(false);
 
- if (destructionRefusal is not null)
+ // THE RESIDUE IS NOW EXPRESSIBLE HERE AND IS NOT YET REPORTED, which is a stated gap rather than an
+ // oversight. destructionRefusal.StaleTypes carries the aggregate types the deployment-wide record
+ // holds that this instance does not -- as VALUES, not as text inside the message -- so the erasure
+ // record can name them without parsing prose. Writing them into the certificate's unreached-data
+ // section, and bounding how long a request may stay withheld, are the remaining pieces of the ruled
+ // behaviour; both are tracked, and neither changes what happens here today.
+ //
+ // WHAT IS ALREADY CORRECT, and was before this type existed: the withhold is WHOLE-REQUEST and this
+ // instance destroys nothing. Per-type sparing was considered and REFUSED -- the erasure contributors
+ // spare rows from THIS instance's registry only, so a per-type key spare would leave the key
+ // surviving while the rows were tombstoned, which is a spared key over deleted data.
+ if (!destructionRefusal.MayProceed)
  {
- return ErasureExecutionResult.Refused(destructionRefusal);
+ // BOUNDED. A withhold is correct and must not be cut short -- it is exactly what a rolling deploy
+ // that adds a retention produces -- but it must not re-poll forever in silence either. An erasure
+ // obligation that has not been met is its own breach with its own deadline, so once the request has
+ // waited longer than the configured window it is RECORDED as awaiting convergence instead of being
+ // quietly re-offered.
+ //
+ // The clock is the REQUEST instant, not the moment some instance first noticed it was behind: that
+ // is the clock the statutory deadline runs on, and it is written once at creation so no poll can
+ // reset it. A first-noticed stamp written by this path would be re-stamped on every pass, never grow
+ // older than one polling interval, and the bound could never fire.
+ if (destructionRefusal.Outcome == RetentionViewOutcome.WithholdStale
+ 	&& _timeProvider.GetUtcNow() - status.RequestedAt > _options.Value.RetentionConvergenceWindow)
+ {
+ ReportRefusedOutcomeWrite(
+ 	requestId,
+ 	await _store.UpdateStatusAsync(
+ 		requestId,
+ 		ErasureRequestStatus.AwaitingRetentionConvergence,
+ 		expectedStatus: null,
+ 		destructionRefusal.Reason,
+ 		claimIdentity,
+ 		cancellationToken).ConfigureAwait(false),
+ 	"this instance's retention view being behind the deployment's");
  }
 
- var deletedCount = await ExecuteKeyDeletionsAsync(keysToDelete, deletedKeyIds, status.DestroyedKeyHandles, scheduledKeys, errors, handlesThatReportedForThemselves, requestId, status, cancellationToken)
+ return ErasureExecutionResult.Refused(destructionRefusal.Reason!);
+ }
+
+ // Every handle the destruction pass settled, by writing its outcome to the request's record. A handle
+ // absent from this set was enumerated and left with nothing on file.
+ var handlesWithOutcome = new HashSet<string>(StringComparer.Ordinal);
+
+ // EVERY KEY-DESTRUCTION PASS RUNS UNDER THE SUBJECT'S SEAL, this first one included. A key destroyed
+ // with no seal taken leaves the subject's epoch where a writer read it, so a writer already holding the
+ // generation being destroyed would validate afterwards and be told it may use a destroyed key.
+ //
+ // Taken HERE, after the hold checks, the inventory and the retention gate, so nothing between the seal
+ // and the destruction is consumer code. Refused when another erasure of the subject holds a live seal:
+ // nothing has been destroyed, and this request comes back when its claim lapses.
+ if (_sealStore is not null)
+ {
+ 	heldSeal = await TrySealAsync(requestId, requestingTenant, status.DataSubjectIdHash, claimIdentity, cancellationToken)
+ 		.ConfigureAwait(false);
+
+ 	if (heldSeal is null)
+ 	{
+ 		return ErasureExecutionResult.Refused(SealHeldMessage);
+ 	}
+
+ 	// The enumeration this pass destroys from is the one read UNDER the seal: no intent can be recorded
+ 	// after it, and it abandons the intents that never completed. The read above the inventory stays as
+ 	// the order the keys are attempted in.
+ 	var sealedLedger = await _sealStore.ListHandlesAsync(heldSeal, cancellationToken).ConfigureAwait(false)
+ 		?? throw new ErasureClaimLostException(SealLostMessage);
+
+ 	foreach (var sealedHandle in sealedLedger.All)
+ 	{
+ 		if (!retainedKeyHandles.Contains(sealedHandle) && !keysToDelete.Contains(sealedHandle))
+ 		{
+ 			keysToDelete.Add(sealedHandle);
+ 		}
+ 	}
+ }
+
+ var destruction = await ExecuteKeyDeletionsAsync(keysToDelete, deletedKeyIds, status.DestroyedKeyHandles, scheduledKeys, errors, handlesThatReportedForThemselves, handlesWithOutcome, requestId, status, destroyedHandleToType, holdLapseEvaluatedAt, claimIdentity, heldSeal, cancellationToken)
 .ConfigureAwait(false);
+
+ // RELEASED BEFORE THE CONTRIBUTORS RUN. They erase records from the consumer's stores and can take
+ // minutes; key provisioning for this subject is not refused while they do. No completion was written
+ // under this seal, and the epoch stays where the seal put it.
+ if (heldSeal is not null)
+ {
+ 	await ReleaseSealAsync(requestId, heldSeal).ConfigureAwait(false);
+ 	heldSeal = null;
+ }
+ var deletedCount = destruction.DeletedCount;
+
+ // THE HOLD IS READ AGAIN AFTER THE LAST KEY, because the loop reads it only BEFORE each one. A hold
+ // committed after the final per-key read and before that key's destruction was otherwise read by
+ // nothing: the loop had no next key to check before, the run reached its completion write, and a clean
+ // certificate was signed over a hold the framework could have seen. A single-key subject is always the
+ // last key, so this was the ordinary case rather than a corner.
+ //
+ // WHAT THIS DOES AND DOES NOT DO. It cannot recall the destruction: the key provider takes no token
+ // from us and the key is gone. It stops the framework CERTIFYING a clean erasure over the hold, and it
+ // stops the contributors below from deleting records under it.
+ var holdArrived = destruction.HoldArrived
+ || await ObserveHoldAfterDestructionAsync(status, holdLapseEvaluatedAt, deletedKeyIds, errors, cancellationToken)
+ .ConfigureAwait(false);
 
  // Invoke erasure contributors (event stores, snapshot stores, etc.)
  var contributorResults = new List<ErasureContributorResult>();
  var failedContributors = new List<(string Name, string? Error)>();
  var retainedData = new List<ErasureException>();
- var totalRecordsAffected = await InvokeContributorsAsync(requestId, status, discoveredInventory, errors, contributorResults, failedContributors, retainedData, cancellationToken)
+ var totalRecordsAffected = holdArrived ? 0 : await InvokeContributorsAsync(requestId, status, discoveredInventory, errors, contributorResults, failedContributors, retainedData, cancellationToken)
 .ConfigureAwait(false);
 
  // Amendment 1/1a — STRUCTURAL key-aware coverage gate (computed by EvaluateCoverage).
@@ -995,10 +1256,36 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // FAIL-CLOSED, and not caught, for the same reason the first enumeration is not: a read that cannot be
  // completed must not be read as "nothing pending", which would restore the silent completion this whole
  // mechanism removes.
- var mintLedgerAtAttestation = await _mintLedger.ListHandlesAsync(
- SubjectKeyHandle.OwningTenant(status.TenantId), status.DataSubjectIdHash, cancellationToken)
-.ConfigureAwait(false);
+ // THE FINAL PHASE IS SEALED: re-enumerate, destroy what is live, probe, certify. From this seal until
+ // the completion is recorded no key can be provisioned for this subject, so what the enumeration below
+ // returns is everything a completion has to cover.
+ MintLedgerSnapshot mintLedgerAtAttestation;
 
+ if (_sealStore is not null)
+ {
+ 	heldSeal = await TrySealAsync(requestId, requestingTenant, status.DataSubjectIdHash, claimIdentity, cancellationToken)
+ 		.ConfigureAwait(false);
+
+ 	// Another erasure of this subject is in its own sealed phase. This run's destructions are on the
+ 	// ledger; it certifies nothing and the request is executed again when its claim lapses.
+ 	if (heldSeal is null)
+ 	{
+ 		return ErasureExecutionResult.Superseded(deletedCount, SealHeldMessage);
+ 	}
+
+ 	mintLedgerAtAttestation = await _sealStore.ListHandlesAsync(heldSeal, cancellationToken).ConfigureAwait(false)
+ 		?? throw new ErasureClaimLostException(SealLostMessage);
+ }
+ else
+ {
+ 	mintLedgerAtAttestation = await _mintLedger.ListHandlesAsync(
+ 		requestingTenant, status.DataSubjectIdHash, cancellationToken).ConfigureAwait(false);
+ }
+
+ // WITHOUT A SEAL, which is the case for a store that presents none, the rest of this comment still holds.
+ // With one, the enumeration above was read under the seal and the completion below requires it, so no
+ // row can be inserted between them and a write is excluded, not merely detected.
+ //
  // WHAT THIS DOES NOT DO, and the width of it is NO LONGER ONE ROUND TRIP: the read and the status write
  // below are two steps rather than one atomic action at the store, so a row inserted between them is not
  // seen. This DETECTS a concurrent write; it does not EXCLUDE one. Closing the remainder needs the
@@ -1070,7 +1357,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  var attestationCandidates = new List<string>(deletedKeyIds);
  var alreadyACandidate = new HashSet<string>(deletedKeyIds, StringComparer.Ordinal);
 
- foreach (var handle in mintLedgerAtAttestation.Minted)
+ foreach (var handle in mintLedgerAtAttestation.Minted.Concat(mintLedgerAtAttestation.Abandoned))
  {
  if (deliberatelyRetained.Contains(handle)
  || handlesThatReportedForThemselves.Contains(handle))
@@ -1085,6 +1372,25 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  {
  attestationCandidates.Add(handle);
  }
+ }
+
+ // DESTROY WHAT IS LIVE, under the seal. A key provisioned while the contributors ran was validated
+ // against an unsealed subject, so it is live material the completion must cover: it is destroyed here by
+ // the same loop, with the same staging, hold checks and records as the first pass. The probe below then
+ // re-establishes the state of every candidate, and anything still live keeps the completion unreachable.
+ if (heldSeal is not null && !holdArrived)
+ {
+ 	var liveUnderSeal = await ProbeLiveHandlesAsync(attestationCandidates, cancellationToken).ConfigureAwait(false);
+
+ 	// A provider that cannot say leaves nothing to destroy here; the probe below reports it and keeps the
+ 	// completion unreachable.
+ 	if (liveUnderSeal is { Count: > 0 })
+ 	{
+ 		var sealedPass = await ExecuteKeyDeletionsAsync(liveUnderSeal, deletedKeyIds, status.DestroyedKeyHandles, scheduledKeys, errors, handlesThatReportedForThemselves, handlesWithOutcome, requestId, status, destroyedHandleToType, holdLapseEvaluatedAt, claimIdentity, heldSeal, cancellationToken)
+ 			.ConfigureAwait(false);
+ 		deletedCount += sealedPass.DeletedCount;
+ 		holdArrived = sealedPass.HoldArrived;
+ 	}
  }
 
  var reMinted = await FindUncoveredLiveHandlesAsync(
@@ -1142,6 +1448,37 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // intermediate state -- the erasure is done except for the provider's own destruction window. Record it
  // as AwaitingKeyDestruction, which is revisited (IErasureCompletionProcessor) and reaches Completed only
  // once the provider confirms the keys are gone. ANY genuine error keeps the path below, unchanged.
+ // AND ONCE MORE, IMMEDIATELY BEFORE ANY OUTCOME IS DECIDED. The contributor pass and the attestation
+ // probes above can take minutes, and every outcome below this line is either a completion or a
+ // certificate. A hold committed during them is read here, so no Completed status and no clean
+ // certificate is ever written after a hold this run could have observed.
+ if (!holdArrived)
+ {
+ holdArrived = await ObserveHoldAfterDestructionAsync(status, holdLapseEvaluatedAt, deletedKeyIds, errors, cancellationToken)
+ .ConfigureAwait(false);
+ }
+
+ // EVERY ENUMERATED HANDLE ENDS WITH A RECORDED OUTCOME, OR THE REQUEST DOES NOT COMPLETE. The loop has
+ // branches that leave a handle untouched, and until this check a branch that did so WITHOUT raising an
+ // error left no trace at all: the request completed and the handle was simply missing from it. A handle
+ // that raised its own error is already keeping Completed unreachable and is not reported twice; a hold
+ // stops the loop early by design and has reported that itself.
+ if (!holdArrived)
+ {
+ var examined = new HashSet<string>(StringComparer.Ordinal);
+ foreach (var enumerated in keysToDelete)
+ {
+ if (examined.Add(enumerated)
+ && !handlesWithOutcome.Contains(enumerated)
+ && !handlesThatReportedForThemselves.Contains(enumerated))
+ {
+ errors.Add(
+ $"key handle '{enumerated}' was enumerated by this erasure and ended with no recorded outcome, so "
+ + "this erasure cannot say what became of it and does not complete over it.");
+ }
+ }
+ }
+
  if (errors.Count > 0 && errors.Count == scheduledKeys.Count)
  {
  var awaiting = await RecordAwaitingKeyDestructionAsync(
@@ -1176,12 +1513,20 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 : ErasureRequestStatus.Failed;
  var errorSummary = string.Join("; ", errors);
 
- // Persist the certificate BEFORE recording the status, and only when something succeeded.
- // This is what makes a partial erasure evidenced rather than merely logged: the structured
- // residue is in hand HERE and nowhere later -- ErasureStatus persists counts and one joined
- // error string, so a certificate reconstructed after the fact could not name a store kind
- // without parsing prose back into data.
- if (hasAnySuccess)
+ // THE FENCED STATUS IS WRITTEN BEFORE THE CERTIFICATE, as on the full path: a run superseded before its
+ // outcome is recorded must not leave a signed partial certificate for a request another instance holds.
+ // The certificate is written only when something succeeded and this run's claim recorded the outcome; the
+ // structured residue it carries is still in hand here, which is why it is written now and not later.
+ var partialOutcome = await _store.UpdateStatusAsync(
+ 		requestId,
+ 		partialStatus,
+ 		expectedStatus: null,
+ 		errorSummary,
+ 		claimIdentity,
+ 		cancellationToken)
+.ConfigureAwait(false);
+ ReportRefusedOutcomeWrite(requestId, partialOutcome, "the partial outcome of this erasure");
+ if (hasAnySuccess && partialOutcome == ErasureWriteOutcome.Applied)
  {
  // FAILS OPEN, and this is a correctness requirement rather than defensive coding.
  //
@@ -1222,19 +1567,13 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  }
  }
 
- ReportRefusedOutcomeWrite(
- 	requestId,
- 	await _store.UpdateStatusAsync(
- 		requestId,
- 		partialStatus,
- 		expectedStatus: null,
- 		errorSummary,
- 		claimIdentity,
- 		cancellationToken)
-.ConfigureAwait(false),
- 	"the partial outcome of this erasure");
-
  LogErasurePartiallyCompleted(requestId, errors.Count, deletedCount);
+
+ // The audit-log half of the evidence. An erasure that did not fully complete is written as Failed:
+ // the subject's obligation is undischarged either way, and an auditor needs to see that.
+ await WriteErasureAuditTrailAsync(
+  ErasureAuditActions.Failed, AuditOutcome.Failure, status, deletedKeyIds, cancellationToken)
+ .ConfigureAwait(false);
  KeysDeletedCounter.Add(deletedCount);
  RequestsFailedCounter.Add(1, new TagList { { ErasureTelemetryConstants.Tags.ErrorType, "partial_failure" } });
  ExecutionDurationHistogram.Record(executionStopwatch.Elapsed.TotalMilliseconds);
@@ -1247,17 +1586,41 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  }
 
  // Record full completion -- all contributors and key deletions succeeded, all locations covered.
- // Build + persist the populated certificate (real DeletedKeyIds + actual Method) so the recorded
- // certificate ID resolves to a NON-vacuous certificate that verification can confirm.
- var certificateId = await PersistCompletionCertificateAsync(
- requestId, status, deletedKeyIds, deletedCount, totalRecordsAffected, certificateExemptions, cancellationToken)
-.ConfigureAwait(false);
- // THE SIGNED ATTESTATION, and the one write where losing the claim must change what we report.
- // A superseded executor stands down silently: another instance owns this request and is handling
- // it, so reporting success here would attest coverage this run no longer establishes.
- var completion = await _store
- 	.RecordCompletionAsync(requestId, deletedCount, totalRecordsAffected, certificateId, claimIdentity, cancellationToken)
- 	.ConfigureAwait(false);
+ //
+ // THE FENCED COMPLETION IS WRITTEN BEFORE THE CERTIFICATE, never after. The certificate is a signed
+ // document retrievable by request through the public certificate store, so writing it first let a run
+ // that was superseded between the two writes leave a valid "complete" certificate behind for a request
+ // another instance still held. Now a certificate exists only for a completion this run's claim recorded.
+ // A run that loses the claim here writes no certificate at all.
+ var certificateId = Guid.NewGuid();
+ // UNDER THE SEAL the completion is recorded only while this run still holds the seal at its epoch and no
+ // mint intent for the subject is unresolved, and the same step releases the seal.
+ var completion = heldSeal is null
+ 	? await _store
+ 		.RecordCompletionAsync(requestId, deletedCount, totalRecordsAffected, certificateId, claimIdentity, cancellationToken)
+ 		.ConfigureAwait(false)
+ 	: await _sealStore!
+ 		.RecordCompletionAsync(heldSeal, requestId, deletedCount, totalRecordsAffected, certificateId, cancellationToken)
+ 		.ConfigureAwait(false);
+
+ if (completion == ErasureWriteOutcome.Applied)
+ {
+ 	heldSeal = null;
+ }
+
+ // AN INTENT RECORDED AFTER THE SEALED ENUMERATION. A store that performs each step atomically cannot
+ // produce this; one whose statement read the seal a moment before it was taken can. Its writer is refused
+ // when it validates, but a key may exist behind the intent, so the erasure reports the write.
+ if (completion == ErasureWriteOutcome.MintInFlight)
+ {
+ 	var inFlight = await _mintLedger.ListHandlesAsync(requestingTenant, status.DataSubjectIdHash, cancellationToken)
+ 		.ConfigureAwait(false);
+
+ 	return await RecordCompletedExceptConcurrentWritesAsync(
+ 		requestId, inFlight.PendingMint, deletedKeyIds, status, deletedCount, totalRecordsAffected,
+ 		coverage.UncoveredStoreKinds, failedContributors, certificateExemptions, activity, claimIdentity, cancellationToken)
+ 		.ConfigureAwait(false);
+ }
 
  if (completion != ErasureWriteOutcome.Applied)
  {
@@ -1266,13 +1629,32 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  		"another instance took this request over before its completion could be recorded, so this "
  		+ "run stood down without certifying; the instance holding it now records the outcome");
 
- 	return ErasureExecutionResult.Refused(
- 		"Another instance took this request over while it was executing. Its keys and records were "
+ 	return ErasureExecutionResult.Superseded(
+ 		deletedCount,
+ 	"Another instance took this request over while it was executing. Its keys and records were "
  		+ "destroyed and that destruction is on the ledger, so the instance holding the request now "
  		+ "completes and certifies it.");
  }
 
+ // Build + persist the populated certificate (real DeletedKeyIds + actual Method) under the id the completion
+ // recorded, so it resolves to a NON-vacuous certificate that verification can confirm. FAILS OPEN: the
+ // erasure is complete and recorded, and a certificate that could not be written here is regenerated from
+ // the recorded completion by GenerateCertificateAsync, under the same id.
+ await PersistCertificateAfterCompletionAsync(
+ requestId,
+ () => PersistCompletionCertificateAsync(
+ 	requestId, status, deletedKeyIds, deletedCount, totalRecordsAffected, certificateExemptions, cancellationToken,
+ 	certificateIdOverride: certificateId)).ConfigureAwait(false);
+
  LogErasureCompleted(requestId, deletedCount);
+
+ // Written only after RecordCompletionAsync APPLIED, so the audit trail never claims a completion a
+ // superseding instance owns. This is the event an erasure verification reads back as the audit-log
+ // half of its evidence, and until it was written that check reported "no completion" for every
+ // erasure this framework executed.
+ await WriteErasureAuditTrailAsync(
+  ErasureAuditActions.Completed, AuditOutcome.Success, status, deletedKeyIds, cancellationToken)
+ .ConfigureAwait(false);
  KeysDeletedCounter.Add(deletedCount);
  RequestsCompletedCounter.Add(1);
  ExecutionDurationHistogram.Record(executionStopwatch.Elapsed.TotalMilliseconds);
@@ -1280,6 +1662,16 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  activity?.SetTag("erasure.records_affected", totalRecordsAffected);
 
  return ErasureExecutionResult.Succeeded(deletedCount, totalRecordsAffected);
+ }
+ catch (ErasureClaimLostException lost)
+ {
+ // NOT A FAILURE AND NOT A REFUSAL. Another instance holds the request, so nothing is written to it from
+ // here -- no status, no terminal failure, no certificate. What this run destroyed before it learned is
+ // on the request's record and on the result.
+ LogErasureOutcomeNotRecorded(requestId, lost.Message);
+ ExecutionDurationHistogram.Record(executionStopwatch.Elapsed.TotalMilliseconds);
+ activity?.SetTag(ErasureTelemetryConstants.Tags.ResultStatus, "superseded");
+ return ErasureExecutionResult.Superseded(lost.KeysDestroyed, lost.Message);
  }
  catch (Exception ex)
  {
@@ -1289,6 +1681,16 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  activity?.SetTag(ErasureTelemetryConstants.Tags.ResultStatus, "failed");
  await RecordTerminalFailureAsync(requestId, ex.Message, claimIdentity).ConfigureAwait(false);
  return ErasureExecutionResult.Failed(ex.Message);
+ }
+ finally
+ {
+ 	// EVERY EXIT: a hold, a refusal, a partial outcome, the hand-off to the provider's own destruction
+ 	// window, a superseded run, an exception. A seal left held would refuse key provisioning for this
+ 	// subject until the request was executed again.
+ 	if (heldSeal is not null)
+ 	{
+ 		await ReleaseSealAsync(requestId, heldSeal).ConfigureAwait(false);
+ 	}
  }
 	}
 
@@ -1312,13 +1714,223 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// it replaced.
 	/// </para>
 	/// </remarks>
-	private async Task RecordDestroyedGenerationAsync(Guid requestId, string keyHandle, string keyGeneration)
+	private async Task RecordDestroyedGenerationAsync(
+		Guid requestId, string keyHandle, string keyGeneration, string claimIdentity)
 	{
 		using var ledgerWrite = new CancellationTokenSource(OutcomeWriteBudget);
 
-		await _store.RecordKeyDestroyedAsync(requestId, keyHandle, keyGeneration, ledgerWrite.Token)
+		var recorded = await _store
+			.RecordKeyDestroyedAsync(requestId, keyHandle, keyGeneration, claimIdentity, ledgerWrite.Token)
 			.ConfigureAwait(false);
+
+		// TESTED BY NAME. ClaimLost is how a superseded run learns, and it stops the run before the next key.
+		// The store has ALREADY WRITTEN the record when this request staged the generation, so the destruction
+		// this run performed is on the ledger whoever holds the request now. Anything else is not a takeover
+		// and must not be reported as one.
+		switch (recorded)
+		{
+			case ErasureJournalWriteOutcome.Applied:
+				return;
+
+			case ErasureJournalWriteOutcome.ClaimLost:
+				throw new ErasureClaimLostException(
+					"Another instance took this request over while it was executing, and this run stopped. The "
+					+ $"destruction of key '{keyHandle}' had already been sent to the key provider when the loss was "
+					+ "seen, and what this request had staged for it is recorded as destroyed. No further key was "
+					+ "sent for destruction.");
+
+			default:
+				throw new InvalidOperationException(
+					$"The erasure store did not say whether the destruction of key '{keyHandle}' was recorded "
+					+ $"(it answered {recorded}), so the destruction is not attested.");
+		}
 	}
+
+	/// <summary>
+	/// Writes what this run established about one enumerated handle to the request's record.
+	/// </summary>
+	/// <remarks>
+	/// On a token of its own for the reason the destruction record is: the act it describes has already
+	/// happened, and a shutdown must not be able to cancel the record of it.
+	/// </remarks>
+	private async Task RecordHandleOutcomeAsync(
+		Guid requestId,
+		string keyHandle,
+		ErasureHandleDisposition disposition,
+		string? detail,
+		string claimIdentity,
+		HashSet<string>? handlesWithOutcome)
+	{
+		using var outcomeWrite = new CancellationTokenSource(OutcomeWriteBudget);
+
+		var recorded = await _store
+			.RecordHandleOutcomeAsync(
+				requestId, new ErasureHandleOutcome(keyHandle, disposition, detail), claimIdentity, outcomeWrite.Token)
+			.ConfigureAwait(false);
+
+		// Tested by name, for the reason the destruction record is.
+		switch (recorded)
+		{
+			case ErasureJournalWriteOutcome.Applied:
+				break;
+
+			case ErasureJournalWriteOutcome.ClaimLost:
+				throw new ErasureClaimLostException(
+					"Another instance took this request over while it was executing, and this run stopped before "
+					+ $"it could record what became of key '{keyHandle}'. The instance holding the request settles "
+					+ "that handle. No further key was sent for destruction.");
+
+			default:
+				throw new InvalidOperationException(
+					$"The erasure store did not say whether the outcome for key '{keyHandle}' was recorded "
+					+ $"(it answered {recorded}).");
+		}
+
+		_ = handlesWithOutcome?.Add(keyHandle);
+	}
+
+	/// <summary>
+	/// Commits the decision to destroy one generation, unless a legal hold is in force or the claim is lost.
+	/// </summary>
+	/// <returns><see langword="true"/> when a legal hold blocked the decision and nothing was staged.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>Where the hold store and the erasure store are one database, the hold is read and the staged row
+	/// committed while one transaction holds a lock that hold placements wait for.</b> A hold whose placement
+	/// committed first is then always seen here and the key is never sent for destruction. Where they are
+	/// not, the staged row is written alone and the per-key hold read before it is the only check, with a
+	/// window between them.
+	/// </para>
+	/// <para>
+	/// <b>Either way the write presents the claim.</b> A run whose claim was superseded is refused here,
+	/// before the key provider is called.
+	/// </para>
+	/// </remarks>
+	private async Task<bool> StageDecisionAsync(
+		Guid requestId,
+		string keyId,
+		string generation,
+		ErasureStatus status,
+		DateTimeOffset holdLapseEvaluatedAt,
+		string claimIdentity,
+		ErasureSealGrant? seal,
+		CancellationToken cancellationToken)
+	{
+		const string ClaimLostBeforeDestruction =
+			"Another instance took this request over while it was executing. This run stopped before sending "
+			+ "any further key for destruction; the instance holding the request now records the outcome.";
+
+		if (_holdOrderedStore is { } ordered)
+		{
+			var decided = await ordered.StageKeyDestructionUnlessHeldAsync(
+					requestId,
+					keyId,
+					generation,
+					claimIdentity,
+					seal,
+					async token => (await _legalHoldService
+						.CheckHoldsByHashAsync(status.DataSubjectIdHash, status.TenantId, holdLapseEvaluatedAt, token)
+						.ConfigureAwait(false)).HasActiveHolds,
+					cancellationToken)
+				.ConfigureAwait(false);
+
+			// Tested BY NAME, so an outcome added later cannot silently begin to mean "go ahead".
+			return decided switch
+			{
+				HoldOrderedStageOutcome.Staged => false,
+				HoldOrderedStageOutcome.Held => true,
+				HoldOrderedStageOutcome.ClaimLost => throw new ErasureClaimLostException(ClaimLostBeforeDestruction),
+				HoldOrderedStageOutcome.SealLost => throw new ErasureClaimLostException(SealLostMessage),
+				_ => throw new InvalidOperationException(
+					$"The erasure store did not say whether key '{keyId}' was staged for destruction, so the key "
+					+ "was not destroyed."),
+			};
+		}
+
+		// The staged row presents the seal when this run holds one, so it is written only while the subject is
+		// still sealed by this run.
+		var staged = seal is null
+			? await _store.StageKeyDestructionAsync(requestId, keyId, generation, claimIdentity, cancellationToken)
+				.ConfigureAwait(false)
+			: await _sealStore!.StageKeyDestructionAsync(seal, requestId, keyId, generation, cancellationToken)
+				.ConfigureAwait(false);
+
+		return staged switch
+		{
+			ErasureJournalWriteOutcome.Applied => false,
+			ErasureJournalWriteOutcome.ClaimLost => throw new ErasureClaimLostException(ClaimLostBeforeDestruction),
+			ErasureJournalWriteOutcome.SealLost => throw new ErasureClaimLostException(SealLostMessage),
+			_ => throw new InvalidOperationException(
+				$"The erasure store refused to stage key '{keyId}' for destruction with {staged}, so the key was "
+				+ "not destroyed."),
+		};
+	}
+
+	/// <summary>
+	/// Reads the legal-hold store after the destruction pass and, if a hold is in force, records that it
+	/// arrived and which keys were already gone.
+	/// </summary>
+	/// <returns><see langword="true"/> when a hold is in force.</returns>
+	private async Task<bool> ObserveHoldAfterDestructionAsync(
+		ErasureStatus status,
+		DateTimeOffset holdLapseEvaluatedAt,
+		List<string> deletedKeyIds,
+		List<string> errors,
+		CancellationToken cancellationToken)
+	{
+		var hold = await _legalHoldService
+			.CheckHoldsByHashAsync(status.DataSubjectIdHash, status.TenantId, holdLapseEvaluatedAt, cancellationToken)
+			.ConfigureAwait(false);
+
+		if (!hold.HasActiveHolds)
+		{
+			return false;
+		}
+
+		errors.Add(HoldArrivedMessage(deletedKeyIds, nextKey: null));
+		return true;
+	}
+
+	/// <summary>
+	/// The one sentence this service uses for a legal hold that arrived after destruction had begun.
+	/// </summary>
+	private static string HoldArrivedMessage(List<string> deletedKeyIds, string? nextKey)
+	{
+		var destroyed = deletedKeyIds.Count == 0
+			? "none"
+			: string.Join(", ", deletedKeyIds.Select(static handle => $"'{handle}'"));
+
+		return $"A legal hold became active for this subject after {deletedKeyIds.Count} key(s) had already been "
+			+ $"destroyed ({destroyed})"
+			+ (nextKey is null ? ". " : $", and before key '{nextKey}'. ")
+			+ "Destruction STOPPED here and no further key was touched. The keys already destroyed CANNOT be "
+			+ "recovered -- that is recorded rather than hidden, because an auditor needs to know a hold arrived "
+			+ "mid-erasure. This request cannot reach Completed while this error stands; a re-execution sees the "
+			+ "hold at the run-level check and settles on BlockedByLegalHold.";
+	}
+
+	/// <summary>
+	/// Asks the key provider whether a handle holds no recoverable copy, when the provider can say.
+	/// </summary>
+	/// <returns>
+	/// <see langword="true"/> only on the provider's own statement. <see langword="false"/> when it says
+	/// material is live or recoverable, AND when it cannot be asked: no answer is never read as "destroyed".
+	/// </returns>
+	private async Task<bool> ProviderStatesHandleDestroyedAsync(string keyId, CancellationToken cancellationToken) =>
+		ResolveDestructionStatus() is { } destructionStatus
+		&& await destructionStatus.IsKeyDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false);
+
+	private IKeyDestructionStatusProvider? ResolveDestructionStatus() =>
+		(_keyAdmin as IServiceProvider)?.GetService(typeof(IKeyDestructionStatusProvider)) as IKeyDestructionStatusProvider
+		?? _keyAdmin as IKeyDestructionStatusProvider;
+
+	private IKeyGenerationDestructionStatusProvider? ResolveGenerationDestructionStatus() =>
+		(_keyAdmin as IServiceProvider)?.GetService(typeof(IKeyGenerationDestructionStatusProvider))
+			as IKeyGenerationDestructionStatusProvider
+		?? _keyAdmin as IKeyGenerationDestructionStatusProvider;
+
+	/// <summary>What one destruction pass did, and whether a legal hold stopped it.</summary>
+	private readonly record struct KeyDestructionPass(int DeletedCount, bool HoldArrived);
 
 	/// <summary>
 	/// Reports a status write that did not apply, distinguishing the race from the defect.
@@ -1441,25 +2053,57 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// error count across each handle's iteration rather than at each reporting branch, so a branch added
 	/// later cannot forget to register its handle.
 	/// </param>
+	/// <param name="handlesWithOutcome">
+	/// Receives every handle this pass settled by writing its outcome to the request's record. The caller
+	/// refuses completion for an enumerated handle that is in neither this set nor the one above.
+	/// </param>
 	/// <param name="requestId">The erasure request.</param>
 	/// <param name="status">
 	/// The request, carrying the subject hash and tenant needed to RE-CHECK the legal hold before each
 	/// destruction. The run-level check cannot serve: minutes of discovery work separate it from the first
 	/// irreversible act, and a hold placed in that interval would otherwise go unobserved.
 	/// </param>
+	/// <param name="destroyedHandleToType">
+	/// Maps each handle marked for destruction to the aggregate type it was derived from, so a retention
+	/// declared since key discovery can be re-read immediately before each irreversible destroy.
+	/// </param>
+	/// <param name="holdLapseEvaluatedAt">
+	/// The one instant this pass judges legal-hold lapse against, taken before its first hold check. The
+	/// hold store is still read afresh before every key.
+	/// </param>
+	/// <param name="claimIdentity">
+	/// The identity of the claim this run holds. Every staged decision, destruction record and handle outcome
+	/// below presents it, so a run a successor has taken over is refused at its next write and stops.
+	/// </param>
+	/// <param name="seal">
+	/// The seal this pass holds on the data subject, or <see langword="null"/> when the erasure store has no
+	/// seal. When given, each staged decision presents it and it is read again before each destruction.
+	/// </param>
 	/// <param name="cancellationToken">Cancellation token.</param>
-	private async Task<int> ExecuteKeyDeletionsAsync(
+	private async Task<KeyDestructionPass> ExecuteKeyDeletionsAsync(
 		IEnumerable<string> keysToDelete,
 		List<string> deletedKeyIds,
 		IReadOnlyCollection<string> alreadyDestroyedByThisRequest,
 		ScheduledKeyDestructions scheduledKeys,
 		List<string> errors,
 		HashSet<string> handlesThatReportedForThemselves,
+		HashSet<string> handlesWithOutcome,
 		Guid requestId,
 		ErasureStatus status,
+		IReadOnlyDictionary<string, string> destroyedHandleToType,
+		DateTimeOffset holdLapseEvaluatedAt,
+		string claimIdentity,
+		ErasureSealGrant? seal,
 		CancellationToken cancellationToken)
 	{
 		var deletedCount = 0;
+		var holdArrived = false;
+
+		// The handle of the previous iteration and the error count it started from. Registration of a handle
+		// that reported for itself happens at the START of the next iteration and once after the loop, so no
+		// `continue` or `break` inside the body can step over it.
+		string? previousKey = null;
+		var errorsBeforePrevious = 0;
 
 		foreach (var keyId in keysToDelete)
 		{
@@ -1481,7 +2125,13 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 			// handle that reported here is not reported a second time under a different and more serious
 			// description. A handle that did NOT report here stays in the domain -- which is the whole
 			// correction, because the absent branch below reports nothing at all.
-			var errorsBeforeThisHandle = errors.Count;
+			if (previousKey is not null && errors.Count > errorsBeforePrevious)
+			{
+				_ = handlesThatReportedForThemselves.Add(previousKey);
+			}
+
+			previousKey = keyId;
+			errorsBeforePrevious = errors.Count;
 			// RE-CHECK THE HOLD BEFORE EVERY DESTRUCTION, not once per run, and this is a correctness
 			// requirement rather than defensive polish.
 			//
@@ -1502,19 +2152,61 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 			//
 			// COST: one hold read per key. That is deliberate. A read per irreversible act is the cheapest
 			// thing in this method, and the alternative was to keep trading it for a wider window.
-			var holdBeforeDestruction = await _legalHoldService.CheckHoldsByHashAsync(
-				status.DataSubjectIdHash, status.TenantId, cancellationToken)
-				.ConfigureAwait(false);
-
-			if (holdBeforeDestruction.ErasureBlocked)
+			// THE RETENTION IS RE-READ PER KEY TOO, and for the identical reason the hold is. The spare set
+			// was built during key discovery, hundreds of lines and another method ago; a declaration made
+			// while this request was inside that pass was never observed, and the key covering the newly
+			// retained data was destroyed irreversibly at an external key manager while the request reported
+			// Completed. The consumer cannot detect that: the declaration is simply never read again.
+			//
+			// CORRECTED: WHAT THIS GUARD CAN AND CANNOT OBSERVE, because the paragraph above overstates it.
+		// Against the SHIPPED registry this condition is UNSATISFIABLE, not merely unlikely. The map
+		// `destroyedHandleToType` is populated during key discovery ONLY for types where TryGetRetention
+		// had just answered FALSE a few lines earlier, and the shipped registry is a frozen dictionary
+		// built from IOptions at construction, so re-asking it inside the loop is `P AND NOT P`. No interleaving and no deploy
+		// makes it fire, and the declaration the paragraph above says it catches -- one 'made while this
+		// request was inside that pass' -- cannot exist for a registry that has no writer.
+		//
+		// IT IS STILL LOAD-BEARING, which is why it stays. IErasureRetentionRegistry is PUBLIC and every
+		// registration is TryAdd, so a consumer may supply a registry whose answer is not a function of
+		// frozen state; for such a registry this guard is live and this is the only place that asks
+		// again. The protection against a STALE DEPLOYMENT view is a different mechanism entirely -- the
+		// ledger comparison taken immediately before any key is destroyed -- and that one is a
+		// check-then-act with an irreducible window.
+		//
+		// IT SKIPS THIS KEY RATHER THAN STOPPING THE RUN, which is where it differs from the hold above.
+			// A hold is subject-wide, so continuing past one would violate it for every remaining key. A
+			// retention names ONE aggregate type, and says nothing about another type's key -- stopping
+			// everything would leave keys undestroyed that no declaration spares, which is a subject not
+			// erased. Skipping the covered key and recording it keeps both obligations.
+			//
+			// Only handles derived from a declared aggregate type are in the map, which is exactly the
+			// population a type-scoped declaration can cover. A minted handle or a ledger key reference is
+			// not keyed by type and no declaration spares it.
+			if (destroyedHandleToType.TryGetValue(keyId, out var aggregateTypeForKey)
+				&& _retentions.TryGetRetention(status.TenantPartition, aggregateTypeForKey, out _))
 			{
 				errors.Add(
-					$"A legal hold became active for this subject after {deletedCount} key(s) had already been "
-					+ $"destroyed, and before key '{keyId}'. Destruction STOPPED here and no further key was "
-					+ "touched. The keys already destroyed CANNOT be recovered -- that is recorded rather than "
-					+ "hidden, because an auditor needs to know a hold arrived mid-erasure. This request cannot "
-					+ "reach Completed while this error stands; a re-execution sees the hold at the run-level "
-					+ "check and settles on BlockedByLegalHold.");
+					$"A retention was declared for aggregate type '{aggregateTypeForKey}' after this erasure had "
+					+ $"begun discovering keys, so key '{keyId}' was NOT destroyed. The data it covers is "
+					+ "retained and readable. This is recorded rather than hidden because the request cannot be "
+					+ "attested Completed while a key it set out to destroy still exists: re-execute the request "
+					+ "once the retention no longer applies, and the run-level pass will spare or destroy it "
+					+ "consistently.");
+
+				continue;
+			}
+
+			var holdBeforeDestruction = await _legalHoldService.CheckHoldsByHashAsync(
+				status.DataSubjectIdHash, status.TenantId, holdLapseEvaluatedAt, cancellationToken)
+				.ConfigureAwait(false);
+
+			// Any hold stops it, including one that retains only some categories: the key is scoped to the
+			// subject, so destroying it cannot spare a category, which is why the check before the pass
+			// refuses on a partial hold as well.
+			if (holdBeforeDestruction.HasActiveHolds)
+			{
+				errors.Add(HoldArrivedMessage(deletedKeyIds, keyId));
+				holdArrived = true;
 				break;
 			}
 
@@ -1526,6 +2218,13 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 				// subject who believes their data is gone while a recoverable copy remains. On a revoke
 				// failure, skip the destroy this pass (folds into the tri-state gate below via `errors`,
 				// so Completed stays unreachable) -- a retry re-attempts revoke-then-destroy in order.
+				// THE SEAL IS READ BEFORE THE ESCROW IS REVOKED, as it is before the destruction below: a revoked
+				// escrow is not put back, and an erasure that lost its seal must not revoke one either.
+				if (seal is not null && !await _sealStore!.IsHeldAsync(seal, cancellationToken).ConfigureAwait(false))
+				{
+					throw new ErasureClaimLostException(SealLostMessage);
+				}
+
 				if (_keyEscrowService is not null)
 				{
 					try
@@ -1599,10 +2298,45 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 				// destroy it names LIVE material. It is the only copy of the generation that survives the
 				// destroy, so a pass that crashes in that window leaves a successor something to work from
 				// instead of leaving the subject permanently undecryptable with no repair available.
-				if (generation is not null)
+				//
+				// THE STAGED ROW IS ALSO THE COMMIT OF THE DECISION TO DESTROY THIS KEY, and it is refused in two
+				// cases. A run whose claim a successor has taken is refused before the key provider is called.
+				// And where the hold store and this store are one database, a legal hold whose placement
+				// committed before this row commits is read under the decision's own lock and blocks the key.
+				if (generation is not null
+					&& await StageDecisionAsync(
+						requestId, keyId, generation, status, holdLapseEvaluatedAt, claimIdentity, seal, cancellationToken)
+						.ConfigureAwait(false))
 				{
-					await _store.StageKeyDestructionAsync(requestId, keyId, generation, cancellationToken)
-						.ConfigureAwait(false);
+					errors.Add(HoldArrivedMessage(deletedKeyIds, keyId));
+					holdArrived = true;
+					break;
+				}
+
+				// WHAT IS STAGED AT THIS HANDLE FOR THIS SUBJECT, READ ONCE, BEFORE THE KEY PROVIDER IS CALLED, AND
+				// NEVER AGAIN IN THIS ITERATION. Everything this pass records below comes from this set.
+				//
+				// The store writes a destruction record for a staged pair even when the caller has lost its
+				// claim, so that a destruction is not lost with the claim. The price is that this run may record
+				// only what it knew before its own call to the provider: another instance holding the request
+				// can stage a NEWER generation at this handle while this run is between the destruction and the
+				// record, and a set read afterwards would contain it.
+				//
+				// It is also what an earlier request left behind: a handle that request scheduled for
+				// destruction is deleted-but-recoverable now, the lookup above reports nothing there, and the
+				// generation staged then is the only record of what the material was.
+				var stagedBeforeDestruction = await _store
+					.GetStagedKeyGenerationsAsync(requestId, keyId, cancellationToken)
+					.ConfigureAwait(false);
+
+				// THE SEAL IS READ AGAIN IMMEDIATELY BEFORE EVERY DESTRUCTION, holder and epoch. An erasure that
+				// enumerated under its seal and then lost it must not destroy: the erasure that took the seal
+				// over may have released it, and a writer may since have been handed the very generation this
+				// call would destroy. It is a read followed by an act at another system, so one call to the key
+				// provider can still follow a seal lost in between; nothing here can close that.
+				if (seal is not null && !await _sealStore!.IsHeldAsync(seal, cancellationToken).ConfigureAwait(false))
+				{
+					throw new ErasureClaimLostException(SealLostMessage);
 				}
 
 				// A2 — DESTROY. Reached only when the generation was staged, or when the handle holds no
@@ -1647,23 +2381,38 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 						// attempt whose ledger write failed before ordinary encryption reminted the handle.
 						// Drain only this request's exact-handle intents; recording clears each intent only
 						// after its durable ledger row exists. A partial failure therefore remains retryable.
-						var completedGenerations = await _store.GetStagedKeyGenerationsAsync(requestId, keyId, cancellationToken)
+						//
+						// THE GENERATION THIS PASS READ AND STAGED IS RECORDED FIRST AND UNCONDITIONALLY: the
+						// provider just reported destroying the material it was read from, and this run may be the
+						// only holder of that answer. First, because a run that has lost its claim is stopped by
+						// the first record it writes, and this is the one nobody else can write.
+						await RecordDestroyedGenerationAsync(requestId, keyId, generation, claimIdentity)
 							.ConfigureAwait(false);
-						foreach (var completedGeneration in completedGenerations)
-						{
-							await RecordDestroyedGenerationAsync(requestId, keyId, completedGeneration)
-								.ConfigureAwait(false);
-						}
 
-						// Also require the current pair if a store returned no matching staged entry.
-						if (!completedGenerations.Contains(generation, StringComparer.Ordinal))
+						// Any OTHER generation staged at this handle BEFORE THE DESTRUCTION -- by an earlier pass, or
+						// by an earlier request of the same subject -- is recorded only on the provider's own
+						// statement that the handle holds no recoverable copy at all, because Completed speaks for
+						// what was live and says nothing about an older generation that may still be inside a
+						// recovery window. The set is the one read before the provider was called.
+						var stagedBefore = stagedBeforeDestruction
+							.Where(staged => !string.Equals(staged, generation, StringComparison.Ordinal))
+							.ToList();
+
+						if (stagedBefore.Count > 0
+							&& await ProviderStatesHandleDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false))
 						{
-							await RecordDestroyedGenerationAsync(requestId, keyId, generation)
-								.ConfigureAwait(false);
+							foreach (var completedGeneration in stagedBefore)
+							{
+								await RecordDestroyedGenerationAsync(requestId, keyId, completedGeneration, claimIdentity)
+									.ConfigureAwait(false);
+							}
 						}
 
 						deletedCount++;
 						deletedKeyIds.Add(keyId);
+						await RecordHandleOutcomeAsync(
+							requestId, keyId, ErasureHandleDisposition.Destroyed, null, claimIdentity, handlesWithOutcome)
+							.ConfigureAwait(false);
 						break;
 
 					case KeyDestructionState.ScheduledIrreversible:
@@ -1675,31 +2424,99 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 							+ "but remains recoverable until then — erasure is not yet complete and MUST NOT be attested "
 							+ "as irrecoverable.");
 						scheduledKeys.Add(keyId, outcome.IrreversibleAt);
+
+						// A PROVIDER THAT SCHEDULES A HANDLE HAS STATED IT HELD MATERIAL THERE. If no generation
+						// was read for it this pass and none is staged for this subject, that material's
+						// generation is unknown and unknowable: it was already deleted-but-recoverable when this
+						// erasure reached it, the lookup reported nothing, and once the provider purges it there
+						// is nothing a destruction record could be written under. Recording that NOW is what
+						// stops another handle's intent from carrying the request to a clean completion later
+						// with nothing on file for this one.
+						if (generation is null && stagedBeforeDestruction.Count == 0)
+						{
+							await RecordHandleOutcomeAsync(
+								requestId,
+								keyId,
+								ErasureHandleDisposition.CannotBeConfirmed,
+								"The key provider scheduled this handle for destruction, so it held material, but that "
+								+ "material was already deleted-but-recoverable when this erasure reached it: its "
+								+ "generation could not be read and no erasure of this data subject had staged one. "
+								+ "No destruction record can be written for it, so data encrypted under it cannot be "
+								+ "reported as erased.",
+								claimIdentity,
+								handlesWithOutcome).ConfigureAwait(false);
+						}
+						else
+						{
+							await RecordHandleOutcomeAsync(
+								requestId,
+								keyId,
+								ErasureHandleDisposition.AwaitingProviderDestruction,
+								null,
+								claimIdentity,
+								handlesWithOutcome).ConfigureAwait(false);
+						}
+
 						break;
 
 					case KeyDestructionState.NotFound:
 						// An earlier pass may have destroyed the material and lost its ledger write.
-						// Inspect remaining intents even if another generation at this handle was recorded.
-						var remaining = await _store.GetStagedKeyGenerationsAsync(requestId, keyId, cancellationToken)
-							.ConfigureAwait(false);
+						//
+						// THE SET IS THE ONE READ BEFORE THE DELETE, and the provider's statement about the handle
+						// is asked for AFTER it. Every generation in the set was minted before that statement, so
+						// "this handle holds no recoverable copy" covers all of them; a generation another
+						// instance stages afterwards is not in the set and is not recorded here.
+						var remaining = stagedBeforeDestruction;
 						if (remaining.Count > 0)
 						{
-							var destructionStatus =
-								(_keyAdmin as IServiceProvider)?.GetService(typeof(IKeyDestructionStatusProvider)) as IKeyDestructionStatusProvider
-								?? _keyAdmin as IKeyDestructionStatusProvider;
-							if (destructionStatus is null ||
-								!await destructionStatus.IsKeyDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false))
+							if (!await ProviderStatesHandleDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false))
 							{
+								// THE HANDLE IS GIVEN AN OUTCOME EITHER WAY. Not-found is not evidence of
+								// destruction, so nothing is recorded as destroyed; but a handle left with nothing on
+								// the request's record is indistinguishable from one the loop never reached.
+								var canBeAsked = ResolveDestructionStatus() is not null;
+
 								errors.Add($"Key '{keyId}' has staged generations but destruction could not be confirmed; "
 									+ "the intents are retained and no erasure is attested from absence.");
+								await RecordHandleOutcomeAsync(
+									requestId,
+									keyId,
+									canBeAsked
+										? ErasureHandleDisposition.AwaitingProviderDestruction
+										: ErasureHandleDisposition.CannotBeConfirmed,
+									canBeAsked
+										? null
+										: "A destruction was staged for this handle and the key provider now reports nothing "
+											+ "there, but the configured provider cannot report whether a recoverable copy "
+											+ "remains (it does not implement IKeyDestructionStatusProvider). The staged "
+											+ "generation is not recorded as destroyed.",
+									claimIdentity,
+									handlesWithOutcome).ConfigureAwait(false);
 								break;
 							}
 
 							foreach (var stagedGeneration in remaining)
 							{
-								await RecordDestroyedGenerationAsync(requestId, keyId, stagedGeneration)
+								await RecordDestroyedGenerationAsync(requestId, keyId, stagedGeneration, claimIdentity)
 									.ConfigureAwait(false);
 							}
+						}
+						else if (!alreadyDestroyedByThisRequest.Contains(keyId, StringComparer.Ordinal)
+							&& ResolveDestructionStatus() is { } recoverableProbe
+							&& !await recoverableProbe.IsKeyDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false))
+						{
+							// NOT-FOUND FROM THE DELETE IS NOT "NOTHING HERE" WHEN THE PROVIDER ALSO SAYS A COPY IS
+							// RECOVERABLE. A deleted-but-recoverable key is invisible to the lookup above and, on a
+							// provider that answers its delete this way, to the delete as well -- so both answers
+							// read as absence while the material can still be restored. Nothing was staged, nothing
+							// was destroyed, and completing here would certify an erasure over recoverable material
+							// with no record for it.
+							errors.Add(
+								$"Key '{keyId}' was reported not found by the key provider, which also reports that a "
+								+ "recoverable copy of it still exists. It was NOT destroyed by this erasure and no "
+								+ "generation is staged for it, so this erasure does not cover it. Purge or recover "
+								+ "the key at the provider and erase this data subject again.");
+							break;
 						}
 
 						// ABSENT, and absence has two causes with opposite consequences. The key store cannot
@@ -1719,6 +2536,18 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 						if (remaining.Count > 0 || alreadyDestroyedByThisRequest.Contains(keyId, StringComparer.Ordinal))
 						{
 							deletedKeyIds.Add(keyId);
+							await RecordHandleOutcomeAsync(
+								requestId, keyId, ErasureHandleDisposition.Destroyed, null, claimIdentity, handlesWithOutcome)
+								.ConfigureAwait(false);
+						}
+						else
+						{
+							// THE THIRD OUTCOME IS RECORDED TOO. "Nothing was here" used to leave no trace, which
+							// made it indistinguishable on the request's record from a handle the loop never
+							// reached.
+							await RecordHandleOutcomeAsync(
+								requestId, keyId, ErasureHandleDisposition.Absent, null, claimIdentity, handlesWithOutcome)
+								.ConfigureAwait(false);
 						}
 
 						break;
@@ -1742,19 +2571,26 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 				// recorded once, by the handler that owns that decision.
 				throw;
 			}
+			catch (ErasureClaimLostException lost)
+			{
+				// NEVER SWALLOWED EITHER, and for the stronger reason: the handler below would add an error
+				// and go on to the NEXT KEY, which is exactly what a run that has lost its claim must not do.
+				lost.KeysDestroyed = deletedCount;
+				throw;
+			}
 			catch (Exception ex)
 			{
 				errors.Add($"Failed to delete key {keyId}: {ex.Message}");
 				LogErasureKeyDeletionFailed(keyId, requestId, ex);
 			}
-
-			if (errors.Count > errorsBeforeThisHandle)
-			{
-				_ = handlesThatReportedForThemselves.Add(keyId);
-			}
 		}
 
-		return deletedCount;
+		if (previousKey is not null && errors.Count > errorsBeforePrevious)
+		{
+			_ = handlesThatReportedForThemselves.Add(previousKey);
+		}
+
+		return new KeyDestructionPass(deletedCount, holdArrived);
 	}
 
 	/// <summary>
@@ -1880,8 +2716,17 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  {
  errors.Add(
  $"Personal data remains in uncovered store(s): {string.Join(", ", coverage.UncoveredStoreKinds)} — "
+				+ $"at {string.Join(", ", coverage.UncoveredLocations)} — "
  + "no erasure contributor, crypto-shred, or declared exemption covers these locations.");
  }
+
+ // THE DISJUNCTION ABOVE IS LOAD-BEARING: do not tighten it into "register these locations". Two
+ // different gaps reach here and their remedies DIFFER. A pair discovered but never registered is
+ // fixed by registering the pair. A pair that IS registered, under a store kind no contributor
+ // covers, is fixed by registering a CONTRIBUTOR -- and telling that consumer to register the pair
+ // names a remedy they have already applied. The annotated-category arm in this same file carries
+ // that exact defect in its own history. Naming the kinds AND the pairs while leaving the cause
+ // open is what lets a consumer tell which gap they have from their own registry.
 
  // [PersonalData]-annotated categories with no discovered/registered location are annotated
  // personal data the inventory never located.
@@ -1997,7 +2842,16 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  {
  totalRecordsAffected += contributorResult.RecordsAffected;
 
- // Kept so the coverage gate can read what this contributor reported erasing. A
+ // AND THE ASYMMETRY WITH THE UNCONDITIONAL HARVEST ABOVE IS DELIBERATE. Do not "fix" it by
+ // moving this out of the success branch for symmetry with the retentions: the two lists mean
+ // different things. A retention is a fact about the STORE and survives a failed run. A discharge
+ // is a claim of AGENCY -- this contributor went to that pair and settled it -- so reading one off
+ // a failed run turns an ABSTENTION into a CLAIM. A contributor that covers no store kind is
+ // offered no pair and can only ever report an empty list; read from a failure, that list would be
+ // indistinguishable from a contributor that WAS asked and resolved nothing. It reads correctly
+ // today only because this branch never runs for such a contributor.
+ //
+ // Kept so the coverage gate can read what this contributor reported resolving. A
  // contributor that reports success without naming anything discharges nothing, which
  // leaves every declared obligation outstanding -- silence fails closed.
  contributorResults.Add(contributorResult);
@@ -2046,7 +2900,6 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  ErasureCoverageEvaluator.Evaluate(
  locations,
  deletedKeyIds,
- _contributors,
  _annotationSource.GetAnnotatedCategories(),
  inventory,
  contributorResults);
@@ -2099,7 +2952,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  return certificateId;
  }
 
- var completedAt = DateTimeOffset.UtcNow;
+ var completedAt = _timeProvider.GetUtcNow();
 
  // The one thing this path can positively establish: the key-management admin reported each of these
  // ids irrecoverable. Read once so every claim derived from it agrees with the others.
@@ -2196,9 +3049,15 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// provider has not confirmed. One key still recoverable leaves the request exactly as it was.
 	/// </para>
 	/// <para>
-	/// The keys checked are the request's per-subject key plus every key the data inventory associates with the
-	/// subject's discovered locations -- a superset of the keys execution destroyed or scheduled, so a key cannot
-	/// escape confirmation by having been scheduled.
+	/// The handles confirmed are the ones execution recorded as awaiting the provider's destruction, read from
+	/// the request's own record. Each is settled on its own: its staged generations are recorded as destroyed
+	/// when the provider states the handle holds no recoverable copy, or -- where the handle has since been
+	/// re-provisioned -- when the provider states each staged GENERATION is irrecoverable. A handle whose
+	/// destruction can never be confirmed is recorded as such and stops being waited on.
+	/// </para>
+	/// <para>
+	/// The request completes only when every recorded handle is destroyed or was absent, and no legal hold is in
+	/// force. A handle that cannot be confirmed ends the request as partially completed, naming the handle.
 	/// </para>
 	/// </remarks>
 	/// <returns><see langword="true"/> if this call moved the request to <see cref="ErasureRequestStatus.Completed"/>.</returns>
@@ -2241,17 +3100,122 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 
 		var claimIdentity = claim.ClaimIdentity!;
 
-		// THE SAME DERIVATION AS THE DESTRUCTION, and it has to be: this method confirms that the keys
-		// execution destroyed are gone, so a second spelling of the handle would ask about a key nothing ever
-		// held. A handle nothing created answers "not destroyed" forever and the request could never complete.
-		// This line previously held the bare subject-id hash, which is constant in the tenant.
-		var keyIds = new List<string>
+		// WHAT IS CONFIRMED IS WHAT EXECUTION RECORDED, HANDLE BY HANDLE. Execution wrote an outcome for every
+		// handle it enumerated, so the handles still waiting on the provider are read from the request's own
+		// record rather than re-derived here. Re-deriving them produced a SUPERSET -- the subject's handle plus
+		// whatever the inventory names today -- and the completion test over a superset had to be aggregate
+		// ("did this request record anything at all"), which let one handle's intent carry a request to
+		// Completed with nothing on file for another.
+		if (status.HandleOutcomes.Count == 0)
 		{
-			SubjectKeyHandle
-				.ForSubjectHash(
-					SubjectKeyHandle.OwningTenant(status.TenantId), status.DataSubjectIdHash, _dataSubjectHasher)
-				.Value
-		};
+			const string NoOutcomeDetail =
+				"This request is awaiting key destruction but carries no recorded outcome for any key handle, so "
+				+ "there is nothing to confirm and nothing a completion could rest on. Completion is refused.";
+
+			LogErasureKeyDestructionNotRecordable(requestId, 0);
+			ReportRefusedOutcomeWrite(
+				requestId,
+				await _store.UpdateStatusAsync(
+					requestId,
+					ErasureRequestStatus.AwaitingKeyDestruction,
+					expectedStatus: null,
+					NoOutcomeDetail,
+					claimIdentity,
+					cancellationToken)
+					.ConfigureAwait(false),
+				"that this erasure is awaiting key destruction with no recorded handle outcome");
+
+			return false;
+		}
+
+		var stillRecoverable = false;
+
+		try
+		{
+			foreach (var awaiting in status.HandleOutcomes)
+			{
+				if (awaiting.Disposition != ErasureHandleDisposition.AwaitingProviderDestruction)
+				{
+					continue;
+				}
+
+				if (!await ConfirmHandleAsync(requestId, awaiting.KeyHandle, verifier, claimIdentity, cancellationToken)
+					.ConfigureAwait(false))
+				{
+					LogErasureKeyDestructionNotYetConfirmed(requestId, awaiting.KeyHandle);
+					stillRecoverable = true;
+				}
+			}
+		}
+		catch (ErasureClaimLostException)
+		{
+			// Another confirmer holds the request now. Nothing is written from here.
+			return false;
+		}
+
+		if (stillRecoverable)
+		{
+			// RELEASE THE CLAIM BEFORE LEAVING. This pass took custody and is not going to complete, so
+			// holding on would block every later pass for the whole lease -- the erasure would stall for
+			// one claim duration per poll, which is the stranding this mechanism exists to prevent,
+			// reintroduced one level up. Writing the stage back under our own identity releases custody,
+			// because every status write through that member does.
+			ReportRefusedOutcomeWrite(
+				requestId,
+				await _store.UpdateStatusAsync(
+					requestId,
+					ErasureRequestStatus.AwaitingKeyDestruction,
+					expectedStatus: null,
+					errorMessage: null,
+					claimIdentity,
+					cancellationToken)
+				.ConfigureAwait(false),
+				"that this erasure is awaiting key destruction");
+
+			return false;
+		}
+
+		// Read back rather than tracked beside the writes: the record is what a certificate must agree with.
+		var settled = (await _store.GetStatusAsync(requestId, cancellationToken).ConfigureAwait(false))?.HandleOutcomes
+			?? [];
+		var keyIds = settled
+			.Where(static outcome => outcome.Disposition == ErasureHandleDisposition.Destroyed)
+			.Select(static outcome => outcome.KeyHandle)
+			.ToList();
+		var unconfirmed = settled
+			.Where(static outcome => outcome.Disposition is not (ErasureHandleDisposition.Destroyed or ErasureHandleDisposition.Absent))
+			.ToList();
+
+		// THE HOLD IS READ BEFORE THIS COMPLETION TOO. A request can wait here for the provider's whole
+		// destruction window, which is days, and until now nothing read the hold store between execution and
+		// the certificate. The keys are gone or going and no hold can recall them; what is withheld is the
+		// completion and the clean certificate, and the request completes on the first pass after the hold is
+		// released.
+		var hold = await _legalHoldService
+			.CheckHoldsByHashAsync(status.DataSubjectIdHash, status.TenantId, _timeProvider.GetUtcNow(), cancellationToken)
+			.ConfigureAwait(false);
+
+		if (hold.HasActiveHolds)
+		{
+			var destroyed = keyIds.Count == 0 ? "none" : string.Join(", ", keyIds.Select(static handle => $"'{handle}'"));
+
+			ReportRefusedOutcomeWrite(
+				requestId,
+				await _store.UpdateStatusAsync(
+					requestId,
+					ErasureRequestStatus.AwaitingKeyDestruction,
+					expectedStatus: null,
+					"A legal hold is in force for this data subject, so this erasure is not completed or certified. "
+					+ $"The key provider has confirmed these key handles irrecoverable: {destroyed}. They cannot be "
+					+ "recovered. The request completes on the first confirmation pass after the hold is released.",
+					claimIdentity,
+					cancellationToken)
+					.ConfigureAwait(false),
+				"that a legal hold is withholding this erasure's completion");
+
+			return false;
+		}
+
 		IReadOnlyList<DataLocation> locations = [];
 		DataInventory? inventory = null;
 		if (_dataInventoryService is not null)
@@ -2260,144 +3224,6 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 				status.DataSubjectIdHash, DataSubjectIdType.Hash, status.TenantId, cancellationToken)
 				.ConfigureAwait(false);
 			locations = inventory.Locations;
-
-			// Locations are read as well as AssociatedKeys, because discovery only associates a key it can still
-			// look up -- and a key deleted but recoverable may not be found, which would drop it from the set
-			// this method has to confirm.
-			foreach (var keyId in inventory.Locations.Select(static l => l.KeyId)
-				.Concat(inventory.AssociatedKeys.Select(static k => k.KeyId)))
-			{
-				if (!string.IsNullOrEmpty(keyId) && !keyIds.Contains(keyId))
-				{
-					keyIds.Add(keyId);
-				}
-			}
-		}
-
-		foreach (var keyId in keyIds)
-		{
-			// A handle that answers false is not yet destroyed and the request stays where it is.
-			//
-			// PRE-EXISTING LIVENESS ISSUE, noted rather than fixed because it predates the ledger and is LOUD:
-			// if the handle is re-provisioned between the delete and this confirm, the backend truthfully
-			// answers false about the NEW material and this request can never complete. It fails visibly and
-			// forever rather than attesting something untrue, which is the correct direction, but it is a
-			// liveness hole and it is not closed here.
-			if (!await verifier.VerifyKeyDeletionAsync(keyId, cancellationToken).ConfigureAwait(false))
-			{
-				LogErasureKeyDestructionNotYetConfirmed(requestId, keyId);
-
-				// RELEASE THE CLAIM BEFORE LEAVING. This pass took custody and is not going to complete, so
-				// holding on would block every later pass for the whole lease -- the erasure would stall for
-				// one claim duration per poll, which is the stranding this mechanism exists to prevent,
-				// reintroduced one level up. Writing the stage back under our own identity releases custody,
-				// because every status write through that member does.
-				ReportRefusedOutcomeWrite(
-					requestId,
-					await _store.UpdateStatusAsync(
-						requestId,
-						ErasureRequestStatus.AwaitingKeyDestruction,
-						expectedStatus: null,
-						errorMessage: null,
-						claimIdentity,
-						cancellationToken)
-					.ConfigureAwait(false),
-					"that this erasure is awaiting key destruction");
-
-				return false;
-			}
-		}
-
-		// A3, DEFERRED. This is the SECOND door that writes ledger rows, and it is deliberately narrower than
-		// the first rather than a relaxation of it -- do not simplify one onto the other.
-		//
-		// WHAT MAKES THE EVIDENCE SUFFICIENT HERE, because the backend answer alone is NOT:
-		//
-		// A handle-scoped attestation says "I hold no recoverable copy of this handle", whose true-case is
-		// still three-valued on its own -- destroyed, or recoverable, or NEVER HELD HERE. Writing a ledger row
-		// on that alone would reintroduce absence-as-evidence at a new site, which is the exact defect this
-		// ledger exists to remove.
-		//
-		// THE STAGED INTENT EXCLUDES THE THIRD STATE. An intent records that we read generation g at handle h
-		// FROM THIS BACKEND, at a moment before we issued the delete. So "never held here" is ruled out by our
-		// own record, not by the backend's silence. The conjunction -- we staged g at h, we issued the destroy,
-		// and the backend now states it holds no recoverable copy of h -- is an affirmative statement that g's
-		// material is gone. The record is still written by the actor that performed the destruction, on
-		// evidence that the destruction completed, which is what the guarantee requires.
-		//
-		// And the attestation is sound for the SET: if the backend holds no recoverable copy of the handle,
-		// every generation that was ever at that handle is gone, including ones nobody staged. So each row
-		// written from an intent is TRUE; the generations we cannot name are MISSING rather than wrong.
-		//
-		// THE GENERATION COMES FROM THE INTENT, NEVER FROM THE BACKEND. The material is gone by now, so a
-		// fresh read is impossible -- that impossibility is the whole reason the intent is staged before the
-		// destroy rather than after it.
-		var recordedFromIntents = 0;
-		foreach (var keyId in keyIds)
-		{
-			var staged = await _store.GetStagedKeyGenerationsAsync(requestId, keyId, cancellationToken)
-				.ConfigureAwait(false);
-
-			foreach (var generation in staged)
-			{
-				await RecordDestroyedGenerationAsync(requestId, keyId, generation)
-					.ConfigureAwait(false);
-				recordedFromIntents++;
-			}
-		}
-
-		// NOTHING STAGED MEANS NOTHING TO STAND ON, and the request is refused rather than completed. A request
-		// reaches this method only because destructions were SCHEDULED, so an empty intent set means we cannot
-		// say which generations we destroyed -- and a completed erasure with no ledger row is one whose
-		// subject's every read fails forever while a certificate says their data was lawfully erased. That is
-		// the bare-absence case the second door exists to refuse, so it is refused here explicitly rather than
-		// by producing zero rows and continuing.
-		//
-		// THIS REFUSAL IS AGGREGATE RATHER THAN PER-HANDLE, AND THAT IS SAFE ONLY BECAUSE THE DESTROY PATH
-		// GUARANTEES A DESTROYED HANDLE ALWAYS HAS AN INTENT. Do not relax that guarantee without revisiting
-		// this check.
-		//
-		// The handles examined here are a declared SUPERSET -- the subject key plus every key the inventory
-		// associates with a discovered location -- so a handle that never held material has nothing staged and
-		// never did. Refusing per-handle would therefore block completion for handles this erasure never
-		// destroyed, which is why the test is "did we record anything at all".
-		//
-		// What makes that sound is upstream: ExecuteKeyDeletionsAsync REFUSES TO DESTROY a key whose generation
-		// it could not read, so "destroyed but unstaged" is unreachable. Remove that refusal and this check
-		// develops a hole with no local evidence of it: three handles where one was staged and destroyed and
-		// another was destroyed with an unreadable generation would pass this aggregate test on the first
-		// handle's intent, write no row for the second, and issue a certificate over a handle whose reads are
-		// permanently broken. The two checks are one mechanism; neither is complete alone.
-		// A previous confirmer may have committed the last ledger row (which clears its intent),
-		// then crashed before completing the request. Re-read this request's durable evidence after
-		// consuming intents; the initial status can also be stale after a concurrent confirmer.
-		// Existing evidence is acceptable only after the positive provider verification above.
-		var previouslyRecorded = recordedFromIntents == 0
-			? await _store.GetStatusAsync(requestId, cancellationToken).ConfigureAwait(false)
-			: null;
-		if (recordedFromIntents == 0 &&
-			!(previouslyRecorded?.DestroyedKeyHandles.Any(handle => keyIds.Contains(handle, StringComparer.Ordinal)) ?? false))
-		{
-			const string NoIntentDetail =
-				"The key provider confirmed destruction, but this request staged no key generation before "
-				+ "destroying, so there is nothing to record in the key-destruction ledger. Completion is "
-				+ "refused: without a ledger record no read of this subject's data can report their erasure, "
-				+ "and a certificate issued now would attest an erasure nothing stands behind.";
-
-			LogErasureKeyDestructionNotRecordable(requestId, keyIds.Count);
-			ReportRefusedOutcomeWrite(
-				requestId,
-				await _store.UpdateStatusAsync(
-					requestId,
-					ErasureRequestStatus.AwaitingKeyDestruction,
-					expectedStatus: null,
-					NoIntentDetail,
-					claimIdentity,
-					cancellationToken)
-					.ConfigureAwait(false),
-				"that this erasure is awaiting key destruction with no staged intent");
-
-			return false;
 		}
 
 		// Exemptions are re-derived for the certificate (they depend only on the discovered locations and the
@@ -2407,36 +3233,61 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 		var exemptions = EvaluateCoverage(locations, keyIds, inventory, []).Exemptions;
 		var recordsAffected = status.RecordsAffected ?? 0;
 
-		// The certificate id is DERIVED from the request, so the certificate insert is the claim: two confirmers
-		// racing on the same request (two scheduler instances, or a scheduler and a serverless trigger) produce one
-		// certificate, not two. The loser's insert is refused as a duplicate and it adopts the winner's certificate;
-		// a confirmer that crashed after the insert and before recording completion is finished the same way.
-		var certificateId = ScheduledKeyDestructions.ConfirmationCertificateId(requestId);
-		try
+		// A HANDLE THAT CAN NEVER BE CONFIRMED ENDS THE REQUEST, NAMED, RATHER THAN HOLDING IT HERE FOR EVER.
+		// Completed is refused: it would attest every handle destroyed. What is recorded instead says which
+		// handles are confirmed gone and which are not and why, and it is terminal for this pass, so the
+		// request stops being revisited with nothing new to say.
+		if (unconfirmed.Count > 0)
 		{
-			_ = await PersistCompletionCertificateAsync(
-				requestId,
-				status,
-				keyIds,
-				keyIds.Count,
-				recordsAffected,
-				exemptions,
-				cancellationToken,
-				[
-					"Completed after the key-management provider confirmed destruction of keys it had scheduled for "
-					+ "irreversible deletion. Records erased by erasure contributors when the request was executed are "
-					+ "not re-counted at confirmation; the execution-time counts are recorded on the request.",
-				],
-				certificateId).ConfigureAwait(false);
-		}
-		catch (DuplicateErasureCertificateException)
-		{
-			// Another confirmer issued this request's certificate first; record completion against it.
+			var detail =
+				$"The key provider confirmed destruction of {keyIds.Count} key handle(s). Destruction could NOT be "
+				+ "confirmed for: "
+				+ string.Join("; ", unconfirmed.Select(static outcome => $"'{outcome.KeyHandle}' ({outcome.Detail})"))
+				+ " This erasure is therefore not complete and is not certified as complete.";
+
+			var partial = await _store.UpdateStatusAsync(
+					requestId,
+					ErasureRequestStatus.PartiallyCompleted,
+					expectedStatus: null,
+					detail,
+					claimIdentity,
+					cancellationToken)
+				.ConfigureAwait(false);
+			ReportRefusedOutcomeWrite(requestId, partial, "that key destruction could not be confirmed for every handle");
+
+			if (partial == ErasureWriteOutcome.Applied)
+			{
+				// Fails open, for the reason the partial path at execution states: the outcome is decided by
+				// what the erasure did, never by whether the document about it could be written.
+				try
+				{
+					_ = await PersistCompletionCertificateAsync(
+						requestId, status, keyIds, keyIds.Count, recordsAffected, exemptions, cancellationToken,
+						warnings: [detail]).ConfigureAwait(false);
+				}
+				catch (Exception certificateFailure) when (certificateFailure is not OperationCanceledException)
+				{
+					LogPartialCertificateNotWritten(requestId, certificateFailure);
+				}
+
+				LogErasurePartiallyCompleted(requestId, unconfirmed.Count, keyIds.Count);
+				await WriteErasureAuditTrailAsync(
+					ErasureAuditActions.Failed, AuditOutcome.Failure, status, keyIds, cancellationToken)
+					.ConfigureAwait(false);
+			}
+
+			return false;
 		}
 
-		// Fenced. A superseded confirmer stands down silently rather than certifying a run it lost.
-		var completion = await _store
-			.RecordCompletionAsync(requestId, keyIds.Count, recordsAffected, certificateId, claimIdentity, cancellationToken)
+		// The certificate id is DERIVED from the request, so the certificate insert DEDUPLICATES: confirmers racing on
+		// the same request (two scheduler instances, or a scheduler and a serverless trigger) produce one certificate,
+		// not two. The claim, not the insert, decides which confirmer completes.
+		var certificateId = ScheduledKeyDestructions.ConfirmationCertificateId(requestId);
+
+		// Fenced, and written BEFORE the certificate for the reason the execution path states: a superseded
+		// confirmer must leave no signed certificate behind, so it stands down here having written nothing.
+		var completion = await RecordConfirmedCompletionAsync(
+				requestId, status, keyIds, recordsAffected, exemptions, certificateId, claimIdentity, cancellationToken)
 			.ConfigureAwait(false);
 
 		if (completion != ErasureWriteOutcome.Applied)
@@ -2444,9 +3295,237 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 			return false;
 		}
 
+		await PersistCertificateAfterCompletionAsync(
+			requestId,
+			async () =>
+			{
+				try
+				{
+					return await PersistCompletionCertificateAsync(
+						requestId,
+						status,
+						keyIds,
+						keyIds.Count,
+						recordsAffected,
+						exemptions,
+						cancellationToken,
+						[
+							"Completed after the key-management provider confirmed destruction of keys it had scheduled for "
+							+ "irreversible deletion. Records erased by erasure contributors when the request was executed are "
+							+ "not re-counted at confirmation; the execution-time counts are recorded on the request.",
+						],
+						certificateId).ConfigureAwait(false);
+				}
+				catch (DuplicateErasureCertificateException)
+				{
+					// The certificate under this request's derived id already exists; it is the one the completion names.
+					return certificateId;
+				}
+			}).ConfigureAwait(false);
+
 		LogErasureKeyDestructionConfirmed(requestId, keyIds.Count);
 		RequestsCompletedCounter.Add(1);
+
+		// THE SECOND COMPLETION SITE, and it is the common one. A provider with a recovery window leaves
+		// the request AwaitingKeyDestruction at execution time, so for those deployments the request reaches
+		// Completed HERE and never through the execution path. Writing the audit trail in only one of the
+		// two would have left the audit-log evidence missing for exactly the providers that have a recovery
+		// window -- which is every cloud key manager we ship against.
+		await WriteErasureAuditTrailAsync(
+			ErasureAuditActions.Completed, AuditOutcome.Success, status, keyIds, cancellationToken)
+			.ConfigureAwait(false);
 		return true;
+	}
+
+	/// <summary>
+	/// Settles one handle execution left awaiting the provider's destruction.
+	/// </summary>
+	/// <returns>
+	/// <see langword="true"/> when the handle now carries a terminal outcome; <see langword="false"/> when its
+	/// material is still recoverable and the request must keep waiting.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The question is about the GENERATIONS this subject's erasures staged, never about the handle's
+	/// present occupant.</b> A handle is a name. Material provisioned at it after the staged generation was
+	/// destroyed makes the handle answer "not destroyed" for ever, about material nobody staged, so a
+	/// confirmation that asked only about the handle could never succeed.
+	/// </para>
+	/// <para>
+	/// <b>A ledger row is written only on a provider statement that the generation is irrecoverable</b> --
+	/// that the whole handle holds no recoverable copy, or that this generation does not. A staged generation
+	/// is never recorded on the strength of the handle holding something else.
+	/// </para>
+	/// <para>
+	/// <b>THE GENERATION COMES FROM THE INTENT, NEVER FROM THE BACKEND.</b> The material is gone by now, so a
+	/// fresh read is impossible -- that impossibility is the whole reason the intent is staged before the
+	/// destroy rather than after it.
+	/// </para>
+	/// </remarks>
+	private async Task<bool> ConfirmHandleAsync(
+		Guid requestId,
+		string keyId,
+		IErasureVerificationService verifier,
+		string claimIdentity,
+		CancellationToken cancellationToken)
+	{
+		var staged = await _store.GetStagedKeyGenerationsAsync(requestId, keyId, cancellationToken)
+			.ConfigureAwait(false);
+
+		// NOTHING STAGED ANY MORE MEANS IT IS ALREADY ON THE LEDGER. This handle was recorded as awaiting only
+		// because a generation was staged for it, and a staged intent is removed in exactly one place: after
+		// its ledger row exists. An earlier confirmer of this request, or of another request of the same
+		// subject, recorded it and stopped before settling this handle.
+		if (staged.Count == 0)
+		{
+			await RecordHandleOutcomeAsync(
+				requestId, keyId, ErasureHandleDisposition.Destroyed, null, claimIdentity, handlesWithOutcome: null)
+				.ConfigureAwait(false);
+			return true;
+		}
+
+		// The handle holds no recoverable copy at all, so every generation that was ever at it is gone.
+		if (await verifier.VerifyKeyDeletionAsync(keyId, cancellationToken).ConfigureAwait(false))
+		{
+			foreach (var generation in staged)
+			{
+				await RecordDestroyedGenerationAsync(requestId, keyId, generation, claimIdentity).ConfigureAwait(false);
+			}
+
+			await RecordHandleOutcomeAsync(
+				requestId, keyId, ErasureHandleDisposition.Destroyed, null, claimIdentity, handlesWithOutcome: null)
+				.ConfigureAwait(false);
+			return true;
+		}
+
+		// THE STAGED GENERATION IS LIVE AGAIN: the destruction this erasure scheduled was cancelled at the key
+		// provider, outside the framework.
+		//
+		// Not destroyed again here: somebody with access to the provider decided to keep it, and silently
+		// overriding that is not this pass's decision. Not waited on either: nothing is scheduled any more, so
+		// the wait would never end. It is recorded by name, the request ends partially completed, and a new
+		// erasure request for the subject is what destroys the material.
+		if (await StagedGenerationIsLiveAgainAsync(keyId, staged, cancellationToken).ConfigureAwait(false))
+		{
+			await RecordHandleOutcomeAsync(
+				requestId,
+				keyId,
+				ErasureHandleDisposition.DestructionCancelled,
+				"The destruction this erasure scheduled for the handle was cancelled at the key provider, outside "
+				+ "the framework: the staged generation is live again. It was not destroyed and is not recorded as "
+				+ "destroyed. File a new erasure request for this data subject to destroy it.",
+				claimIdentity,
+				handlesWithOutcome: null).ConfigureAwait(false);
+			return true;
+		}
+
+		// The handle holds SOMETHING recoverable. Either the staged material is still inside the provider's
+		// window, or it is gone and the name has been re-provisioned. Only a per-generation answer separates
+		// the two, so a provider that gives one is asked about each staged generation.
+		if (ResolveGenerationDestructionStatus() is { } generationStatus)
+		{
+			var everyStagedGenerationIsGone = true;
+
+			foreach (var generation in staged)
+			{
+				if (await generationStatus.IsGenerationDestroyedAsync(keyId, generation, cancellationToken)
+					.ConfigureAwait(false))
+				{
+					await RecordDestroyedGenerationAsync(requestId, keyId, generation, claimIdentity)
+						.ConfigureAwait(false);
+				}
+				else
+				{
+					everyStagedGenerationIsGone = false;
+				}
+			}
+
+			if (!everyStagedGenerationIsGone)
+			{
+				return false;
+			}
+
+			await RecordHandleOutcomeAsync(
+				requestId, keyId, ErasureHandleDisposition.Destroyed, null, claimIdentity, handlesWithOutcome: null)
+				.ConfigureAwait(false);
+			return true;
+		}
+
+		// THE PROVIDER CANNOT ANSWER PER GENERATION. If the handle now holds LIVE material of a generation this
+		// subject's erasures never staged, the name was re-provisioned and the handle-scoped question will be
+		// answered about the new material for ever. That is recorded, by name, and the request stops waiting on
+		// it. It is NOT read as "the staged generation is destroyed": the provider has not said so, and on a
+		// provider whose names can be re-pointed while the old material is still recoverable it is not true.
+		var current = await ReadKeyGenerationAsync(keyId, cancellationToken).ConfigureAwait(false);
+
+		if (current.Outcome == KeyGenerationReadOutcome.Readable
+			&& !staged.Contains(current.Generation, StringComparer.Ordinal))
+		{
+			await RecordHandleOutcomeAsync(
+				requestId,
+				keyId,
+				ErasureHandleDisposition.CannotBeConfirmed,
+				"The handle was re-provisioned after this erasure scheduled its destruction: it now holds live "
+				+ "material of a generation no erasure of this data subject staged, and the configured key provider "
+				+ "cannot report whether the staged generation is irrecoverable. That generation is not recorded as "
+				+ "destroyed.",
+				claimIdentity,
+				handlesWithOutcome: null).ConfigureAwait(false);
+			return true;
+		}
+
+		return false;
+	}
+
+	/// <summary>
+	/// Answers whether the key provider reports a generation this subject's erasures staged as present at the
+	/// handle and NOT scheduled for destruction.
+	/// </summary>
+	/// <remarks>
+	/// The status is read as well as the generation, because some providers answer a lookup for material that
+	/// is still inside its recovery window: that material is pending destruction, which is the ordinary wait
+	/// and not a cancellation. A provider that cannot be read answers <see langword="false"/>: an unanswered
+	/// question is never read as a cancellation, which would end the request.
+	/// </remarks>
+	private async Task<bool> StagedGenerationIsLiveAgainAsync(
+		string keyId, IReadOnlyList<string> staged, CancellationToken cancellationToken)
+	{
+		var keyProvider =
+			(_keyAdmin as IServiceProvider)?.GetService(typeof(IKeyManagementProvider)) as IKeyManagementProvider
+			?? _keyAdmin as IKeyManagementProvider;
+
+		if (keyProvider is null)
+		{
+			return false;
+		}
+
+		try
+		{
+			var metadata = await keyProvider.GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
+
+			return metadata is { Status: not (KeyStatus.PendingDestruction or KeyStatus.Destroyed) }
+				&& metadata.Generation?.ToString() is { } generation
+				&& staged.Contains(generation, StringComparer.Ordinal);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			LogKeyGenerationUnreadable(keyId, ex);
+			return false;
+		}
+	}
+
+	// The certificate is written after the completion it attests, and a failure to write it is logged rather than
+	// allowed to report a recorded, irreversible completion as a failure. It can be regenerated from the record.
+	private async Task PersistCertificateAfterCompletionAsync(Guid requestId, Func<Task<Guid>> persist)
+	{
+		try
+		{
+			_ = await persist().ConfigureAwait(false);
+		}
+		catch (Exception certificateFailure) when (certificateFailure is not OperationCanceledException)
+		{
+			LogCompletionCertificateNotWritten(requestId, certificateFailure);
+		}
 	}
 
 	private ErasureExecutionResult RefuseReexecution(Guid requestId)
@@ -2455,6 +3534,248 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 		return ErasureExecutionResult.Failed(
 			"Request is awaiting the key-management provider's destruction of its scheduled keys; it is not "
 			+ "re-executed. It completes when the provider confirms destruction.");
+	}
+
+	/// <summary>
+	/// Records the completion of a request whose provider-scheduled keys are now confirmed destroyed.
+	/// </summary>
+	/// <returns>
+	/// <see cref="ErasureWriteOutcome.Applied"/> when the completion is recorded. Any other value means it was
+	/// not, and that this method has already written whatever the request's record needed.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// <b>Under a seal when the store has one, for the reason execution certifies under one.</b> A request
+	/// can wait for its provider's destruction window for days, and keys written for the subject in that time
+	/// are live. So the subject is sealed, its handles are listed under the seal, and each is asked of the
+	/// key provider before the completion is recorded.
+	/// </para>
+	/// <para>
+	/// <b>This pass reports live material; it does not destroy it.</b> It finds the handles and records that
+	/// the erasure completed except for them, which tells the consumer to erase the subject again. Destroying
+	/// them here would need the whole destruction loop, with its staging and records, on a pass that carries
+	/// none of that state.
+	/// </para>
+	/// </remarks>
+	private async Task<ErasureWriteOutcome> RecordConfirmedCompletionAsync(
+		Guid requestId,
+		ErasureStatus status,
+		List<string> keyIds,
+		int recordsAffected,
+		IReadOnlyList<ErasureException> exemptions,
+		Guid certificateId,
+		string claimIdentity,
+		CancellationToken cancellationToken)
+	{
+		if (_sealStore is null)
+		{
+			return await _store
+				.RecordCompletionAsync(requestId, keyIds.Count, recordsAffected, certificateId, claimIdentity, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		var owner = SubjectKeyHandle.OwningTenant(status.TenantId);
+		ErasureSealGrant? seal;
+
+		try
+		{
+			seal = await TrySealAsync(requestId, owner, status.DataSubjectIdHash, claimIdentity, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch (ErasureClaimLostException)
+		{
+			return ErasureWriteOutcome.ClaimLost;
+		}
+
+		if (seal is null)
+		{
+			// Another erasure of the subject is sealed. Custody is released so the next confirmation pass
+			// can take the request, for the reason the not-yet-confirmed branch releases it.
+			ReportRefusedOutcomeWrite(
+				requestId,
+				await _store.UpdateStatusAsync(
+					requestId,
+					ErasureRequestStatus.AwaitingKeyDestruction,
+					expectedStatus: null,
+					errorMessage: null,
+					claimIdentity,
+					cancellationToken)
+				.ConfigureAwait(false),
+				"that this erasure is awaiting key destruction");
+
+			return ErasureWriteOutcome.SealLost;
+		}
+
+		try
+		{
+			var ledger = await _sealStore.ListHandlesAsync(seal, cancellationToken).ConfigureAwait(false);
+			if (ledger is null)
+			{
+				return ErasureWriteOutcome.SealLost;
+			}
+
+			// The handles this subject's declarations spare, derived exactly as execution derives them.
+			var subjectKeyHandle = SubjectKeyHandle.ForSubjectHash(owner, status.DataSubjectIdHash, _dataSubjectHasher);
+			var retained = new HashSet<string>(StringComparer.Ordinal);
+
+			foreach (var retention in _retentions.Declared)
+			{
+				if (!string.IsNullOrWhiteSpace(retention.AggregateType)
+					&& _retentions.TryGetRetention(status.TenantPartition, retention.AggregateType, out _))
+				{
+					_ = retained.Add(subjectKeyHandle.Retained(retention.AggregateType).Value);
+				}
+			}
+
+			var live = await ProbeLiveHandlesAsync(
+				[.. ledger.All.Where(handle => !retained.Contains(handle))], cancellationToken).ConfigureAwait(false);
+
+			// THE PROVIDER CANNOT SAY whether these handles hold material, so this pass cannot say the subject
+			// has none. Recording a plain completion here would attest it anyway. The request ends as it does
+			// when execution meets the same provider: not complete, and saying why.
+			if (live is null)
+			{
+				var detail =
+					"The key provider confirmed destruction of the keys it had scheduled, but it cannot report "
+					+ "whether a key is destroyed, so the state of the other key handles on this data subject's "
+					+ "mint ledger could not be established before completing. A write for this data subject while "
+					+ "the request waited would have left live material at one of them, and this erasure cannot "
+					+ "say whether one did. It is not certified as complete.";
+
+				ReportRefusedOutcomeWrite(
+					requestId,
+					await _store.UpdateStatusAsync(
+						requestId,
+						ErasureRequestStatus.PartiallyCompleted,
+						expectedStatus: null,
+						detail,
+						claimIdentity,
+						cancellationToken).ConfigureAwait(false),
+					"that key state could not be established before completing");
+
+				return ErasureWriteOutcome.StatusRefused;
+			}
+
+			if (live.Count > 0)
+			{
+				_ = await RecordCompletedExceptConcurrentWritesAsync(
+					requestId, live, keyIds, status, keyIds.Count, recordsAffected, [], [], exemptions, null,
+					claimIdentity, cancellationToken).ConfigureAwait(false);
+
+				return ErasureWriteOutcome.StatusRefused;
+			}
+
+			var completion = await _sealStore
+				.RecordCompletionAsync(seal, requestId, keyIds.Count, recordsAffected, certificateId, cancellationToken)
+				.ConfigureAwait(false);
+
+			if (completion == ErasureWriteOutcome.Applied)
+			{
+				seal = null;
+			}
+
+			return completion;
+		}
+		finally
+		{
+			if (seal is not null)
+			{
+				await ReleaseSealAsync(requestId, seal).ConfigureAwait(false);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Seals the request's data subject for this run, or reports that another erasure holds the seal.
+	/// </summary>
+	/// <returns>The seal, or <see langword="null"/> when another erasure holds a live one.</returns>
+	/// <exception cref="ErasureClaimLostException">The request no longer carries this run's claim.</exception>
+	private async Task<ErasureSealGrant?> TrySealAsync(
+		Guid requestId,
+		Excalibur.Dispatch.TenantId owner,
+		string dataSubjectIdHash,
+		string claimIdentity,
+		CancellationToken cancellationToken)
+	{
+		var result = await _sealStore!
+			.SealAsync(requestId, owner, dataSubjectIdHash, claimIdentity, cancellationToken)
+			.ConfigureAwait(false);
+
+		// Tested BY NAME, so an outcome added later cannot silently begin to mean "sealed".
+		return result.Outcome switch
+		{
+			ErasureSealOutcome.Granted => result.Grant
+				?? throw new InvalidOperationException("The erasure store granted a seal and returned none."),
+			ErasureSealOutcome.HeldByAnother => null,
+			ErasureSealOutcome.ClaimLost => throw new ErasureClaimLostException(
+				"Another instance took this request over before this run could seal the data subject. This run "
+				+ "stopped; the instance holding the request now records the outcome."),
+			_ => throw new InvalidOperationException(
+				"The erasure store did not say whether the data subject was sealed, so no key was destroyed."),
+		};
+	}
+
+	/// <summary>
+	/// Releases a seal this run holds, on a token of its own, and never throws.
+	/// </summary>
+	/// <remarks>
+	/// It runs on the way out of a run that may already be cancelled or failing, so it takes its own short
+	/// budget and reports a failure instead of raising one over the outcome being returned. A seal that could
+	/// not be released stays until this request is executed again, and the log says so.
+	/// </remarks>
+	private async Task ReleaseSealAsync(Guid requestId, ErasureSealGrant seal)
+	{
+		try
+		{
+			using var budget = new CancellationTokenSource(OutcomeWriteBudget);
+			_ = await _sealStore!.ReleaseAsync(seal, budget.Token).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			LogErasureOutcomeNotRecorded(
+				requestId,
+				"the seal on this data subject could not be released, so key provisioning for the subject stays "
+				+ "refused until this request is executed again: " + ex.Message);
+		}
+	}
+
+	/// <summary>
+	/// The handles among <paramref name="candidateHandles"/> the key provider reports as holding material.
+	/// </summary>
+	/// <returns>
+	/// The live handles; or <see langword="null"/> when the key provider cannot say whether a key is
+	/// destroyed. "Cannot say" is never an empty list: an empty list means every candidate was asked and
+	/// none holds material, and a completion may rest on that.
+	/// </returns>
+	private async Task<List<string>?> ProbeLiveHandlesAsync(
+		IReadOnlyList<string> candidateHandles,
+		CancellationToken cancellationToken)
+	{
+		var live = new List<string>();
+
+		var destructionStatus =
+			(_keyAdmin as IServiceProvider)?.GetService(typeof(IKeyDestructionStatusProvider)) as IKeyDestructionStatusProvider
+			?? _keyAdmin as IKeyDestructionStatusProvider;
+
+		if (candidateHandles.Count == 0)
+		{
+			return live;
+		}
+
+		if (destructionStatus is null)
+		{
+			return null;
+		}
+
+		foreach (var keyId in candidateHandles)
+		{
+			if (!await destructionStatus.IsKeyDestroyedAsync(keyId, cancellationToken).ConfigureAwait(false))
+			{
+				live.Add(keyId);
+			}
+		}
+
+		return live;
 	}
 
 	/// <summary>
@@ -2599,35 +3920,37 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 			+ $"covered by it: {string.Join(", ", reMintedHandles)}. Nothing the erasure attempted failed. "
 			+ "Erase this data subject again once the writes have stopped.";
 
+		// Status first, certificate after, for the reason the full path documents.
+		var outcome = await _store.UpdateStatusAsync(
+				requestId, ErasureRequestStatus.CompletedExceptConcurrentWrites, expectedStatus: null, detail, claimIdentity, cancellationToken)
+				.ConfigureAwait(false);
+		ReportRefusedOutcomeWrite(requestId, outcome, "that this erasure completed except for concurrent writes");
+
 		// FAILS OPEN for the reason the partial path documents: the erasure's outcome is decided by what the
 		// erasure DID, never by whether the document about it could be written. A throw here would reach the
 		// handler in ExecuteAsync and report a request that destroyed keys as never having happened.
-		try
+		if (outcome == ErasureWriteOutcome.Applied)
 		{
-			_ = await PersistCompletionCertificateAsync(
-				requestId,
-				status,
-				deletedKeyIds,
-				deletedCount,
-				recordsAffected,
-				exemptions,
-				cancellationToken,
-				warnings: [detail],
-				certificateIdOverride: null,
-				uncoveredStoreKinds: uncoveredStoreKinds,
-				failedContributors: failedContributors).ConfigureAwait(false);
+			try
+			{
+				_ = await PersistCompletionCertificateAsync(
+					requestId,
+					status,
+					deletedKeyIds,
+					deletedCount,
+					recordsAffected,
+					exemptions,
+					cancellationToken,
+					warnings: [detail],
+					certificateIdOverride: null,
+					uncoveredStoreKinds: uncoveredStoreKinds,
+					failedContributors: failedContributors).ConfigureAwait(false);
+			}
+			catch (Exception certificateFailure) when (certificateFailure is not OperationCanceledException)
+			{
+				LogPartialCertificateNotWritten(requestId, certificateFailure);
+			}
 		}
-		catch (Exception certificateFailure) when (certificateFailure is not OperationCanceledException)
-		{
-			LogPartialCertificateNotWritten(requestId, certificateFailure);
-		}
-
-		ReportRefusedOutcomeWrite(
-			requestId,
-			await _store.UpdateStatusAsync(
-				requestId, ErasureRequestStatus.CompletedExceptConcurrentWrites, expectedStatus: null, detail, claimIdentity, cancellationToken)
-				.ConfigureAwait(false),
-			"that this erasure completed except for concurrent writes");
 
 		LogErasureCompletedExceptConcurrentWrites(requestId, reMintedHandles.Count, deletedCount);
 		KeysDeletedCounter.Add(deletedCount);
@@ -2684,21 +4007,25 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  Resources.ErasureService_RequestedByRequired);
  }
 
- if (request.Scope == ErasureScope.Tenant && string.IsNullOrWhiteSpace(request.TenantId))
+ // ONLY THE SCOPE EXECUTION ACTUALLY PERFORMS IS ACCEPTED. Execution destroys the subject-wide key, which
+ // takes every per-subject-encrypted field of the subject, and tombstones whole aggregates. A Selective
+ // request asks for less than that and a Tenant request asks for something else, so accepting either
+ // would perform an irreversible erasure the requester did not ask for and certify it. Refused here, at
+ // submission, so nothing is filed that cannot be honoured.
+ if (request.Scope != ErasureScope.User)
  {
  throw ErasureOperationException.ValidationFailed(
  request.RequestId,
- Resources.ErasureService_TenantIdRequiredForScope);
- }
-
- if (request.Scope == ErasureScope.Selective &&
- (request.DataCategories is null || request.DataCategories.Count == 0))
- {
- throw ErasureOperationException.ValidationFailed(
- request.RequestId,
- Resources.ErasureService_DataCategoriesRequired);
+ UnsupportedScopeMessage(request.Scope));
  }
 	}
+
+	// Names the refused scope by its type-qualified name so the message is searchable and unambiguous.
+	private static string UnsupportedScopeMessage(ErasureScope scope) =>
+ $"ErasureScope.{scope} is not supported: erasure destroys the data subject's encryption key, which is "
+ + "scoped to the subject rather than to a data category or a tenant, and tombstones whole aggregates. "
+ + "Executing this request would erase more than it names. Submit ErasureScope.User to erase the data "
+ + "subject, or erase category-scoped data through your own store.";
 
 	private TimeSpan CalculateGracePeriod(ErasureRequest request)
 	{
@@ -2871,6 +4198,105 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 			"Erasure {RequestId} completed in part but its certificate could not be written. The erasure "
 			+ "itself stands and its counts are reported; there is no signed evidence of it.")]
 	private partial void LogPartialCertificateNotWritten(Guid requestId, Exception exception);
+
+	[LoggerMessage(
+		EventId = ComplianceEventId.ErasureCompletionCertificateNotWritten,
+		Level = LogLevel.Error,
+		Message =
+			"Erasure {RequestId} completed and its completion is recorded, but its certificate could not be written. "
+			+ "Generate it from the recorded completion; it is reproduced under the recorded certificate id.")]
+	private partial void LogCompletionCertificateNotWritten(Guid requestId, Exception exception);
+
+	[LoggerMessage(
+		EventId = ComplianceEventId.ErasureAuditTrailNotWritten,
+		Level = LogLevel.Error,
+		Message = "Erasure {RequestId} could not write its audit trail. The erasure itself stands -- its keys are destroyed and its certificate is signed -- but the audit-log half of the evidence is missing, so a verification will report that half as unestablished.")]
+	private partial void LogErasureAuditTrailNotWritten(Guid requestId, Exception exception);
+
+	/// <summary>
+	/// Writes this erasure's audit trail: one event per destroyed key, then the outcome.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the audit-log half of the evidence an erasure verification reads back. The action names are
+	/// a PUBLIC contract rather than private constants, because a consumer who routes, filters or retains
+	/// audit events needs to name them -- while they were private the verification could only ever have
+	/// found a completion if a consumer guessed strings they had no way to read.
+	/// </para>
+	/// <para>
+	/// <b>FAILS OPEN, and that is a correctness requirement rather than defensive coding.</b> By the time
+	/// this runs the keys are GONE. A throw here would reach the handler that records the request as
+	/// Failed, so an erasure that actually destroyed the key would report as never having happened: the
+	/// consumer could neither redo it nor evidence it. The erasure's outcome is decided by what the
+	/// erasure DID, never by whether we managed to write the record about it -- the same rule the
+	/// certificate write follows.
+	/// </para>
+	/// <para>
+	/// THE TENANT IS STAMPED, and it is load-bearing. The audit store partitions the write by this value
+	/// and confines its reads to the ambient tenant, so an event left untenanted is filed under the
+	/// untenanted partition where a verification running as the tenant can never see it.
+	/// </para>
+	/// <para>
+	/// KeyDeleted events are written HERE rather than inside the destruction loop, because this is where
+	/// the set of keys actually destroyed is settled -- the same point the certificate records them. A
+	/// crash mid-loop therefore leaves no audit event for a key already destroyed; the KEY DESTRUCTION
+	/// LEDGER is the record that survives that, and it is written per key inside the loop.
+	/// </para>
+	/// </remarks>
+	private async Task WriteErasureAuditTrailAsync(
+		string outcomeAction,
+		AuditOutcome outcome,
+		ErasureStatus status,
+		IReadOnlyCollection<string> deletedKeyIds,
+		CancellationToken cancellationToken)
+	{
+		if (_auditStore is null)
+		{
+			return;
+		}
+
+		try
+		{
+			var now = _timeProvider.GetUtcNow();
+
+			foreach (var keyId in deletedKeyIds)
+			{
+				_ = await _auditStore.StoreAsync(
+					new AuditEvent
+					{
+						EventId = Guid.NewGuid().ToString(),
+						EventType = AuditEventType.Compliance,
+						Action = ErasureAuditActions.KeyDeleted,
+						Outcome = AuditOutcome.Success,
+						Timestamp = now,
+						ActorId = "system",
+						ResourceId = keyId,
+						ResourceType = "KeyHandle",
+						TenantId = status.TenantId
+					},
+					cancellationToken).ConfigureAwait(false);
+			}
+
+			_ = await _auditStore.StoreAsync(
+				new AuditEvent
+				{
+					EventId = Guid.NewGuid().ToString(),
+					EventType = AuditEventType.Compliance,
+					Action = outcomeAction,
+					Outcome = outcome,
+					Timestamp = now,
+					ActorId = "system",
+					ResourceId = status.RequestId.ToString(),
+					ResourceType = "ErasureRequest",
+					TenantId = status.TenantId
+				},
+				cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception auditFailure) when (auditFailure is not OperationCanceledException)
+		{
+			LogErasureAuditTrailNotWritten(status.RequestId, auditFailure);
+		}
+	}
 
 	[LoggerMessage(
 		EventId = ComplianceEventId.ErasureCertificateClaimsNotEstablished,

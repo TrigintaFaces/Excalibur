@@ -63,9 +63,35 @@ public sealed class BackgroundContextOwnershipShould
 	}
 
 	[Fact]
+	public async Task HandTheBackgroundWorkItsContextWithoutPublishingItOnAHostWithNoAccessor()
+	{
+		// Safety partner of the arm below: the snapshot reaches the work as its parameter, and nothing is
+		// published as the ambient context unless the host registered the accessor.
+		await using var root = new ServiceCollection().AddScoped<Dependency>().BuildServiceProvider();
+		using var request = root.CreateScope();
+		var message = new BackgroundMessage();
+		var original = new MessageContext(message, request.ServiceProvider) { MessageId = "original" };
+		var observed = new TaskCompletionSource<(string? Id, IMessageContext? Ambient)>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var middleware = new BackgroundExecutionMiddleware(
+			Microsoft.Extensions.Options.Options.Create(new BackgroundExecutionOptions()), NullLogger<BackgroundExecutionMiddleware>.Instance);
+
+		var result = await middleware.InvokeAsync(message, original, (_, context, _) =>
+		{
+			observed.SetResult((context.MessageId, MessageContextHolder.Current));
+			return new ValueTask<IMessageResult>(MessageResult.Success());
+		}, CancellationToken.None);
+
+		result.Disposition.ShouldBe(MessageDisposition.AcceptedForBackgroundExecution);
+		var (id, ambient) = await observed.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+		id.ShouldBe("original", "the background work must run and be handed the snapshot of its context");
+		ambient.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task OwnContextAndScopeAfterCallerReturns()
 	{
-		await using var root = new ServiceCollection().AddScoped<Dependency>().BuildServiceProvider();
+		// The background handler's context is published as the ambient one only where the accessor is registered.
+		await using var root = new ServiceCollection().AddMessageContextAccessor().AddScoped<Dependency>().BuildServiceProvider();
 		var request = root.CreateScope();
 		var message = new BackgroundMessage();
 		var original = new MessageContext(message, request.ServiceProvider) { MessageId = "original", CorrelationId = "correlation" };
@@ -150,7 +176,7 @@ public sealed class BackgroundContextOwnershipShould
 		var store = A.Fake<Excalibur.Dispatch.IInboxStore>();
 		var middleware = new Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions { Enabled = true }),
-			store, null, new Excalibur.Dispatch.Serialization.DispatchJsonSerializer(),
+			store, null,
 			NullLogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware>.Instance);
 		var calls = 0;
 		var result = await middleware.InvokeAsync(new BackgroundMessage(), new MessageContext(), (_, _, _) =>

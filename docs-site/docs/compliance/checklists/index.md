@@ -22,7 +22,7 @@ Step-by-step checklists for achieving and maintaining compliance with major regu
 |-----------|-------------|--------------------|
 | [FedRAMP](fedramp.md) | Federal Risk and Authorization Management Program | 4 of 14 controls satisfied; 10 partial |
 | [SOC 2](soc2.md) | Service Organization Control 2 Trust Services Criteria | All criteria walked through |
-| [GDPR](gdpr.md) | General Data Protection Regulation | 5 of 9 articles satisfied; 4 partial (business process) |
+| [GDPR](gdpr.md) | General Data Protection Regulation | 3 of 9 articles satisfied; 6 partial (substantial consumer obligations) |
 | [HIPAA](hipaa.md) | Health Insurance Portability and Accountability Act | All safeguards walked through |
 
 ## Using These Checklists

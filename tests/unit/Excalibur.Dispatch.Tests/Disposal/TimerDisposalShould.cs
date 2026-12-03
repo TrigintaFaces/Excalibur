@@ -29,7 +29,7 @@ public sealed class TimerDisposalShould
 		});
 		var deduplicator = new InMemoryDeduplicator(
 			options,
-			meterFactory: null,
+			meterFactory: new global::Tests.Shared.Helpers.TestMeterFactory(),
 			clock,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
@@ -54,7 +54,7 @@ public sealed class TimerDisposalShould
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		var deduplicator = new InMemoryDeduplicator(
-			options,
+			options, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 		// Act -- dispose multiple times

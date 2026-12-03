@@ -12,21 +12,21 @@ public sealed partial class PostgresEventStore
 {
     /// <inheritdoc />
     public async ValueTask<AppendResult> AppendWithProjectionsAsync(string aggregateId, string aggregateType,
-        IReadOnlyList<IDomainEvent> events, long expectedVersion,
+        IReadOnlyList<EventData> events, long expectedVersion,
         Func<ProjectionTransaction, CancellationToken, ValueTask> apply, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(apply);
-        var applied = false;
+        var scope = CurrentTenantScope;
         AppendResult result;
         try
         {
-            result = await AppendWithOutboxStagingAsync(aggregateId, aggregateType, events, expectedVersion,
+            result = await AppendCommitBoundary.ExecuteAsync(state => AppendWithOutboxStagingCoreAsync(aggregateId, aggregateType, events, expectedVersion,
                 async (transaction, token) =>
                 {
                     var postgresTransaction = (NpgsqlTransaction)transaction;
                     var connection = postgresTransaction.Connection!;
-                    var tenant = KeyedTenantPartition.FromScope(CurrentTenantScope).TenantId;
+                    var tenant = KeyedTenantPartition.FromScope(scope).TenantId;
                     var table = PgTableName.Format(_schema, _table);
                     var history = await PostgresTransactionalHistory.LoadAsync(postgresTransaction,
                         table, aggregateId, aggregateType, tenant, token).ConfigureAwait(false);
@@ -35,18 +35,17 @@ public sealed partial class PostgresEventStore
                     // have committed while we waited. Absent streams remain protected by the
                     // tenant-qualified version unique key; a losing append rolls back its model.
                     var current = await connection.ResolveAsync(new GetCurrentVersionRequest(
-                        aggregateId, aggregateType, transaction, CurrentTenantScope, token, _schema, _table)).ConfigureAwait(false);
+                        aggregateId, aggregateType, transaction, scope, token, _schema, _table)).ConfigureAwait(false);
                     if (current != expectedVersion) { throw new ProjectionHistoryConflict(current); }
                     await apply(new ProjectionTransaction(transaction, history, tenant, table), token).ConfigureAwait(false);
-                    applied = true;
-                }, cancellationToken).ConfigureAwait(false);
+                }, state, cancellationToken, appendKind: 2, capturedScope: scope)).ConfigureAwait(false);
         }
         catch (ProjectionHistoryConflict conflict)
         {
             return AppendResult.CreateConcurrencyConflict(expectedVersion, conflict.Version);
         }
 
-        return result.Success && events.Count != 0 && (!applied || result.Outcome == AppendOutcome.AlreadyCommitted)
+        return result.Outcome == AppendOutcome.AlreadyCommitted
             ? AppendResult.CreateUnknown("Events were previously committed, but participation of the current transactional projections is unconfirmed. Reconcile the original operation; do not repeat the business command.")
             : result;
     }

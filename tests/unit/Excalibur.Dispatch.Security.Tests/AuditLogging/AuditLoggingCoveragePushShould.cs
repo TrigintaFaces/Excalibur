@@ -601,10 +601,10 @@ public sealed class AuditLoggingCoveragePushShould
 		}, CancellationToken.None);
 
 		// Act - ascending order within tenant scope
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			OrderByDescending = false
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -739,21 +739,22 @@ public sealed class AuditLoggingCoveragePushShould
 		var page1 = await store.QueryAsync(new AuditQuery
 		{
 			MaxResults = 2,
-			Skip = 0,
 			OrderByDescending = false
 		}, CancellationToken.None);
 
-		var page2 = await store.QueryAsync(new AuditQuery
+		// The second page is reached through the FIRST page's token, which is the contract: an offset
+		// over a set another writer can touch returns a record twice or not at all.
+		var page2 = (await store.QueryAsync(new AuditQuery
 		{
 			MaxResults = 2,
-			Skip = 2,
-			OrderByDescending = false
-		}, CancellationToken.None);
+			OrderByDescending = false,
+			PageToken = page1.NextPageToken
+		}, CancellationToken.None)).Records;
 
 		// Assert
-		page1.Count.ShouldBe(2);
+		page1.Records.Count.ShouldBe(2);
 		page2.Count.ShouldBe(2);
-		page1[0].EventId.ShouldNotBe(page2[0].EventId);
+		page1.Records[0].EventId.ShouldNotBe(page2[0].EventId);
 	}
 
 	[Fact]
@@ -787,10 +788,10 @@ public sealed class AuditLoggingCoveragePushShould
 		}, CancellationToken.None);
 
 		// Act - descending order within tenant scope
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			OrderByDescending = true
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -996,7 +997,7 @@ public sealed class AuditLoggingCoveragePushShould
 		AuditQuery? capturedQuery = null;
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+			.Returns(Task.FromResult(AuditPage.Empty));
 
 		// Act - query with null EventTypes
 		await sut.QueryAsync(new AuditQuery { EventTypes = null }, CancellationToken.None);
@@ -1119,7 +1120,7 @@ public sealed class AuditLoggingCoveragePushShould
 		AuditQuery? capturedQuery = null;
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+			.Returns(Task.FromResult(AuditPage.Empty));
 
 		// Act
 		await sut.QueryAsync(new AuditQuery
@@ -1157,7 +1158,7 @@ public sealed class AuditLoggingCoveragePushShould
 		AuditQuery? capturedQuery = null;
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+			.Returns(Task.FromResult(AuditPage.Empty));
 
 		// Act
 		await sut.QueryAsync(originalQuery, CancellationToken.None);
@@ -1234,8 +1235,8 @@ public sealed class AuditLoggingCoveragePushShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken = default)
 			=> Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
-			=> Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+			=> Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken = default)
 			=> Task.FromResult(0L);

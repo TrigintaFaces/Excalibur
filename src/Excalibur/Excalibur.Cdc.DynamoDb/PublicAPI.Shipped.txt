@@ -1,6 +1,13 @@
 #nullable enable
-Excalibur.Cdc.DynamoDb.CdcBuilderDynamoDbExtensions
-Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilderExtensions
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.MaxBatchSize(int maxBatchSize) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.PollInterval(System.TimeSpan interval) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.ProcessorName(string! processorName) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.StreamArn(string! streamArn) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.TableName(string! tableName) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.WithStateStore(System.Func<System.IServiceProvider!, Amazon.DynamoDBv2.IAmazonDynamoDB!>! clientFactory) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder.WithStateStore(System.Func<System.IServiceProvider!, Amazon.DynamoDBv2.IAmazonDynamoDB!>! clientFactory, System.Action<Excalibur.Cdc.ICdcStateStoreBuilder!>! configure) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!
 Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions
 Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions.AutoDiscoverShards.get -> bool
 Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions.AutoDiscoverShards.set -> void
@@ -37,7 +44,7 @@ Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.ConfirmPositionAsync(Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.Dispose() -> void
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.DynamoDbCdcProcessor(Amazon.DynamoDBv2.IAmazonDynamoDB! dynamoClient, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore! stateStore, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.DynamoDb.DynamoDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null) -> void
+Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.DynamoDbCdcProcessor(Amazon.DynamoDBv2.IAmazonDynamoDB! dynamoClient, Amazon.DynamoDBStreams.IAmazonDynamoDBStreams! streamsClient, Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore! stateStore, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcFatalErrorOptions<Excalibur.Cdc.DynamoDb.DynamoDbDataChangeEvent!>!>? fatalErrorOptions = null, Excalibur.Dispatch.IMessageFailureClassifier? failureClassifier = null, System.TimeProvider? timeProvider = null, Excalibur.Cdc.Diagnostics.CdcHealthState? healthState = null, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.CdcOptions!>? cdcOptions = null) -> void
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.GetCurrentPositionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition!>!
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.ProcessBatchAsync(System.Func<Excalibur.Cdc.DynamoDb.DynamoDbDataChangeEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! eventHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.Cdc.DynamoDb.DynamoDbCdcProcessor.StartAsync(System.Func<Excalibur.Cdc.DynamoDb.DynamoDbDataChangeEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! eventHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -99,17 +106,12 @@ Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType.KeysOnly = 0 -> Excalibur.Cdc.Dyna
 Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType.NewAndOldImages = 3 -> Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType
 Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType.NewImage = 1 -> Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType
 Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType.OldImage = 2 -> Excalibur.Cdc.DynamoDb.DynamoDbStreamViewType
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder.ProcessorName(string! processorName) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder.StreamArn(string! streamArn) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder.TableName(string! tableName) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder.WithStateStore(System.Func<System.IServiceProvider!, Amazon.DynamoDBv2.IAmazonDynamoDB!>! clientFactory, System.Action<Excalibur.Cdc.ICdcStateStoreBuilder!>! configure) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcProcessor
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.DeletePositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition?>!
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Microsoft.Extensions.DependencyInjection.CdcBuilderDynamoDbExtensions
 Microsoft.Extensions.DependencyInjection.DynamoDbCdcServiceCollectionExtensions
 const Excalibur.Cdc.DynamoDb.DynamoDbStalePositionReasonCodes.IteratorExpired = "DYNAMODB_ITERATOR_EXPIRED" -> string!
 const Excalibur.Cdc.DynamoDb.DynamoDbStalePositionReasonCodes.ShardClosed = "DYNAMODB_SHARD_CLOSED" -> string!
@@ -125,12 +127,6 @@ override Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.IsValid.get -> bool
 override Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.Timestamp.get -> System.DateTimeOffset?
 override Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.ToString() -> string!
 override Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.ToToken() -> string!
-static Excalibur.Cdc.DynamoDb.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! configure) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.DynamoDb.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! configureCdc, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions!>! configureStateStore) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.DynamoDb.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
-static Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilderExtensions.MaxBatchSize(this Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder! builder, int maxBatchSize) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-static Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilderExtensions.PollInterval(this Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder! builder, System.TimeSpan interval) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
-static Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilderExtensions.WithStateStore(this Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder! builder, System.Func<System.IServiceProvider!, Amazon.DynamoDBv2.IAmazonDynamoDB!>! clientFactory) -> Excalibur.Cdc.DynamoDb.IDynamoDbCdcBuilder!
 static Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.Beginning(string! streamArn) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition!
 static Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.FromBase64(string! base64) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition!
 static Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition.FromShardPositions(string! streamArn, System.Collections.Generic.IReadOnlyDictionary<string!, string!>! shardPositions) -> Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition!
@@ -147,6 +143,9 @@ static Excalibur.Cdc.DynamoDb.DynamoDbStalePositionDetector.IsStalePositionExcep
 static Excalibur.Cdc.DynamoDb.DynamoDbStalePositionDetector.StalePositionExceptionTypes.get -> System.Collections.Generic.IReadOnlySet<string!>!
 static Excalibur.Cdc.DynamoDb.DynamoDbStalePositionReasonCodes.FromErrorMessage(string? errorMessage) -> string!
 static Excalibur.Cdc.DynamoDb.DynamoDbStalePositionReasonCodes.FromExceptionType(string? exceptionTypeName) -> string!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! configure) -> Excalibur.Cdc.ICdcBuilder!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderDynamoDbExtensions.UseDynamoDb(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! configureCdc, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions!>! configureStateStore) -> Excalibur.Cdc.ICdcBuilder!
 static Microsoft.Extensions.DependencyInjection.DynamoDbCdcServiceCollectionExtensions.AddDynamoDbCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.DynamoDbCdcServiceCollectionExtensions.AddDynamoDbCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.DynamoDbCdcServiceCollectionExtensions.AddDynamoDbCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.DynamoDb.DynamoDbCdcOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

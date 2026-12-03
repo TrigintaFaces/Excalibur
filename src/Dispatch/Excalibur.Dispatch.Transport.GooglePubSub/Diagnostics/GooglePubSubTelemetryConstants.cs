@@ -23,9 +23,8 @@ namespace Excalibur.Dispatch.Transport.GooglePubSub;
 /// under a single name for consistent telemetry filtering and subscription.
 /// </para>
 /// <para>
-/// Components that accept <see cref="IMeterFactory"/> should use
-/// <c>meterFactory?.Create(MeterName) ?? Meter</c> to prefer DI-managed lifecycle
-/// while falling back to the shared static instance.
+/// Meters are created from the container's <see cref="IMeterFactory"/> with <see cref="MeterName"/>;
+/// there is no process-wide meter.
 /// </para>
 /// </remarks>
 internal static class GooglePubSubTelemetryConstants
@@ -62,12 +61,4 @@ internal static class GooglePubSubTelemetryConstants
 	/// <see cref="System.Diagnostics.ActivitySource"/> in their constructor.
 	/// </remarks>
 	public static ActivitySource SharedActivitySource { get; } = new(ActivitySourceName, Version);
-
-	/// <summary>
-	/// Shared process-lifetime <see cref="System.Diagnostics.Metrics.Meter"/> for Google Pub/Sub metrics.
-	/// </summary>
-	/// <remarks>
-	/// Use this as a fallback for components that do not receive <see cref="IMeterFactory"/> via DI.
-	/// </remarks>
-	public static Meter SharedMeter { get; } = new(MeterName, Version);
 }

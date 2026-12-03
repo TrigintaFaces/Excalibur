@@ -151,7 +151,8 @@ internal sealed class ComplianceEncryptionBuilder : IComplianceEncryptionBuilder
 				sp.GetRequiredService<AesGcmEncryptionProvider>(),
 				sp.GetRequiredService<IKeyManagementProvider>(),
 				sp.GetRequiredService<ILogger<RotatingEncryptionProvider>>(),
-				sp.GetRequiredService<RotatingEncryptionOptions>()));
+				sp.GetRequiredService<RotatingEncryptionOptions>(),
+				sp.GetService<TimeProvider>()));
 			Services.TryAddSingleton<IEncryptionProvider>(sp => sp.GetRequiredService<RotatingEncryptionProvider>());
 			return;
 		}

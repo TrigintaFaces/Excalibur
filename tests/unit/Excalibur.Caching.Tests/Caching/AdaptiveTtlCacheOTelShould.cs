@@ -71,7 +71,7 @@ public sealed class AdaptiveTtlCacheOTelShould : IAsyncDisposable
 	}
 
 	private AdaptiveTtlCache CreateCache(TimeProvider? timeProvider = null) =>
-		new(_fakeInnerCache, _fakeStrategy, NullLogger<AdaptiveTtlCache>.Instance, _fakeLoadMonitor, timeProvider);
+		new(_fakeInnerCache, _fakeStrategy, NullLogger<AdaptiveTtlCache>.Instance, _fakeLoadMonitor, timeProvider, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 	[Fact]
 	public async Task RecordHitCounter_WhenCacheReturnsValue()

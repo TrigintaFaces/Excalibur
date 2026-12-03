@@ -40,7 +40,23 @@ public sealed class ColdArchiveWireFormatShould
     /// (base64), a present and an absent nullable byte[], a long, and a DateTimeOffset.
     /// </summary>
     private const string GoldenArchiveJson =
+        """[{"eventId":"e-1","aggregateId":"a-1","aggregateType":"Order","eventType":"OrderPlaced","eventData":"AQID","metadata":"BAU=","version":7,"timestamp":"2026-01-02T03:04:05+00:00","globalPosition":42},{"eventId":"e-2","aggregateId":"a-1","aggregateType":"Order","eventType":"OrderShipped","eventData":"","version":8,"timestamp":"2026-01-02T03:04:06+00:00"}]""";
+
+    /// <summary>
+    /// The same archive as written before a missing global position was null: an unpositioned event carried
+    /// <c>"globalPosition":0</c>. Archives in that shape exist and must stay readable.
+    /// </summary>
+    private const string ZeroPositionArchiveJson =
         """[{"eventId":"e-1","aggregateId":"a-1","aggregateType":"Order","eventType":"OrderPlaced","eventData":"AQID","metadata":"BAU=","version":7,"timestamp":"2026-01-02T03:04:05+00:00","globalPosition":42},{"eventId":"e-2","aggregateId":"a-1","aggregateType":"Order","eventType":"OrderShipped","eventData":"","version":8,"timestamp":"2026-01-02T03:04:06+00:00","globalPosition":0}]""";
+
+    [Theory]
+    [MemberData(nameof(ArchiveContexts))]
+    public void ReadArchivesWrittenWithAZeroPosition(string provider)
+    {
+        var events = JsonSerializer.Deserialize(ZeroPositionArchiveJson, ArchiveTypeInfos[provider]).ShouldNotBeNull();
+        events.Select(e => e.EventId).ShouldBe(["e-1", "e-2"]);
+        events[0].GlobalPosition.ShouldBe(42);
+    }
 
     private static List<StoredEvent> Fixture() =>
     [

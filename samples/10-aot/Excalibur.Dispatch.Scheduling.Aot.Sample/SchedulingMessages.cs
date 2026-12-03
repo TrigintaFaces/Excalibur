@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Serialization;
 
@@ -63,18 +63,18 @@ public sealed class ScheduledActionHandler(VerificationState state) : IActionHan
 {
 	private IMessageContext? _context;
 	public void SetContext(IMessageContext context) => _context = context;
-	public Task HandleAsync(ScheduledAction action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(ScheduledAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		state.RecordActionInvocation();
 		try
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			var context = _context ?? throw new InvalidOperationException("Action handler context was not populated.");
-			if (!state.Action.TrySetResult(new DeliveryObservation(action.Payload, context.GetTenantId(), TenantContextHolder.Current, context.CorrelationId)))
+			var injectedContext = _context ?? throw new InvalidOperationException("Action handler context was not populated.");
+			if (!state.Action.TrySetResult(new DeliveryObservation(action.Payload, injectedContext.GetTenantId(), TenantContextHolder.Current, injectedContext.CorrelationId)))
 			{
 				throw new InvalidOperationException("The one-time action was delivered more than once.");
 			}
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 		catch (Exception exception)
 		{
@@ -88,14 +88,14 @@ public sealed class ScheduledDocumentHandler(VerificationState state) : IDocumen
 {
 	private IMessageContext? _context;
 	public void SetContext(IMessageContext context) => _context = context;
-	public Task HandleAsync(ScheduledDocument document, CancellationToken cancellationToken)
+	public Task HandleAsync(ScheduledDocument document, IMessageContext context, CancellationToken cancellationToken)
 	{
 		state.RecordDocumentInvocation();
 		try
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			var context = _context ?? throw new InvalidOperationException("Document handler context was not populated.");
-			if (!state.Document.TrySetResult(new DeliveryObservation(document.Payload, context.GetTenantId(), TenantContextHolder.Current, context.CorrelationId)))
+			var injectedContext = _context ?? throw new InvalidOperationException("Document handler context was not populated.");
+			if (!state.Document.TrySetResult(new DeliveryObservation(document.Payload, injectedContext.GetTenantId(), TenantContextHolder.Current, injectedContext.CorrelationId)))
 			{
 				throw new InvalidOperationException("The one-time document was delivered more than once.");
 			}

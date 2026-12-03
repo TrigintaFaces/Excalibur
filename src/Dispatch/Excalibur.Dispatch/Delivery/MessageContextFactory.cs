@@ -18,12 +18,16 @@ namespace Excalibur.Dispatch.Delivery;
 /// for the common single-dispatch-per-thread pattern without the complexity of a full pool.
 /// </para>
 /// <para>
-/// <strong>Thread-safety invariant:</strong> Recycling is safe because <c>[ThreadStatic]</c>
-/// guarantees each thread has its own cached instance, and <see cref="Return"/> is only called
-/// after the dispatch completes fully on the synchronous fast path. On the async path, contexts
-/// follow normal allocation/GC. This means no async continuation can hold a stale reference to
-/// a recycled context — the entire dispatch lifecycle (create → use → reset → cache) executes
-/// on a single thread with no escaping references.
+/// <strong>Thread-safety invariant:</strong> the cache slot is <c>[ThreadStatic]</c>, so two threads
+/// never rent the same cached instance at once. <see cref="Return"/> is called when the dispatch that
+/// rented the context has completed, on the synchronous path and on the asynchronous one; on the
+/// asynchronous path that is the thread the continuation ran on, which may not be the thread that
+/// rented it.
+/// </para>
+/// <para>
+/// <strong>What this does not guarantee:</strong> code the dispatch did not await (a fire-and-forget
+/// task started by a handler) can still hold a reference after the context has been reset and handed
+/// to another dispatch. Recycling is safe only for code the dispatch awaits.
 /// </para>
 /// </remarks>
 internal sealed class MessageContextFactory(IServiceProvider serviceProvider) : IMessageContextFactory
@@ -55,6 +59,8 @@ internal sealed class MessageContextFactory(IServiceProvider serviceProvider) : 
 		}
 
 		var fresh = new MessageContext();
+		// Recycled from its first use: the ambient holder then publishes a slot that Return revokes.
+		fresh.Reset();
 		// PERF: Use fast init path -- serviceProvider is constructor-injected, guaranteed non-null.
 		fresh.InitializeFast(serviceProvider);
 		fresh.ApplyAmbientTenantFallback();
@@ -72,6 +78,7 @@ internal sealed class MessageContextFactory(IServiceProvider serviceProvider) : 
 		if (context is null)
 		{
 			context = new MessageContext();
+			context.Reset();
 		}
 		else
 		{
@@ -110,7 +117,14 @@ internal sealed class MessageContextFactory(IServiceProvider serviceProvider) : 
 	{
 		if (context is MessageContext mc)
 		{
+			// Returning is disposal, and disposal is safe to repeat.
+			if (mc.IsReturned)
+			{
+				return;
+			}
+
 			mc.Reset();
+			mc.MarkReturned();
 			s_cachedContext = mc;
 		}
 	}

@@ -108,7 +108,7 @@ public sealed class GlobalStreamProviderRegistrationShould
 			var initial = await query.ReadAllAsync(GlobalStreamPosition.Start, 10, TestContext.Current.CancellationToken);
 			initial.Select(e => e.GlobalPosition).ShouldBe([1L, 2L, 3L]);
 			(await query.GetHeadPositionAsync(TestContext.Current.CancellationToken)).ShouldBe(3);
-			var sparse = await query.ReadByEventTypeAsync(initial[0].EventType, GlobalStreamPosition.Start, 10,
+			var sparse = await query.ReadByEventTypeAsync(initial[0].Event.EventType, GlobalStreamPosition.Start, 10,
 				TestContext.Current.CancellationToken);
 			sparse.Select(e => e.GlobalPosition).ShouldBe([1L, 3L], "event-type reads are legitimately sparse");
 

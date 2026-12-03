@@ -121,7 +121,7 @@ public sealed class ObservabilityValidationSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -151,7 +151,7 @@ public sealed class ObservabilityValidationSuite : IDisposable
 		var options = new UnifiedBatchingOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(20), MaxParallelism = 2 };
 
 		var optionsWrapper = Microsoft.Extensions.Options.Options.Create(options);
-		await using var middleware = new UnifiedBatchingMiddleware(optionsWrapper, _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(optionsWrapper, _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var delegateCalls = 0;
 
@@ -235,12 +235,12 @@ public sealed class ObservabilityValidationSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 		_disposables.Add(batchProcessor);
 
 		var middlewareOptions = new UnifiedBatchingOptions { MaxBatchSize = 2, MaxBatchDelay = TimeSpan.FromMilliseconds(100) };
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - Perform operations across all components
 		var correlationId = Guid.NewGuid().ToString();
@@ -301,7 +301,7 @@ public sealed class ObservabilityValidationSuite : IDisposable
 				_ = Interlocked.Add(ref processedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 		_disposables.Add(batchProcessor);
 
@@ -311,7 +311,7 @@ public sealed class ObservabilityValidationSuite : IDisposable
 			MaxBatchDelay = TimeSpan.FromMilliseconds(10),
 			MaxParallelism = 4,
 		};
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var middlewareProcessed = 0;
 

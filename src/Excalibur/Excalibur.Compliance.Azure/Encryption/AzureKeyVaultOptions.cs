@@ -5,6 +5,8 @@
 using System.ComponentModel.DataAnnotations;
 
 using Azure.Core;
+using Azure.Security.KeyVault.Keys;
+using Azure.Security.KeyVault.Keys.Cryptography;
 
 namespace Excalibur.Compliance.Azure;
 
@@ -34,6 +36,29 @@ public sealed class AzureKeyVaultOptions
 	/// Gets or sets the optional credential to use for authentication. If not provided, DefaultAzureCredential will be used.
 	/// </summary>
 	public TokenCredential? Credential { get; set; }
+
+	/// <summary>
+	/// Gets or sets the Azure SDK client options applied to the <see cref="KeyClient" /> this provider builds
+	/// for key management operations. Default is <see langword="null" />, which uses the SDK defaults.
+	/// </summary>
+	/// <remarks>
+	/// Use this to set a transport, proxy, retry policy, service version or challenge-verification setting
+	/// for key management calls. It is not consulted when a <see cref="KeyClient" /> is supplied to the
+	/// provider directly, because that client already carries its own options.
+	/// </remarks>
+	public KeyClientOptions? KeyClientOptions { get; set; }
+
+	/// <summary>
+	/// Gets or sets the Azure SDK client options applied to every <see cref="CryptographyClient" /> this
+	/// provider builds for wrap, unwrap, encrypt and decrypt operations. Default is <see langword="null" />,
+	/// which uses the SDK defaults.
+	/// </summary>
+	/// <remarks>
+	/// The provider always builds its cryptography clients itself, one per key version, so this is the only
+	/// place a transport, proxy, retry policy or challenge-verification setting for those calls can be set.
+	/// A custom transport or proxy normally has to be set here as well as on <see cref="KeyClientOptions" />.
+	/// </remarks>
+	public CryptographyClientOptions? CryptographyClientOptions { get; set; }
 
 	/// <summary>
 	/// Gets or sets the key name prefix for keys managed by this provider. Default is "excalibur-dispatch-".

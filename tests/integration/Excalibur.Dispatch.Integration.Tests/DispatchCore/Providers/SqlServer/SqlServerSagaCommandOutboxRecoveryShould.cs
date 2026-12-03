@@ -564,7 +564,7 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould(SqlServerFi
             States = Services.GetRequiredService<SqlServerSagaStore>();
             A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
                 .Invokes((IDispatchMessage command, IMessageContext _, CancellationToken _) => Deliveries.Add((Command)command))
-                .Returns(Task.FromResult(MessageResult.Success()));
+                .Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
             A.CallTo(() => _bus.PublishAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
                 .Invokes((IDispatchMessage command, IMessageContext context, CancellationToken _) =>
                 {

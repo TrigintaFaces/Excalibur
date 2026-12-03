@@ -260,6 +260,12 @@ internal static class DataElasticsearchEventId
 	/// <summary>Security monitoring service did not start because monitoring is disabled by configuration.</summary>
 	public const int SecurityMonitoringDisabled = 106702;
 
+	/// <summary>A security alert processing pass failed and the monitoring loop continued.</summary>
+	public const int SecurityAlertProcessingFailed = 106703;
+
+	/// <summary>Deleting stored failed sign-ins past their retention period failed and the monitoring loop continued.</summary>
+	public const int SecuritySignInRetentionFailed = 106704;
+
 	// ========================================
 	// 106800-106899: Performance/Repository
 	// ========================================

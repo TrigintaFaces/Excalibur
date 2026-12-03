@@ -9,6 +9,9 @@ using Excalibur.EventSourcing.MongoDB;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
+using MongoDB.Bson;
+using MongoDB.Driver;
+
 using Shouldly;
 
 using Tests.Shared.Conformance.EventStore;
@@ -17,8 +20,8 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 
 /// <summary>
 /// Real-infrastructure atomicity lock for <see cref="MongoDbEventStore"/>'s batch append (ccn3qt): all-or-nothing
-/// persistence, contiguous version order, and a contiguous global-sequence block reserved by a single
-/// <c>Inc(count)</c> (replacing the per-event FindOneAndUpdate).
+/// persistence, contiguous version order, and a contiguous sequence block reserved by a single
+/// <c>Inc(count)</c> that anchors each batch's identity. The store reports no global position.
 /// </summary>
 [Collection(MongoDbEventStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
@@ -71,8 +74,29 @@ public sealed class MongoDbEventStoreBatchAppendAtomicityShould : IClassFixture<
 		var aggregateB = $"agg-{Guid.NewGuid():N}";
 		var second = await store.AppendAsync(aggregateB, AggregateType, NewBatch(aggregateB, 3), expectedVersion: -1, CancellationToken.None);
 		second.Success.ShouldBeTrue();
-		second.FirstEventPosition.ShouldBe(first.FirstEventPosition + 5,
-			"the global sequence must advance by exactly the prior batch's event count (single Inc block reservation)");
+		// The store reports no global position: its block is reserved before the write, so it is not a
+		// commit-ordered prefix. The block still anchors each batch's identity, so it is read from storage.
+		first.FirstEventPosition.ShouldBeNull("this store offers no global order to report");
+		second.FirstEventPosition.ShouldBeNull("this store offers no global order to report");
+		loaded.ShouldAllBe(e => e.GlobalPosition == null, "read-back must tell the same story as the append");
+
+		var firstAnchors = await ReadBatchAnchorsAsync(loaded.Select(e => e.EventId));
+		var secondLoaded = await store.LoadAsync(aggregateB, AggregateType, CancellationToken.None);
+		var secondAnchors = await ReadBatchAnchorsAsync(secondLoaded.Select(e => e.EventId));
+		firstAnchors.Select(a => a.Sequence).ShouldBe(
+			Enumerable.Range(0, 5).Select(i => firstAnchors[0].BatchFirst + i),
+			"one batch occupies one contiguous block, assigned in version order");
+		secondAnchors[0].BatchFirst.ShouldBe(firstAnchors[0].BatchFirst + 5,
+			"the sequence must advance by exactly the prior batch's event count (single Inc block reservation)");
+	}
+
+	private async Task<List<(long Sequence, long BatchFirst)>> ReadBatchAnchorsAsync(IEnumerable<string> eventIds)
+	{
+		var collection = new MongoClient(_fixture.ConnectionString).GetDatabase(_fixture.DatabaseName)
+			.GetCollection<BsonDocument>("event_store_events");
+		var rows = await collection.Find(Builders<BsonDocument>.Filter.In("eventId", eventIds))
+			.Sort(Builders<BsonDocument>.Sort.Ascending("globalSequence")).ToListAsync();
+		return [.. rows.Select(r => (r["globalSequence"].ToInt64(), r["batchFirstGlobalSequence"].ToInt64()))];
 	}
 
 	[Fact]
@@ -102,10 +126,22 @@ public sealed class MongoDbEventStoreBatchAppendAtomicityShould : IClassFixture<
 			}
 		}
 
-		var committedFirstPositions = results.Where(r => r.Success).Select(r => r.FirstEventPosition).ToList();
-		committedFirstPositions.Distinct().Count().ShouldBe(
-			committedFirstPositions.Count,
-			"committed concurrent batches must each reserve a distinct global sequence block");
+		results.ShouldAllBe(r => r.FirstEventPosition == null && r.LastEventPosition == null,
+			"this store reports no global position on any append");
+		var committedAnchors = new List<long>();
+		for (var i = 0; i < ids.Length; i++)
+		{
+			if (results[i].Success)
+			{
+				var loaded = await store.LoadAsync(ids[i], AggregateType, CancellationToken.None);
+				committedAnchors.Add((await ReadBatchAnchorsAsync(loaded.Select(e => e.EventId)))[0].BatchFirst);
+			}
+		}
+
+		committedAnchors.ShouldNotBeEmpty("at least one concurrent append must commit");
+		committedAnchors.Distinct().Count().ShouldBe(
+			committedAnchors.Count,
+			"committed concurrent batches must each reserve a distinct sequence block");
 	}
 
 	[Fact]

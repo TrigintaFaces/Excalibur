@@ -76,6 +76,11 @@ internal sealed partial class TelemetryOutboxStoreDecorator(IOutboxStore inner) 
 	public override object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+        if (serviceType == typeof(IOutboxPreparer))
+        {
+            return Inner.GetService(serviceType) is IOutboxPreparer ordinary
+                ? new MeasuredOrdinaryPreparation(ordinary, this) : null;
+        }
         if (serviceType == typeof(ITransactionalOutboxPreparer))
         {
             return Inner.GetService(serviceType) is ITransactionalOutboxPreparer prepare

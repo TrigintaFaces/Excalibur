@@ -34,8 +34,11 @@ namespace Excalibur.Outbox.InMemory;
 /// interface states the claim this store's own behaviour otherwise leaves silent.
 /// </para>
 /// </remarks>
-public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITenantPartitionedStore, IAsyncDisposable, IDisposable
+public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITenantPartitionedStore, IAsyncDisposable, IDisposable, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds);
+
 	private readonly ConcurrentDictionary<string, OutboundMessage> _messages = new(StringComparer.Ordinal);
 
 	/// <summary>
@@ -90,7 +93,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 	internal InMemoryOutboxStore(
 		IOptions<InMemoryOutboxOptions> options,
 		ILogger<InMemoryOutboxStore> logger,
-		TimeProvider timeProvider)
+		TimeProvider timeProvider, OutboxMetadataSerialization? metadataSerialization = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(logger);
@@ -99,6 +102,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		_options = options.Value;
 		_logger = logger;
 		_timeProvider = timeProvider;
+        _metadataWriter = metadataSerialization?.CreateWriter();
 	}
 
 	/// <inheritdoc/>
@@ -107,8 +111,8 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		ArgumentNullException.ThrowIfNull(message);
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		// Enforce capacity limits
-		EnforceCapacityLimit();
+		// Admission: a padded tenant identifier is refused, as every persisting provider refuses it.
+		TenantId.ThrowIfSurroundingWhitespace(message.TenantId, nameof(message));
 
 		// Canonicalise the partition on the way in, exactly as a persisting provider's INSERT does. The
 		// untenanted partition has ONE representation on the drain contract — the reserved sentinel — so a
@@ -118,10 +122,15 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		var stored = Snapshot(message);
 		stored.TenantId = KeyedTenantPartition.FromStoredValue(message.TenantId).TenantId;
 
-		if (!_messages.TryAdd(stored.Id, stored))
-		{
-			throw new InvalidOperationException($"Message with ID '{message.Id}' already exists in the outbox.");
-		}
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_claimLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!InsertSnapshot(stored))
+            {
+                throw new InvalidOperationException($"Message with ID '{message.Id}' already exists in the outbox.");
+            }
+        }
 
 		LogMessageStaged(message.Id, message.MessageType, message.Destination);
 
@@ -177,13 +186,23 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 
 	private void AcceptEnqueue(OutboundMessage outbound)
 	{
-		EnforceCapacityLimit();
-		if (!_messages.TryAdd(outbound.Id, outbound))
-		{
-			throw new InvalidOperationException($"Failed to enqueue message with ID '{outbound.Id}'.");
-		}
+        lock (_claimLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!InsertSnapshot(outbound))
+            {
+                throw new InvalidOperationException($"Failed to enqueue message with ID '{outbound.Id}'.");
+            }
+        }
 		LogMessageEnqueued(outbound.Id, outbound.MessageType);
 	}
+
+    private bool InsertSnapshot(OutboundMessage stored)
+    {
+        if (_messages.ContainsKey(stored.Id)) { return false; }
+        EnforceCapacityLimit();
+        return _messages.TryAdd(stored.Id, stored);
+    }
 
 	/// <inheritdoc/>
 	public ValueTask<IEnumerable<OutboundMessage>> GetUnsentMessagesAsync(int batchSize, CancellationToken cancellationToken) =>
@@ -215,6 +234,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		// both select the same eligible message -- mirrors the SQL Server / MongoDB atomic-claim contract.
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			var now = _timeProvider.GetUtcNow();
 			var leaseCutoff = now - TimeSpan.FromSeconds(_options.LeaseTimeoutSeconds);
 
@@ -231,8 +251,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 				_fencingHighWaterMark = Math.Max(_fencingHighWaterMark, fencingToken.Value);
 			}
 
-			// Single pass: _claimLock serialises claimers but NOT producers, so a two-pass count-then-fill
-			// can find more claimable messages in pass 2 than pass 1 sized the array for.
+			// One pass selects candidates under the same publication lock used by producers and cleanup.
 			var candidateList = new List<OutboundMessage>();
 			foreach (var m in _messages.Values)
 			{
@@ -261,6 +280,8 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 			{
 				var identity = Guid.NewGuid().ToString("N");
 				_leases[candidates[i].Id] = (now, identity);
+				// Every claim is a delivery, counted on the stored row so an abandoned claim still counts.
+				candidates[i].DeliveryCount++;
 				// Each acquisition owns its evidence. Reclaim must never rewrite an older caller's stamp.
 				claimed[i] = Snapshot(candidates[i]);
 				claimed[i].DispatcherId = identity;
@@ -272,7 +293,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 
 	// Own the envelope, byte buffer and top-level bags. Arbitrary header values retain their
 	// declared object semantics; this does not promise a deep clone of consumer object graphs.
-	private static OutboundMessage Snapshot(OutboundMessage message)
+	private static OutboundMessage Snapshot(OutboundMessage message, IDictionary<string, object>? headers = null)
 	{
 		var snapshot = new OutboundMessage
 		{
@@ -284,6 +305,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 			SentAt = message.SentAt,
 			Status = message.Status,
 			RetryCount = message.RetryCount,
+			DeliveryCount = message.DeliveryCount,
 			LastError = message.LastError,
 			LastAttemptAt = message.LastAttemptAt,
 			DispatcherId = message.DispatcherId,
@@ -297,7 +319,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 			TargetTransports = message.TargetTransports,
 			IsMultiTransport = message.IsMultiTransport,
 			Payload = (byte[])message.Payload.Clone(),
-			Headers = new Dictionary<string, object>(message.Headers, StringComparer.Ordinal),
+			Headers = new Dictionary<string, object>(headers ?? message.Headers, StringComparer.Ordinal),
 		};
 		foreach (var delivery in message.TransportDeliveries)
 		{
@@ -355,6 +377,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			// ponytail: 0 is the field's default and doubles as "never fenced" -- a legitimate token is
 			// virtually always a positive monotonic counter from a leader election, so this is not
 			// distinguished from a real high-water of exactly 0 with a separate bool. Upgrade if that
@@ -370,6 +393,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			if (!force && newHighWater < _fencingHighWaterMark)
 			{
 				throw new InvalidOperationException(
@@ -431,6 +455,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		// domain would add nothing here except the illusion that the two were coordinated.
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			if (fencingToken.HasValue)
 			{
 				// REPORTED, NOT THROWN. The fence is judged first and its refusal is TENURE-scoped: a newer
@@ -493,6 +518,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		// The guard is only as atomic as the section containing it.
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			if (!_messages.TryGetValue(messageId, out var message))
 			{
 				// Silent return for missing messages per conformance tests expectation
@@ -545,6 +571,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 		// mutation it guards can be true when read and false when acted on.
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			if (!_messages.TryGetValue(messageId, out var message))
 			{
 				// Reported, not silent: the caller has already written the dead-letter entry, so a
@@ -654,9 +681,23 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 	}
 
 	/// <inheritdoc/>
-	public ValueTask<int> CleanupAllTenantsSentMessagesAsync(DateTimeOffset olderThan, int batchSize, CancellationToken cancellationToken)
-	{
-		ObjectDisposedException.ThrowIf(_disposed, this);
+    public ValueTask<int> CleanupAllTenantsSentMessagesAsync(DateTimeOffset olderThan, int batchSize, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        int count;
+        lock (_claimLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            CleanupPreparedReceipts(ReadPreparedTime());
+            count = CleanupSentRows(olderThan, batchSize);
+        }
+        LogMessagesCleanedUp(count, olderThan);
+        return ValueTask.FromResult(count);
+    }
+
+    private int CleanupSentRows(DateTimeOffset olderThan, int batchSize)
+    {
 
 		// Use array-based approach to avoid ToList() allocation
 		var candidateCount = 0;
@@ -670,8 +711,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 
 		if (candidateCount == 0)
 		{
-			LogMessagesCleanedUp(0, olderThan);
-			return new ValueTask<int>(0);
+			return 0;
 		}
 
 		var toRemove = new OutboundMessage[Math.Min(candidateCount, batchSize)];
@@ -701,10 +741,9 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 			}
 		}
 
-		LogMessagesCleanedUp(count, olderThan);
 
-		return new ValueTask<int>(count);
-	}
+		return count;
+    }
 
 	/// <inheritdoc/>
 	public ValueTask<OutboxStatistics> GetAllTenantsStatisticsAsync(CancellationToken cancellationToken)
@@ -779,17 +818,18 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 	}
 
 	/// <inheritdoc/>
-	public void Dispose()
-	{
-		if (_disposed)
-		{
-			return;
-		}
-
-		_messages.Clear();
-		_leases.Clear();
-		_disposed = true;
-	}
+    public void Dispose()
+    {
+        lock (_claimLock)
+        {
+            if (_disposed) { return; }
+            _disposed = true;
+            _messages.Clear();
+            _leases.Clear();
+            _nextAttempt.Clear();
+            _preparedReceipts.Clear();
+        }
+    }
 
 	/// <inheritdoc/>
 	public ValueTask DisposeAsync()
@@ -819,7 +859,7 @@ public sealed partial class InMemoryOutboxStore : IOutboxPayloadTransformStore, 
 	/// undelivered work and the staging call THROWS, so the caller (whose transaction has not yet committed)
 	/// learns the message was not accepted instead of believing it was queued.
 	///
-	/// No lock is needed around the choose-then-remove: both terminal states are absorbing -- nothing
+	/// Admission and cleanup hold the publication lock around choose-then-remove: both terminal states are absorbing -- nothing
 	/// transitions out of Sent or DeadLettered -- so a candidate chosen by the scan cannot become
 	/// delivery-owed before the removal, and a concurrent transition INTO a terminal state can only add
 	/// candidates. This mirrors the in-memory inbox, whose eviction fails closed rather than dropping a live

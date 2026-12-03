@@ -3,20 +3,49 @@
 
 
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using Polly;
+using Polly.Registry;
 
 namespace Excalibur.Dispatch.Resilience.Polly;
 
 /// <summary>
 /// Bulkhead manager for managing multiple bulkheads.
 /// </summary>
-/// <remarks> Initializes a new instance of the <see cref="BulkheadManager" /> class. </remarks>
-/// <param name="logger">The logger instance for logging bulkhead operations.</param>
-internal sealed class BulkheadManager(ILogger<BulkheadManager> logger) : IAsyncDisposable
+internal sealed class BulkheadManager : IAsyncDisposable
 {
 	private readonly Dictionary<string, IBulkheadPolicy> _bulkheads = [];
-	private readonly ILogger<BulkheadManager> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+	private readonly ILogger<BulkheadManager> _logger;
+	private readonly Func<ResiliencePipelineBuilder> _createBuilder;
 	private readonly Lock _lock = new();
 	private volatile bool _disposed;
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="BulkheadManager" /> class whose bulkheads use Polly's defaults.
+	/// </summary>
+	/// <param name="logger">The logger instance for logging bulkhead operations.</param>
+	public BulkheadManager(ILogger<BulkheadManager> logger)
+		: this(logger, ResiliencePipelineBuilders.Standalone)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="BulkheadManager" /> class whose bulkheads build their
+	/// pipelines from Polly's registry, so they run on the container's clock and emit Polly's telemetry.
+	/// </summary>
+	/// <param name="logger">The logger instance for logging bulkhead operations.</param>
+	/// <param name="registryOptions">Polly's registry options, which carry the builder factory.</param>
+	public BulkheadManager(ILogger<BulkheadManager> logger, IOptions<ResiliencePipelineRegistryOptions<string>> registryOptions)
+		: this(logger, (registryOptions ?? throw new ArgumentNullException(nameof(registryOptions))).Value.BuilderFactory)
+	{
+	}
+
+	private BulkheadManager(ILogger<BulkheadManager> logger, Func<ResiliencePipelineBuilder> createBuilder)
+	{
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_createBuilder = createBuilder;
+	}
 
 	/// <summary>
 	/// Gets or creates a bulkhead for the specified resource.
@@ -35,7 +64,7 @@ internal sealed class BulkheadManager(ILogger<BulkheadManager> logger) : IAsyncD
 			if (!_bulkheads.TryGetValue(resourceName, out var bulkhead))
 			{
 				options ??= new BulkheadOptions();
-				bulkhead = new BulkheadPolicy(resourceName, options, _logger);
+				bulkhead = new BulkheadPolicy(resourceName, options, _logger, _createBuilder);
 				_bulkheads[resourceName] = bulkhead;
 			}
 

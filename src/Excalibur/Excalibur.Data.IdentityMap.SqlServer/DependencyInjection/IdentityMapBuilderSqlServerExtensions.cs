@@ -166,6 +166,7 @@ public static class IdentityMapBuilderSqlServerExtensions
 		Func<IServiceProvider, Func<SqlConnection>>? connectionFactory,
 		bool hasBuilderConnection)
 	{
+		_ = services.AddMetrics();
 		if (connectionFactory is not null)
 		{
 			// Factory or named connection string — use the factory-aware constructor
@@ -179,8 +180,8 @@ public static class IdentityMapBuilderSqlServerExtensions
 			services.TryAddSingleton<IIdentityMapStore>(sp =>
 			{
 				var inner = sp.GetRequiredService<SqlServerIdentityMapStore>();
-				var meterFactory = sp.GetService<System.Diagnostics.Metrics.IMeterFactory>();
-				return new Excalibur.Data.IdentityMap.Diagnostics.TelemetryIdentityMapStoreDecorator(inner, meterFactory);
+				return new Excalibur.Data.IdentityMap.Diagnostics.TelemetryIdentityMapStoreDecorator(
+					inner, sp.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
 			});
 		}
 		else
@@ -190,8 +191,8 @@ public static class IdentityMapBuilderSqlServerExtensions
 			services.TryAddSingleton<IIdentityMapStore>(sp =>
 			{
 				var inner = sp.GetRequiredService<SqlServerIdentityMapStore>();
-				var meterFactory = sp.GetService<System.Diagnostics.Metrics.IMeterFactory>();
-				return new Excalibur.Data.IdentityMap.Diagnostics.TelemetryIdentityMapStoreDecorator(inner, meterFactory);
+				return new Excalibur.Data.IdentityMap.Diagnostics.TelemetryIdentityMapStoreDecorator(
+					inner, sp.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
 			});
 		}
 	}

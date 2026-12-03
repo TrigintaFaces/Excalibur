@@ -73,7 +73,7 @@ public sealed class TelemetryTransportSenderShould : IDisposable
 		await sut.SendAsync(TransportMessage.FromString("hello"), CancellationToken.None);
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesSent && c.Value == 1);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientSentMessages && c.Value == 1);
 	}
 
 	[Fact]
@@ -86,7 +86,7 @@ public sealed class TelemetryTransportSenderShould : IDisposable
 		await sut.SendAsync(TransportMessage.FromString("hello"), CancellationToken.None);
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesSendFailed && c.Value == 1);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientSentMessages && c.Value == 1);
 	}
 
 	[Fact]
@@ -100,7 +100,7 @@ public sealed class TelemetryTransportSenderShould : IDisposable
 			() => sut.SendAsync(TransportMessage.FromString("hello"), CancellationToken.None));
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesSendFailed && c.Value == 1);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientSentMessages && c.Value == 1);
 	}
 
 	[Fact]
@@ -133,9 +133,9 @@ public sealed class TelemetryTransportSenderShould : IDisposable
 		await sut.SendBatchAsync(messages, CancellationToken.None);
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesSent && c.Value == 3);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientSentMessages && c.Value == 3);
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesSendFailed && c.Value == 2);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientSentMessages && c.Value == 2);
 	}
 
 	[Fact]
@@ -174,6 +174,8 @@ public sealed class TelemetryTransportSenderShould : IDisposable
 		// Operation duration is recorded once, by the transport adapter beneath this decorator.
 		// Recording it here too produced two instruments for one quantity, which a dashboard
 		// aggregating either one would double-count. This asserts the duplicate stays gone.
+		A.CallTo(() => _innerSender.SendAsync(A<TransportMessage>._, A<CancellationToken>._))
+			.Returns(SendResult.Success("msg-1"));
 		var sut = new TelemetryTransportSender(_innerSender, _meter, _activitySource, "Test");
 		_ = await sut.SendAsync(TransportMessage.FromString("hello"), CancellationToken.None);
 

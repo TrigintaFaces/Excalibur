@@ -93,6 +93,7 @@ public sealed class ErasureResultShould : UnitTestBase
 	[InlineData(ErasureRequestStatus.Cancelled)]
 	[InlineData(ErasureRequestStatus.Failed)]
 	[InlineData(ErasureRequestStatus.PartiallyCompleted)]
+	[InlineData(ErasureRequestStatus.AwaitingRetentionConvergence)]
 	public void SupportAllErasureRequestStatuses(ErasureRequestStatus status)
 	{
 		// Act

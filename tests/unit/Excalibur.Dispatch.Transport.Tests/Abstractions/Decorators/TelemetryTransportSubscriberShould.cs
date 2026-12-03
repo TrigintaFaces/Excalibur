@@ -83,7 +83,7 @@ public sealed class TelemetryTransportSubscriberShould : IDisposable
 			CancellationToken.None);
 
 		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.MessagesReceived && c.Value == 1);
+			c.Name == TransportTelemetryConstants.MetricNames.ClientConsumedMessages && c.Value == 1);
 	}
 
 	[Fact]
@@ -144,8 +144,9 @@ public sealed class TelemetryTransportSubscriberShould : IDisposable
 				(_, _) => throw new InvalidOperationException("boom"),
 				CancellationToken.None));
 
-		_recordedCounters.ShouldContain(c =>
-			c.Name == TransportTelemetryConstants.MetricNames.HandlerErrors && c.Value == 1);
+		// A handler failure is a process duration carrying error.type, not a separate counter.
+		_recordedHistograms.ShouldContain(h =>
+			h.Name == TransportTelemetryConstants.MetricNames.ProcessDuration && h.Value >= 0);
 	}
 
 	[Fact]
@@ -160,7 +161,7 @@ public sealed class TelemetryTransportSubscriberShould : IDisposable
 			CancellationToken.None);
 
 		_recordedHistograms.ShouldContain(h =>
-			h.Name == TransportTelemetryConstants.MetricNames.HandlerDuration && h.Value >= 0);
+			h.Name == TransportTelemetryConstants.MetricNames.ProcessDuration && h.Value >= 0);
 	}
 
 	[Fact]
@@ -177,7 +178,7 @@ public sealed class TelemetryTransportSubscriberShould : IDisposable
 				CancellationToken.None));
 
 		_recordedHistograms.ShouldContain(h =>
-			h.Name == TransportTelemetryConstants.MetricNames.HandlerDuration && h.Value >= 0);
+			h.Name == TransportTelemetryConstants.MetricNames.ProcessDuration && h.Value >= 0);
 	}
 
 	[Fact]

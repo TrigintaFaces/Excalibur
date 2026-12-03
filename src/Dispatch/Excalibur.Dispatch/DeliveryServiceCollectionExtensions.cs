@@ -35,19 +35,37 @@ public static class DeliveryServiceCollectionExtensions
 	/// <remarks>
 	/// This method only registers the outbox store. To register the full outbox processing
 	/// infrastructure (OutboxProcessor, MessageOutbox), use Excalibur.Outbox's DI extensions.
+	/// <para>
+	/// The container constructs <typeparamref name="TStore"/>, so it must have a public constructor. A store
+	/// whose constructors are not public is registered through its provider's own registration method.
+	/// </para>
 	/// </remarks>
+	/// <exception cref="ArgumentException"><typeparamref name="TStore"/> has no public constructor.</exception>
 	public static IServiceCollection AddOutbox<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
 		this IServiceCollection services,
 		Action<DeliveryOutboxOptions>? configure = null)
 		where TStore : class, IOutboxStore
 	{
 		ArgumentNullException.ThrowIfNull(services);
+		ThrowIfNotActivatable(typeof(TStore), nameof(AddOutbox));
 
 		// TStore is activated by the container, so a store whose constructor requires an ITenantContext
 		// cannot be built unless one is registered. Provider-specific extensions do this themselves; this
 		// open-generic path is reachable directly (AddExactlyOnceMessaging routes through it) and did not.
-		services.AddDefaultTenantContext();
 		services.AddKeyedSingleton<IOutboxStore, TStore>("default");
+
+		return services.AddOutboxDelivery(configure);
+	}
+
+	/// <summary>
+	/// Everything <c>AddOutbox&lt;TStore&gt;</c> registers except the store: the default tenant context, the
+	/// start-up capability guards, the delivery defaults and options validation.
+	/// </summary>
+	internal static IServiceCollection AddOutboxDelivery(
+		this IServiceCollection services,
+		Action<DeliveryOutboxOptions>? configure)
+	{
+		services.AddDefaultTenantContext();
 
 		// Note: IOutboxProcessor and IOutboxDispatcher implementations are now in Excalibur.Outbox
 		// Use Excalibur.Outbox DI extensions to register those implementations
@@ -62,14 +80,7 @@ public static class DeliveryServiceCollectionExtensions
 			ServiceDescriptor.Singleton<IValidateOptions<DeliveryOutboxOptions>, OutboxDeadLetterCapabilityValidator>());
 
 		var builder = services.AddOptions<DeliveryOutboxOptions>();
-		_ = builder.Configure(static options =>
-		{
-			options.PerRunTotal = DefaultPerRunTotal;
-			options.QueueCapacity = DefaultQueueCapacity;
-			options.ProducerBatchSize = DefaultProducerBatchSize;
-			options.ConsumerBatchSize = DefaultConsumerBatchSize;
-			options.MaxAttempts = DefaultMaxAttempts;
-		});
+		AddDefaults<DeliveryOutboxOptions>(services, ApplyOutboxDefaults);
 
 		if (configure is not null)
 		{
@@ -85,24 +96,13 @@ public static class DeliveryServiceCollectionExtensions
 	}
 
 	/// <summary>
-	/// Registers the Dispatch inbox store with the specified implementation.
+	/// Everything <c>AddInbox&lt;TStore&gt;</c> registers except the store.
 	/// </summary>
-	/// <remarks>
-	/// This method only registers the inbox store. To register the full inbox processing
-	/// infrastructure (InboxProcessor, MessageInbox), use Excalibur.Outbox's DI extensions.
-	/// </remarks>
-	public static IServiceCollection AddInbox<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+	internal static IServiceCollection AddInboxDelivery(
 		this IServiceCollection services,
-		Action<DeliveryInboxOptions>? configure = null)
-		where TStore : class, IInboxStore
+		Action<DeliveryInboxOptions>? configure)
 	{
-		ArgumentNullException.ThrowIfNull(services);
-
-		// TStore is activated by the container, so a store whose constructor requires an ITenantContext
-		// cannot be built unless one is registered. Provider-specific extensions do this themselves; this
-		// open-generic path is reachable directly (AddExactlyOnceMessaging routes through it) and did not.
 		services.AddDefaultTenantContext();
-		services.AddKeyedSingleton<IInboxStore, TStore>("default");
 
 		// Note: the IInboxProcessor and IInbox implementations live in Excalibur.Outbox; its
 		// AddInboxHostedService() registers both alongside the hosted service that drives them.
@@ -124,15 +124,16 @@ public static class DeliveryServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<DeliveryInboxOptions>, IdempotencyClaimCapabilityValidator>());
 
+		// The inbox middleware takes the store without a key; every guard above reads the "default" key. The
+		// forwarder makes them one store on every registration path, and the identity guard refuses a host whose
+		// own non-keyed registration makes them two -- otherwise the pipeline deduplicates against a store nothing
+		// validated, or against process memory, behind a start-up that reported a durable one.
+		_ = services.AddKeyedDefaultAlias<IInboxStore>();
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IValidateOptions<DeliveryInboxOptions>, InboxStoreIdentityValidator>());
+
 		var builder = services.AddOptions<DeliveryInboxOptions>();
-		_ = builder.Configure(static options =>
-		{
-			options.Capacity.PerRunTotal = DefaultPerRunTotal;
-			options.Capacity.QueueCapacity = DefaultQueueCapacity;
-			options.Capacity.ProducerBatchSize = DefaultProducerBatchSize;
-			options.Capacity.ConsumerBatchSize = DefaultConsumerBatchSize;
-			options.MaxAttempts = DefaultMaxAttempts;
-		});
+		AddDefaults<DeliveryInboxOptions>(services, ApplyInboxDefaults);
 
 		if (configure is not null)
 		{
@@ -145,6 +146,76 @@ public static class DeliveryServiceCollectionExtensions
 			.ValidateOnStart();
 
 		return services;
+	}
+
+	// At the front of the collection on every registration path, so they stay defaults: a provider or the host
+	// may have configured these options before this call or may do so after it, and neither is overwritten.
+	private static void AddDefaults<TOptions>(IServiceCollection services, Action<TOptions> defaults)
+		where TOptions : class
+	{
+		services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<TOptions>>(
+			new ConfigureNamedOptions<TOptions>(Microsoft.Extensions.Options.Options.DefaultName, defaults)));
+	}
+
+	private static void ApplyOutboxDefaults(DeliveryOutboxOptions options)
+	{
+		options.PerRunTotal = DefaultPerRunTotal;
+		options.QueueCapacity = DefaultQueueCapacity;
+		options.ProducerBatchSize = DefaultProducerBatchSize;
+		options.ConsumerBatchSize = DefaultConsumerBatchSize;
+		options.MaxAttempts = DefaultMaxAttempts;
+	}
+
+	private static void ApplyInboxDefaults(DeliveryInboxOptions options)
+	{
+		options.Capacity.PerRunTotal = DefaultPerRunTotal;
+		options.Capacity.QueueCapacity = DefaultQueueCapacity;
+		options.Capacity.ProducerBatchSize = DefaultProducerBatchSize;
+		options.Capacity.ConsumerBatchSize = DefaultConsumerBatchSize;
+		options.MaxAttempts = DefaultMaxAttempts;
+	}
+
+	// Cold path, registration only. The type parameter keeps its public constructors under trimming, so this
+	// reads exactly what the container would.
+	private static void ThrowIfNotActivatable(
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type storeType,
+		string method)
+	{
+		if (storeType.GetConstructors().Length == 0)
+		{
+			throw new ArgumentException(
+				$"{method}<TStore>() cannot register '{storeType.FullName}': it has no public constructor, so the "
+				+ "container cannot create it. Register this store with its provider's own registration method "
+				+ "(an Add...Store() extension or the provider's Use...() method on the builder) instead.");
+		}
+	}
+
+	/// <summary>
+	/// Registers the Dispatch inbox store with the specified implementation.
+	/// </summary>
+	/// <remarks>
+	/// This method only registers the inbox store. To register the full inbox processing
+	/// infrastructure (InboxProcessor, MessageInbox), use Excalibur.Outbox's DI extensions.
+	/// <para>
+	/// The container constructs <typeparamref name="TStore"/>, so it must have a public constructor. A store
+	/// whose constructors are not public is registered through its provider's own registration method.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="ArgumentException"><typeparamref name="TStore"/> has no public constructor.</exception>
+	public static IServiceCollection AddInbox<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+		this IServiceCollection services,
+		Action<DeliveryInboxOptions>? configure = null)
+		where TStore : class, IInboxStore
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		ThrowIfNotActivatable(typeof(TStore), nameof(AddInbox));
+
+		// TStore is activated by the container, so a store whose constructor requires an ITenantContext
+		// cannot be built unless one is registered. Provider-specific extensions do this themselves; this
+		// open-generic path is reachable directly (AddExactlyOnceMessaging routes through it) and did not.
+		services.AddKeyedSingleton<IInboxStore, TStore>("default");
+
+		return services.AddInboxDelivery(configure);
 	}
 
 	/// <summary>

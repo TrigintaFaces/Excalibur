@@ -6,6 +6,7 @@
     <PackageTags>dispatch;claimcheck;gcp;google-cloud-storage;large-messages</PackageTags>
     <!-- AOT: NOT compatible. Google.Cloud.Storage.V1 uses reflection-based gRPC serialization. -->
     <IsAotCompatible>false</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage.Tests" />

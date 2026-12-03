@@ -625,4 +625,13 @@ internal static class KafkaEventId
 
 	/// <summary>Neither a poison record nor a tombstone for it could be written to the dead-letter queue.</summary>
 	public const int PoisonRecordDiscardedAfterRefusal = 22949;
+
+	/// <summary>A handler rejected a record and no dead-letter destination exists, so the record was kept owed.</summary>
+	public const int TransportSubscriberRejectKept = 22953;
+
+	/// <summary>A rejected record could not be copied to the dead-letter destination, so it was kept owed.</summary>
+	public const int TransportSubscriberRejectDeadLetterFailed = 22954;
+
+	/// <summary>A handler ran past its poll-interval budget, so its record was not committed and is redelivered.</summary>
+	public const int TransportSubscriberHandlerBudgetExceeded = 22955;
 }

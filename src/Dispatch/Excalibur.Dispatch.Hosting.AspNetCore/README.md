@@ -28,6 +28,30 @@ app.DispatchPostAction<GreetRequest, GreetAction, string>("/greet");
 app.Run();
 ```
 
+## Native AOT and trimming
+
+Two families of endpoint helpers carry no trimming or AOT requirement and are verified by a Native AOT
+publish and run:
+
+- `DispatchPostBodyAction` reads a JSON body through the metadata registered with `ConfigureHttpJsonOptions`.
+- Every overload that takes an `actionBinder` or `eventBinder` lets you build the message from the
+  `HttpContext`, so nothing is bound by reflection.
+
+```csharp
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+
+app.DispatchPostBodyAction<CreateOrderRequest, CreateOrder, OrderCreated>(
+    "/orders", (request, _) => new CreateOrder(request.Sku, request.Quantity));
+app.DispatchGetAction<GetOrder, OrderView>(
+    "/orders/{id}", (http, _) => ValueTask.FromResult(new GetOrder((string)http.Request.RouteValues["id"]!)));
+```
+
+A request or response type with no JSON metadata stops the application while endpoints are mapped, naming
+the type and the route. The overloads that bind a request type with `[AsParameters]` use reflection, declare
+it with `[RequiresDynamicCode]` and `[RequiresUnreferencedCode]`, and are for hosts that run with the
+just-in-time compiler.
+
 ## Features
 
 - Automatic handler registration

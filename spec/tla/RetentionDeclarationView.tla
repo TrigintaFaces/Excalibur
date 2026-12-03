@@ -2,6 +2,12 @@
 (***************************************************************************)
 (* SCOPE: read this before citing any result from this model.              *)
 (*                                                                         *)
+(* NO FAIRNESS CONDITION IS DECLARED. Spec is Init /\ [][Next]_vars with no *)
+(* WF_ or SF_ conjunct, so stuttering forever is an admitted behaviour and   *)
+(* THIS MODEL CANNOT REFUTE A LIVENESS PROPERTY. Every result it yields is a *)
+(* SAFETY result. Do not cite it as evidence that anything eventually        *)
+(* happens; a temporal "eventually" checked here passes vacuously.           *)
+(*                                                                         *)
 (* STATUS: the shipped configuration HOLDS. That is NOT sufficient to      *)
 (* claim R4 for the compliance-erasure seam. See LIMITS. R4 remains        *)
 (* UNVERIFIED in eng/governance/rigor-ladder.yaml.                         *)
@@ -68,7 +74,8 @@ CONSTANTS
     Types,              \* the aggregate types a declaration can name
     Instances,          \* the live processes
     UseStrictSubset,    \* FALSE = containment (shipped); TRUE = the superseded predicate
-    LatchOnPrefix       \* FALSE = latch on complete success (shipped); TRUE = latch on a prefix
+    LatchOnPrefix,      \* FALSE = latch on complete success (shipped); TRUE = latch on a prefix
+    SpareOnUnion        \* FALSE = refuse on the difference (shipped); TRUE = the RULED predicate
 
 VARIABLES
     decl,       \* [Instances -> SUBSET Types] each instance's declarations, from its code
@@ -140,11 +147,31 @@ Advance(i) ==
 (* declarations, so the record was carrying the very information that      *)
 (* should have stopped this destruction.                                   *)
 (***************************************************************************)
+(***************************************************************************)
+(* THE RULED ALTERNATIVE, modelled at DESIGN time so the model checks the  *)
+(* fix rather than restating an implementation that does not exist yet.    *)
+(*                                                                         *)
+(* Spare the UNION of this instance's own declarations and the record's    *)
+(* live set, instead of refusing everything when the record holds          *)
+(* something this instance does not. A stale instance then OVER-SPARES one *)
+(* type rather than UNDER-DESTROYING it, and -- the half that matters for  *)
+(* liveness -- it still makes progress on every other type, where          *)
+(* containment-refusal withholds the whole erasure.                        *)
+(*                                                                         *)
+(* It is a PER-TYPE decision. Containment is a whole-instance gate: one    *)
+(* unrecognised pair in the record stops every destruction. That asymmetry *)
+(* is the liveness defect, and it is why a rollback withholds forever.     *)
+(***************************************************************************)
+MayDestroyType(i, t) ==
+    IF SpareOnUnion
+      THEN t \notin recorded
+      ELSE MayDestroy(i)
+
 Destroy(i) ==
     /\ \E t \in Types :
          /\ t \notin decl[i]
          /\ t \notin destroyed
-         /\ MayDestroy(i)
+         /\ MayDestroyType(i, t)
          /\ destroyed' = destroyed \union {t}
          /\ breach' = IF \E j \in advanced : t \in decl[j]
                         THEN breach \union {t}
@@ -201,7 +228,62 @@ Spec == Init /\ [][Next]_vars
 (* count: there the premise does the work. Nothing is granted here.          *)
 (***************************************************************************)
 
+(***************************************************************************)
+(* READ THE NAME NARROWLY. This does NOT say "no retained data is          *)
+(* destroyed". It says no retained data is destroyed WHILE THE RECORD KNEW: *)
+(* breach is only accumulated when some other instance had ALREADY         *)
+(* advanced, so what this establishes is that the gate never ignores       *)
+(* information the record was actually carrying.                           *)
+(*                                                                         *)
+(* That is a real property and it is not the consumer-facing one. The two  *)
+(* diverge exactly where nothing has advanced at all, and                  *)
+(* InvNoDeclaredTypeDestroyed below is the wider statement.                *)
+(***************************************************************************)
 InvNoRetainedDestroyed == breach = {}
+
+(***************************************************************************)
+(* THE CONSUMER-FACING SAFETY PROPERTY, AND THE SHIPPED CONFIGURATION DOES *)
+(* NOT HOLD IT. A type is retained if ANY live instance's code declares it, *)
+(* whether or not that instance ever reached the record. Destroying such a *)
+(* type is the harm, and the record's state is a detail of the mechanism   *)
+(* rather than part of the obligation.                                     *)
+(*                                                                         *)
+(* The _R_AllDecl arm checks this against the shipped predicate and its    *)
+(* REQUIRED ANSWER IS A VIOLATION, because the trajectory below is         *)
+(* reachable and is a live defect:                                         *)
+(*                                                                         *)
+(*   1. i2 declares tA. Nothing advances -- there is no trigger for the    *)
+(*      advance unless the deployment also runs the scheduler.             *)
+(*   2. recorded = {}, so recorded \subseteq decl[i1] holds TRIVIALLY.     *)
+(*   3. i1 does not declare tA, so the gate lets it destroy tA.            *)
+(*   4. tA is gone irreversibly. advanced = {}, so breach stays EMPTY and  *)
+(*      InvNoRetainedDestroyed still HOLDS.                                *)
+(*                                                                         *)
+(* So the narrower invariant is blind to this by construction, which is    *)
+(* why this one exists rather than being folded into it. Two invariants,   *)
+(* two arms, because they fail for different reasons and an arm that could *)
+(* report either would attribute neither.                                  *)
+(*                                                                         *)
+(* WHAT MAKES IT GO GREEN IS NOT THE UNION PREDICATE, and the correction  *)
+(* matters because this block said otherwise. SUPERSEDED: "What makes it  *)
+(* go green is a predicate that spares the UNION of this instance's       *)
+(* declarations and the record's live set". That predicate is modelled    *)
+(* below as SpareOnUnion and was WITHDRAWN by the requirements owner the  *)
+(* same day it was ruled: sparing per type at the key level while the     *)
+(* contributors tombstone rows on the LOCAL registry spares a key whose   *)
+(* data is already deleted.                                              *)
+(*                                                                        *)
+(* The shipped direction is a WHOLE-REQUEST withhold by a stale instance, *)
+(* which is outside this module's state space -- there is no contributor  *)
+(* or row dimension here, so no arm in this file can speak to key/row     *)
+(* alignment. Do not read a green run as covering it.                     *)
+(*                                                                        *)
+(* So this arm stays a mechanised defect permanently. It is not awaiting  *)
+(* a predicate that will flip it to hold.                                 *)
+(***************************************************************************)
+DeclaredByAnyInstance == UNION { decl[i] : i \in Instances }
+
+InvNoDeclaredTypeDestroyed == destroyed \intersect DeclaredByAnyInstance = {}
 
 (***************************************************************************)
 (* NON-VACUITY, checked as an invariant whose REQUIRED ANSWER IS A         *)

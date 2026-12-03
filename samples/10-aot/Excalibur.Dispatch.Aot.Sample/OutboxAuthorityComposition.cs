@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch.Aot.Sample.Messages;
 using Excalibur.Dispatch.Aot.Sample.Serialization;
@@ -92,4 +92,7 @@ internal sealed class OutboxAuthorityGate(OutboxAuthorityOwner owner) : ILeaderP
     public bool ShouldProcess => true;
     public long? FencingToken => Volatile.Read(ref owner.Token);
     public object AuthorityDomain => owner.Identity;
+
+    // The token is pinned by the owner, so there is no tenure to give up.
+    public ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }

@@ -4,8 +4,9 @@
 namespace Excalibur.Dispatch.Transport.Aws;
 
 /// <summary>
-/// The single decision for how an unprocessable (oversized) poison payload is settled on the SQS receive
-/// surface, stated in one place so the two outcomes cannot drift apart.
+/// The single decision for how a message that must not be redelivered — an unprocessable (oversized)
+/// payload, or one a handler rejected without requeue — is settled on both SQS receive surfaces, stated in
+/// one place so the outcomes cannot drift apart.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -16,7 +16,7 @@ namespace Excalibur.EventSourcing.Snapshots;
 /// with strongly-typed parameters.
 /// </para>
 /// <para>
-/// This is the snapshot counterpart to <see cref="Upcasting.EventUpgrader{TFrom, TTo}"/>,
+/// This is the snapshot counterpart to an event upcaster (<see cref="Excalibur.Dispatch.IMessageUpcaster{TOld, TNew}"/>),
 /// following the same versioning pattern.
 /// </para>
 /// </remarks>

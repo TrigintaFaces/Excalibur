@@ -52,6 +52,8 @@ public static class ObservabilityServiceCollectionExtensions
 	/// set <see cref="ContextObservabilityOptions.Enabled"/> to <see langword="false"/> in
 	/// <paramref name="configureOptions"/> to register the services without wiring OpenTelemetry.
 	/// The <paramref name="configureOptions"/> delegate is invoked exactly once.
+	/// Spans are enriched from the message context by the middleware that
+	/// <see cref="UseContextObservability(IDispatchBuilder)"/> adds to the pipeline; this method does not add it.
 	/// </remarks>
 	public static IServiceCollection AddDispatchObservability(
 		this IServiceCollection services,
@@ -163,6 +165,19 @@ public static class ObservabilityServiceCollectionExtensions
 	/// <summary>
 	/// Adds the context observability middleware to the dispatch pipeline.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This middleware is what enriches spans from the message context: for each dispatch it starts a span, records
+	/// the context on it, snapshots the context before and after the handler, and validates context integrity. It
+	/// needs the services <c>UseObservability()</c> registers. Calling this method more than once seats it once.
+	/// </para>
+	/// <para>
+	/// It is a per-dispatch cost, which is why no other registration seats it. Measured 2026-11-27 on a unit-test
+	/// host in Release with a singleton handler that completes synchronously: about 19 KB allocated per dispatch
+	/// with this middleware seated, against none without it. The figure has not been profiled, so it is not known
+	/// how it divides between the span, the snapshots and the diagnostic events.
+	/// </para>
+	/// </remarks>
 	/// <param name="builder"> The dispatch builder. </param>
 	/// <returns> The dispatch builder for chaining. </returns>
 	public static IDispatchBuilder UseContextObservability(this IDispatchBuilder builder)
@@ -221,12 +236,7 @@ public static class ObservabilityServiceCollectionExtensions
 			{
 				options.RecordException = true;
 				options.Filter = httpContext => !httpContext.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase);
-			})
-			// Suppress CA2000 - TracerProvider takes ownership and disposes processor/exporter; ServiceProvider lifecycle managed
-#pragma warning disable CA2000
-			.AddProcessor(sp => new BatchActivityExportProcessor(
-				new ContextEnrichingExporter(sp)));
-#pragma warning restore CA2000
+			});
 
 		if (!string.IsNullOrWhiteSpace(options.Export.OtlpEndpoint))
 		{

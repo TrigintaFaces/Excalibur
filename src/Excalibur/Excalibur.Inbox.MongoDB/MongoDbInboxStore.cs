@@ -1046,25 +1046,30 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		// The term, not the status, separates this caller from the one that replaced it: at this instant the
-		// document is legitimately Processing either way, so only leaseExpiresAt says whose it is. The
-		// comparison rides inside the write predicate, so a lapsed holder matches no document.
+		// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed
+		// mark is recorded by whoever finishes and never undone. Clearing the lease leaves a successor no term
+		// its own failure could match.
+		var id = ScopedId(messageId, handlerType);
 		var filter = Builders<MongoDbInboxDocument>.Filter.And(
-			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, ScopedId(messageId, handlerType)),
-			Builders<MongoDbInboxDocument>.Filter.Ne(d => d.Status, (int)InboxStatus.Processed),
-			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.LeaseExpiresAt, FromLeaseToken(lease)));
+			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, id),
+			Builders<MongoDbInboxDocument>.Filter.Ne(d => d.Status, (int)InboxStatus.Processed));
 
 		var update = Builders<MongoDbInboxDocument>.Update
 			.Set(d => d.Status, (int)InboxStatus.Processed)
 			.Set(d => d.ProcessedAt, DateTimeOffset.UtcNow)
-			.Set(d => d.LastError, null);
+			.Set(d => d.LastError, null)
+			.Set(d => d.LeaseExpiresAt, null);
 
 		var result = await _collection!.UpdateOneAsync(filter, update, cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		if (result.MatchedCount == 0)
 		{
-			_logger.LogDebug("Lease-fenced complete rejected (term lapsed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-			return false;
+			// Already processed by another delivery, or no entry: report whether the mark now stands.
+			return await _collection.CountDocumentsAsync(
+				Builders<MongoDbInboxDocument>.Filter.And(
+					Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, id),
+					Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Status, (int)InboxStatus.Processed)),
+				cancellationToken: cancellationToken).ConfigureAwait(false) > 0;
 		}
 
 		LogProcessedEntry(_logger, messageId, handlerType, null);

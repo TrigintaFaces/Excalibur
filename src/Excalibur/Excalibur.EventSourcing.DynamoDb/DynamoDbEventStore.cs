@@ -29,8 +29,8 @@ namespace Excalibur.EventSourcing.DynamoDb;
 	"CA1506:Avoid excessive class coupling",
 	Justification =
 		"Event store implementations orchestrate AWS SDK types, serialization, and domain abstractions - high coupling is inherent to the coordinator pattern.")]
-public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudNativeProviderInfo,
-	ICloudNativeEventStoreChangeFeed, ICloudNativeEventStoreInfo, IEventStore, IAsyncDisposable
+public sealed partial class DynamoDbEventStore : IEventStore, ICloudNativeProviderInfo,
+	ICloudNativeEventStoreChangeFeed, IAsyncDisposable
 {
 	/// <summary>The maximum number of items DynamoDB allows in a single <c>TransactWriteItems</c> call.</summary>
 	private const int DynamoTransactItemLimit = 100;
@@ -55,17 +55,6 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	private readonly ILogger<DynamoDbEventStore> _logger;
 	private readonly ITenantContext _tenantContext;
 	private readonly SemaphoreSlim _initLock = new(1, 1);
-
-	// The single canonical event contract (camelCase + string-enum + null-ignore) shared by every event
-	// store. Using the default serializer here would write PascalCase / enum-as-number bodies that mis-read
-	// when loaded through the canonical read path (the cross-path fault).
-	private readonly JsonSerializerOptions _jsonOptions = EventSerializationDefaults.CreateCanonicalOptions();
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
 
 	private volatile bool _initialized;
 	private volatile bool _disposed;
@@ -98,7 +87,6 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
 	}
 
 	/// <summary>
@@ -125,90 +113,71 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
 	}
 
 	/// <inheritdoc />
 	public CloudPersistenceProviderType CloudProvider => CloudPersistenceProviderType.DynamoDb;
 
-	/// <summary>
-	/// Asks whether the item carrying THIS call's first event identifier is already durably present.
-	/// </summary>
-	/// <param name="streamId">The stream being appended to.</param>
-	/// <param name="expectedVersion">The version this call expected the stream to be at.</param>
-	/// <param name="eventList">The events this call attempted to write.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The version the batch reached if our own events are present; otherwise <see langword="null"/>.</returns>
-	/// <remarks>
-	/// <para>
-	/// A failed conditional check says the slot is taken. It does not say by whom, and the two causes need
-	/// opposite answers: another writer took our version, or we took it ourselves and lost the
-	/// acknowledgement. Both move the stream identically, so classifying from the version reports a
-	/// durably committed append as a concurrency conflict -- and the documented remedy for a conflict is
-	/// reload-and-retry, which writes the same business event again at the NEXT version, where the
-	/// condition cannot catch it. Every replay then applies it twice.
-	/// </para>
-	/// <para>
-	/// The key is deterministic -- partition by stream, sort by version -- so ONE consistent point read
-	/// names the slot after the expected version. On the transactional path TransactWriteItems commits
-	/// all-or-nothing, so the first event settles the whole batch and the version reached is arithmetic;
-	/// THAT ATOMICITY IS LOAD-BEARING FOR CORRECTNESS there. On the per-item opt-out path the consumer has
-	/// already traded atomicity away, so this reports only that the FIRST event landed, which is what it
-	/// claims and no more.
-	/// </para>
-	/// </remarks>
-	private async Task<long?> ReadCommittedAppendOutcomeAsync(
-		string streamId,
-		long expectedVersion,
-		IReadOnlyList<IDomainEvent> eventList,
-		CancellationToken cancellationToken)
-	{
-		if (eventList.Count == 0)
-		{
-			return null;
-		}
+    /// <summary>Atomically checks all original version slots and their persisted batch identity.</summary>
+    private async Task<CloudAppendResult?> ReadCommittedAppendOutcomeAsync(
+        string streamId, string aggregateId, string aggregateType, long expectedVersion,
+        string[] eventIds, CancellationToken cancellationToken)
+    {
+        if (eventIds.Length == 0 || eventIds.Any(string.IsNullOrWhiteSpace)) { return null; }
+        var request = new TransactGetItemsRequest { TransactItems = [], ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL };
+        for (var i = 0; i < eventIds.Length; i++)
+        {
+            request.TransactItems.Add(new TransactGetItem { Get = new Get
+            {
+                TableName = _options.EventsTableName,
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    [_options.PartitionKeyAttribute] = new() { S = streamId },
+                    [_options.SortKeyAttribute] = new() { N = (expectedVersion + i + 1).ToString(CultureInfo.InvariantCulture) }
+                },
+                ProjectionExpression = "#pk, #sk, #id, #aggregate, #type, #version, #expected, #count",
+                ExpressionAttributeNames = new Dictionary<string, string>
+                {
+                    ["#pk"] = _options.PartitionKeyAttribute, ["#sk"] = _options.SortKeyAttribute,
+                    ["#id"] = "eventId", ["#aggregate"] = "aggregateId", ["#type"] = "aggregateType",
+                    ["#version"] = "version", ["#expected"] = "batchExpectedVersion", ["#count"] = "batchEventCount"
+                }
+            }});
+        }
+        try
+        {
+            var response = await _client.TransactGetItemsAsync(request, cancellationToken).ConfigureAwait(false);
+            var capacity = response.ConsumedCapacity?.Sum(static c => c.CapacityUnits) ?? 0;
+            if (response.Responses is null || response.Responses.Count != eventIds.Length
+                || response.Responses.Any(static r => r?.Item is null || r.Item.Count == 0))
+            {
+                return CloudAppendResult.CreateUnknown("The complete original append witness is unavailable.", capacity, MessageFailureKind.Permanent);
+            }
+            for (var i = 0; i < eventIds.Length; i++)
+            {
+                var item = response.Responses[i].Item;
+                if (!TextMatches(item, _options.PartitionKeyAttribute, streamId)
+                    || !TextMatches(item, "aggregateId", aggregateId) || !TextMatches(item, "aggregateType", aggregateType)
+                    || !TextMatches(item, "eventId", eventIds[i])
+                    || !NumberMatches(item, _options.SortKeyAttribute, expectedVersion + i + 1)
+                    || !NumberMatches(item, "version", expectedVersion + i + 1)
+                    || !NumberMatches(item, "batchExpectedVersion", expectedVersion)
+                    || !NumberMatches(item, "batchEventCount", eventIds.Length)) { return null; }
+            }
+            return CloudAppendResult.CreateAlreadyCommitted(expectedVersion + eventIds.Length, capacity);
+        }
+        catch (AmazonDynamoDBException ex)
+        {
+            return CloudAppendResult.CreateUnknown("The append witness could not be reconciled: " + ex.Message, 0, ClassifyAppendFailure(ex));
+        }
+    }
 
-		// WITNESS THE LAST EVENT, NOT THE FIRST.
-		//
-		// A probe that finds the FIRST item and then reports expectedVersion + count would claim the whole
-		// batch from whatever prefix happened to be present -- success over
-		// a torn stream, which no later read can distinguish from a shorter history.
-		//
-		// Items are written in version order, so the LAST one present implies every earlier one is too.
-		var ourLastEventId = eventList[^1].EventId;
+    private static bool TextMatches(Dictionary<string, AttributeValue> item, string key, string expected) =>
+        item.TryGetValue(key, out var value) && string.Equals(value.S, expected, StringComparison.Ordinal);
 
-		// A blank event id is representable, so the probe is not always available. When it is not, fall back
-		// to reporting the conflict rather than claim a totality we do not have.
-		if (string.IsNullOrWhiteSpace(ourLastEventId))
-		{
-			return null;
-		}
-
-		var request = new GetItemRequest
-		{
-			TableName = _options.EventsTableName,
-			Key = new Dictionary<string, AttributeValue>
-			{
-				[_options.PartitionKeyAttribute] = new AttributeValue { S = streamId },
-				[_options.SortKeyAttribute] = new AttributeValue { N = (expectedVersion + eventList.Count).ToString(CultureInfo.InvariantCulture) }
-			},
-			ProjectionExpression = "eventId",
-			ConsistentRead = true
-		};
-
-		var response = await _client.GetItemAsync(request, cancellationToken).ConfigureAwait(false);
-
-		if (response.Item is null || response.Item.Count == 0)
-		{
-			// Nothing occupies the slot, so nothing of ours landed there.
-			return null;
-		}
-
-		return response.Item.TryGetValue("eventId", out var occupant)
-			&& string.Equals(occupant.S, ourLastEventId, StringComparison.Ordinal)
-			? expectedVersion + eventList.Count
-			: null;
-	}
+    private static bool NumberMatches(Dictionary<string, AttributeValue> item, string key, long expected) =>
+        item.TryGetValue(key, out var value) && long.TryParse(value.N, NumberStyles.Integer, CultureInfo.InvariantCulture, out var actual)
+        && actual == expected;
 
 	/// <summary>
 	/// Returns the DynamoDB Streams client, or throws when this store was constructed without one.
@@ -242,7 +211,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	}
 
 	/// <inheritdoc />
-	public async Task<CloudEventLoadResult> LoadAsync(
+	internal async Task<CloudEventLoadResult> LoadAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -319,7 +288,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	}
 
 	/// <inheritdoc />
-	public async Task<CloudEventLoadResult> LoadFromVersionAsync(
+	internal async Task<CloudEventLoadResult> LoadFromVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -398,11 +367,11 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	internal Func<Func<CancellationToken, Task<CloudAppendResult>>, CancellationToken, Task<CloudAppendResult>>? AppendWriteInterceptor { get; init; }
 
 	/// <inheritdoc />
-	public async Task<CloudAppendResult> AppendAsync(
+	internal async Task<CloudAppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -412,11 +381,18 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var operationResult = WriteStoreTelemetry.Results.Success;
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-
-		var eventsList = events.ToList();
-		var correlationId = ExtractCorrelationId(eventsList);
-		var messageId = ExtractEventId(eventsList);
+		var streamId = BuildStreamId(aggregateType, aggregateId);
+        var eventsList = events.ToList();
+        var eventIds = new string[eventsList.Count];
+        for (var i = 0; i < eventsList.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(eventsList[i]);
+            eventIds[i] = eventsList[i].EventId;
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        _ = checked(expectedVersion + eventsList.Count);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		var messageId = ExtractEventId(eventIds);
 		if (eventsList.Count == 0)
 		{
 			WriteStoreTelemetry.RecordOperation(
@@ -448,8 +424,6 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		using var activity = EventSourcingActivitySource.StartAppendActivity(
 			aggregateId, aggregateType, eventsList.Count, expectedVersion);
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
-
 		LogAppendingEvents(streamId, aggregateType);
 
 
@@ -464,23 +438,27 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 			// targets an unused key, so the conditional write would silently succeed and leave a hole in the
 			// stream. Re-read the tail (-1 for an empty stream) and reject a non-contiguous expectedVersion
 			// before writing. The concurrent-writer race is still caught by the ConditionalCheckFailed paths.
-			var precheckVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
+			var precheckVersion = await GetCurrentVersionForStreamAsync(streamId, cancellationToken)
 				.ConfigureAwait(false);
 			if (precheckVersion != expectedVersion)
-			{
+            {
+                if (expectedVersion > precheckVersion)
+                {
+                    return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, precheckVersion, 0);
+                }
 				// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 				// acknowledgement was lost arrives here FIRST: our own committed write is what moved the version.
 				var precheckCommitted = await ReadCommittedAppendOutcomeAsync(
-					streamId, expectedVersion, eventsList, cancellationToken).ConfigureAwait(false);
+					streamId, aggregateId, aggregateType, expectedVersion, eventIds, cancellationToken).ConfigureAwait(false);
 
 				if (precheckCommitted is { } precheckLanded)
 				{
-					activity.SetOperationResult(EventSourcingTagValues.Success);
+					activity.SetOperationResult(precheckLanded.Success ? EventSourcingTagValues.Success : EventSourcingTagValues.Failure);
 
 					// RECOGNISED, not written by this call. Reporting plain success here would be true about
 					// the append and silently false about the call: these items are durable, but they are a
 					// prior attempt's, and anything may have happened to them since — an erasure included.
-					return CloudAppendResult.CreateAlreadyCommitted(precheckLanded, 0);
+					return precheckLanded;
 				}
 
 				operationResult = WriteStoreTelemetry.Results.Conflict;
@@ -489,8 +467,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 				return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, precheckVersion, 0);
 			}
 
-			// Transactional path is guaranteed ≤100 by the guard above, so a single atomic TransactWriteItems
-			// covers it. The opt-out path handles any count via the per-item PutItem loop (non-atomic).
+			// Multi-event appends fit in one atomic TransactWriteItems request.
 			// A SINGLE event is one conditional PutItem, which is atomic by itself. Routing it through
 			// TransactWriteItems would double the write cost and demand the extra IAM permission a
 			// transaction requires, and buy nothing: there is no second item to be atomic with.
@@ -505,10 +482,10 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 			async Task<CloudAppendResult> PerformAppendWriteAsync(CancellationToken token) =>
 				eventsList.Count > 1
 					? await AppendWithTransactionAsync(
-							streamId, aggregateId, aggregateType, partitionKey, eventsList, expectedVersion, token)
+							streamId, aggregateId, aggregateType, partitionKey, eventsList, eventIds, expectedVersion, token)
 						.ConfigureAwait(false)
 					: await AppendSequentiallyAsync(
-							streamId, aggregateId, aggregateType, partitionKey, eventsList, expectedVersion, token)
+							streamId, aggregateId, aggregateType, partitionKey, eventsList, eventIds, expectedVersion, token)
 						.ConfigureAwait(false);
 
 			// Routed through the interceptor so a test can place a fault on either side of a REAL write.
@@ -547,7 +524,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 				WriteStoreTelemetry.Providers.DynamoDb,
 				"append",
 				messageId,
-				correlationId);
+				correlationId: null);
 			_logger.LogError(ex, "Failed to append events to {AggregateType}/{AggregateId}", aggregateType, aggregateId);
 			activity.RecordException(ex);
 			activity.SetOperationResult(EventSourcingTagValues.Failure);
@@ -596,7 +573,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	}
 
 	/// <inheritdoc />
-	public async Task<long> GetCurrentVersionAsync(
+	internal async Task<long> GetCurrentVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -605,18 +582,23 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		ArgumentNullException.ThrowIfNull(partitionKey);
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        var streamId = BuildStreamId(aggregateType, aggregateId);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        return await GetCurrentVersionForStreamAsync(streamId, cancellationToken).ConfigureAwait(false);
+    }
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
+    private async Task<long> GetCurrentVersionForStreamAsync(string streamId, CancellationToken cancellationToken)
+    {
 
 		var request = new QueryRequest
 		{
 			TableName = _options.EventsTableName,
-			KeyConditionExpression = $"{_options.PartitionKeyAttribute} = :pk",
+			KeyConditionExpression = "#pk = :pk",
+            ExpressionAttributeNames = new Dictionary<string, string> { ["#pk"] = _options.PartitionKeyAttribute, ["#sk"] = _options.SortKeyAttribute },
 			ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":pk"] = new AttributeValue { S = streamId } },
 			ScanIndexForward = false, // Descending order
 			Limit = 1,
-			ProjectionExpression = "version",
+			ProjectionExpression = "version, #sk",
 			ConsistentRead = true
 		};
 
@@ -631,7 +613,12 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		}
 
 		var versionAttr = response.Items[0].GetValueOrDefault("version");
-		return versionAttr != null && long.TryParse(versionAttr.N, out var version) ? version : -1;
+		if (versionAttr is null || !long.TryParse(versionAttr.N, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version)
+            || version < 0 || !NumberMatches(response.Items[0], _options.SortKeyAttribute, version))
+        {
+            throw new InvalidOperationException("The stored stream head has a missing, invalid or inconsistent version.");
+        }
+        return version;
 	}
 
 	#region IEventStore Implementation
@@ -669,7 +656,7 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 	async ValueTask<AppendResult> IEventStore.AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -781,42 +768,17 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 			_ => MessageFailureKind.Permanent,
 		};
 
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
+	private static string? ExtractEventId(IEnumerable<string> eventIds)
 	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
+		foreach (var eventId in eventIds)
 		{
-			if (@event.CorrelationId is { } correlationId)
+			if (!string.IsNullOrWhiteSpace(eventId))
 			{
-				return correlationId;
+				return eventId;
 			}
 		}
 
 		return null;
-	}
-
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
-	{
-		foreach (var @event in events)
-		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
-			{
-				return @event.EventId;
-			}
-		}
-
-		return null;
-	}
-
-	private byte[] SerializeEvent(IDomainEvent evt, string? aggregateId, string? aggregateType)
-	{
-#pragma warning disable IL2026, IL3050 // When JSON reflection is disabled, construction requires a consumer resolver; event serialization uses its type information. Reflection fallback supports reflection-enabled hosts.
-		return _hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(evt, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(evt, evt.GetType(), _jsonOptions);
-#pragma warning restore IL2026, IL3050
 	}
 
 	private static StoredEvent ToStoredEvent(CloudStoredEvent cloudEvent)
@@ -844,50 +806,39 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		};
 	}
 
-	/// <summary>
-	/// Builds the deterministic idempotency token for one append attempt.
-	/// </summary>
-	/// <param name="streamId">The stream being appended to.</param>
-	/// <param name="expectedVersion">The version this call expects the stream to be at.</param>
-	/// <param name="events">The events this call is writing.</param>
-	/// <returns>A stable 36-character token, or <see langword="null"/> when no stable identity is available.</returns>
-	/// <remarks>
-	/// Returns <see langword="null"/> when the first event carries no id, because a token that is not
-	/// stable across retries is worse than none: it would claim idempotency the call does not have.
-	/// </remarks>
-	private static string? BuildIdempotencyToken(string streamId, long expectedVersion, IReadOnlyList<IDomainEvent> events)
-	{
-		if (events.Count == 0 || string.IsNullOrWhiteSpace(events[0].EventId))
-		{
-			return null;
-		}
-
-		var seed = string.Create(
-			CultureInfo.InvariantCulture,
-			$"{streamId}|{expectedVersion}|{events[0].EventId}");
-
-		var digest = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
-
-		return new Guid(digest.AsSpan(0, 16)).ToString();
-	}
+    /// <summary>Hashes length-prefixed captured operation identity; this is not a payload digest.</summary>
+    private static string? BuildIdempotencyToken(string streamId, long expectedVersion, IReadOnlyList<string> eventIds)
+    {
+        if (eventIds.Count == 0 || eventIds.Any(string.IsNullOrWhiteSpace)) { return null; }
+        using var bytes = new MemoryStream();
+        using (var writer = new BinaryWriter(bytes, new UTF8Encoding(false, true), leaveOpen: true))
+        {
+            writer.Write("append-v2");
+            writer.Write(streamId);
+            writer.Write(expectedVersion);
+            writer.Write(eventIds.Count);
+            foreach (var id in eventIds) { writer.Write(id); }
+        }
+        return new Guid(SHA256.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)).AsSpan(0, 16)).ToString();
+    }
 
 	private async Task<CloudAppendResult> AppendWithTransactionAsync(
 		string streamId,
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
-		List<IDomainEvent> events,
+		List<EventData> events,
+        string[] eventIds,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
 		var transactItems = new List<TransactWriteItem>();
 		var version = expectedVersion;
 
-		foreach (var named in events.AsNamedEvents())
+		foreach (var evt in events)
 		{
-			var evt = named.Event;
 			version++;
-			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, named, version);
+			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, evt, version, eventIds[(int)(version - expectedVersion - 1)], expectedVersion, eventIds.Length);
 
 			transactItems.Add(new TransactWriteItem
 			{
@@ -903,25 +854,13 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 
 		try
 		{
-			// IDEMPOTENCY TOKEN -- prevent the ambiguity rather than resolve it afterwards.
-			//
-			// Without a ClientRequestToken, an SDK retry of a TransactWriteItems whose RESPONSE was lost
-			// re-executes the whole transaction. The conditional checks then fail against rows the FIRST
-			// attempt already committed, and the append is reported as a concurrency conflict even though it
-			// succeeded. With the token, DynamoDB treats the retry as the same call within its idempotency
-			// window and returns the original outcome. This is the provider's own mechanism for the hazard,
-			// so it is used in preference to inferring the answer from a later read.
-			//
-			// The token is DERIVED, not random: a random one would be different on every retry and therefore
-			// idempotent with nothing. It is a deterministic digest of the stream, the expected version and
-			// this call's first event id, so the same append always presents the same token while two genuinely
-			// different appends never collide. Formatted as a GUID because the field accepts 1-36 characters
-			// and a consumer-supplied event id has no length guarantee.
+            // The complete captured identity determines the token. AWS retains it for ten minutes;
+            // changed request contents can still produce IdempotentParameterMismatch.
 			var request = new TransactWriteItemsRequest
 			{
 				TransactItems = transactItems,
 				ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL,
-				ClientRequestToken = BuildIdempotencyToken(streamId, expectedVersion, events)
+				ClientRequestToken = BuildIdempotencyToken(streamId, expectedVersion, eventIds)
 			};
 
 			var response = await _client.TransactWriteItemsAsync(request, cancellationToken)
@@ -935,18 +874,8 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		catch (TransactionCanceledException ex) when (
 			ex.CancellationReasons?.Any(static r => r.Code == "ConditionalCheckFailed") == true)
 		{
-			// Map to a concurrency conflict ONLY when the transaction was cancelled by the version
-			// condition (attribute_not_exists(#pk) violated). Other cancellation reasons — throttling,
-			// capacity, item-size, TransactionConflict — are NOT version conflicts; let them propagate so a
-			// transient/operational failure is not silently misreported as a concurrency conflict.
-			// Report the stream's ACTUAL committed version, not the version this writer wanted. The
-			// caller reloads against the number in this result, so handing it back its own intended
-			// version tells it to retry from a point that does not exist. Every other provider re-reads;
-			// this matches them.
-			var actualVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-				.ConfigureAwait(false);
-			LogConcurrencyConflict(streamId, expectedVersion);
-			return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, actualVersion, 0);
+            return await ReconcileRejectedAppendAsync(streamId, aggregateId, aggregateType,
+                expectedVersion, eventIds, 0, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -955,7 +884,8 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
-		List<IDomainEvent> events,
+		List<EventData> events,
+        string[] eventIds,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -969,11 +899,10 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		var version = expectedVersion;
 		double totalCapacity = 0;
 
-		foreach (var named in events.AsNamedEvents())
+		foreach (var evt in events)
 		{
-			var evt = named.Event;
 			version++;
-			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, named, version);
+			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, evt, version, eventIds[(int)(version - expectedVersion - 1)], expectedVersion, eventIds.Length);
 
 			var request = new PutItemRequest
 			{
@@ -991,13 +920,8 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 			}
 			catch (ConditionalCheckFailedException)
 			{
-				// The stream's ACTUAL committed version, as above. On this path the events written before
-				// the collision are already durable -- the caller opted out of atomicity -- so the tail is
-				// whatever the winner and this partial run left, which only a read can answer.
-				var actualVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-					.ConfigureAwait(false);
-				LogConcurrencyConflict(streamId, expectedVersion);
-				return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, actualVersion, totalCapacity);
+                return await ReconcileRejectedAppendAsync(streamId, aggregateId, aggregateType,
+                    expectedVersion, eventIds, totalCapacity, cancellationToken).ConfigureAwait(false);
 			}
 		}
 
@@ -1005,31 +929,43 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 		return CloudAppendResult.CreateSuccess(version, totalCapacity);
 	}
 
+    private async Task<CloudAppendResult> ReconcileRejectedAppendAsync(string streamId, string aggregateId,
+        string aggregateType, long expectedVersion, string[] eventIds, double capacity, CancellationToken cancellationToken)
+    {
+        var actual = await GetCurrentVersionForStreamAsync(streamId, cancellationToken).ConfigureAwait(false);
+        if (actual == expectedVersion)
+        {
+            return CloudAppendResult.CreateFailure("The conditional append was rejected without a changed stream head.",
+                capacity, MessageFailureKind.Permanent);
+        }
+        var witness = await ReadCommittedAppendOutcomeAsync(streamId, aggregateId, aggregateType,
+            expectedVersion, eventIds, cancellationToken).ConfigureAwait(false);
+        return witness ?? CloudAppendResult.CreateConcurrencyConflict(expectedVersion, actual, capacity);
+    }
+
 	private Dictionary<string, AttributeValue> CreateEventDocument(
 		string streamId,
 		string aggregateId,
 		string aggregateType,
-		NamedEvent named,
-		long version)
+		EventData evt,
+		long version, string eventId, long batchExpectedVersion, int batchEventCount)
 	{
-		var (evt, eventTypeName) = named;
-
 		return new Dictionary<string, AttributeValue>
 		{
 			[_options.PartitionKeyAttribute] = new AttributeValue { S = streamId },
-			[_options.SortKeyAttribute] = new AttributeValue { N = version.ToString() },
-			["eventId"] = new AttributeValue { S = evt.EventId.ToString() },
+			[_options.SortKeyAttribute] = new AttributeValue { N = version.ToString(CultureInfo.InvariantCulture) },
+			["eventId"] = new AttributeValue { S = eventId },
+            ["batchExpectedVersion"] = new AttributeValue { N = batchExpectedVersion.ToString(CultureInfo.InvariantCulture) },
+            ["batchEventCount"] = new AttributeValue { N = batchEventCount.ToString(CultureInfo.InvariantCulture) },
 			["aggregateId"] = new AttributeValue { S = aggregateId },
 			["aggregateType"] = new AttributeValue { S = aggregateType },
-			["eventType"] = new AttributeValue { S = eventTypeName },
-			["version"] = new AttributeValue { N = version.ToString() },
+			["eventType"] = new AttributeValue { S = evt.EventType },
+			["version"] = new AttributeValue { N = version.ToString(CultureInfo.InvariantCulture) },
 			["timestamp"] = new AttributeValue { S = evt.OccurredAt.ToString("O") },
-			["eventData"] = new AttributeValue { S = Convert.ToBase64String(SerializeEvent(evt, aggregateId, aggregateType)) },
-#pragma warning disable IL2026, IL3050 // When JSON reflection is disabled, construction requires a consumer resolver; metadata serialization uses its type information. Reflection fallback supports reflection-enabled hosts.
-			["metadata"] = evt.Metadata != null
-				? new AttributeValue { S = Convert.ToBase64String(SerializeMetadata(evt.Metadata)) }
+			["eventData"] = new AttributeValue { S = Convert.ToBase64String(evt.Data.Span) },
+			["metadata"] = evt.Metadata is { } metadata
+				? new AttributeValue { S = Convert.ToBase64String(metadata.Span) }
 				: new AttributeValue { NULL = true }
-#pragma warning restore IL2026, IL3050
 		};
 	}
 
@@ -1264,17 +1200,4 @@ public sealed partial class DynamoDbEventStore : ICloudNativeEventStore, ICloudN
 			} while (status != TableStatus.ACTIVE);
 		}
 	}
-
-	/// <summary>
-	/// Serializes event metadata, dispatching each value through the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <param name="metadata">The event metadata to serialize.</param>
-	/// <returns>The UTF-8 encoded metadata object.</returns>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
 }

@@ -26,7 +26,7 @@ Action handlers process actions (commands and queries) dispatched through the pi
 Use `IActionHandler<TAction>` for commands that don't return data:
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 public record CreateOrderAction(string CustomerId, List<string> Items) : IDispatchAction;
 
@@ -39,8 +39,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
         _repository = repository;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = new Order
@@ -61,7 +62,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 Use `IActionHandler<TAction, TResult>` for queries that return data:
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
 
@@ -74,8 +75,9 @@ public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
         _repository = repository;
     }
 
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
         GetOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken);
@@ -89,7 +91,6 @@ Event handlers subscribe to domain events for pub-sub messaging. Multiple handle
 
 ```csharp ignore
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 
 public record OrderCreatedEvent(Guid OrderId, string CustomerId, DateTime CreatedAt)
     : IDispatchEvent;
@@ -103,8 +104,9 @@ public class SendOrderConfirmationHandler : IEventHandler<OrderCreatedEvent>
         _emailService = emailService;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         await _emailService.SendOrderConfirmationAsync(
@@ -123,8 +125,9 @@ public class UpdateInventoryHandler : IEventHandler<OrderCreatedEvent>
         _inventoryService = inventoryService;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         await _inventoryService.ReserveItemsAsync(
@@ -224,7 +227,7 @@ Prefer registering setters during startup. Late registration remains supported, 
 
 ## Context Propagation
 
-When dispatching messages from within a handler, call `DispatchAsync` — it automatically maintains proper message lineage for distributed tracing and debugging by dispatching a child message.
+A handler receives the context of the message it is handling as a parameter. To dispatch a follow-up message, pass `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`): the follow-up is a child of the message being handled and keeps its lineage for distributed tracing and debugging.
 
 ### Top-Level vs Nested Dispatch
 
@@ -257,14 +260,14 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
         _repository = repository;
     }
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = new Order { Id = Guid.NewGuid(), CustomerId = action.CustomerId };
         await _repository.SaveAsync(order, ct);
 
-        // Nested dispatch: DispatchAsync auto-childs for proper context chaining
+        // Nested dispatch: a child of CreateOrderAction
         await _dispatcher.DispatchAsync(
-            new ValidateInventoryAction(order.Id, action.Items), ct);
+            new ValidateInventoryAction(order.Id, action.Items), context.CreateChildContext(), ct);
     }
 }
 ```
@@ -285,7 +288,7 @@ falls back to 500 — the safe direction, and never the caller's fault by accide
 
 ### What Gets Propagated
 
-When called from within a handler, `DispatchAsync` automatically creates a child context that:
+A context created with `context.CreateChildContext()` carries:
 
 | Property | Behavior |
 |----------|----------|
@@ -301,58 +304,93 @@ When called from within a handler, `DispatchAsync` automatically creates a child
 
 ### How `DispatchAsync` Behaves by Context
 
-There is a single `DispatchAsync` method whose behavior depends on whether an ambient context exists:
+What a dispatch means depends on the context you pass:
 
-| Call Site | Behavior |
-|-----------|----------|
-| Top level (no ambient context) | Creates a fresh root context |
-| Within a handler that takes a context (ambient context exists) | Dispatches a child message — fresh `MessageId`, `CausationId` set to the parent's `MessageId`, propagating correlation/tenant/identity |
-| Within a handler that does **not** take a context | Creates a fresh root context — see below |
+| Call | Behavior |
+|------|----------|
+| `DispatchAsync(message, context.CreateChildContext(), cancellationToken)` | Dispatches a child message: a fresh `MessageId`, `CausationId` set to the parent's `MessageId`, and the parent's correlation, tenant and identity. Works on every host. |
+| `DispatchAsync(message, context, cancellationToken)` | Dispatches **on** the context you pass. Use it with a context you own; do not pass the context a handler is currently running with. |
+| `DispatchAsync(message, cancellationToken)` outside a handler | Creates a fresh root context. |
+| `DispatchAsync(message, cancellationToken)` inside a handler | A **new root** on a default host: no correlation, causation, tenant or user is carried over. A child only when the host called `services.AddMessageContextAccessor()`. |
 
-:::caution A nested dispatch only childs if your handler asked for the context
-
-Childing needs a parent to child *from*, and the dispatcher only makes one available to
-handlers that declared they want it. A handler declares that by taking `IMessageContext`
-as a settable property, or by injecting `IMessageContextAccessor`.
-
-A handler that declares neither runs on a faster path that establishes no ambient context
-at all — so a nested `DispatchAsync(message, ct)` from inside it starts a **new root**, and
-the causal chain stops there. Nothing throws; you simply get a root where you expected a
-child.
-
-If a handler dispatches follow-up messages and you want the causal chain, declare the
-context:
+Inside a handler, dispatch through the context you were handed:
 
 ```csharp
-// Chain preserved: this handler asked for the context, so nested dispatches child from it.
-public sealed class PlaceOrderHandler(IMessageContextAccessor context, IDispatcher dispatcher)
-    : IActionHandler<PlaceOrder>
+using Excalibur.Dispatch.Features;
+
+public sealed class PlaceOrderHandler(IDispatcher dispatcher) : IActionHandler<PlaceOrder>
 {
-    public async Task HandleAsync(PlaceOrder action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
-        await dispatcher.DispatchAsync(new ReserveStock(action.Sku), cancellationToken);
+        // Child of PlaceOrder: same CorrelationId, CausationId = PlaceOrder's MessageId.
+        await dispatcher.DispatchAsync(new ReserveStock(action.Sku), context.CreateChildContext(), cancellationToken);
     }
 }
 ```
 
-Or pass the parent explicitly, which works from any handler:
+Analyzer [DISP009](./diagnostics/DISP009.md) reports a `DispatchAsync(message, cancellationToken)` written
+inside a handler and offers a fix that rewrites it to the form above.
 
-```csharp
-await dispatcher.DispatchAsync(childAction, parentContext, cancellationToken);
-```
-
-This is the trade that keeps the common path fast: a handler that never touches the
-context does not pay for one being published.
+:::caution A service called by a handler
+DISP009 sees only calls written inside `HandleAsync`. A service your handler calls that dispatches with
+`DispatchAsync(message, cancellationToken)` starts a new root on a default host, and nothing reports it:
+no exception, no log line, a well-formed message without its parent's correlation, tenant or user. Pass
+the context down to that service and have it dispatch on `context.CreateChildContext()`.
 :::
 
-To deliberately reuse the parent context instead of childing, pass it explicitly to the `DispatchAsync(message, context, ct)` overload.
+The three-argument overload dispatches **on** the context you give it, and a context carries one dispatch
+at a time. Running a second message on a context that is still handling one replaces the message the
+handler is handling. On a host that registered the accessor, passing the context a handler is currently
+being run with throws `InvalidOperationException`. On a default host nothing refuses it: dispatching one
+message at a time per context is your obligation. From inside a handler, always pass
+`context.CreateChildContext()`. A context you own can be reused for a new dispatch once the previous one
+has finished.
+
+Where the refusal is in force it covers the calling flow only. Work a handler started and did not await is
+not covered, and must not dispatch on the handler's context.
+
+### Reading the context outside a handler
+
+`IMessageContextAccessor` is opt-in, as `IHttpContextAccessor` is in ASP.NET Core. `AddDispatch()` does not
+register it. Prefer passing the context as an argument; when code cannot be handed the context, register
+the accessor:
+
+```csharp
+services.AddDispatch();
+services.AddMessageContextAccessor();
+```
+
+With the accessor registered, the dispatcher publishes the current context for the duration of each
+handler, `IMessageContextAccessor.MessageContext` returns it, and a
+`DispatchAsync(message, cancellationToken)` made while a handler is running is a child of that handler's
+message. Without it, resolving `IMessageContextAccessor` fails and nothing is published.
+
+### Do not keep the message context
+
+A message context belongs to one dispatch. When the dispatch finishes, the framework takes the context back
+and reuses it for another message. Do not store it in a field, capture it in a task you do not await, or
+hand it to anything that outlives the handler. Copy the values you need instead.
+
+Until the instance is reused, reading `Items` or `Features` on a kept reference throws
+`ObjectDisposedException`. After it has been reused there is no error: the reference now reads and writes a
+different message. This is the same rule ASP.NET Core has for `HttpContext`.
+
+:::note What the accessor costs
+
+On a default host a dispatch publishes nothing. Measured in a Release build under the unit-test host, with
+singleton handlers that complete synchronously, a command and a typed query each allocate 0 B per dispatch,
+both on a context the caller supplies and with no context passed. With the accessor registered the same
+dispatches allocate 160 B (on a caller's context) or 184 B (no context passed): one `AsyncLocal` write per dispatch, whose
+size grows with the number of `AsyncLocal` values your application keeps live. Tenant and authorization
+middleware and scoped handlers add their own allocations and were not part of this measurement.
+:::
 
 ```csharp
 // From a controller or service (top-level) - creates a fresh root context
 await _dispatcher.DispatchAsync(action, cancellationToken);
 
-// From within a handler (nested) - automatically establishes the causal chain
-await _dispatcher.DispatchAsync(childAction, cancellationToken);
+// From within a handler (nested) - a child of the message being handled
+await _dispatcher.DispatchAsync(childAction, context.CreateChildContext(), cancellationToken);
 ```
 
 ### Causal Chain Example
@@ -376,7 +414,7 @@ Dispatch provides specialized handlers for processing large documents and data s
 Use `IStreamingDocumentHandler<TDocument, TOutput>` when a single document produces multiple outputs:
 
 ```csharp
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using System.Runtime.CompilerServices;
 
 public record CsvDocument(string Content) : IDispatchDocument;
@@ -385,6 +423,7 @@ public class CsvRowHandler : IStreamingDocumentHandler<CsvDocument, DataRow>
 {
     public async IAsyncEnumerable<DataRow> HandleAsync(
         CsvDocument document,
+        IMessageContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var line in document.Content.Split('\n'))
@@ -409,7 +448,7 @@ public class CsvRowHandler : IStreamingDocumentHandler<CsvDocument, DataRow>
 Use `IStreamConsumerHandler<TDocument>` to consume an incoming stream of documents:
 
 ```csharp
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 public class BatchImportHandler : IStreamConsumerHandler<DataRow>
 {
@@ -419,6 +458,7 @@ public class BatchImportHandler : IStreamConsumerHandler<DataRow>
 
     public async Task HandleAsync(
         IAsyncEnumerable<DataRow> documents,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var batch = new List<DataRow>();
@@ -450,7 +490,7 @@ public class BatchImportHandler : IStreamConsumerHandler<DataRow>
 Use `IStreamTransformHandler<TInput, TOutput>` for stream-to-stream transformations:
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using System.Runtime.CompilerServices;
 
 public class EnrichmentHandler : IStreamTransformHandler<CustomerRecord, EnrichedCustomer>
@@ -461,6 +501,7 @@ public class EnrichmentHandler : IStreamTransformHandler<CustomerRecord, Enriche
 
     public async IAsyncEnumerable<EnrichedCustomer> HandleAsync(
         IAsyncEnumerable<CustomerRecord> input,
+        IMessageContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await foreach (var record in input.WithCancellation(cancellationToken))
@@ -490,6 +531,7 @@ public class PdfExportHandler : IProgressDocumentHandler<ExportDocument>
     public async Task HandleAsync(
         ExportDocument document,
         IProgress<DocumentProgress> progress,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var pages = document.GetPages();
@@ -528,7 +570,7 @@ public class PdfExportHandler : IProgressDocumentHandler<ExportDocument>
 
 ## Handler Interfaces Summary
 
-Dispatch provides two tiers of handler interfaces:
+Dispatch provides these handler interfaces:
 
 ### Recommended Handlers (Application Code)
 
@@ -540,19 +582,6 @@ These handlers return your business types directly. The framework automatically 
 | `IActionHandler<TAction, TResult>` | Queries with return value | `Task<TResult>` | `IMessageResult<TResult>` |
 | `IEventHandler<TEvent>` | Pub-sub event subscribers | `Task` | `IMessageResult` |
 | `IDocumentHandler<TDocument>` | Document processing | `Task` | `IMessageResult` |
-
-### Advanced Handler (Infrastructure/Power Users)
-
-This handler gives you direct control over `IMessageResult`:
-
-| Interface | Purpose | Return |
-|-----------|---------|--------|
-| `IDispatchHandler<TMessage>` | Full control over result | `Task<IMessageResult>` |
-
-Use `IDispatchHandler` when you need to:
-- Return `MessageResult.SuccessFromCache()`, or set `Disposition` on the result
-- Set `ValidationResult` or `AuthorizationResult` on success
-- Return failure without throwing an exception
 
 ### Streaming Handlers
 
@@ -582,7 +611,7 @@ Each handler should do one thing well:
 // Good: Single responsibility
 public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Only creates the order
     }
@@ -591,7 +620,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 // Good: Separate handler for side effects
 public class SendOrderConfirmationHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(OrderCreatedEvent @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
     {
         // Only sends confirmation
     }
@@ -619,7 +648,7 @@ public class ComplexHandler : IActionHandler<ComplexAction>
         _logger = logger;
     }
 
-    public async Task HandleAsync(ComplexAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(ComplexAction action, IMessageContext context, CancellationToken ct)
     {
         _logger.LogInformation("Processing {ActionType}", action.GetType().Name);
         // ...
@@ -632,7 +661,7 @@ public class ComplexHandler : IActionHandler<ComplexAction>
 Always respect the cancellation token:
 
 ```csharp
-public async Task HandleAsync(LongRunningAction action, CancellationToken ct)
+public async ValueTask HandleAsync(LongRunningAction action, IMessageContext context, CancellationToken ct)
 {
     foreach (var item in action.Items)
     {

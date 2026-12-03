@@ -88,7 +88,7 @@ your own handler does without also knowing how it was deployed.
 above for values that must travel:
 
 1. **Direct Properties** - Direct typed access
-2. **Items Dictionary** - Flexible request-local key-value storage; historical September fixture reported around 6 ns per read
+2. **Items Dictionary** - Flexible request-local key-value storage; measured 2.40-3.97 ns per read, 0 B
 
 ### When to Use Direct Properties
 
@@ -243,7 +243,6 @@ Some Items usage is internal to the framework and may be migrated to direct prop
 
 ```csharp
 // Used internally by CachingMiddleware
-context.Items["Dispatch:Result"] = returnValue;
 context.Items["Dispatch:OriginalResult"] = messageResult;
 ```
 
@@ -301,7 +300,7 @@ context.Items["PayloadSizeWarning"] = warningMessage;
 If you previously used Items for hot-path data, migrate to the new direct properties:
 
 ```csharp
-// Before (Items dictionary - around 6 ns per read in the September fixture)
+// Before (Items dictionary - 2.40-3.97 ns per read, 0 B)
 context.Items["ValidationPassed"] = true;
 var passed = (bool)context.Items["ValidationPassed"];
 
@@ -330,25 +329,32 @@ var passed = context.ValidationPassed;
 
 | Access Method | Measured | Allocated | Notes |
 |---------------|----------|-----------|-------|
-| Direct property (`CorrelationId`, `MessageId`) | ~0.2 ns | 0 B | A field read. See the note below. |
-| Feature extension (`GetTenantId()`, `GetUserId()`) | 5.7-7.7 ns | 0 B | Feature lookup then field read |
-| Items dictionary (`Items["key"]`) | 5.7-6.9 ns | 0 B | Dictionary lookup + boxing |
-| `GetItem<T>()` | 4.3-4.9 ns | 0 B | Dictionary + type check |
+| Direct property (`CorrelationId`, `MessageId`) | 0.01-0.22 ns | 0 B | A field read. See the note below. |
+| Feature extension (`GetTenantId()`, `GetUserId()`) | 2.50-3.18 ns | 0 B | Feature lookup then field read |
+| Items dictionary (`Items["key"]`) | 2.40-3.97 ns | 0 B | Dictionary lookup + boxing |
+| `GetItem<T>()` | 2.50-3.22 ns | 0 B | Dictionary + type check |
 
-Measured 2026-09-04, `MessageContextBenchmarks`, BenchmarkDotNet 0.15.8 in-process on .NET 10.0.11
-(i9-14900K). Errors 0.006-0.13 ns.
+Measured 2026-12-02, `MessageContextBenchmarks`, BenchmarkDotNet 0.15.8 on .NET 10.0.15 /
+SDK 10.0.404 (i9-14900K). Median of three independent processes, each executing all 29 methods;
+ranges span those three. Reported errors 0.0002-0.105 ns. Per-process figures, binary hashes and
+exact commands: [proof sheet](https://github.com/TrigintaFaces/Excalibur/blob/main/benchmarks/baselines/net10.0/message-context-20261202/README.md).
+
+The previous rows here were measured 2026-09-04 on .NET 10.0.11, where the feature and Items tiers
+were 5.7-7.7 ns and 5.7-6.9 ns. The runtime differs between the epochs, so that difference is **not
+attributed** to framework changes.
 
 :::note What these numbers do and do not say
 
 **The direct-property figure is at the resolution limit.** ~0.2 ns is well under one cycle on this
 CPU, which is what a field read the JIT can hoist looks like. Treat it as below reliable measurement resolution; it does not establish zero cost.
 
-**These historical observations do not establish a current ordering of access costs.**
-Feature-extension and Items rows were around 6 ns in the September fixture. Choose an
-access method for type safety and intent; a performance claim requires matched current measurements.
+**The three non-trivial tiers sit within about 1.6x of each other** — 2.40 to 3.97 ns, all allocating
+nothing. None of them is where dispatch cost lives, so choose an access method for type safety and
+intent rather than for speed.
 
-**A reliable speedup ratio is not established** because the direct-property denominator is below resolution. The 10-20x ratio
-previously stated here is also unverified. Choose typed access for intent and type safety. The historical rows below the first measured single-digit nanoseconds with zero reported allocation.
+**No speedup ratio against the direct property is stated, and none should be.** Its denominator is
+below what this benchmark can resolve, so any ratio computed from it is an artifact of the resolution
+limit rather than a measurement. A 10-20x figure previously appeared here and was never verified.
 :::
 
 ## Next Steps

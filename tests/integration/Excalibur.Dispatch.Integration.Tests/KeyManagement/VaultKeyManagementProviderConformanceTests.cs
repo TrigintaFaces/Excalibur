@@ -148,6 +148,16 @@ public sealed class VaultKeyManagementProviderConformanceTests : KeyManagementPr
 	public Task RotateKeyAsync_ExistingKey_ShouldCreateNewVersionAndMarkOldDecryptOnly_Test() =>
 		RotateKeyAsync_ExistingKey_ShouldCreateNewVersionAndMarkOldDecryptOnly();
 
+	/// <returns>A completed task when the arm passes.</returns>
+	[Fact]
+	public Task RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves_Test() =>
+		RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves();
+
+	/// <returns>A completed task when the arm passes.</returns>
+	[Fact]
+	public Task CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve_Test() =>
+		CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve();
+
 	[Fact]
 	public Task RotateKeyAsync_NullKeyId_ShouldThrowArgumentException_Test() =>
 		RotateKeyAsync_NullKeyId_ShouldThrowArgumentException();

@@ -55,20 +55,40 @@ public sealed class SqlServerTransportDeliveriesTenantScopeShould : IClassFixtur
 	/// SAFETY. A caller scoped to tenant A that supplies tenant B's message id receives nothing — the
 	/// confinement the deleted <c>TransportDeliveryReadTenantTermShould</c> documented as fixed.
 	/// </summary>
-	[Fact]
-	public async Task TenantAScopedReadOfTenantBsMessage_ReturnsEmpty()
+	[Theory]
+	[InlineData(TenantA, TenantB)]
+	[InlineData(TenantA, TenantA + " ")]
+	[InlineData(TenantA + " ", TenantA)]
+	[InlineData("__untenanted__", "__untenanted__ ")]
+	[InlineData("__untenanted__ ", "__untenanted__")]
+	public async Task TenantAScopedReadOfTenantBsMessage_ReturnsEmpty(string readerTenant, string ownerTenant)
 	{
 		var store = await CreateStoreAsync().ConfigureAwait(false);
 		const string messageId = "transport-scope-cross-tenant";
 
-		await StageMultiTransportMessageAsync(store, messageId, TenantB, "kafka").ConfigureAwait(false);
+		// Staging refuses a padded tenant, so a padded OWNER is planted: staged under a throwaway tenant, then
+		// re-stamped on both the message and its delivery rows with the raw client.
+		var ownerPadded = ownerTenant != ownerTenant.Trim();
+		var writer = ownerPadded ? $"staging-{Guid.NewGuid():N}" : ownerTenant;
+		await StageMultiTransportMessageAsync(store, messageId, writer, "kafka").ConfigureAwait(false);
+		if (ownerPadded)
+		{
+			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessages]", writer, ownerTenant)
+				.ConfigureAwait(false)).ShouldBe(1);
+			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessageTransports]", writer, ownerTenant)
+				.ConfigureAwait(false)).ShouldBe(1);
+		}
 
-		var deliveries = (await store.GetTransportDeliveriesAsync(messageId, TenantA, CancellationToken.None)
+		var deliveries = (await store.GetTransportDeliveriesAsync(messageId, readerTenant, CancellationToken.None)
 			.ConfigureAwait(false)).ToList();
 
 		deliveries.ShouldBeEmpty(
 			"a caller scoped to tenant A must not receive tenant B's delivery records, even when it supplies " +
 			"tenant B's own message id");
+		(await store.GetTransportDeliveriesAsync(messageId, ownerTenant, CancellationToken.None).ConfigureAwait(false))
+			.ShouldHaveSingleItem();
+		(await ((IMultiTransportOutboxStoreAdmin)store).GetAllTenantsTransportDeliveriesAsync(messageId, CancellationToken.None)
+			.ConfigureAwait(false)).ShouldHaveSingleItem();
 	}
 
 	/// <summary>

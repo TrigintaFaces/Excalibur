@@ -19,6 +19,8 @@
       "tests\\unit\\Excalibur.AuditLogging.Splunk.Tests\\Excalibur.AuditLogging.Splunk.Tests.csproj",
       "tests\\unit\\Excalibur.AuditLogging.SqlServer.Tests\\Excalibur.AuditLogging.SqlServer.Tests.csproj",
       "tests\\unit\\Excalibur.Dispatch.Hosting.AspNetCore.Tests\\Excalibur.Dispatch.Hosting.AspNetCore.Tests.csproj",
+      "tests\\unit\\Excalibur.Dispatch.Aspire.Tests\\Excalibur.Dispatch.Aspire.Tests.csproj",
+      "tests\\unit\\Excalibur.Dispatch.Hosting.Grpc.Tests\\Excalibur.Dispatch.Hosting.Grpc.Tests.csproj",
       "tests\\unit\\Excalibur.Dispatch.LeaderElection.Abstractions.Tests\\Excalibur.Dispatch.LeaderElection.Abstractions.Tests.csproj"
     ]
   }

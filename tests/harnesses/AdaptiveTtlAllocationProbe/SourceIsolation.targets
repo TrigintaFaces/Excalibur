@@ -1,0 +1,9 @@
+<Project>
+  <Target Name="SelectAdaptiveHistorySource" BeforeTargets="CoreCompile" Condition="'$(MSBuildProjectName)' == 'Excalibur.Caching'">
+    <ItemGroup Condition="'$(AdaptiveHistoryBaselineSource)' != ''">
+      <Compile Remove="@(Compile)" Condition="'%(Compile.Filename)%(Compile.Extension)' == 'AdaptiveTtlCache.cs'" />
+      <Compile Include="$(AdaptiveHistoryBaselineSource)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(AdaptiveHistoryCompileReceipt)" Lines="@(Compile->'%(FullPath)')" Overwrite="true" Condition="'$(AdaptiveHistoryCompileReceipt)' != ''" />
+  </Target>
+</Project>

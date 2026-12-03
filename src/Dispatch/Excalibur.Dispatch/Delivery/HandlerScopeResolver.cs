@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch.Messaging;
 
@@ -88,9 +89,17 @@ internal sealed class HandlerScopeResolver
     /// handler activation we could have avoided, rather than a lifetime the consumer asked for and did
     /// not get.
     /// </para>
+    /// <para>
+    /// A handler with a base class other than <see cref="object"/> is never shared here. The caller's field
+    /// probe reads the handler type alone, and a field declared private on a base class -- the backing field
+    /// of an inherited auto-property -- is invisible to it. Under Native AOT the probe is not attempted at
+    /// all, because a field nothing roots carries no reflection metadata and would read as absent.
+    /// </para>
     /// </remarks>
     internal bool MayPromoteToSharedInstance(Type handlerType) =>
         _promotionEnabled &&
+        RuntimeFeature.IsDynamicCodeSupported &&
+        handlerType.BaseType == typeof(object) &&
         TryGetRegisteredLifetime(handlerType, out var lifetime) &&
         lifetime == ServiceLifetime.Transient;
 
@@ -250,8 +259,8 @@ internal sealed class HandlerScopeResolver
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type,
         HashSet<Type> visited)
     {
-        var ctor = SelectActivatableConstructor(type);
-        if (ctor is null)
+        var (marked, selected) = SelectCandidateConstructors(type);
+        if (selected is null)
         {
             // No constructor this walk can inspect. That is an UNCERTAIN branch, not a proven-safe one, so it
             // yields Scope like every other uncertain branch above.
@@ -282,6 +291,48 @@ internal sealed class HandlerScopeResolver
             return Requirement.Scope;
         }
 
+        if (WalkConstructor(selected, visited) == Requirement.Scope)
+        {
+            return Requirement.Scope;
+        }
+
+        // TWO activators are live in this framework and they DISAGREE about which constructor runs.
+        // ActivatorUtilities.CreateInstance/CreateFactory honour ActivatorUtilitiesConstructorAttribute;
+        // the container's own ServiceProvider ignores it entirely and takes the greediest satisfiable
+        // constructor. Which one applies is a property of the consumer's REGISTRATION, not of the type:
+        // a factory registration or a tenant-aware store goes through ActivatorUtilities, while a plain
+        // AddTransient goes through the container.
+        //
+        // So a single modelled choice is unsound in whichever direction it guesses. Walking both keeps
+        // this method the over-approximation the rest of the class depends on: Root is returned only when
+        // the closure is root-safe under EITHER activator.
+        //
+        // The prune on `visited` stays sound across the second walk for the same reason it is sound within
+        // one: reaching this line means the first walk returned Root, so every type it marked visited
+        // returned Root as well -- a Scope verdict returns immediately rather than accumulating.
+        if (marked is not null
+            && !ReferenceEquals(marked, selected)
+            && WalkConstructor(marked, visited) == Requirement.Scope)
+        {
+            return Requirement.Scope;
+        }
+
+        return Requirement.Root;
+    }
+
+    /// <summary>
+    /// Classifies one candidate constructor's parameter closure. Split out of <see cref="Walk"/> so the
+    /// same classification can be applied to every constructor an activator might choose.
+    /// </summary>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2072:'target parameter' argument does not satisfy 'DynamicallyAccessedMembersAttribute' in call to target method. The return value of the source method does not have matching annotations.",
+        Justification = "The value is a constructor parameter's type, reached by reflection, so DynamicallyAccessedMembers cannot " +
+            "flow to it. Its constructors are preserved by the container registration that makes it injectable in the first place. " +
+            "This is safe without relying on that: a type whose constructors this walk cannot read takes the uninspectable branch " +
+            "and is classified scope-requiring, so a trimmed type degrades to an unnecessary scope, never to a captive dependency.")]
+    private Requirement WalkConstructor(ConstructorInfo ctor, HashSet<Type> visited)
+    {
         foreach (var parameter in ctor.GetParameters())
         {
             var parameterType = parameter.ParameterType;
@@ -329,20 +380,34 @@ internal sealed class HandlerScopeResolver
     }
 
     /// <summary>
-    /// Selects the constructor the DI container would actually activate: the one marked
-    /// <see cref="ActivatorUtilitiesConstructorAttribute"/> if present; otherwise the longest constructor
-    /// whose parameters are all resolvable from the registry; otherwise the longest constructor (its
-    /// unresolved parameters are treated as Unknown and bias the verdict to Scope). Mirrors
-    /// <see cref="ActivatorUtilities.CreateInstance(IServiceProvider, Type, object[])"/> selection.
+    /// Returns every constructor an activator on this path might choose, because there is more than one
+    /// activator and they do not agree.
     /// </summary>
-    private ConstructorInfo? SelectActivatableConstructor(
+    /// <returns>
+    /// <c>marked</c> is the constructor carrying <see cref="ActivatorUtilitiesConstructorAttribute"/>, which
+    /// <see cref="ActivatorUtilities.CreateInstance(IServiceProvider, Type, object[])"/> honours and the
+    /// container ignores; <see langword="null"/> when no constructor carries it. <c>selected</c> is what the
+    /// container itself picks -- the longest constructor whose parameters are all resolvable from the
+    /// registry, else the longest constructor (its unresolved parameters are Unknown and bias to Scope) --
+    /// and <see langword="null"/> only when the type declares no inspectable public constructor.
+    /// </returns>
+    /// <remarks>
+    /// This deliberately does NOT claim to mirror one activator's selection. The previous version returned
+    /// the marked constructor outright and documented itself as mirroring how the container activates a
+    /// type; it cannot be both, because the container does not read that attribute. Modelling only the
+    /// marked constructor classified a type as root-safe while the container activated it through a
+    /// different constructor reaching a Scoped dependency.
+    /// </remarks>
+    private (ConstructorInfo? Marked, ConstructorInfo? Selected) SelectCandidateConstructors(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
     {
         var constructors = type.GetConstructors();
         if (constructors.Length == 0)
         {
-            return null;
+            return (null, null);
         }
+
+        ConstructorInfo? marked = null;
 
         ConstructorInfo? longest = null;
         var longestLength = -1;
@@ -353,7 +418,8 @@ internal sealed class HandlerScopeResolver
         {
             if (constructor.IsDefined(typeof(ActivatorUtilitiesConstructorAttribute), inherit: false))
             {
-                return constructor; // Explicit activation constructor wins outright.
+                // Recorded, never returned outright: it is only what ActivatorUtilities would pick.
+                marked ??= constructor;
             }
 
             var parameters = constructor.GetParameters();
@@ -372,7 +438,7 @@ internal sealed class HandlerScopeResolver
             }
         }
 
-        return longestResolvable ?? longest;
+        return (marked, longestResolvable ?? longest);
     }
 
     private bool AllParametersResolvable(ParameterInfo[] parameters)

@@ -39,7 +39,7 @@ public sealed class TelemetryIdentityMapStoreDecoratorShould : IDisposable
 		services.AddInMemoryIdentityMap();
 		_inner = services.BuildServiceProvider().GetRequiredService<IIdentityMapStore>();
 
-		_sut = new TelemetryIdentityMapStoreDecorator(_inner);
+		_sut = new TelemetryIdentityMapStoreDecorator(_inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_listener = new MeterListener();
 		_listener.InstrumentPublished = (instrument, listener) =>
@@ -112,20 +112,20 @@ public sealed class TelemetryIdentityMapStoreDecoratorShould : IDisposable
 	public void ThrowOnNullInner()
 	{
 		Should.Throw<ArgumentNullException>(() =>
-			new TelemetryIdentityMapStoreDecorator(null!));
+			new TelemetryIdentityMapStoreDecorator(null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	[Fact]
 	public void ImplementIDisposable()
 	{
-		using var decorator = new TelemetryIdentityMapStoreDecorator(_inner);
+		using var decorator = new TelemetryIdentityMapStoreDecorator(_inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 		// Should not throw
 	}
 
 	[Fact]
 	public void DoubleDispose_NotThrow()
 	{
-		var decorator = new TelemetryIdentityMapStoreDecorator(_inner);
+		var decorator = new TelemetryIdentityMapStoreDecorator(_inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 		decorator.Dispose();
 		decorator.Dispose(); // Should not throw
 	}

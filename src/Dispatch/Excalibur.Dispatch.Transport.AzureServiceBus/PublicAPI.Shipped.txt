@@ -22,6 +22,8 @@ Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.AzureServiceBusOptions() -> void
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.ConnectionString.get -> string?
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.ConnectionString.set -> void
+Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.ConnectionStringName.get -> string?
+Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.ConnectionStringName.set -> void
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.EntityMappings.get -> System.Collections.Generic.Dictionary<System.Type!, string!>!
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Name.get -> string?
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Name.set -> void
@@ -29,6 +31,8 @@ Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Namespace.get -> strin
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Namespace.set -> void
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Processor.get -> Excalibur.Dispatch.Transport.Azure.AzureServiceBusProcessorOptions!
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Processor.set -> void
+Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.PublishCloudEventAttributes.get -> bool
+Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.PublishCloudEventAttributes.set -> void
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Sender.get -> Excalibur.Dispatch.Transport.Azure.AzureServiceBusSenderOptions!
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.Sender.set -> void
 Excalibur.Dispatch.Transport.Azure.AzureServiceBusOptions.TransportType.get -> Azure.Messaging.ServiceBus.ServiceBusTransportType
@@ -247,12 +251,16 @@ Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.AzureEventHubsTransportOptions() -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.ConnectionString.get -> string?
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.ConnectionString.set -> void
+Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.ConnectionStringName.get -> string?
+Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.ConnectionStringName.set -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.EventHubName.get -> string?
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.EventHubName.set -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.FullyQualifiedNamespace.get -> string?
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.FullyQualifiedNamespace.set -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.Name.get -> string?
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.Name.set -> void
+Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.PublishCloudEventAttributes.get -> bool
+Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.PublishCloudEventAttributes.set -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.UseManagedIdentity.get -> bool
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportOptions.UseManagedIdentity.set -> void
 Microsoft.Extensions.DependencyInjection.AzureEventHubsTransportServiceCollectionExtensions

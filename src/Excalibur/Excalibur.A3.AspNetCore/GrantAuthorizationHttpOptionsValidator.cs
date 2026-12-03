@@ -43,6 +43,14 @@ internal sealed class GrantAuthorizationHttpOptionsValidator : IValidateOptions<
 				+ "default tenant for a single-tenant host.");
 		}
 
+		if (Excalibur.Dispatch.TenantId.HasSurroundingWhitespace(options.DefaultTenantId))
+		{
+			failures.Add(
+				$"{nameof(GrantAuthorizationHttpOptions.DefaultTenantId)} has leading or trailing whitespace. A tenant "
+				+ "identifier is refused rather than trimmed: stores compare padded values, so the padded default "
+				+ "would collide with its trimmed form. Configure it without the whitespace.");
+		}
+
 		return failures.Count > 0
 			? ValidateOptionsResult.Fail(failures)
 			: ValidateOptionsResult.Success;

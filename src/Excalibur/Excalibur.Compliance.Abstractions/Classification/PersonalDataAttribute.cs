@@ -60,16 +60,24 @@ public enum PersonalDataCategory
 /// features must itself be registered before it reads the annotation.
 /// </para>
 /// <para>
-/// <b>Encryption at rest</b> is applied by the framework's encrypting store decorators -- the event store,
-/// the projection store, the inbox store and the outbox store -- and only when all of the following hold:
-/// the declaring type also carries <see cref="DataSubjectIdAttribute"/> on the property that identifies the
-/// subject, whose value is what the per-subject key is derived from; crypto-shredding is registered, so that
-/// key exists; the record is written through one of those four stores rather than by your own persistence
-/// code; and the annotated property is a readable <i>and writable</i> <see cref="string"/> or
-/// <see cref="byte"/> array. A property of any other type, or with no setter, is not encrypted and no
-/// diagnostic is raised -- for such a property this attribute is classification metadata only. If a type
-/// carrying <see cref="DataSubjectIdAttribute"/> resolves no encryptable annotated property at all, the
-/// framework refuses to persist it rather than store personal data in the clear.
+/// <b>Where this attribute causes encryption: the event store, and nowhere else.</b> When crypto-shredding
+/// is registered for event sourcing, an event written through the event store has each annotated property
+/// encrypted under the key of the data subject named by the type's <see cref="DataSubjectIdAttribute"/>
+/// member, provided the property is a readable <i>and writable</i> <see cref="string"/> or
+/// <see cref="byte"/> array. An event whose annotated property cannot be encrypted -- the type names no data
+/// subject, or the property is of another type or has no setter -- is refused, at start-up for registered
+/// event types and again at the write, naming the type and the property. Declaring the type with
+/// <c>StorePersonalDataUnencrypted&lt;TRecord&gt;()</c> accepts storing it in the clear.
+/// </para>
+/// <para>
+/// <b>Where it does not.</b> The inbox, the outbox and the snapshot store encrypt the whole payload when
+/// crypto-shredding is registered, whatever is annotated, under one configured key rather than a data
+/// subject's: destroying a subject's key does not make those copies unreadable. A projection store encrypts
+/// the properties carrying <see cref="EncryptedFieldAttribute"/> or <see cref="SensitiveAttribute"/>, and
+/// only when <c>AddProjectionEncryption&lt;TProjection&gt;()</c> was called for that projection; a property
+/// carrying this attribute alone is stored in the clear there. Saga state, dead-letter stores, scheduled
+/// messages, cached results, claim-check payloads, audit events and messages sent to a broker are not
+/// encrypted by this attribute. Neither is anything you persist with your own code.
 /// </para>
 /// <para>
 /// <b>Masking</b> in logs and error messages is applied by a registered masker. <b>Retention and
@@ -80,9 +88,9 @@ public enum PersonalDataCategory
 /// </remarks>
 /// <example>
 /// <code>
-/// // Encrypted at rest only when crypto-shredding is registered and this type is persisted
-/// // through one of the framework's encrypting stores. Both annotated properties are writable
-/// // strings, which is what the encryption path can act on; the subject id names the key.
+/// // Encrypted at rest only when crypto-shredding is registered and this type is an event
+/// // written through the event store. Both annotated string properties are writable, which is
+/// // what the encryption path can act on; the subject id names the key.
 ///public class Customer
 ///{
 ///[DataSubjectId]
@@ -94,7 +102,9 @@ public enum PersonalDataCategory
 ///[PersonalData(Category = PersonalDataCategory.Identity)]
 ///public string SocialSecurityNumber { get; set; }
 ///
-/// // Classified, but NOT encrypted: an int is not an encryptable property type.
+/// // Cannot be encrypted: an int is not an encryptable property type. As an event, this type
+/// // is refused until the property is changed or the type is declared with
+/// // StorePersonalDataUnencrypted&lt;Customer&gt;().
 ///[PersonalData(Category = PersonalDataCategory.Identity)]
 ///public int NationalIdNumber { get; set; }
 ///}

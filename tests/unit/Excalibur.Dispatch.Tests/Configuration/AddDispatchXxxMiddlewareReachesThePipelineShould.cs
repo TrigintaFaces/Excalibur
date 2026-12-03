@@ -47,12 +47,6 @@ public sealed class AddDispatchXxxMiddlewareReachesThePipelineShould
 		{
 			{ "AddDispatchValidation", typeof(ValidationMiddleware) },
 			{ "AddDispatchThreading", typeof(Excalibur.Dispatch.Threading.BackgroundExecutionMiddleware) },
-			// AddDispatchThreading has two overloads and each carries its OWN copy of the registration
-			// rather than funnelling through one shared method the way the caching entry points do, so
-			// one row cannot speak for both. Measured: deleting the registration from the IConfiguration
-			// overload left this whole suite green, so that overload could advertise background execution
-			// and never run it -- the exact defect this test exists to catch. A row per overload.
-			{ "AddDispatchThreading(IConfiguration)", typeof(Excalibur.Dispatch.Threading.BackgroundExecutionMiddleware) },
 		};
 
 	[Theory]
@@ -68,7 +62,6 @@ public sealed class AddDispatchXxxMiddlewareReachesThePipelineShould
 		{
 			"AddDispatchValidation" => services.AddDispatchValidation(),
 			"AddDispatchThreading" => services.AddDispatchThreading(),
-			"AddDispatchThreading(IConfiguration)" => services.AddDispatchThreading(new ConfigurationBuilder().Build()),
 			_ => throw new ArgumentOutOfRangeException(
 				nameof(addMethodName), addMethodName, "No invocation wired for this case in the switch above."),
 		};

@@ -302,6 +302,7 @@ public sealed class ErasureSchedulerTenantScopeShould
 		A.CallTo(() => store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		store.AcceptsKeyWrites();
 		TenantContextHolder.Current.ShouldBe("unrelated-caller");
 	}
 
@@ -464,4 +465,85 @@ public sealed class ErasureSchedulerTenantScopeShould
 		{
 			Enabled = true, PollingInterval = TimeSpan.FromHours(1), BatchSize = 10,
 		}), NullLogger<ErasureSchedulerBackgroundService>.Instance);
+
+	/// <summary>
+	/// SAFETY: a request recording no tenant identity is REFUSED, not scoped to the untenanted sentinel.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The scope helper substituted <c>TenantScope.UntenantedSentinel</c> for a null, which turned "we never
+	/// recorded whose data this is" into "this data belongs to nobody". Key handles are derived from this
+	/// identity, so the substitution meant destroying keys under an identity the data was never encrypted
+	/// under -- while the run reported success, because nothing downstream can tell a substituted scope from
+	/// a recorded one.
+	/// </para>
+	/// <para>
+	/// Refusing costs no legitimate path: both relational stores declare the column NOT NULL (SQL Server
+	/// <c>TenantId NVARCHAR(64) ... NOT NULL</c>, Postgres <c>tenant_id ... NOT NULL DEFAULT</c> the
+	/// sentinel), and a single-tenant host files as the default tenant identity, which is a real identity
+	/// rather than a reserved marker. So a null is unreachable from a real store and means the identity was
+	/// never captured.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void RefuseARequestThatRecordsNoTenantIdentity()
+	{
+		var thrown = Should.Throw<ArgumentException>(
+			() => ErasureRequestTenantScope.Begin(ScopeFixtureRequest(tenant: null)));
+
+		thrown.Message.ShouldContain(
+			"never captured",
+			customMessage:
+				"the refusal must tell an operator the identity is MISSING rather than that the data is "
+				+ "untenanted. Those are the two facts the substitution conflated, and the operator is the "
+				+ "only one who can still answer the first.");
+	}
+
+	/// <summary>
+	/// SAFETY: a blank recorded identity is refused too.
+	/// </summary>
+	[Fact]
+	public void RefuseARequestRecordingABlankTenantIdentity() =>
+		Should.Throw<ArgumentException>(
+			() => ErasureRequestTenantScope.Begin(ScopeFixtureRequest(tenant: "   ")));
+
+	/// <summary>
+	/// LIVENESS: a recorded identity still enters THAT scope, including the sentinel when it was recorded.
+	/// </summary>
+	/// <remarks>
+	/// Without this arm the two above are satisfied by a helper that refuses every request -- safe, and
+	/// completely inert, halting every erasure in the system. The sentinel case is asserted explicitly
+	/// because it is the value Postgres's own column default writes: it is a legitimate RECORDED identity,
+	/// and only an ABSENT one is refused. Conflating those would break every host relying on that default.
+	/// </remarks>
+	[Theory]
+	[InlineData("tenant-alpha")]
+	[InlineData("__untenanted__")]
+	public void EnterTheRecordedTenantScope(string tenant)
+	{
+		using (ErasureRequestTenantScope.Begin(ScopeFixtureRequest(tenant)))
+		{
+			TenantContextHolder.Current.ShouldBe(
+				tenant,
+				"the scope must be the identity the request RECORDED. A helper that refused everything would "
+				+ "pass both safety arms above and halt every erasure in the system.");
+		}
+	}
+
+	private static ErasureStatus ScopeFixtureRequest(string? tenant) =>
+		new()
+		{
+			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = tenant,
+			RequestId = Guid.NewGuid(),
+			DataSubjectIdHash = "abc123hash",
+			IdType = DataSubjectIdType.Email,
+			Scope = ErasureScope.User,
+			LegalBasis = ErasureLegalBasis.DataSubjectRequest,
+			Status = ErasureRequestStatus.Scheduled,
+			RequestedBy = "test@example.com",
+			RequestedAt = DateTimeOffset.UtcNow.AddDays(-3),
+			UpdatedAt = DateTimeOffset.UtcNow,
+		};
+
 }

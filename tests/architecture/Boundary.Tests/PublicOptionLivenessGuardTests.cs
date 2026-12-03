@@ -162,6 +162,11 @@ public sealed class PublicOptionLivenessGuardTests
 			"a planted option that a consumer type genuinely reads WAS flagged — the guard accuses " +
 			"live options and its output cannot be trusted.");
 
+		flagged.ShouldContain(nameof(LivenessProbeOptions.ReadOnlyByTheGeneratedConfigurationBinder),
+			"a planted option whose ONLY reader is in the configuration binding generator's namespace was " +
+			"NOT flagged. A generated binder reads every property it binds, so crediting it reports every " +
+			"option of a package that binds with generated code as live.");
+
 		flagged.ShouldContain(nameof(LivenessProbeOptions.ReadOnlyByItsOwnValidator),
 			"a planted option whose ONLY reader is its own IValidateOptions implementation was NOT " +
 			"flagged. Validating a value the framework never observes is precisely the lie this census " +
@@ -309,6 +314,14 @@ public sealed class LivenessProbeOptions
 	/// the options type it is bound to.
 	/// </summary>
 	public bool ReadByAnUnrelatedValidator { get; set; }
+
+	/// <summary>
+	/// Planted bound-but-unobserved option: its only reader sits in the namespace the configuration binding
+	/// source generator emits into (<see cref="Microsoft.Extensions.Configuration.Binder.SourceGeneration.LivenessProbeGeneratedBinder"/>).
+	/// A generated binder reads every property it binds, so crediting that read would make every option
+	/// of a package that binds with generated code look live.
+	/// </summary>
+	public bool ReadOnlyByTheGeneratedConfigurationBinder { get; set; }
 }
 
 /// <summary>

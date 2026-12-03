@@ -80,7 +80,8 @@ public sealed class CosmosDbChangeFeedCheckpointStoreDurabilityShould
 
 		// Persist via one store instance...
 		IChangeFeedCheckpointStore writer = new CosmosDbChangeFeedCheckpointStore(container);
-		await writer.SaveAsync(subscriptionId, token, CancellationToken.None).ConfigureAwait(false);
+		(await writer.AdvanceAsync(subscriptionId, null, token, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBe(Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome.Advanced);
 
 		// ...then load via a FRESH instance — simulates a process restart. Durable continuation means the
 		// persisted token survives; the InMemory default would return null here (reprocess-from-start).

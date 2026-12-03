@@ -20,7 +20,7 @@ namespace Excalibur.Compliance;
 /// </list>
 /// <para>
 /// <b>Recovery guarantee — read carefully.</b> Recovery requires a combined quorum of at least the
-/// configured threshold of custodian shares and <b>fails closed</b> below that threshold, or on a
+/// threshold its token batch was generated with and <b>fails closed</b> below that threshold, or on a
 /// tampered or forged share set: no key material is released. This threshold is an <b>authorization</b>
 /// control over the recovery workflow. It is <b>not</b> an information-theoretic split of the key itself:
 /// the escrowed key is encrypted with the master key, so the master key — not the share quorum — is the
@@ -90,21 +90,34 @@ public interface IKeyEscrowService
 	/// (genuine Shamir threshold shares of a fresh quorum secret).
 	/// </summary>
 	/// <param name="keyId">The unique identifier of the escrowed key.</param>
-	/// <param name="custodianCount">Total number of custodians (shares to generate). Default is 5.</param>
-	/// <param name="threshold">Minimum shares required for recovery. Default is 3.</param>
-	/// <param name="expiresIn">Time until tokens expire. Default is 24 hours.</param>
+	/// <param name="custodianCount">
+	/// Total shares to generate, 2 to 255. <see langword="null"/> uses the implementation's configured default.
+	/// </param>
+	/// <param name="threshold">
+	/// Shares required to recover, 2 to <paramref name="custodianCount"/>. <see langword="null"/> uses the
+	/// implementation's configured default. A configured default is not a minimum: an explicit value is
+	/// used as given.
+	/// </param>
+	/// <param name="expiresIn">
+	/// Time until tokens expire. <see langword="null"/> uses the implementation's configured default.
+	/// </param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
-	/// <returns>Array of recovery tokens to distribute to custodians.</returns>
+	/// <returns>
+	/// The recovery tokens to distribute to custodians. Every token's <see cref="RecoveryToken.Threshold"/>
+	/// and <see cref="RecoveryToken.TotalShares"/> report the values that were applied.
+	/// </returns>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="keyId"/> is null.</exception>
 	/// <exception cref="ArgumentOutOfRangeException">
-	/// Thrown when <paramref name="threshold"/> is greater than <paramref name="custodianCount"/>
-	/// or when either value is less than 2.
+	/// Thrown when, after defaults are applied, either value is below 2, <paramref name="custodianCount"/>
+	/// exceeds 255, or <paramref name="threshold"/> exceeds <paramref name="custodianCount"/>. This includes
+	/// an explicit value that conflicts with a configured default; the default is never adjusted to fit.
+	/// Nothing is generated and the escrow is unchanged.
 	/// </exception>
 	/// <exception cref="KeyEscrowException">Thrown when token generation fails.</exception>
 	Task<RecoveryToken[]> GenerateRecoveryTokensAsync(
 		string keyId,
-		int custodianCount,
-		int threshold,
+		int? custodianCount,
+		int? threshold,
 		TimeSpan? expiresIn,
 		CancellationToken cancellationToken);
 

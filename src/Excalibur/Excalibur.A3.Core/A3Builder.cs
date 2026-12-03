@@ -45,7 +45,12 @@ internal sealed class A3Builder : IA3Builder
 		if (typeof(IActivityGroupGrantStore).IsAssignableFrom(typeof(TStore)))
 		{
 			Services.Replace(ServiceDescriptor.Scoped<IActivityGroupGrantStore>(
-				static provider => (IActivityGroupGrantStore)provider.GetRequiredService<IGrantStore>()));
+				// Through GetService rather than a cast, so the contract still resolves when the grant store is
+				// decorated (a decorator forwards capability queries to the store it wraps).
+				static provider => (IActivityGroupGrantStore)(provider.GetRequiredService<IGrantStore>()
+					.GetService(typeof(IActivityGroupGrantStore))
+					?? throw new InvalidOperationException(
+						$"The registered {nameof(IGrantStore)} does not expose {nameof(IActivityGroupGrantStore)}."))));
 		}
 
 		return this;

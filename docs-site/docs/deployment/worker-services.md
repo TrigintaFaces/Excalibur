@@ -154,21 +154,23 @@ builder.Services.AddCdcProcessor(cdc =>
 Register handlers for CDC events:
 
 ```csharp
-public class OrderCdcHandler : ICdcChangeHandler<OrderChangedEvent>
+public class OrderCdcHandler : IDataChangeHandler
 {
     private readonly IDispatcher _dispatcher;
 
     public OrderCdcHandler(IDispatcher dispatcher)
         => _dispatcher = dispatcher;
 
-    public async Task HandleAsync(OrderChangedEvent change, CancellationToken ct)
+    public string[] TableNames => ["dbo_Orders"];
+
+    public async Task HandleAsync(DataChangeEvent change, CancellationToken ct)
     {
         // Forward changes to integration event
         await _dispatcher.DispatchAsync(new OrderDataChangedIntegration
         {
-            OrderId = change.OrderId,
-            ChangeType = change.Operation,
-            ChangedAt = change.Timestamp
+            OrderId = change.GetNewValue<Guid>("OrderId"),
+            ChangeType = change.ChangeType,
+            ChangedAt = change.CommitTime
         }, ct);
     }
 }
@@ -428,14 +430,15 @@ spec:
 
 ```csharp
 // Add SQL Server leader election
-builder.Services.AddSqlServerLeaderElection(
-    connectionString,
-    "outbox-processor",  // Lock resource name
-    options =>
+builder.Services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
+    .UseSqlServer(sql => sql
+        .ConnectionString(connectionString)
+        .LockResource("outbox-processor"))  // Lock resource name
+    .WithOptions(options =>
     {
         options.LeaseDuration = TimeSpan.FromSeconds(30);
         options.RenewInterval = TimeSpan.FromSeconds(10);
-    });
+    })));
 ```
 
 ### Scaled-Out Processing

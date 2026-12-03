@@ -52,13 +52,13 @@ public class HandlerFanOutBenchmarks
 	}
 
 	[Benchmark(Baseline = true, Description = "Event dispatch (warm)")]
-	public Task<IMessageResult> EventDispatchWarm()
+	public ValueTask<IMessageResult> EventDispatchWarm()
 	{
 		return _warmFixture!.Dispatcher.DispatchAsync(_event, _warmFixture.CreateContext(), CancellationToken.None);
 	}
 
 	[Benchmark(Description = "Event dispatch (cold)")]
-	public Task<IMessageResult> EventDispatchCold()
+	public ValueTask<IMessageResult> EventDispatchCold()
 	{
 		return _coldFixture!.Dispatcher.DispatchAsync(_event, _coldFixture.CreateContext(), CancellationToken.None);
 	}

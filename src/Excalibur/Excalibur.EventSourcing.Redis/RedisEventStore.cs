@@ -35,18 +35,8 @@ public sealed partial class RedisEventStore : IEventStore
 	private readonly ConnectionMultiplexer _connection;
 	private readonly RedisEventStoreOptions _options;
 	private readonly ILogger<RedisEventStore> _logger;
+
 	private readonly ITenantContext _tenantContext;
-
-	// The single canonical event contract (camelCase + string-enum + null-ignore) shared by every event
-	// store. Using the default serializer here would write PascalCase / enum-as-number bodies that mis-read
-	// when loaded through the canonical read path (the cross-path fault).
-	private readonly JsonSerializerOptions _jsonOptions = EventSerializationDefaults.CreateCanonicalOptions();
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
 
 	/// <summary>
 	/// Gets the tenant term this store runs under, resolved in one place so every stream key it builds
@@ -69,98 +59,105 @@ public sealed partial class RedisEventStore : IEventStore
 	/// <remarks>
 	/// KEYS[1] = stream key; KEYS[2] = version counter key; KEYS[3] = retry-recognition set.
 	/// </remarks>
-	private static readonly string AppendScript = """
-		local stream_key = KEYS[1]
-		local version_key = KEYS[2]
-		local marker_key = KEYS[3]
-		local expected_version = tonumber(ARGV[1])
-		local event_count = tonumber(ARGV[2])
-		local first_event_id = ARGV[3]
-		local recognition_window = tonumber(ARGV[4])
+    private const long MaxExactVersion = 9_007_199_254_740_991;
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
 
-		-- An earlier revision kept a single-field HASH at this key. ZSCORE against a hash aborts the
-		-- script, so a store upgraded in place would fail EVERY append to a pre-existing stream. Drop the
-		-- stale shape on first contact instead: it costs one O(1) call and self-heals. The single retry
-		-- that was in flight across the upgrade degrades to a conflict, which is where it already sat.
-		local marker_type = redis.call('TYPE', marker_key)['ok']
-		if marker_type ~= 'zset' and marker_type ~= 'none' then
-			redis.call('DEL', marker_key)
-		end
+    private static readonly string AppendScript = """
+        if not redis.acl_check_cmd then
+            return {-2, 'Redis event append requires Redis 7.0 or newer for permission preflight'}
+        end
+        local stream_key, version_key, marker_key = KEYS[1], KEYS[2], KEYS[3]
+        local expected_version, event_count = tonumber(ARGV[1]), tonumber(ARGV[2])
+        local receipt, recognition_window = ARGV[3], tonumber(ARGV[4])
+        local max_exact = 9007199254740991
+        local function integer(value, minimum)
+            return value and value >= minimum and value <= max_exact and value == math.floor(value)
+        end
+        if not integer(expected_version, -1) or not integer(event_count, 1)
+            or not integer(recognition_window, 1) or event_count > max_exact - expected_version then
+            return {-2, 'Redis append arguments exceed the supported exact integer range'}
+        end
+        local new_version = expected_version + event_count
+        local new_version_text = string.format('%.0f', new_version)
+        local marker_type = redis.call('TYPE', marker_key)['ok']
+        if marker_type ~= 'zset' and marker_type ~= 'none' then
+            return {-2, 'Append receipt key has an incompatible Redis type'}
+        end
+        local stored = redis.call('GET', version_key)
+        local current_version = -1
+        if stored ~= false then
+            current_version = tonumber(stored)
+            if not integer(current_version, 0) then
+                return {-2, 'Stored stream version is not an exact supported integer'}
+            end
+        end
+        if current_version ~= expected_version then
+            if receipt ~= '' and marker_type == 'zset' then
+                local marked = redis.call('ZSCORE', marker_key, receipt)
+                if marked then
+                    local score = tonumber(marked)
+                    if not integer(score, 0) or score ~= new_version then
+                        return {-2, 'Append receipt version is inconsistent with the requested operation'}
+                    end
+                    return {score, '0-0', 1}
+                end
+            end
+            return {-1, current_version, 0}
+        end
+        local stream_type = redis.call('TYPE', stream_key)['ok']
+        if stream_type ~= 'stream' and stream_type ~= 'none' then
+            return {-2, 'Event stream key has an incompatible Redis type'}
+        end
+        -- Build once and check every mutation permission before issuing any writes.
+        local commands = {}
+        for i = 1, event_count do
+            local base = 4 + (i - 1) * 2
+            commands[#commands + 1] = {'XADD', stream_key, '*', ARGV[base + 1], ARGV[base + 2]}
+        end
+        commands[#commands + 1] = {'SET', version_key, new_version_text}
+        if receipt ~= '' then
+            -- Publish evidence only after every event and the version have been written.
+            commands[#commands + 1] = {'ZADD', marker_key, new_version_text, receipt}
+            commands[#commands + 1] = {'ZREMRANGEBYRANK', marker_key, 0, -(recognition_window + 1)}
+        end
+        for _, command in ipairs(commands) do
+            if not redis.acl_check_cmd(unpack(command)) then
+                return {-2, 'Redis append permission denied for ' .. command[1]}
+            end
+        end
+        -- Redis does not roll back earlier commands after a runtime error. A lost/error reply is Unknown.
+        local first_id = nil
+        for _, command in ipairs(commands) do
+            local reply = redis.call(unpack(command))
+            if command[1] == 'XADD' and not first_id then first_id = reply end
+        end
+        return {new_version, first_id or '0-0', 0}
+        """;
 
-		-- Authoritative current version comes from the stored counter, NOT XLEN.
-		-- XLEN drifts below the true version under XTRIM/XDEL, which would corrupt this check.
-		local stored = redis.call('GET', version_key)
-		local current_version
-		if stored == false then
-			current_version = -1
-		else
-			current_version = tonumber(stored)
-		end
-
-		-- Optimistic concurrency: the stored version must match the caller's expectation.
-		-- Create (expected_version == -1) requires an absent counter (current_version == -1);
-		-- without this guard two concurrent creates would both append (lost-write / double-create).
-		if current_version ~= expected_version then
-			-- ASK WHETHER THIS CALL ALREADY COMMITTED, BEFORE REPORTING A CONFLICT.
-			--
-			-- A retry of an append whose acknowledgement was lost arrives here: its OWN committed write
-			-- is what moved the counter. Reporting a conflict sends the caller to reload-and-retry, which
-			-- appends the same business event again at the next version, where nothing can detect it.
-			--
-			-- There is no keyed read by event id over a stream -- that would be an XRANGE scan, O(n) in
-			-- stream length, on the conflict path -- so the identities of recent appends are recorded in a
-			-- companion sorted set and read back here by ZSCORE. O(1), and atomic with the append because
-			-- it is the same script.
-			--
-			-- A SORTED SET rather than a single marker, because one marker recognises only the MOST RECENT
-			-- append: a retry arriving after any other writer appended no longer matched, was reported as a
-			-- conflict, and the documented reload-and-retry then wrote the same business event a second time
-			-- at a different version, where no uniqueness key can catch it. The set recognises a retry
-			-- however many appends intervened, up to its bound.
-			--
-			-- A blank identifier is not probed. Two different writers that both omit event ids would
-			-- otherwise recognise each other's appends, which SWALLOWS a genuine conflict -- the one
-			-- direction worse than reporting a spurious one.
-			if first_event_id ~= '' then
-				local marked = redis.call('ZSCORE', marker_key, first_event_id)
-				if marked then
-					return {tonumber(marked), '0-0', 1}
-				end
-			end
-
-			return {-1, current_version, 0}
-		end
-
-		-- Append each event to the stream
-		local first_id = nil
-		for i = 1, event_count do
-			local base = 4 + (i - 1) * 2
-			local field = ARGV[base + 1]
-			local value = ARGV[base + 2]
-			local id = redis.call('XADD', stream_key, '*', field, value)
-			if not first_id then
-				first_id = id
-			end
-		end
-
-		-- Advance the authoritative version counter atomically with the appends.
-		local new_version = expected_version + event_count
-		redis.call('SET', version_key, new_version)
-
-		-- Record WHAT this append was, not merely that the version moved, so the next attempt carrying
-		-- the same identifier can be recognised as this one rather than mistaken for a rival writer.
-		-- Member = the identity a retry presents; score = the version it reached, which is what the retry
-		-- must be told.
-		if first_event_id ~= '' then
-			redis.call('ZADD', marker_key, new_version, first_event_id)
-
-			-- BOUNDED, because an unbounded set per stream is a leak with no eviction story. Rank order is
-			-- score order is append order -- the per-stream counter only ever increases -- so this range is
-			-- exactly the oldest surplus, and the set holds at most recognition_window members forever.
-			redis.call('ZREMRANGEBYRANK', marker_key, 0, -(recognition_window + 1))
-		end
-		return {new_version, first_id or '0-0', 0}
-		""";
+    private static string CreateReceipt(string[] ids, long expectedVersion)
+    {
+        var anonymous = false;
+        foreach (var id in ids)
+        {
+            if (string.IsNullOrWhiteSpace(id)) { anonymous = true; }
+            if (id is null) { continue; }
+            try { _ = StrictUtf8.GetByteCount(id); }
+            catch (System.Text.EncoderFallbackException error)
+            {
+                throw new ArgumentException("Event identifiers must contain well-formed UTF-16.", nameof(ids), error);
+            }
+        }
+        if (anonymous) { return string.Empty; }
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            writer.WriteNumberValue(expectedVersion);
+            foreach (var id in ids) { writer.WriteStringValue(id); }
+            writer.WriteEndArray();
+        }
+        return Convert.ToBase64String(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)));
+    }
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="RedisEventStore"/> class.
@@ -185,7 +182,6 @@ public sealed partial class RedisEventStore : IEventStore
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
 	}
 
 	/// <inheritdoc/>
@@ -196,13 +192,15 @@ public sealed partial class RedisEventStore : IEventStore
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var streamKey = GetStreamKey(aggregateType, aggregateId);
 
+		cancellationToken.ThrowIfCancellationRequested();
 		var entries = await db.StreamRangeAsync(streamKey, "-", "+").ConfigureAwait(false);
 
-		var events = ParseStreamEntries(entries, _jsonOptions);
+		var events = ParseStreamEntries(entries);
 		LogEventsLoaded(aggregateId, aggregateType, events.Count);
 
 		return events;
@@ -217,14 +215,16 @@ public sealed partial class RedisEventStore : IEventStore
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var db = GetDatabase();
 		var streamKey = GetStreamKey(aggregateType, aggregateId);
 
 		// Load all events then filter by version (Redis Streams don't have native version filtering)
+		cancellationToken.ThrowIfCancellationRequested();
 		var entries = await db.StreamRangeAsync(streamKey, "-", "+").ConfigureAwait(false);
 
-		var allEvents = ParseStreamEntries(entries, _jsonOptions);
+		var allEvents = ParseStreamEntries(entries);
 		var filtered = allEvents.Where(e => e.Version > fromVersion).ToList();
 
 		LogEventsLoaded(aggregateId, aggregateType, filtered.Count);
@@ -240,15 +240,27 @@ public sealed partial class RedisEventStore : IEventStore
 	public async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		ArgumentNullException.ThrowIfNull(events);
+		cancellationToken.ThrowIfCancellationRequested();
 
-		var eventList = events.ToList();
+		var streamKey = GetStreamKey(aggregateType, aggregateId);
+        var eventList = events.ToList();
+        var eventIds = eventList.Select(static item =>
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            return item.EventId;
+        }).ToArray();
+        var lastVersion = checked(expectedVersion + eventList.Count);
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lastVersion, MaxExactVersion);
+        var receipt = CreateReceipt(eventIds, expectedVersion);
+		cancellationToken.ThrowIfCancellationRequested();
 		if (eventList.Count == 0)
 		{
 			// Redis tracks only a per-stream version counter, not a store-wide global sequence, so there
@@ -259,7 +271,7 @@ public sealed partial class RedisEventStore : IEventStore
 		// The boundary must ENCLOSE the handler below, not sit inside it: its Unknown arm only fires for
 		// a fault that ESCAPES, and what lets a post-dispatch fault escape is the !state.Dispatched filter.
 		return await AppendCommitBoundary.ExecuteAsync(
-				state => AppendCoreAsync(state, aggregateId, aggregateType, eventList, expectedVersion))
+				state => AppendCoreAsync(state, aggregateId, aggregateType, streamKey, eventList, eventIds, receipt, expectedVersion, cancellationToken))
 			.ConfigureAwait(false);
 	}
 
@@ -268,31 +280,24 @@ public sealed partial class RedisEventStore : IEventStore
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		List<IDomainEvent> eventList,
-		long expectedVersion)
+		string streamKey,
+        List<EventData> eventList, string[] eventIds, string receipt,
+		long expectedVersion,
+		CancellationToken cancellationToken)
 	{
 		var db = GetDatabase();
-		var streamKey = GetStreamKey(aggregateType, aggregateId);
-
-		// Build Lua script arguments: expectedVersion, eventCount, firstEventId, recognitionWindow, then
-		// pairs of (eventId, serializedEvent).
-		// The first event's identifier is what lets a retry of THIS append be recognised as one. A blank
-		// identifier is neither recorded nor probed, which degrades to the previous behaviour -- a conflict
-		// -- rather than to a wrong answer.
-		var firstEventId = eventList
-			.Select(static e => e.EventId)
-			.FirstOrDefault(static id => !string.IsNullOrWhiteSpace(id)) ?? string.Empty;
 
 		var args = new List<RedisValue>
 		{
 			expectedVersion,
 			eventList.Count,
-			firstEventId,
+			receipt,
 			_options.RetryRecognitionWindow,
 		};
 
 		var nextVersion = expectedVersion;
-		foreach (var (evt, eventTypeName) in eventList.AsNamedEvents())
+        var eventIndex = 0;
+		foreach (var evt in eventList)
 		{
 			nextVersion++;
 			// Named arguments, deliberately: this envelope is built positionally by every other store, but
@@ -301,25 +306,19 @@ public sealed partial class RedisEventStore : IEventStore
 			// exactly how this store came to drop metadata on the contract surface while every sibling
 			// carried it. Naming the arguments makes the omission unspellable rather than merely unlikely.
 			var storedEvent = new StoredEvent(
-				EventId: evt.EventId,
+				EventId: eventIds[eventIndex],
 				AggregateId: aggregateId,
 				AggregateType: aggregateType,
-				EventType: eventTypeName,
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-				EventData: SerializeEvent(evt, aggregateId, aggregateType),
-				// The event's own metadata, carried on the envelope as every other event store carries it.
-				// It is also inside EventData (the whole event is serialized there), so this was never a
-				// loss at rest — but a consumer reads StoredEvent.Metadata, and this store used to hand
-				// back null, so switching a provider to Redis silently emptied that property.
-				Metadata: evt.Metadata != null
-					? SerializeMetadata(evt.Metadata)
-					: null,
-#pragma warning restore IL2026, IL3050
+				EventType: evt.EventType,
+				EventData: EventDataBytes.Of(evt.Data),
+				// The event's own metadata, carried on the envelope as every other event store carries it:
+				// a consumer reads StoredEvent.Metadata, and switching a provider must not empty it.
+				Metadata: EventDataBytes.Of(evt.Metadata),
 				Version: nextVersion,
 				Timestamp: evt.OccurredAt);
 
 			var serialized = JsonSerializer.Serialize(storedEvent, RedisEventStoreJsonContext.Default.StoredEvent);
-			args.Add(evt.EventId);
+			args.Add(eventIds[eventIndex++]);
 			args.Add(serialized);
 		}
 
@@ -327,11 +326,11 @@ public sealed partial class RedisEventStore : IEventStore
 
 		try
 		{
-			// Marked BEFORE the script is sent. The whole append IS this one evaluation -- Lua runs
-			// atomically on the server -- so once it is dispatched there are exactly two possibilities,
-			// it ran or it did not, and a lost reply cannot tell them apart. That is Unknown by
-			// definition, and it is why this store needs no separate after-failure probe to be HONEST:
-			// there is no partial state for one to measure.
+			// Observe cancellation before crossing the commit boundary; after dispatch, preserve the acknowledged result rather than abandon the wait.
+			cancellationToken.ThrowIfCancellationRequested();
+			// Mark before sending: without an acknowledgement we cannot establish which writes ran.
+			// Redis isolates script execution but does not roll back earlier writes on a runtime error.
+			// Unknown therefore covers absent, complete, or partial effects; it never promises rollback.
 			state.MarkDispatched();
 
 			async Task<RedisResult[]?> EvaluateAppendScriptAsync() => (RedisResult[]?)await db.ScriptEvaluateAsync(
@@ -357,6 +356,13 @@ public sealed partial class RedisEventStore : IEventStore
 			}
 
 			var statusValue = (long)result[0];
+
+			if (statusValue == -2)
+			{
+				// This explicit reply is emitted only before any mutation. Lost replies and script
+				// exceptions still flow through the commit boundary as Unknown.
+				return AppendResult.CreateFailure((string?)result[1] ?? "Redis append preflight rejected the operation.");
+			}
 
 			if (statusValue == -1)
 			{
@@ -437,9 +443,9 @@ public sealed partial class RedisEventStore : IEventStore
 	// RetryRecognitionWindow of them -- so a retry carrying one of those identifiers can be told apart from
 	// a rival writer however many appends intervened. Hash-tagged onto the stream key for the same reason
 	// the version counter is: all three must live on one cluster slot for the script to be atomic.
-	private static string GetRetryMarkerKey(string streamKey) => $"{{{streamKey}}}:retry";
+	private static string GetRetryMarkerKey(string streamKey) => $"{{{streamKey}}}:retry:v2";
 
-	private static List<StoredEvent> ParseStreamEntries(StreamEntry[] entries, JsonSerializerOptions options)
+	private static List<StoredEvent> ParseStreamEntries(StreamEntry[] entries)
 	{
 		var events = new List<StoredEvent>(entries.Length);
 
@@ -453,7 +459,9 @@ public sealed partial class RedisEventStore : IEventStore
 				var storedEvent = JsonSerializer.Deserialize(json, RedisEventStoreJsonContext.Default.StoredEvent);
 				if (storedEvent != null)
 				{
-					events.Add(storedEvent);
+					// This store allocates no global position. Entries written before the position became
+					// nullable carry a serialized 0; that value was never measured, so it is not reported.
+					events.Add(storedEvent.GlobalPosition is null ? storedEvent : storedEvent with { GlobalPosition = null });
 				}
 
 				break; // Only one field-value pair per entry
@@ -474,32 +482,4 @@ public sealed partial class RedisEventStore : IEventStore
 	[LoggerMessage(RedisEventSourcingEventId.ConcurrencyConflict, LogLevel.Warning,
 		"Concurrency conflict for aggregate {AggregateId} of type {AggregateType}: expected version {ExpectedVersion}, actual {ActualVersion}")]
 	private partial void LogConcurrencyConflict(string aggregateId, string aggregateType, long expectedVersion, long actualVersion);
-
-	/// <summary>
-	/// Serializes a domain event, resolving its type metadata from the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <param name="evt">The domain event to serialize.</param>
-	/// <param name="aggregateId">The stream the append targets, reported if the type is undeclared.</param>
-	/// <param name="aggregateType">The aggregate type the append targets, reported if undeclared.</param>
-	/// <returns>The UTF-8 encoded event payload.</returns>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Object, Type, JsonSerializerOptions)")]
-	private byte[] SerializeEvent(IDomainEvent evt, string? aggregateId, string? aggregateType) =>
-		_hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(evt, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(evt, evt.GetType(), _jsonOptions);
-
-	/// <summary>
-	/// Serializes event metadata, dispatching each value through the host's source-generated resolver when
-	/// one was supplied and falling back to reflection when none was.
-	/// </summary>
-	/// <param name="metadata">The event metadata to serialize.</param>
-	/// <returns>The UTF-8 encoded metadata object.</returns>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.SerializeToUtf8Bytes<TValue>(TValue, JsonSerializerOptions)")]
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
 }

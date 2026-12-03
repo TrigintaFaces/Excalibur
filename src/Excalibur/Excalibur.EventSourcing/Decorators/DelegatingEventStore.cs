@@ -27,8 +27,11 @@ namespace Excalibur.EventSourcing.Decorators;
 /// decorator regardless of what it wraps.
 /// </para>
 /// </remarks>
-public abstract class DelegatingEventStore : IEventStore, IEventStoreErasure
+public abstract class DelegatingEventStore : IEventStore, IEventStoreErasure, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => Inner;
+
 	/// <summary>
 	/// Gets the inner event store being decorated.
 	/// </summary>
@@ -112,7 +115,7 @@ public abstract class DelegatingEventStore : IEventStore, IEventStoreErasure
 	public virtual ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 		=> Inner.AppendAsync(aggregateId, aggregateType, events, expectedVersion, cancellationToken);

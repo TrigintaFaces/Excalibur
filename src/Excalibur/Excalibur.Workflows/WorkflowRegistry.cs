@@ -6,17 +6,17 @@ using System.Collections.Frozen;
 namespace Excalibur.Workflows;
 
 /// <summary>
-/// A registered workflow: its name, definition version, and body. Registered as a DI singleton and
-/// aggregated by <see cref="WorkflowRegistry"/>.
+/// A registered workflow: its name, definition version, body and input type. Registered as a DI singleton
+/// and aggregated by <see cref="WorkflowRegistry"/>.
 /// </summary>
 /// <param name="Name">The workflow name.</param>
 /// <param name="Version">The definition version. Versions start at 1.</param>
-/// <param name="Body">The workflow body delegate.</param>
-internal sealed record WorkflowDescriptor(string Name, int Version, WorkflowBody Body);
+/// <param name="Body">The type-erased workflow body.</param>
+/// <param name="InputType">The registered input type, which a resume reads the journaled input back as.</param>
+internal sealed record WorkflowDescriptor(string Name, int Version, ErasedWorkflowBody Body, Type InputType);
 
 /// <summary>
-/// Resolves registered workflow definitions by (name, version) to their <see cref="WorkflowBody"/>
-/// delegates. Built once from the registered <see cref="WorkflowDescriptor"/> set at composition time as an
+/// Resolves registered workflow definitions by (name, version) to their descriptors. Built once from the registered <see cref="WorkflowDescriptor"/> set at composition time as an
 /// explicit static map — no reflection — so version resolution is native-AOT-safe.
 /// </summary>
 /// <remarks>
@@ -27,14 +27,14 @@ internal sealed record WorkflowDescriptor(string Name, int Version, WorkflowBody
 /// </remarks>
 internal sealed class WorkflowRegistry
 {
-    private readonly FrozenDictionary<(string Name, int Version), WorkflowBody> _bodies;
+    private readonly FrozenDictionary<(string Name, int Version), WorkflowDescriptor> _bodies;
     private readonly FrozenDictionary<string, int> _latestVersionByName;
 
     public WorkflowRegistry(IEnumerable<WorkflowDescriptor> descriptors)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
 
-        var map = new Dictionary<(string, int), WorkflowBody>();
+        var map = new Dictionary<(string, int), WorkflowDescriptor>();
         var latest = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var descriptor in descriptors)
         {
@@ -45,7 +45,7 @@ internal sealed class WorkflowRegistry
                     + "versions start at 1.");
             }
 
-            if (!map.TryAdd((descriptor.Name, descriptor.Version), descriptor.Body))
+            if (!map.TryAdd((descriptor.Name, descriptor.Version), descriptor))
             {
                 throw new InvalidOperationException(
                     $"Workflow '{descriptor.Name}' version {descriptor.Version} is registered more than once.");
@@ -65,9 +65,9 @@ internal sealed class WorkflowRegistry
     /// Resolves the latest registered version of a workflow — the version a new instance binds.
     /// </summary>
     /// <param name="name">The workflow name.</param>
-    /// <returns>The latest registered version and its <see cref="WorkflowBody"/>.</returns>
+    /// <returns>The latest registered version's descriptor.</returns>
     /// <exception cref="InvalidOperationException">No workflow is registered under the name.</exception>
-    internal (int Version, WorkflowBody Body) ResolveLatest(string name)
+    internal WorkflowDescriptor ResolveLatest(string name)
     {
         if (!_latestVersionByName.TryGetValue(name, out var version))
         {
@@ -75,7 +75,7 @@ internal sealed class WorkflowRegistry
                 $"No workflow is registered under the name '{name}'. Register it with AddWorkflow(...).");
         }
 
-        return (version, _bodies[(name, version)]);
+        return _bodies[(name, version)];
     }
 
     /// <summary>
@@ -83,12 +83,12 @@ internal sealed class WorkflowRegistry
     /// </summary>
     /// <param name="name">The workflow name.</param>
     /// <param name="version">The pinned definition version from the instance's journal.</param>
-    /// <returns>The registered <see cref="WorkflowBody"/> for that exact version.</returns>
+    /// <returns>The registered descriptor for that exact version.</returns>
     /// <exception cref="WorkflowVersionNotRegisteredException">
     /// The pinned version is no longer registered — resolution fails loud rather than silently replaying
     /// against a different definition.
     /// </exception>
-    internal WorkflowBody Resolve(string name, int version)
+    internal WorkflowDescriptor Resolve(string name, int version)
     {
         if (!_bodies.TryGetValue((name, version), out var body))
         {

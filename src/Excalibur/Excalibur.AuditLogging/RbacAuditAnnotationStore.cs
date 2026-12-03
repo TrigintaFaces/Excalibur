@@ -130,26 +130,69 @@ internal sealed partial class RbacAuditAnnotationStore : IAuditAnnotationStore
 		var role = await GetCurrentRoleAsync(cancellationToken).ConfigureAwait(false);
 		EnsureReadAccess(role);
 
-		var candidates = await _innerStore.QueryByAnnotationAsync(query, cancellationToken).ConfigureAwait(false);
-
 		// A query result is a read, and it discloses through membership rather than content: returning an
 		// event id because it carries an annotation the caller may not read tells them that annotation exists.
 		// GetAnnotationsAsync denies that same content one method away, so leaving this path unfiltered undoes
 		// the denial. Each candidate is therefore re-checked through the SAME predicate the direct read uses —
 		// one definition, so the two paths cannot drift apart.
 		var currentActorId = await ResolveCurrentActorIdAsync(cancellationToken).ConfigureAwait(false);
-		var visible = new List<string>(candidates.Count);
+		var visible = new List<string>(query.MaxResults);
 
-		foreach (var candidateEventId in candidates)
+		// THE DECORATOR FILLS THE PAGE INSTEAD OF SHORTENING IT, and that is the whole defect this loop fixes.
+		//
+		// The inner store pages FIRST and this filter runs SECOND, so a single pass returned fewer ids than
+		// MaxResults -- or NONE AT ALL -- while further matching pages still existed. The return type is a bare
+		// list with no continuation token, so a caller had no way to tell an empty page from an exhausted
+		// enumeration: a short page is the signal for BOTH, and a reader who stops on one silently loses the
+		// rest of their own readable results. The filtering itself is correct and stays exactly as it was.
+		//
+		// So the decorator keeps asking, advancing Skip by what the inner store actually returned, until the
+		// page is full or the inner store is genuinely exhausted. A short page now MEANS exhausted, which is
+		// what the contract always implied and could not previously deliver.
+		var skip = query.Skip;
+
+		while (visible.Count < query.MaxResults)
 		{
-			var annotations = await _innerStore.GetAnnotationsAsync(candidateEventId, cancellationToken)
+			var candidates = await _innerStore
+				.QueryByAnnotationAsync(query with { Skip = skip }, cancellationToken)
 				.ConfigureAwait(false);
-			var readable = FilterToReadableAnnotations(annotations, currentActorId);
 
-			if (readable.Tags.Count > 0 || readable.Bookmarks.Count > 0 || readable.Notes.Count > 0)
+			if (candidates.Count == 0)
 			{
-				visible.Add(candidateEventId);
+				break;
 			}
+
+			// TERMINATION IS STRUCTURAL. Progress depends on Skip advancing, and it advances by what the store
+			// returned rather than by what survived the filter -- filtering everything out must still move the
+			// cursor or this loop re-reads one page forever. The bound below makes that independent of the
+			// arithmetic being right.
+			var advancedTo = skip + candidates.Count;
+
+			foreach (var candidateEventId in candidates)
+			{
+				if (visible.Count == query.MaxResults)
+				{
+					break;
+				}
+
+				var annotations = await _innerStore.GetAnnotationsAsync(candidateEventId, cancellationToken)
+					.ConfigureAwait(false);
+				var readable = FilterToReadableAnnotations(annotations, currentActorId);
+
+				if (readable.Tags.Count > 0 || readable.Bookmarks.Count > 0 || readable.Notes.Count > 0)
+				{
+					visible.Add(candidateEventId);
+				}
+			}
+
+			if (advancedTo <= skip || candidates.Count < query.MaxResults)
+			{
+				// Either the cursor did not move, or the inner store returned less than it was asked for, which
+				// is its own exhaustion signal. Nothing further to ask for.
+				break;
+			}
+
+			skip = advancedTo;
 		}
 
 		return visible;

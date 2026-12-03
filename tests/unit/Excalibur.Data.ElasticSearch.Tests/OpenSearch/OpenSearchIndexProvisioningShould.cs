@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Data.OpenSearch.MaterializedViews;
 using Excalibur.Data.OpenSearch.Projections;
 using Excalibur.Data.Tests.ElasticSearch.Projections;
+using Excalibur.Dispatch;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -81,6 +83,79 @@ public sealed class OpenSearchIndexProvisioningShould
 
 		count.ShouldBe(0);
 		endpoint.Creates.ShouldBe(1);
+	}
+
+	/// <summary>
+	/// SAFETY-SIDE LIVENESS for the MATERIALIZED VIEW store, which was the creator missing the exemption.
+	/// </summary>
+	/// <remarks>
+	/// Two instances starting together both observe the index absent and both attempt the create; the
+	/// loser is told it already exists, which is the state it wanted. This store used to throw there, so
+	/// every follower in a rolling deploy or a scale-out crash-looped at start-up -- on the deployment
+	/// shape the store exists to serve. The projection store already tolerated this; the materialized
+	/// view store did not, which is exactly the divergence a shared predicate prevents.
+	/// </remarks>
+	[Fact]
+	public async Task StartTheMaterializedViewStoreWhenTheIndexAlreadyExists()
+	{
+		using var endpoint = new IndexCreationEndpoint(createStatus: 400, AlreadyExists);
+		var store = CreateViewStore(endpoint.Uri);
+
+		var position = await store.GetPositionAsync("views", CancellationToken.None).ConfigureAwait(true);
+
+		position.ShouldBeNull("an already-present index is the state the loser wanted, not a failure");
+	}
+
+	/// <summary>
+	/// SAFETY: a create refused for any OTHER reason must still raise. Without this arm, a store that
+	/// swallowed every create failure would pass the exemption arm above while silently serving an index
+	/// whose declared shard, replica and mapping settings were never applied.
+	/// </summary>
+	[Fact]
+	public async Task RaiseWhenTheMaterializedViewIndexCannotBeCreated()
+	{
+		using var endpoint = new IndexCreationEndpoint(createStatus: 400, Rejected);
+		var store = CreateViewStore(endpoint.Uri);
+
+		_ = await Should.ThrowAsync<InvalidOperationException>(
+			async () => await store.GetPositionAsync("views", CancellationToken.None).ConfigureAwait(true))
+			.ConfigureAwait(true);
+
+		endpoint.Creates.ShouldBe(1, "the store must have attempted the create it then reported as failed");
+	}
+
+	/// <summary> CONTROL for the fixture: an accepted create reaches the same place. </summary>
+	[Fact]
+	public async Task StartTheMaterializedViewStoreWhenTheCreateIsAccepted()
+	{
+		using var endpoint = new IndexCreationEndpoint(createStatus: 200, Acknowledged);
+		var store = CreateViewStore(endpoint.Uri);
+
+		var position = await store.GetPositionAsync("views", CancellationToken.None).ConfigureAwait(true);
+
+		position.ShouldBeNull();
+		endpoint.Creates.ShouldBe(2, "the store provisions both the views and the positions index");
+	}
+
+	private static OpenSearchMaterializedViewStore CreateViewStore(Uri endpoint)
+	{
+		var options = Options.Create(new OpenSearchMaterializedViewStoreOptions
+		{
+			NodeUri = endpoint.ToString(),
+			CreateIndexOnInitialize = true
+		});
+
+		var tenantContext = A.Fake<ITenantContext>();
+		A.CallTo(() => tenantContext.TenantId).Returns("provisioning-tenant");
+
+		// Deliberately NOT ThrowExceptions(): the defect is invisible when the client throws for the store.
+		var client = new OpenSearchClient(new ConnectionSettings(endpoint));
+
+		return new OpenSearchMaterializedViewStore(
+			client,
+			options,
+			NullLogger<OpenSearchMaterializedViewStore>.Instance,
+			tenantContext);
 	}
 
 	private static OpenSearchProjectionStore<OpenSearchProvisioningProjection> CreateStore(Uri endpoint)

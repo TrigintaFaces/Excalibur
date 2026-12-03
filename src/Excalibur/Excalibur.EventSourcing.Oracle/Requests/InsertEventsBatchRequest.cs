@@ -35,6 +35,9 @@ internal readonly record struct EventInsertRow(
 	/// positions are stamped immediately before the insert, which keeps the counter's lock window short.
 	/// </remarks>
 	public long Position { get; init; }
+    public long? BatchFirstPosition { get; init; }
+    public int? BatchEventCount { get; init; }
+    public short? AppendKind { get; init; }
 }
 
 /// <summary>
@@ -126,8 +129,8 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in OracleTableName.Format
 		var insertSql =
-			$"INSERT INTO {qualifiedTable} (POSITION, EVENTID, AGGREGATEID, AGGREGATETYPE, EVENTTYPE, EVENTDATA, METADATA, VERSION, EVENTTIMESTAMP{tenantColumn}) "
-			+ $"VALUES (:Position, :EventId, :AggregateId, :AggregateType, :EventType, :EventData, :Metadata, :Version, :Timestamp{tenantValue})";
+			$"INSERT INTO {qualifiedTable} (POSITION, EVENTID, AGGREGATEID, AGGREGATETYPE, EVENTTYPE, EVENTDATA, METADATA, VERSION, EVENTTIMESTAMP{tenantColumn}, BATCHFIRSTPOSITION, BATCHEVENTCOUNT, APPENDKIND) "
+			+ $"VALUES (:Position, :EventId, :AggregateId, :AggregateType, :EventType, :EventData, :Metadata, :Version, :Timestamp{tenantValue}, :BatchFirstPosition, :BatchEventCount, :AppendKind)";
 #pragma warning restore CA2100
 
 		Command = CreateCommand(insertSql, transaction: transaction, cancellationToken: cancellationToken);
@@ -201,6 +204,9 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 			_ = command.Parameters.Add(new OracleParameter("Version", OracleDbType.Int64) { Value = versions });
 			_ = command.Parameters.Add(new OracleParameter("Timestamp", OracleDbType.TimeStampTZ) { Value = timestamps });
 			_ = command.Parameters.Add(new OracleParameter("TenantId", OracleDbType.Varchar2) { Value = tenantIds });
+            _ = command.Parameters.Add(new OracleParameter("BatchFirstPosition", OracleDbType.Int64) { Value = rows.Select(static r => (object?)r.BatchFirstPosition ?? DBNull.Value).ToArray() });
+            _ = command.Parameters.Add(new OracleParameter("BatchEventCount", OracleDbType.Int32) { Value = rows.Select(static r => (object?)r.BatchEventCount ?? DBNull.Value).ToArray() });
+            _ = command.Parameters.Add(new OracleParameter("AppendKind", OracleDbType.Int16) { Value = rows.Select(static r => (object?)r.AppendKind ?? DBNull.Value).ToArray() });
 
 			// Positions are assigned by the caller from the store's position counter before this request is
 			// built, so there is nothing to read back: no RETURNING clause, no per-row output array, and no

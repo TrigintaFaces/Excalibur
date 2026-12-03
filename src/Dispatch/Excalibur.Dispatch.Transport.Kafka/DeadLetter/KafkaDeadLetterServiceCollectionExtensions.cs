@@ -54,6 +54,8 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="KafkaDeadLetterOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddKafkaDeadLetterQueue(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -103,10 +105,8 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 	/// <param name="transportName">The transport name used as the keyed service key.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="KafkaDeadLetterOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddKafkaDeadLetterQueue(
 		this IServiceCollection services,
 		string transportName,

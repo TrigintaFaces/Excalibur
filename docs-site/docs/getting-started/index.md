@@ -36,10 +36,10 @@ public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
 Handlers process actions. Use `IActionHandler<TAction>` for commands or `IActionHandler<TAction, TResult>` for queries.
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
 // Handler for action without return value
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IOrderRepository _repository;
 
@@ -48,8 +48,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
         _repository = repository;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = new Order
@@ -64,7 +65,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 }
 
 // Handler for action with return value
-public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
     private readonly IOrderRepository _repository;
 
@@ -73,8 +74,9 @@ public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
         _repository = repository;
     }
 
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
         GetOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken);
@@ -181,7 +183,6 @@ dotnet add package Excalibur.Dispatch.Hosting.AspNetCore
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -202,11 +203,11 @@ app.Run();
 public record GreetAction(string Name) : IDispatchAction<string>;
 
 // Handler
-public class GreetHandler : IActionHandler<GreetAction, string>
+public sealed class GreetHandler : IActionHandler<GreetAction, string>
 {
-    public Task<string> HandleAsync(GreetAction action, CancellationToken ct)
+    public ValueTask<string> HandleAsync(GreetAction action, IMessageContext context, CancellationToken ct)
     {
-        return Task.FromResult($"Hello, {action.Name}!");
+        return ValueTask.FromResult($"Hello, {action.Name}!");
     }
 }
 
@@ -250,15 +251,15 @@ The example above is a complete Dispatch application. **You don't need anything 
 Excalibur.Dispatch automatically manages message context for you:
 
 - **Top-level dispatch**: A new root context is created with a unique `CorrelationId`
-- **Nested dispatch**: Call `DispatchAsync` from within a handler — it automatically propagates context by dispatching a child message
-- **Ambient context**: The current context is available via `IMessageContextAccessor`
+- **Nested dispatch**: Inside a handler, pass `context.CreateChildContext()` to `DispatchAsync` — the follow-up is a child that carries the parent's correlation, tenant and user. A `DispatchAsync(message, ct)` with no context starts a new root on a default host
+- **Ambient context**: Opt-in. Call `services.AddMessageContextAccessor()` to read the current context through `IMessageContextAccessor` from code that cannot be handed it
 
 ```csharp
 // From a controller (top-level) - fresh root context created automatically
 await _dispatcher.DispatchAsync(action, cancellationToken);
 
-// From within a handler (nested) - automatically childs for proper tracing
-await _dispatcher.DispatchAsync(action, cancellationToken);
+// From within a handler (nested) - a child of the message being handled
+await _dispatcher.DispatchAsync(action, context.CreateChildContext(), cancellationToken);
 ```
 
 See [Handlers](../handlers.md#context-propagation) for more details on nested dispatch patterns.
@@ -376,17 +377,18 @@ dotnet add package Excalibur.Dispatch.Transport.RabbitMQ
 ```csharp
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 
-// Register the transport with destination mapping
-services.AddRabbitMQTransport("rabbitmq", rmq =>
-{
-    rmq.ConnectionString("amqps://guest:guest@localhost:5671/")
-       .MapQueue<CreateOrderAction>("orders-queue");
-});
-
-// Configure routing rules
 services.AddDispatch(dispatch =>
 {
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+
+    // Register the transport with destination mapping
+    dispatch.UseRabbitMQ("rabbitmq", rmq =>
+    {
+        rmq.ConnectionString("amqps://orders:orders@localhost:5671/")
+           .MapQueue<CreateOrderAction>("orders-queue");
+    });
+
+    // Configure routing rules
     dispatch.UseRouting(routing =>
     {
         routing.Transport
@@ -396,6 +398,12 @@ services.AddDispatch(dispatch =>
 });
 ```
 
+The RabbitMQ, Kafka, Azure Service Bus, Amazon SQS and Google Pub/Sub transports are registered through
+the dispatch builder (`dispatch.UseRabbitMQ(...)`, `dispatch.UseKafka(...)`, and so on). Each is a thin
+wrapper over the transport's service-collection method (`services.AddRabbitMQTransport(...)`) and
+registers exactly the same thing; these docs use the builder form so that transports, routing and
+handlers are configured in one place.
+
 :::tip Planning to publish Native AOT or trimmed?
 
 `AddHandlersFromAssembly` finds handlers by scanning the assembly with reflection
@@ -404,9 +412,9 @@ reached that way, so under `PublishTrimmed=true` or `PublishAot=true` a handler 
 reference can be trimmed out of the app — and the failure is silent: the scan simply finds fewer
 handlers, and the messages they would have handled go unhandled at run time.
 
-This call does **not** raise a build warning. The single-assembly overload carries explicit
-trim-analysis suppressions, so the toolchain stays quiet about a pattern it cannot actually verify.
-Do not read the absence of a warning as a guarantee that trimming is safe here.
+Every `AddHandlersFromAssembly` overload is annotated `[RequiresUnreferencedCode]`, so a project with
+`PublishAot`, `PublishTrimmed` or `IsAotCompatible` set gets trim warning `IL2026` at the call, and the
+bundled analyzer `DISP007` reports the same call with a code fix to the generated registration.
 
 The AOT-safe equivalent registers the same handlers explicitly, discovered at compile time by the
 source generator bundled in the `Excalibur.Dispatch` package — no reflection, and nothing for the

@@ -3,7 +3,9 @@
 
 using System.Data;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Dapper;
 
@@ -73,6 +75,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		KeyedTenantPartition.FromContext(_tenantContext);
 
 	private readonly JsonSerializerOptions _jsonOptions;
+	private readonly JsonSerializerOptions _generatedPayloadOptions;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SqlServerDeadLetterQueue"/> class.
@@ -151,6 +154,14 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
 		_jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+		// Used only where reflection-based serialization is unavailable. An empty resolver, not none: a
+		// message type nothing covers must be refused by name, never written through reflection.
+		_generatedPayloadOptions = new JsonSerializerOptions
+		{
+			PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+			TypeInfoResolver = options.PayloadTypeInfoResolver ?? JsonTypeInfoResolver.Combine(),
+		};
 	}
 
 	/// <inheritdoc />
@@ -201,12 +212,8 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		// (NOT NULL) always has a value and the untenanted partition never collides with a real tenant.
 		var tenantId = CurrentTenantPartition.TenantId;
 
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-		var payload = JsonSerializer.SerializeToUtf8Bytes(message, _jsonOptions);
-		var metadataJson = metadata is { Count: > 0 }
-			? JsonSerializer.Serialize(metadata, _jsonOptions)
-			: null;
-#pragma warning restore IL2026, IL3050
+		var payload = SerializePayload(message);
+		var metadataJson = metadata is { Count: > 0 } ? SerializeMetadata(metadata) : null;
 
 		var sql = $"""
 		           INSERT INTO {_options.QualifiedTableName}
@@ -437,7 +444,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		var claimSql = $"""
 		                UPDATE {_options.QualifiedTableName}
 		                SET IsReplayed = 1, ReplayedAt = @ReplayedAt
-		                WHERE Id = @Id AND TenantId = @TenantId AND IsReplayed = 0
+		                WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND IsReplayed = 0
 		                """;
 
 		await using (var claimConnection = _connectionFactory())
@@ -473,13 +480,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 
 		try
 		{
-#pragma warning disable IL2026, IL3050 // Serialization inherently uses reflection
-			var message = JsonSerializer.Deserialize<object>(entry.Payload, _jsonOptions);
-#pragma warning restore IL2026, IL3050
-			if (message is null)
-			{
-				throw new InvalidOperationException("The dead letter payload must deserialize to a non-null message before replay.");
-			}
+			var message = DeserializeForReplay(entry.Payload);
 
 			// SECURITY-CRITICAL: replay runs under the tenant STORED on the entry, never the ambient
 			// caller's. An operator (no tenant, or a different tenant) replaying tenant A's dead letter
@@ -497,7 +498,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 			// predicate ToSignedTenantId is written in terms of, so every spelling of untenanted
 			// (null, empty, whitespace, the sentinel) reaches the partition the signing side called
 			// untenanted.
-			using var tenantScope = TenantContextHolder.BeginScope(
+			using var tenantScope = TenantContextHolder.BeginStoredScope(
 				KeyedTenantPartition.FromStoredValue(storedTenant).TenantId);
 
 			await _replayHandler(message).ConfigureAwait(false);
@@ -543,7 +544,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 					$"""
 					 UPDATE {_options.QualifiedTableName}
 					 SET IsReplayed = 0, ReplayedAt = NULL
-					 WHERE Id = @Id AND TenantId = @TenantId AND IsReplayed = 1
+					 WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND IsReplayed = 1
 					 """ + SqlServerAffectedRows.Capture,
 					releaseValues,
 					commandTimeout: _options.CommandTimeoutSeconds,
@@ -634,7 +635,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 
 		var sql = $"""
 		           DELETE FROM {_options.QualifiedTableName}
-		           WHERE Id = @Id AND TenantId = @TenantId
+		           WHERE Id = @Id AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
 		           """;
 
 		await using var connection = _connectionFactory();
@@ -721,6 +722,44 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		return StaticDbValue.Int64(await StaticDbCommand.ScalarAsync(connection, command, dbCommand => BindFilter(dbCommand, parameters, paginated: false)).ConfigureAwait(false));
 	}
 
+	// The message type is the application's. Where reflection is available it is used, so what is stored is
+	// unchanged. Where it is not, the application supplies the metadata through the options, and a type it does
+	// not cover is refused by name.
+	internal byte[] SerializePayload<T>(T message)
+	{
+		if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)
+		{
+#pragma warning disable IL2026, IL3050 // Reached only where the reflection serializer is available; other hosts take the generated branch below.
+			return JsonSerializer.SerializeToUtf8Bytes(message, _jsonOptions);
+#pragma warning restore IL2026, IL3050
+		}
+
+		return SerializePayloadGenerated(message);
+	}
+
+	internal byte[] SerializePayloadGenerated<T>(T message)
+	{
+		// No resolver fallback here: an uncovered type throws NotSupportedException naming it.
+		return JsonSerializer.SerializeToUtf8Bytes(message, _generatedPayloadOptions.GetTypeInfo(typeof(T)));
+	}
+
+	// String keys and string values: generated metadata covers it on every host, and a dictionary's keys are
+	// not renamed by the property naming policy, so this is what the reflection serializer wrote.
+	internal static string SerializeMetadata(IDictionary<string, string> metadata) =>
+		JsonSerializer.Serialize(
+			metadata as Dictionary<string, string> ?? new Dictionary<string, string>(metadata),
+			OutboxInternalJsonContext.Default.DictionaryStringString);
+
+	// The replay handler receives the stored JSON as a JsonElement, which is what deserializing to object
+	// produced; reading it as one needs no reflection.
+	internal static object DeserializeForReplay(ReadOnlySpan<byte> payload)
+	{
+		var element = JsonSerializer.Deserialize(payload, OutboxInternalJsonContext.Default.JsonElement);
+		return element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
+			? throw new InvalidOperationException("The dead letter payload must deserialize to a non-null message before replay.")
+			: element;
+	}
+
 	private static Func<SqlConnection> CreateConnectionFactory(SqlServerDeadLetterQueueOptions? options)
 	{
 		ArgumentNullException.ThrowIfNull(options);
@@ -766,7 +805,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 
 		if (scope is not null)
 		{
-			conditions.Add("TenantId = @ScopeTenantId");
+			conditions.Add("TenantId = @ScopeTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopeTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopeTenantId)");
 			parameters.Add("@ScopeTenantId", scope.TenantId);
 		}
 
@@ -873,7 +912,7 @@ public sealed class SqlServerDeadLetterQueue : IDeadLetterQueue, IDeadLetterQueu
 		// entry belonging to another tenant must be indistinguishable from one that does not exist. Reading
 		// it and then discarding it would answer "exists but forbidden", which is a cross-tenant existence
 		// oracle — the id itself is the disclosure.
-		var tenantPredicate = scope is null ? string.Empty : " AND TenantId = @ScopeTenantId";
+		var tenantPredicate = scope is null ? string.Empty : " AND TenantId = @ScopeTenantId AND DATALENGTH(TenantId) = DATALENGTH(@ScopeTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopeTenantId)";
 
 		// ⚠ THE ABSENCE OF AN `AND IsReplayed = 0` TERM HERE IS DELIBERATE AND LOAD-BEARING. DO NOT ADD IT.
 		//

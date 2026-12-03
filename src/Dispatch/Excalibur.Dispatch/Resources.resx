@@ -331,7 +331,7 @@
     <value>Expected IMessageResult&lt;{0}&gt;, but got {1}.</value>
   </data>
   <data name="Dispatcher_HandlerNotFoundFormat" xml:space="preserve">
-    <value>No handler of type '{0}' is registered. How to fix: Register the handler with services.AddDispatch(d => d.AddHandlersFromAssembly(typeof(YourHandler).Assembly)) or register it directly with services.AddTransient&lt;IDispatchHandler&lt;TMessage&gt;, YourHandler&gt;().</value>
+    <value>No handler of type '{0}' is registered. How to fix: Register the handler with services.AddDispatch(d => d.AddHandlersFromAssembly(typeof(YourHandler).Assembly)) or register it directly with services.AddTransient&lt;IActionHandler&lt;TMessage&gt;, YourHandler&gt;().</value>
   </data>
   <data name="MemoryMessageOfT_CannotDeserializeWithoutSerializer" xml:space="preserve">
     <value>Cannot deserialize content without serializer. How to fix: Register a serializer via services.AddDispatch(d => d.UseSerialization()) or ensure ISerializer is available in DI.</value>

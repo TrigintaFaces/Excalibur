@@ -58,12 +58,12 @@ public sealed class UpcastingMessageBusDecorator : IMessageBus
 	/// <param name="action">The action to publish.</param>
 	/// <param name="context">The message context containing metadata and routing information.</param>
 	/// <param name="cancellationToken">The cancellation token to observe.</param>
-	/// <returns>A task representing the asynchronous publish operation.</returns>
+	/// <returns>The inner bus's publish outcome.</returns>
 	/// <remarks>
 	/// Actions (commands) are ephemeral and pass through unchanged. The producer is expected
 	/// to send the current version, and handlers should be updated to accept the latest schema.
 	/// </remarks>
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Actions are ephemeral - pass through without upcasting
 		return _inner.PublishAsync(action, context, cancellationToken);
@@ -75,7 +75,7 @@ public sealed class UpcastingMessageBusDecorator : IMessageBus
 	/// <param name="evt">The event to publish.</param>
 	/// <param name="context">The message context containing metadata and routing information.</param>
 	/// <param name="cancellationToken">The cancellation token to observe.</param>
-	/// <returns>A task representing the asynchronous publish operation.</returns>
+	/// <returns>The inner bus's publish outcome.</returns>
 	/// <remarks>
 	/// <para>
 	/// Integration events may arrive from external systems in older versions.
@@ -87,7 +87,7 @@ public sealed class UpcastingMessageBusDecorator : IMessageBus
 	/// at the latest version, it passes through with minimal overhead.
 	/// </para>
 	/// </remarks>
-	public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -122,12 +122,12 @@ public sealed class UpcastingMessageBusDecorator : IMessageBus
 	/// <param name="doc">The document to publish.</param>
 	/// <param name="context">The message context containing metadata and routing information.</param>
 	/// <param name="cancellationToken">The cancellation token to observe.</param>
-	/// <returns>A task representing the asynchronous publish operation.</returns>
+	/// <returns>The inner bus's publish outcome.</returns>
 	/// <remarks>
 	/// Documents pass through unchanged. Document versioning, if needed, should be handled
 	/// at the application layer through explicit transformation.
 	/// </remarks>
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Documents pass through without upcasting
 		return _inner.PublishAsync(doc, context, cancellationToken);

@@ -32,6 +32,9 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 	/// </summary>
 	/// <param name="rows">The events to insert (must be non-empty and within <see cref="MaxEventsPerStatement"/>).</param>
 	/// <param name="transaction">The transaction to participate in.</param>
+	/// <param name="batchFirstPosition">First position allocated to the entire append.</param>
+	/// <param name="batchEventCount">Event count of the entire append, including other chunks.</param>
+	/// <param name="appendKind">Zero for ordinary append; one for transactional outbox staging.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <param name="scope">
 	/// The tenant scope. The event store is a <strong>keyed</strong> tenant table, so every inserted
@@ -44,6 +47,9 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 	/// <param name="table">The event store table name. Default: "EventStoreEvents".</param>
 	public InsertEventsBatchRequest(
 		IReadOnlyList<EventInsertRow> rows,
+		long batchFirstPosition,
+		int batchEventCount,
+		byte appendKind,
 		IDbTransaction? transaction,
 		TenantScope scope,
 		CancellationToken cancellationToken,
@@ -63,6 +69,9 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 
 		var valuesBuilder = new StringBuilder();
 		var parameters = new SqlServerParameterSet();
+		parameters.Add("@BatchFirstPosition", batchFirstPosition);
+		parameters.Add("@BatchEventCount", batchEventCount);
+		parameters.Add("@AppendKind", appendKind, DbType.Byte);
 
 		// The event store is a KEYED tenant table: every row carries a non-null tenant term, so the
 		// tenant column and parameter are ALWAYS emitted — routing through KeyedTenantPartition makes an
@@ -100,6 +109,7 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 				.Append(",@Version").Append(p)
 				.Append(",@Timestamp").Append(p)
 				.Append(tenantValue)
+				.Append(",@BatchFirstPosition,@BatchEventCount,@AppendKind")
 				.Append(')');
 
 			parameters.Add("@Position" + p, row.Position);
@@ -115,7 +125,7 @@ internal sealed class InsertEventsBatchRequest : DataRequestBase<IDbConnection, 
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		var sql = $"""
-			INSERT INTO {qualifiedTable} (Position, EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp{tenantColumn})
+			INSERT INTO {qualifiedTable} (Position, EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp{tenantColumn}, BatchFirstPosition, BatchEventCount, AppendKind)
 			VALUES {valuesBuilder}
 			""";
 #pragma warning restore CA2100

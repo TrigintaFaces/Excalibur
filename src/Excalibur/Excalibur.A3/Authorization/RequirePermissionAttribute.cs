@@ -17,6 +17,11 @@ namespace Excalibur.A3.Authorization;
 /// public class DeleteUserCommand : IDispatchAction { }
 /// </code>
 /// <para>
+/// To check the permission against one resource rather than the action as a whole, implement
+/// <see cref="IAuthorizationResource"/> on the message; every permission it declares is then checked against the
+/// resource it names.
+/// </para>
+/// <para>
 /// For complex authorization with custom requirements, use <see cref="IRequireCustomAuthorization"/> instead.
 /// </para>
 /// </remarks>
@@ -34,22 +39,6 @@ public sealed class RequirePermissionAttribute : Attribute
 	/// </summary>
 	/// <value>An array of resource type names, or <see langword="null"/> if not specified.</value>
 	public string[]? ResourceTypes { get; init; }
-
-	/// <summary>
-	/// Gets or sets the property name containing the resource ID.
-	/// When specified, the middleware will extract the value from this property using reflection.
-	/// </summary>
-	/// <value>The property name to extract the resource ID from, or <see langword="null"/> if not specified.</value>
-	/// <example>
-	/// <code>
-	/// [RequirePermission("orders.update", ResourceIdProperty = nameof(OrderId))]
-	/// public class UpdateOrderCommand : IDispatchAction
-	/// {
-	///     public Guid OrderId { get; set; }
-	/// }
-	/// </code>
-	/// </example>
-	public string? ResourceIdProperty { get; init; }
 
 	/// <summary>
 	/// Gets or sets a condition expression that must evaluate to <see langword="true"/> for authorization to succeed.

@@ -9,7 +9,7 @@ using Excalibur.Outbox.Postgres;
 namespace Excalibur.Data.Tests.Postgres.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="IPostgresOutboxBuilder"/> argument validation.
+/// Unit tests for <see cref="PostgresOutboxBuilder"/> argument validation.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]

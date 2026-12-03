@@ -251,6 +251,12 @@ internal static class JobsEventId
 	/// <summary>Unexpected error in snapshot creation job.</summary>
 	public const int SnapshotCreationJobFailed = 147804;
 
+	/// <summary>One aggregate failed during the snapshot creation job; the batch continued.</summary>
+	public const int SnapshotCreationAggregateFailed = 147805;
+
+	/// <summary>Snapshot creation job finished with one or more aggregates failed.</summary>
+	public const int SnapshotCreationJobCompletedWithFailures = 147806;
+
 	// ========================================
 	// 147810-147819: Projection Rebuild Job
 	// ========================================

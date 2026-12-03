@@ -34,7 +34,7 @@ public sealed class EventNotificationBrokerShould
 			scopeFactory,
 			Options.Create(_options),
 			NullLogger<EventNotificationBroker>.Instance,
-			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), timeProvider);
+			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), timeProvider, dispatchers: TestNotificationDispatchers.All);
 	}
 
 	private static EventNotificationContext CreateContext() =>

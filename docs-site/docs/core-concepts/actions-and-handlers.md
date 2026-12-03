@@ -78,12 +78,17 @@ public record ProcessPaymentAction : IDispatchAction
 
 Handlers contain the business logic that processes actions.
 
+`HandleAsync` returns `ValueTask` (or `ValueTask<TResult>`), so a handler that completes synchronously allocates
+nothing for its return value. Write it as an `async` method, or return `ValueTask.CompletedTask` /
+`ValueTask.FromResult(value)` when no `await` is needed. Await the returned value once, and call `.AsTask()` if you
+need to store it or combine it with `Task.WhenAll`.
+
 ### Action Handler Without Return
 
 ```csharp ignore
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IOrderRepository _repository;
     private readonly ILogger<CreateOrderHandler> _logger;
@@ -96,8 +101,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
         _logger = logger;
     }
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         _logger.LogInformation("Creating order for customer {CustomerId}", action.CustomerId);
@@ -121,7 +127,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 ### Action Handler With Return
 
 ```csharp
-public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
     private readonly IOrderRepository _repository;
 
@@ -130,8 +136,9 @@ public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
         _repository = repository;
     }
 
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
         GetOrderAction action,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = await _repository.GetByIdAsync(action.OrderId, cancellationToken);
@@ -231,20 +238,20 @@ public class OrderService
 
 ## Nested Dispatch (Child Context)
 
-When dispatching from within a handler, call `DispatchAsync` — it automatically propagates context by dispatching a child message:
+When dispatching from within a handler, pass `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`). The follow-up is a child of the message being handled. A `DispatchAsync(message, ct)` with no context starts a new root on a default host; see [how `DispatchAsync` behaves by context](../handlers.md#how-dispatchasync-behaves-by-context):
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IDispatcher _dispatcher;
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Create the order...
 
         // Dispatch a child action - context is propagated automatically
         var notifyAction = new NotifyOrderCreatedAction(orderId);
-        await _dispatcher.DispatchAsync(notifyAction, ct);
+        await _dispatcher.DispatchAsync(notifyAction, context.CreateChildContext(), ct);
     }
 }
 ```
@@ -268,10 +275,11 @@ needs to serialize it.
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreatedEvent(Guid OrderId, string CustomerId) : IDispatchEvent;
 
-public class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
+public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // React to the event
@@ -282,26 +290,31 @@ public class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 Multiple handlers can subscribe to the same event, and every one of them is invoked:
 
 ```csharp
-public class SendEmailOnOrderCreated : IEventHandler<OrderCreatedEvent>
+public sealed class SendEmailOnOrderCreated : IEventHandler<OrderCreatedEvent>
 {
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         // send the confirmation email
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
-public class UpdateInventoryOnOrderCreated : IEventHandler<OrderCreatedEvent>
+public sealed class UpdateInventoryOnOrderCreated : IEventHandler<OrderCreatedEvent>
 {
-    public Task HandleAsync(OrderCreatedEvent @event, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken cancellationToken)
     {
         // decrement stock
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
 
 Handlers run independently: one failing does not stop the others.
+
+A handler registered for an event type also receives every event assignable to it. An
+`IEventHandler<OrderEvent>` receives `OrderShipped : OrderEvent`, and an `IEventHandler<IAuditable>` receives every
+event implementing `IAuditable`. Handlers for the most-derived event type run first; among event types at the
+same depth, a base class runs before an interface and the rest run in type-name order. A handler for a derived type never receives its base type.
 
 ## Error Handling
 
@@ -310,9 +323,9 @@ Handlers can throw exceptions or return error results:
 ### Using Exceptions (Recommended)
 
 ```csharp
-public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
-    public async Task<Order> HandleAsync(GetOrderAction action, CancellationToken ct)
+    public async ValueTask<Order> HandleAsync(GetOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = await _repository.GetByIdAsync(action.OrderId, ct);
 
@@ -350,11 +363,7 @@ services.AddDispatch(dispatch =>
 
 ## Handler Interface Hierarchy
 
-Dispatch provides two tiers of handler interfaces:
-
-### Recommended: Specialized Handlers
-
-For 90% of use cases, use the specialized handlers that return your business types directly:
+Dispatch provides specialized handler interfaces that return your business types directly:
 
 | Interface | Returns | Framework Wraps To |
 |-----------|---------|-------------------|
@@ -367,59 +376,6 @@ For 90% of use cases, use the specialized handlers that return your business typ
 - Clean handler code with no framework abstractions
 - Framework wraps results automatically
 - Exceptions converted to failures by middleware
-
-### Advanced: IDispatchHandler
-
-For scenarios requiring direct control over `IMessageResult`, use `IDispatchHandler<TMessage>`:
-
-```csharp
-public record GetOrderAction(Guid OrderId) : IDispatchMessage;
-
-public class GetOrderHandler : IDispatchHandler<GetOrderAction>
-{
-    private readonly IOrderRepository _repository;
-
-    public GetOrderHandler(IOrderRepository repository)
-    {
-        _repository = repository;
-    }
-
-    public async Task<IMessageResult> HandleAsync(
-        GetOrderAction action,
-        IMessageContext context,
-        CancellationToken ct)
-    {
-        var order = await _repository.GetByIdAsync(action.OrderId, ct);
-
-        if (order is null)
-        {
-            return MessageResult.Failed(
-                MessageProblemDetails.NotFound(
-                    $"Order with ID {action.OrderId} was not found"));
-        }
-
-        return MessageResult.Success(order);
-    }
-}
-```
-
-### When to Use IDispatchHandler
-
-Use `IDispatchHandler` only when you need capabilities not available with specialized handlers:
-
-| Capability | `IActionHandler` | `IDispatchHandler` |
-|------------|------------------|-------------------|
-| Return `MessageResult.SuccessFromCache()` | ❌ | ✅ |
-| Set `Disposition` on result | ❌ | ✅ |
-| Set `ValidationResult` on success | ❌ | ✅ |
-| Set `AuthorizationResult` on success | ❌ | ✅ |
-| Return failure without throwing exception | ❌ | ✅ |
-| Access `IMessageContext` in handler | ❌ | ✅ |
-
-:::tip When in doubt, use specialized handlers
-
-Start with `IActionHandler` or `IEventHandler`. Only switch to `IDispatchHandler` if you need the advanced capabilities above.
-:::
 
 ## What's Next
 

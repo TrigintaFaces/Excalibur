@@ -63,7 +63,7 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 		string fenceScope,
 		CancellationToken cancellationToken)
 		: this(tableName, batchSize, commandTimeout, leaseTimeoutSeconds, processorId, fencingToken,
-			fenceTableName, fenceScope, transaction: null, cancellationToken)
+			fenceTableName, fenceScope, transaction: null, partitionOrdered: false, cancellationToken)
 	{
 	}
 
@@ -76,7 +76,7 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 		long? fencingToken,
 		string fenceTableName,
 		string fenceScope,
-		IDbTransaction? transaction, CancellationToken cancellationToken)
+		IDbTransaction? transaction, bool partitionOrdered, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 		ArgumentException.ThrowIfNullOrWhiteSpace(processorId);
@@ -97,7 +97,7 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 		var sql = $"""
 			WITH Claimable AS (
 				SELECT TOP (@BatchSize) *
-				FROM {tableName} WITH (READPAST, UPDLOCK, READCOMMITTEDLOCK)
+				FROM {tableName} o WITH (READPAST, UPDLOCK, READCOMMITTEDLOCK)
 				WHERE Status IN (0, 3, 4) -- Staged, Failed, PartiallyFailed
 					-- Visibility is decided on the SERVER clock, like the lease below and like the
 					-- failure floor that writes NextAttemptAt. Comparing a server-stamped column against
@@ -113,7 +113,16 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 					-- at, and one predicate in this WHERE would be reasoning at 3.33 ms while its
 					-- neighbours reason at 100 ns. Nothing here needs the coarser type.
 					AND (LeasedAt IS NULL OR LeasedAt < DATEADD(SECOND, -@LeaseTimeoutSeconds, TODATETIMEOFFSET(SYSUTCDATETIME(), 0)))
-					AND (@FencingToken IS NULL OR @FencingToken >= ISNULL((SELECT HighWaterToken FROM {fenceTableName} WHERE OutboxTable = @FenceScope), 0))
+					AND (@FencingToken IS NULL OR @FencingToken >= ISNULL((SELECT HighWaterToken FROM {fenceTableName} WHERE OutboxTable = @FenceScope), 0)){(partitionOrdered ? $"""
+
+					-- Head-of-line: not while an earlier undelivered row of the same tenant and key exists.
+					AND (o.PartitionKey IS NULL OR NOT EXISTS (
+						SELECT 1 FROM {tableName} e
+						WHERE e.PartitionKey = o.PartitionKey AND e.TenantId = o.TenantId AND e.Status IN (0, 1, 3, 4)
+						  AND (e.SequenceNumber < o.SequenceNumber
+						    OR (e.SequenceNumber = o.SequenceNumber AND (e.CreatedAt < o.CreatedAt
+						      OR (e.CreatedAt = o.CreatedAt AND e.Id < o.Id))))))
+""" : string.Empty)}
 				-- CreatedAt is the last tiebreak, matching the Postgres and Oracle claims. Without it two
 				-- messages sharing a partition key AND a sequence number come back in an order SQL Server
 				-- does not define, so the ordering a consumer reads in the guarantee contract would hold
@@ -122,6 +131,8 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 			)
 			UPDATE Claimable
 			SET LeasedAt = TODATETIMEOFFSET(SYSUTCDATETIME(), 0), LeasedBy = @ProcessorId,
+				-- Every claim is a delivery, counted in the claim itself so an abandoned claim still counts.
+				DeliveryCount = DeliveryCount + 1,
 				FencingToken = CASE WHEN @FencingToken IS NULL THEN FencingToken ELSE @FencingToken END
 			OUTPUT
 				INSERTED.Id, INSERTED.MessageType, INSERTED.Payload, INSERTED.Headers,
@@ -130,7 +141,7 @@ public sealed class GetUnsentMessagesRequest : DataRequestBase<IDbConnection, IE
 				INSERTED.CorrelationId, INSERTED.CausationId, INSERTED.TenantId, INSERTED.Priority,
 				INSERTED.TargetTransports, INSERTED.IsMultiTransport,
 				INSERTED.PartitionKey, INSERTED.GroupKey, INSERTED.SequenceNumber,
-				INSERTED.LeasedBy AS DispatcherId
+				INSERTED.LeasedBy AS DispatcherId, INSERTED.DeliveryCount
 			""";
 
 		var parameters = new DynamicParameters();
@@ -198,6 +209,9 @@ public sealed class OutboxMessageRow
 
 	/// <summary>Number of retry attempts.</summary>
 	public int RetryCount { get; set; }
+
+	/// <summary>Number of claims taken, including the one that returned this row; 0 outside a claim.</summary>
+	public int DeliveryCount { get; set; }
 
 	/// <summary>Last error message if failed.</summary>
 	public string? LastError { get; set; }

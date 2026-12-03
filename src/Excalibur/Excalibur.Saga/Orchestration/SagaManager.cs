@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using Excalibur.Data;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.Diagnostics;
+using Excalibur.Saga.Telemetry;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -67,28 +68,49 @@ internal sealed partial class SagaManager(ISagaStore sagaStore, IServiceProvider
 		// skip below, which dereferences @event.GetType and would otherwise NRE on a null event.
 		ArgumentNullException.ThrowIfNull(@event);
 
-		var sagaState = await _sagaStore.LoadAsync<TSagaState>(sagaId, cancellationToken).ConfigureAwait(false) ??
-						new TSagaState { SagaId = sagaId };
+        try
+        {
+            var sagaState = await _sagaStore.LoadAsync<TSagaState>(sagaId, cancellationToken).ConfigureAwait(false);
+            var started = sagaState is null;
+            sagaState ??= new TSagaState { SagaId = sagaId };
+            if (started) { SagaLifecycleState.Start(sagaState, serviceProvider); }
 
-		// A saga that was ALREADY completed before this event does not process further events
-		// (SagaState.Completed contract,). Skip at load time without re-persisting -> no
-		// HandleAsync, no SaveAsync, no spurious version bump/overwrite on a finished workflow. The event
-		// that itself completes the saga still proceeds and persists its completion below. Parity with
-		// SagaCoordinator (SagaCoordinator.cs:198).
-		if (sagaState.Completed)
-		{
-			LogSagaAlreadyCompleted(sagaId, @event.GetType().Name);
-			return;
-		}
+    		// A saga that was ALREADY completed before this event does not process further events
+    		// (SagaState.Completed contract,). Skip at load time without re-persisting -> no
+    		// HandleAsync, no SaveAsync, no spurious version bump/overwrite on a finished workflow. The event
+    		// that itself completes the saga still proceeds and persists its completion below. Parity with
+    		// SagaCoordinator (SagaCoordinator.cs:198).
+    		if (sagaState.Completed)
+    		{
+    			LogSagaAlreadyCompleted(sagaId, @event.GetType().Name);
+    			return;
+    		}
 
-		var saga = ActivatorUtilities.CreateInstance<TSaga>(serviceProvider, sagaState);
+    		var saga = ActivatorUtilities.CreateInstance<TSaga>(serviceProvider, sagaState);
 
-		await saga.HandleAsync(@event, cancellationToken).ConfigureAwait(false);
+    		// The save the step runner and a compensation pass ask for while the handler is still running.
+    		saga.StateCheckpoint = token => _sagaStore.SaveAsync(sagaState, token);
 
-		// Store-owns-increment (optimistic concurrency,): SagaState.Version is the loaded token; the
-		// store atomically compares it and persists the bump (throws ConcurrencyException on mismatch, writes the
-		// new version back). No caller version arithmetic -- do NOT re-load to check here, that creates a TOCTOU race.
-		await _sagaStore.SaveAsync(sagaState, cancellationToken).ConfigureAwait(false);
+            using (SagaHandlerTelemetry.MeasureHandler(typeof(TSaga).Name))
+            {
+                await saga.HandleAsync(@event, cancellationToken).ConfigureAwait(false);
+            }
+
+    		// Store-owns-increment (optimistic concurrency,): SagaState.Version is the loaded token; the
+    		// store atomically compares it and persists the bump (throws ConcurrencyException on mismatch, writes the
+    		// new version back). No caller version arithmetic -- do NOT re-load to check here, that creates a TOCTOU race.
+            var completed = sagaState.Completed;
+            SagaLifecycleState.Complete(sagaState, serviceProvider);
+            var startedAt = sagaState.StartedAt;
+            var completedAt = sagaState.CompletedAt;
+    		await _sagaStore.SaveAsync(sagaState, cancellationToken).ConfigureAwait(false);
+            SagaLifecycleTelemetry.Acknowledged(typeof(TSaga).Name, started, completed, startedAt, completedAt);
+        }
+        catch (Exception error) when (!Excalibur.Saga.Telemetry.SagaHandlerTelemetry.IsCallerCancellation(error, cancellationToken))
+        {
+            SagaHandlerTelemetry.RecordDispatchFailure(typeof(TSaga).Name);
+            throw;
+        }
 	}
 
 #pragma warning restore MA0038

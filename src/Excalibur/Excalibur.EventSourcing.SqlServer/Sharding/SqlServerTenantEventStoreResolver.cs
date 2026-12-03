@@ -10,7 +10,6 @@ using Excalibur.EventSourcing.SqlServer.DependencyInjection;
 using Excalibur.EventSourcing.SqlServer.Requests;
 using MsOptions = Microsoft.Extensions.Options.Options;
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Serialization;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -33,23 +32,12 @@ internal sealed class SqlServerTenantEventStoreResolver : ITenantStoreResolver<I
 	private readonly TenantShardBindingCache _bindings = new();
 	private readonly Func<ShardInfo, ShardReadinessBinding> _bindingFactory;
 	private readonly ILoggerFactory _loggerFactory;
-	private readonly ISerializer? _serializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly ITenantContext _tenantContext;
-
-	/// <summary>
-	/// The host's optional source-generated event type-info resolver, applied to every per-shard store
-	/// this resolver builds so a sharded host is reflection-free on the same terms as a single-shard one.
-	/// </summary>
-	private readonly System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? _eventTypeInfoResolver;
 
 	internal SqlServerTenantEventStoreResolver(
 		ITenantShardMap shardMap,
 		ILoggerFactory loggerFactory,
-		ISerializer? serializer,
-		IPayloadSerializer? payloadSerializer,
-		ITenantContext tenantContext,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null)
+		ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(shardMap);
 		ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -58,10 +46,7 @@ internal sealed class SqlServerTenantEventStoreResolver : ITenantStoreResolver<I
 		_shardMap = shardMap;
 		_bindingFactory = CreateBinding;
 		_loggerFactory = loggerFactory;
-		_serializer = serializer;
-		_payloadSerializer = payloadSerializer;
 		_tenantContext = tenantContext;
-		_eventTypeInfoResolver = eventTypeInfoResolver;
 	}
 
 	/// <inheritdoc />
@@ -94,14 +79,13 @@ internal sealed class SqlServerTenantEventStoreResolver : ITenantStoreResolver<I
 
 		var reader = new SqlServerGlobalStreamQuery(() => new SqlConnection(connectionString),
 			MsOptions.Create(new SqlServerEventSourcingOptions { EventStoreSchema = schema, EventStoreTable = "EventStoreEvents" }));
-		var store = new SqlServerEventStore(
+		// ShardInfo declares this endpoint as the shard's primary. Every operation owns a fresh
+		// closed connection to that captured endpoint, including independent authoritative reads.
+		var store = SqlServerEventStore.CreateWithOwnedPrimaryConnectionFactory(
 				() => new SqlConnection(connectionString),
 				_loggerFactory.CreateLogger<SqlServerEventStore>(),
 				tenantContext: _tenantContext,
-				internalSerializer: _serializer,
-				payloadSerializer: _payloadSerializer,
-				schema: schema,
-				eventTypeInfoResolver: _eventTypeInfoResolver);
+				schema: schema);
 
 		return resources.Complete(store, async token =>
 		{

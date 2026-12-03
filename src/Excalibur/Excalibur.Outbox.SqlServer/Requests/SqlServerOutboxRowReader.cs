@@ -34,5 +34,6 @@ internal static class SqlServerOutboxRowReader
 		GroupKey = StaticDbValue.String(reader, 19),
 		SequenceNumber = StaticDbValue.Int64(reader, 20),
 		DispatcherId = includeDispatcher ? StaticDbValue.String(reader, 21) : null,
+		DeliveryCount = includeDispatcher ? StaticDbValue.Int32(reader, 22) : 0,
 	};
 }

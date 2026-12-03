@@ -136,6 +136,56 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 	/// <param name="BoundSubscriptionName">The name the host bound its roster under.</param>
 	/// <param name="ReadPositions">Every global-stream position the host read from, in order.</param>
 	private sealed record HostRun(string BoundSubscriptionName, IReadOnlyList<long> ReadPositions);
+	/// <summary>
+	/// THE ARM THIS DEFECT WAS FILED FOR: two hosts over two DIFFERENT state types must not share a
+	/// subscription.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Every other arm in this file uses ONE state type. The sibling arm above asserts that two hosts over
+	/// one state type stay distinct when their CONFIGURED names differ — a different property, and one a
+	/// consumer who configures nothing never reaches. The defect was specifically that
+	/// <c>ProjectionName</c> defaults to a single shared literal, so registering the host for two state
+	/// types with no configuration yielded two subscriptions on one name and one checkpoint row: the first
+	/// to advance won, the other was superseded and stood down permanently, and its projection was never
+	/// built.
+	/// </para>
+	/// <para>
+	/// The fallback arm above already explains in its own words that the state type is the distinguisher
+	/// "otherwise two hosts over different state types share one cursor" — but it never exercised two
+	/// types, so the property was named in a rationale and asserted nowhere. Correct by construction is
+	/// one refactor away from regressing, and every existing arm here would have stayed green.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task KeepTwoHostsOverDifferentStateTypesOnDistinctSubscriptionsWithNoConfiguration()
+	{
+		var checkpoints = new InMemorySubscriptionCheckpointStore();
+
+		// NO configured name on either: this is the default path, which is the one that collided.
+		var orders = await RunHostAsync<GlobalStreamTestState>(checkpoints);
+		var invoices = await RunHostAsync<SecondProjectionState>(checkpoints);
+
+		orders.BoundSubscriptionName.ShouldNotBe(
+			invoices.BoundSubscriptionName,
+			"two hosts over different state types must bind different subscriptions when neither is "
+			+ "configured. Sharing one name makes them share one checkpoint row, and the compare-and-set "
+			+ $"then supersedes one of them permanently. Both bound '{orders.BoundSubscriptionName}'.");
+
+		orders.BoundSubscriptionName
+			.Contains(typeof(GlobalStreamTestState).FullName!, StringComparison.Ordinal)
+			.ShouldBeTrue(
+				"and each name must carry its own state type, not merely differ by some other means — "
+				+ "otherwise the distinguisher is incidental and a rename elsewhere could collapse them. "
+				+ "Bound name was " + orders.BoundSubscriptionName);
+
+		invoices.BoundSubscriptionName
+			.Contains(typeof(SecondProjectionState).FullName!, StringComparison.Ordinal)
+			.ShouldBeTrue("the same must hold for the second type. Bound name was " + invoices.BoundSubscriptionName);
+	}
+
+
+
 
 	/// <summary>
 	/// Starts a host over the supplied store, lets it bind (and checkpoint, when an event is supplied),
@@ -145,15 +195,16 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 	/// <param name="projectionName">The configured projection name, or null to leave the default.</param>
 	/// <param name="firstBatchEvent">An event to serve on the first read, or null for an empty stream.</param>
 	/// <returns>The subscription name bound and the positions read.</returns>
-	private static async Task<HostRun> RunHostAsync(
+	private static async Task<HostRun> RunHostAsync<TState>(
 		ISubscriptionCheckpointStore checkpoints,
 		string? projectionName = null,
 		StoredEvent? firstBatchEvent = null)
+		where TState : class, new()
 	{
 		var recording = new RecordingCheckpointStore(checkpoints);
 		var readPositions = new List<long>();
 		var query = A.Fake<IGlobalStreamQuery>();
-		var projection = A.Fake<IGlobalStreamProjection<GlobalStreamTestState>>();
+		var projection = A.Fake<IGlobalStreamProjection<TState>>();
 		var serializer = A.Fake<IEventSerializer>();
 		var domainEvent = A.Fake<IDomainEvent>();
 
@@ -168,21 +219,21 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 
 				if (firstBatchEvent is null || served)
 				{
-					return new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					return new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 				}
 
 				served = true;
-				return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { firstBatchEvent });
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { firstBatchEvent }).AtTheirPositions());
 			});
 
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(IDomainEvent));
 		A.CallTo(() => serializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(domainEvent);
-		A.CallTo(() => projection.ApplyAsync(domainEvent, A<GlobalStreamTestState>._, A<CancellationToken>._))
+		A.CallTo(() => projection.ApplyAsync(domainEvent, A<TState>._, A<CancellationToken>._))
 			.Returns(Task.CompletedTask);
 
 		var services = new ServiceCollection();
 		_ = services.AddSingleton(query);
-		_ = services.AddSingleton(projection);
+		_ = services.AddSingleton<IGlobalStreamProjection<TState>>(projection);
 		_ = services.AddSingleton<ISubscriptionCheckpointStore>(recording);
 		await using var provider = services.BuildServiceProvider();
 
@@ -197,11 +248,11 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 			options.ProjectionName = projectionName;
 		}
 
-		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
+		var host = new GlobalStreamProjectionHost<TState>(
 			provider.GetRequiredService<IServiceScopeFactory>(),
 			serializer,
 			Options.Create(options),
-			NullLogger<GlobalStreamProjectionHost<GlobalStreamTestState>>.Instance,
+			NullLogger<GlobalStreamProjectionHost<TState>>.Instance,
 			provider);
 
 		using var cts = new CancellationTokenSource();
@@ -277,7 +328,7 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 			SharedConfiguredName, [Member(AsyncHostedProjectionKey)], CancellationToken.None);
 
 		// The global-stream host is configured with the very same name.
-		var run = await RunHostAsync(checkpoints, SharedConfiguredName);
+		var run = await RunHostAsync<GlobalStreamTestState>(checkpoints, SharedConfiguredName);
 
 		// The asynchronous host re-reads its roster, as it does on every binding cycle.
 		var asyncRoster = await checkpoints.BindSubscriptionAsync(
@@ -315,8 +366,8 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 	{
 		var checkpoints = new InMemorySubscriptionCheckpointStore();
 
-		var alpha = await RunHostAsync(checkpoints, "orders-alpha");
-		var beta = await RunHostAsync(checkpoints, "orders-beta");
+		var alpha = await RunHostAsync<GlobalStreamTestState>(checkpoints, "orders-alpha");
+		var beta = await RunHostAsync<GlobalStreamTestState>(checkpoints, "orders-beta");
 
 		alpha.BoundSubscriptionName.ShouldNotBe(
 			beta.BoundSubscriptionName,
@@ -351,7 +402,7 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 	{
 		var checkpoints = new InMemorySubscriptionCheckpointStore();
 
-		var run = await RunHostAsync(checkpoints, configured);
+		var run = await RunHostAsync<GlobalStreamTestState>(checkpoints, configured);
 
 		// Ordinal, matching how a subscription name is compared in storage.
 		run.BoundSubscriptionName
@@ -397,15 +448,15 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 		var committed = new StoredEvent(
 			"evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow)
 		{
-			GlobalPosition = 500,
+			GlobalPosition = 1,
 		};
 
-		var first = await RunHostAsync(checkpoints, SharedConfiguredName, committed);
+		var first = await RunHostAsync<GlobalStreamTestState>(checkpoints, SharedConfiguredName, committed);
 		var subscription = first.BoundSubscriptionName;
 
 		(await checkpoints.GetCheckpointAsync(subscription, projectionKey, CancellationToken.None))
 			.ShouldBe(
-				500,
+				1,
 				"the host must advance the cursor under the SAME pair it bound its member with. A cursor "
 				+ "derived any other way is an orphan: read as absent, advanced by nobody else, and left "
 				+ "behind by a release that nonetheless reports success.");
@@ -417,7 +468,7 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 			.ShouldBeNull("the release must clear the cursor, not just the member row.");
 
 		// The consequence a consumer actually depends on: the next start folds from the beginning.
-		var second = await RunHostAsync(checkpoints, SharedConfiguredName);
+		var second = await RunHostAsync<GlobalStreamTestState>(checkpoints, SharedConfiguredName);
 
 		second.ReadPositions.ShouldNotBeEmpty();
 		second.ReadPositions[0].ShouldBe(
@@ -442,10 +493,10 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 		var committed = new StoredEvent(
 			"evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow)
 		{
-			GlobalPosition = 500,
+			GlobalPosition = 1,
 		};
 
-		var run = await RunHostAsync(checkpoints, SharedConfiguredName, committed);
+		var run = await RunHostAsync<GlobalStreamTestState>(checkpoints, SharedConfiguredName, committed);
 		var subscription = run.BoundSubscriptionName;
 
 		_ = await checkpoints.BindSubscriptionAsync(
@@ -458,4 +509,18 @@ public sealed class GlobalStreamProjectionHostSubscriptionKeyingShould
 		(await checkpoints.GetCheckpointAsync(subscription, "Sibling.Projection", CancellationToken.None))
 			.ShouldBe(77, "releasing one member must not reset the subscription's other cursors.");
 	}
+}
+
+/// <summary>
+/// A second projection state, top-level so a fake of <c>IGlobalStreamProjection&lt;T&gt;</c> can be
+/// proxied over it.
+/// </summary>
+/// <remarks>
+/// Deliberately NOT nested. Castle cannot proxy a generic interface closed over a type it cannot see, and
+/// a nested type's accessibility is governed by its container — so a nested one fails FAKE CREATION rather
+/// than the assertion, which is how this arm first went red for a reason unrelated to the defect.
+/// </remarks>
+public sealed class SecondProjectionState
+{
+	public long Position { get; set; }
 }

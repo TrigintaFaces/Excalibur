@@ -63,7 +63,61 @@ metadata have their own retention policies; a stream of fresh keys can still gro
 those populations. Fresh-key writer benchmarks therefore require separate
 resource-growth classification rather than a stationary latency claim.
 
-## Verified observations — October 18, 2026
+## Current verification and historical evidence
+
+The November 22, 2026 retrospective audit reran the owning caching suite:
+247 Release tests passed, including ten adaptive-history cases. The durable
+`tests/harnesses/AdaptiveTtlHistoryAotProbe` also published and executed as a
+Windows x64 NativeAOT application with warnings treated as errors. It checked
+100,000 public payload reads, strategy contexts and feedback, minute-window expiry,
+backward-clock handling, and lifetime hit rates with a deliberate miss.
+
+The native probe isolates history expiration from idle metadata cleanup using
+inert wrapper timers; the backing cache retains its own expiration clock. It is
+a behavioral check, not a performance measurement or certification of all cache
+providers. Its README contains the publish/run commands.
+
+The earlier raw access-history benchmark and allocation receipts cited below
+were not recovered in the archives checked during this audit. Their dated numbers
+remain historical reported observations and have not been independently
+revalidated against the current source. The fresh managed/native checks do not
+reestablish the earlier allocation saving or latency measurements.
+
+### Replacement measurements — November 22, 2026
+
+All ten original fixed-population HostProcess cases completed on .NET 10.0.15,
+SDK 10.0.404 and BenchmarkDotNet 0.15.8 on Windows x64. The benchmark methods,
+declared jobs and iteration settings were unchanged. These are new observations,
+not matched comparisons with the October measurements.
+
+| Method | Cache size 100, mean | Cache size 1,000, mean | Allocated per invocation |
+|---|---:|---:|---:|
+| CacheHit | 134.2 ns | 135.3 ns | 280 B |
+| CacheMiss | 122.7 ns | 122.8 ns | 64 B |
+| SyncGet | 120.7 ns | 121.1 ns | 64 B |
+| ConcurrentReads10 | 1.5011 μs | 1.4563 μs | 2,480 B |
+| MixedOperations | 3.1789 μs | 3.1245 μs | 6,016 B |
+
+A separate finite comparison used the current runtime, dependencies, strategy and
+benchmark host in both arms. Only the baseline caching assembly substituted the
+pre-aggregation `AdaptiveTtlCache.cs` source from revision
+`2dd66bb9b969e861270a00ba50f4f8f694b24936`. Two ABBA blocks ran eight fresh
+processes, each with populations 100 then 1,000, 1,000 warmups and 100,000 measured
+calls. Every task completed synchronously and every returned payload was checked.
+Runtime manifests and loaded-assembly hashes verified isolation.
+
+All 16 predeclared within-block/size comparisons saved at least **41.617
+current-thread allocated bytes per call**. Elapsed ratios ranged from 0.917 to
+1.067; none crossed the predeclared 10% investigation threshold. This amortizes
+queue growth over a fixed number of calls, excludes background-thread allocation,
+and does not establish steady-state latency improvement. It is a new
+source-isolated comparison, not recovery of the historical binaries or result.
+
+Reproduction controls live in `tests/harnesses/AdaptiveTtlAllocationProbe`, which is
+the provenance for this observation: run it to obtain the comparison rather than
+relying on a recorded figure.
+
+## Historical observations — October 18, 2026
 
 Original `AdaptiveTtlBenchmarks` HostProcess jobs on .NET 10.0.12,
 BenchmarkDotNet 0.15.8, Release, with unchanged adaptive iteration settings and
@@ -101,9 +155,9 @@ not establish steady-state latency improvement.
 
 Access-history epoch behavior verification includes 226 passing caching tests and an executed
 win-x64 NativeAOT public-path probe with 100,000 fixed-key reads. The native probe
-verifies behavior, not the table's timing. Evidence and preserved failed attempts
-are under
-`artifacts/benchmarks/full-refresh-20261015/hot-current-controls/adaptive-history-r1/`.
+verifies behavior, not the table's timing. The probe is
+`tests/harnesses/AdaptiveTtlHistoryAotProbe`; its README carries the publish-and-run
+commands, so you can reproduce the run rather than take the figure on trust.
 The broader benchmark campaign remains incomplete. The bounded-strategy follow-up
 below has a separate source epoch and verification scope.
 
@@ -185,6 +239,6 @@ resource-growth disposition: finite behavior passed, but original adaptive
 steady-state benchmark timing is unavailable under the campaign's resource bounds.
 Workloads and production retention were not changed to obtain a measured pass.
 
-Evidence and preserved failed attempts are under
-`artifacts/benchmarks/full-refresh-20261015/hot-current-controls/adaptive-key-tracking-r1/`.
+The allocation diagnostic is `tests/harnesses/AdaptiveTtlAllocationProbe`; its README
+carries the commands to reproduce it, including the source-isolated comparison.
 The full benchmark campaign and release validation remain incomplete.

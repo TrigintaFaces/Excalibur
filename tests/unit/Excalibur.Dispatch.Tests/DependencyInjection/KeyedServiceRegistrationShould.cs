@@ -139,7 +139,7 @@ public sealed class KeyedServiceRegistrationShould
 
 	public sealed class KeyedTestCommandHandler : IActionHandler<KeyedTestCommand>
 	{
-		public Task HandleAsync(KeyedTestCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(KeyedTestCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	#endregion

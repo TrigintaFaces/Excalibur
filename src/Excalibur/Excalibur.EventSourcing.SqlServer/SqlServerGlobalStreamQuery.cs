@@ -66,7 +66,7 @@ internal sealed class SqlServerGlobalStreamQuery : IGlobalStreamQuery, IProjecti
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -94,24 +94,25 @@ internal sealed class SqlServerGlobalStreamQuery : IGlobalStreamQuery, IProjecti
 		// as a decorator by this provider's registration. It is one correctness rule over an interface
 		// with several implementations, and a copy per provider is how the next provider comes to lack
 		// it. Do not reintroduce it here.
-		var result = new List<StoredEvent>();
+		var result = new List<PositionedEvent>();
 		while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
 		{
-			result.Add(new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
+			var rowPosition = rows.GetInt64(8);
+			result.Add(new PositionedEvent(rowPosition, new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
 				await rows.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(4), await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(5),
 				rows.GetInt64(6), (DateTimeOffset)rows.GetValue(7))
 			{
-				GlobalPosition = rows.GetInt64(8),
+				GlobalPosition = rowPosition,
 				ArchivedAt = await rows.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false) ? null : (DateTimeOffset)rows.GetValue(9),
 				TenantId = rows.GetString(10),
-			});
+			}));
 		}
 
 		return result.AsReadOnlyList();
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -143,17 +144,18 @@ internal sealed class SqlServerGlobalStreamQuery : IGlobalStreamQuery, IProjecti
 		// information about whether a transaction is in flight. A caller that advances a high-water
 		// mark from this read is exposed to the same skip ReadAllAsync now defends against. Tracked;
 		// do not assume parity with the unfiltered read.
-		var result = new List<StoredEvent>();
+		var result = new List<PositionedEvent>();
 		while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
 		{
-			result.Add(new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
+			var rowPosition = rows.GetInt64(8);
+			result.Add(new PositionedEvent(rowPosition, new StoredEvent(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
 				await rows.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(4), await rows.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])rows.GetValue(5),
 				rows.GetInt64(6), (DateTimeOffset)rows.GetValue(7))
 			{
-				GlobalPosition = rows.GetInt64(8),
+				GlobalPosition = rowPosition,
 				ArchivedAt = await rows.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false) ? null : (DateTimeOffset)rows.GetValue(9),
 				TenantId = rows.GetString(10),
-			});
+			}));
 		}
 
 		return result.AsReadOnlyList();

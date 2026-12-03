@@ -7,6 +7,8 @@ using Excalibur.Outbox.Marten;
 using global::Marten;
 
 using Microsoft.Extensions.Logging.Abstractions;
+
+using Npgsql;
 using Microsoft.Extensions.Options;
 
 using Shouldly;
@@ -58,7 +60,7 @@ public sealed class MartenOutboxClaimClockSkewShould
 
 	public MartenOutboxClaimClockSkewShould(PostgresOutboxStoreContainerFixture fixture) => _fixture = fixture;
 
-	private MartenOutboxStore NewStore(TimeProvider? clock = null, TimeSpan? claimTimeout = null)
+	private MartenOutboxStore NewStore(TimeProvider? clock = null, TimeSpan? claimTimeout = null, int floorSeconds = 30)
 	{
 		var documentStore = sharedDocumentStore ??= DocumentStore.For(opts =>
 		{
@@ -72,6 +74,7 @@ public sealed class MartenOutboxClaimClockSkewShould
 			ClaimTimeout = claimTimeout ?? ClaimTimeout,
 			ClaimsSchemaName = "marten_outbox_skew",
 			ClaimsTableName = "excalibur_outbox_claims_skew",
+			FailureBackoffFloorSeconds = floorSeconds,
 		};
 
 		return new MartenOutboxStore(
@@ -163,5 +166,60 @@ public sealed class MartenOutboxClaimClockSkewShould
 
 		var afterSettle = await ClaimAsync(store).ConfigureAwait(false);
 		afterSettle.ShouldNotContain(message.Id, "a sent message is terminal and never re-claimed");
+	}
+
+	/// <summary>
+	/// SAFETY. A retry delay requested by a dispatcher whose clock runs an hour ahead is measured on the
+	/// database's clock: the message is retryable after the requested delay, not an hour later.
+	/// </summary>
+	[Fact]
+	public async Task ARetryDelayFromAClockRunningAhead_IsMeasuredOnTheDatabaseClock()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("retry scheduling on the server clock is a delivery-liveness control — never skipped");
+
+		var clock = new SkewedClock(TimeSpan.FromHours(1));
+		var store = NewStore(clock, floorSeconds: 1);
+		var remaining = await FailWithRequestedDelayAsync(store, clock, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+		remaining.ShouldBeLessThan(15,
+			"the requested five-second delay must be applied on clock_timestamp(); a value near 3600 means the "
+			+ "dispatcher's skewed absolute time was stored as the next attempt");
+		remaining.ShouldBeGreaterThan(0, "the delay itself must still be applied");
+	}
+
+	/// <summary>
+	/// LIVENESS. An un-skewed dispatcher's requested delay is still honoured in full, so the safety arm is not
+	/// passing on a store that drops the requested delay.
+	/// </summary>
+	[Fact]
+	public async Task ARetryDelayFromAnUnskewedClock_IsHonoured()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("never skipped");
+
+		var store = NewStore(TimeProvider.System, floorSeconds: 1);
+		var remaining = await FailWithRequestedDelayAsync(store, TimeProvider.System, TimeSpan.FromSeconds(120)).ConfigureAwait(false);
+
+		remaining.ShouldBeGreaterThan(110, "the requested two-minute delay must not be shortened to the floor");
+		remaining.ShouldBeLessThan(130);
+	}
+
+	private async Task<double> FailWithRequestedDelayAsync(MartenOutboxStore store, TimeProvider clock, TimeSpan delay)
+	{
+		var message = new OutboundMessage("test.message", [9], "dest");
+		await store.StageMessageAsync(message, CancellationToken.None).ConfigureAwait(false);
+		var claimed = (await store.GetUnsentMessagesAsync(20, CancellationToken.None).ConfigureAwait(false))
+			.Single(m => m.Id == message.Id);
+
+		var outcome = await store.MarkFailedWithBackoffAsync(
+			message.Id, "boom", 1, clock.GetUtcNow() + delay, claimed.DispatcherId!, CancellationToken.None).ConfigureAwait(false);
+		outcome.ShouldBe(OutboxCompletionOutcome.Applied);
+
+		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = new NpgsqlCommand(
+			"SELECT EXTRACT(EPOCH FROM next_attempt_at - clock_timestamp())::float8 FROM marten_outbox_skew.excalibur_outbox_claims_skew WHERE message_id = @Id",
+			connection);
+		command.Parameters.AddWithValue("Id", message.Id);
+		return (double)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
 	}
 }

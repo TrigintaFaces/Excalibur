@@ -20,9 +20,6 @@ public sealed class ErasureOptionsShould
         options.MinimumGracePeriod.ShouldBe(TimeSpan.FromHours(1));
         options.MaximumGracePeriod.ShouldBe(TimeSpan.FromDays(30));
         options.EnableAutoDiscovery.ShouldBeTrue();
-        options.RequireVerification.ShouldBeTrue();
-        options.NotifyOnCompletion.ShouldBeTrue();
-        options.AllowImmediateErasure.ShouldBeFalse();
     }
 
     [Fact]

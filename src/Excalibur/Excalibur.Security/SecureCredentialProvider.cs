@@ -21,10 +21,14 @@ namespace Excalibur.Security;
 /// <remarks> Initializes a new instance of the <see cref="SecureCredentialProvider" /> class. </remarks>
 /// <param name="logger"> The logger instance. </param>
 /// <param name="credentialStores"> The list of credential stores to use. </param>
+/// <param name="timeProvider"> The clock that decides when a cached credential expires; <see cref="TimeProvider.System"/> when omitted. </param>
 public sealed partial class SecureCredentialProvider(
 		ILogger<SecureCredentialProvider> logger,
-		IEnumerable<ICredentialStore> credentialStores) : ISecureCredentialProvider, IDisposable
+		IEnumerable<ICredentialStore> credentialStores,
+		TimeProvider? timeProvider = null) : ISecureCredentialProvider, IDisposable
 {
+	private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
 	private static readonly CompositeFormat NoWritableStoresAvailableFormat =
 			CompositeFormat.Parse(Resources.SecureCredentialProvider_NoWritableStoresAvailableFormat);
 
@@ -51,7 +55,7 @@ public sealed partial class SecureCredentialProvider(
 		await _cacheLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			if (_credentialCache.TryGetValue(key, out var cached) && !cached.IsExpired)
+			if (_credentialCache.TryGetValue(key, out var cached) && _timeProvider.GetUtcNow() < cached.ExpiresAt)
 			{
 				LogCredentialRetrievedFromCache(key);
 				return cached.Value;
@@ -304,7 +308,7 @@ public sealed partial class SecureCredentialProvider(
 		await _cacheLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			_credentialCache[key] = new CachedCredential(credential, DateTimeOffset.UtcNow.Add(_cacheExpiration));
+			_credentialCache[key] = new CachedCredential(credential, _timeProvider.GetUtcNow().Add(_cacheExpiration));
 		}
 		finally
 		{
@@ -339,7 +343,5 @@ public sealed partial class SecureCredentialProvider(
 		public SecureString Value { get; } = value;
 
 		public DateTimeOffset ExpiresAt { get; } = expiresAt;
-
-		public bool IsExpired => DateTimeOffset.UtcNow >= ExpiresAt;
 	}
 }

@@ -23,7 +23,7 @@ public sealed class MaterializedViewMetricsShould : IDisposable
 
 	public MaterializedViewMetricsShould()
 	{
-		_metrics = new MaterializedViewMetrics();
+		_metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	public void Dispose()
@@ -269,7 +269,7 @@ public sealed class MaterializedViewMetricsShould : IDisposable
 	public void Dispose_BeIdempotent()
 	{
 		// Arrange
-		using var metrics = new MaterializedViewMetrics();
+		using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act - dispose twice should not throw
 		metrics.Dispose();

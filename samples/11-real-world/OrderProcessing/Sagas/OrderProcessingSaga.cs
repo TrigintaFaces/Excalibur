@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -53,7 +54,7 @@ public sealed class OrderProcessingSaga : IActionHandler<ProcessOrderCommand>
 		_shippingService = shippingService;
 	}
 
-	public async Task HandleAsync(ProcessOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(ProcessOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine();
 		Console.WriteLine($"  ┌─────────────────────────────────────────────────┐");

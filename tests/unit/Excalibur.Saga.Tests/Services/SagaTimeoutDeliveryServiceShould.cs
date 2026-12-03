@@ -177,7 +177,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 		await _timeoutStore.ScheduleTimeoutAsync(timeout, CancellationToken.None);
 
 		A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 		ObserveActualRetirement(timeoutId, deliveredObserved);
 
 		using var cts = new CancellationTokenSource();
@@ -311,7 +311,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 	public async Task NotMarkDelivered_WhenDispatchReturnsFailedResultWithoutThrowing()
 	{
 		// A dispatch can FAIL WITHOUT THROWING. TimeoutMiddleware returns a Succeeded:false result when
-		// TimeoutOptions.ThrowOnTimeout is disabled, and RateLimitingMiddleware returns one when the limit
+		// TimeoutOptions.ThrowOnTimeout is disabled, and a rate-limited or short-circuited pipeline returns one when the limit
 		// is exceeded. The sibling arm above covers only the THROWING case, so this path was unguarded:
 		// the service discarded the result and deleted the row, producing ZERO deliveries plus deletion --
 		// the saga then waits forever for a timeout that no longer exists. That is strictly outside the
@@ -337,7 +337,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 		// Returns normally. Does NOT throw. Succeeded is false.
 		A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Invokes(() => _ = dispatchAttempted.TrySetResult())
-			.Returns(Task.FromResult(MessageResult.Failed("Timed out; ThrowOnTimeout disabled.")));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Failed("Timed out; ThrowOnTimeout disabled.")));
 
 		using var cts = new CancellationTokenSource();
 		var service = new SagaTimeoutDeliveryService(_timeoutStore, _serviceProvider, _logger, _options, _typeRegistry);
@@ -407,7 +407,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 					_ = secondDispatchObserved.TrySetResult();
 				}
 
-				return Task.FromResult(MessageResult.Success());
+				return new ValueTask<IMessageResult>(MessageResult.Success());
 			});
 
 		using var cts = new CancellationTokenSource();
@@ -453,7 +453,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 
 		A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Invokes(() => _ = dispatchObserved.TrySetResult())
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
 		using var cts = new CancellationTokenSource();
 		var service = new SagaTimeoutDeliveryService(_timeoutStore, _serviceProvider, _logger, _options, _typeRegistry);
@@ -563,7 +563,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 		await _timeoutStore.ScheduleTimeoutAsync(timeout, CancellationToken.None);
 
 		A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 		ObserveActualRetirement(timeoutId, deliveredObserved);
 
 		using var cts = new CancellationTokenSource();
@@ -641,7 +641,7 @@ public sealed class SagaTimeoutDeliveryServiceShould : UnitTestBase
 		await _timeoutStore.ScheduleTimeoutAsync(timeout, CancellationToken.None);
 
 		A.CallTo(() => _dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(Task.FromResult(MessageResult.Success()));
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 		ObserveActualRetirement(timeoutId, deliveredObserved);
 
 		using var cts = new CancellationTokenSource();

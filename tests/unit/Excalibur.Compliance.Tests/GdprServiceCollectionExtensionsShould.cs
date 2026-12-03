@@ -55,19 +55,6 @@ public sealed class GdprServiceCollectionExtensionsShould
 	}
 
 	[Fact]
-	public void RegisterDataPortabilityWithOptions()
-	{
-		// Arrange
-		var services = new ServiceCollection();
-
-		// Act
-		services.AddDataPortability(opts => opts.MaxExportSize = 1024 * 1024);
-
-		// Assert
-		services.Any(d => d.ServiceType == typeof(IDataPortabilityService)).ShouldBeTrue();
-	}
-
-	[Fact]
 	public void ThrowWhenServicesIsNull_AddDataPortability()
 	{
 		IServiceCollection? services = null;

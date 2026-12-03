@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
+
 using Excalibur.Data.CosmosDb.Projections;
 using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-
-#pragma warning disable IL2091 // DI registration methods create stores with DynamicallyAccessedMembers-annotated TProjection; consumer types are preserved by the store contract
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -36,7 +36,8 @@ public static class CosmosDbProjectionStoreExtensions
 	/// The action configures the named options instance belonging to <typeparamref name="TProjection"/>, so
 	/// it cannot alter the settings of a projection registered before or after it.
 	/// </remarks>
-	public static IServiceCollection AddCosmosDbProjectionStore<TProjection>(
+	public static IServiceCollection AddCosmosDbProjectionStore<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] TProjection>(
 		this IServiceCollection services,
 		Action<CosmosDbProjectionStoreOptions> configureOptions)
 		where TProjection : class
@@ -72,7 +73,8 @@ public static class CosmosDbProjectionStoreExtensions
 	/// <param name="databaseName">The database name.</param>
 	/// <param name="configureOptions">Optional action to further configure projection store options.</param>
 	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddCosmosDbProjectionStore<TProjection>(
+	public static IServiceCollection AddCosmosDbProjectionStore<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] TProjection>(
 		this IServiceCollection services,
 		string connectionString,
 		string databaseName,
@@ -101,7 +103,8 @@ public static class CosmosDbProjectionStoreExtensions
 	/// <param name="databaseName">The database name.</param>
 	/// <param name="configureOptions">Optional action to further configure projection store options.</param>
 	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddCosmosDbProjectionStore<TProjection>(
+	public static IServiceCollection AddCosmosDbProjectionStore<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] TProjection>(
 		this IServiceCollection services,
 		string accountEndpoint,
 		string accountKey,

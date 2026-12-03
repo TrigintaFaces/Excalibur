@@ -1,5 +1,17 @@
 # Architecture — Excalibur.Saga
 
+## Which event-driven pattern this is
+
+NONE OF THE FOUR. A saga is a PROCESS MANAGER: it CONSUMES events and ISSUES commands to coordinate a
+long-running transaction across services, with compensation rather than rollback. It is a consumer and an
+orchestrator of the four patterns, not an instance of one.
+
+THE DISTINCTION THAT MATTERS TO A CONSUMER: a saga holds state, and that state is the authority for where
+the process has reached. It is NOT event-sourced here -- the state is stored and updated, not folded from a
+stream -- so a consumer cannot reconstruct a saga's history by replaying events, and the state machine's
+transition record is what has to be read instead.
+
+
 > **Guarantee contract for saga state persistence.** This document is the source of truth for *what tenant
 > isolation and concurrency guarantees the saga stores provide, per provider, and how each is achieved*. It is
 > a contributor + integrator reference. Keep it current: any change to a keyed read, a version-gated write, or
@@ -265,6 +277,15 @@ real-infrastructure conformance arm per store remains owed.
   refusal as an instruction to run the re-key procedure, not as a transient fault: it is permanent until the
   documents are migrated, and a retry cannot clear it.
 - **Do not register the all-tenants purge for tenant-facing injection.**
+- **Keep a completed saga for at least its redelivery horizon.** A completed saga's stored state is the only
+  thing that refuses a later start event for the same saga id (`SagaCoordinator.cs`, the `Completed` check
+  after load). The purge deletes that state and leaves no tombstone, so a start event delivered after the
+  purge (a dead-letter replay, an outbox republish) finds no saga, creates fresh state, and runs the completed
+  process again. The automatic cleanup enforces this: with `EnableAutomaticCleanup`, a `SagaRetentionPeriod`
+  shorter than `CompletedSagaDedupWindow` (default 14 days) is refused at startup by `SagaOptionsValidator`
+  (`SagaRetentionDedupWindowShould`). A threshold you pass to `PurgeCompletedBeforeAsync` or
+  `PurgeAllTenantsCompletedBeforeAsync` yourself is not checked: it must be older than your longest
+  redelivery horizon.
 - A saga's tenant is bound at creation. Saving an existing saga under a different tenant is refused, not
   merged — treat that failure as an escalation, not a retry.
 
@@ -327,8 +348,256 @@ control from a denial of creation.
 Version-gated concurrency — no-overwrite and no-resurrect — is enforced separately by the per-provider
 concurrency conformance suites against real containers.
 
+## Compensation guarantee
+
+A saga is a long-running transaction with **compensation rather than rollback**, so what the framework
+guarantees about undoing committed work is part of its contract rather than an implementation detail.
+
+> **C1 — a registered undo for a committed step runs, in reverse order, and the obligation survives a
+> reload.** A step that records an obligation by name is undone by the action registered under that
+> name; the undos run most-recent-first; and the obligation lives in the **persisted** state, so an
+> instance loaded fresh after a crash still owes it.
+
+> **C2 — every owed undo is attempted, and an undo leaves the persisted state only when it succeeded.**
+> One failing undo does not stop the others; the failures are aggregated and thrown only after all have
+> been attempted. After a pass the state owes **exactly the undos that have not yet succeeded**, in their
+> original order, and the coordinator saves that state **even when the pass ends in failure, before the
+> failure propagates**. A redelivery, or a later event that compensates, therefore runs only what is still
+> owed. **An undo is at-least-once, and undos MUST be idempotent:** an undo that succeeded is run again if
+> the process stops, or the save is refused by a version conflict, before the state recording its success
+> is stored. This holds on the ordinary state-only profile; the selected atomic profile does not save on a
+> failed handler, so there a failed pass leaves every obligation owed and every undo is repeated.
+
+> **C3 — the compensated counter increments once per compensation pass that had something to undo, and
+> not at all for a saga that owed nothing.** It counts passes, not actions undone, so two reversed steps
+> are one increment, and a pass that is retried because an undo failed is counted again.
+
+> **C4 — declared steps run in order, a failed step compensates the completed steps in reverse, and a
+> step that did not complete is never compensated.** `RunStepsAsync` runs each declared step that the
+> state does not record as completed, in ascending order. A step is recorded as completed, and its undo
+> as owed, only after it returns. When a step throws and at least one undo is owed, the owed undos run
+> through the same pass as C1 and C2, most recent step first, and the call returns `Compensated`. When
+> every step returns, the call returns `Completed` and no undo runs. When a step throws and nothing is
+> owed, its exception propagates unchanged and nothing is recorded.
+
+> **C5 — no undo runs before the store records that compensation started, and once it is recorded no
+> later run executes a forward step.** The first compensation pass sets `CompensationStarted` and
+> **saves the state before its first undo runs**: the flag, the completed steps and every obligation,
+> all still owed. If that save is refused, by a version conflict for instance, the refusal propagates
+> and no undo has run. The flag is never cleared. A later `RunStepsAsync`, in this process or any other
+> that loads the stored state, only continues the undos still owed, whatever ended the first pass: a
+> failed undo, a handler that threw or declined after the pass, a cancellation, or a process that
+> stopped. What is not stored until the handler's own save is which undos have since **succeeded**, so a
+> pass that is cut short repeats them, in reverse order again because the order is derived from the
+> stored state every time.
+
+> **C7 — a declared step is recorded as starting before it runs, and a step left in that state is
+> compensated, never run again.** Before `RunStepsAsync` executes a step it sets `DeclaredStepStarted`
+> to the step's name and **saves the state**; that save also stores the completion of the step before
+> it. A run that ends with the step in flight, because its process stopped or its token was cancelled,
+> leaves that record in the store. The next run does not know whether the step did its work, so it
+> treats the step as possibly completed: it records the step's undo as owed with the others, runs the
+> undos in reverse order (C5 applies), and returns `Compensated`. **An undo therefore also runs for a
+> step whose work never happened, and must tolerate that.** A step that threw in the running process is
+> known not to have completed: it is not compensated, and when nothing is owed the stored record is
+> withdrawn before the failure propagates, so the redelivery tries the step again. A handler whose
+> steps all succeed makes exactly one save per step more than a handler that runs none.
+
+> **Where C5 and C7 hold.** Both saves are made through the saga coordinator on the ordinary state-only
+> profile, and by the internal saga manager. Under the atomic profile `RunStepsAsync` throws
+> `NotSupportedException`: that profile commits once per delivery, with the messages the delivery
+> prepared, and has no save to make while a handler runs. `CompensateAsync` called directly under the
+> atomic profile is unchanged: a failed handler stores nothing there, so every undo is repeated. A saga
+> constructed and driven directly, with no coordinator, makes no save of its own; whoever drives it
+> owns every save.
+
+> **C6 — a step's undo is declared one way.** A step whose undo is declared by `[SagaCompensation]` or
+> through `DeclareSteps` cannot also have one registered with `RegisterCompensation`. A constant step
+> name is refused at compile time (diagnostic `SAGA006`); any other is refused with an
+> `InvalidOperationException` the first time the saga's steps or compensations are used.
+
+**There are two ways to declare an undo and one engine that runs it.** An undo must run LATER — when
+some different message fails — so it cannot be a delegate captured on the failing message's handler.
+`RegisterCompensation` registers it by name in the saga's constructor, which runs fresh on every load.
+`[SagaStep]` and `[SagaCompensation]` declare the same thing on the methods themselves: the source
+generator reads the attributes at compile time and emits a `DeclareSteps` override that hands each
+method to the saga as a delegate, and those delegates are placed in the same lookup the registered ones
+use. Either way **nothing is serialized and nothing is resolved by reflection**: that is what keeps
+compensation working under trimming and Native AOT. The knowledge that a step actually ran lives in the
+persisted state; the knowledge of how to reverse it lives in code.
+
+### How it is achieved (the seam)
+
+| Step | Where |
+|---|---|
+| Register an undo under a step name | `SagaBase.RegisterCompensation` (`Orchestration/SagaBase.cs:337`) |
+| Record that the step committed and the undo is owed | `SagaBase.RecordPendingCompensation` (`:364`), persisted via `SagaState` |
+| Take the owed set and run the undos in reverse | `SagaBase.CompensateAsync` (`:421`) |
+| Record that a step is starting, and store it before the step runs | `SagaBase.RunStepsAsync` (`Orchestration/SagaBase.DeclaredSteps.cs:162`), persisted via `SagaState.DeclaredStepStarted` |
+| Compensate a step an earlier run left recorded as starting | `SagaBase.RunStepsAsync` (`Orchestration/SagaBase.DeclaredSteps.cs:129`) |
+| Refuse declared steps under the atomic profile | `SagaBase.RunStepsAsync` (`Orchestration/SagaBase.DeclaredSteps.cs:108`) |
+| The same mid-handler save for the saga manager | `SagaManager.HandleEventAsync` (`Orchestration/SagaManager.cs:92`) |
+| Record that compensation has started, and store it before the first undo | `SagaBase.CompensateAsync` (`:447`), through the save the coordinator supplies at `Orchestration/SagaCoordinator.cs:448` |
+| Save a failed pass under no cancellation, so an undo that succeeded leaves the stored state | `SagaCoordinator.HandleEventInternalAsync` (`Orchestration/SagaCoordinator.cs:555`) |
+| Emit the step and undo delegates from the attributes | `SagaMetadataGenerator.GenerateStepDeclarations` (`Excalibur.Dispatch.SourceGenerators/Saga/SagaMetadataGenerator.cs:324`) |
+| Read the declarations once and put declared undos in the registered lookup | `SagaBase.EnsureStepsDeclared` (`Orchestration/SagaBase.DeclaredSteps.cs:245`) |
+| Run the steps not yet completed; refuse a forward step once compensation started | `SagaBase.RunStepsAsync` (`Orchestration/SagaBase.DeclaredSteps.cs:93`, the refusal at `:119`) |
+| Refuse a step declared both ways | compile time `SagaMetadataGenerator.cs:393`; run time `SagaBase.DeclaredSteps.cs:265` and `SagaBase.cs:344` |
+
+### Evidence (conformance)
+
+Unit arms in `SagaCompensationShould`, each with the mutation that reddens it:
+
+- reverse order — `UndoEveryCommittedStepInReverseOrder_WhenALaterStepFails`
+- nothing owed, nothing undone — `UndoNothing_WhenNoStepRecordedAnObligation`
+- durability of the obligation — `SurviveAPersistAndReload_SoAFreshInstanceStillOwesTheUndo`
+- an owed step with no registered action fails LOUDLY rather than silently skipping —
+  `Throw_WhenAnOwedStepHasNoRegisteredAction`
+- C2, every undo attempted, and only the failed one still owed — `AttemptEveryUndoAndAggregate_WhenOneOfThemFails`
+- C2, the persisted state, read back through the registered saga store by `SagaCompensationPersistenceShould`:
+  `PersistOnlyTheFailedUndo_BeforeTheFailurePropagates` (the failure escapes, the stored state owes only
+  the failed undo, and the redelivery does not repeat the one that succeeded) and
+  `KeepTheFailedUndoOwed_WhenTheHandlerCatchesTheFailure` (a handler that swallows the aggregate does not
+  thereby discharge the undo). Their liveness partner is `OweNothing_OnceEveryUndoHasSucceeded`, without
+  which a pass that never discharged anything would satisfy both. These arms run against the in-memory
+  saga store; no arm exercises the failure-path save against a durable provider or under the atomic
+  profile, so C2 is **UNVERIFIED** there.
+- C3, both directions — `IncrementTheCompensatedCounter_WhenUndosActuallyRun` and
+  `LeaveTheCompensatedCounterUntouched_WhenNoStepOwedAnUndo`
+- C4, in `SagaDeclaredStepsShould`: `CompensateCompletedStepsInReverse_WhenTheThirdStepFails` (run the
+  owed undos oldest first and it goes red), `NeverCompensateAStepThatDidNotComplete`,
+  `LetTheStepFailurePropagate_WhenNoCompensationIsOwed`, and
+  `TreatAStepThatOutlivesItsTimeoutAsFailed_AndCompensate`. The liveness partners are
+  `RunNoCompensation_WhenEveryStepSucceeds` and `NotRunACompletedStepAgain_OnALaterRun`: a runner that
+  executed nothing would satisfy every "does not run" arm.
+- C5, in `SagaDeclaredStepsShould`, every later run being a new instance over state that went through the
+  serializer: `ResumeOnlyTheUndoStillOwed_AndRunNoForwardStep_AfterAPassThatFailed` (stop recording that
+  compensation started and the failed step runs again),
+  `RepeatTheUndosInReverseOrder_WhenTheProcessStoppedBeforeTheirSuccessWasStored`,
+  `RunTheUndosInReverseOrderOnEachHost_WhenTwoHostsResumeTheSameStoredState`,
+  `KeepEveryUnfinishedUndoOwed_WhenCancelledDuringCompensation`, and through the coordinator and the
+  in-memory store `StoreWhatCompleted_ThroughTheCoordinator_AndResumeFromTheStore`.
+- C5, the save before the first undo, through the coordinator and the in-memory store:
+  `StoreThatCompensationStarted_BeforeTheFirstUndoRuns` reads the store from inside the first undo
+  (remove the save and it goes red), and
+  `RunNoForwardStepOnRedelivery_WhenTheHandlerFailedAfterEveryUndoSucceeded` redelivers after a handler
+  that threw once its undos had all succeeded. `StoreTheUndoThatSucceeded_WhenTheHandlerIsCancelledDuringALaterUndo`
+  binds the save of a cancelled pass (issue it under the handler's token and it goes red). The liveness
+  partner is `SaveOncePerStepAndOnceAtTheEnd_AndRunNoCompensation_WhenEveryStepSucceeds`. The same
+  redelivery arm runs through the saga manager as `RunNoForwardStepOnRedelivery_ThroughTheSagaManager`.
+- C7, through the coordinator and the in-memory store, in `SagaDeclaredStepsShould`:
+  `StoreThatAStepIsStarting_BeforeTheStepRuns` reads the store from inside each step;
+  `CompensateAStepWhoseRunStoppedBeforeAnyLaterSave` abandons a run inside step two, once after the
+  step's effect and once before it, and delivers again (remove the save before the step and both go
+  red); `TryAFailedStepAgainOnRedelivery_WhenNothingWasOwed` is the partner that keeps a thrown step
+  from being compensated; `ApplyTimersRequestedByTwoSteps_AcrossTheSavesBetweenThem` requests a timer in
+  each step; and `RefuseDeclaredSteps_UnderTheAtomicProfile` binds the refusal, on a saga handed an
+  atomic emission preparer directly and not through a registered atomic store.
+- C7 against real stores, through the saga coordinator, each host a separate service provider:
+  `SqlServerSagaDeclaredStepsCrashResumeShould` and `PostgresSagaDeclaredStepsCrashResumeShould` run
+  `CompensateAStepThatRanAndWasNeverRecorded_AfterARestart` for a run that stopped after the step's
+  effect and for one that stopped before it, and
+  `SaveOncePerStepAndOnceAtTheEnd_AndRunNoCompensation`, which asserts the stored version is the number
+  of steps plus one.
+- C5 against real stores, each host a separate service provider with only the database row in common:
+  `SqlServerSagaDeclaredStepsCrashResumeShould` and `PostgresSagaDeclaredStepsCrashResumeShould` run
+  `ResumeOnlyTheUndoStillOwed_OnASecondHost`, `RefuseTheSecondHostsSave_WhenTwoHostsResumeOneSaga`,
+  `UndoInReverseOrder_OnASecondHost_FromTheOrderTheStoreHolds` (the only one of these that goes red when
+  the undos run oldest first) and the liveness partner
+  `StoreEveryCompletedStep_AndOweNoRun_WhenAllStepsSucceed`. These arms save the
+  state themselves where the coordinator would; the coordinator's own save on a failed pass is exercised
+  only against the in-memory store. C4 and C5 are **UNVERIFIED** on the other five providers and under
+  the atomic profile.
+- C6 — compile time: `SagaStepDeclarationGenerationShould.RefuseAStepCompensatedByAttributeAndAlsoByRegisterCompensation`,
+  with `AllowRegisterCompensationForAStepWithNoDeclaredCompensation` as its liveness partner; run time:
+  `SagaDeclaredStepsShould.RefuseAStepWhoseCompensationIsDeclaredAndAlsoRegistered` and
+  `RefuseRegisteringACompensationForADeclaredStep_AfterTheStepsWereRead`, with
+  `RunARegisteredCompensationForAnUndeclaredStepOnTheSameEngine` as the partner.
+- The generated code itself: `SagaStepDeclarationGenerationShould.EmitADeclareStepsOverrideThatBindsEachMethodAsADelegate`
+  pins the emitted text and `EmitCodeThatCompiles` compiles it. `tests/harnesses/SagaCompensationAotProbe`
+  publishes a saga declared by attribute only as a Native AOT executable. It dispatches the starting
+  message through the dispatcher, so the saga is activated and driven by the saga coordinator over a
+  saga store that keeps source-generated JSON: three steps complete in four saves, and a failed third
+  step undoes step two then step one. The publish reports no diagnostic against a framework type; it
+  does warn at the application's call to `AddSaga<TSaga, TSagaState>` and on its `ISagaStore.SaveAsync`
+  implementation, which are annotated as requiring dynamic code.
+
+### Consumer obligations
+
+- **Register the undo under the same name you pass when recording the obligation.** A mismatch is not
+  silently ignored: compensation throws, naming the step, because work that committed with no reachable
+  undo is the condition this mechanism exists to prevent.
+- **Register in the constructor, not inside a handler.** A registration made only on the path that
+  commits the step is absent from the instance that loads later and has to reverse it.
+- **Make every compensating action idempotent.** C2 is at-least-once: an undo that already succeeded can
+  run again after a crash or a refused save. An undo that is not idempotent refunds twice.
+- **Write every undo so that it tolerates a step whose work never happened.** C7 compensates a step
+  that was recorded as starting and never confirmed, and such a step may have stopped before it did
+  anything. An undo that fails when there is nothing to undo stays owed forever.
+- **Make every declared step idempotent too.** A step that threw with nothing owed is tried again on
+  redelivery, and it may have done part of its work before it threw.
+- **Declare each undo one way** (C6), and declare the saga class `partial` when using the attributes: a
+  class the generator cannot extend is refused at compile time (`SAGA002`) instead of compiling into a
+  saga whose declarations do nothing.
+- **Honor the cancellation token in a step that declares a timeout.** The limit cancels the token; a
+  step that ignores it is not interrupted and is not treated as failed.
+- **Let the aggregate propagate, or compensate again later.** The failed undos stay owed in the saved
+  state. If the failure propagates, the redelivery of the same message retries them. If the handler
+  catches it and reports the event handled, nothing redelivers: the undos stay owed until a later handler
+  calls `CompensateAsync` again.
+
 ## Limitations
 
+- **There is no save between undos.** The state is stored before each step (C7), when compensation
+  starts (C5) and when the handler ends. A process that stops during compensation repeats the undos of
+  that pass.
+- **A step that throws is not compensated.** It is known not to have completed, but it may have done
+  part of its work before it threw. Nothing undoes that part.
+- **A step that is still running cannot be told apart from one whose process stopped.** Two hosts that
+  load the same version are safe: each stores that a step is starting under the version it loaded, so
+  the second is refused before its step runs. But a delivery that arrives while another host is still
+  inside a step loads a state that records the step as starting, and compensates it (C7). The slow
+  host's next save is then refused, and work its step commits after the undo ran is not undone. Nothing
+  here holds a lease on the saga. Keep the transport's redelivery delay longer than the longest step,
+  and bound steps with `TimeoutSeconds`.
+- **Each declared step costs one store round trip.** Measured once through the coordinator on the
+  test containers, forty sagas of three steps against forty that run none: about 7.5 ms per step on
+  SQL Server and about 1.3 ms per step on PostgreSQL. One sequential run on one machine, not a
+  benchmark; `SaveOncePerStepAndOnceAtTheEnd_AndRunNoCompensation` prints the figures and asserts
+  only the number of saves.
+- **Declared steps do not run under the atomic profile**, and the refusal is exercised only on a saga
+  handed an atomic emission preparer directly, not through a registered atomic store.
+- **`RunStepsAsync` compensates everything the state owes**, not only its own steps: an obligation
+  recorded with `RecordPendingCompensation` on an earlier event is undone in the same pass when a
+  declared step fails.
+- **Declared steps take no arguments and return nothing.** A step or compensation method is
+  `Task Method(CancellationToken)`; what it needs it reads from the saga state. Any other signature is
+  refused at compile time (`SAGA005`).
+- **Compensating actions have no time limit of their own.** A step's `TimeoutSeconds` bounds the step,
+  not its undo; an undo runs under the handler's cancellation token only.
+- **No formal model covers compensation.** The saga model under `spec/tla` covers timer-recovery
+  pruning within one state incarnation and nothing about steps or undos, so C4 to C6 rest on the arms
+  above and on no model check.
+- **Lifecycle metrics are best-effort observations.** `dispatch.saga.compensated_total` increments (C3
+  above). `dispatch.saga.handler_duration` measures each invoked handler, including exceptions and
+  declined outcomes, in the manager and ordinary/runtime/generated atomic coordinator paths. It excludes
+  persistence, retry delays, and deliveries skipped before invoking a handler. Timeout handlers use the
+  same boundary. Recording is best effort: listener failures cannot replace the handler outcome, and
+  no timing sample is collected when the instrument is disabled at invocation. Started and completed
+  count acknowledged state transitions in the manager and coordinator; ordinary recording
+  occurs before subsequent timer recovery, so its failure does not erase an acknowledged transition.
+  Atomic recording accepts only an acknowledged original batch and counts it once within its pending
+  attempt, including reconciliation from an unknown result. A competing delivery receipt is not a
+  successful transition by this attempt. Lifetime duration uses persisted `StartedAt` and `CompletedAt`
+  from the injected `TimeProvider`, measured at acknowledged completion. It includes time between
+  deliveries and across reloads; it is wall-clock elapsed time, not cumulative handler time or exact
+  database commit latency. Missing start times and negative intervals produce no duration sample.
+  Failed counts dispatches that exit their retry policy unsuccessfully, including failures after state
+  commit; it does not assert a persisted terminal failed saga. Recovered retries and caller cancellation
+  do not increment it. Do not treat lifecycle metrics as complete population counts or alert on their
+  absence. A crash between commit and recording can lose a measurement. Handler timing does not
+  certify NativeAOT compatibility of the selected SQL client. Managed typed SQL execution and
+  generated state serialization have separate verification from native publishing.
 - **The legacy-key refusal refuses; it does not migrate.** Which tenant owns an existing untenanted document
   is a question about the deployment rather than about the data, so no store can decide it. Nothing is
   modified: the refusal converts a silent restart into a loud failure while the saga state and its
@@ -522,17 +791,212 @@ registration.
 
 ## Timeout delivery guarantee
 
-**Provider scope.** Durable timeout stores ship for SQL Server and Oracle. PostgreSQL, Cosmos DB,
-DynamoDB, MongoDB and Firestore saga state stores do not by themselves provide matching durable
-timeout storage. The default in-memory timeout store is process-local, even when saga state is
-durable. Choose state and timeout storage separately within a supported composition; state-provider
+**Provider scope.** Every saga provider registers a durable timeout store through its saga builder:
+SQL Server and Oracle (relational tables), and PostgreSQL, MongoDB, Cosmos DB, DynamoDB and Firestore
+(the scope-document store below). `UseX()` registers the store with `TryAdd`, so it must be called before
+`WithTimeouts()`, which otherwise adds the in-memory default first. The in-memory timeout store is
+process-local even when saga state is durable. **A host that pairs the in-memory timeout store with a
+saga store that is not in-memory is refused at startup**
+(`DependencyInjection/SagaTimeoutStorePrerequisiteValidator.cs`), because every pending timeout would be
+lost on restart while the saga state waiting for it survives. The refusal is lifted by registering a
+durable timeout store before timeout delivery is registered, or by setting
+`SagaTimeoutOptions.AllowVolatileTimeoutStore`. Two limits: the in-memory default is added only when no
+timeout store is registered yet, so a provider registered after timeout delivery does not replace it and
+that host is refused too; and the check recognises the in-memory timeout store only, so a custom
+non-durable timeout store is not detected. Evidence: `SagaTimeoutStorePrerequisiteShould`, through the
+production registration methods and the built container, with
+`RefuseADurableSagaStoreWithTheInMemoryTimeoutStore` and
+`RefuseSqlServerSagas_WhenTimeoutDeliveryWasRegisteredBeforeTheProvider` as the safety arms and four
+liveness arms for the compositions that must still start (in-memory with in-memory, the same behind a
+store decorator, SQL Server state with the SQL Server timeout store, and the opt-out); for the five
+scope-document providers, each provider's `RegisterADurableStoreThatHostedDeliveryAccepts` arm resolves
+the store from `UseX().WithTimeouts()` and runs the startup validator.
+Choose state and timeout storage separately within a supported composition; state-provider
 parity is not a durable-timer guarantee.
 
-A scheduled saga timeout is delivered **at-least-once**. The duplicate window is bounded by the claim
-lease: a processor leases a due timeout before delivering it, and if that processor stalls for longer
-than the lease without completing, another processor may re-claim and deliver the same timeout.
-**Timeout handlers must therefore be idempotent.** A timeout delivered twice is inside this contract; a
+A scheduled saga timeout is delivered **at-least-once**. The duplicate window is **one timeout's
+delivery outlasting the claim lease** (120 seconds by default; `LeaseTimeoutSeconds` on the SQL Server
+and Oracle stores, `TimeoutLeaseSeconds` on the other providers' saga options). A processor claims a batch of up to `BatchSize` due timeouts under one lease and
+delivers them one at a time; before delivering each timeout after the first, it renews that timeout's
+lease (`ISagaTimeoutClaimRenewal`, `Services/SagaTimeoutDeliveryService.cs`, `ProcessDueTimeoutsAsync`).
+Renewal is conditional on the claim token and restarts the lease on the store's clock
+(`SYSDATETIMEOFFSET()` on SQL Server, `SYSTIMESTAMP` on Oracle, `now()` on PostgreSQL, `$$NOW` on
+MongoDB, `GetCurrentTimestamp()` on Cosmos DB, the read time on Firestore, the host `TimeProvider` on
+DynamoDB and in memory; see the clock table below), so
+the time spent on earlier timeouts in the batch no longer counts against later ones, and a timeout another
+processor re-claimed in the meantime is skipped rather than delivered a second time. What remains: if a
+single delivery (or a stall during it) outlasts the lease, another processor may re-claim and deliver that
+timeout. A custom store that does not offer `ISagaTimeoutClaimRenewal` keeps the wider window: the time
+taken to deliver the claimed batch. **Timeout handlers must therefore be idempotent.**
+Evidence: `SagaTimeoutClaimRenewalShould` (production registration, in-memory store, fake clock advanced
+past the lease during the first delivery): `NotLetAnotherProcessorClaimALaterTimeout_WhileEarlierOnesInTheBatchAreDelivered`
+(safety: a competing claim finds nothing; liveness: both timeouts delivered and retired) and
+`SkipATimeoutWhoseClaimWasTakenOver_BeforeItsTurnInTheBatch`. Per store, the conformance kit's
+`TryRenewClaimAsync_RenewsTheCurrentClaim_AndLeavesItRetirable` and
+`TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne`, and on SQL Server
+`RestartTheLeaseOnTheServerClock_WhenTheCurrentClaimIsRenewed`. The Oracle renewal statement is
+**UNVERIFIED** against a live Oracle server: its conformance deriver inherits the arms but was not run. A timeout delivered twice is inside this contract; a
 timeout delivered zero times and then retired is not.
+
+### Durable timeout stores over one scope document (PostgreSQL, MongoDB, Cosmos DB, DynamoDB, Firestore)
+
+These five stores share one implementation of the protocol (`Storage/Durable/SagaTimeoutScopeEngine.cs`,
+driven by `Storage/Durable/DurableSagaTimeoutStore.cs`): the in-memory store's claim, failure-hold and
+timer-recovery rules, applied to **one document per saga scope (tenant, saga)**. The document holds the
+scope's pending timeouts with their claim, lease and hold state, and its timer-recovery receiver
+authority. Each operation reads that document, applies the rule, and writes it back only if the stored
+version is still the one it read (`MutateAsync`); a lost race re-reads and re-applies. Because every
+multi-timer step (a recovery batch, a hold that must observe receiver authority, a cancel that must record
+its cutoff) touches one document, no store needs a multi-document transaction, and MongoDB needs no
+replica set.
+
+- **Claim, retirement and renewal are conditional on the per-claim token.** A claim mints a fresh token
+  per timeout and stamps `lease expiry = store clock + lease`. Retirement and renewal succeed only while
+  that token is still stored (`Retire`, `Renew` in the engine), so a processor whose lease was taken over
+  is refused (`Superseded`, or `false` from renewal). An unclaimed or held timer stores no token and is
+  never matched by an absent one (`SagaTimeoutScopeEngineShould`).
+- **Discovery uses derived index fields**, rewritten from the document on every write
+  (`SagaTimeoutScopeIndex`): the earliest unclaimed due instant, the earliest lease expiry, the earliest
+  due instant, and whether anything is held. Discovery only nominates candidates. The decision is re-made
+  against the document under the conditional write, so a stale or lagging index (DynamoDB's indexes are
+  eventually consistent) can delay a claim and cannot duplicate one.
+- **PostgreSQL claims under `FOR UPDATE SKIP LOCKED`** in one transaction, so concurrent processors take
+  disjoint rows (`Excalibur.Saga.Postgres/PostgresSagaTimeoutStore.cs`, `ClaimDueTimeoutsAsync`). Its
+  other operations write with `WHERE version = @read`. Schema: `Scripts/03-SagaTimeoutStore.sql`, which
+  the store does not apply. MongoDB, Cosmos DB, DynamoDB and Firestore create their collection, container
+  or table on first use unless their options disable it.
+- **Holds survive restart** (`HoldsSurviveProcessRestart` is `true`). A hold token names the scope it was
+  issued in, and a resume is honoured only for the current tenant and only while that scope still stores
+  the token.
+- **Timeout identifiers are unique within their saga**, which is how every caller addresses them.
+- **Retention.** A scope document is kept after its last timeout retires, because it carries the receiver
+  authority that stops an older journal resurrecting cancelled or retired work. Nothing deletes it, which
+  matches the SQL Server and Oracle receivers' scope rows.
+- **The SQL Server and Oracle receivers prune by the same rule.** After each applied batch they delete a
+  tracked timer row with no payload row whose delivery is obsolete forever, and a cancellation-only row
+  below the batch's observed revision. They record the highest pruned batch on the scope, keep only the
+  two retired fence tokens a journal of the replaced incarnation can present, and refuse a journal below
+  the floor. SQL Server does this in `PruneRecoveryAuthorityRequest` and `RotateRecoveryRetirementRequest`
+  (`SqlSagaTimerRecoveryRequests.cs`). Oracle does it in `PruneRecoveryAuthorityAsync` and
+  `RotateRecoveryRetirementAsync` (`OracleSagaTimeoutStore.TimerRecovery.Requests.cs`). The SQL Server
+  atomic profile writes untracked rows with no cancellation fence into the same table, and the
+  cancellation-only arm cannot reach them. The columns this needs are added by re-running SQL Server
+  `06-SagaTimerRecovery.sql` or Oracle `03-SagaTimerRecovery.sql`. Both scripts are idempotent, and until
+  they have run the receiver refuses to mutate with a message naming the script.
+- **Pruning.** Each applied batch removes the receiver authority the recovery fence dominates
+  (`SagaTimeoutScopeEngine.Prune`), and the removal is invisible: every delivery-current answer and every
+  Schedule decision is the one the unpruned document would give. A timer's authority is removed only when
+  no row references it and its answer is obsolete forever: it was cancelled in an earlier batch, or it
+  belongs to the incarnation the current fence replaced. The document records how far it pruned, and a
+  delivery inside that record answers obsolete rather than "authority missing". A cancellation is removed
+  once it is below the observed revision of the batch just applied and no retained timer depends on it;
+  that is sound because a journal that observed the receiver before the batch it follows is refused. Only
+  the two fence tokens a journal of the replaced incarnation can present are retained (its own, and the one
+  its first journal observed), so a journal of an earlier incarnation is refused as unknown (it admits
+  nothing) instead of being told it was superseded. **Kept until consumed:** a retired timer of the current
+  incarnation that was never cancelled, because a handler may still validate its delivery after retirement
+  (queue acceptance is not cancellation).
+- **A fired timer is consumed by the commit of its handler.** When a handler acts on a delivered owned
+  timer, the coordinator appends a Cancel intent for that timer to the journal of the same state commit
+  (`SagaCoordinator`, after the handler; `SagaBase.ConsumeDeliveredTimeout`). Once that journal applies,
+  every later delivery of the timer is reported obsolete and is not handled again, including after the
+  saga's bounded dedup set has evicted the delivery's entry. The timer's authority then becomes prunable.
+  So a timer that fired and was handled stops occupying the scope document. Retiring the claim afterwards
+  finds the row already removed and reports `Superseded` (event 121209, Debug), which the retirement
+  contract defines as "no row was retired". The consumed mark is a journal intent and applies to every
+  receiver (SQL Server, Oracle and in-memory too), not only to the scope-document stores. Only the
+  ordinary profile does this: the atomic profile never produces an ordinary timer journal
+  (`SagaAtomicAttemptExecutor` refuses one) and validates deliveries against its own transition store.
+- **An unknown delivery identity answers obsolete only for an incarnation this receiver applied.** Inside
+  the pruned range, an absent entry answers obsolete. That cannot name a timer another receiver issued.
+  A receiver admits an incarnation's journals only from its first batch (`Apply` refuses a fresh
+  incarnation at any other sequence), and only when the journal presents this receiver's own fence token.
+  Any other token is refused as unknown. So every batch of an incarnation that this receiver applied was
+  applied here and nowhere else, and only a fabricated identity can be absent inside that range.
+- **A scope that cannot be claimed is skipped, not fatal.** When one nominated scope fails during a claim
+  poll (an unreadable document, a write over the database's item limit, or 32 lost write races), the poll
+  logs it (event 121211, naming the tenant and saga), counts it (`excalibur.saga.timeout_scope_faults`),
+  skips that scope for one lease on this host, widens discovery by the scopes it is skipping, and returns
+  what it claimed from every other scope (`DurableSagaTimeoutStore.ClaimDueTimeoutsAsync`). The skipped
+  scope's timers stay stored and are claimed once it can be read and written. The back-off does not tell a
+  permanent fault from a transient one, so a scope that hit a transient error waits up to one lease, which
+  is the same delay a crashed claimer causes; a failure of discovery itself still fails the poll. On PostgreSQL, a document
+  that cannot be read or claimed is skipped the same way; a database error on the claiming `UPDATE` still
+  fails the whole poll, because it aborts the claiming transaction.
+
+**Which clock judges a lease.** A lease is stamped and judged on one clock. Where the database exposes its
+own time, that is the clock, and host clock skew plays no part.
+
+| Store | Clock | Skew bound |
+|---|---|---|
+| PostgreSQL | `now()`, the start time of the claiming transaction | none from hosts |
+| MongoDB | `$$NOW`, read with the scope and compared in claim discovery | none from hosts |
+| Cosmos DB | `GetCurrentTimestamp()`, read with the scope and compared in claim discovery | none from hosts |
+| Firestore | the server read time of the snapshot | none from hosts |
+| DynamoDB | **the host's `TimeProvider`**: DynamoDB has no server clock in a read, a condition or an update | a host whose clock runs ahead of the claimer's by `d` sees a lease end `d` early, so a timeout can be delivered twice when the time between two stamps of its lease (the claim, then each renewal) outlasts `lease - d`. Keep host skew far below the lease; at skew of a lease or more, a claim gives no exclusion. |
+
+The clock is read before the conditional write lands, so a lease is shorter than configured by the time
+between that read and the write (on PostgreSQL, the whole claiming transaction), never longer. "None from
+hosts" is not zero skew: after a database failover the lease is judged on a different server's clock, so
+the bound is the database servers' own clock synchronization.
+
+**Evidence.** Each provider runs the shared claim kit (`SagaTimeoutStoreConformanceTestBase`) and the
+durable kit (`SagaTimeoutDurableStoreConformanceTestBase`: holds, timer recovery, store-clock lease
+restart, stale-holder retirement, fresh-process durability, registration) against the real database:
+PostgreSQL and MongoDB containers, the Cosmos DB Linux emulator, LocalStack DynamoDB and the Firestore
+emulator (`tests/integration/Excalibur.Integration.Tests/Data/Saga/*SagaTimeoutStoreConformanceShould.cs`).
+`HoldTheLeaseAgainstAHostSkewedBelowTheLease_AndLoseItToOneSkewedBeyondIt` pins the DynamoDB skew bound in
+both directions. These mutations turn arms RED: renewal not restarting the lease
+(`RestartTheLeaseOnTheStoreClock_WhenTheCurrentClaimIsRenewed`), a vacuous token check on retirement or
+renewal (`RefuseAStaleHoldersRetirement_AfterItsLeaseWasTakenOver`,
+`TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne`), a vacuous version condition on the write
+(`ClaimDueTimeoutsAsync_UnderConcurrentClaimers_ClaimsEachDueTimeoutExactlyOnce`), and claim discovery
+that ignores expired leases. `SkipAndReportAScopeThatCannotBeWritten_AndStillClaimTheHealthyScope`
+corrupts one scope's stored document and asserts, on every provider, that the healthy scope's timer is
+claimed in the same poll, that the skip is logged and counted, and that the failing scope is not retried
+and reported on the next poll; it fails if the per-scope fault escapes the poll or if the back-off is
+removed. Pruning is checked over its whole modelled state space by `spec/tla/SagaTimeoutScopePruning.tla`
+(run by `spec/tla/check-models.sh`; read its SCOPE block, which excludes incarnation rotation), whose three
+must-fail arms prune a still-current retired timer, prune a cancellation a retained timer depends on, and
+prune nothing; and by `SagaTimeoutScopePruningShould`, whose arms fail if a retired-uncancelled timer is
+pruned, if the floor refusal is removed, or if an unknown identity outside the pruned range answers
+obsolete. `Recovery_ConsumeAFiredTimer_SoItsAuthorityIsPrunedAndARedeliveryDoesNotRunItAgain` drives six
+fired timers through the real coordinator. It then redelivers the first under a fresh delivery id and
+asserts two things: the handler does not run again, and the store retains authority for at most two
+timers (document entries, or SQL Server and Oracle rows). It runs on every scope-document provider, and on
+SQL Server and Oracle through `SagaTimerConsumptionConformanceTestBase`. Without the consumed mark, the
+redelivery ran the handler a seventh time; without relational pruning, SQL Server and Oracle retained
+seven rows. Its liveness partner,
+`Recovery_KeepARetiredButUnhandledTimerCurrentAcrossLaterBatches`, retires a timer without handling it,
+applies two later batches, and asserts that the delivery is still current and that its handler still runs. The model's
+`noConsume` and `pruneConsumedMark` arms fail `InvRunsOnce` and `InvNoResurrection`. Two reachability
+controls prove that a handler runs, and that a consumed timer's authority is pruned, in the shipped
+configuration. **UNVERIFIED** against the managed services: the emulators and LocalStack stand in for Cosmos
+DB, DynamoDB and Firestore.
+
+**Known gaps in the scope-document stores.**
+
+- **A fired timer whose handler never commits keeps its entry.** If the handler declines the timeout, or
+  the dispatch is accepted by something that never runs the saga coordinator, the timer is never consumed.
+  Its authority then stays in the scope document, and the scope still grows by one entry per such timer.
+  When a document reaches its database's item limit, that scope is skipped and reported rather than
+  stalling every other scope. How many such entries fit before the limit is **UNVERIFIED**; it has not been
+  measured.
+- **Pruning releases a cancelled or consumed identity to raw public Schedule.** Once such a timer's
+  authority is pruned, `ScheduleTimeoutAsync` with that identifier is no longer refused. It creates an
+  ordinary untracked timer, delivered without a receiver check. Refusing it again would mean remembering
+  every pruned identifier, which is the growth pruning removes. Reaching it needs a caller to reuse a saga
+  timer's identifier on purpose; saga timer identifiers are fresh GUIDs.
+- **A fabricated delivery identity can answer obsolete.** An identity that no batch of this receiver
+  issued answers obsolete instead of "authority missing" when it names a batch inside the pruned range of
+  the current incarnation, or the incarnation the current fence replaced. Another receiver's identity
+  cannot land there (see above), so this needs an identity that was constructed rather than claimed.
+- **Cosmos DB claim discovery is unordered**, so under a sustained backlog a due scope has no bound on how
+  long it waits behind others.
+- **A write whose commit is not acknowledged** reaches the caller as an exception. Retrying a retirement
+  that did commit reports `Superseded` for the caller's own success; a claim that did commit waits a full
+  lease before it is claimed again. Delivery stays at-least-once.
+- **MongoDB 5.1 or later** is required for `$$NOW` inside `$documents`.
 
 **How the floor is held.** A timeout row is retired only after a dispatch that both returned *and*
 reported success. This distinction is load-bearing, because a dispatch can fail **without throwing**:
@@ -546,6 +1010,29 @@ classifier: Transient and Uncertain retain normal lease-based retry, while Perma
 are held for explicit recovery. A retirement or cleanup fault after a successful dispatch is not
 reclassified as a new handler failure; caller cancellation does not grant a successful disposition.
 
+**A timeout the saga DECLINED is not delivered, and is not retired.** A saga handler that returns
+`Declined` under its own guard records nothing, so that the event stays deliverable. On the ordinary
+state-only profile the saga middleware now reports that dispatch as **unsuccessful**
+(`Orchestration/SagaHandlingMiddleware.cs`, after the coordinator returns), where it previously returned
+the handler's successful result and the row was deleted. The unsuccessful result takes the same route as
+any other: the row is retained and held as Unknown for explicit recovery. It is **not** retried on the
+lease, so a timeout that is declined because it arrived early needs an operator to resume it; that is the
+bounded choice, because a timeout whose guard can never hold would otherwise be re-polled forever. For an
+ordinary message the same unsuccessful result is what the retry middleware retries while attempts remain,
+and what a transport does not acknowledge. A timeout handled through `ISagaTimeout<T>` has no guard and
+cannot decline.
+
+**A continuation whose saga does not exist is not delivered either.** On the ordinary profile the
+coordinator runs the registered not-found handler and leaves the outcome on the context
+(`Orchestration/SagaNotFound.cs`); the saga middleware then reports the dispatch as **unsuccessful**,
+whatever the handler did. A continuation that arrives before its start event has committed is therefore
+retried by the retry middleware and not acknowledged by the transport, and is dead-lettered by the
+transport's policy once that bound is spent; a timeout whose saga no longer exists is retained and held
+as Unknown. Evidence, in `DeclinedSagaEventIsNotAcknowledgedShould`:
+`ReportAContinuationThatArrivesBeforeItsStartAsUnsuccessful_AndRedeliverIt` (unsuccessful first, then
+handled once the start event commits) and `LeaveATimeoutForAMissingSagaInTheStore`, with
+`ReturnTheHandlersOwnResult_WhenTheSagaActed` and `RetireATimeoutTheSagaActedOn` as liveness partners.
+
 This closes the case where the dispatch *reported* a failure. It does not establish that a handler ran —
 see the first known gap below, which is the wider hole and is not yet closed.
 
@@ -555,6 +1042,13 @@ covers the returned-but-unsuccessful path, and
 liveness partner is `SagaTimeoutDeliveryServiceShould.ProcessDueTimeouts_WhenTimeoutsExist`, which
 asserts that a successful dispatch still retires the row — without it, a service that never retired
 anything would satisfy both safety arms.
+
+The declined path is covered by `DeclinedSagaEventIsNotAcknowledgedShould`, which resolves the saga
+store, the timeout store, the coordinator, the saga middleware and the delivery service from a container
+built by the production registration methods: `ReportADeclinedEventAsUnsuccessful_AndLeaveItDeliverable`
+and `LeaveADeclinedTimeoutInTheStore` are the safety arms, and `ReturnTheHandlersOwnResult_WhenTheSagaActed`
+and `RetireATimeoutTheSagaActedOn` are their liveness partners. They run against the in-memory stores and
+the ordinary profile only.
 
 Ownership is covered by
 `InMemorySagaTimeoutStoreShould.RefuseAStaleClaimantAfterTheLeaseWasTakenOver_AndStillLetTheLiveOneRetire`,
@@ -621,6 +1115,9 @@ not a hosted-classifier end-to-end or Native-driver proof. Its default workload 
   fail. The first three are deterministic and need no concurrency. The common cause is that each of those
   layers can decline to act and none of them can report that it declined, so the caller cannot
   distinguish "handled" from "ignored". **UNVERIFIED**, and the widest of the gaps listed here.
+- **Under the selected atomic profile, a declined event and a continuation whose saga does not exist
+  still return the handler's successful result.** Only the ordinary profile reports either as
+  unsuccessful. **UNVERIFIED.**
 - ~~Retirement is not claim-conditional.~~ **Closed.** Retirement now requires the claim it is
   completing. `ClaimDueTimeoutsAsync` returns each timeout paired with a per-claim token, and retirement
   takes that pair and reports whether it retired the row or found the claim superseded. Every store makes

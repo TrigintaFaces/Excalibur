@@ -75,13 +75,11 @@ internal sealed partial class SqsTransportSender : ITransportSender
 
 			LogMessageSent(message.Id, Destination);
 
-			return new SendResult
-			{
-				IsSuccess = true,
-				MessageId = response.MessageId,
-				SequenceNumber = ParseSequenceNumber(response.SequenceNumber),
-				AcceptedAt = DateTimeOffset.UtcNow,
-			};
+			return SendResult.Success(
+				string.IsNullOrEmpty(response.MessageId) ? message.Id : response.MessageId,
+				ParseSequenceNumber(response.SequenceNumber),
+				partition: null,
+				DateTimeOffset.UtcNow);
 		}
 		catch (Exception ex)
 		{
@@ -141,13 +139,11 @@ internal sealed partial class SqsTransportSender : ITransportSender
 				{
 					if (TryResolveInputIndex(success.Id, chunkStart, chunkEnd, out var index))
 					{
-						results[index] = new SendResult
-						{
-							IsSuccess = true,
-							MessageId = success.MessageId,
-							SequenceNumber = ParseSequenceNumber(success.SequenceNumber),
-							AcceptedAt = DateTimeOffset.UtcNow,
-						};
+						results[index] = SendResult.Success(
+							string.IsNullOrEmpty(success.MessageId) ? messages[index].Id : success.MessageId,
+							ParseSequenceNumber(success.SequenceNumber),
+							partition: null,
+							DateTimeOffset.UtcNow);
 					}
 					else
 					{
@@ -159,16 +155,12 @@ internal sealed partial class SqsTransportSender : ITransportSender
 				{
 					if (TryResolveInputIndex(failure.Id, chunkStart, chunkEnd, out var index))
 					{
-						results[index] = new SendResult
+						results[index] = SendResult.Failure(new SendError
 						{
-							IsSuccess = false,
-							Error = new SendError
-							{
-								Code = failure.Code,
-								Message = failure.Message,
-								IsRetryable = failure.SenderFault != true,
-							},
-						};
+							Code = failure.Code,
+							Message = failure.Message,
+							IsRetryable = failure.SenderFault != true,
+						});
 					}
 					else
 					{

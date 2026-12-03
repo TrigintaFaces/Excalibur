@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageId>Excalibur.Workflows.Postgres</PackageId>
+    <Description>PostgreSQL implementation of the durable workflow instance index (restart-durable resumption of waiting workflow instances, on any node) for Excalibur.</Description>
+    <PackageTags>excalibur;workflows;durable;postgres;postgresql</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Data.Abstractions\Excalibur.Data.Abstractions.csproj" />
+    <ProjectReference Include="..\Excalibur.Workflows.Abstractions\Excalibur.Workflows.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Shipped schema: a consumer cannot obtain this DDL unless it is packed, and the
+         framework does not auto-create tables. -->
+    <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+  </ItemGroup>
+</Project>

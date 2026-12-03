@@ -72,16 +72,24 @@ internal sealed class InMemoryDataInventoryStore : IDataInventoryStore, IDataInv
 	/// mode must not be inferred: an omitted binding would be indistinguishable from a deliberate
 	/// declaration of single-tenancy, and the two get different data.
 	/// </param>
+	/// <param name="dataSubjectHasher">
+	/// The deployment's data-subject hasher, used to answer reads keyed by a subject's hash. Optional so a
+	/// host that never reads by hash need not configure hashing; a hash-keyed read without it is refused.
+	/// </param>
 	public InMemoryDataInventoryStore(
 		ITenantContext tenantContext,
-		IOptions<TenantContextOptions> tenantContextOptions)
+		IOptions<TenantContextOptions> tenantContextOptions,
+		IDataSubjectHasher? dataSubjectHasher = null)
 	{
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		ArgumentNullException.ThrowIfNull(tenantContextOptions);
 
 		_tenantContext = tenantContext;
 		_requireTenant = tenantContextOptions.Value.RequireTenant;
+		_dataSubjectHasher = dataSubjectHasher;
 	}
+
+	private readonly IDataSubjectHasher? _dataSubjectHasher;
 
 	/// <summary>
 	/// Resolves the tenant term every read and write of this store is confined to.
@@ -206,6 +214,40 @@ internal sealed class InMemoryDataInventoryStore : IDataInventoryStore, IDataInv
 			lock (_locationsLock)
 			{
 				return Task.FromResult<IReadOnlyList<DataLocation>>(locations.ToList());
+			}
+		}
+
+		return Task.FromResult<IReadOnlyList<DataLocation>>([]);
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// This store keys locations by the raw identifier, so a hash-keyed read hashes each identifier in the
+	/// caller's tenant and compares. Linear in the number of recorded subjects, which is acceptable for a
+	/// development store and is why the durable stores key by hash instead.
+	/// </remarks>
+	public Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsByHashAsync(
+		string dataSubjectIdHash,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
+
+		var hasher = _dataSubjectHasher ?? throw new InvalidOperationException(
+			"This in-memory data inventory store was constructed without a data-subject hasher, so it cannot "
+			+ "answer a read keyed by a subject's hash. Register it through AddInMemoryDataInventoryStore with "
+			+ "data-subject hashing configured.");
+
+		var prefix = CurrentTenantTerm + "\n";
+
+		lock (_locationsLock)
+		{
+			foreach (var (key, locations) in _discoveredLocations)
+			{
+				if (key.StartsWith(prefix, StringComparison.Ordinal)
+					&& string.Equals(hasher.HashDataSubjectId(key[prefix.Length..]), dataSubjectIdHash, StringComparison.Ordinal))
+				{
+					return Task.FromResult<IReadOnlyList<DataLocation>>(locations.ToList());
+				}
 			}
 		}
 

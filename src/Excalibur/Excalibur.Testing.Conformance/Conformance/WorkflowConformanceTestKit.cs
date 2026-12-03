@@ -52,7 +52,10 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
     /// MUST persist durably across scopes so a "process restart" (a fresh executor over the same journal)
     /// observes the previously journaled events.
     /// </summary>
-    /// <returns>The provider event store under test.</returns>
+    /// <returns>
+    /// The provider event store under test. It must offer <see cref="IEventStoreStreamReader"/> through
+    /// <c>GetService</c>; a store that does not is refused before any scenario runs.
+    /// </returns>
     protected abstract IEventStore CreateEventStore();
 
     /// <summary>
@@ -109,7 +112,7 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
     {
         // One durable journal (provider store) reused across both hosts = the same journal survives a
         // simulated process restart (a fresh executor over the same store).
-        var store = CreateEventStore();
+        var store = CreateReplayableJournal();
         var counter = new ActivityInvocationCounter();
         var crash = new CrashToggle(shouldCrash: true);
         const string instanceId = "wf-conf-crash-mid-step";
@@ -174,7 +177,7 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
     /// </remarks>
     public virtual async Task DuplicateDelivery_AppliesEachActivityExactlyOnce()
     {
-        var store = CreateEventStore();
+        var store = CreateReplayableJournal();
         var counter = new ActivityInvocationCounter();
         var crash = new CrashToggle(shouldCrash: false);
         const string instanceId = "wf-conf-duplicate-delivery";
@@ -226,7 +229,7 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
         // resume is time-independent: the durable journal — not a wall-clock window — carries the completed
         // step forward, so the delay changes nothing about resume-from-last-step or exactly-once. No real
         // sleep is used (deterministic, no flake); the restart delay is represented logically.
-        var store = CreateEventStore();
+        var store = CreateReplayableJournal();
         var counter = new ActivityInvocationCounter();
         var crash = new CrashToggle(shouldCrash: true);
         const string instanceId = "wf-conf-delayed-restart";
@@ -293,13 +296,32 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
         }
     }
 
+    // A workflow journal has to be replayable: the engine rebuilds an instance from its stream. A store that
+    // does not offer the stream reader cannot run a workflow at all, so the kit refuses it HERE, by name. Left
+    // to the engine, the refusal would surface from inside a scenario and an arm named for exactly-once would
+    // read as a failed exactly-once assertion that never ran.
+    private IEventStore CreateReplayableJournal()
+    {
+        var store = CreateEventStore();
+        if (store.GetService(typeof(IEventStoreStreamReader)) is not IEventStoreStreamReader)
+        {
+            throw new TestFixtureAssertionException(
+                $"The event store returned by {nameof(CreateEventStore)} ({store.GetType().Name}) does not offer "
+                + $"{nameof(IEventStoreStreamReader)} through GetService, so it cannot be a workflow journal: the engine "
+                + "replays an instance from its stream. No scenario was run. Implement the stream reader on the store, "
+                + "or do not derive this kit for it.");
+        }
+
+        return store;
+    }
+
     private static async Task AssertCrashesAsync(Func<ValueTask> act)
     {
         try
         {
             await act().ConfigureAwait(false);
         }
-        catch (InvalidOperationException)
+        catch (OperationCanceledException)
         {
             return;
         }
@@ -313,16 +335,21 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
     /// activity records real invocations (never on replay); the workflow crashes after the activity completes
     /// when the toggle is set, so the same registration drives both the crash run and the resume run.
     /// </summary>
+    /// <remarks>
+    /// The crash is an <see cref="OperationCanceledException"/>, which is how a host shutdown reaches a
+    /// body. It is an engine condition, so the instance is released for retry rather than failed; a
+    /// business exception would journal <see cref="WorkflowFailed"/> and end the instance.
+    /// </remarks>
     private static void RegisterEchoWorkflow(IServiceCollection services, ActivityInvocationCounter counter, CrashToggle crash)
     {
         services.AddSingleton(counter);
         services.AddSingleton(crash);
-        services.AddWorkflow(WorkflowName, async (context, input, cancellationToken) =>
+        services.AddWorkflow<string, string>(WorkflowName, async (context, input, cancellationToken) =>
         {
             var result = await context.CallActivityAsync<string>(ActivityName, input, cancellationToken).ConfigureAwait(false);
             if (crash.ShouldCrash)
             {
-                throw new InvalidOperationException(
+                throw new OperationCanceledException(
                     "simulated process crash after the activity completed, before workflow completion");
             }
 
@@ -352,7 +379,7 @@ public abstract class WorkflowConformanceTestKit : ConformanceTestKit
 
     private sealed class EchoConformanceActivity(ActivityInvocationCounter counter) : IActivity<string, string>
     {
-        public ValueTask<string> ExecuteAsync(string input, CancellationToken cancellationToken)
+        public ValueTask<string> ExecuteAsync(string input, WorkflowActivityContext context, CancellationToken cancellationToken)
         {
             counter.Increment();
             return ValueTask.FromResult($"result:{input}");

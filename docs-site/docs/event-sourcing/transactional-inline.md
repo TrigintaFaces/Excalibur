@@ -105,7 +105,7 @@ more decimal digits than those comparisons distinguish. See [SQLite numeric stor
 services.AddExcalibur(x => x.AddEventSourcing(es =>
 {
     // Insert the selected Use... registration from step 2 here.
-    es.AddRepository<Order>(_ => new Order());
+    es.AddRepository<Order>(id => new Order(id));
     es.RegisterEventTypesFromAssembly(typeof(Order).Assembly);
     es.AddProjection<OrderSummary>(p => p.TransactionalInline(nameof(Order))
         .When<AmountAdded>((model, e) => model.Total += e.Amount));

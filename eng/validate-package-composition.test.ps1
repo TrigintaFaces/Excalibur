@@ -452,7 +452,7 @@ if ($CandidateFeed) {
         $packages = Get-CompositionPackages $CandidateFeed $Version
         $null = Assert-CompositionAssets "$sample/obj/project.assets.json" $packages $env:NUGET_PACKAGES -PackageOnly -RequiredPackages 'Excalibur.Dispatch'
         $mutations = @(
-            @{ name='sample-command'; file='Handlers/CreateOrderHandler.cs'; old='return Task.FromResult(orderId);'; replacement='return Task.FromResult(Guid.Empty);'; message='The command did not create the expected order.' },
+            @{ name='sample-command'; file='Handlers/CreateOrderHandler.cs'; old='return ValueTask.FromResult(orderId);'; replacement='return ValueTask.FromResult(Guid.Empty);'; message='The command did not create the expected order.' },
             @{ name='sample-event'; file='Handlers/OrderCreatedHandler.cs'; old='store.Notifications[eventMessage.OrderId] = 0;'; replacement='store.Notifications.Clear();'; message='Both event handlers must process the created order.' },
             @{ name='sample-document'; file='Handlers/GetOrderHandler.cs'; old='store.Documents[document.OrderId] = orderData;'; replacement='store.Documents[document.OrderId] = orderData with { Quantity = -1 };'; message='The document handler did not read the expected order.' }
         )

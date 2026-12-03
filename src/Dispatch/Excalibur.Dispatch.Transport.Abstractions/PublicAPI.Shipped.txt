@@ -159,6 +159,7 @@ Excalibur.Dispatch.Transport.CloudEventBinding
 Excalibur.Dispatch.Transport.CloudEventDecodingReceiverExtensions
 Excalibur.Dispatch.Transport.CloudEventEncodingSenderExtensions
 Excalibur.Dispatch.Transport.CloudEventTransportMessageExtensions
+Excalibur.Dispatch.Transport.CloudEventTransportReceivedMessageExtensions
 Excalibur.Dispatch.Transport.CloudProviderType
 Excalibur.Dispatch.Transport.CloudProviderType.Aws = 0 -> Excalibur.Dispatch.Transport.CloudProviderType
 Excalibur.Dispatch.Transport.CloudProviderType.Azure = 1 -> Excalibur.Dispatch.Transport.CloudProviderType
@@ -239,6 +240,10 @@ Excalibur.Dispatch.Transport.DestinationType
 Excalibur.Dispatch.Transport.DestinationType.Queue = 0 -> Excalibur.Dispatch.Transport.DestinationType
 Excalibur.Dispatch.Transport.DestinationType.Subscription = 2 -> Excalibur.Dispatch.Transport.DestinationType
 Excalibur.Dispatch.Transport.DestinationType.Topic = 1 -> Excalibur.Dispatch.Transport.DestinationType
+Excalibur.Dispatch.Transport.EndpointTenancy
+Excalibur.Dispatch.Transport.EndpointTenancy.FromMessage = 2 -> Excalibur.Dispatch.Transport.EndpointTenancy
+Excalibur.Dispatch.Transport.EndpointTenancy.PerEndpoint = 1 -> Excalibur.Dispatch.Transport.EndpointTenancy
+Excalibur.Dispatch.Transport.EndpointTenancy.Single = 0 -> Excalibur.Dispatch.Transport.EndpointTenancy
 Excalibur.Dispatch.Transport.EntityStatus
 Excalibur.Dispatch.Transport.EntityStatus.Active = 0 -> Excalibur.Dispatch.Transport.EntityStatus
 Excalibur.Dispatch.Transport.EntityStatus.Disabled = 1 -> Excalibur.Dispatch.Transport.EntityStatus
@@ -276,6 +281,8 @@ Excalibur.Dispatch.Transport.IMessageScheduler.CancelScheduledMessageAsync(strin
 Excalibur.Dispatch.Transport.IMessageScheduler.GetScheduleAsync(string! scheduleId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Transport.ScheduleInfo?>!
 Excalibur.Dispatch.Transport.IMessageScheduler.ScheduleAsync(Excalibur.Dispatch.IDispatchMessage! message, System.DateTimeOffset scheduleTime, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
 Excalibur.Dispatch.Transport.IMessageScheduler.ScheduleMessageAsync<T>(T message, System.DateTimeOffset scheduledTime, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Excalibur.Dispatch.Transport.ITransportInboundDispatcher
+Excalibur.Dispatch.Transport.ITransportInboundDispatcher.DispatchBatchAsync(System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.Transport.TransportReceivedMessage!>! messages, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.Transport.MessageAction>!>
 Excalibur.Dispatch.Transport.ITransportReceiver
 Excalibur.Dispatch.Transport.ITransportReceiver.AcknowledgeAsync(Excalibur.Dispatch.Transport.TransportReceivedMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Transport.ITransportReceiver.GetService(System.Type! serviceType) -> object?
@@ -479,18 +486,11 @@ Excalibur.Dispatch.Transport.SendError.Message.init -> void
 Excalibur.Dispatch.Transport.SendError.SendError() -> void
 Excalibur.Dispatch.Transport.SendResult
 Excalibur.Dispatch.Transport.SendResult.AcceptedAt.get -> System.DateTimeOffset?
-Excalibur.Dispatch.Transport.SendResult.AcceptedAt.init -> void
 Excalibur.Dispatch.Transport.SendResult.Error.get -> Excalibur.Dispatch.Transport.SendError?
-Excalibur.Dispatch.Transport.SendResult.Error.init -> void
 Excalibur.Dispatch.Transport.SendResult.IsSuccess.get -> bool
-Excalibur.Dispatch.Transport.SendResult.IsSuccess.init -> void
 Excalibur.Dispatch.Transport.SendResult.MessageId.get -> string?
-Excalibur.Dispatch.Transport.SendResult.MessageId.init -> void
 Excalibur.Dispatch.Transport.SendResult.Partition.get -> string?
-Excalibur.Dispatch.Transport.SendResult.Partition.init -> void
-Excalibur.Dispatch.Transport.SendResult.SendResult() -> void
 Excalibur.Dispatch.Transport.SendResult.SequenceNumber.get -> long?
-Excalibur.Dispatch.Transport.SendResult.SequenceNumber.init -> void
 Excalibur.Dispatch.Transport.SettlementRetryability
 Excalibur.Dispatch.Transport.SettlementRetryability.Permanent = 2 -> Excalibur.Dispatch.Transport.SettlementRetryability
 Excalibur.Dispatch.Transport.SettlementRetryability.Retryable = 1 -> Excalibur.Dispatch.Transport.SettlementRetryability
@@ -501,6 +501,20 @@ Excalibur.Dispatch.Transport.TransportConnectionBase.DisposeAsync() -> System.Th
 Excalibur.Dispatch.Transport.TransportConnectionBase.SecurityOptions.get -> Excalibur.Dispatch.Transport.TransportSecurityOptions!
 Excalibur.Dispatch.Transport.TransportConnectionBase.TlsVerified.get -> bool
 Excalibur.Dispatch.Transport.TransportConnectionBase.TransportConnectionBase(Excalibur.Dispatch.Transport.TransportSecurityOptions? securityOptions = null) -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions
+Excalibur.Dispatch.Transport.TransportConsumerOptions.AcknowledgeUnhandledMessages.get -> bool
+Excalibur.Dispatch.Transport.TransportConsumerOptions.AcknowledgeUnhandledMessages.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.MaxConcurrentMessages.get -> int
+Excalibur.Dispatch.Transport.TransportConsumerOptions.MaxConcurrentMessages.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.MaxDeliveryAttempts.get -> int
+Excalibur.Dispatch.Transport.TransportConsumerOptions.MaxDeliveryAttempts.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.ProcessingTimeout.get -> System.TimeSpan
+Excalibur.Dispatch.Transport.TransportConsumerOptions.ProcessingTimeout.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.Tenancy.get -> Excalibur.Dispatch.Transport.EndpointTenancy
+Excalibur.Dispatch.Transport.TransportConsumerOptions.Tenancy.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.TenantId.get -> string?
+Excalibur.Dispatch.Transport.TransportConsumerOptions.TenantId.set -> void
+Excalibur.Dispatch.Transport.TransportConsumerOptions.TransportConsumerOptions() -> void
 Excalibur.Dispatch.Transport.TransportMessage
 Excalibur.Dispatch.Transport.TransportMessage.Body.get -> System.ReadOnlyMemory<byte>
 Excalibur.Dispatch.Transport.TransportMessage.Body.set -> void
@@ -532,7 +546,7 @@ Excalibur.Dispatch.Transport.TransportReceivedMessage.ContentType.get -> string?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.ContentType.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.CorrelationId.get -> string?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.CorrelationId.set -> void
-Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryCount.get -> int
+Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryCount.get -> int?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryCount.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.EnqueuedAt.get -> System.DateTimeOffset
 Excalibur.Dispatch.Transport.TransportReceivedMessage.EnqueuedAt.set -> void
@@ -542,6 +556,8 @@ Excalibur.Dispatch.Transport.TransportReceivedMessage.LockExpiresAt.get -> Syste
 Excalibur.Dispatch.Transport.TransportReceivedMessage.LockExpiresAt.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageGroupId.get -> string?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageGroupId.set -> void
+Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageId.get -> string?
+Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageId.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageType.get -> string?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageType.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.PartitionKey.get -> string?
@@ -555,6 +571,14 @@ Excalibur.Dispatch.Transport.TransportReceivedMessage.Source.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.Subject.get -> string?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.Subject.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.TransportReceivedMessage() -> void
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.HasDeadLetterDestination.get -> bool
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.HasDeadLetterDestination.init -> void
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.PacesRedelivery.get -> bool
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.PacesRedelivery.init -> void
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.ReportsDeliveryCount.get -> bool
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.ReportsDeliveryCount.init -> void
+Excalibur.Dispatch.Transport.TransportReceiverCapabilities.TransportReceiverCapabilities() -> void
 Excalibur.Dispatch.Transport.TransportRedeliveryExpectation
 Excalibur.Dispatch.Transport.TransportRedeliveryExpectation.Expected = 1 -> Excalibur.Dispatch.Transport.TransportRedeliveryExpectation
 Excalibur.Dispatch.Transport.TransportRedeliveryExpectation.NotExpected = 2 -> Excalibur.Dispatch.Transport.TransportRedeliveryExpectation
@@ -597,6 +621,7 @@ Excalibur.Dispatch.Transport.TransportSettlementException.TransportSettlementExc
 Excalibur.Dispatch.Transport.TransportSettlementException.TransportSettlementException(string! message, System.Exception! innerException) -> void
 Microsoft.Extensions.DependencyInjection.CloudEventEncoderServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.CloudProviderServiceCollectionExtensions
+Microsoft.Extensions.DependencyInjection.TransportInboundPumpServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.TransportSerializationServiceCollectionExtensions
 abstract Excalibur.Dispatch.Transport.TransportConnectionBase.EstablishConnectionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 abstract Excalibur.Dispatch.Transport.TransportConnectionBase.IsConnectionSecure() -> bool
@@ -614,14 +639,19 @@ static Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilderExtension
 static Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilderExtensions.UseReconnect(this Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilder! builder, System.Func<int, System.TimeSpan>! backoffDelay, Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory) -> Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilder!
 static Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilderExtensions.UseTelemetry(this Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilder! builder, string! transportName, System.Diagnostics.Metrics.Meter! meter, System.Diagnostics.ActivitySource! activitySource) -> Excalibur.Dispatch.Transport.Builders.TransportSubscriberBuilder!
 static Excalibur.Dispatch.Transport.CloudEventBinding.Amqp10.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
+static Excalibur.Dispatch.Transport.CloudEventBinding.GooglePubSub.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
 static Excalibur.Dispatch.Transport.CloudEventBinding.HouseConvention.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
 static Excalibur.Dispatch.Transport.CloudEventBinding.IbmMq.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
 static Excalibur.Dispatch.Transport.CloudEventBinding.Kafka.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
 static Excalibur.Dispatch.Transport.CloudEventBinding.Mqtt.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
 static Excalibur.Dispatch.Transport.CloudEventBinding.StructuredOnly.get -> Excalibur.Dispatch.Transport.CloudEventBinding!
+static Excalibur.Dispatch.Transport.CloudEventDecodingReceiverExtensions.DecodeCloudEventsAsync(this System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.Transport.TransportReceivedMessage!>! messages, Excalibur.Dispatch.Transport.CloudEventBinding! binding, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 static Excalibur.Dispatch.Transport.CloudEventDecodingReceiverExtensions.WithCloudEventDecoding(this Excalibur.Dispatch.Transport.ITransportReceiver! receiver, Excalibur.Dispatch.Transport.CloudEventBinding! binding) -> Excalibur.Dispatch.Transport.ITransportReceiver!
+static Excalibur.Dispatch.Transport.CloudEventDecodingReceiverExtensions.WithCloudEventDecoding(this Excalibur.Dispatch.Transport.ITransportSubscriber! subscriber, Excalibur.Dispatch.Transport.CloudEventBinding! binding) -> Excalibur.Dispatch.Transport.ITransportSubscriber!
 static Excalibur.Dispatch.Transport.CloudEventEncodingSenderExtensions.WithCloudEventEncoding(this Excalibur.Dispatch.Transport.ITransportSender! sender) -> Excalibur.Dispatch.Transport.ITransportSender!
 static Excalibur.Dispatch.Transport.CloudEventTransportMessageExtensions.WithCloudEvent(this Excalibur.Dispatch.Transport.TransportMessage! message, CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Excalibur.Dispatch.Transport.TransportMessage!
+static Excalibur.Dispatch.Transport.CloudEventTransportReceivedMessageExtensions.TryGetCloudEvent(this Excalibur.Dispatch.Transport.TransportReceivedMessage! message, out CloudNative.CloudEvents.CloudEvent? cloudEvent) -> bool
+static Excalibur.Dispatch.Transport.CloudEventTransportReceivedMessageExtensions.TryGetCloudEventDecodeError(this Excalibur.Dispatch.Transport.TransportReceivedMessage! message, out System.Exception? error) -> bool
 static Excalibur.Dispatch.Transport.MessageBusPublishing.PublishActionAsync(Excalibur.Dispatch.IDispatchAction! action, Excalibur.Dispatch.IMessageContext! context, System.Func<string!, byte[]!, Excalibur.Dispatch.IMessageContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! publishFunc, Excalibur.Dispatch.Serialization.IPayloadSerializer! serializer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 static Excalibur.Dispatch.Transport.MessageBusPublishing.PublishDocumentAsync(Excalibur.Dispatch.IDispatchDocument! doc, Excalibur.Dispatch.IMessageContext! context, System.Func<string!, byte[]!, Excalibur.Dispatch.IMessageContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! publishFunc, Excalibur.Dispatch.Serialization.IPayloadSerializer! serializer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 static Excalibur.Dispatch.Transport.MessageBusPublishing.PublishEventAsync(Excalibur.Dispatch.IDispatchEvent! evt, Excalibur.Dispatch.IMessageContext! context, System.Func<string!, byte[]!, Excalibur.Dispatch.IMessageContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! publishFunc, Excalibur.Dispatch.Serialization.IPayloadSerializer! serializer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -629,16 +659,21 @@ static Excalibur.Dispatch.Transport.MessageContextSerializer.DeserializeFromDict
 static Excalibur.Dispatch.Transport.MessageContextSerializer.SerializeToDictionary(Excalibur.Dispatch.IMessageContext! context) -> System.Collections.Generic.Dictionary<string!, string!>!
 static Excalibur.Dispatch.Transport.SendError.FromException(System.Exception! exception, bool isRetryable = false) -> Excalibur.Dispatch.Transport.SendError!
 static Excalibur.Dispatch.Transport.SendResult.Failure(Excalibur.Dispatch.Transport.SendError! error) -> Excalibur.Dispatch.Transport.SendResult!
+static Excalibur.Dispatch.Transport.SendResult.Failure(string? messageId, Excalibur.Dispatch.Transport.SendError! error) -> Excalibur.Dispatch.Transport.SendResult!
 static Excalibur.Dispatch.Transport.SendResult.Success(string! messageId) -> Excalibur.Dispatch.Transport.SendResult!
+static Excalibur.Dispatch.Transport.SendResult.Success(string! messageId, long? sequenceNumber, string? partition, System.DateTimeOffset? acceptedAt) -> Excalibur.Dispatch.Transport.SendResult!
 static Excalibur.Dispatch.Transport.TransportMessage.FromBytes(byte[]! body) -> Excalibur.Dispatch.Transport.TransportMessage!
 static Excalibur.Dispatch.Transport.TransportMessage.FromString(string! body) -> Excalibur.Dispatch.Transport.TransportMessage!
 static Excalibur.Dispatch.Transport.TransportOrderingMetadata.TryStampOrdering(Excalibur.Dispatch.Transport.TransportReceivedMessage! received, Excalibur.Dispatch.IMessageContext! context) -> bool
+static Excalibur.Dispatch.Transport.TransportReceiverCapabilities.Of(Excalibur.Dispatch.Transport.ITransportReceiver! receiver) -> Excalibur.Dispatch.Transport.TransportReceiverCapabilities!
 static Microsoft.Extensions.DependencyInjection.CloudEventEncoderServiceCollectionExtensions.AddCloudEventEncoder<TOutbound, TEncoder>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CloudEventEncoderServiceCollectionExtensions.AddCloudEventEncoder<TOutbound>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Excalibur.Dispatch.Transport.ICloudEventEncoder<TOutbound>!>! factory) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CloudProviderServiceCollectionExtensions.AddAllCloudProviders(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.CloudProviderServiceCollectionExtensions.AddAwsProviders(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.CloudProviderServiceCollectionExtensions.AddAzureProviders(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.CloudProviderServiceCollectionExtensions.AddGoogleCloudProviders(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
+static Microsoft.Extensions.DependencyInjection.TransportInboundPumpServiceCollectionExtensions.AddTransportInboundDispatcher(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Action<Excalibur.Dispatch.Transport.TransportConsumerOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.TransportInboundPumpServiceCollectionExtensions.AddTransportInboundPump(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! transportName, System.Action<Excalibur.Dispatch.Transport.TransportConsumerOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.TransportSerializationServiceCollectionExtensions.RequirePayloadSerializer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 virtual Excalibur.Dispatch.Transport.DelegatingTransportReceiver.AcknowledgeAsync(Excalibur.Dispatch.Transport.TransportReceivedMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 virtual Excalibur.Dispatch.Transport.DelegatingTransportReceiver.DisposeAsync() -> System.Threading.Tasks.ValueTask

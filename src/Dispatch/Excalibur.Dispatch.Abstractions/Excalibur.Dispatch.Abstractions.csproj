@@ -60,10 +60,13 @@
     <!-- PayloadSizeGuard/PayloadTooLargeException are internal cross-cutting primitives
          consumed down the graph by core Dispatch inbox/outbox + the transport packages. -->
     <InternalsVisibleTo Include="Excalibur.Dispatch" />
+    <!-- The agent tool entry point states the caller of each invocation through the internal caller feature. -->
+    <InternalsVisibleTo Include="Excalibur.Dispatch.AgentTools" />
     <!-- One shared internal outbox authority-domain admission state across publisher and processor. -->
     <InternalsVisibleTo Include="Excalibur.Outbox" />
     <!-- Shared closed-shape outbox header JSON reader, not payload type discovery. -->
     <InternalsVisibleTo Include="Excalibur.Outbox.SqlServer" />
+    <InternalsVisibleTo Include="Excalibur.Outbox.InMemory" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Postgres" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Oracle" />
     <InternalsVisibleTo Include="Excalibur.Outbox.Redis" />

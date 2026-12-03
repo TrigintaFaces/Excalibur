@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageId>Excalibur.Dispatch.AgentTools</PackageId>
+    <Description>Exposes Excalibur.Dispatch commands and queries to an AI agent as Microsoft.Extensions.AI functions. Every tool call is an ordinary dispatch through the pipeline, so authorization, tenancy, audit and retries apply as they do to a direct dispatch. The argument schema and the argument reader are derived from one strict JSON contract, identity is resolved per invocation, and the package runs trimmed and Native AOT with no run-time reflection.</Description>
+    <PackageTags>dispatch;ai;agent;tools;function-calling;microsoft-extensions-ai;aot</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
+    <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <!-- The registration generator ships as an analyzer asset of THIS package. It is built before this
+       project so the file below exists to pack, but it is NOT applied to this project: it would emit an
+       internal AddDiscoveredTools here that every friend assembly then sees beside its own. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Excalibur.Dispatch.AgentTools.SourceGenerators\Excalibur.Dispatch.AgentTools.SourceGenerators.csproj"
+                      ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\Excalibur.Dispatch.AgentTools.SourceGenerators\bin\$(Configuration)\netstandard2.0\Excalibur.Dispatch.AgentTools.SourceGenerators.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Excalibur.Dispatch.AgentTools.Tests" />
+    <InternalsVisibleTo Include="Excalibur.Dispatch.AgentTools.Properties" />
+  </ItemGroup>
+</Project>

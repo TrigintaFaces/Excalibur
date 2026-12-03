@@ -34,13 +34,16 @@ public sealed class ElasticsearchMetrics : IDisposable
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ElasticsearchMetrics" /> class.
 	/// </summary>
+	/// <param name="meterFactory"> The container's meter factory, which owns the meter. </param>
 	/// <param name="meterName"> The name of the meter for metrics collection. </param>
 	/// <param name="version"> The version of the meter. </param>
 	/// <param name="durationHistogramBuckets"> The histogram buckets for duration measurements. </param>
-	public ElasticsearchMetrics(string meterName = "Excalibur.Data.ElasticSearch", string? version = null,
+	/// <exception cref="ArgumentNullException"> <paramref name="meterFactory"/> is <see langword="null"/>. </exception>
+	public ElasticsearchMetrics(IMeterFactory meterFactory, string meterName = "Excalibur.Data.ElasticSearch", string? version = null,
 		double[]? durationHistogramBuckets = null)
 	{
-		_meter = new Meter(meterName, version);
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		_meter = meterFactory.Create(meterName, version);
 
 		// Operation counters
 		_operationCounter = _meter.CreateCounter<long>(
@@ -178,11 +181,8 @@ public sealed class ElasticsearchMetrics : IDisposable
 	/// <inheritdoc />
 	public void Dispose()
 	{
-		if (!_disposed)
-		{
-			_meter.Dispose();
-			_disposed = true;
-		}
+		// The meter belongs to the factory, which disposes it with the container.
+		_disposed = true;
 	}
 
 	/// <summary>

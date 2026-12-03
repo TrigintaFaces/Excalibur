@@ -45,7 +45,7 @@ public sealed class EventSourcingJourneyE2EShould : IAsyncDisposable
 				allowAssemblyScan: false));
 
 		_ = services.AddExcaliburEventSourcing(builder =>
-			builder.AddRepository<TestOrderAggregate, string>(_ => new TestOrderAggregate()));
+			builder.AddRepository<TestOrderAggregate, string>(id => new TestOrderAggregate(id)));
 
 		_ = services.AddInMemoryEventStore();
 		_ = services.AddInMemorySnapshotStore();
@@ -54,6 +54,35 @@ public sealed class EventSourcingJourneyE2EShould : IAsyncDisposable
 		_repository = _serviceProvider.GetRequiredService<IEventSourcedRepository<TestOrderAggregate, string>>();
 		_eventStore = _serviceProvider.GetRequiredKeyedService<IEventStore>("default");
 		_snapshotStore = _serviceProvider.GetRequiredKeyedService<ISnapshotStore>("default");
+	}
+
+	/// <summary>
+	/// A repository factory that ignores the key it is given builds an aggregate with no identifier, and the
+	/// repository addresses the stream by the aggregate's own identifier. The load is refused with a message that
+	/// names the factory, on both registration overloads. RED input: the empty identifier reaching the event
+	/// store, whose argument check names a parameter the caller never passed empty.
+	/// </summary>
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task RefuseAFactoryThatIgnoresItsKey_NamingTheFix(bool stringKeyOverload)
+	{
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+		_ = services.AddSingleton(_serviceProvider.GetRequiredService<IEventSerializer>());
+		_ = services.AddExcaliburEventSourcing(builder => _ = stringKeyOverload
+			? builder.AddRepository<TestOrderAggregate>(_ => new TestOrderAggregate())
+			: builder.AddRepository<TestOrderAggregate, string>(_ => new TestOrderAggregate()));
+		_ = services.AddInMemoryEventStore();
+		await using var provider = services.BuildServiceProvider();
+
+		var load = stringKeyOverload
+			? (Func<Task>)(() => provider.GetRequiredService<IEventSourcedRepository<TestOrderAggregate>>().GetByIdAsync("order-1", CancellationToken.None))
+			: () => provider.GetRequiredService<IEventSourcedRepository<TestOrderAggregate, string>>().GetByIdAsync("order-1", CancellationToken.None);
+
+		var refused = await Should.ThrowAsync<InvalidOperationException>(load).ConfigureAwait(false);
+		refused.Message.ShouldContain("factory");
+		refused.Message.ShouldContain(nameof(TestOrderAggregate));
 	}
 
 	public async ValueTask DisposeAsync()
@@ -338,6 +367,7 @@ public record TestOrderShipped(string OrderId, DateTimeOffset ShippedAt) : Domai
 
 	// ── Test Aggregate ─────────────────────────────────────────────────
 
+	[MessageName("TestOrderAggregate")]
 	public sealed class TestOrderAggregate : AggregateRoot
 	{
 		public string CustomerId { get; private set; } = string.Empty;
@@ -346,6 +376,8 @@ public record TestOrderShipped(string OrderId, DateTimeOffset ShippedAt) : Domai
 		public bool IsShipped { get; private set; }
 
 		public TestOrderAggregate() { }
+
+		public TestOrderAggregate(string id) : base(id) { }
 
 		public void Create(string orderId, string customerId, decimal total)
 		{

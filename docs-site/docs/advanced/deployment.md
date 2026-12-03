@@ -456,14 +456,15 @@ application's actual handler paths.
 ```csharp
 // AOT-compatible - discovered at compile time
 [AutoRegister]
-public class CreateOrderHandler : IActionHandler<CreateOrderCommand>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 {
-    public Task HandleAsync(
+    public ValueTask HandleAsync(
         CreateOrderCommand message,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Handler implementation - IActionHandler<T> returns Task (void)
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```

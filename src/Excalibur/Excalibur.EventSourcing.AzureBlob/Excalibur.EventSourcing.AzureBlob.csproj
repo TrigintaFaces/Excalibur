@@ -6,6 +6,7 @@
     <Description>Azure Blob Storage cold event store provider for Excalibur tiered event storage.</Description>
     <PackageTags>excalibur;event-sourcing;azure;blob-storage;cold-storage;tiered;archive</PackageTags>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <!-- AOT Configuration -->
   <PropertyGroup>

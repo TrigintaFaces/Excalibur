@@ -28,18 +28,24 @@ public sealed class SagaGeneratedPreparationMetadataShould
         metadata.Options.DefaultIgnoreCondition.ShouldBe(JsonIgnoreCondition.WhenWritingNull);
         using var services = Provider(context);
         var policy = services.GetRequiredService<SagaAtomicPreparationPolicy>();
-        var original = new SagaPolicyState { SagaId = Guid.NewGuid(), DisplayName = "literal-value", Version = 7 };
+        var original = new SagaPolicyState
+        {
+            SagaId = Guid.NewGuid(), DisplayName = "literal-value", Version = 7,
+            StartedAt = new DateTimeOffset(2026, 11, 22, 12, 30, 0, TimeSpan.Zero),
+        };
 
         var bytes = policy.EncodeState(original, typeof(SagaPolicyState));
         using var wire = JsonDocument.Parse(bytes);
         wire.RootElement.GetProperty("displayName").GetString().ShouldBe("literal-value");
         wire.RootElement.TryGetProperty("DisplayName", out _).ShouldBeFalse();
         wire.RootElement.TryGetProperty("optionalValue", out _).ShouldBeFalse();
+        wire.RootElement.GetProperty("startedAt").GetDateTimeOffset().ShouldBe(original.StartedAt.Value);
         var recovered = policy.DecodeState(bytes, typeof(SagaPolicyState)).ShouldBeOfType<SagaPolicyState>();
         recovered.ShouldNotBeSameAs(original);
         recovered.SagaId.ShouldBe(original.SagaId);
         recovered.DisplayName.ShouldBe(original.DisplayName);
         recovered.Version.ShouldBe(7);
+        recovered.StartedAt.ShouldBe(original.StartedAt);
         context.Options.ShouldBeSameAs(options);
         context.GetTypeInfo(typeof(SagaPolicyState)).ShouldNotBeNull().Type.ShouldBe(typeof(SagaPolicyState));
         options.IsReadOnly.ShouldBeTrue();

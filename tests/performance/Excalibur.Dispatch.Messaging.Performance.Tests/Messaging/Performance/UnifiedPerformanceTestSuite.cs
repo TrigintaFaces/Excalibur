@@ -104,7 +104,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -148,7 +148,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 		};
 
 		var optionsWrapper = Microsoft.Extensions.Options.Options.Create(options);
-		await using var middleware = new UnifiedBatchingMiddleware(optionsWrapper, _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(optionsWrapper, _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var processedMessages = new ConcurrentBag<string>();
 		var totalProcessed = 0;
@@ -210,7 +210,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 		_disposables.Add(batchProcessor);
 
@@ -222,7 +222,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 			ProcessAsOptimizedBulk = false // Disable bulk optimization so each message is processed individually for counter accuracy
 		};
 		var middlewareOptionsWrapper = Microsoft.Extensions.Options.Options.Create(middlewareOptions);
-		await using var middleware = new UnifiedBatchingMiddleware(middlewareOptionsWrapper, _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(middlewareOptionsWrapper, _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var totalOperations = 0;
 		var allCompleted = new TaskCompletionSource<bool>();
@@ -551,7 +551,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 
 		_disposables.Add(processor);
@@ -606,7 +606,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 			ProcessAsOptimizedBulk = false,
 		};
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), testLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), testLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var processedMessages = new ConcurrentBag<string>();
 		var totalProcessed = 0;
@@ -708,7 +708,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_batchProcessorLogger,
+			_batchProcessorLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 
 		_disposables.Add(batchProcessor);
@@ -887,7 +887,7 @@ public sealed class UnifiedPerformanceTestSuite : IDisposable
 			MaxParallelism = 4,
 			ProcessAsOptimizedBulk = false, // Disable bulk optimization for accurate per-message counter
 		};
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(middlewareOptions), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var processedMessages = new ConcurrentBag<string>();
 		var allProcessed = new TaskCompletionSource<bool>();

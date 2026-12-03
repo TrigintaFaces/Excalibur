@@ -72,28 +72,74 @@ public interface ILegalHoldService
 	/// <para>
 	/// Both members share one query path, so a hold found by one is found by the other.
 	/// </para>
+	/// <para>
+	/// <b>The store is read fresh on every call; only lapse is judged at the supplied instant.</b> Whether a
+	/// hold exists is answered from the store as it stands when the call is made, so a hold created since
+	/// any earlier call is observed, including one created after <paramref name="lapseEvaluatedAt"/>. The
+	/// supplied instant decides only whether a hold that was observed had already lapsed. It is not a
+	/// point-in-time view of the store, and an implementation must not use it to exclude holds created
+	/// after it: doing so hides a newly placed hold from a caller that re-checks before an irreversible act.
+	/// </para>
+	/// <para>
+	/// <b>What to pass.</b> Take one instant from your clock per logical operation and pass the same value
+	/// to every check that operation makes. A single check passes the current time. An operation that
+	/// checks repeatedly, such as an erasure re-checking before each key it destroys, passes the instant it
+	/// took before its first check, so a hold cannot be in force for one step and lapsed for the next
+	/// merely because the clock moved in between. Judging lapse at an earlier instant can only report more
+	/// holds, never fewer, which is the recoverable direction.
+	/// </para>
 	/// </remarks>
 	/// <param name="dataSubjectIdHash">The hashed data-subject identifier, exactly as stored.</param>
 	/// <param name="tenantId">The tenant, or <see langword="null"/> to consult every tenant-wide hold.</param>
+	/// <param name="lapseEvaluatedAt">
+	/// The instant against which an observed hold's stated expiry is judged, and nothing else. A hold whose
+	/// <see cref="LegalHold.ExpiresAt"/> is at or before this instant has lapsed and is not reported; a hold
+	/// with no expiry never lapses. It does <b>not</b> select which holds are read: see the remarks.
+	/// </param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The holds active for that subject, plus any tenant-wide holds.</returns>
 	Task<LegalHoldCheckResult> CheckHoldsByHashAsync(
 		string dataSubjectIdHash,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Checks if a data subject has any active legal holds.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The store is read fresh on every call; only lapse is judged at the supplied instant.</b> Whether a
+	/// hold exists is answered from the store as it stands when the call is made, so a hold created since
+	/// any earlier call is observed, including one created after <paramref name="lapseEvaluatedAt"/>. The
+	/// supplied instant decides only whether a hold that was observed had already lapsed. It is not a
+	/// point-in-time view of the store, and an implementation must not use it to exclude holds created
+	/// after it: doing so hides a newly placed hold from a caller that re-checks before an irreversible act.
+	/// </para>
+	/// <para>
+	/// <b>What to pass.</b> Take one instant from your clock per logical operation and pass the same value
+	/// to every check that operation makes. A single check passes the current time. An operation that
+	/// checks repeatedly, such as an erasure re-checking before each key it destroys, passes the instant it
+	/// took before its first check, so a hold cannot be in force for one step and lapsed for the next
+	/// merely because the clock moved in between. Judging lapse at an earlier instant can only report more
+	/// holds, never fewer, which is the recoverable direction.
+	/// </para>
+	/// </remarks>
 	/// <param name="dataSubjectId">The data subject identifier.</param>
 	/// <param name="idType">Type of the identifier.</param>
 	/// <param name="tenantId">Optional tenant ID.</param>
+	/// <param name="lapseEvaluatedAt">
+	/// The instant against which an observed hold's stated expiry is judged, and nothing else. A hold whose
+	/// <see cref="LegalHold.ExpiresAt"/> is at or before this instant has lapsed and is not reported; a hold
+	/// with no expiry never lapses. It does <b>not</b> select which holds are read: see the remarks.
+	/// </param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>Check result including active holds.</returns>
 	Task<LegalHoldCheckResult> CheckHoldsAsync(
 		string dataSubjectId,
 		DataSubjectIdType idType,
 		string? tenantId,
+		DateTimeOffset lapseEvaluatedAt,
 		CancellationToken cancellationToken);
 
 	/// <summary>

@@ -149,7 +149,7 @@ public sealed class InMemorySagaTimeoutFailureStoreShould
         var observation = Observe(claim);
         var forged = claim with { Timeout = claim.Timeout with { SagaId = "another-saga" } };
         (await Failure(store).TryHoldFailureAsync(observation, forged, Guid.NewGuid(), None)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
-        tenant.TenantId = "Tenant ";
+        tenant.TenantId = "Tenant-";
         (await Failure(store).TryHoldFailureAsync(observation, claim, Guid.NewGuid(), None)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
         tenant.TenantId = "Tenant";
         var held = (await Failure(store).TryHoldFailureAsync(observation, claim, Guid.NewGuid(), None)).Receipt.ShouldNotBeNull();

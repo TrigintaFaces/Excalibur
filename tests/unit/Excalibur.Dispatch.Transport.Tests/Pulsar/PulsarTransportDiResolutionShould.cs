@@ -40,7 +40,21 @@ public sealed class PulsarTransportDiResolutionShould
 		provider.GetRequiredKeyedService<IMessageBus>(TransportName).ShouldNotBeNull();
 	}
 
-	private static ServiceProvider BuildProvider()
+	[Theory]
+	[InlineData(null, false)]
+	[InlineData("orders-dlq", true)]
+	public async Task Report_a_dead_letter_destination_only_when_a_dead_letter_topic_is_configured(string? deadLetterTopic, bool expected)
+	{
+		await using var provider = BuildProvider(deadLetterTopic);
+
+		var receiver = provider.GetRequiredKeyedService<ITransportReceiver>(TransportName);
+
+		var capabilities = TransportReceiverCapabilities.Of(receiver);
+		capabilities.HasDeadLetterDestination.ShouldBe(expected);
+		capabilities.ReportsDeliveryCount.ShouldBeTrue();
+	}
+
+	private static ServiceProvider BuildProvider(string? deadLetterTopic = null)
 	{
 		var services = new ServiceCollection();
 		services.AddLogging();
@@ -48,7 +62,8 @@ public sealed class PulsarTransportDiResolutionShould
 		// depend on the full dispatch core registration.
 		services.AddSingleton(A.Fake<IPayloadSerializer>());
 		services.AddPulsarTransport(TransportName, pulsar =>
-			pulsar.ServiceUrl("pulsar://localhost:6650").RequireTls(false).Topic("orders"));
+			pulsar.ServiceUrl("pulsar://localhost:6650").RequireTls(false).Topic("orders")
+				.ConfigureReceive(receive => receive.DeadLetterTopic = deadLetterTopic));
 		return services.BuildServiceProvider();
 	}
 }

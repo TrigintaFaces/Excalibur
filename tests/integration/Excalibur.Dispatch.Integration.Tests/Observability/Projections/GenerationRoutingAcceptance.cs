@@ -94,7 +94,7 @@ internal static class GenerationRoutingAcceptance
     private sealed class FixedHead : IGlobalStreamQuery
     {
         public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) => ValueTask.FromResult(100L);
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

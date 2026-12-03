@@ -5,7 +5,9 @@
     <PackageId>Excalibur.Dispatch.Transport.IbmMq</PackageId>
     <Description>IBM MQ integration for the Excalibur framework. Provides queue-based messaging with native request/reply over the IBM MQ managed .NET client.</Description>
     <PackageTags>messaging;dispatch;ibm-mq;wmq;queue;enterprise</PackageTags>
-    <!-- AOT: NOT compatible. The IBM MQ managed client uses runtime reflection and dynamic assembly loading. -->
+    <!-- AOT: not declared. This package's own code passes the trim and AOT analyzers (both run on every build).
+         What blocks the claim is upstream: IBMMQDotnetClient 10.0.0 ships no IsTrimmable/IsAotCompatible
+         metadata, and IBM publishes no trimming or Native AOT support statement for it. -->
     <IsAotCompatible>false</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>

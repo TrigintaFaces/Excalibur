@@ -13,11 +13,10 @@
     <type fullname="Excalibur.Dispatch.ISagaEvent" preserve="all" />
 
     <!-- Handler interfaces -->
-    <type fullname="Excalibur.Dispatch.Delivery.IActionHandler`1" preserve="all" />
-    <type fullname="Excalibur.Dispatch.Delivery.IActionHandler`2" preserve="all" />
-    <type fullname="Excalibur.Dispatch.Delivery.IEventHandler`1" preserve="all" />
-    <type fullname="Excalibur.Dispatch.Delivery.IDocumentHandler`1" preserve="all" />
-    <type fullname="Excalibur.Dispatch.IDispatchHandler`1" preserve="all" />
+    <type fullname="Excalibur.Dispatch.IActionHandler`1" preserve="all" />
+    <type fullname="Excalibur.Dispatch.IActionHandler`2" preserve="all" />
+    <type fullname="Excalibur.Dispatch.IEventHandler`1" preserve="all" />
+    <type fullname="Excalibur.Dispatch.IDocumentHandler`1" preserve="all" />
 
     <!-- Context and delivery types -->
     <type fullname="Excalibur.Dispatch.IMessageContext" preserve="all" />

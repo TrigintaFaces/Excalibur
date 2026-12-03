@@ -48,10 +48,8 @@ public static class SqsChannelServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="SqsChannelOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddSqsChannelAdapter(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -71,79 +69,6 @@ public static class SqsChannelServiceCollectionExtensions
 
 			return new SqsChannelAdapter(sqsClient, options, logger);
 		});
-
-		return services;
-	}
-
-	/// <summary>
-	/// Adds SQS channel message processor to the service collection.
-	/// </summary>
-	internal static IServiceCollection AddSqsChannelProcessor<
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProcessor>(
-		this IServiceCollection services,
-		Action<SqsProcessorOptions> configureOptions)
-		where TProcessor : class, IMessageProcessor<Message>
-	{
-		_ = services.AddOptions<SqsProcessorOptions>()
-			.Configure(configureOptions)
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<SqsProcessorOptions>, SqsProcessorOptionsValidator>());
-		_ = services.AddTransient<IMessageProcessor<Message>, TProcessor>();
-
-		_ = services.AddSingleton(static provider =>
-		{
-			var sqsClient = provider.GetRequiredService<IAmazonSQS>();
-			var channelAdapter = provider.GetRequiredService<SqsChannelAdapter>();
-			var messageProcessor = provider.GetRequiredService<IMessageProcessor<Message>>();
-			var options = provider.GetRequiredService<IOptions<SqsProcessorOptions>>().Value;
-			var logger = provider.GetRequiredService<ILogger<SqsChannelMessageProcessor>>();
-
-			return new SqsChannelMessageProcessor(
-				sqsClient, channelAdapter, messageProcessor, options, logger);
-		});
-
-		_ = services.AddHostedService<SqsChannelProcessorHostedService>();
-
-		return services;
-	}
-
-	/// <summary>
-	/// Adds SQS channel message processor to the service collection using an <see cref="IConfiguration"/> section.
-	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	internal static IServiceCollection AddSqsChannelProcessor<
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProcessor>(
-		this IServiceCollection services,
-		IConfiguration configuration)
-		where TProcessor : class, IMessageProcessor<Message>
-	{
-		ArgumentNullException.ThrowIfNull(services);
-		ArgumentNullException.ThrowIfNull(configuration);
-
-		_ = services.AddOptions<SqsProcessorOptions>()
-			.Bind(configuration)
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<SqsProcessorOptions>, SqsProcessorOptionsValidator>());
-		_ = services.AddTransient<IMessageProcessor<Message>, TProcessor>();
-
-		_ = services.AddSingleton(static provider =>
-		{
-			var sqsClient = provider.GetRequiredService<IAmazonSQS>();
-			var channelAdapter = provider.GetRequiredService<SqsChannelAdapter>();
-			var messageProcessor = provider.GetRequiredService<IMessageProcessor<Message>>();
-			var options = provider.GetRequiredService<IOptions<SqsProcessorOptions>>().Value;
-			var logger = provider.GetRequiredService<ILogger<SqsChannelMessageProcessor>>();
-
-			return new SqsChannelMessageProcessor(
-				sqsClient, channelAdapter, messageProcessor, options, logger);
-		});
-
-		_ = services.AddHostedService<SqsChannelProcessorHostedService>();
 
 		return services;
 	}
@@ -172,10 +97,8 @@ public static class SqsChannelServiceCollectionExtensions
 	/// <summary>
 	/// Adds SQS batch processor to the service collection using an <see cref="IConfiguration"/> section.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	internal static IServiceCollection AddSqsBatchProcessor(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -223,10 +146,8 @@ public static class SqsChannelServiceCollectionExtensions
 	/// <summary>
 	/// Adds SQS long polling receiver to the service collection using an <see cref="IConfiguration"/> section.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	internal static IServiceCollection AddSqsLongPollingReceiver(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -246,67 +167,6 @@ public static class SqsChannelServiceCollectionExtensions
 
 			return new ChannelLongPollingReceiver(sqsClient, options, logger);
 		});
-
-		return services;
-	}
-
-	/// <summary>
-	/// Adds complete SQS channel infrastructure with all optimizations.
-	/// </summary>
-	internal static IServiceCollection AddSqsChannelInfrastructure<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProcessor>(
-		this IServiceCollection services,
-		Action<SqsChannelInfrastructureOptions> configureOptions)
-		where TProcessor : class, IMessageProcessor<Message>
-	{
-		ArgumentNullException.ThrowIfNull(configureOptions);
-
-		var infrastructureOptions = new SqsChannelInfrastructureOptions();
-		configureOptions(infrastructureOptions);
-
-		// Add AWS SQS client if not already registered
-		services.TryAddSingleton<IAmazonSQS>(provider =>
-		{
-			var config = new AmazonSQSConfig();
-			if (infrastructureOptions.ServiceUrl != null)
-			{
-				config.ServiceURL = infrastructureOptions.ServiceUrl.ToString();
-			}
-
-			return new AmazonSQSClient(config);
-		});
-
-		// Add channel adapter
-		_ = services.AddSqsChannelAdapter(options =>
-		{
-			options.QueueUrl = infrastructureOptions.QueueUrl;
-			options.ConcurrentPollers = infrastructureOptions.ChannelAdapter.ConcurrentPollers;
-			options.MaxConcurrentPollers = infrastructureOptions.ChannelAdapter.MaxConcurrentPollers;
-			options.ReceiveChannelCapacity = infrastructureOptions.ChannelAdapter.ReceiveChannelCapacity;
-			options.VisibilityTimeout = infrastructureOptions.VisibilityTimeout;
-			options.BatchIntervalMs = infrastructureOptions.ChannelAdapter.BatchIntervalMs;
-		});
-
-		// Add message processor
-		_ = services.AddSqsChannelProcessor<TProcessor>(options =>
-		{
-			options.QueueUrl = infrastructureOptions.QueueUrl;
-			options.ProcessorCount = infrastructureOptions.Processing.ProcessorCount;
-			options.MaxConcurrentMessages = infrastructureOptions.Processing.MaxConcurrentMessages;
-			options.DeleteBatchIntervalMs = infrastructureOptions.Processing.DeleteBatchIntervalMs;
-		});
-
-		// Add batch processor
-		_ = services.AddSqsBatchProcessor(options =>
-		{
-			options.QueueUrl = infrastructureOptions.QueueUrl;
-			options.MaxConcurrentReceiveBatches = infrastructureOptions.Batch.MaxConcurrentReceiveBatches;
-			options.MaxConcurrentSendBatches = infrastructureOptions.Batch.MaxConcurrentSendBatches;
-			options.LongPollingSeconds = infrastructureOptions.Batch.LongPollingSeconds;
-			options.VisibilityTimeout = infrastructureOptions.VisibilityTimeout;
-			options.BatchFlushIntervalMs = infrastructureOptions.Batch.BatchFlushIntervalMs;
-		});
-
-		// Add metrics collection
 
 		return services;
 	}

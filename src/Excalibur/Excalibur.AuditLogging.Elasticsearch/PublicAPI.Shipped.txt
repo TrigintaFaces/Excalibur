@@ -17,7 +17,7 @@ Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.ApplicationNam
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.BulkBatchSize.get -> int
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.BulkBatchSize.set -> void
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.ElasticsearchExporterOptions() -> void
-Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.ElasticsearchUrl.get -> string!
+Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.ElasticsearchUrl.get -> string?
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.ElasticsearchUrl.set -> void
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.IndexPrefix.get -> string!
 Excalibur.AuditLogging.Elasticsearch.ElasticsearchExporterOptions.IndexPrefix.set -> void

@@ -45,12 +45,55 @@ public sealed class A3ServiceCollectionExtensionsIdempotenceShould
 		typeof(Activities),
 		typeof(ActivityGroups),
 		typeof(UserGrants),
-		typeof(IAuthorizationPolicy),
 		typeof(IAuthorizationPolicyProvider),
 		typeof(IActivityGroupService),
 		typeof(IAuthenticationTokenProvider),
 		typeof(ITenantContext),
 	];
+
+	/// <summary>
+	/// <see cref="IAuthorizationPolicy"/> must NOT be resolvable from the container at all.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This arm replaces a row in the idempotence list above, and asserts more than that row did.</b>
+	/// The contract used to be registered with a factory that resolved a policy SYNCHRONOUSLY, blocking a
+	/// thread-pool thread on a grant-store read in order to construct an identity object. The row
+	/// asserted that registration appeared exactly once; this asserts it does not appear at all, which is
+	/// the actual requirement.
+	/// </para>
+	/// <para>
+	/// <b>A policy is acquired, never resolved.</b> It is a snapshot at one instant, obtained by awaiting
+	/// <see cref="IAuthorizationPolicyProvider"/>, and a container cannot await. Registering the value
+	/// rather than its provider is what forced the blocking call, so the absence of this descriptor is
+	/// the structural guarantee that nothing can reintroduce it by accident -- a reader who adds the
+	/// registration back reddens this arm rather than discovering the cost in production.
+	/// </para>
+	/// <para>
+	/// The provider itself stays in the list above: that one IS registered, exactly once, and is how a
+	/// consumer gets an answer.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void NotRegisterTheAuthorizationPolicyValueAtAll()
+	{
+		var services = Compose(calls: 1);
+
+		services.Count(descriptor => descriptor.ServiceType == typeof(IAuthorizationPolicy))
+			.ShouldBe(
+				0,
+				"an authorization policy must be AWAITED from its provider, never resolved from the "
+				+ "container. A container cannot await, so any descriptor here is a synchronous "
+				+ "resolution that blocks a thread-pool thread to build an identity object.");
+
+		// LIVENESS: the provider that replaces it IS registered, so this arm cannot be satisfied by a
+		// composition that registered nothing at all.
+		services.Count(descriptor => descriptor.ServiceType == typeof(IAuthorizationPolicyProvider))
+			.ShouldBe(
+				1,
+				"the provider is how a consumer acquires a policy; if it were absent this arm would pass "
+				+ "against a broken composition");
+	}
 
 	private static ServiceCollection Compose(int calls)
 	{

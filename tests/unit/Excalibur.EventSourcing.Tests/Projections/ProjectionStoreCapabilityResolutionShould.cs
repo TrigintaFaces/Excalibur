@@ -83,6 +83,9 @@ public sealed class ProjectionStoreCapabilityResolutionShould
     private sealed class AmbiguousStore : IProjectionStore<Model>, IPositionedProjectionStore<Model>,
         ITransactionalProjectionStore<Model>
     {
+        public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+        public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => Task.FromResult(true);
         public Task<Model?> GetByIdAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Model?>(null);
 
         public Task UpsertAsync(string id, Model projection, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -100,6 +103,9 @@ public sealed class ProjectionStoreCapabilityResolutionShould
 
         public Task UpsertUnnumberedAsync(string id, Model projection, CancellationToken cancellationToken) =>
             Task.CompletedTask;
+
+        public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Model projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+            UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
         public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Model projection,
             long? expectedPosition, long newPosition, CancellationToken cancellationToken) =>
@@ -124,6 +130,9 @@ public sealed class ProjectionStoreCapabilityResolutionShould
     /// <summary>Declares only the positioned path: the unambiguous case the default must still serve.</summary>
     private sealed class PositionedOnlyStore : IProjectionStore<Model>, IPositionedProjectionStore<Model>
     {
+        public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+        public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => Task.FromResult(true);
         public Task<Model?> GetByIdAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Model?>(null);
 
         public Task UpsertAsync(string id, Model projection, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -141,6 +150,9 @@ public sealed class ProjectionStoreCapabilityResolutionShould
 
         public Task UpsertUnnumberedAsync(string id, Model projection, CancellationToken cancellationToken) =>
             Task.CompletedTask;
+
+        public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Model projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+            UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
         public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string id, Model projection,
             long? expectedPosition, long newPosition, CancellationToken cancellationToken) =>

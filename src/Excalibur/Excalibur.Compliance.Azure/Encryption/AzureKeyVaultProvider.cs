@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
 using Azure;
+using Azure.Core;
 using Azure.Identity;
 using Azure.Security.KeyVault.Keys;
 using Azure.Security.KeyVault.Keys.Cryptography;
@@ -41,7 +42,9 @@ namespace Excalibur.Compliance.Azure;
 /// key can derive the same number. When that happens <see cref="GetKeyVersionAsync"/> RAISES rather than
 /// resolving one of the candidates, because returning one would describe a version the caller did not ask
 /// for, and the number forms part of the data that authenticates an encrypted value — so the mismatch would
-/// surface later as a failed authentication tag on a value whose key is healthy.
+/// surface later as a failed authentication tag on a value whose key is healthy. A wrapped envelope does not
+/// depend on the number: it records the versioned key URI that wrapped it, and
+/// <see cref="GetWrappingKeyVersionAsync"/> resolves that exact version.
 /// </para>
 /// <para>
 /// <strong>Deleting a key here removes every version of it.</strong> Azure Key Vault has no per-version
@@ -53,6 +56,12 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 {
 	private readonly KeyClient _keyClient;
 	private readonly ConcurrentDictionary<string, CryptographyClient> _cryptoClients = new();
+
+	// One credential for the provider's lifetime: a credential per call is a token acquisition per call.
+	private readonly TokenCredential _credential;
+
+	// Wrap/unwrap clients keyed by versioned key URI, so a cached token is reused across messages.
+	private readonly ConcurrentDictionary<string, CryptographyClient> _wrapClients = new(StringComparer.OrdinalIgnoreCase);
 	private readonly IMemoryCache _cache;
 	private readonly ILogger<AzureKeyVaultProvider> _logger;
 	private readonly AzureKeyVaultOptions _options;
@@ -68,6 +77,39 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 	/// crypto-shredded field becomes unreadable rather than throwing anywhere a test would see.
 	/// </remarks>
 	private const string GenerationTag = "excalibur:generation";
+
+	/// <summary>
+	/// How many times a mint is attempted before giving up, when each version created turns out to share its
+	/// number with another version of the key.
+	/// </summary>
+	private const int MintAttempts = 3;
+
+	/// <summary>
+	/// Marks a version that <see cref="SuspendKeyAsync"/> disabled. A version disabled by anything else does
+	/// not carry it, which is how reactivation knows what to re-enable.
+	/// </summary>
+	private const string SuspendedTag = "excalibur:suspended";
+
+	/// <summary>
+	/// The operations every key version this provider mints is permitted, named in the request rather than
+	/// left to the vault: wrapping and unwrapping a data key, which is all this provider does with a key, and
+	/// encrypting and decrypting.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>Deliberately a superset of what the provider calls.</b> Whether the service requires the decrypt
+	/// operation before it will unwrap is UNVERIFIED: its documentation does not say. The Lowkey Vault emulator
+	/// does require it, refusing an unwrap on a key permitted only wrapKey and unwrapKey. The two possible
+	/// mistakes are not symmetric. One operation too many costs a little privilege on a key that can already
+	/// unwrap every data key it protects; one too few makes every unwrap fail, which is every decryption.
+	/// </para>
+	/// <para>
+	/// Stated rather than left to the vault because what a vault assigns when a create names no operations is
+	/// not something this provider can rely on.
+	/// </para>
+	/// </remarks>
+	private static readonly KeyOperation[] MintedKeyOperations =
+		[KeyOperation.WrapKey, KeyOperation.UnwrapKey, KeyOperation.Encrypt, KeyOperation.Decrypt];
 
 	/// <summary>
 	/// Mints an identifier for a newly provisioned material lineage, as the tag value that carries it.
@@ -141,7 +183,8 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 			throw new ArgumentException(Resources.AzureKeyVaultProvider_VaultUriRequired, nameof(options));
 		}
 
-		_keyClient = keyClient ?? new KeyClient(_options.VaultUri, _options.Credential ?? new DefaultAzureCredential());
+		_credential = _options.Credential ?? new DefaultAzureCredential();
+		_keyClient = keyClient ?? new KeyClient(_options.VaultUri, _credential, _options.KeyClientOptions);
 
 		LogProviderInitialized(_options.VaultUri);
 	}
@@ -162,17 +205,31 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		try
 		{
 			var keyName = GetKeyName(keyId);
-			var response = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-			var metadata = MapToKeyMetadata(keyId, response.Value);
-			CacheMetadata(cacheKey, metadata);
+			try
+			{
+				var response = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-			return metadata;
-		}
-		catch (RequestFailedException ex) when (ex.Status == 404)
-		{
-			LogKeyNotFound(keyId);
-			return null;
+				var metadata = MapToKeyMetadata(keyId, response.Value);
+				CacheMetadata(cacheKey, metadata);
+
+				return metadata;
+			}
+			catch (RequestFailedException ex) when (ex.Status is 404 or 403)
+			{
+				if (await FindDisabledVersionAsync(keyName, versionId: null, cancellationToken).ConfigureAwait(false) is { } disabled)
+				{
+					return MapPropertiesToKeyMetadata(keyId, disabled, keyType: null, isCurrent: true);
+				}
+
+				if (ex.Status != 404)
+				{
+					throw;
+				}
+
+				LogKeyNotFound(keyId);
+				return null;
+			}
 		}
 		finally
 		{
@@ -197,48 +254,30 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		{
 			var keyName = GetKeyName(keyId);
 
-			// Azure Key Vault versions are OPAQUE STRINGS with no ordinal, so an integer version is matched by
-			// mapping each of the key's versions through the same derivation. That mapping is not injective,
-			// and this loop must not resolve an ordinal that more than one version maps to.
-			//
-			// EVERY match is collected rather than returning the first, because returning the first silently
-			// answers about a DIFFERENT version than the caller asked for: the metadata would carry the
-			// requested ordinal while naming another version's material. A decrypt then fails its
-			// authentication tag with nothing saying why, for a value whose key is present and healthy.
-			string? resolvedVersion = null;
-			List<string>? ambiguousVersions = null;
+			// One listing answers both questions this read has: which version reports the number asked for, and
+			// which version is the current one. No request is added to learn the second.
+			var versions = await AzureKeyVersions.ListNewestFirstAsync(_keyClient, keyName, cancellationToken).ConfigureAwait(false);
+			var resolvedVersion = ResolveVersionId(keyId, versions, version);
+			var currentVersion = versions?[0].Version;
 
-			await foreach (var keyProperties in _keyClient.GetPropertiesOfKeyVersionsAsync(keyName, cancellationToken))
+			if (resolvedVersion is not null && AzureKeyVersions.CurrentIsUnsettled(versions))
 			{
-				if (ExtractVersionNumber(keyProperties) != version)
+				// Several versions share the newest creation instant and none replaced another -- two callers
+				// provisioned the key at once -- so the listing cannot say which is current. The vault can, and
+				// what it returns by name is what a lookup of the key returns, so the two agree. This one extra
+				// read is made only in that case.
+				try
 				{
-					continue;
+					currentVersion = (await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false))
+						.Value.Properties.Version;
 				}
-
-				if (resolvedVersion is null)
+				catch (RequestFailedException ex) when (ex.Status is 404 or 403)
 				{
-					resolvedVersion = keyProperties.Version;
-					continue;
+					// The current version is disabled and the vault will not return it; the listing order stands.
 				}
-
-				(ambiguousVersions ??= [resolvedVersion]).Add(keyProperties.Version);
 			}
 
-			if (ambiguousVersions is not null)
-			{
-				// Refused rather than guessed. The caller asked about one version and this provider cannot say
-				// which of these it meant, so it says that instead of choosing.
-				throw new EncryptionException(
-					$"Key '{keyId}' has {ambiguousVersions.Count} Azure Key Vault versions that map to version "
-					+ $"number {version}, so the version cannot be resolved unambiguously. Azure Key Vault "
-					+ "versions are opaque identifiers with no ordinal, and this provider derives an integer "
-					+ "from each; the derivation is not injective. Resolving one of them would answer about a "
-					+ "version the caller did not ask for. Ambiguous versions: "
-					+ string.Join(", ", ambiguousVersions))
-				{
-					ErrorCode = EncryptionErrorCode.Unknown
-				};
-			}
+			var isCurrent = string.Equals(resolvedVersion, currentVersion, StringComparison.Ordinal);
 
 			if (resolvedVersion is null)
 			{
@@ -246,10 +285,28 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 				return null;
 			}
 
-			var response = await _keyClient.GetKeyAsync(keyName, resolvedVersion, cancellationToken).ConfigureAwait(false);
-			var metadata = MapToKeyMetadata(keyId, response.Value, version);
-			CacheMetadata(cacheKey, metadata);
-			return metadata;
+			try
+			{
+				var response = await _keyClient.GetKeyAsync(keyName, resolvedVersion, cancellationToken).ConfigureAwait(false);
+				var metadata = MapPropertiesToKeyMetadata(keyId, response.Value.Properties, response.Value.KeyType, isCurrent, version);
+				CacheMetadata(cacheKey, metadata);
+				return metadata;
+			}
+			catch (RequestFailedException ex) when (ex.Status is 404 or 403)
+			{
+				if (FindDisabledVersion(versions, resolvedVersion) is { } disabled)
+				{
+					return MapPropertiesToKeyMetadata(keyId, disabled, keyType: null, isCurrent, version);
+				}
+
+				if (ex.Status != 404)
+				{
+					throw;
+				}
+
+				LogKeyNotFound(keyId);
+				return null;
+			}
 		}
 		catch (RequestFailedException ex) when (ex.Status == 404)
 		{
@@ -286,30 +343,46 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 				var keyId = keyProperties.Name[_options.KeyNamePrefix.Length..];
 
 				// Get full key details
+				KeyMetadata metadata;
 				try
 				{
 					var response = await _keyClient.GetKeyAsync(keyProperties.Name, cancellationToken: cancellationToken)
 						.ConfigureAwait(false);
-					var metadata = MapToKeyMetadata(keyId, response.Value);
-
-					// Apply filters
-					if (status.HasValue && metadata.Status != status.Value)
-					{
-						continue;
-					}
-
-					if (purpose is not null && metadata.Purpose != purpose)
-					{
-						continue;
-					}
-
-					results.Add(metadata);
+					metadata = MapToKeyMetadata(keyId, response.Value);
 				}
-				catch (RequestFailedException ex) when (ex.Status == 404)
+				catch (RequestFailedException ex) when (ex.Status is 404 or 403)
 				{
-					// Key was deleted between listing and getting details
+					// A vault may refuse to return a disabled key. A suspended key is reported rather than dropped
+					// from the list. Its version listing is read for that, only on this refused path: the entry
+					// in hand names the key but not the version, and a version's number comes from its id.
+					if (keyProperties.Enabled == false
+						&& await FindDisabledVersionAsync(keyProperties.Name, versionId: null, cancellationToken).ConfigureAwait(false) is { } disabled)
+					{
+						metadata = MapPropertiesToKeyMetadata(keyId, disabled, keyType: null, isCurrent: true);
+					}
+					else if (ex.Status == 404)
+					{
+						// Key was deleted between listing and getting details
+						continue;
+					}
+					else
+					{
+						throw;
+					}
+				}
+
+				// Apply filters
+				if (status.HasValue && metadata.Status != status.Value)
+				{
 					continue;
 				}
+
+				if (purpose is not null && metadata.Purpose != purpose)
+				{
+					continue;
+				}
+
+				results.Add(metadata);
 			}
 		}
 		finally
@@ -331,6 +404,10 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrEmpty(keyId);
 
+		// Set only when this call refuses a suspended key, so that one refusal escapes the catch-all below that
+		// turns every other failure into a failed result.
+		var refusedAsSuspended = false;
+
 		await _rateLimitSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
@@ -344,88 +421,104 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 				var existingResponse = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
 				existingKey = existingResponse.Value;
 				previousKeyMetadata = MapToKeyMetadata(keyId, existingKey);
+				refusedAsSuspended = previousKeyMetadata.Status == KeyStatus.Suspended;
 			}
-			catch (RequestFailedException ex) when (ex.Status == 404)
+			catch (RequestFailedException ex) when (ex.Status is 404 or 403)
 			{
-				// Key doesn't exist, will create new
+				// A refused read is not yet "absent": a suspended key is disabled, and a vault may refuse to
+				// return a disabled key.
+				refusedAsSuspended =
+					await FindDisabledVersionAsync(keyName, versionId: null, cancellationToken).ConfigureAwait(false) is not null;
+
+				if (!refusedAsSuspended && ex.Status != 404)
+				{
+					throw;
+				}
+
+				// Otherwise the key doesn't exist, will create new
 			}
 
-			// Create new key version
-			var keyType = _options.UseSoftwareKeys ? KeyType.Rsa : KeyType.RsaHsm;
-			if (algorithm == DispatchEncryptionAlgorithm.Aes256Gcm)
+			if (refusedAsSuspended)
 			{
-				// For AES operations, we use RSA keys to wrap/unwrap symmetric keys Azure Key Vault doesn't directly support AES key storage
-				keyType = _options.UseSoftwareKeys ? KeyType.Rsa : KeyType.RsaHsm;
+				// Refused rather than rotated. Rotating would add an enabled version to a key that was
+				// deliberately taken out of use, and creating one as though the key were absent would do the same
+				// while also restarting its version numbering.
+				throw new InvalidOperationException(
+					$"Key '{keyId}' is suspended and cannot be rotated. Reactivate the key before rotating it.");
 			}
 
-			var createOptions = new CreateRsaKeyOptions(keyName, hardwareProtected: !_options.UseSoftwareKeys)
+			if (existingKey is not null && existingKey.KeyType != KeyType.Rsa && existingKey.KeyType != KeyType.RsaHsm)
 			{
-				KeySize = 2048, // RSA key size for wrapping
+				// This provider wraps data keys with RSA and mints only RSA keys. A new version is made by a
+				// create request, which must name the key type, and it will not turn a key of another type into
+				// an RSA one.
+				return KeyRotationResult.Failed(
+					$"Key '{keyId}' is a {existingKey.KeyType} key. This provider rotates only the RSA keys it creates.");
+			}
+
+			// A NEW VERSION IS MADE BY ONE CREATE REQUEST, for a new key and for a rotation alike: creating
+			// under a name that exists adds a version. That request carries the version's tags and permitted
+			// operations, so no version ever exists without them -- there is no second request to lose.
+			//
+			// What a rotation would have inherited is carried explicitly from the current version instead: the
+			// key type and the key size. The expiry is the one the caller asked for.
+			var createOptions = new CreateRsaKeyOptions(
+				keyName,
+				hardwareProtected: existingKey is null ? !_options.UseSoftwareKeys : existingKey.KeyType == KeyType.RsaHsm)
+			{
+				KeySize = existingKey is null ? 2048 : AzureKeyVersions.KeySizeInBits(existingKey.Key.N),
 				ExpiresOn = expiresAt,
 				Enabled = true
 			};
+			AddMintedKeyOperations(createOptions);
 
 			// Set tags for metadata
-			createOptions.Tags["excalibur:purpose"] = purpose ?? "general";
+			createOptions.Tags["excalibur:purpose"] = purpose
+				?? (existingKey is not null && existingKey.Properties.Tags.TryGetValue("excalibur:purpose", out var priorPurpose)
+					? priorPurpose
+					: "general");
 			createOptions.Tags["excalibur:algorithm"] = algorithm.ToString();
 			createOptions.Tags["excalibur:created"] = DateTimeOffset.UtcNow.ToString("O");
-			createOptions.Tags[GenerationTag] = MintGeneration();
 
-			if (existingKey is not null)
+			// THE LINEAGE IDENTITY MUST SURVIVE THE ROTATION, and it is written explicitly rather than relied
+			// upon. A rotation extends the material lineage, so every envelope already written under this handle
+			// keeps naming the same generation; losing it here would strand all of them. An absent tag is an
+			// older key provisioned before the lineage identifier existed; it is minted now, which is honest --
+			// that handle has no recorded identity to preserve.
+			createOptions.Tags[GenerationTag] =
+				existingKey is not null
+				&& existingKey.Properties.Tags.TryGetValue(GenerationTag, out var priorGeneration)
+				&& !string.IsNullOrEmpty(priorGeneration)
+					? priorGeneration
+					: MintGeneration();
+
+			var minted = await MintVersionAsync(keyId, createOptions, existingKey?.Properties.Version, cancellationToken)
+				.ConfigureAwait(false);
+			var newMetadata = MapToKeyMetadata(keyId, minted);
+
+			InvalidateCache(keyId);
+
+			if (existingKey is null)
 			{
-				// THE LINEAGE IDENTITY MUST SURVIVE THE ROTATION, and it is written explicitly rather than
-				// relied upon. A rotation extends the material lineage, so every envelope already written under
-				// this handle keeps naming the same generation; losing it here would strand all of them.
-				//
-				// Key Vault tags live on the VERSION, and this code does not depend on whether the service-side
-				// rotate copies them to the new one: the tag is read from the version that exists now and
-				// written to the version that results, so the carry-forward holds either way. An absent tag is
-				// an older key provisioned before the lineage identifier existed; it is minted now, which is
-				// honest -- that handle has no recorded identity to preserve.
-				var carriedGeneration =
-					existingKey.Properties.Tags.TryGetValue(GenerationTag, out var priorGeneration)
-					&& !string.IsNullOrEmpty(priorGeneration)
-						? priorGeneration
-						: MintGeneration();
-
-				// Rotate existing key by creating new version
-				var rotateResponse = await _keyClient.RotateKeyAsync(keyName, cancellationToken).ConfigureAwait(false);
-
-				var rotatedProperties = rotateResponse.Value.Properties;
-				_ = rotatedProperties.Tags.TryGetValue(GenerationTag, out var rotatedGeneration);
-				if (!string.Equals(rotatedGeneration, carriedGeneration, StringComparison.Ordinal))
-				{
-					rotatedProperties.Tags[GenerationTag] = carriedGeneration;
-					_ = await _keyClient.UpdateKeyPropertiesAsync(rotatedProperties, cancellationToken: cancellationToken)
-						.ConfigureAwait(false);
-				}
-
-				var newMetadata = MapToKeyMetadata(keyId, rotateResponse.Value);
-
-				// Invalidate cache
-				InvalidateCache(keyId);
-
-				LogKeyRotated(keyId, rotateResponse.Value.Properties.Version);
-
-				return KeyRotationResult.Succeeded(newMetadata, previousKeyMetadata);
-			}
-			else
-			{
-				// Create new key
-				var createResponse = await _keyClient.CreateRsaKeyAsync(createOptions, cancellationToken).ConfigureAwait(false);
-				var newMetadata = MapToKeyMetadata(keyId, createResponse.Value);
-
 				LogKeyCreated(keyId);
-
 				return KeyRotationResult.Succeeded(newMetadata);
 			}
+
+			LogKeyRotated(keyId, minted.Properties.Version);
+
+			// The version read before the rotation was current then and is superseded now.
+			return KeyRotationResult.Succeeded(
+				newMetadata,
+				previousKeyMetadata is { Status: KeyStatus.Active }
+					? previousKeyMetadata with { Status = KeyStatus.DecryptOnly }
+					: previousKeyMetadata);
 		}
 		catch (RequestFailedException ex)
 		{
 			LogKeyRotationFailed(ex, keyId);
 			return KeyRotationResult.Failed($"Azure Key Vault error: {ex.Message}");
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!refusedAsSuspended)
 		{
 			LogKeyRotationUnexpectedError(ex, keyId);
 			return KeyRotationResult.Failed(ex.Message);
@@ -442,14 +535,24 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 	/// <b>Key Vault cannot do this atomically, and that is a property of the backend rather than of this
 	/// provider.</b> Creating a key and adding a version to one are the SAME request there -- the create
 	/// endpoint adds a version when the name is taken, and it has no conditional form, no
-	/// <c>If-None-Match</c> and no create-only flag. So this reads, then creates, and two genuinely
-	/// concurrent callers that both read "absent" can both create, leaving the key with two versions.
+	/// <c>If-None-Match</c> and no create-only flag. So this reads, then creates, and callers that overlap
+	/// while the key is absent can each create a version.
 	/// </para>
 	/// <para>
-	/// <b>What this does guarantee, on every backend, is the part that matters:</b> it never rotates and never
-	/// demotes. Key Vault treats the newest version as the usable one and never marks a superseded version
-	/// decrypt-only, so both versions of a raced create remain usable and no ciphertext is left naming a
-	/// version the vault has fenced. The extra version costs a wasted key; it does not lose a write.
+	/// <b>What it guarantees then is that nothing is lost.</b> Every version a caller was handed stays in the
+	/// vault, enabled, and resolves by the number it was handed under. The vault's current version is reported
+	/// active; every other one is reported decrypt-only, and a data key wrapped under it still unwraps. A
+	/// caller handed a version that has since been superseded should encrypt under what a fresh lookup of the
+	/// key returns, not under what it was handed.
+	/// </para>
+	/// <para>
+	/// <b>Each of those versions carries its own generation</b>, because each caller minted one for a key it
+	/// believed was new. Provision a key once, ahead of the writes that use it, rather than from several
+	/// callers at start-up.
+	/// </para>
+	/// <para>
+	/// A key that is already present when the call begins is never touched: no version is added and none
+	/// changes status.
 	/// </para>
 	/// </remarks>
 	public async Task<KeyMetadata> CreateKeyIfAbsentAsync(
@@ -461,10 +564,10 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrEmpty(keyId);
 
-		var existing = await GetKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
-		if (existing is not null)
+		var cacheKey = GetCacheKey(keyId);
+		if (_cache.TryGetValue(cacheKey, out KeyMetadata? cached) && cached is not null)
 		{
-			return existing;
+			return cached;
 		}
 
 		await _rateLimitSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -472,20 +575,33 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		{
 			var keyName = GetKeyName(keyId);
 
-			// Re-read behind the gate. This does not make the operation atomic across processes -- nothing
-			// available here can -- but it does stop two callers inside ONE process from both creating.
+			// The existence check is as short as it can be made, because everything between it and the create
+			// is a window in which another caller can also read "absent": one read, and only when that read is
+			// refused, the version listing.
 			try
 			{
 				var found = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken)
 					.ConfigureAwait(false);
 
-				if (found?.Value is not null)
-				{
-					return MapToKeyMetadata(keyId, found.Value);
-				}
+				var metadata = MapToKeyMetadata(keyId, found.Value);
+				CacheMetadata(cacheKey, metadata);
+				return metadata;
 			}
-			catch (RequestFailedException ex) when (ex.Status == 404)
+			catch (RequestFailedException ex) when (ex.Status is 404 or 403)
 			{
+				// A refused read is not yet "absent": a suspended key is disabled, a vault may refuse to return a
+				// disabled key, and creating over it would add a fresh enabled version to a key someone
+				// deliberately took out of use. A suspended key exists.
+				if (await FindDisabledVersionAsync(keyName, versionId: null, cancellationToken).ConfigureAwait(false) is { } disabled)
+				{
+					return MapPropertiesToKeyMetadata(keyId, disabled, keyType: null, isCurrent: true);
+				}
+
+				if (ex.Status != 404)
+				{
+					throw;
+				}
+
 				// Absent, as expected on this path.
 			}
 
@@ -494,6 +610,7 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 				KeySize = 2048,
 				Enabled = true
 			};
+			AddMintedKeyOperations(createOptions);
 
 			createOptions.Tags["excalibur:purpose"] = purpose ?? "general";
 			createOptions.Tags["excalibur:algorithm"] = algorithm.ToString();
@@ -506,12 +623,12 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 			// data that is live.
 			createOptions.Tags[GenerationTag] = MintGeneration();
 
-			var created = await _keyClient.CreateRsaKeyAsync(createOptions, cancellationToken).ConfigureAwait(false);
+			var created = await MintVersionAsync(keyId, createOptions, supersedes: null, cancellationToken).ConfigureAwait(false);
 
 			LogKeyCreated(keyId);
 			InvalidateCache(keyId);
 
-			return MapToKeyMetadata(keyId, created.Value);
+			return MapToKeyMetadata(keyId, created);
 		}
 		finally
 		{
@@ -635,6 +752,23 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 	}
 
 	/// <inheritdoc />
+	/// <remarks>
+	/// <para>
+	/// <b>Suspends the key, not one version of it.</b> Every enabled version is disabled, newest first, and
+	/// marked as disabled by suspension. Leaving earlier versions enabled would let a suspended key go on
+	/// decrypting everything written before its last rotation.
+	/// </para>
+	/// <para>
+	/// A version that is already disabled is left exactly as found and is not marked, so that
+	/// <see cref="ReactivateKeyAsync"/> can tell what suspension disabled from what was disabled before it. The
+	/// record of which versions were suspended lives on the versions themselves, in the vault; nothing is kept
+	/// in this process.
+	/// </para>
+	/// <para>
+	/// <b>If disabling fails part-way, this throws and does not report success.</b> The versions already
+	/// disabled stay disabled. Calling it again finishes the job: it disables whatever is still enabled.
+	/// </para>
+	/// </remarks>
 	public async Task<bool> SuspendKeyAsync(string keyId, string reason, CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
@@ -644,35 +778,42 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		await _rateLimitSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			var keyName = GetKeyName(keyId);
+			// Read from the version listing rather than by name: a key that is already suspended may be refused
+			// by a read, and it is suspended, not missing.
+			var versions = await AzureKeyVersions.ListNewestFirstAsync(_keyClient, GetKeyName(keyId), cancellationToken).ConfigureAwait(false);
+			if (versions is null)
+			{
+				LogKeyNotFoundForSuspension(keyId);
+				return false;
+			}
 
-			// Get current key
-			var response = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
-			var key = response.Value;
+			try
+			{
+				foreach (var properties in versions)
+				{
+					if (properties.Enabled == false)
+					{
+						continue;
+					}
 
-			// Disable the key
-			var properties = key.Properties;
-			properties.Enabled = false;
-			properties.Tags["excalibur:suspended"] = "true";
-			properties.Tags["excalibur:suspension_reason"] = reason;
-			properties.Tags["excalibur:suspended_at"] = DateTimeOffset.UtcNow.ToString("O");
+					properties.Enabled = false;
+					properties.Tags[SuspendedTag] = "true";
+					properties.Tags["excalibur:suspension_reason"] = reason;
+					properties.Tags["excalibur:suspended_at"] = DateTimeOffset.UtcNow.ToString("O");
 
-			_ = await _keyClient.UpdateKeyPropertiesAsync(properties, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-			// Invalidate cache
-			InvalidateCache(keyId);
-
-			// Remove crypto client
-			_ = _cryptoClients.TryRemove(keyId, out _);
+					_ = await _keyClient.UpdateKeyPropertiesAsync(properties, cancellationToken: cancellationToken).ConfigureAwait(false);
+				}
+			}
+			finally
+			{
+				// Also after a partial failure: some versions changed, and a cached answer about them is stale.
+				InvalidateCache(keyId, versions);
+				_ = _cryptoClients.TryRemove(keyId, out _);
+			}
 
 			LogKeySuspended(keyId, reason);
 
 			return true;
-		}
-		catch (RequestFailedException ex) when (ex.Status == 404)
-		{
-			LogKeyNotFoundForSuspension(keyId);
-			return false;
 		}
 		finally
 		{
@@ -681,6 +822,12 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 	}
 
 	/// <inheritdoc />
+	/// <remarks>
+	/// Re-enables exactly the versions <see cref="SuspendKeyAsync"/> disabled, oldest first so the key reads as
+	/// active only once its earlier versions are back, and clears their suspension marks. A version that was
+	/// disabled before the suspension carries no mark and stays disabled. If re-enabling fails part-way this
+	/// throws; calling it again re-enables the versions still marked.
+	/// </remarks>
 	public async Task<bool> ReactivateKeyAsync(string keyId, CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
@@ -689,32 +836,44 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		await _rateLimitSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			var keyName = GetKeyName(keyId);
+			// The key being reactivated is disabled, which is exactly the state in which a vault may refuse to
+			// return it by name, so its versions are read from the listing.
+			var versions = await AzureKeyVersions.ListNewestFirstAsync(_keyClient, GetKeyName(keyId), cancellationToken).ConfigureAwait(false);
+			if (versions is null)
+			{
+				LogKeyNotFoundForReactivation(keyId);
+				return false;
+			}
 
-			// Get current key
-			var response = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
-			var key = response.Value;
+			try
+			{
+				for (var i = versions.Count - 1; i >= 0; i--)
+				{
+					var properties = versions[i];
+					if (!properties.Tags.TryGetValue(SuspendedTag, out var suspended) || suspended != "true")
+					{
+						continue;
+					}
 
-			// Inverse of SuspendKeyAsync: re-enable the key natively and clear the suspension tags.
-			var properties = key.Properties;
-			properties.Enabled = true;
-			_ = properties.Tags.Remove("excalibur:suspended");
-			_ = properties.Tags.Remove("excalibur:suspension_reason");
-			_ = properties.Tags.Remove("excalibur:suspended_at");
+					// The mark is overwritten rather than removed. Removing it can leave no tags at all, and an
+					// update that carries no tags does not clear the ones a version has: the version would be
+					// enabled again and still read as suspended.
+					properties.Enabled = true;
+					properties.Tags[SuspendedTag] = "false";
+					_ = properties.Tags.Remove("excalibur:suspension_reason");
+					_ = properties.Tags.Remove("excalibur:suspended_at");
 
-			_ = await _keyClient.UpdateKeyPropertiesAsync(properties, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-			// Invalidate cache
-			InvalidateCache(keyId);
+					_ = await _keyClient.UpdateKeyPropertiesAsync(properties, cancellationToken: cancellationToken).ConfigureAwait(false);
+				}
+			}
+			finally
+			{
+				InvalidateCache(keyId, versions);
+			}
 
 			LogKeyReactivated(keyId);
 
 			return true;
-		}
-		catch (RequestFailedException ex) when (ex.Status == 404)
-		{
-			LogKeyNotFoundForReactivation(keyId);
-			return false;
 		}
 		finally
 		{
@@ -772,8 +931,7 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		var keyName = GetKeyName(keyId);
 		var response = await _keyClient.GetKeyAsync(keyName, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-		var credential = _options.Credential ?? new DefaultAzureCredential();
-		var client = new CryptographyClient(response.Value.Id, credential);
+		var client = new CryptographyClient(response.Value.Id, _credential, _options.CryptographyClientOptions);
 
 		_ = _cryptoClients.TryAdd(keyId, client);
 
@@ -790,72 +948,189 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 
 		_rateLimitSemaphore.Dispose();
 		_cryptoClients.Clear();
+		_wrapClients.Clear();
 		_disposed = true;
 
 		LogProviderDisposed();
 	}
 
 	/// <summary>
-	/// Derives the integer version number this provider reports for an Azure Key Vault key version.
+	/// The integer version number this provider reports for an Azure Key Vault key version.
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// <b>This is a DERIVED value, not a measurement, and it is load-bearing.</b> Azure Key Vault versions are
-	/// opaque identifiers with no ordinal — the service exposes no "version 3" — while the framework's key
-	/// metadata carries an <see cref="int"/>. So a number has to come from somewhere, and this is where.
+	/// Azure Key Vault versions are opaque identifiers with no ordinal -- the service exposes no "version 3" --
+	/// while the framework's key metadata carries an <see cref="int"/>. The number is a pure function of the
+	/// version identifier the vault assigned (see <see cref="AzureKeyVersions.NumberOf"/>). Nothing is read
+	/// from or written to the vault to number a version, so the number is the same from every process, survives
+	/// a restore, and cannot be raced.
 	/// </para>
 	/// <para>
-	/// <b>It cannot be changed compatibly, which is why it is still here rather than deleted.</b> The number
-	/// this returns is written onto every envelope encrypted under an Azure-backed key, is the value a decrypt
-	/// uses to resolve the key again, and is BOUND INTO THE AES-GCM ASSOCIATED DATA. Changing the derivation —
-	/// to an ordering-based index, a wider hash, or a constant — makes every value already encrypted under an
-	/// Azure key undecryptable twice over: the lookup no longer finds the version, and even if it did the
-	/// associated data would differ and the authentication tag would not verify. A migration would have to
-	/// re-encrypt, and that is a disposition decision rather than a code change.
+	/// <b>It is load-bearing.</b> The number is written onto every envelope encrypted under an Azure-backed
+	/// key and is bound into the associated data, so changing the function strands the numbers already stored.
 	/// </para>
 	/// <para>
-	/// <b>It is NOT injective, and the caller is protected rather than the collision hidden.</b> The codomain
-	/// is 100000 buckets, so two of a key's versions can derive the same number. Version lookup refuses an
-	/// ambiguous number instead of resolving one of the candidates, so a collision is reported rather than
-	/// answered about the wrong version. That refusal is the guard; this function is deliberately unchanged.
+	/// <b>It is NOT injective, and the caller is protected rather than the collision hidden.</b> Two of a
+	/// key's versions can map to one number. Version lookup refuses an ambiguous number instead of resolving
+	/// one of the candidates, and a mint that lands on a number another version has is not reported.
 	/// </para>
 	/// </remarks>
-	private static int ExtractVersionNumber(KeyProperties properties)
+	/// <exception cref="InvalidOperationException">The properties name no version.</exception>
+	private static int ExtractVersionNumber(KeyProperties properties) =>
+		string.IsNullOrEmpty(properties.Version)
+			? throw new InvalidOperationException(
+				"A version number is derived from the Key Vault version identifier, and these key properties name no version.")
+			: AzureKeyVersions.NumberOf(properties.Version);
+
+	/// <summary>
+	/// Finds the opaque Key Vault version identifier an integer version number names, refusing a number that more
+	/// than one of the key's versions maps to.
+	/// </summary>
+	/// <returns>The version identifier, or <see langword="null"/> when no version maps to the number.</returns>
+	/// <exception cref="EncryptionException">Two or more versions map to the number.</exception>
+	// A wrap resolves its version by number, and every encrypt wraps, so without this each encrypted value cost
+	// a listing of all the key's versions. A version's number is a function of its identifier and never changes,
+	// so a number that resolved to exactly one version is remembered for the metadata cache duration. A number
+	// that resolves to nothing, or to more than one version, is never remembered: a version created a moment
+	// later must be found, and an ambiguity must be refused every time.
+	private async Task<string?> ResolveVersionIdAsync(string keyId, string keyName, int version, CancellationToken cancellationToken)
 	{
-		if (string.IsNullOrEmpty(properties.Version))
+		var cacheKey = $"azure-version-id:{keyName}:{version}";
+		if (_cache.TryGetValue(cacheKey, out string? cached) && cached is not null)
 		{
-			return 1;
+			return cached;
 		}
 
-		// Use a DETERMINISTIC hash (FNV-1a), not String.GetHashCode: since .NET Core, String.GetHashCode is
-		// randomized per process, so the same Key Vault version mapped to different integers across processes —
-		// GetKeyVersionAsync(keyId, version) could then fail to find a version another process returned.
-		return (int)((StableHash(properties.Version) % 100000) + 1);
+		var resolved = ResolveVersionId(
+			keyId, await AzureKeyVersions.ListNewestFirstAsync(_keyClient, keyName, cancellationToken).ConfigureAwait(false), version);
+		if (resolved is not null)
+		{
+			_ = _cache.Set(cacheKey, resolved, _options.MetadataCacheDuration);
+		}
+
+		return resolved;
 	}
 
 	/// <summary>
-	/// Computes a deterministic, process-stable 32-bit FNV-1a hash of a string (ordinal). Unlike
-	/// <see cref="string.GetHashCode()"/>, the result is identical across runtimes and processes, so it is
-	/// safe to use as a stable version key.
+	/// Resolves a version number against a version listing already in hand; see
+	/// <see cref="ResolveVersionIdAsync"/>.
 	/// </summary>
-	private static uint StableHash(string value)
+	private static string? ResolveVersionId(string keyId, List<KeyProperties>? versions, int version)
 	{
-		const uint OffsetBasis = 2166136261;
-		const uint Prime = 16777619;
-
-		var hash = OffsetBasis;
-		foreach (var c in value)
+		if (versions is null)
 		{
-			hash = (hash ^ (byte)(c & 0xFF)) * Prime;
-			hash = (hash ^ (byte)(c >> 8)) * Prime;
+			return null;
 		}
 
-		return hash;
+		// Azure Key Vault versions are OPAQUE STRINGS with no ordinal, so an integer version is matched by
+		// mapping each of the key's versions through the same derivation. That mapping is not injective,
+		// and this loop must not resolve an ordinal that more than one version maps to.
+		//
+		// EVERY match is collected rather than returning the first, because returning the first silently
+		// answers about a DIFFERENT version than the caller asked for: the metadata would carry the
+		// requested ordinal while naming another version's material. A decrypt then fails its
+		// authentication tag with nothing saying why, for a value whose key is present and healthy.
+		string? resolvedVersion = null;
+		List<string>? ambiguousVersions = null;
+
+		foreach (var keyProperties in versions)
+		{
+			if (ExtractVersionNumber(keyProperties) != version)
+			{
+				continue;
+			}
+
+			if (resolvedVersion is null)
+			{
+				resolvedVersion = keyProperties.Version;
+				continue;
+			}
+
+			(ambiguousVersions ??= [resolvedVersion]).Add(keyProperties.Version);
+		}
+
+		if (ambiguousVersions is not null)
+		{
+			// Refused rather than guessed. The caller asked about one version and this provider cannot say
+			// which of these it meant, so it says that instead of choosing.
+			throw new EncryptionException(
+				$"Key '{keyId}' has {ambiguousVersions.Count} Azure Key Vault versions that map to version "
+				+ $"number {version}, so the version cannot be resolved unambiguously. Azure Key Vault "
+				+ "versions are opaque identifiers with no ordinal, and this provider derives an integer "
+				+ "from each; the derivation is not injective. Resolving one of them would answer about a "
+				+ "version the caller did not ask for. Ambiguous versions: "
+				+ string.Join(", ", ambiguousVersions))
+			{
+				ErrorCode = EncryptionErrorCode.Unknown
+			};
+		}
+
+		return resolvedVersion;
+	}
+
+	/// <summary>
+	/// Creates a key version and returns it, unless its number is one another version of the key already has,
+	/// in which case it is not reported and another is created.
+	/// </summary>
+	/// <param name="keyId">The key identifier, for diagnostics.</param>
+	/// <param name="createOptions">The create request; its name may or may not exist already.</param>
+	/// <param name="supersedes">The identifier of the version this one replaces, or null for a new key.</param>
+	/// <param name="cancellationToken">A token to cancel the operation.</param>
+	/// <remarks>
+	/// <para>
+	/// A number is a function of the identifier the vault assigns, so it is known only after the create
+	/// commits. The versions are then listed, and if the new one shares its number with another the caller is
+	/// never told about it: a lookup by that number would be refused as ambiguous. Each further attempt replaces
+	/// the version made by the one before. The attempts are bounded, and exhausting them throws.
+	/// </para>
+	/// <para>
+	/// The colliding version stays in the vault -- a single version cannot be removed -- so the OTHER version
+	/// that shares its number can no longer be looked up by number either. That is the loud, improbable outcome
+	/// this design accepts; what the guard prevents is handing out a number that was ambiguous from the start.
+	/// </para>
+	/// </remarks>
+	private async Task<KeyVaultKey> MintVersionAsync(
+		string keyId, CreateRsaKeyOptions createOptions, string? supersedes, CancellationToken cancellationToken)
+	{
+		for (var attempt = 1; attempt <= MintAttempts; attempt++)
+		{
+			if (supersedes is not null)
+			{
+				createOptions.Tags[AzureKeyVersions.SupersedesTag] = supersedes;
+			}
+
+			var created = (await _keyClient.CreateRsaKeyAsync(createOptions, cancellationToken).ConfigureAwait(false)).Value;
+			var number = ExtractVersionNumber(created.Properties);
+			var sharing = 0;
+
+			foreach (var properties in await AzureKeyVersions.ListNewestFirstAsync(_keyClient, createOptions.Name, cancellationToken).ConfigureAwait(false) ?? [])
+			{
+				if (ExtractVersionNumber(properties) == number)
+				{
+					sharing++;
+				}
+			}
+
+			if (sharing <= 1)
+			{
+				return created;
+			}
+
+			supersedes = created.Properties.Version;
+		}
+
+		throw new EncryptionException(
+			$"Key '{keyId}': {MintAttempts} key versions in a row were each assigned a version number another "
+			+ "version of the key already has, so none of them can be reported. Version numbers are derived from "
+			+ "the identifiers Azure Key Vault assigns; repeated collisions are not expected and are worth investigating.")
+		{
+			ErrorCode = EncryptionErrorCode.Unknown
+		};
 	}
 
 	private static KeyStatus DetermineKeyStatus(KeyProperties properties)
 	{
-		if (properties.Tags.TryGetValue("excalibur:suspended", out var suspended) && suspended == "true")
+		if (properties.Tags.TryGetValue(SuspendedTag, out var suspended) && suspended == "true")
 		{
 			return KeyStatus.Suspended;
 		}
@@ -873,6 +1148,77 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		// Check if there's a newer version (this would make current version decrypt-only) For simplicity, we assume the latest version is
 		// always active
 		return KeyStatus.Active;
+	}
+
+	private void InvalidateCache(string keyId, List<KeyProperties> versions)
+	{
+		InvalidateCache(keyId);
+
+		foreach (var properties in versions)
+		{
+			_cache.Remove(GetCacheKey(keyId, ExtractVersionNumber(properties)));
+		}
+	}
+
+	private static void AddMintedKeyOperations(CreateRsaKeyOptions createOptions)
+	{
+		foreach (var operation in MintedKeyOperations)
+		{
+			createOptions.KeyOperations.Add(operation);
+		}
+	}
+
+	/// <summary>
+	/// Looks in the key's version listing for the version a refused read was about, and returns it only when
+	/// it is disabled.
+	/// </summary>
+	/// <param name="keyName">The vault key name.</param>
+	/// <param name="versionId">
+	/// The opaque version identifier the read named, or <see langword="null"/> when the read was for the
+	/// current version, in which case the most recently created version is the one examined.
+	/// </param>
+	/// <param name="cancellationToken">A token to cancel the operation.</param>
+	/// <returns>
+	/// The disabled version's properties; <see langword="null"/> when the key has no version listing (it does
+	/// not exist, or is soft-deleted) or the version in question is not disabled.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// Suspending a key disables it, and a read of a disabled key may be refused. Which status the service
+	/// refuses with is UNVERIFIED: its documentation says a disabled key cannot be fetched and does not say how
+	/// the refusal is reported. So callers reach this on either a not-found or a forbidden answer, and this
+	/// decides from the listing, which does report a disabled version, rather than from the status or the
+	/// error text. That is safe whichever way the service behaves: if it returns a disabled key normally this
+	/// is never reached, and if it refuses, a key that exists and is disabled is not mistaken for no key.
+	/// </para>
+	/// <para>
+	/// Called only after a read was refused, never on a successful one, so it adds no request to the ordinary
+	/// path. A failure of the listing itself other than not-found propagates: a credential that may not list
+	/// versions cannot establish the answer, and saying "no such key" on its behalf would be a guess.
+	/// </para>
+	/// </remarks>
+	private async Task<KeyProperties?> FindDisabledVersionAsync(string keyName, string? versionId, CancellationToken cancellationToken) =>
+		FindDisabledVersion(await AzureKeyVersions.ListNewestFirstAsync(_keyClient, keyName, cancellationToken).ConfigureAwait(false), versionId);
+
+	private static KeyProperties? FindDisabledVersion(List<KeyProperties>? versions, string? versionId)
+	{
+		if (versions is null)
+		{
+			return null;
+		}
+
+		// No identifier means the read was for the current version, which is the newest.
+		var candidate = versionId is null ? versions[0] : null;
+
+		for (var i = 0; candidate is null && i < versions.Count; i++)
+		{
+			if (string.Equals(versions[i].Version, versionId, StringComparison.Ordinal))
+			{
+				candidate = versions[i];
+			}
+		}
+
+		return candidate is { Enabled: false } ? candidate : null;
 	}
 
 	private string GetKeyName(string keyId) => $"{_options.KeyNamePrefix}{keyId}";
@@ -928,33 +1274,53 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 		_cache.Remove($"active:default");
 	}
 
-	private KeyMetadata MapToKeyMetadata(string keyId, KeyVaultKey key, int? overrideVersion = null)
+	// A key read by name is its current version, which is what every caller of this overload has in hand.
+	private KeyMetadata MapToKeyMetadata(string keyId, KeyVaultKey key, int? overrideVersion = null) =>
+		MapPropertiesToKeyMetadata(keyId, key.Properties, key.KeyType, isCurrent: true, overrideVersion);
+
+	/// <summary>
+	/// Builds metadata from a version's properties. <paramref name="keyType"/> is <see langword="null"/> when
+	/// only the properties are in hand -- a disabled version read from the version listing, which carries no
+	/// key material and no key type.
+	/// </summary>
+	/// <remarks>
+	/// <c>isCurrent</c> says whether the version described is the current one. Only the current version is
+	/// usable for encryption; an earlier version that would otherwise read as active is reported decrypt-only.
+	/// </remarks>
+	private KeyMetadata MapPropertiesToKeyMetadata(
+		string keyId, KeyProperties properties, KeyType? keyType, bool isCurrent, int? overrideVersion = null)
 	{
-		var status = DetermineKeyStatus(key.Properties);
-		var version = overrideVersion ?? ExtractVersionNumber(key.Properties);
+		var status = DetermineKeyStatus(properties);
+		if (!isCurrent && status == KeyStatus.Active)
+		{
+			status = KeyStatus.DecryptOnly;
+		}
+		var version = overrideVersion ?? ExtractVersionNumber(properties);
 
 		// Extract purpose from tags
 		string? purpose = null;
-		if (key.Properties.Tags.TryGetValue("excalibur:purpose", out var purposeTag))
+		if (properties.Tags.TryGetValue("excalibur:purpose", out var purposeTag))
 		{
 			purpose = purposeTag;
 		}
 
 		// Determine algorithm from tags or key type
 		var algorithm = DispatchEncryptionAlgorithm.Aes256Gcm;
-		if (key.Properties.Tags.TryGetValue("excalibur:algorithm", out var algoTag) &&
+		if (properties.Tags.TryGetValue("excalibur:algorithm", out var algoTag) &&
 			Enum.TryParse<DispatchEncryptionAlgorithm>(algoTag, out var parsedAlgo))
 		{
 			algorithm = parsedAlgo;
 		}
 
 		// Check for FIPS compliance (HSM-backed keys are FIPS compliant)
-		var isFipsCompliant = key.KeyType == KeyType.RsaHsm ||
-							  key.KeyType == KeyType.EcHsm ||
-							  key.KeyType == KeyType.OctHsm;
+		// An unknown key type is reported as not compliant rather than assumed compliant, and does not raise
+		// the tier warning, which would be a statement about a key type nobody read.
+		var isFipsCompliant = keyType == KeyType.RsaHsm ||
+							  keyType == KeyType.EcHsm ||
+							  keyType == KeyType.OctHsm;
 
 		// Log warning for Standard tier in production
-		if (_options.WarnOnStandardTierInProduction && !isFipsCompliant)
+		if (_options.WarnOnStandardTierInProduction && keyType is not null && !isFipsCompliant)
 		{
 			LogStandardTierWarning(keyId);
 		}
@@ -981,7 +1347,7 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 			// PARSED, never trusted as-is. A tag is consumer-writable, so a hand-edited or legacy value that is
 			// not a generation must read as ABSENT rather than becoming one: the ledger keys on this value, and
 			// a value nothing minted could collide with another subject's.
-			Generation = key.Properties.Tags.TryGetValue(GenerationTag, out var generationTag)
+			Generation = properties.Tags.TryGetValue(GenerationTag, out var generationTag)
 				&& KeyGeneration.TryParse(generationTag, out var parsedGeneration)
 					? parsedGeneration
 					: null,
@@ -992,9 +1358,9 @@ public sealed partial class AzureKeyVaultProvider : IKeyManagementProvider, IDur
 			// newest, and the active-key resolution below orders by this field -- so an invented instant does
 			// not degrade the choice, it inverts it. The absence is passed through instead, and the ordering
 			// sorts an undated key oldest.
-			CreatedAt = key.Properties.CreatedOn,
-			ExpiresAt = key.Properties.ExpiresOn,
-			LastRotatedAt = key.Properties.UpdatedOn,
+			CreatedAt = properties.CreatedOn,
+			ExpiresAt = properties.ExpiresOn,
+			LastRotatedAt = properties.UpdatedOn,
 			Purpose = purpose,
 			IsFipsCompliant = isFipsCompliant
 		};

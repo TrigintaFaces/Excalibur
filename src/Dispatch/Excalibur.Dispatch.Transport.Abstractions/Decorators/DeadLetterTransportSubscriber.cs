@@ -70,6 +70,7 @@ internal sealed class DeadLetterTransportSubscriber : DelegatingTransportSubscri
 					{ TransportTelemetryConstants.Tags.Source, _sourceGuard.Guard(Source) },
 				};
 				_deadLetteredCounter?.Add(1, tags);
+				DeadLetterCopyMarker.Mark(message);
 			}
 
 			return action;

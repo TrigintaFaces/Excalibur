@@ -6,6 +6,7 @@
     <Description>Change Data Capture (CDC) abstractions for Excalibur, providing fluent builder configuration for table change tracking.</Description>
     <PackageTags>excalibur;cdc;change-data-capture;event-sourcing;data-capture</PackageTags>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <!-- AOT Configuration -->
   <PropertyGroup>

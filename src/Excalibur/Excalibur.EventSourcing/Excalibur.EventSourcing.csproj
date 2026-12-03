@@ -10,6 +10,8 @@
   <!-- AOT Configuration -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Microsoft.Extensions.Configuration.Binder.SourceGeneration</InterceptorsNamespaces>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <PublishAot Condition="'$(PublishAot)' == ''">false</PublishAot>
   </PropertyGroup>
@@ -47,6 +49,7 @@
     <InternalsVisibleTo Include="Excalibur.EventSourcing.CosmosDb" />
     <InternalsVisibleTo Include="Excalibur.EventSourcing.DynamoDb" />
     <InternalsVisibleTo Include="Excalibur.EventSourcing.Firestore" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.Redis" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Update="Resources.resx">

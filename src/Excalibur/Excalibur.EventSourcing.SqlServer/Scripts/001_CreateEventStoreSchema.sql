@@ -13,6 +13,9 @@
 -- If you override either, rename the object below to match.
 --
 --
+-- STREAM AND TENANT COLLATION
+-- Aggregate identifiers use BIN2 plus byte lengths: SQL equality pads trailing spaces
+-- even under BIN2. Both predicates and natural keys must retain those lengths.
 -- TENANT COLLATION
 -- ----------------
 -- TenantId is pinned to a binary collation. SQL Server's server default is typically
@@ -25,9 +28,16 @@ CREATE TABLE [dbo].[EventStoreEvents] (
     -- distinction is the entire ordering guarantee. The store allocates this value from the
     -- counter row inside the appending transaction and writes it explicitly.
     [Position]       BIGINT NOT NULL,
-    [EventId]        NVARCHAR(255)  NOT NULL,
-    [AggregateId]    NVARCHAR(255)  NOT NULL,
-    [AggregateType]  NVARCHAR(255)  NOT NULL,
+    [EventId]        NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [EventIdLength] AS DATALENGTH([EventId]) PERSISTED,
+    -- Original append ownership survives payload archival and erasure.
+    [BatchFirstPosition] BIGINT NOT NULL,
+    [BatchEventCount] INT NOT NULL,
+    [AppendKind] TINYINT NOT NULL,
+    [AggregateId]    NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateIdLength] AS DATALENGTH([AggregateId]) PERSISTED,
+    [AggregateType]  NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateTypeLength] AS DATALENGTH([AggregateType]) PERSISTED,
     [EventType]      NVARCHAR(255)  NOT NULL,
     -- NULLABLE, and the nullability is load-bearing rather than lax. Erasure TOMBSTONES an
     -- event by setting EventData to NULL while keeping its row and its Version in the stream,
@@ -83,13 +93,19 @@ CREATE TABLE [dbo].[EventStoreEvents] (
     [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
         CONSTRAINT [DF_EventStoreEvents_TenantId] DEFAULT '__untenanted__',
 
-    CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
+    [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
+        CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
 
     -- The tenant participates in stream IDENTITY, not merely in read filters. Keying on
     -- (AggregateId, AggregateType, Version) alone lets one tenant's append collide with
-    -- another tenant's stream at the same version. This quad is what makes optimistic
-    -- concurrency per-tenant rather than global.
-    CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
+    -- another tenant's stream at the same version. The complete key, including identity byte lengths, makes optimistic
+    -- concurrency per exact tenant and stream rather than global.
+    CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength], [Version], [TenantId], [TenantIdLength]),
+    CONSTRAINT [UQ_EventStoreEvents_Identity] UNIQUE ([TenantId], [TenantIdLength], [EventId], [EventIdLength]),
+    CONSTRAINT [CK_EventStoreEvents_Batch] CHECK (
+        [BatchFirstPosition] > 0 AND [BatchEventCount] > 0 AND [AppendKind] IN (0, 1)
+        AND [Position] >= [BatchFirstPosition]
+        AND [Position] - [BatchFirstPosition] < [BatchEventCount])
 );
 GO
 
@@ -181,7 +197,7 @@ GO
 
 -- Stream load: the store reads by aggregate, ordered by version, scoped to a tenant.
 CREATE NONCLUSTERED INDEX [IX_EventStoreEvents_Stream]
-    ON [dbo].[EventStoreEvents] ([AggregateId], [AggregateType], [TenantId], [Version]);
+    ON [dbo].[EventStoreEvents] ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength], [TenantId], [Version]);
 GO
 
 -- Archive/projection catch-up reads by global position.

@@ -207,7 +207,6 @@ public sealed class StackCompositionTests
 			services.AddDispatchSecurityMiddleware(options =>
 			{
 				options.Encryption.EnableEncryption = true;
-				options.RateLimiting.EnableRateLimiting = true;
 			});
 			services.AddCascadeErasure();
 		});

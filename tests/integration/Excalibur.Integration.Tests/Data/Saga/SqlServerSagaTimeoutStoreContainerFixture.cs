@@ -84,6 +84,62 @@ public sealed class SqlServerSagaTimeoutStoreContainerFixture : ContainerFixture
 	}
 
 	/// <summary>Removes all rows between tests.</summary>
+	/// <summary>
+	/// Applies every shipped saga script the ordinary timer-recovery profile needs, from the package's own files.
+	/// </summary>
+	public Task EnsureRecoverySchemaAsync() => _recoveryInitializer.RunAsync(async () =>
+	{
+		await EnsureInitializedAsync().ConfigureAwait(false);
+		await using var connection = new SqlConnection(ConnectionString);
+		await connection.OpenAsync().ConfigureAwait(false);
+		foreach (var script in RecoveryScripts)
+		{
+			foreach (var batch in ShippedSchemaScript.ReadSqlCmdBatches(script))
+			{
+				await ExecuteAsync(connection, batch).ConfigureAwait(false);
+			}
+		}
+	});
+
+	/// <summary>Removes every saga, timeout and timer-recovery row the arms wrote, keeping the schema.</summary>
+	public async Task CleanupRecoveryAsync()
+	{
+		await using var connection = new SqlConnection(ConnectionString);
+		await connection.OpenAsync().ConfigureAwait(false);
+		foreach (var table in new[]
+		{
+			"dispatch.SagaTimerRecoveryResults", "dispatch.SagaTimerRecoveryTokens", "dispatch.SagaTimerRecoveryTimers",
+			"dispatch.SagaTimerRecoveryScopes", "dbo.SagaTimeouts", "dispatch.sagas",
+		})
+		{
+			await ExecuteAsync(connection, $"IF OBJECT_ID(N'{table}',N'U') IS NOT NULL DELETE FROM {table};").ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>Counts the timer-recovery rows retained for one saga scope.</summary>
+	public async Task<int> CountRecoveryTimerRowsAsync(Guid sagaId)
+	{
+		await using var connection = new SqlConnection(ConnectionString);
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = new SqlCommand(
+			"SELECT COUNT(*) FROM dispatch.SagaTimerRecoveryTimers t JOIN dispatch.SagaTimerRecoveryScopes s ON s.ScopeId=t.ScopeId WHERE s.SagaId=@Saga",
+			connection);
+		_ = command.Parameters.AddWithValue("Saga", sagaId);
+		return (int)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
+	}
+
+	private static readonly string[] RecoveryScripts =
+	[
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/01-SagaSchema.sql",
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/03-SagaDurableEffects.sql",
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/04-SagaTimeoutAuthority.sql",
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/05-SagaTimerRecoveryState.sql",
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/06-SagaTimerRecovery.sql",
+		"src/Excalibur/Excalibur.Saga.SqlServer/Scripts/07-SagaTimeoutFailureHolds.sql",
+	];
+
+	private readonly OneTimeInitializer _recoveryInitializer = new();
+
 	public async Task CleanupTableAsync()
 	{
 		await using var connection = new SqlConnection(ConnectionString);

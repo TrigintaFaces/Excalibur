@@ -3,6 +3,7 @@
 
 using AuditLoggingSample.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -21,7 +22,7 @@ public sealed class CreateOrderCommandHandler(ILogger<CreateOrderCommandHandler>
 	: IActionHandler<CreateOrderCommand>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -31,7 +32,7 @@ public sealed class CreateOrderCommandHandler(ILogger<CreateOrderCommandHandler>
 			action.CustomerId,
 			action.TotalAmount);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -42,7 +43,7 @@ public sealed class UpdateCustomerCommandHandler(ILogger<UpdateCustomerCommandHa
 	: IActionHandler<UpdateCustomerCommand>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(UpdateCustomerCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(UpdateCustomerCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -53,7 +54,7 @@ public sealed class UpdateCustomerCommandHandler(ILogger<UpdateCustomerCommandHa
 			"[UpdateCustomerCommandHandler] Customer {CustomerId} updated.",
 			action.CustomerId);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -64,7 +65,7 @@ public sealed class DeleteOrderCommandHandler(ILogger<DeleteOrderCommandHandler>
 	: IActionHandler<DeleteOrderCommand>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(DeleteOrderCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(DeleteOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -74,6 +75,6 @@ public sealed class DeleteOrderCommandHandler(ILogger<DeleteOrderCommandHandler>
 			action.DeletedBy,
 			action.Reason);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

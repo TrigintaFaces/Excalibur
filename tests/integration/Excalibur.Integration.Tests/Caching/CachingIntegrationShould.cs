@@ -39,8 +39,9 @@ public sealed class CachingTestResult
 [Trait("Component", "Core")]
 public sealed class CachingTestQueryHandler(CachingHandlerCallTracker<CachingTestQueryHandler> tracker) : IActionHandler<CachingTestQuery, CachingTestResult>
 {
-	public async Task<CachingTestResult> HandleAsync(
+	public async ValueTask<CachingTestResult> HandleAsync(
 		CachingTestQuery message,
+		IMessageContext context,
 		CancellationToken cancellationToken = default)
 	{
 		tracker.Record();
@@ -145,11 +146,11 @@ public sealed class OnlyIfSuccessQuery : QueryBase<TestResult>, IDispatchAction<
 [Trait("Component", "Core")]
 public sealed class OnlyIfSuccessQueryHandler(CachingHandlerCallTracker<OnlyIfSuccessQueryHandler> tracker) : IActionHandler<OnlyIfSuccessQuery, TestResult>
 {
-	public Task<TestResult> HandleAsync(OnlyIfSuccessQuery message, CancellationToken cancellationToken = default)
+	public ValueTask<TestResult> HandleAsync(OnlyIfSuccessQuery message, IMessageContext context, CancellationToken cancellationToken = default)
 	{
 		tracker.Record();
 		var result = new TestResult { Value = message.Value };
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }
 
@@ -170,10 +171,10 @@ public sealed class NullResultQuery : QueryBase<TestResult>, IDispatchAction<Tes
 [Trait("Component", "Core")]
 public sealed class NullResultQueryHandler(CachingHandlerCallTracker<NullResultQueryHandler> tracker) : IActionHandler<NullResultQuery, TestResult>
 {
-	public Task<TestResult> HandleAsync(NullResultQuery message, CancellationToken cancellationToken = default)
+	public ValueTask<TestResult> HandleAsync(NullResultQuery message, IMessageContext context, CancellationToken cancellationToken = default)
 	{
 		tracker.Record();
-		return Task.FromResult<TestResult>(null!);
+		return ValueTask.FromResult<TestResult>(null!);
 	}
 }
 
@@ -226,7 +227,7 @@ public sealed class InvalidateCacheCommand : ICacheInvalidator, ITestCacheInvali
 [Trait("Component", "Core")]
 public sealed class InvalidateCacheCommandHandler : IActionHandler<InvalidateCacheCommand>
 {
-	public Task HandleAsync(InvalidateCacheCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(InvalidateCacheCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>
@@ -259,8 +260,8 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 		secondTracker.Gate = new CachingHandlerGate();
 		var tasks = new[]
 		{
-			firstProvider.GetRequiredService<CachingTestQueryHandler>().HandleAsync(new CachingTestQuery { Value = 11 }),
-			secondProvider.GetRequiredService<CachingTestQueryHandler>().HandleAsync(new CachingTestQuery { Value = 22 }),
+			firstProvider.GetRequiredService<CachingTestQueryHandler>().HandleAsync(new CachingTestQuery { Value = 11 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask(),
+			secondProvider.GetRequiredService<CachingTestQueryHandler>().HandleAsync(new CachingTestQuery { Value = 22 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask(),
 		};
 		try
 		{
@@ -278,10 +279,10 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 		results[0].Value.ShouldBe(22);
 		results[1].Value.ShouldBe(44);
 		await Task.WhenAll(
-			firstProvider.GetRequiredService<OnlyIfSuccessQueryHandler>().HandleAsync(new OnlyIfSuccessQuery { Value = 11 }),
-			secondProvider.GetRequiredService<OnlyIfSuccessQueryHandler>().HandleAsync(new OnlyIfSuccessQuery { Value = 22 }),
-			firstProvider.GetRequiredService<NullResultQueryHandler>().HandleAsync(new NullResultQuery { Value = 11 }),
-			secondProvider.GetRequiredService<NullResultQueryHandler>().HandleAsync(new NullResultQuery { Value = 22 }));
+			firstProvider.GetRequiredService<OnlyIfSuccessQueryHandler>().HandleAsync(new OnlyIfSuccessQuery { Value = 11 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask(),
+			secondProvider.GetRequiredService<OnlyIfSuccessQueryHandler>().HandleAsync(new OnlyIfSuccessQuery { Value = 22 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask(),
+			firstProvider.GetRequiredService<NullResultQueryHandler>().HandleAsync(new NullResultQuery { Value = 11 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask(),
+			secondProvider.GetRequiredService<NullResultQueryHandler>().HandleAsync(new NullResultQuery { Value = 22 }, new Excalibur.Dispatch.Messaging.MessageContext()).AsTask());
 		firstProvider.GetRequiredService<CachingHandlerCallTracker<OnlyIfSuccessQueryHandler>>().CallCount.ShouldBe(1);
 		secondProvider.GetRequiredService<CachingHandlerCallTracker<OnlyIfSuccessQueryHandler>>().CallCount.ShouldBe(1);
 		firstProvider.GetRequiredService<CachingHandlerCallTracker<NullResultQueryHandler>>().CallCount.ShouldBe(1);
@@ -341,6 +342,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					opt.Behavior.DefaultExpiration = TimeSpan.FromMinutes(5);
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		// Ensure the local bus is registered
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
@@ -362,8 +364,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 			;
 
 		// Assert
-		_ = result1.ShouldNotBeNull();
-		_ = result2.ShouldNotBeNull();
 		result1.Succeeded.ShouldBeTrue();
 		result2.Succeeded.ShouldBeTrue();
 		// HybridCache returns different instances due to serialization - compare values instead of references
@@ -400,6 +400,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.Enabled = true;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		// Ensure the local bus is registered
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
@@ -452,6 +453,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 				})
 				.WithResultCachePolicy<CachingTestQuery, ConditionalCachePolicy>();
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		// Ensure the local bus is registered
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
@@ -511,6 +513,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.UseDistributedCache = false;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		// Ensure the local bus is registered
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
@@ -559,6 +562,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.Behavior.JitterRatio = ExpirationJitterRatio;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -657,6 +661,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.UseDistributedCache = false;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -704,6 +709,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.UseDistributedCache = false;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -784,6 +790,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.Behavior.DefaultExpiration = TimeSpan.FromMinutes(5);
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -794,13 +801,13 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 		tracker.Gate = gate;
 		// Every actual handler entry increments before waiting. The gate holds work open without
 		// coalescing it; disabling caching below must expose all five invocations.
-		var tasks = new List<Task<IMessageResult<CachingTestResult>>>();
+		var tasks = new List<Task<MessageResult<CachingTestResult>>>();
 		try
 		{
 			for (var index = 0; index < 5; index++)
 			{
 				tasks.Add(dispatcher.DispatchAsync<CachingTestQuery, CachingTestResult>(
-					query, new MessageContext(new TestDispatchAction(), provider), cancellationToken: default));
+					query, new MessageContext(new TestDispatchAction(), provider), cancellationToken: default).AsTask());
 			}
 			await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
 			tasks.All(static task => !task.IsCompleted).ShouldBeTrue();
@@ -874,6 +881,7 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 					o.UseDistributedCache = true;
 				});
 		});
+		_ = services.AddMessageContextAccessor();
 		await using var provider = services.BuildServiceProvider();
 		_ = provider.GetRequiredKeyedService<IMessageBus>("Local");
 		var dispatcher = provider.GetRequiredService<IDispatcher>();

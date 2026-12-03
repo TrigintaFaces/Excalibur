@@ -34,7 +34,7 @@ public sealed class AotResolverAndEnumParityShould
 		var ex = Should.Throw<InvalidOperationException>(
 			() => EventSerializationDefaults.TryApplyTypeInfoResolver(options, null, reflectionEnabled: false));
 
-		ex.Message.ShouldContain("EventTypeInfoResolver");
+		ex.Message.ShouldContain("AddAotEventSerializer");
 	}
 
 	[Fact]

@@ -94,7 +94,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-q1"), CancellationToken.None);
         await _sut.StoreAsync(CreateEvent("evt-q2"), CancellationToken.None);
 
-        var results = await _sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await _sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(2);
     }
@@ -106,7 +106,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-data", eventType: AuditEventType.DataAccess), CancellationToken.None);
 
         var query = new AuditQuery { EventTypes = [AuditEventType.Authentication] };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].EventType.ShouldBe(AuditEventType.Authentication);
@@ -119,7 +119,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-b1", actorId: "bob"), CancellationToken.None);
 
         var query = new AuditQuery { ActorId = "alice" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].ActorId.ShouldBe("alice");
@@ -137,7 +137,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
             StartDate = now.AddDays(-1),
             EndDate = now.AddDays(1)
         };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].EventId.ShouldBe("evt-new");
@@ -157,7 +157,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 
         // Deliberately carries no TenantId: this is the shape a caller produces, and the store must scope
         // it anyway.
-        var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].TenantId.ShouldBe("tenant-a");
@@ -176,7 +176,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await sut.StoreAsync(CreateEvent("evt-other-1", tenantId: "tenant-a"), CancellationToken.None);
         await sut.StoreAsync(CreateEvent("evt-other-2", tenantId: "tenant-b"), CancellationToken.None);
 
-        var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
         results.Count.ShouldBe(0);
     }
@@ -189,8 +189,15 @@ public sealed class InMemoryAuditStoreShould : IDisposable
             await _sut.StoreAsync(CreateEvent($"evt-page-{i}", timestamp: DateTimeOffset.UtcNow.AddMinutes(i)), CancellationToken.None);
         }
 
-        var query = new AuditQuery { MaxResults = 2, Skip = 1, OrderByDescending = false };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        // Walks the token rather than an offset. An offset over a mutating set returns a record twice
+        // or never; a token names a position nothing else can move.
+        var query = new AuditQuery { MaxResults = 2, OrderByDescending = false };
+        var firstPage = await _sut.QueryAsync(query, CancellationToken.None);
+        firstPage.NextPageToken.ShouldNotBeNull("five records at a page size of two must continue");
+
+        var results = (await _sut.QueryAsync(
+            query with { PageToken = firstPage.NextPageToken },
+            CancellationToken.None)).Records;
 
         results.Count.ShouldBe(2);
     }
@@ -203,7 +210,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-new", timestamp: now), CancellationToken.None);
 
         var query = new AuditQuery { OrderByDescending = true };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results[0].EventId.ShouldBe("evt-new");
     }
@@ -388,7 +395,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         }, CancellationToken.None);
 
         var query = new AuditQuery { Outcomes = [AuditOutcome.Failure] };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].Outcome.ShouldBe(AuditOutcome.Failure);
@@ -411,7 +418,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-corr2"), CancellationToken.None);
 
         var query = new AuditQuery { CorrelationId = "corr-abc" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].CorrelationId.ShouldBe("corr-abc");
@@ -424,7 +431,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
         await _sut.StoreAsync(CreateEvent("evt-act2", action: "Delete"), CancellationToken.None);
 
         var query = new AuditQuery { Action = "Delete" };
-        var results = await _sut.QueryAsync(query, CancellationToken.None);
+        var results = (await _sut.QueryAsync(query, CancellationToken.None)).Records;
 
         results.Count.ShouldBe(1);
         results[0].Action.ShouldBe("Delete");

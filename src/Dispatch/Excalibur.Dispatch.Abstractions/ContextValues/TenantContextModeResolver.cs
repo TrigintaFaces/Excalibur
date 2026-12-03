@@ -84,3 +84,10 @@ internal sealed class SingleTenantContextMode : ITenantContextMode
 	/// <inheritdoc />
 	public ITenantContext Create(IServiceProvider services) => new SingleTenantContext();
 }
+
+/// <summary>
+/// Records which registration method contributed a tenant-context mode, so a start-up refusal can name it.
+/// </summary>
+/// <param name="ModeType">The contributed mode.</param>
+/// <param name="RegisteredBy">The registration method that contributed it.</param>
+internal sealed record TenantContextModeRegistration(Type ModeType, string RegisteredBy);

@@ -32,7 +32,7 @@ public sealed class EventStoreAppendPositionArmShould
 
 	private sealed class Probe(bool reportInteriorPosition) : EventStoreConformanceTestKit
 	{
-		protected override void ConfigureProvider(IServiceCollection services, IJsonTypeInfoResolver? eventTypeInfoResolver)
+		protected override void ConfigureProvider(IServiceCollection services)
 		{
 			var store = new PositionedStore(reportInteriorPosition);
 			services.AddSingleton<IEventStore>(store);
@@ -46,7 +46,7 @@ public sealed class EventStoreAppendPositionArmShould
 	{
 		private readonly List<StoredEvent> _events = [];
 		public ValueTask<AppendResult> AppendAsync(string aggregateId, string aggregateType,
-			IEnumerable<IDomainEvent> events, long expectedVersion, CancellationToken cancellationToken)
+			IEnumerable<EventData> events, long expectedVersion, CancellationToken cancellationToken)
 		{
 			var batch = events.ToList();
 			var first = 10L + _events.Count * 2L;
@@ -56,7 +56,7 @@ public sealed class EventStoreAppendPositionArmShould
 					batch[i].GetType().Name, [], null, i, batch[i].OccurredAt)
 				{ GlobalPosition = first + i * 2L });
 			}
-			var last = _events[^1].GlobalPosition;
+			var last = _events[^1].GlobalPosition!.Value;
 			if (reportInteriorPosition && batch.Count > 1) { last -= 2; }
 			return ValueTask.FromResult(AppendResult.CreateSuccess(batch.Count - 1, first, last));
 		}
@@ -69,16 +69,16 @@ public sealed class EventStoreAppendPositionArmShould
 			ValueTask.FromResult<IReadOnlyList<StoredEvent>>(_events.Where(e => e.AggregateId == aggregateId
 				&& e.AggregateType == aggregateType && e.Version > fromVersion).ToArray());
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
-			CancellationToken cancellationToken) => ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
-			_events.Where(e => e.GlobalPosition > position.Position).Take(maxCount).ToArray());
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
+			CancellationToken cancellationToken) => ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(
+			_events.Where(e => e.GlobalPosition > position.Position).Take(maxCount).AtTheirPositions());
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(string eventType,
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(string eventType,
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
-			ValueTask.FromResult<IReadOnlyList<StoredEvent>>(_events.Where(e => e.GlobalPosition > position.Position
-				&& e.EventType == eventType).Take(maxCount).ToArray());
+			ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(_events.Where(e => e.GlobalPosition > position.Position
+				&& e.EventType == eventType).Take(maxCount).AtTheirPositions());
 
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
-			ValueTask.FromResult(_events.Count == 0 ? 0L : _events[^1].GlobalPosition);
+			ValueTask.FromResult(_events.Count == 0 ? 0L : _events[^1].GlobalPosition!.Value);
 	}
 }

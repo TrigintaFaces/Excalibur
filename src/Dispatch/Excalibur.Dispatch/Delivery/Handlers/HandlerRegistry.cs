@@ -14,6 +14,7 @@ namespace Excalibur.Dispatch.Delivery.Handlers;
 internal sealed class HandlerRegistry : IHandlerRegistry
 {
 	private readonly ConcurrentDictionary<Type, List<HandlerRegistryEntry>> _handlers = new();
+	private readonly ConcurrentDictionary<Type, (object? Instance, Type ServiceType)> _registeredServices = new();
 	private readonly ConcurrentDictionary<Type, HandlerRegistryEntry[]> _handlerSnapshots = new();
 	private readonly Lock _updateLock = new();
 
@@ -131,6 +132,26 @@ internal sealed class HandlerRegistry : IHandlerRegistry
 				+ "services, register those values as their own service and let the container construct "
 				+ "the handler.");
 	}
+
+	/// <summary>
+	/// Records that <paramref name="handlerType"/> was registered as an instance, or by a factory for
+	/// <paramref name="serviceType"/>, so dispatch invokes that registration rather than constructing the type.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">Two different instances of one handler type are registered.</exception>
+	internal void RegisterService(Type handlerType, object? instance, Type serviceType)
+	{
+		var added = _registeredServices.GetOrAdd(handlerType, (instance, serviceType));
+		if (!ReferenceEquals(added.Instance, instance) || added.ServiceType != serviceType)
+		{
+			throw new InvalidOperationException(
+				$"Two registrations of handler '{handlerType}' were made as instances or factories; dispatch "
+				+ "identifies a handler by its type and cannot tell them apart. Register one instance per handler type.");
+		}
+	}
+
+	/// <summary>Gets the instance or factory service registered for a handler type, if any.</summary>
+	internal bool TryGetRegisteredService(Type handlerType, out (object? Instance, Type ServiceType) registration)
+		=> _registeredServices.TryGetValue(handlerType, out registration);
 
 	/// <summary>
 	/// Registers a handler for the specified message type. For events (IDispatchEvent),

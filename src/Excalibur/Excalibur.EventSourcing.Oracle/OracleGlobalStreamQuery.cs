@@ -78,7 +78,7 @@ internal sealed class OracleGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -104,7 +104,7 @@ internal sealed class OracleGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -153,7 +153,7 @@ internal sealed class OracleGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 		return head is null ? 0L : (long)head.Value;
 	}
 
-	private static async ValueTask<IReadOnlyList<StoredEvent>> ReadAsync(
+	private static async ValueTask<IReadOnlyList<PositionedEvent>> ReadAsync(
 		OracleConnection connection,
 		string sql,
 		object parameters,
@@ -164,10 +164,11 @@ internal sealed class OracleGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 			new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
 #pragma warning restore CA2100
 
-		var result = new List<StoredEvent>();
+		var result = new List<PositionedEvent>();
 		foreach (var row in rows)
 		{
-			result.Add(new StoredEvent(
+			var position = (long)row.Position;
+			result.Add(new PositionedEvent(position, new StoredEvent(
 				row.EventId,
 				row.AggregateId,
 				row.AggregateType,
@@ -177,9 +178,9 @@ internal sealed class OracleGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 				(long)row.Version,
 				row.Timestamp.ToUniversalTime())
 			{
-				GlobalPosition = (long)row.Position,
+				GlobalPosition = position,
 				TenantId = row.TenantId,
-			});
+			}));
 		}
 
 		return result.AsReadOnlyList();

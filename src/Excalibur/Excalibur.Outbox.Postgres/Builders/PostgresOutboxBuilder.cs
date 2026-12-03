@@ -10,7 +10,7 @@ namespace Excalibur.Outbox.Postgres;
 /// <summary>
 /// Internal implementation of the Postgres outbox builder.
 /// </summary>
-internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
+public sealed class PostgresOutboxBuilder
 {
 	private readonly PostgresOutboxStoreOptions _options;
 	private readonly List<Action<PostgresOutboxStoreOptions>> _configurationOverrides = [];
@@ -21,7 +21,7 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 	/// Initializes a new instance of the <see cref="PostgresOutboxBuilder"/> class.
 	/// </summary>
 	/// <param name="options">The Postgres outbox options to configure.</param>
-	public PostgresOutboxBuilder(PostgresOutboxStoreOptions options)
+	internal PostgresOutboxBuilder(PostgresOutboxStoreOptions options)
 	{
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 	}
@@ -36,13 +36,28 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 	/// </summary>
 	internal Func<IServiceProvider, IDb>? ConfiguredDbFactory { get; private set; }
 
+	internal bool FenceTableNameConfigured { get; private set; }
+
 	internal string? ConnectionStringNameValue { get; private set; }
 	internal string? BindConfigurationPath { get; private set; }
 	internal NpgsqlDataSource? DataSourceInstance { get; private set; }
 	internal Func<IServiceProvider, NpgsqlDataSource>? DataSourceFactoryFunc { get; private set; }
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder ConnectionString(string connectionString)
+	/// <summary>
+	/// Sets the connection string for the Postgres outbox database.
+	/// </summary>
+	/// <param name="connectionString">The Postgres connection string.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="connectionString"/> is null, empty, or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// This is the recommended way to provide a connection string for the outbox store.
+	/// Mutually exclusive with <see cref="ConnectionFactory"/>. The last one set wins.
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder ConnectionString(string connectionString)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 		ConfiguredConnectionString = connectionString;
@@ -54,8 +69,22 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder ConnectionFactory(Func<IServiceProvider, IDb> dbFactory)
+	/// <summary>
+	/// Sets a factory function that provides an <see cref="Excalibur.Data.IDb"/> instance.
+	/// </summary>
+	/// <param name="dbFactory">A factory function that provides an <see cref="Excalibur.Data.IDb"/> instance.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown when <paramref name="dbFactory"/> is null.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Use this for advanced scenarios like multi-database setups,
+	/// custom connection pooling, or IDb integration.
+	/// Mutually exclusive with <see cref="ConnectionString"/>. The last one set wins.
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder ConnectionFactory(Func<IServiceProvider, IDb> dbFactory)
 	{
 		ArgumentNullException.ThrowIfNull(dbFactory);
 		ConfiguredDbFactory = dbFactory;
@@ -67,8 +96,20 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder SchemaName(string schema)
+	/// <summary>
+	/// Sets the schema name for the outbox tables.
+	/// </summary>
+	/// <param name="schema">The schema name (e.g., "public", "messaging").</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="schema"/> is null, empty, or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Default is "public". Use this to organize outbox tables in a specific schema.
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder SchemaName(string schema)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(schema);
 		_options.SchemaName = schema;
@@ -76,8 +117,20 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder TableName(string tableName)
+	/// <summary>
+	/// Sets the table name for storing outbox messages.
+	/// </summary>
+	/// <param name="tableName">The table name.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="tableName"/> is null, empty, or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Default is "outbox".
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder TableName(string tableName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 		_options.OutboxTableName = tableName;
@@ -85,8 +138,20 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder DeadLetterTableName(string tableName)
+	/// <summary>
+	/// Sets the table name for storing dead letter messages.
+	/// </summary>
+	/// <param name="tableName">The table name for dead letters.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="tableName"/> is null, empty, or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Default is "outbox_dead_letters".
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder DeadLetterTableName(string tableName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 		_options.DeadLetterTableName = tableName;
@@ -94,8 +159,31 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
+	/// <summary>
+	/// Sets the name of the table that holds the leadership-fencing high-water mark.
+	/// </summary>
+	/// <param name="tableName">The fence control-table name.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// Thrown when <paramref name="tableName"/> is null, empty, or whitespace.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Default is "outbox_fence". The table is created in the schema set by <see cref="SchemaName"/>; a host
+	/// that renames it must create the table under that name, because the packaged schema script uses the default.
+	/// </para>
+	/// </remarks>
+	public PostgresOutboxBuilder FenceTableName(string tableName)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+		_options.FenceTableName = tableName;
+		FenceTableNameConfigured = true;
+		RecordOverride(options => options.FenceTableName = tableName);
+		return this;
+	}
+
 	/// <summary>Sets the command timeout for Postgres operations.</summary>
-	public IPostgresOutboxBuilder CommandTimeout(TimeSpan timeout)
+	public PostgresOutboxBuilder CommandTimeout(TimeSpan timeout)
 	{
 		if (timeout <= TimeSpan.Zero)
 		{
@@ -109,7 +197,7 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 	}
 
 	/// <summary>Sets the reservation timeout for message processing.</summary>
-	public IPostgresOutboxBuilder ReservationTimeout(TimeSpan timeout)
+	public PostgresOutboxBuilder ReservationTimeout(TimeSpan timeout)
 	{
 		if (timeout <= TimeSpan.Zero)
 		{
@@ -121,8 +209,22 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
+	/// <summary>
+	/// Wakes outbox drains through a PostgreSQL notification on <paramref name="channel"/> when a message is
+	/// staged, instead of only on the polling interval. See <see cref="PostgresOutboxStoreOptions.NotificationChannel"/>.
+	/// </summary>
+	/// <param name="channel">The notification channel; a PostgreSQL identifier shared by every instance.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	public PostgresOutboxBuilder NotificationChannel(string channel)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(channel);
+		_options.NotificationChannel = channel;
+		RecordOverride(options => options.NotificationChannel = channel);
+		return this;
+	}
+
 	/// <summary>Sets the maximum delivery attempts before dead lettering.</summary>
-	public IPostgresOutboxBuilder MaxAttempts(int maxAttempts)
+	public PostgresOutboxBuilder MaxAttempts(int maxAttempts)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxAttempts, 0);
 		_options.MaxAttempts = maxAttempts;
@@ -130,8 +232,12 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder ConnectionStringName(string name)
+	/// <summary>
+	/// Resolves the connection string from <c>IConfiguration.GetConnectionString(name)</c>.
+	/// </summary>
+	/// <param name="name">The connection string name.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	public PostgresOutboxBuilder ConnectionStringName(string name)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		ConnectionStringNameValue = name;
@@ -143,8 +249,12 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder BindConfiguration(string sectionPath)
+	/// <summary>
+	/// Binds options from an <see cref="Microsoft.Extensions.Configuration.IConfiguration"/> section.
+	/// </summary>
+	/// <param name="sectionPath">The configuration section path.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	public PostgresOutboxBuilder BindConfiguration(string sectionPath)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(sectionPath);
 		BindConfigurationPath = sectionPath;
@@ -157,8 +267,13 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder DataSource(NpgsqlDataSource dataSource)
+	/// <summary>
+	/// Sets a pre-configured <see cref="Npgsql.NpgsqlDataSource"/> directly.
+	/// </summary>
+	/// <param name="dataSource">The Npgsql data source.</param>
+	/// <remarks>The source is borrowed and remains owned by the caller.</remarks>
+	/// <returns>The builder for fluent chaining.</returns>
+	public PostgresOutboxBuilder DataSource(NpgsqlDataSource dataSource)
 	{
 		ArgumentNullException.ThrowIfNull(dataSource);
 		DataSourceInstance = dataSource;
@@ -170,8 +285,18 @@ internal sealed class PostgresOutboxBuilder : IPostgresOutboxBuilder
 		return this;
 	}
 
-	/// <inheritdoc/>
-	public IPostgresOutboxBuilder DataSourceFactory(Func<IServiceProvider, NpgsqlDataSource> dataSourceFactory)
+	/// <summary>
+	/// Sets a factory function that creates an <see cref="Npgsql.NpgsqlDataSource"/>.
+	/// </summary>
+	/// <param name="dataSourceFactory">
+	/// A factory receiving <see cref="IServiceProvider"/> and returning an <see cref="Npgsql.NpgsqlDataSource"/>.
+	/// </param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <remarks>
+	/// The factory must create a source exclusively for this outbox registration. The container owns and
+	/// disposes that source. Use <see cref="DataSource"/> to borrow a source shared with other services.
+	/// </remarks>
+	public PostgresOutboxBuilder DataSourceFactory(Func<IServiceProvider, NpgsqlDataSource> dataSourceFactory)
 	{
 		ArgumentNullException.ThrowIfNull(dataSourceFactory);
 		DataSourceFactoryFunc = dataSourceFactory;

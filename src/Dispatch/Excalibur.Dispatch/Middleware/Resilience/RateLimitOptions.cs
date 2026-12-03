@@ -3,6 +3,7 @@
 
 using System.ComponentModel.DataAnnotations;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Middleware.Resilience;
 
 /// <summary>
@@ -14,7 +15,7 @@ public sealed class RateLimitOptions
 	/// Gets or sets the rate limiting algorithm to use.
 	/// </summary>
 	/// <value>The current <see cref="Algorithm"/> value.</value>
-	public MiddlewareRateLimitAlgorithm Algorithm { get; set; } = MiddlewareRateLimitAlgorithm.TokenBucket;
+	public RateLimitAlgorithm Algorithm { get; set; } = RateLimitAlgorithm.TokenBucket;
 
 	/// <summary>
 	/// Gets or sets the maximum number of tokens in the bucket for token bucket algorithm.

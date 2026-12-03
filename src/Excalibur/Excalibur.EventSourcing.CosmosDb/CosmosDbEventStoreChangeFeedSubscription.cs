@@ -7,6 +7,8 @@ using System.Threading.Channels;
 
 using Excalibur.Data.CloudNative;
 using Excalibur.Data.CosmosDb;
+using Excalibur.EventSourcing.Diagnostics;
+using Excalibur.EventSourcing.Subscriptions;
 
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
@@ -18,18 +20,19 @@ namespace Excalibur.EventSourcing.CosmosDb;
 /// </summary>
 /// <remarks>
 /// <b>Checkpoint key collision.</b> The checkpoint key
-/// (<c>"cosmos-eventstore-{container.Id}"</c>) is derived from the container alone, deliberately stable
+/// (<c>"cosmos-eventstore|{database id}|{container id}"</c>) is derived from the database and container alone, deliberately stable
 /// and restart-invariant so a restarted subscriber resumes from where it left off rather than replaying
 /// the whole feed. The consequence: two DIFFERENT subscriptions against the SAME container (e.g. two
 /// consumer groups reading the same change feed for different purposes) derive the IDENTICAL key and, if
-/// both checkpoint, silently overwrite each other's saved continuation token — one loses its progress on
-/// every restart. This class detects that at construction time (not merely documents it): while a
+/// both checkpoint, compete for one stored continuation token. Across processes the checkpoint store's
+/// compare-and-set stops the second with <see cref="ChangeFeedCheckpointSupersededException"/>; within one
+/// process this class detects it at construction time (not merely documents it): while a
 /// checkpointing subscription for a given key is active, a second attempt to construct one for the same
 /// key throws <see cref="InvalidOperationException"/> immediately rather than corrupting the shared
 /// checkpoint later. Only checkpointing subscriptions (<c>checkpointStore</c> supplied) participate —
 /// a non-checkpointing subscription reads nothing that could collide.
 /// </remarks>
-public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscription<CloudStoredEvent>
+public sealed partial class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscription<CloudStoredEvent>
 {
 	// Process-wide: a collision is possible across any two subscription instances that resolve to the
 	// same container, not merely two constructed from the same CosmosDbEventStore instance.
@@ -38,8 +41,7 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 	private readonly Container _container;
 	private readonly CosmosDbEventStoreOptions _options;
 	private readonly ILogger _logger;
-	private readonly IChangeFeedCheckpointStore? _checkpointStore;
-	private readonly string _checkpointKey;
+	private readonly ChangeFeedCheckpointCursor? _checkpoint;
 	private readonly ChangeFeedCheckpointFailureTracker _checkpointFailures;
 	private readonly CancellationTokenSource _cts = new();
 	private readonly Channel<IChangeFeedEvent<CloudStoredEvent>> _channel;
@@ -75,19 +77,24 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 		_container = container ?? throw new ArgumentNullException(nameof(container));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_checkpointStore = checkpointStore;
 		_checkpointFailures = new ChangeFeedCheckpointFailureTracker(
 			_options.MaxConsecutiveCheckpointFailures > 0 ? _options.MaxConsecutiveCheckpointFailures : 10);
 
 		// Stable, restart-invariant checkpoint key (NOT SubscriptionId, which carries a per-process Guid).
-		_checkpointKey = $"cosmos-eventstore-{container.Id}";
+		// It names the logical reader: the event feed of one container in one database.
+		if (checkpointStore is not null)
+		{
+			_checkpoint = new ChangeFeedCheckpointCursor(
+				checkpointStore, $"cosmos-eventstore|{container.Database.Id}|{container.Id}");
+		}
+
 		SubscriptionId = $"cosmos-eventstore-{Guid.NewGuid():N}";
 
-		if (_checkpointStore is not null && !ActiveCheckpointKeys.TryAdd(_checkpointKey, 0))
+		if (_checkpoint is not null && !ActiveCheckpointKeys.TryAdd(_checkpoint.Key, 0))
 		{
 			throw new InvalidOperationException(
 				$"A checkpointing change-feed subscription already exists for container '{container.Id}' "
-				+ $"(checkpoint key '{_checkpointKey}'). Two subscriptions checkpointing under the same key "
+				+ $"(checkpoint key '{_checkpoint.Key}'). Two subscriptions checkpointing under the same key "
 				+ "would silently overwrite each other's saved position. Dispose the existing subscription "
 				+ "first, or give this one a distinct checkpoint scope.");
 		}
@@ -126,10 +133,9 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 
 		// Resume from the durable checkpoint (if configured) instead of always replaying from the
 		// beginning of the feed on every restart (the "continuation lost on restart" bug —).
-		if (_checkpointStore is not null)
+		if (_checkpoint is not null)
 		{
-			_continuationToken =
-				await _checkpointStore.LoadAsync(_checkpointKey, cancellationToken).ConfigureAwait(false);
+			_continuationToken = await _checkpoint.LoadAsync(cancellationToken).ConfigureAwait(false);
 		}
 
 		var startFrom = !string.IsNullOrEmpty(_continuationToken)
@@ -158,10 +164,14 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 
 		_isActive = false;
 		await _cts.CancelAsync().ConfigureAwait(false);
-		_channel.Writer.Complete();
+		_ = _channel.Writer.TryComplete();
 	}
 
 	/// <inheritdoc/>
+	/// <exception cref="ChangeFeedCheckpointSupersededException">
+	/// Another reader of the same subscription advanced its checkpoint. This subscription has stopped; the
+	/// page it had just delivered was probably also delivered by the other reader.
+	/// </exception>
 	public async IAsyncEnumerable<IChangeFeedEvent<CloudStoredEvent>> ReadChangesAsync(
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
@@ -207,8 +217,12 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 			{
 				yield return item;
 
-				// Track the continuation token of the event the consumer has now processed (pulled).
-				if (!string.IsNullOrEmpty(item.ContinuationToken))
+				// A page's continuation token resumes AFTER the whole page, and every event of the page
+				// carries it. So it may be checkpointed only once the page's LAST event has been handed
+				// over. A drain can end in the middle of a page (the producer is still writing the rest
+				// into the channel); checkpointing then, and stopping before the remainder is read,
+				// resumed past events that were never delivered.
+				if (CompletesItsPage(item) && !string.IsNullOrEmpty(item.ContinuationToken))
 				{
 					lastProcessedToken = item.ContinuationToken;
 				}
@@ -223,13 +237,17 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 			// guarantee already requires idempotent handlers, and losing this checkpoint only widens a
 			// future restart's replay, it does not lose data. Tracked and escalated by _checkpointFailures
 			// rather than left silent.
-			if (_checkpointStore is not null && !string.IsNullOrEmpty(lastProcessedToken))
+			var superseded = false;
+			if (_checkpoint is not null && !string.IsNullOrEmpty(lastProcessedToken))
 			{
 				try
 				{
-					await _checkpointStore.SaveAsync(_checkpointKey, lastProcessedToken, linkedToken)
-						.ConfigureAwait(false);
-					_checkpointFailures.RecordSuccess();
+					superseded = await _checkpoint.AdvanceAsync(lastProcessedToken, linkedToken).ConfigureAwait(false)
+						== CheckpointAdvanceOutcome.Superseded;
+					if (!superseded)
+					{
+						_checkpointFailures.RecordSuccess();
+					}
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
@@ -251,6 +269,17 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 				}
 			}
 
+			// Another reader moved the checkpoint: this instance does not hold the current position, and
+			// overwriting would move the stored token backwards. Stop rather than continue as the owner.
+			if (superseded)
+			{
+				_isActive = false;
+				await _cts.CancelAsync().ConfigureAwait(false);
+				_ = _channel.Writer.TryComplete();
+				LogCheckpointSuperseded(SubscriptionId);
+				throw _checkpoint!.CreateSupersededException(SubscriptionId);
+			}
+
 			if (shouldBreak)
 			{
 				yield break;
@@ -269,16 +298,26 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 		_disposed = true;
 		_isActive = false;
 
-		if (_checkpointStore is not null)
+		if (_checkpoint is not null)
 		{
-			_ = ActiveCheckpointKeys.TryRemove(_checkpointKey, out _);
+			_ = ActiveCheckpointKeys.TryRemove(_checkpoint.Key, out _);
 		}
 
 		await _cts.CancelAsync().ConfigureAwait(false);
 		_cts.Dispose();
-		_channel.Writer.Complete();
+		_ = _channel.Writer.TryComplete();
 		_feedIterator?.Dispose();
 	}
+
+	// An event this subscription produced says whether it is the last of its page. Anything else in the
+	// channel carries a token of its own and is taken at its word.
+	private static bool CompletesItsPage(IChangeFeedEvent<CloudStoredEvent> item) =>
+		item is not EventStoreChangeFeedEvent produced || produced.CompletesPage;
+
+	[LoggerMessage(EventSourcingEventId.CloudStoreChangeFeedCheckpointSuperseded, LogLevel.Error,
+		"Change feed '{SubscriptionId}' stopped: its checkpoint was advanced by another writer, so this "
+		+ "instance no longer holds the current position. The stored checkpoint was left unchanged.")]
+	private partial void LogCheckpointSuperseded(string subscriptionId);
 
 	private static CloudStoredEvent ToCloudStoredEvent(EventDocument doc) =>
 		new()
@@ -306,20 +345,36 @@ public sealed class CosmosDbEventStoreChangeFeedSubscription : IChangeFeedSubscr
 				{
 					var response = await _feedIterator.ReadNextAsync(cancellationToken).ConfigureAwait(false);
 
+					// The page is assembled before any of it is written, so its last event can be marked:
+					// the consumer side checkpoints the page's token only when that event has been handed
+					// over. A page bounded by the configured batch size is small enough to hold.
+					var page = new List<EventStoreChangeFeedEvent>();
 					foreach (var doc in response)
 					{
-						var cloudEvent = ToCloudStoredEvent(doc);
+                        if (CosmosDbEventStore.IsMetadataDocument(doc))
+                        {
+                            continue;
+                        }
+                        var cloudEvent = ToCloudStoredEvent(doc);
 						var seqNum = Interlocked.Increment(ref _sequenceNumber);
 
-						var feedEvent = new EventStoreChangeFeedEvent(
+						page.Add(new EventStoreChangeFeedEvent(
 							ChangeFeedEventType.Created,
 							cloudEvent,
 							cloudEvent.DocumentId ?? doc.Id,
 							new Data.CloudNative.PartitionKey(doc.StreamId),
 							cloudEvent.Timestamp,
 							response.ContinuationToken,
-							seqNum);
+							seqNum));
+					}
 
+					if (page.Count > 0)
+					{
+						page[^1].CompletesPage = true;
+					}
+
+					foreach (var feedEvent in page)
+					{
 						await _channel.Writer.WriteAsync(feedEvent, cancellationToken).ConfigureAwait(false);
 					}
 
@@ -398,4 +453,10 @@ internal sealed class EventStoreChangeFeedEvent : IChangeFeedEvent<CloudStoredEv
 
 	/// <inheritdoc/>
 	public long SequenceNumber { get; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether this is the last event of the feed page it came from, which is
+	/// when the page's continuation token becomes a position that skips nothing.
+	/// </summary>
+	internal bool CompletesPage { get; set; }
 }

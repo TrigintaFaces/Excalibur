@@ -16,7 +16,8 @@ public enum SubscriptionStartPosition
 	Beginning,
 
 	/// <summary>
-	/// Start from the current end of the stream (new events only).
+	/// Start strictly after the head observed from the selected store during setup.
+	/// Requires its version-probe capability; visibility follows that store, including replica lag.
 	/// </summary>
 	End,
 
@@ -44,7 +45,8 @@ public sealed class EventSubscriptionOptions
 	public long StartPositionValue { get; set; }
 
 	/// <summary>
-	/// Gets or sets the buffer size for event batching.
+	/// Gets or sets the maximum stored rows fetched per poll before materialization, including tombstones.
+	/// This bounds row count, not payload bytes or read latency.
 	/// </summary>
 	/// <value>The buffer size. Default is 100.</value>
 	[Range(1, 10000)]

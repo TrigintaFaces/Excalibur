@@ -61,6 +61,33 @@ public sealed class CustomerAggregateMapping : IAggregateDataSubjectMapping
 }
 ```
 
+### When the personal data is unavoidably INSIDE a record you keep
+
+Separating the aggregate is the right answer when you can. Sometimes you cannot: a name printed on the
+order, a delivery address, a signature on a service visit. **Do not map that aggregate** — mapping it
+tombstones a record you are obliged to keep, and erasure is whole-aggregate.
+
+Mark those properties `[PersonalData]` instead. They are encrypted under **that data subject's own key**,
+so destroying the key during erasure renders them unreadable **in place** — the order survives with its
+amounts, dates and line items intact, and the customer's name no longer decrypts. The stream belonging to
+the other party is never touched.
+
+:::danger `[EncryptedField]` does NOT do this
+
+The two annotations select different keys and only one of them is erasable.
+
+| annotation | key it selects | survives an erasure? |
+|---|---|---|
+| `[PersonalData]` | the **data subject's** key | **No** — destroying that key makes the field unreadable. This is the one you want. |
+| `[EncryptedField]` | a **purpose + tenant** key, with **no data-subject dimension** | **Yes, readable.** That key is shared by every subject in the tenant, so an erasure cannot destroy it without rendering everyone else's data unreadable too. |
+
+So a field marked `[EncryptedField]` is encrypted, and still fully readable after the subject it describes
+has been erased. If you have used it for personal data that must be erasable, change it to
+`[PersonalData]` — and note that the change only protects data written **afterwards**, because the field's
+key is chosen at write time.
+
+:::
+
 ### When the law requires you to keep the record: declare a retention
 
 Modelling only works while the personal data is *separable*. Where it is **unavoidably embedded in a
@@ -221,7 +248,9 @@ sequenceDiagram
 services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod = TimeSpan.FromHours(72);
-    options.RequireVerification = true;
+    // Verification is unconditional and needs no option: a completion certificate is issued only
+    // when the key provider confirms every enumerated key destroyed. With no verification service
+    // registered, requests stay in awaiting-key-destruction and are reported on every pass.
 });
 
 // Development (in-memory stores)
@@ -278,11 +307,11 @@ erasure is registered with no legal-hold service.
 
 Register one, as the block above does.
 
-A deployment that genuinely operates no legal holds declares that explicitly instead, with
-`ErasureOptions.OperatesNoLegalHolds` — see [Legal Holds](#legal-holds) for that declaration and for which
-released versions carry it.
+A deployment that genuinely operates no legal holds declares that explicitly instead, by calling
+`AddNoLegalHolds()` — see [Legal Holds](#legal-holds) for that declaration and for which released versions
+carry it.
 
-The `AddExcaliburPostgres` and `AddExcaliburSqlServer` metapackages register the full compliance set,
+The `AddExcaliburPostgres` and `AddExcaliburSqlServer` metapackages register the full compliance set when `UseCompliance` is `true`,
 including the legal-hold service, so a host composed through either of those needs neither the registration
 above nor the flag.
 
@@ -318,6 +347,28 @@ read no longer carries a second spelling of *absent*.
 If you asserted on an in-memory store returning a `null` tenant — in a test, most likely — it returns
 `__untenanted__` instead. See [Untenanted is a value, not an absence](../multi-tenancy.md#2-untenanted-is-a-value-not-an-absence).
 :::
+
+### SQL Server tenant identity
+
+Legal holds and data inventory preserve exact tenant IDs, including trailing spaces.
+`tenant-a` and `tenant-a ` are separate owners. Global legal holds and global inventory
+registrations remain visible to scoped readers, but that visibility does not grant permission
+to update a global hold or overwrite or remove a global registration. In particular,
+`__untenanted__ ` does not acquire ownership of the reserved `__untenanted__` partition.
+
+Use the current SQL Server provisioning scripts for fresh databases. Inventory registrations
+require the computed `TenantIdLength` column in their natural key so space-distinct tenants
+can register the same table and field independently. `AutoCreateSchema` creates missing tables;
+it does not upgrade existing tables. Initialization rejects a registration table missing the
+length column, but does not certify arbitrary manual changes to its definition or unique key.
+
+For SQL Server retention declarations, both tenant and aggregate type are exact values. Re-recording
+a withdrawn declaration preserves its tombstone. The ledger verifies that the exact row exists before
+reporting a successful advance, and reports incomplete advances while still attempting later declarations.
+Withdrawal uses a serializable transaction so a concurrent first declaration cannot be misreported as
+already withdrawn; repeated withdrawals retain the first actor and reason. Provision the current
+`008_AddRetentionDeclarationLedger.sql` for its length-aware natural key; existing tables are not
+upgraded automatically.
 
 ### Submit Erasure Request
 
@@ -404,7 +455,7 @@ if (!cancelled)
 
 ### 4. Execution (Crypto-Shredding)
 
-Erasure execution is handled automatically by the background scheduler after the grace period expires. Consumers do not call execution directly — monitor status via `GetStatusAsync`:
+Erasure execution runs after the grace period expires. Most hosts register the background scheduler and never call execution themselves, monitoring status via `GetStatusAsync`. A host that cannot run a background service — a serverless function, a cron-invoked worker — resolves `IErasureExecutor` and drives the schedule itself; see [Driving erasure without a background service](#driving-erasure-without-a-background-service).
 
 ```csharp
 // Poll for completion after grace period
@@ -441,7 +492,7 @@ switch (status?.Status)
 | `BlockedByLegalHold` | Blocked by a legal hold (Article 17(3)). |
 | `Cancelled` | Cancelled during the grace period. |
 | `Failed` | Erasure failed and requires investigation. |
-| `PartiallyCompleted` | Some data retained under a documented exception. |
+| `PartiallyCompleted` | The erasure did part of its work and is not complete: some data was retained under a documented exception, a location or key could not be erased, a legal hold arrived after destruction had begun, or a key's destruction could not be confirmed. The status message and `HandleOutcomes` say which. |
 | `AwaitingKeyDestruction` | Everything the erasure required is done except the key-management provider's own deletion window. Not a failure, and **not** completion — no certificate is issued yet. |
 | `CompletedExceptConcurrentWrites` | Everything attempted succeeded, and data for the same subject was written while the erasure ran, so that data was not covered. Not a failure and not completion. |
 
@@ -464,6 +515,130 @@ data encrypted under the destroyed key stays unreadable, and what survives is da
 The certificate records what was reached and states that the erasure did not complete, so an auditor reads
 the outcome rather than inferring it.
 :::
+
+### A legal hold that arrives while an erasure is running
+
+A hold placed before an erasure starts blocks it. A hold placed while it is running is read before every
+key, again after the last key, again before any outcome is recorded, and again before a request waiting on
+its provider's destruction window is completed. If one is found after destruction has begun:
+
+- no further key is destroyed and erasure contributors are not run;
+- the request ends `PartiallyCompleted` (or stays `AwaitingKeyDestruction` until the hold is released), and
+  its message names the hold and lists the key handles already destroyed;
+- **those keys are gone.** A hold cannot recall a destruction already sent to the key provider. What the
+  framework guarantees is that it does not certify a clean erasure over a hold it could have read.
+
+When your legal-hold store and your erasure store are the same SQL Server or PostgreSQL database, the
+framework also orders the two: a hold that commits before a key's destruction decision always blocks that
+key. That covers placing a hold and updating one, since an update can reactivate or extend it. When they
+are different databases, or either is the in-memory store or your own implementation, that ordering does
+not exist and a hold committed in the moment between a key's hold read and its decision does not block
+that key.
+
+To have the ordering:
+
+- keep the two stores in one database;
+- **name that database in both connection strings** (`Database=` for PostgreSQL, `Initial Catalog=` for SQL
+  Server). A connection string with no database lands wherever the login's default is, so the framework
+  claims no ordering for it;
+- spell the server the same way in both. `.`, `localhost`, `(local)` and `tcp:host,1433` are compared as
+  written, not resolved;
+- register the framework's own legal-hold service. A decorated or replaced `ILegalHoldService` cannot be
+  asked where its store orders.
+
+When the ordering is not in force, one Warning at start-up says so and gives the reason; it begins "A legal
+hold coming into force is NOT ordered against key destruction decisions". A deployment registered with
+`AddNoLegalHolds()` logs nothing.
+
+A hold write that had to wait for the ordering lock logs a Warning naming the hold. A key destruction
+decision, or another hold write, was open in that database at that moment, so a key decided before the hold
+came into force may already be destroyed or scheduled. The lock is database-wide: the line does not say
+which data subject the open decision belonged to.
+
+### What became of each key: `HandleOutcomes`
+
+`ErasureStatus.HandleOutcomes` lists every key handle the erasure enumerated with what it established:
+
+| disposition | meaning |
+|---|---|
+| `Destroyed` | The material is irrecoverable and is on the destruction ledger. |
+| `Absent` | Nothing was at the handle and no erasure of this subject had staged anything for it. Not a failure. |
+| `AwaitingProviderDestruction` | The provider has scheduled the destruction; the request is waiting. |
+| `CannotBeConfirmed` | The erasure cannot establish that the material is irrecoverable, and `Detail` says why. The request does not complete. |
+| `DestructionCancelled` | The destruction this erasure scheduled was cancelled at the key provider, outside the framework, and the key is live again. The request ends `PartiallyCompleted`. |
+
+A request is `Completed` only when every handle is `Destroyed` or `Absent`. Three situations produce
+`CannotBeConfirmed`: the key was already deleted-but-recoverable when the erasure reached it, so its
+generation could not be read; the handle was re-provisioned after its destruction was scheduled and the
+key provider cannot answer for the earlier generation; or a destruction was staged, the provider now
+reports nothing at the handle, and the provider does not implement `IKeyDestructionStatusProvider`. A
+provider that implements `IKeyGenerationDestructionStatusProvider` avoids the second.
+
+`DestructionCancelled` is not retried. Somebody with access to the key provider cancelled the deletion, and
+the framework does not override that by destroying the key again. **File a new erasure request for the data
+subject** to destroy it. A custom key provider must never report material that is still scheduled for
+destruction as active, or the ordinary wait is read as a cancellation.
+
+### When another instance takes an erasure over: `Superseded`
+
+`ErasureService.ExecuteAsync` returns `ErasureExecutionOutcome.Superseded` when the run lost its claim on
+the request to another instance while it was executing. It is not a failure and not a refusal: the run
+stopped before sending any further key for destruction, what it had destroyed is on the request's record,
+and the instance holding the request finishes it. Do not retry it. If the claim was lost after a key had
+been staged and before it was destroyed, that one destruction still happened; the message names the key,
+and the run that destroyed it records it as destroyed even though it no longer holds the request.
+
+### When a write is refused because its data subject is being erased
+
+With the SQL Server, PostgreSQL or in-memory erasure store, an erasure **seals** its data subject while it
+enumerates and destroys the subject's keys. While the subject is sealed, a write that needs the subject's
+key is refused: `IFieldEncryptor.EncryptAsync` and `SubjectFieldCryptor.EncryptFieldsAsync` throw
+`SubjectSealedForErasureException`. Nothing was encrypted and no key was created for the caller.
+
+The seal is what lets an erasure reach `Completed` over a subject that is still being written to: without
+it a key provisioned between the erasure's last look and its completion would be live under a certificate
+saying it was not.
+
+**Catch the exception and retry.** The framework does not retry for you.
+
+```csharp
+async Task<EncryptedData> EncryptForSubjectAsync(
+    IFieldEncryptor encryptor, string subjectId, ReadOnlyMemory<byte> plaintext, CancellationToken ct)
+{
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            return await encryptor.EncryptAsync(subjectId, RetentionScope.NotInAnAggregate, plaintext, ct);
+        }
+        catch (SubjectSealedForErasureException) when (attempt < 5)
+        {
+            // An erasure of this data subject is destroying the subject's keys. It is brief.
+            await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), ct);
+        }
+    }
+}
+```
+
+What to know before you ship that loop:
+
+- **There are two short refusals per erasure**, one before the erasure works through your stores and one
+  after. Neither lasts through that work: the subject is unsealed while erasure contributors run.
+- **Only that data subject is affected.** Writes for every other subject proceed.
+- **A retry that succeeds after the erasure completed is a new write for an erased subject.** It is
+  encrypted under new key material and is readable. What the erasure covered stays erased. If your
+  application should not write for a subject it has just erased, check for that before retrying.
+- **If the refusal does not clear**, the erasure holding the seal stopped before it finished. The exception's
+  `ErasureRequestId` names the request. With the [background scheduler](#background-scheduler) running, the
+  request is executed again once its claim has lapsed (`ErasureOptions.Execution.ClaimDuration`, 15 minutes
+  by default) and the seal clears when that execution finishes. With no scheduler, it stays sealed until you
+  execute that request again.
+
+A custom `IErasureStore` that does not present `IErasureSubjectSealStore` never seals: writes are never
+refused, and an erasure that finds a key written while it ran ends as `CompletedExceptConcurrentWrites`.
+The seal is also not used when the registered `IKeyMintLedger` is a different object from the erasure
+store, or when the erasure store is wrapped by a decorator that does not answer
+`GetService(typeof(IErasureSubjectSealStore))`. Start-up logs a warning that names the store.
 
 ### Background completion: from `AwaitingKeyDestruction` to `Completed`
 
@@ -568,10 +743,14 @@ See [Erasure Coverage Model](#erasure-coverage-model) below. Monitor the `Erasur
 ### 5. Compliance Certificate
 
 Generate the erasure certificate — a signed **record** of the erasure, not proof of disposal (see the caution below). **A certificate can only be produced for a request whose status is
-exactly `Completed`:** `GenerateCertificateAsync` throws `InvalidOperationException` for any other status —
-including the `PartiallyCompleted` and `Failed` outcomes described directly above — and `KeyNotFoundException`
-for a request id it does not know. So the cases most in need of documentation are the ones that cannot be
-certified; evidence them from the status and its error summary instead.
+`Completed` or `PartiallyCompleted`:** `GenerateCertificateAsync` throws `InvalidOperationException` for
+any other status — `Failed` among them, where nothing succeeded and so there is nothing to attest — and
+`KeyNotFoundException` for a request id it does not know.
+
+**So a certificate existing does not mean the erasure was complete.** A partial erasure is certifiable on
+purpose: it attests what was erased, which is the evidence a regulator asks for. Read
+`Payload.Verification` and the request's own status rather than inferring completeness from the
+certificate's existence.
 
 ```csharp
 var certificate = await _erasureService.GenerateCertificateAsync(requestId, ct);
@@ -595,17 +774,26 @@ var certificate = await _erasureService.GenerateCertificateAsync(requestId, ct);
 
 :::danger A certificate is a record, not proof of disposal — and two things about it still need care
 
-**`Verification.Verified` does not mean the deletions were confirmed.** On the execution path it is
-`DeletedKeyIds.Count == KeysDeleted`, so it reads `true` when both are zero — the value produced by a
-hard deletion in which no key was ever shredded, and by an erasure that substantiated nothing. Read
+**`Verification.Verified` means key destruction substantiated the erasure, and nothing more.** It is set
+from whether any key was actually destroyed, so an erasure that shredded no key reports `false` — a hard
+deletion in which no key was ever involved reports `false` too, which is correct rather than alarming:
+nothing cryptographic substantiated it. What `Verified` does **not** tell you is that each deletion was
+independently confirmed at its store. Read
 `Payload.Verification.DeletedKeyIds` for what was actually proven gone, treat an empty list as
 *unsubstantiated* rather than as *nothing needed deleting*, and read
 `Payload.Verification.Methods`: it reports `None` when no check substantiated the erasure.
 
 **The framework ships no way to verify a certificate's signature.** It signs; it does not verify.
 `ErasureVerificationService` is not that check — it verifies that erasure occurred and does not touch
-the signature. Write the verification side yourself: recompute HMAC-SHA256 over a canonical
-serialization of `Payload` with your signing key, and compare in constant time.
+the signature. Write the verification side yourself: **split the stored `Signature` on its first colon**,
+check the scheme tag before anything else, then recompute HMAC-SHA256 over a canonical serialization of
+`Payload` with your signing key and compare the remainder in constant time.
+
+**The scheme tag is not optional and omitting it is the likeliest way to get this wrong.** A `2.0`
+signature is stored as `v2:` followed by the base64 MAC, so comparing your computed base64 against the
+whole stored string reports tampering on **every valid certificate** — a verifier that fails closed on
+everything looks like a working verifier until the first genuine forgery, which it also rejects, for the
+wrong reason.
 
 **Certificates written by earlier versions carry a weaker signature.** Format `1.0` signed three
 identity fields only — the request id, the subject hash and the completion instant — so a `1.0`
@@ -668,6 +856,52 @@ If your compliance posture requires the audit store to be erased (no legal-reten
 The default audit-store exemption is a **sensible documented default**, not a legal determination. Excalibur is a framework, not your application — it cannot make your organization's final legal call. Your Data Protection Officer owns the decision of whether the audit store is in scope for a given erasure. See the [Compliance Disclaimer](../legal/compliance-disclaimer.md).
 :::
 
+### Read models: what erasure clears, and what is left to you
+
+**Erasure nulls event payloads in place; it does not delete event rows.** A projection that has already
+folded a subject's events therefore still holds them until something rewrites the row — so the question
+is not *whether* read models matter but *which* of them the framework reaches.
+
+| your projection | does erasure clear it? |
+|---|---|
+| `Ephemeral` | Not applicable — it stores nothing and is recomputed on demand, so it already reflects the tombstoned stream. |
+| `Async` or `Inline`, whole-subject erasure | **Yes, automatically**, per aggregate, as part of the erasure. |
+| `TransactionalInline` | **No.** This mode is not given a clear delegate, so erasure cannot reach it. |
+| any mode, under a **selective** erasure scope | **No** — a selective erasure cannot be expressed as a per-aggregate replay. |
+
+Everything in the two "No" rows is **named in the erasure result**, and a named projection is an error,
+so the request cannot reach `Completed` while one stands. **You are never told an erasure succeeded over a
+read model it did not touch** — but you do have to clear those rows.
+
+#### Clearing what erasure did not reach
+
+There are three cases:
+
+| what needs clearing | what to do |
+|---|---|
+| the subject's **own row**, on a projection keyed per aggregate (the default) | `IProjectionRecovery.ReapplyAsync<TProjection>(aggregateId, aggregateType, ct)` — replays that one aggregate from the tombstoned stream and rewrites the row. |
+| the subject's contributions to rows **shared** with other subjects (a `KeyedBy` projection, a singleton) | a **full rebuild** — it re-folds every such key from the tombstoned stream. |
+| the subject's own row on a `KeyedBy` projection | a **full rebuild**. Recovery refuses rather than guessing, because replaying one aggregate onto a row that folds many would write a row that was never correct. An in-place rebuild clears the destination before it folds, so a row only the erased subject produced is not written again. |
+
+:::tip The per-aggregate call does not strand your projection
+
+`ReapplyAsync` reads the row's position **before** the replay and then either **advances** it — when the
+replay folded events the row had not seen — or **re-folds at the position the row already holds**. The
+second is the fully-erased case: every event is a tombstone, so there is no new position, and the position
+the row holds is still an honest statement of which prefix the state covers. **An erased aggregate's empty
+state IS the true fold for that prefix.**
+
+So the position is preserved, the projection keeps advancing, and **no rebuild is required afterwards**. It
+also never recreates a row that was deleted — deletion is how erasure removes personal data, and
+reinstating it would undo the erasure while reporting success. A recovery either writes the re-folded
+state or **fails loudly**; it does not report success having written nothing.
+
+:::
+
+Treat a certificate as evidence about the locations the coverage model names — not as evidence that your
+read models were cleared. Where erasure did reach a projection, the certificate covers it; where it did
+not, the result names the projection and that is your signal to act.
+
 ## Legal Holds
 
 Article 17(3) exceptions prevent erasure for:
@@ -676,12 +910,21 @@ Article 17(3) exceptions prevent erasure for:
 - Regulatory investigations
 - Legal obligations
 
-:::info Not in any published version yet
-The startup refusal and `ErasureOptions.OperatesNoLegalHolds` described in this section are **not present
-in `10.0.0-alpha.10` or any earlier release** — verified against the published assembly. On a released
-package, erasure starts with no legal-hold service registered and **silently skips the hold check**. Until
-a release carries this, register `AddLegalHoldService()` yourself and do not rely on a startup error to
-tell you it is missing. When a release does carry it, this note will name that version.
+:::info Which versions carry the startup refusal
+The startup refusal and `AddNoLegalHolds()` described in this
+section **are present in `10.0.0-alpha.21`** — confirmed by reading the documentation bundled in the
+published `Excalibur.Compliance` and `Excalibur.Compliance.Abstractions` packages. Early `10.0.0-alpha`
+releases predate them, so on one of those erasure starts with no legal-hold service registered and
+silently skips the hold check. If you are on an early alpha, register `AddLegalHoldService()` yourself and
+upgrade.
+
+That release also documents an `ErasureOptions.OperatesNoLegalHolds` property. It has since been removed:
+`AddNoLegalHolds()` is the declaration, and there is no option to set beside it.
+
+That evidence establishes the API **shape** shipped in that package, read from its bundled XML docs. It is
+not an assertion that the refusal fires at runtime in that build — the only way to confirm that is to
+start a host with a store and no service and watch it refuse, which is worth doing once in your own
+environment if you are relying on it as a control.
 :::
 
 Erasure **refuses to start** unless a legal-hold service is registered, because the hold check is
@@ -695,7 +938,10 @@ If a deployment genuinely operates no legal holds, declare it rather than leavin
 services.AddNoLegalHolds();
 ```
 
-`AddNoLegalHolds()` is one call that does both halves: it registers the service that reports no holds, and it records the declaration. **Setting `ErasureOptions.OperatesNoLegalHolds` on its own fails at startup** — the wiring validator has no early return for it, and refuses with a message naming this call. Declaring no holds accepts that no erasure request will ever be blocked by one. The
+`AddNoLegalHolds()` is the whole declaration: it registers the service that reports no holds, and that
+registration is what start-up checks for. There is no option that declares it instead. A host with no
+legal-hold service is refused with one message that names both ways out, `AddLegalHoldService()` and
+`AddNoLegalHolds()`. Declaring no holds accepts that no erasure request will ever be blocked by one. The
 absence of the check has to be a decision, so there is no configuration that silently skips it.
 
 ### Register a Legal Hold Store
@@ -739,16 +985,19 @@ public class LegalHoldAwareErasure
 {
     private readonly ILegalHoldService _holdService;
     private readonly IErasureService _erasureService;
+    private readonly TimeProvider _timeProvider;
 
     public async Task<ErasureResult> SafeErasure(
         ErasureRequest request,
         CancellationToken ct)
     {
-        // Check for active holds (requires DataSubjectIdType)
+        // Check for active holds (requires DataSubjectIdType).
+        // The instant decides only whether a hold had already lapsed; the store is read fresh.
         var checkResult = await _holdService.CheckHoldsAsync(
             request.DataSubjectId,
             request.IdType,
             request.TenantId,
+            _timeProvider.GetUtcNow(),
             ct);
 
         if (checkResult.HasActiveHolds)
@@ -761,6 +1010,12 @@ public class LegalHoldAwareErasure
     }
 }
 ```
+
+The `DateTimeOffset` argument is the instant a hold's expiry is judged against. It does not select which
+holds are read: every call queries the store as it stands, so a hold created after that instant is still
+reported. Take one instant per logical operation and pass the same value to every check that operation
+makes. An erasure does this itself: it takes one instant before its first hold check and uses it for the
+check before each key it destroys, while still reading the hold store fresh each time.
 
 ### Create Legal Hold
 
@@ -839,27 +1094,29 @@ column, and what an existing database does at startup:
 
 ## Erasure Scopes
 
-Control what data is erased:
+Erasure destroys the data subject's encryption key, which is scoped to the subject rather than to a data
+category or a tenant, and tombstones whole aggregates. So the only scope it performs is the whole subject:
 
 ```csharp
 public enum ErasureScope
 {
-    User = 0,       // Erase all data for a specific user
-    Tenant = 1,     // Erase all data for an entire tenant
-    Selective = 2   // Erase specific data categories only
+    User = 0,       // Erase all data for a specific data subject — the only scope that is executed
+    Tenant = 1,     // Refused at submission
+    Selective = 2   // Refused at submission
 }
-
-// Selective erasure with data categories
-var request = new ErasureRequest
-{
-    DataSubjectId = "user-12345",
-    IdType = DataSubjectIdType.UserId,
-    LegalBasis = ErasureLegalBasis.ConsentWithdrawal,
-    RequestedBy = "compliance@company.com",
-    Scope = ErasureScope.Selective,
-    DataCategories = ["marketing", "analytics"]
-};
 ```
+
+`RequestErasureAsync` refuses `Tenant` and `Selective` with an `ErasureOperationException` and files nothing,
+because executing either would erase more than the request names, irreversibly. To erase only some categories
+of a subject's data, erase them in your own store; to erase a tenant, erase each of its data subjects.
+
+## Grace Period
+
+A request is executed only once its grace period has elapsed. Until then it stays `Scheduled` and can be
+cancelled with `CancelErasureAsync`. Calling `IErasureExecutor.ExecuteAsync` early — from a serverless trigger
+or an "execute now" endpoint — destroys nothing and returns a refusal; the store refuses the execution claim
+with `ErasureClaimOutcome.NotDue`. To execute immediately, set `ErasureOptions.MinimumGracePeriod` and the
+request's `GracePeriodOverride` to zero.
 
 ## Data Inventory
 
@@ -953,6 +1210,47 @@ var requests = await _erasureQueryStore.ListRequestsAsync(
 ```
 
 Results are paged. `pageNumber` is 1-based and `pageSize` accepts 1–1000; both are required, and values outside those ranges are rejected. Page through the result set rather than requesting an unbounded list — **nothing prunes the erasure-request table.** Certificate cleanup deletes from the certificates table only, so on a busy tenant the request table grows without bound and is yours to archive.
+
+## Driving erasure without a background service
+
+A serverless function, an Azure Functions timer trigger or a cron-invoked worker cannot host a
+`BackgroundService`. Resolve `IErasureExecutor` and call it for each request that has come due:
+
+```csharp
+// In a timer-triggered function. The scheduler package is not required for this path.
+public sealed class ErasureTrigger(IErasureQueryStore store, IErasureExecutor executor)
+{
+    public async Task RunAsync(CancellationToken ct)
+    {
+        // Due is decided against the STORE's clock, never the caller's: comparing two machines'
+        // clocks is the one comparison that may not decide when data is destroyed.
+        foreach (var request in await store.GetScheduledRequestsAsync(maxResults: 100, ct))
+        {
+            var result = await executor.ExecuteAsync(request.RequestId, ct);
+
+            if (!result.Success)
+            {
+                // Left for the next invocation; execution is safe to retry.
+                logger.LogWarning("Erasure {RequestId} did not complete: {Error}",
+                    request.RequestId, result.ErrorMessage);
+            }
+        }
+    }
+}
+```
+
+This is the same abstraction the shipped scheduler resolves, so the two paths are the same code and
+cannot drift. It mirrors how the outbox serves serverless hosts through `IOutboxProcessor`.
+
+:::warning Executing does not bypass the grace period
+Calling `ExecuteAsync` does not destroy anything early. A request that has not yet come due is not
+executed — the grace period is enforced by the store's own clock. Waiving it is a per-request decision
+made at submission, through `GracePeriodOverride` (floored by `MinimumGracePeriod`), which keeps the
+waiver attributable to the requester rather than to a global setting.
+
+Destruction is still followed by verification: a completion certificate is issued only once the key
+provider confirms every enumerated key destroyed.
+:::
 
 ## Background Scheduler
 
@@ -1156,6 +1454,33 @@ if (eventStore.GetService(typeof(IEventStoreErasure)) is IEventStoreErasure eras
 Erasure rewrites existing event rows rather than removing them, and that creates one narrow hazard on the
 **save** path. `ErasedStreamRepublicationException` closes it.
 
+### Loading an erased aggregate is refused
+
+`GetByIdAsync` returns the aggregate, or `null` when no stream exists for the identifier. For a stream that
+exists and has been erased it throws `ErasedStreamException`. It never returns an empty aggregate, which a
+caller that only null-checks would read as a live one and run a command against.
+
+```csharp
+try
+{
+    var order = await _repository.GetByIdAsync(orderId, ct);
+    // null: no such order.
+}
+catch (ErasedStreamException)
+{
+    // The order existed and was erased. Treat it as gone. Do not retry,
+    // and do not log orderId beside this exception.
+}
+```
+
+- `ExistsAsync` can still answer `true` for an erased aggregate: the tombstoned events remain in the stream.
+- A bulk load omits an erased identifier, as it omits one with no stream.
+- The snapshot job skips an erased aggregate and writes nothing about it.
+- The exception carries no identifier, like the one below. A catch site that logs its own identifier beside it
+  records which subject was erased.
+
+### Saving after an erasure
+
 **The shape it closes.** An append commits. Its acknowledgement is lost. An erasure then destroys those
 events. The caller — still holding the aggregate the payloads were built from — retries the save. The store
 recognises its own rows by identity and answers `AppendOutcome.AlreadyCommitted`, which is *correct*: the
@@ -1175,8 +1500,9 @@ catch (ErasedStreamRepublicationException)
 {
     // The append LANDED and the stream has been erased since. Nothing was staged to the
     // outbox and nothing was notified, so there is nothing to compensate.
-    // Discard this in-memory instance and reload; retrying the same one throws again.
-    order = await _repository.GetByIdAsync(orderId, ct);
+    // Discard this in-memory instance. Do not retry it, and do not reload: the stream is
+    // erased, so a load is refused with ErasedStreamException.
+    order = null;
 }
 ```
 
@@ -1185,7 +1511,7 @@ catch (ErasedStreamRepublicationException)
 - the append **did** commit and remains durable — this is not a failed write;
 - the stream **has been erased** since, so the events are no longer retrievable;
 - **nothing was staged and nothing was notified**, so there is no compensation to perform;
-- retrying the **same in-memory instance** will throw again. That is intended. Reload.
+- retrying the **same in-memory instance** will throw again. That is intended. Discard it.
 
 **It carries no identifiers, by design.** The type is the whole signal — a caller that needs to know catches
 it. The message names no aggregate, no subject and no payload, and the framework writes no log line at the
@@ -1244,6 +1570,29 @@ public sealed class MyService(IDataSubjectHasher hasher)
 
 If you have a custom event store, implement `IEventStoreErasure` alongside your `IEventStore`:
 
+:::danger The erase must be all-or-nothing
+
+**An interrupted erase must leave the stream exactly as it was.** It must not leave some events
+tombstoned and others carrying payloads, and this is not a quality preference -- it is the obligation
+the rest of the contract depends on.
+
+`IsErasedAsync` answers **existentially**: the stream is reported erased when **any** event in it
+carries the tombstone marker. That is the correct question to ask, and every store shipped with this
+framework answers it that way, because each performs the erase in a single atomic statement, so a
+partly-tombstoned stream cannot exist.
+
+If your store applies the erase per document, per partition or per shard, it does **not** satisfy this
+by default -- wrap the erase in a transaction or a session. Otherwise an interrupted erase leaves a
+stream that **reports itself fully erased while the surviving events still hold personal data**. A
+globally-ordered projection goes on folding them, the erasure completes, a certificate can be signed
+over it, and nothing downstream ever learns.
+
+**Do not resolve this by making `IsErasedAsync` inspect every event instead.** That makes your store
+answer a different question from every other one, and it silently redefines erasure for a stream whose
+events were written again after the fact.
+
+:::
+
 ```csharp
 public class MyEventStore : IEventStore, IEventStoreErasure
 {
@@ -1253,9 +1602,13 @@ public class MyEventStore : IEventStore, IEventStoreErasure
         Guid erasureRequestId,
         CancellationToken cancellationToken)
     {
-        // Replace event payloads with tombstone markers
-        // Retain the stream and event metadata for referential integrity
-        var count = await ReplacePayloadsWithTombstone(aggregateId, aggregateType, cancellationToken);
+        // Replace event payloads with tombstone markers, ALL OR NOTHING.
+        // Retain the stream and event metadata for referential integrity.
+        // A single atomic statement is enough. Anything applied per document, per partition
+        // or per shard needs a transaction or session around it, or an interrupted erase
+        // leaves a stream that reports itself erased while some payloads survive.
+        var count = await ReplacePayloadsWithTombstoneAtomically(
+            aggregateId, aggregateType, cancellationToken);
 
         // Log the erasure for audit
         await RecordErasureAudit(aggregateId, erasureRequestId, count, cancellationToken);
@@ -1268,7 +1621,10 @@ public class MyEventStore : IEventStore, IEventStoreErasure
         string aggregateType,
         CancellationToken cancellationToken)
     {
-        return await CheckForTombstoneMarker(aggregateId, aggregateType, cancellationToken);
+        // Existential by design: ANY tombstoned event means the stream is erased. That is only
+        // sound because the erase above cannot half-apply.
+        return await AnyEventCarriesTombstoneMarker(
+            aggregateId, aggregateType, cancellationToken);
     }
 }
 ```

@@ -15,7 +15,6 @@ public sealed class ElasticsearchOutboxOptionsShould
 	{
 		var sut = new ElasticsearchOutboxOptions();
 		sut.IndexName.ShouldBe("excalibur-outbox");
-		sut.DefaultBatchSize.ShouldBe(100);
 		sut.RefreshPolicy.ShouldBe(ElasticsearchRefreshPolicy.WaitFor);
 
 		// The claim lease must default to a usable value: zero or negative would make every claimed
@@ -30,14 +29,12 @@ public sealed class ElasticsearchOutboxOptionsShould
 		var sut = new ElasticsearchOutboxOptions
 		{
 			IndexName = "custom-outbox",
-			DefaultBatchSize = 500,
 			RefreshPolicy = ElasticsearchRefreshPolicy.None,
 			LeaseTimeoutSeconds = 45,
 			ProcessorId = "poller-1",
 		};
 
 		sut.IndexName.ShouldBe("custom-outbox");
-		sut.DefaultBatchSize.ShouldBe(500);
 		sut.RefreshPolicy.ShouldBe(ElasticsearchRefreshPolicy.None);
 		sut.LeaseTimeoutSeconds.ShouldBe(45);
 		sut.ProcessorId.ShouldBe("poller-1");

@@ -37,6 +37,21 @@ public sealed class RabbitMqOptions
 	public string RoutingKey { get; set; } = string.Empty;
 
 	/// <summary>
+	/// Gets or sets a value indicating whether a published message is also a binary-mode CloudEvent.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default. Set <see langword="false"/> to publish the plain message, which carries
+	/// no CloudEvents attributes.
+	/// </value>
+	/// <remarks>
+	/// By default every message is a CloudEvent under the house convention (ce- headers): <c>specversion</c> (<c>1.0</c>), <c>id</c> (the
+	/// message id), <c>type</c> (the declared <c>[MessageName]</c>, or the CLR type's full name when none is
+	/// declared), <c>source</c> (the destination) and <c>time</c>, with the serialized payload as the body and
+	/// its media type as the data content type. Any consumer of that binding can type and deduplicate it.
+	/// </remarks>
+	public bool PublishCloudEventAttributes { get; set; } = true;
+
+	/// <summary>
 	/// Gets or sets the queue declaration options.
 	/// </summary>
 	/// <value>The queue configuration options.</value>

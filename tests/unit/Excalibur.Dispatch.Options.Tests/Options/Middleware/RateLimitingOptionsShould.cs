@@ -5,6 +5,7 @@ using Excalibur.Dispatch.Middleware;
 using Excalibur.Dispatch.Middleware.Resilience;
 using Excalibur.Dispatch.Options.Middleware;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Tests.Options.Middleware;
 
 /// <summary>
@@ -54,7 +55,7 @@ public sealed class RateLimitingOptionsShould
 		var options = new RateLimitingOptions();
 
 		// Assert
-		options.DefaultLimit.Algorithm.ShouldBe(MiddlewareRateLimitAlgorithm.TokenBucket);
+		options.DefaultLimit.Algorithm.ShouldBe(RateLimitAlgorithm.TokenBucket);
 	}
 
 	[Fact]
@@ -175,7 +176,7 @@ public sealed class RateLimitingOptionsShould
 		var options = new RateLimitingOptions();
 		var newLimit = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.SlidingWindow,
+			Algorithm = RateLimitAlgorithm.SlidingWindow,
 			TokenLimit = 50,
 		};
 
@@ -193,7 +194,7 @@ public sealed class RateLimitingOptionsShould
 		var options = new RateLimitingOptions();
 		var newLimit = new RateLimitOptions
 		{
-			Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+			Algorithm = RateLimitAlgorithm.FixedWindow,
 			TokenLimit = 500,
 		};
 
@@ -275,7 +276,7 @@ public sealed class RateLimitingOptionsShould
 		{
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+				Algorithm = RateLimitAlgorithm.TokenBucket,
 				TokenLimit = 500,
 				ReplenishmentPeriod = TimeSpan.FromSeconds(1),
 				TokensPerPeriod = 500,

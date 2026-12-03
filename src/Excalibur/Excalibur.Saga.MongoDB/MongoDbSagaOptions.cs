@@ -70,6 +70,24 @@ public sealed class MongoDbSagaOptions
 	public int MaxPoolSize { get; set; } = 100;
 
 	/// <summary>
+	/// Gets or sets the collection, in <see cref="DatabaseName"/>, that holds the durable timeout store's saga scopes.
+	/// </summary>
+	/// <value>The timeout collection name. Defaults to "saga_timeout_scopes".</value>
+	[Required]
+	public string TimeoutCollectionName { get; set; } = "saga_timeout_scopes";
+
+	/// <summary>
+	/// Gets or sets how long a claimed timeout stays leased to its processor before another may claim it.
+	/// </summary>
+	/// <value>The lease in seconds, judged on the server clock. Defaults to 120.</value>
+	/// <remarks>
+	/// Hosted delivery renews each timeout's lease immediately before delivering it, so the lease only has to
+	/// cover one delivery. A delivery that outlasts it can be delivered a second time by another processor.
+	/// </remarks>
+	[Range(1, int.MaxValue)]
+	public int TimeoutLeaseSeconds { get; set; } = 120;
+
+	/// <summary>
 	/// Validates the configuration options.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">
@@ -90,6 +108,16 @@ public sealed class MongoDbSagaOptions
 		if (string.IsNullOrWhiteSpace(CollectionName))
 		{
 			throw new InvalidOperationException("CollectionName is required.");
+		}
+
+		if (string.IsNullOrWhiteSpace(TimeoutCollectionName))
+		{
+			throw new InvalidOperationException("TimeoutCollectionName is required.");
+		}
+
+		if (TimeoutLeaseSeconds < 1)
+		{
+			throw new InvalidOperationException("TimeoutLeaseSeconds must be at least 1.");
 		}
 	}
 }

@@ -9,10 +9,8 @@ using Excalibur.Dispatch.Transport.Kafka;
 namespace Excalibur.Dispatch.Transport.Tests.Aot;
 
 /// <summary>
-/// Verifies that Sprint 522 AOT annotations are correctly applied to transport DI extension methods.
-/// Per AD-522.1: Kafka SchemaRegistry uses runtime reflection to construct custom strategy types, so only Kafka transport
-/// DI methods need [RequiresUnreferencedCode] + [RequiresDynamicCode].
-/// RabbitMQ, Azure, AWS, Google are verified AOT-safe (no reflection risk on DI entry points).
+/// Verifies the trim and AOT annotations on transport DI entry points. The Kafka transport entry point carries
+/// none: only enabling the schema registry, whose serializers use reflection, does.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait("Component", "Transport.AOT")]
@@ -25,80 +23,49 @@ public sealed class TransportAotAnnotationsShould
 	private const string AwsAssembly = "Excalibur.Dispatch.Transport.AwsSqs";
 	private const string GoogleAssembly = "Excalibur.Dispatch.Transport.GooglePubSub";
 
-	#region Kafka Transport — Must Have Annotations (S522.6)
+	#region Kafka Transport — the entry point carries no annotation; the schema registry opt-in does
 
-	[Fact]
-	public void KafkaTransport_AddKafkaTransportNamed_HaveRequiresUnreferencedCode()
+	[Theory]
+	[InlineData(2)]
+	[InlineData(3)]
+	public void KafkaTransport_AddKafkaTransport_NotHaveTrimOrAotAnnotations(int parameterCount)
 	{
-		var method = GetKafkaTransportMethod("AddKafkaTransport", 3);
+		var method = GetKafkaTransportMethod("AddKafkaTransport", parameterCount);
 
-		var attr = method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
-		attr.ShouldNotBeNull("AddKafkaTransport(services, name, configure) should have [RequiresUnreferencedCode]");
-		attr.Message.ShouldContain("Activator.CreateInstance", Case.Insensitive);
+		method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>().ShouldBeNull();
+		method.GetCustomAttribute<RequiresDynamicCodeAttribute>().ShouldBeNull();
+	}
+
+	[Theory]
+	[InlineData(nameof(KafkaSchemaRegistryBuilderExtensions.UseSchemaRegistry))]
+	[InlineData(nameof(KafkaSchemaRegistryBuilderExtensions.UseConfluentSchemaRegistry))]
+	public void KafkaSchemaRegistry_OptIn_HaveBothAnnotations(string name)
+	{
+		var method = typeof(KafkaSchemaRegistryBuilderExtensions).GetMethod(name, BindingFlags.Public | BindingFlags.Static);
+		method.ShouldNotBeNull();
+
+		method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>().ShouldNotBeNull();
+		method.GetCustomAttribute<RequiresDynamicCodeAttribute>().ShouldNotBeNull();
 	}
 
 	[Fact]
-	public void KafkaTransport_AddKafkaTransportNamed_HaveRequiresDynamicCode()
-	{
-		var method = GetKafkaTransportMethod("AddKafkaTransport", 3);
-
-		var attr = method.GetCustomAttribute<RequiresDynamicCodeAttribute>();
-		attr.ShouldNotBeNull("AddKafkaTransport(services, name, configure) should have [RequiresDynamicCode]");
-		attr.Message.ShouldContain("Activator.CreateInstance", Case.Insensitive);
-	}
-
-	[Fact]
-	public void KafkaTransport_AddKafkaTransportDefault_HaveRequiresUnreferencedCode()
-	{
-		var method = GetKafkaTransportMethod("AddKafkaTransport", 2);
-
-		var attr = method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
-		attr.ShouldNotBeNull("AddKafkaTransport(services, configure) should have [RequiresUnreferencedCode]");
-	}
-
-	[Fact]
-	public void KafkaTransport_AddKafkaTransportDefault_HaveRequiresDynamicCode()
-	{
-		var method = GetKafkaTransportMethod("AddKafkaTransport", 2);
-
-		var attr = method.GetCustomAttribute<RequiresDynamicCodeAttribute>();
-		attr.ShouldNotBeNull("AddKafkaTransport(services, configure) should have [RequiresDynamicCode]");
-	}
-
-	#endregion
-
-	#region ConfluentSchemaRegistryOptions — CreateSubjectNameStrategy (S522.6)
-
-	[Fact]
-	public void SchemaRegistryOptions_CreateSubjectNameStrategy_HaveRequiresUnreferencedCode()
+	public void SchemaRegistryOptions_CreateSubjectNameStrategy_NotHaveAnnotations()
 	{
 		var method = typeof(ConfluentSchemaRegistryOptions).GetMethod("CreateSubjectNameStrategy");
 		method.ShouldNotBeNull();
 
-		var attr = method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
-		attr.ShouldNotBeNull("CreateSubjectNameStrategy() should have [RequiresUnreferencedCode]");
-		attr.Message.ShouldContain("reflection", Case.Insensitive);
+		method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>().ShouldBeNull();
+		method.GetCustomAttribute<RequiresDynamicCodeAttribute>().ShouldBeNull();
 	}
 
 	[Fact]
-	public void SchemaRegistryOptions_CreateSubjectNameStrategy_HaveRequiresDynamicCode()
+	public void SchemaRegistryOptions_CreateSubjectNameStrategy_UseTheCustomFactory()
 	{
-		var method = typeof(ConfluentSchemaRegistryOptions).GetMethod("CreateSubjectNameStrategy");
-		method.ShouldNotBeNull();
+		var custom = new TopicNameStrategy();
+		var options = new ConfluentSchemaRegistryOptions();
+		options.Schema.CustomSubjectNameStrategyFactory = () => custom;
 
-		var attr = method.GetCustomAttribute<RequiresDynamicCodeAttribute>();
-		attr.ShouldNotBeNull("CreateSubjectNameStrategy() should have [RequiresDynamicCode]");
-	}
-
-	[Fact]
-	public void SchemaRegistrySchemaOptions_CustomSubjectNameStrategyType_HaveDynamicallyAccessedMembers()
-	{
-		var prop = typeof(SchemaRegistrySchemaOptions).GetProperty("CustomSubjectNameStrategyType");
-		prop.ShouldNotBeNull();
-
-		var attr = prop.GetCustomAttribute<DynamicallyAccessedMembersAttribute>();
-		attr.ShouldNotBeNull("CustomSubjectNameStrategyType should have [DynamicallyAccessedMembers]");
-		attr.MemberTypes.ShouldBe(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor);
+		options.CreateSubjectNameStrategy().ShouldBeSameAs(custom);
 	}
 
 	#endregion
@@ -158,7 +125,7 @@ public sealed class TransportAotAnnotationsShould
 	#region Cross-Transport Consistency
 
 	[Fact]
-	public void AllTransports_KafkaIsOnlyTransportWithAotAnnotations()
+	public void AllTransports_EntryPointsCarryNoAotAnnotations()
 	{
 		var transportAnnotationStatus = new Dictionary<string, bool>
 		{
@@ -169,7 +136,7 @@ public sealed class TransportAotAnnotationsShould
 			["GooglePubSub"] = HasAotAnnotation(GoogleAssembly, "GooglePubSubTransportServiceCollectionExtensions", "AddGooglePubSubTransport"),
 		};
 
-		transportAnnotationStatus["Kafka"].ShouldBeTrue("Kafka should have [RequiresUnreferencedCode]");
+		transportAnnotationStatus["Kafka"].ShouldBeFalse("Kafka should NOT have [RequiresUnreferencedCode]; only the schema registry opt-in does");
 		transportAnnotationStatus["RabbitMQ"].ShouldBeFalse("RabbitMQ should NOT have [RequiresUnreferencedCode]");
 		transportAnnotationStatus["AzureServiceBus"].ShouldBeFalse("AzureServiceBus should NOT have [RequiresUnreferencedCode]");
 		transportAnnotationStatus["AwsSqs"].ShouldBeFalse("AwsSqs should NOT have [RequiresUnreferencedCode]");

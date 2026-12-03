@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Security;
 
@@ -26,7 +27,7 @@ public sealed class PaymentProcessedHandler : IEventHandler<PaymentProcessedEven
 		_logger = logger;
 	}
 
-	public async Task HandleAsync(PaymentProcessedEvent message, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(PaymentProcessedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"Processing payment {PaymentId} for customer {CustomerId}",

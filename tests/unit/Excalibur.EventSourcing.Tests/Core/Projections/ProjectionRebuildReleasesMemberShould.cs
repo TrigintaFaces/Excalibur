@@ -51,7 +51,7 @@ public sealed class ProjectionRebuildReleasesMemberShould
 		_ = services.AddSingleton<IOptions<GlobalStreamProjectionOptions>>(
 			Options.Create(new GlobalStreamProjectionOptions { ProjectionName = Subscription }));
 		_ = services.AddSingleton<IOptions<ProjectionRebuildOptions>>(
-			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }));
+			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }));
 		return services.BuildServiceProvider();
 	}
 
@@ -134,11 +134,11 @@ public sealed class ProjectionRebuildReleasesMemberShould
 	{
 		var services = new ServiceCollection();
 		_ = services.AddSingleton<IOptions<ProjectionRebuildOptions>>(
-			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true }));
+			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true }));
 		await using var provider = services.BuildServiceProvider();
 
 		var service = CreateService(provider);
-        await service.RebuildAsync<Counter>(CancellationToken.None);
+        _ = await Should.ThrowAsync<InvalidOperationException>(() => service.RebuildAsync<Counter>(CancellationToken.None));
         (await service.GetStatusAsync<Counter>(CancellationToken.None)).State.ShouldBe(ProjectionRebuildState.Failed);
 	}
 }

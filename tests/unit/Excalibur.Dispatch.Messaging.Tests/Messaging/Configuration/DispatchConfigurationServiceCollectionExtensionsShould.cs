@@ -20,24 +20,6 @@ namespace Excalibur.Dispatch.Tests.Messaging.Configuration;
 public sealed class DispatchConfigurationServiceCollectionExtensionsShould
 {
 	[Fact]
-	public void AddHandlerRegisterInterfaceAndConcreteWithRequestedLifetime()
-	{
-		var services = new ServiceCollection();
-
-		services.AddHandler<SampleMessage, SampleHandler>(ServiceLifetime.Singleton);
-
-		services.ShouldContain(descriptor =>
-			descriptor.ServiceType == typeof(IDispatchHandler<SampleMessage>) &&
-			descriptor.ImplementationType == typeof(SampleHandler) &&
-			descriptor.Lifetime == ServiceLifetime.Singleton);
-
-		services.ShouldContain(descriptor =>
-			descriptor.ServiceType == typeof(SampleHandler) &&
-			descriptor.ImplementationType == typeof(SampleHandler) &&
-			descriptor.Lifetime == ServiceLifetime.Singleton);
-	}
-
-	[Fact]
 	public void AddMiddlewareRegisterInterfaceAndConcreteWithRequestedLifetime()
 	{
 		var services = new ServiceCollection();
@@ -272,29 +254,27 @@ public sealed class DispatchConfigurationServiceCollectionExtensionsShould
 
 		public int ActionPublishes => Volatile.Read(ref _actionPublishes);
 
-		public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref _actionPublishes);
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
-		public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 
-		public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		{
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
+		}
 	}
-
-	private sealed class SampleMessage : IDispatchMessage;
 
 	private sealed class SampleAction : IDispatchAction;
-
-	private sealed class SampleHandler : IDispatchHandler<SampleMessage>
-	{
-		public Task<IMessageResult> HandleAsync(
-			SampleMessage message,
-			IMessageContext context,
-			CancellationToken cancellationToken) =>
-			Task.FromResult<IMessageResult>(MessageResult.Success());
-	}
 
 	private sealed class SampleMiddleware : IDispatchMiddleware
 	{

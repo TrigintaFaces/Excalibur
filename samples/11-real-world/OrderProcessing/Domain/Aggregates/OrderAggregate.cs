@@ -17,6 +17,7 @@ namespace OrderProcessingSample.Domain.Aggregates;
 /// Created -> Validated -> PaymentProcessed -> Shipped -> Completed
 /// Any step can transition to: Failed or Cancelled
 /// </remarks>
+[MessageName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

@@ -224,43 +224,30 @@ public class SqlServerConcurrentAppendBenchmarks
 		await using var connection = new SqlConnection(_connectionString);
 		await connection.OpenAsync().ConfigureAwait(false);
 
-		// Mirrors the shipped schema in the shape that matters here: Position is NOT an identity column,
-		// and the counter row it is allocated from exists and is seeded.
-		const string Sql = $"""
+		using var transaction = connection.BeginTransaction();
+		const string Inspect = $"""
 			IF SCHEMA_ID(N'{Schema}') IS NULL EXEC(N'CREATE SCHEMA [{Schema}]');
-
-			IF OBJECT_ID(N'[{Schema}].[{Table}]', 'U') IS NULL
-			CREATE TABLE [{Schema}].[{Table}] (
-				[Position]      BIGINT NOT NULL CONSTRAINT [PK_{Table}] PRIMARY KEY CLUSTERED,
-				[EventId]       NVARCHAR(255) NOT NULL,
-				[AggregateId]   NVARCHAR(255) NOT NULL,
-				[AggregateType] NVARCHAR(255) NOT NULL,
-				[EventType]     NVARCHAR(255) NOT NULL,
-				[EventData]     VARBINARY(MAX) NULL,
-				[Metadata]      VARBINARY(MAX) NULL,
-				[Version]       BIGINT NOT NULL,
-				[Timestamp]     DATETIMEOFFSET NOT NULL,
-				[ArchivedAt]    DATETIMEOFFSET NULL,
-				[TenantId]      NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
-					CONSTRAINT [DF_{Table}_TenantId] DEFAULT '__untenanted__',
-				CONSTRAINT [UQ_{Table}_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
-			);
-
-			IF OBJECT_ID(N'[{Schema}].[{Table}Position]', 'U') IS NULL
-			CREATE TABLE [{Schema}].[{Table}Position] (
-				[Id]    TINYINT NOT NULL CONSTRAINT [PK_{Table}Position] PRIMARY KEY,
-				[Value] BIGINT  NOT NULL,
-				CONSTRAINT [CK_{Table}Position_Singleton] CHECK ([Id] = 1)
-			);
-
-			IF NOT EXISTS (SELECT 1 FROM [{Schema}].[{Table}Position] WHERE [Id] = 1)
-			INSERT INTO [{Schema}].[{Table}Position] ([Id], [Value])
-			SELECT 1, ISNULL((SELECT MAX([Position]) FROM [{Schema}].[{Table}]), 0);
+			SELECT CASE WHEN OBJECT_ID(N'[{Schema}].[{Table}]', N'U') IS NULL THEN 0
+			    WHEN COL_LENGTH(N'[{Schema}].[{Table}]', N'TenantIdLength') IS NULL THEN -1
+			    ELSE 1 END;
 			""";
-
-#pragma warning disable CA2100 // Schema and table are compile-time constants in this benchmark
-		await using var command = new SqlCommand(Sql, connection);
+#pragma warning disable CA2100 // Schema and table are compile-time constants in this benchmark.
+		await using var inspect = new SqlCommand(Inspect, connection, transaction);
 #pragma warning restore CA2100
-		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+		var existing = (int)(await inspect.ExecuteScalarAsync().ConfigureAwait(false)
+			?? throw new InvalidOperationException("Unable to inspect benchmark schema."));
+		if (existing < 0)
+		{
+			throw new InvalidOperationException(
+				"Concurrent append benchmark schema lacks TenantIdLength. Use a fresh benchmark database; existing tables are not migrated or dropped.");
+		}
+
+		if (existing == 0)
+		{
+			await SqlServerBenchmarkSchema.ExecuteAsync(connection, transaction, Schema, Table,
+				["001_CreateEventStoreSchema.sql"]).ConfigureAwait(false);
+		}
+
+		await transaction.CommitAsync().ConfigureAwait(false);
 	}
 }

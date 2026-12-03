@@ -6,6 +6,7 @@
     <Description>Postgres implementations for Excalibur event sourcing, including event store, snapshot store, and outbox store.</Description>
     <PackageTags>excalibur;event-sourcing;postgres;eventstore;snapshots;outbox;ddd;cqrs</PackageTags>
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <!-- AOT Configuration -->
   <PropertyGroup>
@@ -31,6 +32,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+    <!-- Also embedded, so AddPostgresMigrator can apply the schema without the consumer copying it. -->
+    <EmbeddedResource Include="Scripts\*.sql" LogicalName="Excalibur.EventSourcing.Postgres.Schema.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <!-- EXDATA001/002 run on this project's own build. The analyzer ships to consumers bundled
@@ -43,11 +46,9 @@
   </ItemGroup>
   <ItemGroup Condition="'$(UsePackageReferences)' != 'true'">
     <ProjectReference Include="..\..\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
-    <ProjectReference Include="..\..\Dispatch\Excalibur.Dispatch.Serialization.MemoryPack\Excalibur.Dispatch.Serialization.MemoryPack.csproj" />
   </ItemGroup>
   <!-- CI mode: PackageReference for Dispatch packages -->
   <ItemGroup Condition="'$(UsePackageReferences)' == 'true'">
     <PackageReference Include="Excalibur.Dispatch.Abstractions" VersionOverride="$(DispatchPackageVersion)" />
-    <PackageReference Include="Excalibur.Dispatch.Serialization.MemoryPack" VersionOverride="$(DispatchPackageVersion)" />
   </ItemGroup>
 </Project>

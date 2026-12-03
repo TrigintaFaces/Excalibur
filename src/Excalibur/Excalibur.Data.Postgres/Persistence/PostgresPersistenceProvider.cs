@@ -51,12 +51,12 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 	public PostgresPersistenceProvider(
 		IOptions<PostgresPersistenceOptions> options,
 		ILogger<PostgresPersistenceProvider> logger,
-		PostgresPersistenceMetrics? metrics = null,
+		PostgresPersistenceMetrics metrics,
 		IDataRequestRetryPolicy? retryPolicy = null)
 	{
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_metrics = metrics ?? new PostgresPersistenceMetrics();
+		_metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
 
 		Name = string.IsNullOrWhiteSpace(_options.Name) ? "postgres" : _options.Name;
 

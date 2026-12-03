@@ -20,7 +20,7 @@ public sealed class TelemetryInboxDecoratorClaimTransparencyShould
 	public void RemainClaimCapable_WhenWrappingACapableInner()
 	{
 		var inner = A.Fake<IInboxStore>(b => b.Implements<IClaimableInboxStore>());
-		var decorator = new TelemetryInboxStoreDecorator(inner);
+		var decorator = new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// The presence-guard checks `store is IClaimableInboxStore`; a decorated capable inner must stay capable so a
 		// valid (decorated) configuration is not rejected at startup.
@@ -33,7 +33,7 @@ public sealed class TelemetryInboxDecoratorClaimTransparencyShould
 		var inner = A.Fake<IInboxStore>(b => b.Implements<IClaimableInboxStore>());
 		A.CallTo(() => ((IClaimableInboxStore)inner).TryClaimAsync("msg-1", "TestHandler", A<CancellationToken>._))
 			.Returns(new ValueTask<bool>(true));
-		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var claimed = await decorator.TryClaimAsync("msg-1", "TestHandler", CancellationToken.None);
 
@@ -46,7 +46,7 @@ public sealed class TelemetryInboxDecoratorClaimTransparencyShould
 	public async Task ForwardRelease_ToACapableInner()
 	{
 		var inner = A.Fake<IInboxStore>(b => b.Implements<IClaimableInboxStore>());
-		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		await decorator.ReleaseAsync("msg-1", "TestHandler", CancellationToken.None);
 
@@ -58,7 +58,7 @@ public sealed class TelemetryInboxDecoratorClaimTransparencyShould
 	public async Task ThrowNotSupported_WhenInnerCannotClaim()
 	{
 		var inner = A.Fake<IInboxStore>(); // implements IInboxStore only — NOT IClaimableInboxStore
-		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (IClaimableInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Fail LOUD over a non-capable inner — never a silent fallback that would re-open the check-then-act race.
 		_ = await Should.ThrowAsync<NotSupportedException>(

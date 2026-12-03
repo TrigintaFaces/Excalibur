@@ -42,12 +42,6 @@ public interface IAggregateRoot
 	void MarkEventsAsCommitted();
 
 	/// <summary>
-	/// Applies a historical event to rebuild state.
-	/// </summary>
-	/// <param name="eventData"> The event to apply. </param>
-	void ApplyEvent(IDomainEvent eventData);
-
-	/// <summary>
 	/// Gets a service of the specified type from this aggregate.
 	/// </summary>
 	/// <param name="serviceType"> The type of service to retrieve (e.g. <see cref="IAggregateSnapshotSupport"/>). </param>

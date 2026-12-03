@@ -25,8 +25,14 @@ public sealed class FirestoreDataChangeEvent
 	public string CollectionPath { get; init; } = string.Empty;
 
 	/// <summary>
-	/// Gets the document ID within the collection.
+	/// Gets what identifies the changed document: its id within the collection, or its full document path
+	/// when the processor listens to a collection group.
 	/// </summary>
+	/// <remarks>
+	/// Across a collection group a bare id is not unique: two documents under different parents can share
+	/// one. The path is, so that is what a collection-group change carries here and what its position
+	/// compares.
+	/// </remarks>
 	public string DocumentId { get; init; } = string.Empty;
 
 	/// <summary>

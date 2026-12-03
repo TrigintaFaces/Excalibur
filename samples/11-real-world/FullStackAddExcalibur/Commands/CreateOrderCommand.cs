@@ -26,7 +26,7 @@ namespace FullStackAddExcalibur.Commands;
 /// persists it via <see cref="Excalibur.EventSourcing.IEventSourcedRepository{TAggregate,TKey}"/>
 /// (which also enqueues the domain events in the outbox for at-least-once delivery),
 /// and then dispatches the domain events so local
-/// <see cref="Excalibur.Dispatch.Delivery.IEventHandler{TEvent}"/>
+/// <see cref="Excalibur.Dispatch.IEventHandler{TEvent}"/>
 /// projection handlers can update read models.
 /// </para>
 /// </remarks>

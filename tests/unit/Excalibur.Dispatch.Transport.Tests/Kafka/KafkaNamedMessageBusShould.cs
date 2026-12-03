@@ -51,7 +51,7 @@ public sealed class KafkaNamedMessageBusShould
 		_ = services.AddSingleton<IProducer<string, byte[]>>(_ => global);
 		_ = services.AddKeyedSingleton<IProducer<string, byte[]>>("orders", orders);
 		_ = services.AddKeyedSingleton<IProducer<string, byte[]>>("audit", audit);
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		A.CallTo(() => orders.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
@@ -125,13 +125,13 @@ public sealed class KafkaNamedMessageBusShould
 		_ = services.AddKeyedSingleton<IProducer<string, byte[]>>("events", producer);
 		A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		await using var provider = services.BuildServiceProvider();
 		var bus = provider.GetRequiredService<IMessageBusProvider>().GetRemoteMessageBus("events").ShouldNotBeNull();
 		await bus.PublishAsync(new NamedBusEvent(), context, CancellationToken.None);
-		_ = await Should.ThrowAsync<InvalidOperationException>(() => bus.PublishAsync(new UnmappedBusEvent(), context, CancellationToken.None));
-		_ = await Should.ThrowAsync<InvalidOperationException>(() => bus.PublishAsync(new DerivedBusEvent(), context, CancellationToken.None));
+		_ = await Should.ThrowAsync<InvalidOperationException>(() => bus.PublishAsync(new UnmappedBusEvent(), context, CancellationToken.None).AsTask());
+		_ = await Should.ThrowAsync<InvalidOperationException>(() => bus.PublishAsync(new DerivedBusEvent(), context, CancellationToken.None).AsTask());
 		A.CallTo(() => producer.ProduceAsync("orders-topic", A<Message<string, byte[]>>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 		A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
@@ -158,7 +158,7 @@ public sealed class KafkaNamedMessageBusShould
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
 		A.CallTo(() => audit.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		await using var provider = services.BuildServiceProvider();
 		var buses = provider.GetRequiredService<IMessageBusProvider>();
@@ -181,7 +181,7 @@ public sealed class KafkaNamedMessageBusShould
 		_ = services.AddKeyedSingleton<IProducer<string, byte[]>>("events", producer);
 		A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		await using var provider = services.BuildServiceProvider();
 		var bus = provider.GetRequiredService<IMessageBusProvider>().GetRemoteMessageBus("events").ShouldNotBeNull();
@@ -221,7 +221,7 @@ public sealed class KafkaNamedMessageBusShould
 		_ = services.Configure<KafkaOptions>("audit", options => options.Topic = "audit-topic");
 		A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		await using (var provider = services.BuildServiceProvider())
 		{
@@ -310,7 +310,7 @@ public sealed class KafkaNamedMessageBusShould
 			.Returns(Task.FromResult(expected));
 		A.CallTo(() => producer.ProduceAsync(A<string>._, A<Message<string, byte[]>>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new DeliveryResult<string, byte[]>()));
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		await using var provider = services.BuildServiceProvider();
 		var bus = provider.GetRequiredService<IMessageBusProvider>().GetRemoteMessageBus("kafka").ShouldNotBeNull();

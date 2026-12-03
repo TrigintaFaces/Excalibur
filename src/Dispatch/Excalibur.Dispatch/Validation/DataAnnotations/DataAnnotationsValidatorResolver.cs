@@ -19,7 +19,10 @@ internal sealed class DataAnnotationsValidatorResolver : IValidatorResolver
 	[UnconditionalSuppressMessage(
 			"Trimming",
 			"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-			Justification = "Data annotations validation relies on reflection over message types registered at startup.")]
+			Justification = "Validator walks the public properties of the message's runtime type. Under trimming, every message type "
+			+ "the application dispatches through a source-generated handler registration has its public properties "
+			+ "rooted by that registration (DynamicDependency on its module initializer), so no validated property is "
+			+ "removed; the scanning registration that could name other types is itself RequiresUnreferencedCode.")]
 	public ValueTask<IValidationResult?> TryValidateAsync(
 		IDispatchMessage message, IServiceProvider? requestServices = null, CancellationToken cancellationToken = default)
 	{

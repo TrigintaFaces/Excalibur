@@ -32,6 +32,8 @@ public static class AwsServiceCollectionExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="configure"> Optional action to configure scheduler options. </param>
 	/// <returns> The service collection for chaining. </returns>
+	[RequiresUnreferencedCode("The EventBridge scheduler serializes scheduled message payloads with reflection-based System.Text.Json, which trimming and Native AOT cannot analyze.")]
+	[RequiresDynamicCode("The EventBridge scheduler serializes scheduled message payloads with reflection-based System.Text.Json, which trimming and Native AOT cannot analyze.")]
 	public static IServiceCollection AddAwsEventBridgeScheduler(
 			this IServiceCollection services,
 			Action<AwsEventBridgeSchedulerOptions>? configure = null)
@@ -76,10 +78,8 @@ public static class AwsServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="AwsEventBridgeSchedulerOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
+	[RequiresUnreferencedCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
+	[RequiresDynamicCode("Binds options from IConfiguration with the reflection-based configuration binder, which trimming and Native AOT cannot analyze. Configure the options with a delegate instead in a trimmed or ahead-of-time published host.")]
 	public static IServiceCollection AddAwsEventBridgeScheduler(
 			this IServiceCollection services,
 			IConfiguration configuration)

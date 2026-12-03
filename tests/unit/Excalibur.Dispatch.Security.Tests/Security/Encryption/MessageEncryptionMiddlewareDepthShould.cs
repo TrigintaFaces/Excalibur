@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Routing;
 using Excalibur.Compliance;
 using Excalibur.Security;
 
@@ -117,7 +120,7 @@ public sealed class MessageEncryptionMiddlewareDepthShould
 	}
 
 	[Fact]
-	public async Task EncryptSensitiveMessages_EvenWhenEncryptByDefaultIsFalse()
+	public async Task MarkSensitiveMessagesForBodyEncryption_EvenWhenEncryptByDefaultIsFalse()
 	{
 		// Arrange
 		var options = new EncryptionOptions
@@ -131,60 +134,50 @@ public sealed class MessageEncryptionMiddlewareDepthShould
 			Microsoft.Extensions.Options.Options.Create(options),
 			NullLogger<MessageEncryptionMiddleware>.Instance);
 
-		// Create a fake IDispatchMessage that also implements ISensitiveMessage
+		// Create a fake IDispatchMessage that also implements ISensitiveMessage, routed to a transport
 		var message = A.Fake<IDispatchMessage>(o => o.Implements<ISensitiveMessage>());
-		var context = A.Fake<IMessageContext>();
-
-		var items = new Dictionary<string, object>(StringComparer.Ordinal)
-		{
-			["MessageDirection"] = "Outgoing",
-		};
-		A.CallTo(() => context.Items).Returns(items);
-
-		var successResult = A.Fake<IMessageResult>();
-		A.CallTo(() => successResult.Succeeded).Returns(true);
-
-		A.CallTo(() => _encryptionService.EncryptMessageAsync(A<string>._, A<EncryptionContext>._, A<CancellationToken>._))
-			.Returns("encrypted-payload");
+		var context = RoutedToATransport();
+		var sent = false;
 
 		// Act
-		await sut.InvokeAsync(
+		var result = await sut.InvokeAsync(
 			message, context,
-			(_, _, _) => new ValueTask<IMessageResult>(successResult),
+			(_, _, _) =>
+			{
+				sent = true;
+				return new ValueTask<IMessageResult>(MessageResult.Success());
+			},
 			CancellationToken.None);
 
-		// Assert
-		A.CallTo(() => _encryptionService.EncryptMessageAsync(A<string>._, A<EncryptionContext>._, A<CancellationToken>._))
-			.MustHaveHappened();
+		// Assert — the send proceeds, and the transport encrypts the body it serializes
+		sent.ShouldBeTrue();
+		result.Succeeded.ShouldBeTrue();
+		context.Items["transport.protect-payload"].ShouldBe(true);
 	}
 
 	[Fact]
-	public async Task HandleEncryptionException_ReturnFailedResult()
+	public async Task MarkEveryMessageForBodyEncryption_WhenEncryptByDefaultIsTrue()
 	{
-		// Arrange
+		// Arrange — the default options encrypt every message the transport sends
 		var message = A.Fake<IDispatchMessage>();
-		var context = A.Fake<IMessageContext>();
-
-		var items = new Dictionary<string, object>(StringComparer.Ordinal)
-		{
-			["MessageDirection"] = "Outgoing",
-		};
-		A.CallTo(() => context.Items).Returns(items);
-
-		var successResult = A.Fake<IMessageResult>();
-		A.CallTo(() => successResult.Succeeded).Returns(true);
-
-		A.CallTo(() => _encryptionService.EncryptMessageAsync(A<string>._, A<EncryptionContext>._, A<CancellationToken>._))
-			.ThrowsAsync(new EncryptionException("Encryption failed"));
+		var context = RoutedToATransport();
+		var sent = false;
 
 		// Act
 		var result = await _sut.InvokeAsync(
 			message, context,
-			(_, _, _) => new ValueTask<IMessageResult>(successResult),
+			(_, _, _) =>
+			{
+				sent = true;
+				return new ValueTask<IMessageResult>(MessageResult.Success());
+			},
 			CancellationToken.None);
 
-		// Assert
-		result.Succeeded.ShouldBeFalse();
+		// Assert — the middleware marks; the transport's protector encrypts after serializing
+		sent.ShouldBeTrue();
+		result.Succeeded.ShouldBeTrue();
+		context.Items["transport.protect-payload"].ShouldBe(true);
+		A.CallTo(_encryptionService).MustNotHaveHappened();
 	}
 
 	[Fact]
@@ -222,5 +215,17 @@ public sealed class MessageEncryptionMiddlewareDepthShould
 		Should.ThrowAsync<ArgumentNullException>(async () =>
 			await _sut.InvokeAsync(A.Fake<IDispatchMessage>(), A.Fake<IMessageContext>(),
 				null!, CancellationToken.None));
+	}
+
+	private static MessageContext RoutedToATransport()
+	{
+		var context = new MessageContext
+		{
+			RequestServices = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+				.AddSingleton(A.Fake<global::Excalibur.Dispatch.Transport.ITransportPayloadProtector>())
+				.BuildServiceProvider(),
+		};
+		context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("rabbitmq", ["rabbitmq"]);
+		return context;
 	}
 }

@@ -72,7 +72,7 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 	/// <summary>Declares NO context, so the per-type dispatch info marks it fast-path eligible.</summary>
 	private sealed class OuterHandler(IDispatcher dispatcher, Probe probe) : IActionHandler<OuterAction>
 	{
-		public async Task HandleAsync(OuterAction action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(OuterAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			probe.OuterRan = true;
 
@@ -99,7 +99,7 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 	{
 		public IMessageContext? Context { get; set; }
 
-		public async Task HandleAsync(OuterContextDeclaringAction action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(OuterContextDeclaringAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			probe.OuterRan = true;
 
@@ -118,7 +118,7 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(InnerAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(InnerAction action, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			probe.InnerRan = true;
 
@@ -133,7 +133,7 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 				probe.InnerUserId = context.GetUserId();
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -158,6 +158,7 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
 		_ = services.AddTransient<IActionHandler<OuterAction>, OuterHandler>();
 		_ = services.AddTransient<IActionHandler<OuterContextDeclaringAction>, OuterContextDeclaringHandler>();

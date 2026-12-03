@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Tests.Shared.Fixtures;
+
 using System.Text.Json;
 
 using Microsoft.Azure.Cosmos;
@@ -131,7 +133,7 @@ public sealed class CosmosDbTransactionalInboxExactlyOnceFixture : IAsyncLifetim
 		{
 			try
 			{
-				var database = await Client.CreateDatabaseIfNotExistsAsync(DatabaseName).ConfigureAwait(false);
+				var database = await CosmosTransientFailure.ExecuteAsync(() => Client.CreateDatabaseIfNotExistsAsync(DatabaseName)).ConfigureAwait(false);
 				_ = await database.Database.CreateContainerIfNotExistsAsync(
 					new ContainerProperties(ContainerName, "/handler_type")).ConfigureAwait(false);
 				

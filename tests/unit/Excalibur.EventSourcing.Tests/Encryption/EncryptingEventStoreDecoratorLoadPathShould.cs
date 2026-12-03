@@ -45,9 +45,194 @@ namespace Excalibur.EventSourcing.Tests.Encryption;
 /// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "Compliance")]
+[Trait("Pattern", "Decorator")]
 public sealed class EncryptingEventStoreDecoratorLoadPathShould
 {
 	private static readonly CancellationToken Ct = CancellationToken.None;
+
+	[Theory]
+	[InlineData(EncryptionMode.Disabled)]
+	[InlineData(EncryptionMode.EncryptAndDecrypt)]
+	[InlineData(EncryptionMode.EncryptNewDecryptAll)]
+	[InlineData(EncryptionMode.DecryptOnlyReadOnly)]
+	[InlineData(EncryptionMode.DecryptOnlyWritePlaintext)]
+	public async Task PreserveBoundedPlaintextAndTombstonesInEveryMode(EncryptionMode mode)
+	{
+		var tenant = KeyedTenantPartition.FromContext(UntenantedContext.Instance);
+		var plain = Event("PlainOrderPlaced", "{  \"Quantity\": 1 }"u8.ToArray()) with { TenantId = tenant.TenantId };
+		var tombstone = plain with { Version = 2, EventType = ErasedEventMarker.EventType, EventData = "EXCRbroken"u8.ToArray(), Metadata = "EXCRbroken"u8.ToArray() };
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		A.CallTo(() => capability.LoadPageAsync(tenant, "agg-1", "Order", 0, 2, Ct)).Returns(new[] { plain, tombstone });
+		A.CallTo(() => capability.GetHeadAsync(tenant, "agg-1", "Order", Ct)).Returns(2L);
+		var serializer = new TestEventSerializer();
+		var decorator = new EncryptingEventStoreDecorator(inner, A.Fake<IEncryptionProviderRegistry>(),
+			new SubjectFieldCryptor(new ReversibleFieldEncryptor()), serializer,
+			Options.Create(new EncryptionOptions { Mode = mode }), UntenantedContext.Instance);
+		var reader = decorator.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+		var page = await reader.LoadPageAsync(tenant, "agg-1", "Order", 0, 2, Ct);
+		page.Count.ShouldBe(2);
+		page[0].ShouldBeSameAs(plain);
+		page[1].ShouldBeSameAs(tombstone);
+		serializer.DeserializeCalls.ShouldBe(0);
+		(await reader.GetHeadAsync(tenant, "agg-1", "Order", Ct)).ShouldBe(2);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task HonorPreCancellationBeforeAnyStorageCall(bool head)
+	{
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		var reader = CreateDecorator(inner, new TestEventSerializer(), out _)
+			.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+		var tenant = KeyedTenantPartition.FromContext(UntenantedContext.Instance);
+		using var cancellation = new CancellationTokenSource();
+		await cancellation.CancelAsync();
+		await Should.ThrowAsync<OperationCanceledException>(async () =>
+		{
+			if (head) { await reader.GetHeadAsync(tenant, "agg-1", "Order", cancellation.Token); }
+			else { await reader.LoadPageAsync(tenant, "agg-1", "Order", -1, 1, cancellation.Token); }
+		});
+		Fake.GetCalls(capability).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void DenyTheCapabilityWhenTheInnerStoreCannotBoundReads()
+	{
+		var inner = A.Fake<IEventStore>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(null);
+		CreateDecorator(inner, new TestEventSerializer(), out _).GetService(typeof(IEventStoreStreamReader)).ShouldBeNull();
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task AuthorizeEachBoundedOperationBeforeStorage(bool head)
+	{
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		var decorator = CreateDecorator(inner, new TestEventSerializer(), out _);
+		var reader = decorator.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+		var other = KeyedTenantPartition.Scoped("other");
+		await Should.ThrowAsync<InvalidOperationException>(async () =>
+		{
+			if (head) { await reader.GetHeadAsync(other, "agg-1", "Order", Ct); }
+			else { await reader.LoadPageAsync(other, "agg-1", "Order", 0, 1, Ct); }
+		});
+		Fake.GetCalls(capability).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public async Task PinLegacyDecryptionContextBeforeStorageAndProviderCallbacks()
+	{
+		var context = A.Fake<ITenantContext>();
+		var currentTenant = "tenant-a";
+		A.CallTo(() => context.TenantId).ReturnsLazily(() => currentTenant);
+		var tenant = KeyedTenantPartition.Scoped(currentTenant);
+		var configuration = new EncryptionOptions { Mode = EncryptionMode.EncryptAndDecrypt, DefaultPurpose = "original" };
+		var envelope = new EncryptedData { Ciphertext = [1], KeyId = "key", KeyVersion = 1, Algorithm = EncryptionAlgorithm.Aes256Gcm, Iv = [1] };
+		byte[] encrypted = [0x45, 0x58, 0x43, 0x52, .. JsonSerializer.SerializeToUtf8Bytes(envelope)];
+		var stored = Event("PlainOrderPlaced", encrypted) with { TenantId = tenant.TenantId, Metadata = encrypted };
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		A.CallTo(() => capability.LoadPageAsync(tenant, "agg-1", "Order", 0, 1, Ct)).ReturnsLazily(() =>
+		{
+			currentTenant = "tenant-b";
+			configuration.Mode = EncryptionMode.Disabled;
+			configuration.DefaultPurpose = "changed";
+			return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { stored });
+		});
+		var registry = A.Fake<IEncryptionProviderRegistry>();
+		var provider = A.Fake<IEncryptionProvider>();
+		A.CallTo(() => registry.FindDecryptionProvider(A<EncryptedData>._)).Returns(provider);
+		var contexts = new List<(string? Tenant, string? Purpose)>();
+		A.CallTo(() => provider.DecryptAsync(A<EncryptedData>._, A<EncryptionContext>._, Ct))
+			.ReturnsLazily((EncryptedData _, EncryptionContext captured, CancellationToken _) =>
+			{
+				contexts.Add((captured.TenantId, captured.Purpose));
+				return Task.FromResult("{}"u8.ToArray());
+			});
+		var decorator = new EncryptingEventStoreDecorator(inner, registry,
+			new SubjectFieldCryptor(new ReversibleFieldEncryptor()), new TestEventSerializer(), Options.Create(configuration), context);
+		var reader = decorator.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+
+		var page = await reader.LoadPageAsync(tenant, "agg-1", "Order", 0, 1, Ct);
+
+		page.ShouldHaveSingleItem().EventData.ShouldBe("{}"u8.ToArray());
+		page[0].Metadata.ShouldBe("{}"u8.ToArray());
+		contexts.Count.ShouldBe(2);
+		contexts.ShouldAllBe(value => value.Tenant == "tenant-a" && value.Purpose == "original");
+	}
+
+	[Fact]
+	public async Task DecryptBoundedPagesWithoutUsingTheUnboundedLoadPath()
+	{
+		var fieldEncryptor = new ReversibleFieldEncryptor();
+		var cryptor = new SubjectFieldCryptor(fieldEncryptor);
+		var atRest = new PersonalOrderPlaced { SubjectId = "subject-1", CustomerName = "Ada" };
+		await cryptor.EncryptFieldsAsync(atRest, aggregateType: null, Ct);
+		var serializer = new TestEventSerializer();
+		var tenant = KeyedTenantPartition.FromContext(UntenantedContext.Instance);
+		var stored = Event("PersonalOrderPlaced", serializer.SerializeEvent(atRest)) with { TenantId = tenant.TenantId };
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		StoredEvent[] storedPage = [stored, stored with { Version = 2 }];
+		fieldEncryptor.OnDecrypt = () => storedPage[1] = storedPage[1] with { TenantId = "unauthorized-replacement" };
+		A.CallTo(() => capability.LoadPageAsync(tenant, "agg-1", "Order", 0, 2, Ct)).Returns(storedPage);
+		var decorator = CreateDecorator(inner, serializer, out _, cryptor);
+		var reader = decorator.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+
+		var page = await reader.LoadPageAsync(tenant, "agg-1", "Order", 0, 2, Ct);
+
+		page.Count.ShouldBe(2);
+		var plaintext = (PersonalOrderPlaced)serializer.DeserializeEvent(page[0].EventData!, typeof(PersonalOrderPlaced));
+		plaintext.CustomerName.ShouldBe("Ada");
+		fieldEncryptor.LastExpectedTenantId.ShouldBe(tenant.TenantId);
+		page[0].Version.ShouldBe(stored.Version);
+		page[0].TenantId.ShouldBe(stored.TenantId);
+		page[1].TenantId.ShouldBe(stored.TenantId);
+		storedPage[1].TenantId.ShouldBe("unauthorized-replacement");
+		A.CallTo(() => inner.LoadAsync(A<string>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+	}
+
+	[Theory]
+	[InlineData("tenant")]
+	[InlineData("id")]
+	[InlineData("type")]
+	[InlineData("gap")]
+	[InlineData("bound")]
+	public async Task RejectTheWholeMalformedPageBeforeDecryptingAnyRow(string fault)
+	{
+		var serializer = new TestEventSerializer();
+		var tenant = KeyedTenantPartition.FromContext(UntenantedContext.Instance);
+		var first = Event("PersonalOrderPlaced", "invalid json"u8.ToArray()) with { TenantId = tenant.TenantId };
+		var second = first with { Version = 2 };
+		second = fault switch
+		{
+			"tenant" => second with { TenantId = "another-tenant" },
+			"id" => second with { AggregateId = "another-id" },
+			"type" => second with { AggregateType = "order" },
+			"gap" => second with { Version = 3 },
+			_ => second,
+		};
+		var bound = fault == "bound" ? 1 : 2;
+		var inner = A.Fake<IEventStore>();
+		var capability = A.Fake<IEventStoreStreamReader>();
+		A.CallTo(() => inner.GetService(typeof(IEventStoreStreamReader))).Returns(capability);
+		A.CallTo(() => capability.LoadPageAsync(tenant, "agg-1", "Order", 0, bound, Ct)).Returns(new[] { first, second });
+		var decorator = CreateDecorator(inner, serializer, out _);
+		var reader = decorator.GetService(typeof(IEventStoreStreamReader)).ShouldBeAssignableTo<IEventStoreStreamReader>();
+
+		await Should.ThrowAsync<InvalidOperationException>(async () => await reader.LoadPageAsync(tenant, "agg-1", "Order", 0, bound, Ct));
+		serializer.DeserializeCalls.ShouldBe(0);
+	}
 
 	[Fact]
 	public async Task ReturnAZeroPersonalDataEventByteIdentically()
@@ -211,6 +396,7 @@ public sealed class EncryptingEventStoreDecoratorLoadPathShould
 	/// <summary>A field encryptor whose ciphertext is recoverable, so a round trip is observable in a unit test.</summary>
 	private sealed class ReversibleFieldEncryptor : IFieldEncryptor
 	{
+		public Action? OnDecrypt { get; set; }
 		public string? LastExpectedTenantId { get; private set; }
 
 		public ValueTask<EncryptedData> EncryptAsync(string subjectId, RetentionScope retentionScope, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken) =>
@@ -225,6 +411,7 @@ public sealed class EncryptingEventStoreDecoratorLoadPathShould
 
 		public ValueTask<byte[]?> DecryptAsync(EncryptedData envelope, string expectedTenantId, CancellationToken cancellationToken)
 		{
+			OnDecrypt?.Invoke();
 			LastExpectedTenantId = expectedTenantId;
 			return ValueTask.FromResult<byte[]?>([.. envelope.Ciphertext.Select(static b => (byte)(b ^ 0x5A))]);
 		}

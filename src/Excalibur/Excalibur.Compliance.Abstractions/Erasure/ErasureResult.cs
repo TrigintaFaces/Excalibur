@@ -183,7 +183,51 @@ public enum ErasureRequestStatus
 	/// it — a coverage gap, stated plainly, rather than an erased value becoming recoverable.
 	/// </para>
 	/// </remarks>
-	CompletedExceptConcurrentWrites = 9
+	CompletedExceptConcurrentWrites = 9,
+
+	/// <summary>
+	/// The executing instance holds an older view of the deployment's retention declarations than the
+	/// deployment-wide record does, so it destroyed nothing and the request is waiting for the views to
+	/// converge.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This is a correct intermediate state, not a failure and not a legal matter.</b> Each process
+	/// builds its retention registry from declarations written in code, so during a rolling deploy that
+	/// adds a retention an instance can be legitimately behind. An instance that cannot establish which
+	/// aggregate types the deployment considers retained must not destroy anything -- it cannot tell
+	/// whether the data it is about to erase is legally required to be kept. Withholding is the only safe
+	/// answer, and it is a property of this instance's view rather than of the request.
+	/// </para>
+	/// <para>
+	/// Nothing was destroyed, so the request is <b>not</b> <see cref="Completed"/> and no completion
+	/// certificate is issued. It is also NOT <see cref="BlockedByLegalHold"/>: no legal obligation exists
+	/// here, and recording one would assert a retention duty under law that the controller does not have.
+	/// It is not <see cref="Failed"/> either -- nothing faulted, and a failed request is terminal.
+	/// </para>
+	/// <para>
+	/// The request is revisitable and self-resolving: once the deploy completes and every live instance
+	/// holds the recorded declarations, the next pass finds no divergence and the erasure proceeds
+	/// normally. A request that stays in this state longer than a deploy plausibly takes is reporting a
+	/// stalled rollout rather than a compliance obstacle, and needs an operator rather than patience --
+	/// an erasure obligation that has not been met is its own breach, with its own deadline.
+	/// </para>
+	/// <para>
+	/// <b>The explanation is carried in <c>ErrorMessage</c>, and that field name is misleading here: this
+	/// is NOT a fault report.</b> It is the only free-text member on the status record, so the sentence
+	/// naming which recorded declarations this instance lacked has nowhere else to live. Read it as a
+	/// diagnosis of a deployment state, not as an error. Anything bucketing requests by the presence of
+	/// that field rather than by <c>Status</c> would count these as failures, which would report a
+	/// correctly-withheld erasure as a broken one.
+	/// </para>
+	/// <para>
+	/// <b>That sentence must keep naming the declarations specifically.</b> Genericising it to something
+	/// like "retention view is stale" would remove the only record of WHICH types were involved, since the
+	/// pair set is deliberately not persisted as values -- an auditor needs the outcome and the subject,
+	/// both already machine-readable here, while the pair set is internal mechanism an engineer reads.
+	/// </para>
+	/// </remarks>
+	AwaitingRetentionConvergence = 10
 }
 
 /// <summary>

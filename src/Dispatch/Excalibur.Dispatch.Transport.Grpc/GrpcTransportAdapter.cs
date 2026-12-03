@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Serialization;
 
 using Grpc.Net.Client;
 
@@ -30,6 +32,7 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 
 	private readonly GrpcChannel _channel;
 	private readonly ITransportSender _sender;
+	private readonly DispatchJsonSerializer _serializer;
 	private readonly ILogger<GrpcTransportAdapter> _logger;
 	private volatile bool _disposed;
 
@@ -43,14 +46,20 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 	/// </summary>
 	/// <param name="channel">The gRPC channel.</param>
 	/// <param name="sender">The transport sender for outbound messages.</param>
+	/// <param name="serializer">
+	/// The message serializer that writes the body. It is the one an ahead-of-time compiled application gives its
+	/// generated JSON metadata, so the send path needs no reflection.
+	/// </param>
 	/// <param name="logger">The logger instance.</param>
 	public GrpcTransportAdapter(
 		GrpcChannel channel,
 		ITransportSender sender,
+		DispatchJsonSerializer serializer,
 		ILogger<GrpcTransportAdapter> logger)
 	{
 		_channel = channel ?? throw new ArgumentNullException(nameof(channel));
 		_sender = sender ?? throw new ArgumentNullException(nameof(sender));
+		_serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
 
@@ -90,7 +99,14 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 					$"Expected IDispatchMessage but received {transportMessage.GetType().Name}.");
 			}
 
-			var result = await dispatcher.DispatchAsync(dispatchMessage, cancellationToken).ConfigureAwait(false);
+			// A received message: the context records that, so middleware that must treat inbound traffic
+			// differently (signature verification) sees it. Nothing a sender writes can set this.
+			var context = dispatcher.ServiceProvider is { } services
+				? new MessageContext(dispatchMessage, services)
+				: new MessageContext();
+			context.SetMessageDirection(MessageDirection.Inbound);
+
+			var result = await dispatcher.DispatchAsync(dispatchMessage, context, cancellationToken).ConfigureAwait(false);
 			Interlocked.Increment(ref _successfulMessages);
 			return result;
 		}
@@ -106,10 +122,6 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 	}
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "AOT-safe: IDispatchMessage is an open type — concrete type only known at runtime. AOT consumers should use typed transport overloads.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "AOT-safe: IDispatchMessage is an open type — concrete type only known at runtime. AOT consumers should use typed transport overloads.")]
 	public async Task SendAsync(
 		IDispatchMessage message,
 		string destination,
@@ -134,7 +146,10 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 			//
 			// messageClrType is the same type already resolved for MessageType: this line knew the
 			// concrete type and used it for the LABEL while the PAYLOAD was written from the interface.
-			Body = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(message, messageClrType),
+			//
+			// The registered message serializer writes it, so a Native AOT application's generated metadata
+			// serves the runtime type and nothing here reflects.
+			Body = _serializer.SerializeToUtf8Bytes(message, messageClrType),
 			ContentType = "application/json",
 			MessageType = messageName,
 			Subject = destination,

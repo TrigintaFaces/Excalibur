@@ -90,8 +90,8 @@ internal sealed partial class KafkaMessageBus(
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(
 			IDispatchAction action,
 			IMessageContext context,
 			CancellationToken cancellationToken)
@@ -102,7 +102,7 @@ internal sealed partial class KafkaMessageBus(
 		if (_cloudEventBridge is not null && _cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogSentAction, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
@@ -110,16 +110,18 @@ internal sealed partial class KafkaMessageBus(
 		await PublishInternalAsync(
 				payload,
 				context,
-				action.GetType().Name,
+				action.GetType(),
 				LogSentAction,
 				ResolveTopic(action.GetType()), cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(
 			IDispatchEvent evt,
 			IMessageContext context,
 			CancellationToken cancellationToken)
@@ -130,7 +132,7 @@ internal sealed partial class KafkaMessageBus(
 		if (_cloudEventBridge is not null && _cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
@@ -138,16 +140,18 @@ internal sealed partial class KafkaMessageBus(
 		await PublishInternalAsync(
 				payload,
 				context,
-				evt.GetType().Name,
+				evt.GetType(),
 				LogPublishedEvent,
 				ResolveTopic(evt.GetType()), cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <summary>
 	/// ///
 	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the result of the asynchronous operation. </returns>
-	public async Task PublishAsync(
+	/// <returns> A success result once the transport has accepted the message. </returns>
+	public async ValueTask<IMessageResult> PublishAsync(
 			IDispatchDocument doc,
 			IMessageContext context,
 			CancellationToken cancellationToken)
@@ -158,7 +162,7 @@ internal sealed partial class KafkaMessageBus(
 		if (_cloudEventBridge is not null && _cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
@@ -166,9 +170,11 @@ internal sealed partial class KafkaMessageBus(
 		await PublishInternalAsync(
 				payload,
 				context,
-				doc.GetType().Name,
+				doc.GetType(),
 				LogSentDocument,
 				ResolveTopic(doc.GetType()), cancellationToken).ConfigureAwait(false);
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc />
@@ -207,11 +213,12 @@ internal sealed partial class KafkaMessageBus(
 	private async Task PublishInternalAsync(
 			byte[] payload,
 			IMessageContext context,
-			string messageType,
+			Type messageClrType,
 			Action<string> logAction,
 			string topic,
 			CancellationToken cancellationToken)
 	{
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 		var traceParent = context.GetTraceParent();
 		var message = new Message<string, byte[]>
 		{
@@ -225,7 +232,34 @@ internal sealed partial class KafkaMessageBus(
 			message.Headers.Add("traceparent", Encoding.UTF8.GetBytes(traceParent));
 		}
 
-		await SendMessageAsync(message, context, messageType, logAction, topic, cancellationToken).ConfigureAwait(false);
+		AddReceiverHeaders(message.Headers, messageClrType, context, topic, _options.PublishCloudEventAttributes);
+
+		await SendMessageAsync(message, context, messageClrType.Name, logAction, topic, cancellationToken).ConfigureAwait(false);
+	}
+
+	// What the receiving side reads: the message type and id the inbound pump resolves the handler and the inbox key
+	// from, the content type, and every propagated item as a header of its own name. By default the record is also a
+	// binary-mode CloudEvent under the Kafka binding, whose id is the same message id; the payload stays the record
+	// value as serialized, so this path needs no payload serializer and stays reflection-free.
+	internal static void AddReceiverHeaders(Headers headers, Type messageClrType, IMessageContext context, string source, bool publishCloudEvent)
+	{
+		var messageType = OutboundTransportHeaders.MessageTypeOf(messageClrType, context);
+		var messageId = OutboundTransportHeaders.MessageIdOf(context);
+		var contentType = OutboundCloudEventAttributes.DataContentTypeOf(context);
+		headers.Add(OutboundTransportHeaders.MessageType, Encoding.UTF8.GetBytes(messageType));
+		headers.Add(OutboundTransportHeaders.MessageId, Encoding.UTF8.GetBytes(messageId));
+		headers.Add(OutboundTransportHeaders.ContentType, Encoding.UTF8.GetBytes(contentType));
+		if (publishCloudEvent)
+		{
+			OutboundCloudEventAttributes.Write(
+				CloudEventBinding.Kafka, context, messageId, messageType, source, hasNativeContentType: true,
+				headers, static (h, name, value) => h.Add(name, Encoding.UTF8.GetBytes(value)));
+		}
+
+		foreach (var item in context.GetPropagatedItems())
+		{
+			headers.Add(item.Key, Encoding.UTF8.GetBytes(item.Value));
+		}
 	}
 
 	private static MessageEnvelope CreateEnvelope(IDispatchMessage message, IMessageContext context)
@@ -271,8 +305,8 @@ internal sealed partial class KafkaMessageBus(
 		Message<string, byte[]> message;
 		try
 		{
-			var cloudEventMessage = await _cloudEventBridge!
-				.ToTransportAsync<Message<string, string>>(envelope, _cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			var cloudEventMessage = await CloudEventPayloadProtection.ToTransportAsync<Message<string, string>>(
+					_cloudEventBridge!, _cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			// The producer is fixed to IProducer<string, byte[]> -- the mapper's Message<string, string>

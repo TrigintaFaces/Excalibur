@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GdprCompliance.Domain.Events;
@@ -30,7 +31,7 @@ public sealed class CustomerErasedProjectionHandler : IEventHandler<CustomerEras
 	}
 
 	/// <inheritdoc />
-	public async Task HandleAsync(CustomerErasedEvent eventMessage, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CustomerErasedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -73,7 +74,7 @@ public sealed class CustomerTombstonedProjectionHandler : IEventHandler<Customer
 	}
 
 	/// <inheritdoc />
-	public async Task HandleAsync(CustomerTombstonedEvent eventMessage, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CustomerTombstonedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 

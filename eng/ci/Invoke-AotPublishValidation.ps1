@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Validates AOT (Ahead-of-Time) build compatibility by publishing the AOT sample app.
 
@@ -285,7 +285,22 @@ foreach ($line in ($publishOutput -split "`n")) {
         #
         # $message is the text AFTER the IL code, so the trailing project bracket is still in it.
         # Strip that first, then read the subject: the token immediately after 'IL####: ' is the type
-        # whose reflection ILC could not prove safe. That is the owner.
+        # whose reflection ILC could not prove safe.
+        #
+        # THAT TYPE IS NOT THE OWNING ASSEMBLY, and the bucket below is a GROUPING heuristic for the
+        # report rather than an ownership finding. ILC prints the type and never its assembly, and
+        # roughly 486 files under src/ declare a Microsoft.Extensions.* namespace because that is
+        # where dependency-injection extension methods conventionally live -- so our own registration
+        # code buckets as third-party, and is indistinguishable by namespace from the real Microsoft
+        # assemblies. Do not derive 'none of these are ours' from this bucket; an earlier revision of
+        # the baseline's policy text did exactly that and the claim was withdrawn.
+        #
+        # This is safe because the bucket is only ever a NECESSARY condition for absorbing a
+        # diagnostic (see the code/package/message_substring match further down), so a mislabelled
+        # bucket makes absorption LESS likely, never more. Our own trim/AOT cleanliness is enforced
+        # by the analyzers at compile time -- every src project sets IsAotCompatible, which defaults
+        # IsTrimmable and turns the trim and AOT analyzers on, with TreatWarningsAsErrors making them
+        # build errors.
         $subjectText = $message -replace '\s*\[[^\]]*\.(cs|vb|fs)proj\]\s*$', ''
         $packageName = 'Unknown'
         if ($subjectText -match '^\s*([A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+)') {

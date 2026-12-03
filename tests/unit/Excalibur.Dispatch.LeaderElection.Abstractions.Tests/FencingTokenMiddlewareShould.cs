@@ -148,8 +148,33 @@ public sealed class FencingTokenMiddlewareShould : UnitTestBase
 		nextCalled.ShouldBeTrue();
 	}
 
+	/// <summary>
+	/// A token supplied with an unusable resource id is REFUSED, not passed through.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>THIS ARM PREVIOUSLY CERTIFIED THE DEFECT.</b> It was named
+	/// <c>InvokeAsync_WithEmptyResourceId_CallsNextDelegate</c> and asserted
+	/// <c>nextCalled.ShouldBeTrue()</c> — that a message asserting fencing, with a resource id nothing
+	/// could validate against, was forwarded anyway. Silently: no log and no failure, so the caller
+	/// believed it was fenced. The assertion is flipped rather than relaxed, which is the only correct
+	/// direction for a test that encoded a bypass as the requirement.
+	/// </para>
+	/// <para>
+	/// The reason it is a refusal is six lines from the branch in the middleware and was already written
+	/// there for the sibling guard: the message asserted fencing by carrying both keys, so passing it
+	/// through unchecked is not the conservative option. Reaching this branch means the id was asserted
+	/// and is unusable, so there is nothing to validate a token against.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: restore the bare <c>return await nextDelegate(...)</c> in the empty-resource-id
+	/// branch. The liveness arm below — a message carrying NEITHER key — stays green under that mutation,
+	/// which is why both arms exist: one pins that a declared-but-unusable fence is refused, the other
+	/// that an unfenced message is still delivered.
+	/// </para>
+	/// </remarks>
 	[Fact]
-	public async Task InvokeAsync_WithEmptyResourceId_CallsNextDelegate()
+	public async Task InvokeAsync_WithEmptyResourceId_RefusesRatherThanBypassingTheFence()
 	{
 		// Arrange
 		var context = A.Fake<IMessageContext>();
@@ -171,7 +196,14 @@ public sealed class FencingTokenMiddlewareShould : UnitTestBase
 		var result = await _middleware.InvokeAsync(_message, context, next, CancellationToken.None);
 
 		// Assert
-		nextCalled.ShouldBeTrue();
+		nextCalled.ShouldBeFalse(
+			"the message asserted fencing by carrying both keys, so forwarding it with an unusable "
+			+ "resource id is a fencing bypass. A second writer can then act on a resource this one "
+			+ "believes it holds, and nothing records that the fence was skipped.");
+
+		result.Succeeded.ShouldBeFalse(
+			"the refusal must reach the caller. A failure the caller cannot see is the silent bypass in a "
+			+ "different costume.");
 	}
 
 	[Fact]

@@ -88,6 +88,7 @@ internal static class Program
         VerifyPooledMetadata();
         await VerifyFullDispatchAsync().ConfigureAwait(false);
         await VerifyLateDispatchRegistrationAsync().ConfigureAwait(false);
+        await ConfiguredPipelineProbe.VerifyAsync(Check).ConfigureAwait(false);
         Console.WriteLine($"NativeAOT handler activation passed: checks={_checks}, dynamicCodeSupported={RuntimeFeature.IsDynamicCodeSupported}");
     }
 
@@ -139,15 +140,15 @@ internal static class Program
         Check(!HandlerActivatorRegistry.HasContextSetter(typeof(SecondDispatchEventHandler)), "No generated second event context setter");
         Check(!HandlerActivatorRegistry.HasContextSetter(typeof(DispatchDocumentHandler)), "No generated document context setter");
         HandlerInvokerRegistry.RegisterInvoker<DispatchPropertyHandler, DispatchCommand>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         HandlerInvokerRegistry.RegisterInvoker<DispatchQueryHandler, DispatchQuery, int>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         HandlerInvokerRegistry.RegisterInvoker<DispatchEventHandler, DispatchEvent>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         HandlerInvokerRegistry.RegisterInvoker<SecondDispatchEventHandler, DispatchEvent>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         HandlerInvokerRegistry.RegisterInvoker<DispatchDocumentHandler, DispatchDocument>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddActionHandler<DispatchCommand, DispatchPropertyHandler>(ServiceLifetime.Singleton);
@@ -197,7 +198,7 @@ internal static class Program
     {
         Check(!HandlerActivatorRegistry.HasContextSetter(typeof(LateDispatchHandler)), "Late dispatch starts without a registered setter");
         HandlerInvokerRegistry.RegisterInvoker<LateDispatchHandler, LateDispatchCommand>(
-            static (handler, message, token) => handler.HandleAsync(message, token));
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddActionHandler<LateDispatchCommand, LateDispatchHandler>(ServiceLifetime.Singleton);
@@ -236,12 +237,12 @@ internal static class Program
         private int _version;
         public int SetterCalls { get; private set; }
         public void Bind(IMessageContext context, int version) { _bound = context; _version = version; SetterCalls++; }
-        public Task HandleAsync(LateDispatchCommand message, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(LateDispatchCommand message, IMessageContext context, CancellationToken cancellationToken)
         {
             Check(ReferenceEquals(_bound, message.ExpectedContext) && _version == message.ExpectedVersion,
                 "Warmed native dispatcher observes first and replacement setter with the caller context");
             message.Calls++;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 
@@ -266,11 +267,11 @@ internal static class Program
         private IMessageContext? _context;
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
-        public Task<int> HandleAsync(DispatchQuery message, CancellationToken cancellationToken)
+        public ValueTask<int> HandleAsync(DispatchQuery message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
             message.Calls++;
-            return Task.FromResult(42);
+            return ValueTask.FromResult(42);
         }
     }
     public sealed class DispatchEventHandler : IEventHandler<DispatchEvent>
@@ -278,11 +279,11 @@ internal static class Program
         private IMessageContext? _context;
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
-        public Task HandleAsync(DispatchEvent message, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(DispatchEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
             message.FirstCalls++;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
     public sealed class SecondDispatchEventHandler : IEventHandler<DispatchEvent>
@@ -290,11 +291,11 @@ internal static class Program
         private IMessageContext? _context;
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
-        public Task HandleAsync(DispatchEvent message, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(DispatchEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
             message.SecondCalls++;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
     public sealed class DispatchDocumentHandler : IDocumentHandler<DispatchDocument>
@@ -302,7 +303,7 @@ internal static class Program
         private IMessageContext? _context;
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
-        public Task HandleAsync(DispatchDocument message, CancellationToken cancellationToken)
+        public Task HandleAsync(DispatchDocument message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
             message.Calls++;
@@ -322,14 +323,14 @@ internal static class Program
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
 
-        public Task HandleAsync(DispatchCommand message, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(DispatchCommand message, IMessageContext context, CancellationToken cancellationToken)
         {
             if (!ReferenceEquals(Context, message.ExpectedContext))
             {
                 throw new InvalidOperationException("Full dispatch omitted or reused the handler context.");
             }
             message.Calls++;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 

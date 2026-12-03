@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Metadata;
 using Excalibur.Dispatch.Messaging;
@@ -11,6 +14,7 @@ internal static class SampleWorkflow
 {
     internal static async Task RunAsync(IServiceProvider provider, CancellationToken token)
     {
+        using var metrics = new SampleMetrics();
         var coordinator = provider.GetRequiredService<SagaCoordinator>();
         var orderId = Guid.NewGuid();
         var start = new StartOrder(orderId);
@@ -44,6 +48,7 @@ internal static class SampleWorkflow
             throw new InvalidOperationException("Completion did not atomically cancel the configured timeout.");
         }
         Console.WriteLine("COMPLETION_CANCELLED_TIMEOUT");
+        metrics.Verify();
 
     }
 }

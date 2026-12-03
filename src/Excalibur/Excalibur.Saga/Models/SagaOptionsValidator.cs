@@ -59,6 +59,22 @@ public sealed class SagaOptionsValidator : IValidateOptions<SagaOptions>
 			failures.Add($"{nameof(SagaOptions.SagaRetentionPeriod)} must be positive (was {options.SagaRetentionPeriod}).");
 		}
 
+		if (options.CompletedSagaDedupWindow <= TimeSpan.Zero)
+		{
+			failures.Add($"{nameof(SagaOptions.CompletedSagaDedupWindow)} must be positive (was {options.CompletedSagaDedupWindow}).");
+		}
+
+		// A purged saga leaves no tombstone, so the automatic purge must not delete a completed saga while its
+		// start event can still be redelivered: that delivery would start the completed process again.
+		if (options.EnableAutomaticCleanup && options.SagaRetentionPeriod < options.CompletedSagaDedupWindow)
+		{
+			failures.Add(
+				$"{nameof(SagaOptions.SagaRetentionPeriod)} ({options.SagaRetentionPeriod}) must be at least " +
+				$"{nameof(SagaOptions.CompletedSagaDedupWindow)} ({options.CompletedSagaDedupWindow}) when " +
+				$"{nameof(SagaOptions.EnableAutomaticCleanup)} is true: a start event redelivered after its completed " +
+				"saga is purged starts the saga again.");
+		}
+
 		// CleanupInterval must be positive when cleanup is enabled
 		if (options.EnableAutomaticCleanup && options.CleanupInterval <= TimeSpan.Zero)
 		{

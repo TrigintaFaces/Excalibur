@@ -19,15 +19,15 @@ public sealed class HandlerInvokerPairShould : IDisposable
 	[InlineData(true)]
 	public async Task PreserveBothMessageRegistrations(bool frozen)
 	{
-		HandlerInvokerRegistry.RegisterInvoker<Handler, First, string>(static (_, _, _) => Task.FromResult("first"));
-		HandlerInvokerRegistry.RegisterInvoker<Handler, Second, string>(static (_, _, _) => Task.FromResult("second"));
+		HandlerInvokerRegistry.RegisterInvoker<Handler, First, string>(static (_, _, context, _) => Task.FromResult("first"));
+		HandlerInvokerRegistry.RegisterInvoker<Handler, Second, string>(static (_, _, context, _) => Task.FromResult("second"));
 		if (frozen)
 		{
 			HandlerInvokerRegistry.FreezeCache();
 		}
 		var invoker = new HandlerInvokerAot();
-		(await invoker.InvokeAsync(new Handler(), new First(), CancellationToken.None)).ShouldBe("first");
-		(await invoker.InvokeAsync(new Handler(), new Second(), CancellationToken.None)).ShouldBe("second");
+		(await invoker.InvokeAsync(new Handler(), new First(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None)).ShouldBe("first");
+		(await invoker.InvokeAsync(new Handler(), new Second(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None)).ShouldBe("second");
 	}
 
 	[Fact]
@@ -35,7 +35,7 @@ public sealed class HandlerInvokerPairShould : IDisposable
 	{
 		var handler = new Handler();
 		await Should.ThrowAsync<InvalidOperationException>(async () =>
-			await new HandlerInvokerAot().InvokeAsync(handler, new First(), CancellationToken.None));
+			await new HandlerInvokerAot().InvokeAsync(handler, new First(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 		handler.Calls.ShouldBe(0);
 	}
 
@@ -50,7 +50,7 @@ public sealed class HandlerInvokerPairShould : IDisposable
 			HandlerInvokerRegistry.FreezeCache();
 		}
 		await Should.ThrowAsync<InvalidOperationException>(async () =>
-			await new HandlerInvokerAot().InvokeAsync(new Handler(), new First(), CancellationToken.None));
+			await new HandlerInvokerAot().InvokeAsync(new Handler(), new First(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	private sealed class First : IDispatchMessage;

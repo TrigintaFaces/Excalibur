@@ -403,7 +403,7 @@ public sealed class PostgresComplianceSchemaShapeShould : IntegrationTestBase
 
 		var owner = new TenantId("liveness-owner");
 		await store.RecordMintIntentAsync("handle-liveness", owner, "subject-liveness", TestCancellationToken);
-		await store.MarkMintedAsync("handle-liveness", TestCancellationToken);
+		_ = await store.MarkMintedAsync("handle-liveness", 0, TestCancellationToken);
 
 		var snapshot = await store.ListHandlesAsync(owner, "subject-liveness", TestCancellationToken);
 		snapshot.Minted.ShouldBe(["handle-liveness"]);

@@ -238,9 +238,9 @@ public sealed class AwsEventBridgeMessageBusShould : UnitTestBase
 		var context = new MessageContext();
 		var error = await Should.ThrowAsync<AmazonEventBridgeException>(() => path switch
 		{
-			0 => bus.PublishAsync(new TestAction(), context, TestContext.Current.CancellationToken),
-			1 => bus.PublishAsync(new TestCloudEventBusEvent(), context, TestContext.Current.CancellationToken),
-			_ => bus.PublishAsync(new TestDocument(), context, TestContext.Current.CancellationToken),
+			0 => bus.PublishAsync(new TestAction(), context, TestContext.Current.CancellationToken).AsTask(),
+			1 => bus.PublishAsync(new TestCloudEventBusEvent(), context, TestContext.Current.CancellationToken).AsTask(),
+			_ => bus.PublishAsync(new TestDocument(), context, TestContext.Current.CancellationToken).AsTask(),
 		});
 		error.ErrorCode.ShouldBe("InternalFailure");
 		A.CallTo(() => client.PutEventsAsync(A<PutEventsRequest>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
@@ -260,7 +260,7 @@ public sealed class AwsEventBridgeMessageBusShould : UnitTestBase
 		await using var bus = new AwsEventBridgeMessageBus(client, serializer,
 			new AwsEventBridgeOptions { EventBusName = "orders", EnableArchiving = false }, A.Fake<ILogger<AwsEventBridgeMessageBus>>());
 		var error = await Should.ThrowAsync<global::Excalibur.Dispatch.Exceptions.DispatchDeliveryUncertainException>(() =>
-			bus.PublishAsync(new TestAction(), new MessageContext(), TestContext.Current.CancellationToken));
+			bus.PublishAsync(new TestAction(), new MessageContext(), TestContext.Current.CancellationToken).AsTask());
 		var awsError = error.InnerException.ShouldBeOfType<AmazonEventBridgeException>();
 		awsError.ErrorCode.ShouldBe("InternalFailure");
 		awsError.Message.ShouldBe("controlled response details");

@@ -70,7 +70,13 @@ internal sealed class ConflictingElasticsearchEndpoint : IDisposable
 
 			string body;
 			int status;
-			if (isConditionalWrite)
+			if (request.Url!.AbsolutePath.EndsWith("/_mapping", StringComparison.Ordinal))
+			{
+				// The store checks its index before it reads or writes; this is an index it created.
+				status = 200;
+				body = "{\"inbox\":" + Encoding.UTF8.GetString(InboxIndex.CreateBody().Span) + "}";
+			}
+			else if (isConditionalWrite)
 			{
 				_ = Interlocked.Increment(ref _conditionalWrites);
 				status = _writeStatus;

@@ -65,7 +65,7 @@ public sealed class GetCurrentVersionRequest : DataRequestBase<IDbConnection, lo
 		// pre-migration untenanted row not yet backfilled) to the sentinel, matching the erase/IsErased
 		// siblings; a bare `= @TenantId` would miss those rows during the migration window.
 		var partition = KeyedTenantPartition.FromScope(scope);
-		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId";
+		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 		// Deliberately NO lock hint. This read is advisory, and the constraint is the concurrency control.
 		//
@@ -83,7 +83,7 @@ public sealed class GetCurrentVersionRequest : DataRequestBase<IDbConnection, lo
 		var sql = $"""
 			SELECT ISNULL(MAX(Version), -1)
 			FROM {qualifiedTable}
-			WHERE AggregateId = @AggregateId AND AggregateType = @AggregateType{tenantPredicate}
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId) AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType){tenantPredicate}
 			""";
 #pragma warning restore CA2100
 

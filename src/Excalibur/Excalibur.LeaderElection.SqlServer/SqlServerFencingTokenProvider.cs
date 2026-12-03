@@ -9,6 +9,7 @@ using System.Text;
 using Excalibur.Dispatch.LeaderElection.Fencing;
 
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.LeaderElection.SqlServer;
 
@@ -32,8 +33,10 @@ namespace Excalibur.LeaderElection.SqlServer;
 /// <b>Injection safety:</b> the per-resource sequence name is <c>fencing_</c> + the hex SHA-256 of the
 /// resource id — never raw caller input — so it is both a valid SQL identifier (independent of dots/spaces in
 /// the resource id) and immune to SQL injection; <c>QUOTENAME</c> at each dynamic-SQL use site is
-/// defense-in-depth. The provider opens its own short-lived pooled connections (separate from the leader
-/// election's dedicated, pooling-disabled lock connection).
+/// defense-in-depth. Reads and direct issuance open short-lived pooled connections. When this provider is
+/// the election's configured authority, the election does not call <see cref="IssueTokenAsync"/>: it draws
+/// the token in the same batch, on the same dedicated session, that takes the application lock, so a
+/// candidate whose session ends before the draw obtains no token and token order equals tenure order.
 /// </para>
 /// </remarks>
 internal sealed class SqlServerFencingTokenProvider : IFencingTokenIssuer
@@ -52,6 +55,39 @@ internal sealed class SqlServerFencingTokenProvider : IFencingTokenIssuer
 		_connectionString = new SqlConnectionStringBuilder(connectionString) { Enlist = false }.ConnectionString;
 	}
 
+	// Idempotent, concurrency-safe create (TRY/CATCH swallows 2714 "already exists" from a racing creator),
+	// then the atomic draw of the next strictly-monotonic value into the caller-declared @token. The election
+	// runs this inside the batch that takes its application lock, so the draw happens while the lock is held.
+	internal const string CreateAndDrawSql = @"
+IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo') AND name = @name)
+BEGIN
+    BEGIN TRY
+        DECLARE @create nvarchar(max) = N'CREATE SEQUENCE [dbo].' + QUOTENAME(@name) + N' AS bigint START WITH 1 INCREMENT BY 1';
+        EXEC sp_executesql @create;
+    END TRY
+    BEGIN CATCH
+        IF ERROR_NUMBER() <> 2714 THROW; -- 2714 = object already exists (concurrent create) -> ignore
+    END CATCH
+END
+DECLARE @draw nvarchar(max) = N'SELECT @t = NEXT VALUE FOR [dbo].' + QUOTENAME(@name);
+EXEC sp_executesql @draw, N'@t bigint OUTPUT', @t = @token OUTPUT;
+";
+
+	/// <summary>Selects the built-in reader so the election can draw on its lock session; refuses an independent issuer.</summary>
+	internal static IFencingTokenIssuer? Select(IServiceProvider services) =>
+		services.SelectClaimMintingIssuer<SqlServerFencingTokenProvider>("SQL Server");
+
+	internal static FencingTokenExhaustedException Exhausted(string resourceId, SqlException ex) =>
+		new(
+			string.Format(
+				CultureInfo.InvariantCulture,
+				"SQL Server fencing token domain is exhausted for resource '{0}'.",
+				resourceId),
+			ex)
+		{
+			ResourceId = resourceId,
+		};
+
 	/// <inheritdoc />
 	public async ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken)
 	{
@@ -66,22 +102,7 @@ internal sealed class SqlServerFencingTokenProvider : IFencingTokenIssuer
 		// (injection-proof) name into an nvarchar variable and runs through sp_executesql — NOT EXEC(<concat>),
 		// because EXEC(string) only accepts literals + @variables concatenated and rejects an inline function
 		// call like QUOTENAME (server-side parse error,). The whole batch is one round-trip.
-		const string sql = @"
-SET NOCOUNT ON;
-IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo') AND name = @name)
-BEGIN
-    BEGIN TRY
-        DECLARE @create nvarchar(max) = N'CREATE SEQUENCE [dbo].' + QUOTENAME(@name) + N' AS bigint START WITH 1 INCREMENT BY 1';
-        EXEC sp_executesql @create;
-    END TRY
-    BEGIN CATCH
-        IF ERROR_NUMBER() <> 2714 THROW; -- 2714 = object already exists (concurrent create) -> ignore
-    END CATCH
-END
-DECLARE @token bigint;
-DECLARE @draw nvarchar(max) = N'SELECT @t = NEXT VALUE FOR [dbo].' + QUOTENAME(@name);
-EXEC sp_executesql @draw, N'@t bigint OUTPUT', @t = @token OUTPUT;
-SELECT @token;";
+		const string sql = "SET NOCOUNT ON; DECLARE @token bigint;" + CreateAndDrawSql + "SELECT @token;";
 
 		await using var connection = new SqlConnection(_connectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -101,15 +122,7 @@ SELECT @token;";
 			// wrapping; translate to the contract's FencingTokenExhaustedException so a consumer's
 			// fail-closed catch relinquishes rather than seeing a raw SqlException (a wrapped/reused
 			// fencing token would be a split-brain catastrophe).
-			throw new FencingTokenExhaustedException(
-				string.Format(
-					CultureInfo.InvariantCulture,
-					"SQL Server fencing token domain is exhausted for resource '{0}'.",
-					resourceId),
-				ex)
-			{
-				ResourceId = resourceId,
-			};
+			throw Exhausted(resourceId, ex);
 		}
 	}
 
@@ -118,7 +131,36 @@ SELECT @token;";
 	/// a real SQL Server: 11728, not 11732 -- an earlier draft of this provider checked the wrong
 	/// number, which would have let a real overflow escape untranslated as a raw <see cref="SqlException"/>.
 	/// </summary>
-	private const int SequenceExhaustedErrorNumber = 11728;
+	internal const int SequenceExhaustedErrorNumber = 11728;
+
+	// Reserves the gap between the counter and the floor with sp_sequence_get_range, which only ever advances a
+	// sequence, so a concurrent draw can make the raise overshoot but never lower the counter. A never-drawn
+	// sequence counts as 0, which can only overshoot.
+	private const string AdvanceSql = @"
+SET NOCOUNT ON;
+DECLARE @at bigint = (SELECT CASE WHEN last_used_value IS NULL THEN 0 ELSE CONVERT(bigint, current_value) END
+	FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo') AND name = @name);
+IF @at IS NULL BEGIN SELECT CAST(0 AS bit); RETURN; END
+IF @at < @floor
+BEGIN
+	DECLARE @qualified nvarchar(776) = N'dbo.' + QUOTENAME(@name), @first sql_variant, @size bigint = @floor - @at;
+	EXEC sys.sp_sequence_get_range @sequence_name = @qualified, @range_size = @size, @range_first_value = @first OUTPUT;
+END
+SELECT CAST(1 AS bit);";
+
+	/// <inheritdoc />
+	public async ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+		cancellationToken.ThrowIfCancellationRequested();
+
+		await using var connection = new SqlConnection(_connectionString);
+		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+		await using var command = new SqlCommand(AdvanceSql, connection);
+		_ = command.Parameters.AddWithValue("@name", SequenceName(resourceId));
+		_ = command.Parameters.AddWithValue("@floor", floor);
+		return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+	}
 
 	/// <inheritdoc />
 	public async ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)
@@ -234,7 +276,7 @@ SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), N'Updateability') AS nvarchar(128)),
 	/// </summary>
 	/// <param name="resourceId">The protected resource identifier.</param>
 	/// <returns>A 72-character sequence name well within SQL Server's 128-character identifier limit.</returns>
-	private static string SequenceName(string resourceId)
+	internal static string SequenceName(string resourceId)
 	{
 		var hash = SHA256.HashData(Encoding.UTF8.GetBytes(resourceId));
 		return "fencing_" + Convert.ToHexString(hash);

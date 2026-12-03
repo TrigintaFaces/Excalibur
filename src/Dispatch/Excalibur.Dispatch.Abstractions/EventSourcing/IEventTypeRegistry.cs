@@ -31,4 +31,19 @@ public interface IEventTypeRegistry
 	/// <param name="eventType">The event type.</param>
 	/// <returns>The type name for storage, or <see langword="null"/> if the type is not registered.</returns>
 	string? GetTypeName(Type eventType);
+
+	/// <summary>
+	/// Gets the event types registered with this registry, or <see langword="null"/> when this registry
+	/// cannot enumerate them.
+	/// </summary>
+	/// <value>
+	/// The registered event types; <see langword="null"/> from a registry that only resolves names. The
+	/// default implementation returns <see langword="null"/>.
+	/// </value>
+	/// <remarks>
+	/// Start-up checks read this to learn what a host can store, for example whether any registered event is an
+	/// integration event. A registry that returns <see langword="null"/> is treated as unable to answer, never as
+	/// empty.
+	/// </remarks>
+	IReadOnlyCollection<Type>? RegisteredEventTypes => null;
 }

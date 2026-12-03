@@ -14,6 +14,10 @@ Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TableName.get -> string!
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TableName.set -> void
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutInSeconds.get -> int
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutInSeconds.set -> void
+Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutLeaseSeconds.get -> int
+Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutLeaseSeconds.set -> void
+Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutTableName.get -> string!
+Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TimeoutTableName.set -> void
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TtlAttributeName.get -> string!
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.TtlAttributeName.set -> void
 Excalibur.Saga.DynamoDb.DynamoDbSagaOptions.UseConsistentReads.get -> bool

@@ -114,5 +114,7 @@ public static class FencingTokenServiceCollectionExtensions
             selected.ValidateTokenAsync(resourceId, token, cancellationToken);
         public ValueTask<long> IssueTokenAsync(string resourceId, CancellationToken cancellationToken) =>
             selected.IssueTokenAsync(resourceId, cancellationToken);
+        public ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken) =>
+            selected.AdvanceTokenAsync(resourceId, floor, cancellationToken);
     }
 }

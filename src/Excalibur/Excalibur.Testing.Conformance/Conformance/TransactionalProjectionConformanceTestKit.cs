@@ -341,7 +341,7 @@ public abstract class TransactionalProjectionConformanceTestKit : ConformanceTes
         var projection = await CreateProjectionStoreAsync().ConfigureAwait(false);
         var id = Guid.NewGuid().ToString("N");
         IReadOnlyList<IDomainEvent> seed = [TestDomainEvent.Create(id, 0), TestDomainEvent.Create(id, 1)];
-        Require((await events.AppendAsync(id, AggregateType, seed, -1, CancellationToken.None).ConfigureAwait(false)).Success,
+        Require((await events.AppendEventsAsync(id, AggregateType, seed, -1, CancellationToken.None).ConfigureAwait(false)).Success,
             "The initial plain append must succeed.");
         var persisted = await events.LoadAsync(id, AggregateType, CancellationToken.None).ConfigureAwait(false);
         Require(persisted.Count == 2, "The seed history must be durable before the transactional append.");
@@ -426,7 +426,11 @@ public abstract class TransactionalProjectionConformanceTestKit : ConformanceTes
         var called = false;
         var result = await Capability(events).AppendWithProjectionsAsync(id, AggregateType, batch, -1,
             (_, _) => { called = true; return ValueTask.CompletedTask; }, CancellationToken.None).ConfigureAwait(false);
-        Require(result.Outcome == AppendOutcome.Unknown && !called, "Prior event identities cannot certify the current projection participated.");
+        // A provider that proves the original append was plain can reject this stale request definitively.
+        // Identity-only witnesses must retain uncertainty; neither outcome certifies projection participation.
+        Require(result.Outcome is AppendOutcome.Unknown or AppendOutcome.ConcurrencyConflict
+            && !called && !result.Success && result.FirstEventPosition is null && result.LastEventPosition is null,
+            "Prior event identities cannot certify the current projection participated.");
         Require((await events.LoadAsync(id, AggregateType, CancellationToken.None).ConfigureAwait(false)).Count == 1, "Retry duplicated the original event.");
     }
 
@@ -466,7 +470,8 @@ public abstract class TransactionalProjectionConformanceTestKit : ConformanceTes
             capability.Serialize(new ConformanceProjection { Id = id, Total = total }), token);
     }
 
-    private static IReadOnlyList<IDomainEvent> Batch(string id, long version) => [TestDomainEvent.Create(id, version)];
+    private static IReadOnlyList<EventData> Batch(string id, long version) =>
+        ConformanceEventEncoding.Encode([TestDomainEvent.Create(id, version)], id, AggregateType);
 
     private static void Require(bool condition, string message)
     {

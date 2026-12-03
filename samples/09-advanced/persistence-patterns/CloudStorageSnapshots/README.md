@@ -2,7 +2,26 @@
 
 **Location:** `samples/09-advanced/persistence-patterns/CloudStorageSnapshots/`
 
+Aggregate auto-snapshot policies receive `SnapshotDecisionContext.EventsSinceSnapshot` as a `long`.
+Policy evaluation and snapshot persistence are best-effort after a successful event append:
+their failures preserve the save receipt and session token. Monitor snapshot warnings without
+resubmitting a committed command. This does not change the archive endpoint's own failure contract.
+
 The manual `POST /archive-cycle` endpoint uses one-shot `GetArchiveCandidatesAsync` discovery. Its batch limit counts eligible candidates and it retains no scan continuation. It does not inherit the hosted worker's fair paging behavior.
+
+After an archive cycle, inspect a bounded interval with
+`GET /orders/{id}/archived-events?afterVersion=-1&throughVersion=15`.
+The endpoint returns archived event metadata for versions 0 through 15 and accepts intervals of at
+most 32 versions. It probes the selected cold store's `IColdEventStoreRangeReader` capability and
+uses the sample's tenant context. Missing rows are sparse archive evidence, not proof of erasure;
+use the ordinary order endpoint to rehydrate authoritative state across hot and cold storage.
+
+The row limit bounds deserialized events. All three current providers still download and decompress
+whole archive objects, and migrated typed streams also validate retained legacy history. It is not a
+32-row memory or network budget. This web sample is not a NativeAOT certification; the dedicated
+`tests/harnesses/ColdArchiveAotProbe` has verified Azure Blob and AWS S3 archive paths in native
+executables. The GCS SDK path currently fails NativeAOT publication with reflection and dynamic-code
+diagnostics; source-generated archive JSON alone does not establish GCS SDK compatibility.
 
 
 > **Canonical hot→cold flow :**
@@ -85,6 +104,29 @@ configuration surface:
 ```
 
 ## Run the sample
+
+### 0. Provision the stores
+
+Start SQL Server and create an empty `EventStore` database. The default connection targets
+`localhost,1434`; override `ConnectionStrings__EventStore` for your server and credentials.
+The event store does not create its schema at runtime. From the repository root, apply these
+scripts once to the empty database (set `SQLCMDPASSWORD` to your local SQL password):
+
+```bash
+sqlcmd -S localhost,1434 -U sa -C -I -b -Q 'CREATE DATABASE EventStore'
+sqlcmd -S localhost,1434 -U sa -C -I -b -d EventStore -i src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/001_CreateEventStoreSchema.sql
+sqlcmd -S localhost,1434 -U sa -C -I -b -d EventStore -i src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/002_CreateSnapshotSchema.sql
+sqlcmd -S localhost,1434 -U sa -C -I -b -d EventStore -i src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/006_CreateOperationReceipts.sql
+```
+
+`-I` enables quoted identifiers, required by the schema's computed-column indexes; `-b` stops
+on SQL errors. `-C` trusts the local development server certificate. Use your normal certificate
+validation and database provisioning process outside local development.
+
+For Azure, start Azurite's blob service on port 10000; the sample uses
+`UseDevelopmentStorage=true` and creates its container. For AWS or GCS, provision the configured
+bucket and credentials before starting the host. Run the commands below from this sample directory.
+Set `ASPNETCORE_URLS=http://localhost:5000` to use the URLs shown below.
 
 ### 1. Pick a cold-store provider
 

@@ -171,9 +171,9 @@ public sealed class DispatchIntegrationHarnessShould : IAsyncDisposable
 
 	internal sealed class TestCommandHandler : IActionHandler<TestCommand, string>
 	{
-		public Task<string> HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult($"Handled: {action.Name}");
+			return ValueTask.FromResult($"Handled: {action.Name}");
 		}
 	}
 
@@ -191,11 +191,11 @@ public sealed class DispatchIntegrationHarnessShould : IAsyncDisposable
 			_tracker = tracker;
 		}
 
-		public Task<string> HandleAsync(TrackedCommand action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TrackedCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			var result = $"Tracked: {action.Value}";
 			_tracker.Record(typeof(TrackedCommandHandler), typeof(TrackedCommand), action, result);
-			return Task.FromResult(result);
+			return ValueTask.FromResult(result);
 		}
 	}
 

@@ -97,6 +97,36 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 	/// </remarks>
 	protected override Task CleanupAsync() => _fixture.CleanupTableAsync();
 
+	// The store writes entry metadata and never hands it back, so the only way to see what was stored is
+	// the column itself. This pins the stored JSON on a real table: keys verbatim, default escaping, an
+	// explicit null. Mutant: write with a relaxed encoder, or through a naming policy that touches
+	// dictionary keys -> RED.
+	[Fact]
+	public async Task StoreEntryMetadataAsTheSameJsonItAlwaysWas()
+	{
+		var store = await CreateStoreAsync().ConfigureAwait(false);
+		await CleanupAsync().ConfigureAwait(false);
+		var messageId = Guid.NewGuid().ToString();
+
+		_ = await store.CreateEntryAsync(
+			messageId, "MetadataHandler", "MetadataMessage", [1],
+			new Dictionary<string, object>(StringComparer.Ordinal)
+			{
+				["Source"] = "a<b", ["attempt"] = 3, ["ratio"] = 1.5d, ["final"] = true, ["none"] = null!,
+			},
+			TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+		await using var connection = _fixture.CreateConnection();
+		await connection.OpenAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+		await using var command = connection.CreateCommand();
+		command.CommandText = "SELECT Metadata FROM dbo.inbox_messages WHERE MessageId = @MessageId";
+		_ = command.Parameters.AddWithValue("@MessageId", messageId);
+
+		var stored = await command.ExecuteScalarAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+		stored.ShouldBe("{\"Source\":\"a\\u003Cb\",\"attempt\":3,\"ratio\":1.5,\"final\":true,\"none\":null}");
+	}
+
 	/// <inheritdoc/>
 	public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
@@ -325,6 +355,10 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 	[Fact]
 	public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() =>
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
+
+	[Fact]
+	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
+		LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 
 	[Fact]
 	public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() =>

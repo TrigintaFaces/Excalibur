@@ -6,6 +6,7 @@
     <Description>Health check and monitoring integration for Excalibur hosting, including readiness/liveness endpoints and memory health checks. Contains no ORM or database dependency.</Description>
     <PackageTags>excalibur;hosting;healthchecks;monitoring;readiness;liveness;aot</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

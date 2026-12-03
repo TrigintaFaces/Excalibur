@@ -39,6 +39,61 @@ public sealed class MessageBusOutboxTenureShould
 	}
 
 	[Fact]
+	public async Task RelinquishTheTenure_WhenTheFenceRefusesATokenTheGateStillReportsAsCurrent()
+	{
+		var h = new Harness();
+		var rows = h.Rows("a", "b");
+		h.Claim = _ => ValueTask.FromResult<IEnumerable<OutboundMessage>>(rows);
+		h.Complete = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.FenceRefused);
+
+		_ = await h.Publisher.PublishPendingMessagesAsync(CancellationToken.None);
+
+		A.CallTo(() => h.Gate.RelinquishAsync(A<long?>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+	}
+
+	[Fact]
+	public async Task PassTheStoresRecordedHighWaterToTheGate_WhenRelinquishing()
+	{
+		var h = new Harness();
+		A.CallTo(() => ((IFencedOutboxStoreDiagnostics)h.Store).GetFencingHighWaterAsync(A<CancellationToken>._))
+			.Returns(Task.FromResult<long?>(900));
+		var rows = h.Rows("a");
+		h.Claim = _ => ValueTask.FromResult<IEnumerable<OutboundMessage>>(rows);
+		h.Complete = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.FenceRefused);
+
+		_ = await h.Publisher.PublishPendingMessagesAsync(CancellationToken.None);
+
+		A.CallTo(() => h.Gate.RelinquishAsync(900, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+	}
+
+	[Fact]
+	public async Task NotRelinquish_OnARowScopedRefusal()
+	{
+		var h = new Harness();
+		var rows = h.Rows("a");
+		h.Claim = _ => ValueTask.FromResult<IEnumerable<OutboundMessage>>(rows);
+		h.Complete = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.ClaimLost);
+
+		_ = await h.Publisher.PublishPendingMessagesAsync(CancellationToken.None);
+
+		A.CallTo(() => h.Gate.RelinquishAsync(A<long?>._, A<CancellationToken>._)).MustNotHaveHappened();
+	}
+
+	[Fact]
+	public async Task RecordTheSendThroughTheFence_WhenTheClaimScopedMarkReportsClaimLost()
+	{
+		var h = new Harness();
+		var rows = h.Rows("a");
+		h.Claim = _ => ValueTask.FromResult<IEnumerable<OutboundMessage>>(rows);
+		h.Complete = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.ClaimLost);
+
+		_ = await h.Publisher.PublishPendingMessagesAsync(CancellationToken.None);
+
+		A.CallTo(() => ((IFencedOutboxStore)h.Store).MarkSentAsync(rows[0].Id, 7, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+		h.AssertNoUnfencedWrites();
+	}
+
+	[Fact]
 	public async Task RememberRefusalAcrossScheduledRetryAndPollingWithoutResetOnAbsentGate()
 	{
 		var h = new Harness();
@@ -195,6 +250,28 @@ public sealed class MessageBusOutboxTenureShould
 		A.CallTo(() => h.Store.MarkSentAsync(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
+	[Theory]
+	[InlineData(9, 1)]
+	[InlineData(1, 2)]
+	public async Task StopPublishingTheBatch_WhenTheClaimLeaseIsNearlySpent(int secondsPerPublish, int expectedPublished)
+	{
+		var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+		var h = new Harness(clock: clock, claimLease: TimeSpan.FromSeconds(10));
+		var rows = h.Rows("a", "b");
+		h.Claim = _ => ValueTask.FromResult<IEnumerable<OutboundMessage>>(rows);
+		h.Send = _ =>
+		{
+			clock.Advance(TimeSpan.FromSeconds(secondsPerPublish));
+			return Task.FromResult<IMessageResult>(MessageResult.Success());
+		};
+
+		var result = await h.Publisher.PublishPendingMessagesAsync(CancellationToken.None);
+
+		h.Published.Count.ShouldBe(expectedPublished, "a publish must not start once less than a fifth of a 10 s lease is left");
+		result.SuccessCount.ShouldBe(expectedPublished);
+		result.SkippedCount.ShouldBe(2 - expectedPublished, "the row left unpublished is reported, not counted as sent");
+	}
+
 	[Fact]
 	public async Task ShareLearnedRefusalAcrossTwoPublishersWithTheSameGate()
 	{
@@ -236,6 +313,7 @@ public sealed class MessageBusOutboxTenureShould
 		internal long Token = 7;
 		public bool ShouldProcess => true;
 		public long? FencingToken => Token;
+		public ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 		public override bool Equals(object? obj) => obj is EqualGate;
 		public override int GetHashCode() => 0;
 	}
@@ -434,7 +512,7 @@ public sealed class MessageBusOutboxTenureShould
 	{
 		internal readonly IOutboxStore Store = A.Fake<IOutboxStore>(o => o
 			.Implements<IFencedOutboxStore>().Implements<IFencedClaimScopedOutboxStore>().Implements<IClaimScopedOutboxStore>()
-			.Implements<IMultiTransportOutboxStore>().Implements<IMultiTransportOutboxStoreAdmin>()).WithHonestCapabilities();
+			.Implements<IMultiTransportOutboxStore>().Implements<IMultiTransportOutboxStoreAdmin>().Implements<IOutboxClaimLease>().Implements<IFencedOutboxStoreDiagnostics>()).WithHonestCapabilities();
 		internal readonly ITransportRegistry Registry = A.Fake<ITransportRegistry>();
 		internal readonly ITransportAdapter Adapter = A.Fake<ITransportAdapter>();
 		internal readonly List<long> ClaimTokens = [];
@@ -448,10 +526,15 @@ public sealed class MessageBusOutboxTenureShould
 		internal Func<long, ValueTask<OutboxCompletionOutcome>> Fail = _ => ValueTask.FromResult(OutboxCompletionOutcome.Applied);
 		internal Func<string, Task<IMessageResult>> Send = _ => Task.FromResult<IMessageResult>(MessageResult.Success());
 		internal readonly MessageBusOutboxPublisher Publisher;
+		internal readonly ILeaderProcessingGate Gate;
 
-		internal Harness(bool configured = true, bool singleWriter = false, bool multi = false, ILeaderProcessingGate? sharedGate = null)
+		internal Harness(bool configured = true, bool singleWriter = false, bool multi = false, ILeaderProcessingGate? sharedGate = null,
+			TimeProvider? clock = null, TimeSpan? claimLease = null)
 		{
+			// A zero lease (the fake's default) reports no bound, so every other arm drains unbounded.
+			A.CallTo(() => ((IOutboxClaimLease)Store).ClaimLease).Returns(claimLease ?? TimeSpan.Zero);
 			var gate = sharedGate ?? A.Fake<ILeaderProcessingGate>();
+			Gate = gate;
 			if (sharedGate is null)
 			{
 				A.CallTo(() => gate.ShouldProcess).ReturnsLazily(() => Allow());
@@ -459,7 +542,7 @@ public sealed class MessageBusOutboxTenureShould
 			}
 			var provider = A.Fake<IServiceProvider>();
 			A.CallTo(() => provider.GetService(A<Type>._)).ReturnsLazily((Type t) =>
-				t == typeof(ILeaderProcessingGate) && configured ? gate : t == typeof(IOptions<OutboxDeliveryOptions>)
+				t == typeof(ILeaderProcessingGate) && configured ? gate : t == typeof(TimeProvider) ? clock : t == typeof(IOptions<OutboxDeliveryOptions>)
 					? Microsoft.Extensions.Options.Options.Create(new OutboxDeliveryOptions { SingleActiveWriter = singleWriter }) : null);
 			A.CallTo(() => ((IFencedOutboxStore)Store).GetUnsentMessagesAsync(A<int>._, A<long>._, A<CancellationToken>._))
 				.ReturnsLazily((int _, long token, CancellationToken _) => { ClaimTokens.Add(token); return Claim(token); });
@@ -467,6 +550,9 @@ public sealed class MessageBusOutboxTenureShould
 				.ReturnsLazily((string id, OutboxWriteAuthority authority, CancellationToken _) => { CompletionTokens.Add(authority.FencingToken); return Complete(id, authority.FencingToken); });
 			A.CallTo(() => ((IClaimScopedOutboxStore)Store).MarkSentAsync(A<string>._, A<string>._, A<CancellationToken>._))
 				.ReturnsLazily((string id, string _, CancellationToken _) => Complete(id, 0));
+			// The claim-free fenced mark that records a send after the claim-scoped member reported ClaimLost.
+			A.CallTo(() => ((IFencedOutboxStore)Store).MarkSentAsync(A<string>._, A<long>._, A<CancellationToken>._))
+				.ReturnsLazily(() => ValueTask.FromResult(OutboxCompletionOutcome.Applied));
 			A.CallTo(() => ((IFencedClaimScopedOutboxStore)Store).MarkFailedAsync(A<string>._, A<string>._, A<int>._,
 				A<DateTimeOffset?>._, A<OutboxWriteAuthority>._, A<CancellationToken>._))
 				.ReturnsLazily((string _, string _, int _, DateTimeOffset? _, OutboxWriteAuthority authority, CancellationToken _) =>

@@ -28,6 +28,8 @@ internal sealed class TieredErasureGuardOptions;
 /// the tiered decorator today, and any later one — is caught without this gate needing to know it exists.
 /// The contributor keeps its own throw as the floor for a host-less composition, where
 /// <c>ValidateOnStart</c> never runs.
+/// A tenant-sharded host is left to the sharding gate, which refuses erasure together with sharding and
+/// says why; this gate does not build the per-tenant routing graph to probe it.
 /// </remarks>
 internal sealed class TieredErasureGuard(IServiceProvider serviceProvider)
 	: IValidateOptions<TieredErasureGuardOptions>
@@ -35,6 +37,16 @@ internal sealed class TieredErasureGuard(IServiceProvider serviceProvider)
 	/// <inheritdoc />
 	public ValidateOptionsResult Validate(string? name, TieredErasureGuardOptions options)
 	{
+		// A sharding host composes a tenant-routing store whose erasure capability is a property of each
+		// shard, not of the router, and ShardingErasureGuard already refuses erasure + sharding with the
+		// reason that applies. Probing the router here would build a per-tenant graph at boot: on a partial
+		// composition the resolution error escapes StartupValidator ahead of that refusal, and on a complete
+		// one this gate would blame cold-tier archival for a host that has none.
+		if (serviceProvider.GetService<Sharding.TenantShardingActiveMarker>() is not null)
+		{
+			return ValidateOptionsResult.Success;
+		}
+
 		// Resolved here rather than in the constructor so the store graph is built only when this gate
 		// actually runs. Every keyed "default" event store registration is a singleton (providers register
 		// it as one, and both decoration seams preserve the original descriptor's lifetime), so resolving

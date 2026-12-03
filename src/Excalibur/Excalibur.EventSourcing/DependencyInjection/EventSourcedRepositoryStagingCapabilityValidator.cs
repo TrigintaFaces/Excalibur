@@ -3,37 +3,61 @@
 
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Outbox;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing.Implementation;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Excalibur.EventSourcing.DependencyInjection;
 
 /// <summary>
-/// Validates, at startup, that <see cref="OutboxStagingStrategy.EventuallyConsistent"/> is only selected when the
-/// outbox store it requires is actually registered.
+/// Validates, at startup, that every registered event-sourced repository can do what its staging strategy will
+/// ask of the registered outbox at the first save of an aggregate that raised an integration event.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The <see cref="OutboxStagingStrategy.EventuallyConsistent"/> strategy promises that integration events are staged
-/// into an outbox for at-least-once delivery after the event append commits. It requires a registered
-/// <see cref="IOutboxStore"/>. When the strategy is selected explicitly but no store is registered, the repository's
-/// staging branches gate on <c>_outboxStore is not null</c> and are silently skipped — the append succeeds, no events
-/// are staged, and there is no diagnostic. Integration events are lost with no error.
+/// A repository stages integration events through <see cref="IOutboxPreparer"/> when its strategy is
+/// <see cref="OutboxStagingStrategy.EventuallyConsistent"/>, whether that was chosen explicitly or resolved from
+/// the default <see cref="OutboxStagingStrategy.Auto"/> because an outbox store is registered. A store that does
+/// not offer the capability would let the host start and then throw at that save, so it is refused here, naming
+/// the aggregate, the store and the setting.
 /// </para>
 /// <para>
-/// This validator (registered with <c>ValidateOnStart()</c>) makes that silent loss inexpressible: an explicit
-/// <see cref="OutboxStagingStrategy.EventuallyConsistent"/> without a registered <see cref="IOutboxStore"/> fails fast
-/// at startup, naming exactly what is missing. Only the <em>explicit</em>
-/// <see cref="OutboxStagingStrategy.EventuallyConsistent"/> value trips the guard. The default
-/// <see cref="OutboxStagingStrategy.Auto"/> never sets the value to <see cref="OutboxStagingStrategy.EventuallyConsistent"/>
-/// on the options — the auto-derived <see cref="OutboxStagingStrategy.EventuallyConsistent"/> is computed at runtime
-/// only when a store is present (safe by construction), so it never reaches this guard.
+/// A change-feed outbox (Cosmos DB, DynamoDB, Firestore) registers no <see cref="IOutboxStore"/>, so
+/// <see cref="OutboxStagingStrategy.Auto"/> resolves to <see cref="OutboxStagingStrategy.Deferred"/> beside it and
+/// the save would succeed while the integration event is staged nowhere. That is refused here too, unless the
+/// repository states <see cref="OutboxStagingStrategy.Deferred"/> itself.
+/// </para>
+/// <para>
+/// A repository that stages also needs a registered <c>IPayloadSerializer</c> to frame the integration event;
+/// its absence is refused here for the same reason.
+/// </para>
+/// <para>
+/// A host is refused only when it is known to be broken: at least one integration event type must be registered
+/// with the event type registry. A host whose registered events include no integration event starts as it always
+/// did, because nothing it can save would ask the outbox for anything. When the registry cannot enumerate its
+/// types, or none is registered, the question cannot be answered, so the host starts and one warning says what
+/// the first such save would do.
+/// </para>
+/// <para>
+/// The check reads each repository's own strategy (the host-wide options with the per-aggregate overrides
+/// applied), and resolves <see cref="OutboxStagingStrategy.Auto"/> with the same rule the repository uses. It
+/// runs once at start-up and uses no reflection. It asks the outbox store for the capability, which constructs
+/// the store the first save would have constructed.
 /// </para>
 /// </remarks>
-internal sealed class EventSourcedRepositoryStagingCapabilityValidator : IValidateOptions<EventSourcedRepositoryOptions>
+internal sealed partial class EventSourcedRepositoryStagingCapabilityValidator : IValidateOptions<EventSourcedRepositoryOptions>
 {
+	private const string Remedies =
+		$"Set {nameof(EventSourcedRepositoryOptions)}.{nameof(EventSourcedRepositoryOptions.OutboxStagingStrategy)} " +
+		"to OutboxStagingStrategy.Deferred and publish integration events yourself, or to " +
+		"OutboxStagingStrategy.Transactional with a transactional event store and outbox writer, or use an outbox " +
+		$"store that offers {nameof(IOutboxPreparer)}: the SQL Server and in-memory stores do once you add " +
+		"services.AddOutboxMetadataSerialization(new OutboxMetadataSerialization(options => new YourJsonContext(options))).";
+
 	private readonly IServiceProvider _serviceProvider;
 
 	/// <summary>
@@ -50,30 +74,146 @@ internal sealed class EventSourcedRepositoryStagingCapabilityValidator : IValida
 	{
 		ArgumentNullException.ThrowIfNull(options);
 
-		// Only the EXPLICIT EventuallyConsistent strategy must fail-fast. The default is Auto, which never assigns
-		// EventuallyConsistent to the options; the auto-derived EventuallyConsistent (ResolveEffectiveStagingStrategy)
-		// is computed at runtime only when a store is present, so it is safe by construction and never reaches here.
-		if (options.OutboxStagingStrategy != OutboxStagingStrategy.EventuallyConsistent)
+		// The host-wide explicit choice with no store is refused whatever the host stores: the consumer asked
+		// for staging by name and there is nowhere to stage.
+		if (options.OutboxStagingStrategy == OutboxStagingStrategy.EventuallyConsistent
+			&& _serviceProvider.GetKeyedService<IOutboxStore>("default") is null)
+		{
+			return ValidateOptionsResult.Fail(NoStore);
+		}
+
+		string? problem = null;
+		if (options.OutboxStagingStrategy == OutboxStagingStrategy.EventuallyConsistent)
+		{
+			problem = Refusal(aggregate: null, options.OutboxStagingStrategy);
+		}
+
+		foreach (var repository in _serviceProvider.GetServices<RepositoryStagingRegistration>())
+		{
+			if (problem is not null)
+			{
+				break;
+			}
+
+			// Same fold the repository factory applies: host-wide strategy, then the per-aggregate override.
+			var own = new EventSourcedRepositoryOptions { OutboxStagingStrategy = options.OutboxStagingStrategy };
+			repository.Configure?.Invoke(own);
+			problem = Refusal(repository.AggregateName, own.OutboxStagingStrategy);
+		}
+
+		if (problem is null)
 		{
 			return ValidateOptionsResult.Success;
 		}
 
-		// Probe the keyed "default" outbox store — the canonical registration shape every outbox provider uses
-		// (TryAddKeyedSingleton<IOutboxStore>("default")) and the same key the repository factory resolves. A
-		// keyed-only service is invisible to a non-keyed GetService, so probing keyed here keeps the guard
-		// consistent with how the repository actually receives the store (advertised-or-fail-loud).
-		var hasOutboxStore = _serviceProvider.GetKeyedService<IOutboxStore>("default") is not null;
-		if (hasOutboxStore)
+		// Refuse only a host KNOWN to be broken: one that can store an integration event.
+		var registered = _serviceProvider.GetService<IEventTypeRegistry>()?.RegisteredEventTypes;
+		if (registered is null || registered.Count == 0)
 		{
+			// Unknown, not "none": a registry that cannot enumerate, or a serializer that needs no registration.
+			if (_serviceProvider.GetService<ILogger<EventSourcedRepositoryStagingCapabilityValidator>>() is { } logger)
+			{
+				LogCannotTellWhetherIntegrationEventsAreStored(logger, problem);
+			}
+
 			return ValidateOptionsResult.Success;
 		}
 
-		return ValidateOptionsResult.Fail(
-			"OutboxStagingStrategy.EventuallyConsistent was explicitly configured but no IOutboxStore is registered. " +
-			"EventuallyConsistent staging requires an outbox store to persist integration events for at-least-once " +
-			"delivery after the event append commits; without one the repository would silently skip staging and the " +
-			"integration events would be lost with no diagnostic. Register an IOutboxStore (for example via an outbox " +
-			"provider package), or use OutboxStagingStrategy.Auto (which falls back gracefully), Transactional, or " +
-			"Deferred.");
+		foreach (var eventType in registered)
+		{
+			if (typeof(IIntegrationEvent).IsAssignableFrom(eventType))
+			{
+				return ValidateOptionsResult.Fail(
+					$"{problem} The integration event type {eventType.Name} is registered, so this host can save one.");
+			}
+		}
+
+		return ValidateOptionsResult.Success;
 	}
+
+	[LoggerMessage(LogLevel.Warning,
+		"The event type registry cannot say whether this host stores integration events, so the host was not " +
+		"refused at start-up. If it does: {Problem}")]
+	private static partial void LogCannotTellWhetherIntegrationEventsAreStored(ILogger logger, string problem);
+
+	private string? Refusal(string? aggregate, OutboxStagingStrategy configured)
+	{
+		// Deferred stages nothing, so there is nothing it could fail to do.
+		if (configured == OutboxStagingStrategy.Deferred)
+		{
+			return null;
+		}
+
+		// Registration, not resolution, for the transactional pair: the event store may be scoped.
+		var isService = _serviceProvider.GetService<IServiceProviderIsService>();
+		var hasTransactionalPair = isService is not null
+			&& isService.IsService(typeof(ITransactionalOutboxWriter))
+			&& isService.IsService(typeof(TransactionalEventStoreMarker));
+
+		// The keyed "default" store is the one the repository factory hands the repository. It is asked for only
+		// when the answer depends on it, so a host on the transactional pair constructs nothing here.
+		var outboxStore = configured == OutboxStagingStrategy.Transactional
+			|| (configured == OutboxStagingStrategy.Auto && hasTransactionalPair)
+			? null
+			: _serviceProvider.GetKeyedService<IOutboxStore>("default");
+		var subject = aggregate is null ? "The host" : $"The event-sourced repository for {aggregate}";
+		var resolved = OutboxStagingResolution.Resolve(configured, hasTransactionalPair, outboxStore is not null);
+		var setting = configured == resolved
+			? $"OutboxStagingStrategy.{configured}"
+			: $"OutboxStagingStrategy.{configured}, which resolves to {resolved} here";
+
+		if (resolved == OutboxStagingStrategy.EventuallyConsistent)
+		{
+			if (outboxStore is null)
+			{
+				return NoStore;
+			}
+
+			if (outboxStore.GetService(typeof(IOutboxPreparer)) is not IOutboxPreparer)
+			{
+				return $"{subject} is on {setting}, and the registered outbox store ({StoreName(outboxStore)}) does " +
+					$"not offer {nameof(IOutboxPreparer)}, which this strategy stages through. Saving an aggregate " +
+					$"that raised an integration event would throw. {Remedies}";
+			}
+		}
+
+		// Both staging strategies frame the integration event with the registered payload serializer.
+		if (resolved != OutboxStagingStrategy.Deferred)
+		{
+			return isService?.IsService(typeof(IPayloadSerializer)) == false
+				? $"{subject} is on {setting}, which stages integration events, and no {nameof(IPayloadSerializer)} " +
+				  "is registered to frame them. Saving an aggregate that raised an integration event would throw. " +
+				  "Add services.AddPluggableSerializer(SerializerIds.SystemTextJson, " +
+				  "SystemTextJsonSerializer.Create(YourJsonContext.Default), setAsCurrent: true), or set " +
+				  $"{nameof(EventSourcedRepositoryOptions)}.{nameof(EventSourcedRepositoryOptions.OutboxStagingStrategy)} " +
+				  "to OutboxStagingStrategy.Deferred and publish integration events yourself."
+				: null;
+		}
+
+		// Auto beside a change-feed outbox: nothing would throw, and nothing would be staged.
+		return isService?.IsService(typeof(IOutboxStagingCapability)) == true
+			? $"{subject} is on {setting}, because the registered outbox is a change-feed store (Cosmos DB, " +
+			  "DynamoDB or Firestore) that the repository cannot stage through. An aggregate that raised an " +
+			  $"integration event would be saved and the event would never be staged. {Remedies}"
+			: null;
+	}
+
+	// The store a consumer registered, not the telemetry or tenant decorator around it.
+	private static string StoreName(IOutboxStore store)
+	{
+		object current = store;
+		while (current is IStoreDecorator { InnerStore: { } inner })
+		{
+			current = inner;
+		}
+
+		return current.GetType().Name;
+	}
+
+	private const string NoStore =
+		"OutboxStagingStrategy.EventuallyConsistent was explicitly configured but no IOutboxStore is registered. " +
+		"EventuallyConsistent staging requires an outbox store to persist integration events for at-least-once " +
+		"delivery after the event append commits; without one the repository would silently skip staging and the " +
+		"integration events would be lost with no diagnostic. Register an IOutboxStore that offers " +
+		$"{nameof(IOutboxPreparer)}, or use OutboxStagingStrategy.Transactional or Deferred.";
 }

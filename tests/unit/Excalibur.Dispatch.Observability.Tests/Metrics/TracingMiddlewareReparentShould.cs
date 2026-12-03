@@ -153,7 +153,7 @@ public sealed class TracingMiddlewareReparentShould : IDisposable
 		await middleware.InvokeAsync(A.Fake<IDispatchMessage>(), context, next, CancellationToken.None);
 
 		nextRan.ShouldBeTrue();
-		var capturedForThisId = _capturedActivities.Any(a => a.GetTagItem("message.id")?.ToString() == uniqueId);
+		var capturedForThisId = _capturedActivities.Any(a => a.GetTagItem("messaging.message.id")?.ToString() == uniqueId);
 		capturedForThisId.ShouldBeFalse();
 	}
 
@@ -285,7 +285,7 @@ public sealed class TracingMiddlewareReparentShould : IDisposable
 	private Activity FindActivityByMessageId(string messageId)
 	{
 		var matching = _capturedActivities
-			.Where(a => a.GetTagItem("message.id")?.ToString() == messageId)
+			.Where(a => a.GetTagItem("messaging.message.id")?.ToString() == messageId)
 			.ToList();
 		matching.ShouldHaveSingleItem();
 		return matching[0];

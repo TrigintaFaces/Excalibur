@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 sys.dont_write_bytecode = True
 import tempfile
+import time
 import unittest
 
 spec = importlib.util.spec_from_file_location('outbox_probe_owner', Path(__file__).with_name('owned_process.py'))
@@ -31,7 +32,18 @@ class OwnedProcessControls(unittest.TestCase):
         self.directory = self.temporary.name
 
     def tearDown(self):
-        self.temporary.cleanup()
+        # A terminated process releases its handles shortly after it stops being counted, so the
+        # retained log can stay locked for a moment. Wait a bounded time; a lock that outlives it
+        # means something still holds the output, which is the failure these controls exist to catch.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                self.temporary.cleanup()
+                return
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
 
     def test_nonzero_exit_retains_both_streams(self):
         result, output = self.invoke("import sys; print('OUT',flush=True); print('ERR',file=sys.stderr,flush=True); sys.exit(7)")

@@ -19,7 +19,7 @@ namespace Excalibur.Dispatch;
 /// <code>
 /// // Basic registration with default settings (Scoped lifetime, register as self and interfaces)
 /// [AutoRegister]
-/// public class OrderHandler : IDispatchHandler&lt;CreateOrderCommand&gt; { }
+/// public class OrderHandler : IActionHandler&lt;CreateOrderCommand&gt; { }
 ///
 /// // Explicit Singleton lifetime
 /// [AutoRegister(Lifetime = ServiceLifetime.Singleton)]

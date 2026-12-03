@@ -140,10 +140,8 @@ await dispatcher.DispatchAsync(myEvent, context);
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `dispatch.transport.messages_sent_total` | Counter | Messages sent |
-| `dispatch.transport.messages_received_total` | Counter | Messages received |
 | `dispatch.transport.errors_total` | Counter | Transport errors |
-| `dispatch.transport.send.duration` | Histogram | Send latency |
+| `messaging.client.operation.duration` | Histogram | Send and receive duration in seconds (`messaging.operation.name` = `send` or `receive`) |
 
 ## Configuration
 

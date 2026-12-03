@@ -122,6 +122,10 @@ public sealed class InMemoryKeyEscrowServiceConformanceTests : KeyEscrowServiceC
 	public Task GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount_Test() =>
 		GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount();
 
+	[Fact]
+	public Task GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault_Test() =>
+		GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault();
+
 	#endregion GenerateRecoveryTokensAsync Tests
 
 	#region RevokeEscrowAsync Tests

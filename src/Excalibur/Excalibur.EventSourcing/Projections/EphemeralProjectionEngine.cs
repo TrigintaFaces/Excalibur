@@ -24,7 +24,7 @@ internal sealed class EphemeralProjectionEngine : IEphemeralProjectionEngine
 	};
 
 	private readonly IEventStore _eventStore;
-	private readonly IEventSerializer _eventSerializer;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly IProjectionRegistry _registry;
 	private readonly IServiceScopeFactory _scopeFactory;
 	private readonly IDistributedCache? _cache;
@@ -37,7 +37,8 @@ internal sealed class EphemeralProjectionEngine : IEphemeralProjectionEngine
 		ILogger<EphemeralProjectionEngine> logger,
 		IServiceScopeFactory scopeFactory,
 		IDistributedCache? cache = null,
-		JsonSerializerOptions? jsonOptions = null)
+		JsonSerializerOptions? jsonOptions = null,
+		IUpcastingPipeline? upcastingPipeline = null)
 	{
 		ArgumentNullException.ThrowIfNull(eventStore);
 		ArgumentNullException.ThrowIfNull(eventSerializer);
@@ -46,7 +47,7 @@ internal sealed class EphemeralProjectionEngine : IEphemeralProjectionEngine
 		ArgumentNullException.ThrowIfNull(scopeFactory);
 
 		_eventStore = eventStore;
-		_eventSerializer = eventSerializer;
+		_eventResolver = new StoredEventResolver(eventSerializer, upcastingPipeline);
 		_registry = registry;
 		_scopeFactory = scopeFactory;
 		_cache = cache;
@@ -121,9 +122,7 @@ internal sealed class EphemeralProjectionEngine : IEphemeralProjectionEngine
 				continue;
 			}
 
-			var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-			var domainEvent = StoredEventPayload.RequireDecoded(
-				_eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType), storedEvent);
+			var domainEvent = _eventResolver.Resolve(storedEvent)!;
 
 			// Built by replaying the aggregate's stored history, so isReplay is true and the identity is
 			// the aggregate being projected.

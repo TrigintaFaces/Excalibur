@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Testing.ProductionCode;
@@ -13,10 +17,10 @@ public sealed class OrderCreatedConsumer : IEventHandler<OrderCreatedEvent>
     /// </summary>
     public List<OrderCreatedEvent> HandledEvents { get; } = [];
 
-    public Task HandleAsync(OrderCreatedEvent eventMessage, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(OrderCreatedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(eventMessage);
         HandledEvents.Add(eventMessage);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }

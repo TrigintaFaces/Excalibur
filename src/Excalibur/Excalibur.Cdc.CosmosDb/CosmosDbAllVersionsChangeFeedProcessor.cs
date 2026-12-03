@@ -26,13 +26,14 @@ namespace Excalibur.Cdc.CosmosDb;
 /// <item><description>Delete events with the deleted document's previous state</description></item>
 /// </list>
 /// <para>
-/// The container must be configured with a full fidelity retention window:
-/// <code>
-/// container.ChangeFeedPolicy = new ChangeFeedPolicy
-/// {
-///     FullFidelityRetention = TimeSpan.FromMinutes(10)
-/// };
-/// </code>
+/// The account must have continuous backup enabled and the all versions and deletes feature turned on. The feed
+/// starts when the processor first initializes its leases and resumes from those leases afterwards; it cannot be
+/// started from an earlier point in time, and changes older than the account's continuous backup retention cannot
+/// be read.
+/// </para>
+/// <para>
+/// The <see cref="CosmosClient"/> must use the System.Text.Json serializer, because each change's document is
+/// delivered as a <see cref="JsonDocument"/>.
 /// </para>
 /// </remarks>
 public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDisposable
@@ -41,6 +42,7 @@ public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDispo
 	private readonly CosmosDbCdcOptions _cdcOptions;
 	private readonly CosmosDbAllVersionsChangeFeedOptions _options;
 	private readonly ILogger<CosmosDbAllVersionsChangeFeedProcessor> _logger;
+	private Exception? _lastFeedError;
 
 	private ChangeFeedProcessor? _changeFeedProcessor;
 	private volatile bool _disposed;
@@ -91,18 +93,25 @@ public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDispo
 		var leaseContainer = database.GetContainer(_options.LeaseContainer);
 
 		var builder = monitoredContainer
-			.GetChangeFeedProcessorBuilder<JsonDocument>(
+			.GetChangeFeedProcessorBuilderWithAllVersionsAndDeletes<JsonDocument>(
 				_options.ProcessorName,
-				(changes, ct) => HandleChangesAsync(changes, eventHandler, ct))
+				(context, changes, ct) => HandleChangesAsync(changes, eventHandler, ct))
 			.WithInstanceName(Environment.MachineName)
 			.WithLeaseContainer(leaseContainer)
 			.WithPollInterval(_options.FeedPollInterval)
-			.WithMaxItems(_options.MaxBatchSize);
-
-		if (_options.StartTime.HasValue)
-		{
-			builder = builder.WithStartTime(_options.StartTime.Value.UtcDateTime);
-		}
+			.WithMaxItems(_options.MaxBatchSize)
+			// The processor does its work on background tasks owned by the SDK, so without this an
+			// exception inside the feed loop is observable NOWHERE: StartAsync still succeeds, the
+			// processor reports no fault, and it simply never delivers another change. That is the
+			// worst shape a change feed can fail in -- nothing downstream ever learns. The SDK exposes
+			// this delegate for exactly that reason, so a fault becomes a logged, readable event and
+			// LastFeedError lets a health check answer "is this feed actually working?".
+			.WithErrorNotification((leaseToken, exception) =>
+			{
+				Volatile.Write(ref _lastFeedError, exception);
+				LogChangeFeedError(leaseToken, exception);
+				return Task.CompletedTask;
+			});
 
 		_changeFeedProcessor = builder.Build();
 
@@ -110,6 +119,23 @@ public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDispo
 
 		await _changeFeedProcessor.StartAsync().ConfigureAwait(false);
 	}
+
+	/// <summary>
+	/// Gets the most recent error the change feed reported, or <see langword="null"/> when it has reported none
+	/// since this processor started.
+	/// </summary>
+	/// <value>
+	/// The last exception the change feed surfaced for any lease, or <see langword="null"/> when none has been
+	/// surfaced.
+	/// </value>
+	/// <remarks>
+	/// A change feed processor runs on background tasks, so a fault inside the feed loop does not surface from
+	/// <see cref="StartAsync"/> and does not stop the processor object. Read this to tell a feed that is
+	/// delivering nothing because nothing changed from one that is delivering nothing because it is broken --
+	/// the two are otherwise indistinguishable from outside. A non-null value means at least one lease stopped
+	/// making progress; the value is not cleared, because the fact that a fault occurred stays true.
+	/// </remarks>
+	public Exception? LastFeedError => Volatile.Read(ref _lastFeedError);
 
 	/// <summary>
 	/// Stops the AllVersionsAndDeletes change feed processor.
@@ -150,125 +176,119 @@ public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDispo
 	}
 
 	private async Task HandleChangesAsync(
-		IReadOnlyCollection<JsonDocument> changes,
+		IReadOnlyCollection<ChangeFeedItem<JsonDocument>> changes,
 		Func<CosmosDbDataChangeEvent, CancellationToken, Task> eventHandler,
 		CancellationToken cancellationToken)
 	{
 		LogBatchReceived(_options.ProcessorName, changes.Count);
 
-		foreach (var document in changes)
+		foreach (var change in changes)
 		{
-			var changeEvent = ParseAllVersionsChangeEvent(document);
+			var changeEvent = ParseAllVersionsChangeEvent(change);
 			await eventHandler(changeEvent, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
-	private CosmosDbDataChangeEvent ParseAllVersionsChangeEvent(JsonDocument document)
+	private CosmosDbDataChangeEvent ParseAllVersionsChangeEvent(ChangeFeedItem<JsonDocument> change)
 	{
-		var root = document.RootElement;
+		var metadata = change.Metadata;
+		var current = change.Current;
+		var previous = change.Previous;
 
-		// AllVersionsAndDeletes mode provides:
-		// - "current": the document after the change (null for deletes)
-		// - "previous": the document before the change (null for inserts)
-		// - "metadata": operation metadata including "operationType"
-
-		JsonDocument? currentDoc = null;
-		JsonDocument? previousDoc = null;
-
-		if (root.TryGetProperty("current", out var currentElement) &&
-			currentElement.ValueKind != JsonValueKind.Null)
+		// The operation type is the feed's own statement of what happened, never inferred from which images
+		// are present: a delete carries no current image, and a replace may carry no previous one.
+		var changeType = metadata?.OperationType switch
 		{
-			currentDoc = JsonDocument.Parse(currentElement.GetRawText());
+			ChangeFeedOperationType.Create => CosmosDbDataChangeType.Insert,
+			ChangeFeedOperationType.Delete => CosmosDbDataChangeType.Delete,
+			_ => CosmosDbDataChangeType.Update,
+		};
+
+		// A delete has no document, so its id and partition key come from the change's metadata.
+		var source = current ?? previous;
+		var documentId = metadata?.Id;
+		if (string.IsNullOrEmpty(documentId) && source is not null
+			&& source.RootElement.TryGetProperty("id", out var idProp))
+		{
+			documentId = idProp.GetString();
 		}
 
-		if (root.TryGetProperty("previous", out var previousElement) &&
-			previousElement.ValueKind != JsonValueKind.Null)
-		{
-			previousDoc = JsonDocument.Parse(previousElement.GetRawText());
-		}
-
-		// Determine the change type from metadata
-		var changeType = CosmosDbDataChangeType.Update;
-		if (root.TryGetProperty("metadata", out var metadata) &&
-			metadata.TryGetProperty("operationType", out var opType))
-		{
-			changeType = opType.GetString()?.ToUpperInvariant() switch
-			{
-				"CREATE" => CosmosDbDataChangeType.Insert,
-				"REPLACE" => CosmosDbDataChangeType.Update,
-				"DELETE" => CosmosDbDataChangeType.Delete,
-				_ => CosmosDbDataChangeType.Update,
-			};
-		}
-		else
-		{
-			// Infer from current/previous presence
-			if (currentDoc is not null && previousDoc is null)
-			{
-				changeType = CosmosDbDataChangeType.Insert;
-			}
-			else if (currentDoc is null && previousDoc is not null)
-			{
-				changeType = CosmosDbDataChangeType.Delete;
-			}
-		}
-
-		// Extract document ID from current or previous
-		var sourceElement = currentDoc?.RootElement ?? previousDoc?.RootElement;
-		var documentId = string.Empty;
 		string? partitionKey = null;
 		var partitionKeyKind = CosmosDbPartitionKeyKind.None;
-
-		if (sourceElement.HasValue)
+		if (source is not null)
 		{
-			if (sourceElement.Value.TryGetProperty("id", out var idProp))
-			{
-				documentId = idProp.GetString() ?? string.Empty;
-			}
-
 			// Same single shared resolver as the incremental processor: one implementation of what a
 			// partition-key path means, so the two paths cannot drift apart again.
 			partitionKey = CosmosDbPartitionKeyExtractor.Extract(
-				sourceElement.Value,
+				source.RootElement,
 				_cdcOptions.PartitionKeyPath,
 				out partitionKeyKind);
 		}
 
-		// Extract timestamp
-		var timestamp = DateTimeOffset.UtcNow;
-		if (root.TryGetProperty("metadata", out var meta2) &&
-			meta2.TryGetProperty("timeStamp", out var tsProp))
+		// Not an else: a delete can arrive with an image that is present and empty, and an image without the key
+		// says nothing about a change whose metadata states it.
+		if (partitionKey is null && metadata?.PartitionKey is { Count: > 0 } metadataKey)
 		{
-			if (tsProp.TryGetDateTimeOffset(out var parsed))
-			{
-				timestamp = parsed;
-			}
-		}
-		else if (sourceElement.HasValue &&
-				 sourceElement.Value.TryGetProperty("_ts", out var tsUnix))
-		{
-			timestamp = DateTimeOffset.FromUnixTimeSeconds(tsUnix.GetInt64());
+			using var keyDocument = ToJsonDocument(metadataKey);
+			partitionKey = CosmosDbPartitionKeyExtractor.Extract(
+				keyDocument.RootElement,
+				_cdcOptions.PartitionKeyPath,
+				out partitionKeyKind);
 		}
 
-		// Extract LSN
-		long lsn = 0;
-		if (root.TryGetProperty("metadata", out var meta3) &&
-			meta3.TryGetProperty("lsn", out var lsnProp))
-		{
-			lsn = lsnProp.GetInt64();
-		}
-
+		var timestamp = metadata is not null && metadata.ConflictResolutionTimestamp != default
+			? new DateTimeOffset(DateTime.SpecifyKind(metadata.ConflictResolutionTimestamp, DateTimeKind.Utc))
+			: DateTimeOffset.UtcNow;
+		var lsn = metadata?.Lsn ?? 0;
 		var position = CosmosDbCdcPosition.Now();
 
 		return changeType switch
 		{
 			CosmosDbDataChangeType.Insert => CosmosDbDataChangeEvent.CreateInsert(
-				position, documentId, partitionKey, currentDoc!, timestamp, lsn, null, partitionKeyKind),
+				position, documentId ?? string.Empty, partitionKey, current!, timestamp, lsn, null, partitionKeyKind),
 			CosmosDbDataChangeType.Delete => CosmosDbDataChangeEvent.CreateDelete(
-				position, documentId, partitionKey, previousDoc, timestamp, lsn, partitionKeyKind),
+				position, documentId ?? string.Empty, partitionKey, previous, timestamp, lsn, partitionKeyKind),
 			_ => CosmosDbDataChangeEvent.CreateUpdate(
-				position, documentId, partitionKey, currentDoc!, previousDoc, timestamp, lsn, null, partitionKeyKind),
+				position, documentId ?? string.Empty, partitionKey, current!, previous, timestamp, lsn, null, partitionKeyKind),
 		};
+	}
+
+	// The metadata names each partition-key property and its value; written out as a document it is read by the
+	// same path resolver as a document's own properties. The values are JsonElement under the System.Text.Json
+	// serializer this processor requires; anything else is written as its string form.
+	private static JsonDocument ToJsonDocument(Dictionary<string, object> partitionKey)
+	{
+		var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+		using (var writer = new Utf8JsonWriter(buffer))
+		{
+			writer.WriteStartObject();
+			foreach (var (name, value) in partitionKey)
+			{
+				writer.WritePropertyName(name);
+				switch (value)
+				{
+					case JsonElement element:
+						element.WriteTo(writer);
+						break;
+					case null:
+						writer.WriteNullValue();
+						break;
+					case bool flag:
+						writer.WriteBooleanValue(flag);
+						break;
+					case double or float or long or int or decimal:
+						writer.WriteRawValue(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!);
+						break;
+					default:
+						writer.WriteStringValue(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture));
+						break;
+				}
+			}
+
+			writer.WriteEndObject();
+		}
+
+		return JsonDocument.Parse(buffer.WrittenMemory);
 	}
 
 	[LoggerMessage(DataCosmosDbEventId.ChangeFeedProcessorStarted, LogLevel.Information,
@@ -282,4 +302,11 @@ public sealed partial class CosmosDbAllVersionsChangeFeedProcessor : IAsyncDispo
 	[LoggerMessage(DataCosmosDbEventId.ChangeFeedItemsProcessed, LogLevel.Debug,
 		"AllVersionsAndDeletes processor '{ProcessorName}' received batch of {Count} changes")]
 	private partial void LogBatchReceived(string processorName, int count);
+
+	[LoggerMessage(DataCosmosDbEventId.ChangeFeedError, LogLevel.Error,
+		"AllVersionsAndDeletes change feed reported an error on lease '{LeaseToken}'. The feed is not delivering "
+		+ "changes for that lease. This mode requires an account with continuous backup enabled and the all "
+		+ "versions and deletes feature turned on; an account without them accepts the subscription and yields "
+		+ "no changes")]
+	private partial void LogChangeFeedError(string leaseToken, Exception exception);
 }

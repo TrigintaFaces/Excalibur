@@ -13,9 +13,14 @@ using Excalibur.Dispatch.Serialization;
 namespace Excalibur.Dispatch.Benchmarks.Aot;
 
 /// <summary>
-/// AOT vs JIT JSON serialization benchmarks.
+/// Managed-process comparison of source-generated and reflection-based JSON serialization.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Both arms run in the managed process under the JIT, so this compares two code paths, not Native AOT with
+/// JIT. Native AOT figures come from the published native probe in
+/// <c>tests/harnesses/TypedDispatchAotProbe</c>; see BENCHMARKS.md.
+/// </para>
 /// <para>
 /// Compares source-generated <see cref="JsonSerializerContext"/> (AOT-safe, zero reflection)
 /// against reflection-based <see cref="SystemTextJsonSerializer"/> (JIT path).

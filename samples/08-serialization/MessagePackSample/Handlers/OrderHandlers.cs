@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using MessagePackSample.Messages;
@@ -22,7 +23,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 	public OrderPlacedHandler(ILogger<OrderPlacedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderPlacedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderPlacedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order placed: {OrderId} for customer {CustomerId}, Total: {Amount:C}, Items: {ItemCount}",
@@ -41,7 +42,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 				item.UnitPrice);
 		}
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -58,7 +59,7 @@ public sealed class OrderCancelledHandler : IEventHandler<OrderCancelledEvent>
 	public OrderCancelledHandler(ILogger<OrderCancelledHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderCancelledEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCancelledEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order cancelled: {OrderId}, Reason: {Reason}, By: {CancelledBy}",
@@ -66,7 +67,7 @@ public sealed class OrderCancelledHandler : IEventHandler<OrderCancelledEvent>
 			message.Reason,
 			message.CancelledBy);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -83,7 +84,7 @@ public sealed class OrderShippedHandler : IEventHandler<OrderShippedEvent>
 	public OrderShippedHandler(ILogger<OrderShippedHandler> logger) => _logger = logger;
 
 	/// <inheritdoc/>
-	public Task HandleAsync(OrderShippedEvent message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderShippedEvent message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_logger.LogInformation(
 			"[Handler] Order shipped: {OrderId}, Tracking: {TrackingNumber}, Carrier: {Carrier}, ETA: {ETA}",
@@ -92,6 +93,6 @@ public sealed class OrderShippedHandler : IEventHandler<OrderShippedEvent>
 			message.Carrier,
 			message.EstimatedDelivery);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

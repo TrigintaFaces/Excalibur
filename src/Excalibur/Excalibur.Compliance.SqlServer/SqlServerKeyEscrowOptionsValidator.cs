@@ -59,6 +59,25 @@ internal sealed class SqlServerKeyEscrowOptionsValidator : IValidateOptions<SqlS
 			failures.Add("WrapTableName contains invalid characters. Only alphanumeric characters and underscores are allowed.");
 		}
 
+		if (options.DefaultThreshold < 2)
+		{
+			failures.Add("DefaultThreshold must be at least 2.");
+		}
+
+		if (options.DefaultCustodianCount < options.DefaultThreshold)
+		{
+			failures.Add(
+				$"DefaultCustodianCount ({options.DefaultCustodianCount}) must be greater than or equal to "
+				+ $"DefaultThreshold ({options.DefaultThreshold}).");
+		}
+
+		if (options.DefaultCustodianCount > 255)
+		{
+			failures.Add(
+				$"DefaultCustodianCount ({options.DefaultCustodianCount}) must not exceed 255, the most shares "
+				+ "the secret-sharing scheme can produce.");
+		}
+
 		return failures.Count > 0
 			? ValidateOptionsResult.Fail(failures)
 			: ValidateOptionsResult.Success;

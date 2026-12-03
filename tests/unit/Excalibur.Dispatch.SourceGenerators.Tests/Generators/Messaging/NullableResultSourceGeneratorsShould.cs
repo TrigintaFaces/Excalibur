@@ -33,8 +33,8 @@ public sealed class NullableResultSourceGeneratorsShould
             public sealed class {{declaration}} : IDispatchAction<{{resultType}}>;
             public sealed class Handler : IActionHandler<{{message}}, {{resultType}}>
             {
-                Task<{{resultType}}> IActionHandler<{{message}}, {{resultType}}>.HandleAsync({{message}} message, CancellationToken token)
-                    => Task.FromResult<{{resultType}}>(default!);
+                ValueTask<{{resultType}}> IActionHandler<{{message}}, {{resultType}}>.HandleAsync({{message}} message, IMessageContext context, CancellationToken token)
+                    => ValueTask.FromResult<{{resultType}}>(default!);
             }
             """;
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)

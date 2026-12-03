@@ -48,7 +48,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	{
 		// Arrange & Act
 		HandlerInvokerRegistry.RegisterInvoker<TestVoidHandler, TestMessage>(
-			(handler, message, ct) => handler.HandleAsync(message, ct));
+			(handler, message, context, ct) => handler.HandleAsync(message, ct));
 
 		// Assert
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(TestVoidHandler));
@@ -60,7 +60,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	{
 		// Arrange & Act
 		HandlerInvokerRegistry.RegisterInvoker<TestResultHandler, TestMessage, string>(
-			(handler, message, ct) => handler.HandleAsync(message, ct));
+			(handler, message, context, ct) => handler.HandleAsync(message, ct));
 
 		// Assert
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(TestResultHandler));
@@ -72,14 +72,14 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	{
 		// Arrange
 		HandlerInvokerRegistry.RegisterInvoker<TestVoidHandler, TestMessage>(
-			(handler, message, ct) => handler.HandleAsync(message, ct));
+			(handler, message, context, ct) => handler.HandleAsync(message, ct));
 
 		var handler = new TestVoidHandler();
 		var message = new TestMessage();
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(TestVoidHandler));
 
 		// Act
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBeNull();
@@ -91,14 +91,14 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	{
 		// Arrange
 		HandlerInvokerRegistry.RegisterInvoker<TestResultHandler, TestMessage, string>(
-			(handler, message, ct) => handler.HandleAsync(message, ct));
+			(handler, message, context, ct) => handler.HandleAsync(message, ct));
 
 		var handler = new TestResultHandler { ResultToReturn = "test-result" };
 		var message = new TestMessage();
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(TestResultHandler));
 
 		// Act
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBe("test-result");
@@ -129,7 +129,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicVoidHandler));
 
 		// Act
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBeNull();
@@ -145,7 +145,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicResultHandler));
 
 		// Act
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBe("dynamic-result");
@@ -160,7 +160,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicIntResultHandler));
 
 		// Act
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.ShouldBe(42);
@@ -176,7 +176,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(CancellationAwareHandler));
 
 		// Act
-		_ = await invoker(handler, message, cts.Token);
+		_ = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), cts.Token);
 
 		// Assert
 		handler.ReceivedToken.ShouldBe(cts.Token);
@@ -202,7 +202,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	{
 		// Arrange
 		const int concurrentOperations = 50;
-		var invokers = new ConcurrentBag<Func<object, IDispatchMessage, CancellationToken, Task<object?>>>();
+		var invokers = new ConcurrentBag<Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>();
 
 		// Pre-warm the cache with a single call to ensure deterministic behavior.
 		// ConcurrentDictionary.GetOrAdd can invoke the factory multiple times during
@@ -246,7 +246,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		// Act & Assert
 		// TargetInvocationException is now unwrapped — the original exception propagates directly
 		var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
-			invoker(handler, message, CancellationToken.None));
+			invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 
 		ex.Message.ShouldBe("Handler error");
 	}
@@ -268,7 +268,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var ex = Should.Throw<InvalidOperationException>(() =>
 			HandlerInvokerRegistry.GetInvoker(typeof(WrongParameterCountHandler)));
 
-		ex.Message.ShouldContain("exactly 2 parameters");
+		ex.Message.ShouldContain("must take (message, IMessageContext, CancellationToken) or (message, CancellationToken)");
 	}
 
 	#endregion
@@ -286,7 +286,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 
 		// Act
 		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-		_ = await invoker(handler, message, CancellationToken.None);
+		_ = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		stopwatch.Stop();
 
 		// Assert - The await should have completed after the delay
@@ -304,7 +304,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 
 		// Act
 		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-		var result = await invoker(handler, message, CancellationToken.None);
+		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		stopwatch.Stop();
 
 		// Assert

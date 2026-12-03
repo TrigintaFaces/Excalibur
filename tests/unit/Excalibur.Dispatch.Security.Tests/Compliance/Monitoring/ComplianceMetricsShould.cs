@@ -10,13 +10,14 @@ namespace Excalibur.Dispatch.Security.Tests.Compliance.Monitoring;
 [Trait(TraitNames.Component, TestComponents.Security)]
 public sealed class ComplianceMetricsShould : IDisposable
 {
+	private readonly global::Tests.Shared.Helpers.TestMeterFactory _meterFactory = new();
 	private readonly ComplianceMetrics _sut;
 	private readonly MeterListener _listener;
 	private readonly List<(string Name, object? Value, KeyValuePair<string, object?>[] Tags)> _recordedMeasurements = [];
 
 	public ComplianceMetricsShould()
 	{
-		_sut = new ComplianceMetrics();
+		_sut = new ComplianceMetrics(_meterFactory);
 		_listener = new MeterListener();
 
 		_listener.InstrumentPublished = (instrument, listener) =>
@@ -38,6 +39,7 @@ public sealed class ComplianceMetricsShould : IDisposable
 	{
 		_listener.Dispose();
 		_sut.Dispose();
+		_meterFactory.Dispose();
 	}
 
 	[Fact]

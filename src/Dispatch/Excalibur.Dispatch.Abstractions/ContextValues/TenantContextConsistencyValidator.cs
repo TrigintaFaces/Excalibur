@@ -69,13 +69,32 @@ internal sealed class TenantContextConsistencyValidator : IValidateOptions<Tenan
 			return ValidateOptionsResult.Success;
 		}
 
-		return ValidateOptionsResult.Fail(
-			$"A custom {nameof(ITenantContext)} ('{context.GetType().Name}') is registered while "
-			+ $"{nameof(TenantContextOptions)}.{nameof(TenantContextOptions.RequireTenant)} is false. A "
-			+ "resolving tenant context in single-tenant mode applies the single-tenant schema but routes "
+		const string Hazard =
+			"A resolving tenant context in single-tenant mode applies the single-tenant schema but routes "
 			+ "multiple tenants through the same keyed rows, silently deduplicating one tenant's data "
 			+ "against another's. Enable multi-tenant mode by calling AddMultiTenancy(...) (which requires "
-			+ "the tenant discriminator), or remove the custom context to use the framework single-tenant "
-			+ "default.");
+			+ "the tenant discriminator)";
+
+		// Name the registration that installed the context. A host that never registered a context of its
+		// own cannot act on being told to remove one: it has to be told which call did it.
+		var modes = scope.ServiceProvider.GetServices<ITenantContextMode>().ToArray();
+		var winner = modes.Length == 0 ? null : modes.MaxBy(static m => m.Precedence);
+		if (winner is not null && winner.Create(scope.ServiceProvider).GetType() == context.GetType())
+		{
+			var registeredBy = scope.ServiceProvider.GetServices<TenantContextModeRegistration>()
+				.FirstOrDefault(r => r.ModeType == winner.GetType())?.RegisteredBy;
+
+			return ValidateOptionsResult.Fail(
+				$"The tenant context '{context.GetType().Name}' was installed by "
+				+ (string.IsNullOrEmpty(registeredBy) ? $"the tenant-context mode '{winner.GetType().Name}'" : registeredBy)
+				+ $" while {nameof(TenantContextOptions)}.{nameof(TenantContextOptions.RequireTenant)} is false, and a "
+				+ "tenant-scoped store is registered. " + Hazard
+				+ ", or remove that registration so the host uses the framework single-tenant default.");
+		}
+
+		return ValidateOptionsResult.Fail(
+			$"A custom {nameof(ITenantContext)} ('{context.GetType().Name}') is registered directly in the service "
+			+ $"collection while {nameof(TenantContextOptions)}.{nameof(TenantContextOptions.RequireTenant)} is false. "
+			+ Hazard + ", or remove the custom context to use the framework single-tenant default.");
 	}
 }

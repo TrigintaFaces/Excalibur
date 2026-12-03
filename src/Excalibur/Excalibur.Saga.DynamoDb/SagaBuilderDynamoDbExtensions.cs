@@ -41,10 +41,6 @@ public static class SagaBuilderDynamoDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static ISagaBuilder UseDynamoDb(
 		this ISagaBuilder builder,
 		Action<IDynamoDBSagaBuilder> configure)
@@ -63,10 +59,6 @@ public static class SagaBuilderDynamoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		ISagaBuilder builder,
 		DynamoDBSagaBuilder dynamoBuilder,
@@ -150,6 +142,35 @@ public static class SagaBuilderDynamoDbExtensions
 		builder.Services.AddKeyedSingleton<ISagaStore>("dynamodb", (sp, _) => sp.GetRequiredService<DynamoDbSagaStore>());
 		builder.Services.TryAddKeyedSingleton<ISagaStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ISagaStore>("dynamodb"));
+
+		// The durable timeout store, registered before WithTimeouts() can add the in-memory default, so
+		// timeouts survive a restart alongside the saga state waiting for them. TryAdd keeps a host's own.
+		builder.Services.TryAddSingleton(sp =>
+		{
+			var options = sp.GetRequiredService<IOptions<DynamoDbSagaOptions>>().Value;
+			return Excalibur.Saga.Storage.Durable.DurableSagaTimeoutStore.WithHostServices(new DynamoDbSagaTimeoutStore(
+				sp.GetService<IAmazonDynamoDB>() ?? CreateClient(options),
+				options,
+				sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>(),
+				sp.GetService<TimeProvider>() ?? TimeProvider.System), sp);
+		});
+		builder.Services.TryAddSingleton<Excalibur.Saga.Abstractions.ISagaTimeoutStore>(
+			sp => sp.GetRequiredService<DynamoDbSagaTimeoutStore>());
+	}
+
+	private static AmazonDynamoDBClient CreateClient(DynamoDbSagaOptions options)
+	{
+		var config = new AmazonDynamoDBConfig
+		{
+			Timeout = TimeSpan.FromSeconds(options.TimeoutInSeconds),
+			MaxErrorRetry = options.MaxRetryAttempts,
+		};
+		if (!string.IsNullOrWhiteSpace(options.Connection.ServiceUrl)) { config.ServiceURL = options.Connection.ServiceUrl; }
+		else if (options.GetRegionEndpoint() is { } region) { config.RegionEndpoint = region; }
+
+		return !string.IsNullOrWhiteSpace(options.Connection.AccessKey) && !string.IsNullOrWhiteSpace(options.Connection.SecretKey)
+			? new AmazonDynamoDBClient(new BasicAWSCredentials(options.Connection.AccessKey, options.Connection.SecretKey), config)
+			: new AmazonDynamoDBClient(config);
 	}
 
 	private static void RegisterBuilderManagedClient(

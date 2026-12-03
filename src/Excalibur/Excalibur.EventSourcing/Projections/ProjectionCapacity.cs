@@ -18,6 +18,7 @@ internal sealed class ProjectionCapacity : IDisposable
 {
     internal static void Register(IServiceCollection services)
     {
+        _ = services.AddMetrics();
         services.TryAddSingleton<ProjectionCapacity>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ProjectionCapacityOptions>, ProjectionCapacityOptionsValidator>());
         _ = services.AddOptions<ProjectionCapacityOptions>().ValidateOnStart();
@@ -32,16 +33,18 @@ internal sealed class ProjectionCapacity : IDisposable
     private readonly int _queueLimit;
     private readonly int _maxResources;
     private readonly ConcurrencyLimiter _processGate;
-    private readonly Meter _meter = new("Excalibur.EventSourcing.ProjectionCapacity");
     private readonly UpDownCounter<long> _waiting;
     private readonly UpDownCounter<long> _active;
     private readonly Counter<long> _rejected;
     private readonly Histogram<double> _waitDuration;
     private volatile bool _disposed;
 
-    public ProjectionCapacity(IOptions<ProjectionCapacityOptions> options)
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+    public ProjectionCapacity(IMeterFactory meterFactory, IOptions<ProjectionCapacityOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(meterFactory);
         var value = options.Value;
         ArgumentOutOfRangeException.ThrowIfLessThan(value.MaxConcurrentOperations, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(value.MaxConcurrentReads, 1);
@@ -57,10 +60,12 @@ internal sealed class ProjectionCapacity : IDisposable
             PermitLimit = value.MaxConcurrentOperations, QueueLimit = _queueLimit,
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
         });
-        _waiting = _meter.CreateUpDownCounter<long>("projection.capacity.waiting", "{operation}");
-        _active = _meter.CreateUpDownCounter<long>("projection.capacity.active", "{operation}");
-        _rejected = _meter.CreateCounter<long>("projection.capacity.rejected", "{operation}");
-        _waitDuration = _meter.CreateHistogram<double>("projection.capacity.wait.duration", "s");
+        // The factory owns the meter and disposes it with the container.
+        var meter = meterFactory.Create("Excalibur.EventSourcing.ProjectionCapacity");
+        _waiting = meter.CreateUpDownCounter<long>("projection.capacity.waiting", "{operation}");
+        _active = meter.CreateUpDownCounter<long>("projection.capacity.active", "{operation}");
+        _rejected = meter.CreateCounter<long>("projection.capacity.rejected", "{operation}");
+        _waitDuration = meter.CreateHistogram<double>("projection.capacity.wait.duration", "s");
     }
 
     internal async ValueTask<string?> ResolveResourceAsync(IServiceProvider store, CancellationToken cancellationToken)
@@ -189,7 +194,6 @@ internal sealed class ProjectionCapacity : IDisposable
                 foreach (var gate in gates) { gate.Dispose(); }
             }
         }
-        _meter.Dispose();
     }
 
     private ConcurrencyLimiter GetGate(string? resource, ProjectionCapacityKind kind)

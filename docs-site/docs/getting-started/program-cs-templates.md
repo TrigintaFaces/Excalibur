@@ -27,7 +27,7 @@ dotnet add package Excalibur.Dispatch
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -64,27 +64,27 @@ public record GetGreetingQuery(string Name) : IDispatchAction<string>;
 public record GreetedEvent(string Name) : IDispatchEvent;
 
 // --- Handlers ---
-public class GreetHandler(IDispatcher dispatcher) : IActionHandler<GreetAction>
+public sealed class GreetHandler(IDispatcher dispatcher) : IActionHandler<GreetAction>
 {
-    public async Task HandleAsync(GreetAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(GreetAction action, IMessageContext context, CancellationToken ct)
     {
         Console.WriteLine($"Hello, {action.Name}!");
-        await dispatcher.DispatchAsync(new GreetedEvent(action.Name), ct);
+        await dispatcher.DispatchAsync(new GreetedEvent(action.Name), context.CreateChildContext(), ct);
     }
 }
 
-public class GetGreetingHandler : IActionHandler<GetGreetingQuery, string>
+public sealed class GetGreetingHandler : IActionHandler<GetGreetingQuery, string>
 {
-    public Task<string> HandleAsync(GetGreetingQuery action, CancellationToken ct)
-        => Task.FromResult($"Hello, {action.Name}!");
+    public ValueTask<string> HandleAsync(GetGreetingQuery action, IMessageContext context, CancellationToken ct)
+        => ValueTask.FromResult($"Hello, {action.Name}!");
 }
 
-public class GreetedEventHandler : IEventHandler<GreetedEvent>
+public sealed class GreetedEventHandler : IEventHandler<GreetedEvent>
 {
-    public Task HandleAsync(GreetedEvent @event, CancellationToken ct)
+    public ValueTask HandleAsync(GreetedEvent @event, IMessageContext context, CancellationToken ct)
     {
         Console.WriteLine($"[Event] {DateTime.UtcNow}: {@event.Name} was greeted");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -123,7 +123,6 @@ One metapackage includes Dispatch + EventSourcing + SqlServer + Hosting.
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 
@@ -184,6 +183,7 @@ public record CounterCreated(Guid CounterId) : DomainEvent;
 public record CounterIncremented(Guid CounterId) : DomainEvent;
 
 // --- Aggregate ---
+[MessageName("CounterAggregate")]
 public class CounterAggregate : AggregateRoot<Guid>
 {
     public int Value { get; private set; }
@@ -205,10 +205,10 @@ public class CounterAggregate : AggregateRoot<Guid>
 }
 
 // --- Handlers ---
-public class CreateCounterHandler(
+public sealed class CreateCounterHandler(
     IEventSourcedRepository<CounterAggregate, Guid> repo) : IActionHandler<CreateCounterAction, Guid>
 {
-    public async Task<Guid> HandleAsync(CreateCounterAction action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateCounterAction action, IMessageContext context, CancellationToken ct)
     {
         var counter = new CounterAggregate(Guid.NewGuid());
         counter.Create();
@@ -217,10 +217,10 @@ public class CreateCounterHandler(
     }
 }
 
-public class IncrementCounterHandler(
+public sealed class IncrementCounterHandler(
     IEventSourcedRepository<CounterAggregate, Guid> repo) : IActionHandler<IncrementCounterAction>
 {
-    public async Task HandleAsync(IncrementCounterAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(IncrementCounterAction action, IMessageContext context, CancellationToken ct)
     {
         var counter = await repo.GetByIdAsync(action.CounterId, ct)
             ?? throw new InvalidOperationException($"Counter {action.CounterId} not found.");
@@ -245,7 +245,7 @@ dotnet add package Excalibur.Dispatch.Resilience.Polly
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -280,22 +280,22 @@ public record ProcessDataAction(string Data) : IDispatchAction;
 public record DataProcessedEvent(string Data) : IDispatchEvent;
 
 // --- Handler ---
-public class ProcessDataHandler(IDispatcher dispatcher) : IActionHandler<ProcessDataAction>
+public sealed class ProcessDataHandler(IDispatcher dispatcher) : IActionHandler<ProcessDataAction>
 {
-    public async Task HandleAsync(ProcessDataAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(ProcessDataAction action, IMessageContext context, CancellationToken ct)
     {
         // Your business logic -- retries and circuit breaking handled by middleware
         Console.WriteLine($"Processing: {action.Data}");
-        await dispatcher.DispatchAsync(new DataProcessedEvent(action.Data), ct);
+        await dispatcher.DispatchAsync(new DataProcessedEvent(action.Data), context.CreateChildContext(), ct);
     }
 }
 
-public class DataProcessedHandler : IEventHandler<DataProcessedEvent>
+public sealed class DataProcessedHandler : IEventHandler<DataProcessedEvent>
 {
-    public Task HandleAsync(DataProcessedEvent @event, CancellationToken ct)
+    public ValueTask HandleAsync(DataProcessedEvent @event, IMessageContext context, CancellationToken ct)
     {
         Console.WriteLine($"[Event] Processed: {@event.Data}");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -313,7 +313,6 @@ dotnet add package Excalibur.Dispatch.SqlServer
 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 
@@ -405,6 +404,7 @@ public class TodoView
 }
 
 // --- Aggregate ---
+[MessageName("TodoAggregate")]
 public class TodoAggregate : AggregateRoot<Guid>
 {
     public string Title { get; private set; } = string.Empty;
@@ -432,10 +432,10 @@ public class TodoAggregate : AggregateRoot<Guid>
 }
 
 // --- Command Handlers ---
-public class CreateTodoHandler(
+public sealed class CreateTodoHandler(
     IEventSourcedRepository<TodoAggregate, Guid> repo) : IActionHandler<CreateTodoAction, Guid>
 {
-    public async Task<Guid> HandleAsync(CreateTodoAction action, CancellationToken ct)
+    public async ValueTask<Guid> HandleAsync(CreateTodoAction action, IMessageContext context, CancellationToken ct)
     {
         var todo = new TodoAggregate(Guid.NewGuid());
         todo.Create(action.Title);
@@ -444,10 +444,10 @@ public class CreateTodoHandler(
     }
 }
 
-public class CompleteTodoHandler(
+public sealed class CompleteTodoHandler(
     IEventSourcedRepository<TodoAggregate, Guid> repo) : IActionHandler<CompleteTodoAction>
 {
-    public async Task HandleAsync(CompleteTodoAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CompleteTodoAction action, IMessageContext context, CancellationToken ct)
     {
         var todo = await repo.GetByIdAsync(action.TodoId, ct)
             ?? throw new InvalidOperationException($"Todo {action.TodoId} not found.");

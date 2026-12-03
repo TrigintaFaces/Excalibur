@@ -111,7 +111,7 @@ public sealed class CreateOrderCommandValidator : AbstractValidator<CreateOrderC
 ```csharp
 public sealed class OrderProcessingSaga : IActionHandler<ProcessOrderCommand>
 {
-    public async Task HandleAsync(ProcessOrderCommand action, CancellationToken ct)
+    public async ValueTask HandleAsync(ProcessOrderCommand action, IMessageContext context, CancellationToken ct)
     {
         var state = new SagaState();
 

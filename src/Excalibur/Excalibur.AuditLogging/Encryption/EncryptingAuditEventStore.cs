@@ -29,12 +29,18 @@ namespace Excalibur.AuditLogging.Encryption;
 /// Fields that are <see langword="null"/> or empty are not encrypted.
 /// </para>
 /// <para>
-/// <b>An encrypted field is not searchable, and this decorator says so rather than answering nothing.</b>
-/// The cipher beneath is randomized authenticated encryption, so two records holding the same actor id
-/// hold different ciphertext, and a server-side <c>=</c> against the caller's plaintext matches no row.
-/// A query naming such a field is therefore refused with <see cref="NotSupportedException"/> naming the
-/// field — never served as an empty result set, which an operator would read as "this actor did nothing"
-/// when the records are present and merely unmatchable.
+/// <b>An encrypted field is not searchable unless the store keeps an index for it, and this decorator says
+/// so rather than answering nothing.</b> The cipher beneath is randomized authenticated encryption, so two
+/// records holding the same value hold different ciphertext, and a server-side <c>=</c> against the caller's
+/// plaintext matches no row. A query naming such a field is therefore refused with
+/// <see cref="NotSupportedException"/> naming the field — never served as an empty result set, which an
+/// operator would read as "this actor did nothing" when the records are present and merely unmatchable.
+/// </para>
+/// <para>
+/// The SQL Server and Postgres audit stores keep an actor index: a keyed HMAC-SHA256 of the plaintext actor
+/// id, per tenant, in its own column. Over those stores the decorator hands the store the plaintext actor
+/// with the encrypted record, and an <see cref="AuditQuery.ActorId"/> filter is served through the index.
+/// The index reveals which rows share an actor within a tenant, never which actor.
 /// </para>
 /// <para>
 /// The choice is per field and belongs to the consumer, the same shape a database engine offers when it
@@ -45,8 +51,11 @@ namespace Excalibur.AuditLogging.Encryption;
 /// filter; leaving it on keeps the field unreadable at rest at the cost of not being able to filter on it.
 /// </para>
 /// </remarks>
-public sealed class EncryptingAuditEventStore : IAuditStore
+public sealed class EncryptingAuditEventStore : IAuditStore, Excalibur.Dispatch.IStoreDecorator
 {
+	/// <inheritdoc />
+	object Excalibur.Dispatch.IStoreDecorator.InnerStore => _inner;
+
 	/// <summary>
 	/// Every <see cref="AuditQuery"/> term this decorator can render unservable, paired with the option
 	/// that decides it and the option's name for the message.
@@ -72,18 +81,28 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 	private readonly IAuditStore _inner;
 	private readonly IEncryptionProvider _encryption;
 	private readonly AuditEncryptionOptions _options;
+	private readonly Excalibur.Dispatch.ITenantContext _tenantContext;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="EncryptingAuditEventStore"/> class.
+	/// Initializes a new instance of the <see cref="EncryptingAuditEventStore"/> class that encrypts an event naming
+	/// no tenant under the ambient tenant, the same tenant the inner store records it under.
 	/// </summary>
+	/// <remarks>
+	/// The context is required, because the tenant is part of the associated data: it must be the context the inner
+	/// store resolves, so a value is encrypted under the tenant its row is recorded under. Pass the container's
+	/// <see cref="Excalibur.Dispatch.ITenantContext"/>; a single-tenant host has the framework default.
+	/// </remarks>
 	/// <param name="inner">The inner audit store to delegate to.</param>
 	/// <param name="encryption">The encryption provider.</param>
 	/// <param name="options">The encryption options controlling which fields are encrypted.</param>
+	/// <param name="tenantContext">The tenant context the inner store resolves.</param>
 	public EncryptingAuditEventStore(
 		IAuditStore inner,
 		IEncryptionProvider encryption,
-		IOptions<AuditEncryptionOptions> options)
+		IOptions<AuditEncryptionOptions> options,
+		Excalibur.Dispatch.ITenantContext tenantContext)
 	{
+		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
 		_encryption = encryption ?? throw new ArgumentNullException(nameof(encryption));
 		ArgumentNullException.ThrowIfNull(options);
@@ -104,6 +123,13 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
 
+		// Re-indexing behind encryption must decrypt each actor id first, so the maintenance capability is this
+		// decorator's own, not the store's (which would index the ciphertext).
+		if (serviceType == typeof(IAuditActorIndexMaintenance) && _options.EncryptActorId && ActorIndexedStore is { } indexed)
+		{
+			return new AuditActorReindexer(indexed, ReadActorForIndexAsync);
+		}
+
 		return _inner.GetService(serviceType);
 	}
 
@@ -112,7 +138,25 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 	{
 		ArgumentNullException.ThrowIfNull(auditEvent);
 
+		// The tenant is in the associated data, so it must be the one the row will carry. A tenanted store records an
+		// event that names no tenant under the ambient one; encrypting it under "no tenant" would make every field
+		// this decorator wrote fail authentication on the way back out.
+		var ambient = Excalibur.Dispatch.TenantScope.FromContext(_tenantContext).TenantId;
+		if (string.IsNullOrWhiteSpace(auditEvent.TenantId)
+			&& !string.Equals(ambient, Excalibur.Dispatch.TenantScope.UntenantedSentinel, StringComparison.Ordinal))
+		{
+			auditEvent = auditEvent with { TenantId = ambient };
+		}
+
 		var encrypted = await EncryptFieldsAsync(auditEvent, cancellationToken).ConfigureAwait(false);
+
+		// A store that keeps an actor index is handed the plaintext actor beside the encrypted record, so the index
+		// is computed from the value a lookup will name rather than from ciphertext that differs on every write.
+		if (_options.EncryptActorId && ActorIndexedStore is { } indexed)
+		{
+			return await indexed.StoreAsync(encrypted, auditEvent.ActorId, cancellationToken).ConfigureAwait(false);
+		}
+
 		return await _inner.StoreAsync(encrypted, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -134,23 +178,30 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 	/// cannot be served and would otherwise return an empty result set indistinguishable from "no such
 	/// events". See the remarks on <see cref="EncryptingAuditEventStore"/>.
 	/// </exception>
-	public async Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
+	public async Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken)
 	{
 		EnsureEveryFilterIsServable(query);
+		await EnsureActorLookupIsCompleteAsync(query, cancellationToken).ConfigureAwait(false);
 
-		var results = await _inner.QueryAsync(query, cancellationToken).ConfigureAwait(false);
-		if (results.Count == 0)
+		var page = await _inner.QueryAsync(query, cancellationToken).ConfigureAwait(false);
+
+		// RETURN THE PAGE, NOT AN EMPTY LIST. An empty page may still carry a continuation token -- the
+		// inner store may have examined a stretch of its range holding nothing it could return -- so
+		// substituting a fresh empty result here would drop the token and end the caller's enumeration
+		// early. There is nothing to decrypt, which is not the same as nothing to say.
+		if (page.Records.Count == 0)
 		{
-			return results;
+			return page;
 		}
 
-		var decrypted = new List<AuditEvent>(results.Count);
-		foreach (var evt in results)
+		var decrypted = new List<AuditEvent>(page.Records.Count);
+		foreach (var evt in page.Records)
 		{
 			decrypted.Add(await DecryptFieldsAsync(evt, cancellationToken).ConfigureAwait(false));
 		}
 
-		return decrypted;
+		// `with` rather than a new page: the token is this enumeration's and must survive decryption.
+		return page with { Records = decrypted };
 	}
 
 	/// <inheritdoc />
@@ -159,11 +210,12 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 	/// answer wrongly: an unservable filter would report zero, and a zero carries no hint that anything
 	/// was withheld.
 	/// </exception>
-	public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken)
+	public async Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken)
 	{
 		EnsureEveryFilterIsServable(query);
+		await EnsureActorLookupIsCompleteAsync(query, cancellationToken).ConfigureAwait(false);
 
-		return _inner.CountAsync(query, cancellationToken);
+		return await _inner.CountAsync(query, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc />
@@ -211,6 +263,13 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 				continue;
 			}
 
+			// An actor filter over a store that keeps the actor index is served through that index, by the
+			// plaintext the caller supplied.
+			if (string.Equals(field, nameof(AuditQuery.ActorId), StringComparison.Ordinal) && ActorIndexedStore is not null)
+			{
+				continue;
+			}
+
 			throw new NotSupportedException(
 				$"The audit store cannot filter by '{field}' because that field is encrypted at rest. "
 				+ "Encryption here is randomized, so two records holding the same value hold different "
@@ -221,6 +280,63 @@ public sealed class EncryptingAuditEventStore : IAuditStore
 				+ "encrypted.");
 		}
 	}
+
+	/// <summary>
+	/// Refuses an actor lookup over an encrypted actor id while a record in scope carries no actor index: such a
+	/// record holds ciphertext and no index, so neither branch of the lookup can match it, and the answer would
+	/// silently omit it.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">A record in scope has not been indexed.</exception>
+	private async Task EnsureActorLookupIsCompleteAsync(AuditQuery query, CancellationToken cancellationToken)
+	{
+		if (!_options.EncryptActorId || string.IsNullOrEmpty(query.ActorId) || ActorIndexedStore is not { } indexed)
+		{
+			return;
+		}
+
+		if (await indexed.HasUnindexedActorsAsync(cancellationToken).ConfigureAwait(false))
+		{
+			throw new InvalidOperationException(
+				"The audit store cannot answer a lookup by actor yet: it holds records written before the actor index "
+				+ "existed, and because their actor id is encrypted they cannot be matched. Answering would omit them "
+				+ "without saying so. Index them once with auditStore.GetService(typeof(IAuditActorIndexMaintenance)) "
+				+ $"and {nameof(IAuditActorIndexMaintenance.ReindexActorsAsync)}, then retry.");
+		}
+	}
+
+	/// <summary>
+	/// Reads a stored record's actor id in the clear for indexing: decrypted when it is an encryption envelope,
+	/// as stored when it is not (a record written before encryption was enabled).
+	/// </summary>
+	private async ValueTask<string> ReadActorForIndexAsync(AuditEvent stored, CancellationToken cancellationToken)
+	{
+		EncryptedData? envelope = null;
+		try
+		{
+			var json = Encoding.UTF8.GetString(Convert.FromBase64String(stored.ActorId));
+			envelope = JsonSerializer.Deserialize(json, AuditEncryptionJsonContext.Default.EncryptedData);
+		}
+		catch (FormatException)
+		{
+		}
+		catch (JsonException)
+		{
+		}
+
+		if (envelope is null)
+		{
+			return stored.ActorId;
+		}
+
+		// An envelope that does not decrypt is an error, never a plaintext to index.
+		var context = new EncryptionContext { TenantId = stored.TenantId, Purpose = _options.EncryptionPurpose };
+		var plaintext = await _encryption.DecryptAsync(envelope, context, cancellationToken).ConfigureAwait(false);
+		return Encoding.UTF8.GetString(plaintext);
+	}
+
+	/// <summary>Gets the actor-indexing capability of the store chain beneath, or <see langword="null"/>.</summary>
+	private IAuditActorIndexedStore? ActorIndexedStore =>
+		_inner.GetService(typeof(IAuditActorIndexedStore)) as IAuditActorIndexedStore;
 
 	private async Task<AuditEvent> EncryptFieldsAsync(AuditEvent auditEvent, CancellationToken cancellationToken)
 	{

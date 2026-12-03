@@ -6,21 +6,21 @@ This sample demonstrates **event sourcing with SQL Server** using the Excalibur 
 
 1. **SQL Server Event Store** - Dapper-based event persistence
 2. **Connection Factory Pattern** - Configurable connection creation
-3. **Schema Scripts** - Database schema for events, snapshots, outbox
+3. **Schema Scripts** - Canonical provider provisioning without duplicate DDL
 4. **Aggregate Lifecycle** - Create, modify, save, and reload aggregates
 5. **Health Checks** - SQL Server health monitoring integration
 
 ## Prerequisites
 
 - Docker Desktop (for SQL Server container)
-- .NET 9.0 SDK
+- .NET 10 SDK (use the repository global.json)
 
 ## Quick Start
 
 ### 1. Start SQL Server
 
 ```bash
-cd samples/09-advanced/SqlServerEventStore
+cd samples/09-advanced/persistence-patterns/SqlServerEventStore
 docker-compose up -d
 ```
 
@@ -39,16 +39,16 @@ docker exec -i sqlserver-eventstore /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P 'YourStrong@Passw0rd' -C \
   -Q "CREATE DATABASE EventStore"
 
-# Run the schema script
-docker exec -i sqlserver-eventstore /opt/mssql-tools18/bin/sqlcmd \
+# Run the schema script from the canonical scripts working directory
+docker exec -i -w /canonical sqlserver-eventstore /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P 'YourStrong@Passw0rd' -C \
-  -d EventStore -i /scripts/create-schema.sql
+  -d EventStore -b -i /scripts/create-schema.sql
 ```
 
 ### 3. Run the Sample
 
 ```bash
-dotnet run
+dotnet run -p:BuildExamplesAndTests=true
 ```
 
 ### 4. Clean Up
@@ -58,87 +58,31 @@ docker-compose down      # Stop container
 docker-compose down -v   # Stop and remove data
 ```
 
-## Database Schema
+## Database schema and acceptance checks
 
-The sample uses these tables in the `dbo` schema (default, configurable via `SqlServerEventSourcingOptions`):
+`sql/create-schema.sql` is a SQLCMD driver for canonical provider scripts 001–004 and 006 mounted read-only
+at `/canonical` by Compose. It contains no copied table definitions. Use a fresh database. The creation scripts are not rerunnable: they fail if their tables already
+exist and do not upgrade older keys or add missing append-witness columns to existing tables.
 
-### Events Table
+For an existing SQL Server outside this Compose deployment, change the command working directory to
+`src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts`, then use `sqlcmd -b -i <absolute path to this sample/sql/create-schema.sql>`.
+SQLCMD resolves the included filenames relative to that working directory.
+See the [provider scripts](../../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts) for event,
+snapshot, cursor, checkpoint, projection and operation-receipt definitions. Outbox provisioning is a
+separate package and is not needed by this sample. Script 005 is a per-projection template and is
+not executed: this sample has no SQL projections. For a configured SQL projection, provision its
+named table with `SqlServerProjectionSchema.CreateTableScript(configuredTableName)`.
 
-```sql
-CREATE TABLE [dbo].[EventStoreEvents] (
-    [Position]       BIGINT                NOT NULL,
-    [EventId]        NVARCHAR(255)         NOT NULL,
-    [AggregateId]    NVARCHAR(255)         NOT NULL,
-    [AggregateType]  NVARCHAR(255)         NOT NULL,
-    [EventType]      NVARCHAR(255)         NOT NULL,
-    -- Nullable: GDPR erasure tombstones an event by setting EventData to NULL.
-    [EventData]      VARBINARY(MAX)        NULL,
-    [Metadata]       VARBINARY(MAX)        NULL,
-    [Version]        BIGINT                NOT NULL,
-    [Timestamp]      DATETIMEOFFSET        NOT NULL,
-    -- Set when the payload has been moved to cold storage; the row and its position stay.
-    [ArchivedAt]      DATETIMEOFFSET NULL,
-    -- Tenant discriminator: a component of the stream uniqueness key, so two tenants holding the same
-    -- aggregate identifier occupy separate rows instead of colliding. NOT NULL and no default — the store
-    -- writes a concrete term on every insert (the resolved tenant, or the '__untenanted__' sentinel when no
-    -- tenant context is established), so an untenanted event is a named partition, never a NULL. Omitting the
-    -- value must fail the INSERT, not silently land in a shared partition. The event store's read/erase paths
-    -- bind this column unconditionally, so a range operation is never un-tenant-bound.
-    [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2         NOT NULL
-        CONSTRAINT [DF_EventStoreEvents_TenantId] DEFAULT '__untenanted__',
+The application has a 60-second deadline and exits after its checks. It verifies committed save
+versions/session tokens, aggregate rehydration, contiguous replay, exact ordered-batch retry after
+an intervening append, and refusal of a different batch that merely shares the original final event.
+A failed check produces a nonzero exit; successful execution reports `PASS`. Aggregate/save versions
+count applied events (4, then 6, then 8 here); the raw event stream uses zero-based versions.
 
-    CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
-    CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
-);
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'EventStoreEventsPosition')
-BEGIN
-    -- The global position counter. Its row lock is released only at COMMIT and its increment rolls
-    -- back with the transaction, so the committed positions are always a contiguous prefix and a
-    -- subscriber may treat the highest position it has seen as a high-water mark.
-    CREATE TABLE [dbo].[EventStoreEventsPosition] (
-        [Id]    TINYINT NOT NULL CONSTRAINT [PK_EventStoreEventsPosition] PRIMARY KEY,
-        [Value] BIGINT  NOT NULL,
-        CONSTRAINT [CK_EventStoreEventsPosition_Singleton] CHECK ([Id] = 1)
-    );
-
-    -- Seeded from the table's own high-water mark: Position is the PRIMARY KEY, so a counter seeded
-    -- at 0 against a table that already holds events would reissue existing values.
-    INSERT INTO [dbo].[EventStoreEventsPosition] ([Id], [Value])
-    SELECT 1, ISNULL((SELECT MAX([Position]) FROM [dbo].[EventStoreEvents]), 0);
-END
-GO
-
-```
-
-> **Migrating an existing table:** backfill legacy rows with an absent/NULL tenant to the `'__untenanted__'`
-> sentinel *before* applying the `NOT NULL` constraint — otherwise those rows become unreadable, because the
-> store's tenant-bound reads match the sentinel, not NULL.
-
-### Snapshots Table
-
-```sql
-CREATE TABLE [dbo].[EventStoreSnapshots] (
-    [SnapshotId]     NVARCHAR(255)         NOT NULL,
-    [AggregateId]    NVARCHAR(255)         NOT NULL,
-    [AggregateType]  NVARCHAR(255)         NOT NULL,
-    [Version]        BIGINT                NOT NULL,
-    [Data]           VARBINARY(MAX)        NOT NULL,
-    [CreatedAt]      DATETIMEOFFSET        NOT NULL,
-    [Metadata]       VARBINARY(MAX)        NULL,
-    -- Part of the primary key so two tenants holding the same aggregate identifier occupy
-    -- separate rows instead of overwriting one another. NOT NULL and no default:
-    -- SQL Server forbids a nullable column in a PRIMARY KEY, and the reserved '__untenanted__'
-    -- sentinel is the single-tenant value the store writes explicitly — never NULL, never an empty
-    -- string — so omitting it must fail the INSERT, not silently land in that partition.
-    [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2         NOT NULL,
-
-    CONSTRAINT [PK_EventStoreSnapshots] PRIMARY KEY CLUSTERED ([AggregateId], [AggregateType], [TenantId])
-);
-```
-
-### Outbox Table
-
-The unified outbox table (`dbo.OutboxMessages`) is managed by `Excalibur.Outbox.SqlServer` and registered separately via `services.AddExcalibur(x => x.AddOutbox(...))` (the canonical builder path). It is not part of the event store schema.
+Keep original event IDs, batch order and expected version when reconciling an uncertain append.
+`AlreadyCommitted` identifies an existing append; it does not append again. `Unknown` does not prove
+rollback and must not cause a regenerated/rebased operation. These checks cover the documented sample
+scenarios, not every provider or every ES02 operation/content/incarnation guarantee.
 
 ## Configuration
 
@@ -227,7 +171,7 @@ Reconstructed state from 4 events:
 1. **Connection Pooling** - SQL Server ADO.NET handles this automatically
 2. **Schema Isolation** - Use the `eventsourcing` schema to avoid conflicts
 3. **Health Checks** - Enable health checks for production monitoring
-4. **Optimistic Concurrency** - The `(StreamId, Version)` unique constraint prevents conflicts
+4. **Optimistic Concurrency** - The tenant-qualified stream/version unique key enforces optimistic concurrency
 5. **Index Strategy** - The schema includes indexes for common query patterns
 
 ## Troubleshooting

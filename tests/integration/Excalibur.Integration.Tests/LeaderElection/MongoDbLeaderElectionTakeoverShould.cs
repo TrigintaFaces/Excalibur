@@ -74,7 +74,7 @@ public sealed class MongoDbLeaderElectionTakeoverShould : IClassFixture<MongoDbC
 			LeaseDuration = TimeSpan.FromSeconds(leaseSeconds),
 			RenewInterval = TimeSpan.FromSeconds(renewSeconds),
 			RetryInterval = TimeSpan.FromSeconds(1),
-			GracePeriod = TimeSpan.Zero,
+			GracePeriod = TimeSpan.FromMilliseconds(500),
 			EnableHealthChecks = false,
 		});
 		return new MongoDbLeaderElection(

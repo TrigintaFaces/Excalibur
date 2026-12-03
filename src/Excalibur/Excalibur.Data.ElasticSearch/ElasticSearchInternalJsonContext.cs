@@ -22,6 +22,7 @@ namespace Excalibur.Data.ElasticSearch;
 /// </remarks>
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(SchemaMigrationResult))]
 [JsonSerializable(typeof(SecureElasticsearchAuthenticationProvider.OAuth2TokenResponse))]
 internal sealed partial class ElasticSearchInternalJsonContext : JsonSerializerContext;

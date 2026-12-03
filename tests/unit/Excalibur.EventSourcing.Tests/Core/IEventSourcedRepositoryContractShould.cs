@@ -16,13 +16,14 @@ public sealed class IEventSourcedRepositoryContractShould
 	private static readonly Type GenericInterfaceType = typeof(IEventSourcedRepository<,>);
 
 	[Fact]
-	public void Have_Exactly_Five_Methods()
+	public void Have_Exactly_Four_Methods()
 	{
 		// Act
 		var methods = GenericInterfaceType.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
 
-		// Assert — CQRS write-side: GetByIdAsync, SaveAsync (2), ExistsAsync, DeleteAsync
-		methods.Length.ShouldBe(5, $"IEventSourcedRepository should have exactly 5 methods, but found: {string.Join(", ", methods.Select(m => m.Name))}");
+		// Assert — CQRS write-side: GetByIdAsync, SaveAsync (2), ExistsAsync. No DeleteAsync: an event-sourced
+		// stream has no generic delete, and a member that always throws is not part of an honest contract.
+		methods.Length.ShouldBe(4, $"IEventSourcedRepository should have exactly 4 methods, but found: {string.Join(", ", methods.Select(m => m.Name))}");
 	}
 
 	[Fact]
@@ -48,10 +49,10 @@ public sealed class IEventSourcedRepositoryContractShould
 	}
 
 	[Fact]
-	public void Contain_DeleteAsync()
+	public void Not_Contain_DeleteAsync()
 	{
 		var methods = GenericInterfaceType.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-		methods.ShouldContain(m => m.Name == "DeleteAsync", "DeleteAsync must be in the interface");
+		methods.ShouldNotContain(m => m.Name == "DeleteAsync", "an always-throwing DeleteAsync must not be on the interface");
 	}
 
 	[Fact]

@@ -43,19 +43,20 @@ Add the `[AutoRegister]` attribute to classes you want automatically registered:
 
 ```csharp
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Delivery;
 using Microsoft.Extensions.DependencyInjection;
 
 // Basic usage - registers as Transient by default
 [AutoRegister]
-public class OrderHandler : IDispatchHandler<CreateOrderCommand>
+public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
-    public Task<IMessageResult> HandleAsync(
+    public ValueTask HandleAsync(
         CreateOrderCommand message,
         IMessageContext context,
         CancellationToken ct)
     {
         // Handle the command
-        return Task.FromResult(MessageResult.Success());
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -132,7 +133,7 @@ public class MultiImplementation : IReader, IWriter { }
 ```csharp
 // Command handler (Scoped is appropriate for request-scoped handlers)
 [AutoRegister]
-public class CreateOrderHandler : IDispatchHandler<CreateOrderCommand>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 {
     private readonly IOrderRepository _repository;
 
@@ -141,14 +142,13 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderCommand>
         _repository = repository;
     }
 
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderCommand command,
         IMessageContext context,
         CancellationToken ct)
     {
         var order = Order.Create(command.CustomerId, command.Items);
         await _repository.SaveAsync(order, ct);
-        return MessageResult.Success();
     }
 }
 ```
@@ -231,7 +231,7 @@ public static class GeneratedServiceCollectionExtensions
     public static IServiceCollection AddGeneratedServices(this IServiceCollection services)
     {
         services.AddScoped<MyApp.Services.OrderHandler>();
-        services.AddScoped<MyApp.Services.IDispatchHandler<CreateOrderCommand>, MyApp.Services.OrderHandler>();
+        services.AddScoped<Excalibur.Dispatch.IActionHandler<MyApp.Services.CreateOrderCommand>, MyApp.Services.OrderHandler>();
         services.AddSingleton<MyApp.Services.CacheService>();
         services.AddSingleton<MyApp.Services.ICacheService, MyApp.Services.CacheService>();
 

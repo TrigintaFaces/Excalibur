@@ -73,6 +73,21 @@ public sealed class RbacAuditStoreConformanceTests : AuditStoreConformanceTestKi
 
 	public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
+	/// <summary>A second instance over the same records: another decorator over another inner store, on the same table.</summary>
+	protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => CreateStore();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations_Test() =>
+		VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified_Test() =>
+		VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange_Test() =>
+		VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange();
+
 	/// <inheritdoc />
 	protected override IAuditStore CreateStore() =>
 		Wrap(new TestTenantContext(TenantScope.UntenantedSentinel), AuditLogRole.Administrator);
@@ -109,7 +124,7 @@ public sealed class RbacAuditStoreConformanceTests : AuditStoreConformanceTestKi
 	{
 		var store = Wrap(new TestTenantContext(TenantScope.UntenantedSentinel), AuditLogRole.Administrator);
 
-		var results = await store.QueryAsync(new AuditQuery(), CancellationToken.None).ConfigureAwait(false);
+		var results = (await store.QueryAsync(new AuditQuery(), CancellationToken.None).ConfigureAwait(false)).Records;
 
 		results.ShouldNotBeNull();
 	}
@@ -162,7 +177,11 @@ public sealed class RbacAuditStoreConformanceTests : AuditStoreConformanceTestKi
 	public Task QueryAsync_ByEventType_ShouldFilter_Test() => QueryAsync_ByEventType_ShouldFilter();
 
 	[Fact]
-	public Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults_Test() => QueryAsync_Pagination_ShouldRespectSkipAndMaxResults();
+	public Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce_Test() => QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce();
+
+	[Fact]
+	public Task QueryAsync_TiedTimestamps_ShouldOrderTotally_Test() =>
+		QueryAsync_TiedTimestamps_ShouldOrderTotally();
 
 	[Fact]
 	public Task QueryAsync_ScopedToATenant_ShouldStillReturnThatTenantsOwnEvents_Test() => QueryAsync_ScopedToATenant_ShouldStillReturnThatTenantsOwnEvents();
@@ -221,7 +240,7 @@ public sealed class RbacAuditStoreConformanceTests : AuditStoreConformanceTestKi
 
 		var inner = new PostgresAuditStore(
 			Microsoft.Extensions.Options.Options.Create(options),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			tenantContext,
 			EnabledTestLogger.Create<PostgresAuditStore>());
 
@@ -323,6 +342,8 @@ public sealed class RbacAuditStoreConformanceTests : AuditStoreConformanceTestKi
 				outcome                 INT          NOT NULL,
 				timestamp               TIMESTAMPTZ  NOT NULL,
 				actor_id                TEXT         NOT NULL,
+				actor_id_hash           BYTEA,
+				actor_id_hash_key_id    TEXT,
 				actor_type              VARCHAR(50),
 				resource_id             VARCHAR(256),
 				resource_type           VARCHAR(100),

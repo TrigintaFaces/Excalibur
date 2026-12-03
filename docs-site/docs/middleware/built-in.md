@@ -198,7 +198,7 @@ public record ManageUsersAction(...) : IDispatchAction;
 
 // Allow anonymous bypass
 [AllowAnonymous]
-public record GetPublicDataQuery(...) : IDispatchQuery<PublicData>;
+public record GetPublicDataQuery(...) : IDispatchAction<PublicData>;
 ```
 
 #### Custom Authorization Requirements
@@ -261,7 +261,23 @@ For grant-based and activity-driven authorization using `[RequirePermission]` at
 
 ### Dispatch Core Authorization
 
-The core `Excalibur.Dispatch.Middleware.AuthorizationMiddleware` provides config-based authorization using `IMessageContext`. It does not read `[Authorize]` attributes.
+The core `AuthorizationMiddleware` (`UseAuthorization()`) delegates every decision to an `IAuthorizationService` you implement. It does not read `[Authorize]` attributes, and Excalibur.Dispatch ships no implementation of the service: if `UseAuthorization()` is called without one registered, the host refuses to start and names the missing service. The same applies to `UseAuthentication()` and `IAuthenticationService`. If you want a ready-made decision engine, use the A3 integration (`AddExcaliburAuthorization()`) or the ASP.NET Core bridge (`UseAspNetCoreAuthorization()`) instead.
+
+The service receives the authenticated `ClaimsPrincipal` an authentication step stored in the context. Identity is taken only from that principal. Context items such as `UserId`, `Roles` or `claim:*` are never read for authorization, because inbound transport metadata is copied into the context as items and a publisher could otherwise choose the identity it is authorized as. With no authenticated principal, the message is denied unless `AllowAnonymousAccess` is set.
+
+```csharp
+public sealed class OrderAuthorizationService : IAuthorizationService
+{
+    public Task<AuthorizationResult> AuthorizeAsync(
+        IDispatchMessage message, IMessageContext context, ClaimsPrincipal principal, CancellationToken cancellationToken)
+        => Task.FromResult(principal.IsInRole("OrderWriter")
+            ? AuthorizationResult.Success()
+            : AuthorizationResult.Failure("OrderWriter role required"));
+}
+
+services.AddSingleton<IAuthorizationService, OrderAuthorizationService>();
+services.AddDispatch(dispatch => dispatch.UseAuthentication().UseAuthorization());
+```
 
 ### Co-Existence
 
@@ -391,13 +407,25 @@ services.AddOpenTelemetry()
 
 ### Trace Attributes
 
+The dispatch span follows the [OpenTelemetry messaging semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/)
+(attribute names as of semantic conventions v1.45.0). It is named `process {MessageType}` — the dispatcher
+does not know the transport entity, so the message type stands in for the destination — and the attributes
+a sampler can use are supplied when the span starts.
+
 | Attribute | Description |
 |-----------|-------------|
+| `messaging.system.name` | `excalibur.dispatch` |
+| `messaging.operation.name` / `messaging.operation.type` | `process` |
+| `messaging.message.id` | Message ID (only when `IncludeSensitiveData` is enabled) |
 | `message.type` | Message class name |
-| `message.id` | Unique message ID |
+| `message.kind` | `Action`, `Event`, `Document` or `Message` |
 | `handler.type` | Handler class name |
-| `dispatch.operation` | Operation type (handle, publish, middleware) |
 | `middleware.type` | Middleware class name (for middleware spans) |
+
+A message that arrives with a W3C `traceparent` — on the message context, or as a `traceparent`/`tracestate`
+header item a transport copied into it — gets exactly one `Consumer` span that continues the producer's trace.
+Transport producer spans are named `send {destination}`, and a transport batch receive is one `receive {source}`
+span that links to the creation context of each message it returned.
 
 ## Rate Limiting Middleware
 
@@ -415,9 +443,72 @@ services.AddDispatch(dispatch =>
 ```csharp
 services.Configure<RateLimitingOptions>(options =>
 {
-    options.PermitLimit = 100;
-    options.Window = TimeSpan.FromSeconds(10);
-    options.QueueLimit = 50;
+    // Applies across every message, whatever its type or tenant.
+    options.GlobalLimit = new RateLimitOptions
+    {
+        Algorithm = RateLimitAlgorithm.TokenBucket,
+        TokenLimit = 1000,
+        TokensPerPeriod = 1000,
+        ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+    };
+
+    // Applies to each partition that has no entry in MessageTypeLimits.
+    options.DefaultLimit = new RateLimitOptions
+    {
+        Algorithm = RateLimitAlgorithm.FixedWindow,
+        PermitLimit = 100,
+        Window = TimeSpan.FromSeconds(10),
+    };
+
+    // Keyed by the message class name.
+    options.MessageTypeLimits["PlaceOrderCommand"] = new RateLimitOptions
+    {
+        Algorithm = RateLimitAlgorithm.FixedWindow,
+        PermitLimit = 20,
+        Window = TimeSpan.FromSeconds(10),
+    };
+});
+```
+
+### How limits are applied
+
+Each throttled message takes exactly one permit from the global limiter and one from its own partition.
+If either refuses, the message is rejected with `RateLimitExceededException` and the permit it did obtain
+is returned.
+
+| `EnablePerTenantLimiting` | Tenant on the context | Partition |
+|---|---|---|
+| `true` (default) | yes | tenant **and** message type |
+| `true` (default) | no | message type |
+| `false` | either | message type |
+
+A partition's limit is the `MessageTypeLimits` entry for its message type, or `DefaultLimit` when there is
+none. With per-tenant limiting on, every tenant therefore gets that budget separately for each message
+type; a tenant does not have one budget shared across all of its message types.
+
+The tenant is read from the context's identity feature (`context.GetTenantId()`), which
+`TenantIdentityMiddleware` and the context initializer populate. A value placed only in
+`context.Items["TenantId"]` is not used for throttling.
+
+A partition's limiter is created the first time its key is seen and released once it has been idle with
+its full budget, so the number of distinct tenants does not grow memory without bound.
+
+### Partitioning by user, API key or client IP
+
+This is the framework's only rate-limiting middleware. To charge a message to something other than its tenant and message type, set `PartitionKeySelector`, the way ASP.NET Core's rate limiter takes a partitioner. `RateLimitPartitionKeys` provides `Tenant`, `User`, `ApiKey` (SHA-256 hashed, so the credential never becomes a partition name), `ClientIp` and `FirstOf(...)`. A selected partition is the whole key and its limit comes from `PartitionLimits`, falling back to `DefaultLimit`; a message for which the selector returns `null` is charged to the default tenant-and-type partition.
+
+```csharp
+services.Configure<RateLimitingOptions>(options =>
+{
+    options.PartitionKeySelector = RateLimitPartitionKeys.FirstOf(
+        RateLimitPartitionKeys.User, RateLimitPartitionKeys.ApiKey, RateLimitPartitionKeys.ClientIp);
+    options.PartitionLimits["user:batch-importer"] = new RateLimitOptions
+    {
+        Algorithm = RateLimitAlgorithm.TokenBucket,
+        TokenLimit = 1000,
+        TokensPerPeriod = 1000,
+        ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+    };
 });
 ```
 
@@ -532,6 +623,11 @@ public record GetProductQuery(string ProductId) : IDispatchAction<Product>;
 public record GetUserPreferencesQuery(string UserId) : IDispatchAction<UserPreferences>;
 ```
 
+Only a successful result is cached. A result whose `Succeeded` is `false` reaches the caller unchanged and
+is never stored, whatever the attribute or `ShouldCache` says, so the next call runs the handler again. This
+matters most for a value-type response: a failed `IDispatchAction<decimal>` carries `0m`, and caching it
+would serve that zero as a success for the whole expiration.
+
 ### Interface-Based Caching
 
 For more control, implement `ICacheable<TResult>`:
@@ -566,6 +662,12 @@ public record UpdateProductAction(string ProductId, string Name)
 
 The `CacheInvalidationMiddleware` automatically invalidates caches when these messages are processed.
 
+**Tags reach every user; keys reach one.** A cached entry's storage key combines the logical key with the
+tenant and user of the dispatch that read it, so the same `"product:42"` is stored once per reader. A key
+returned from `GetCacheKeysToInvalidate` is combined with the tenant and user of the dispatch doing the
+invalidating, so it removes that one reader's entry and leaves everyone else's until it expires. When data
+changes for everyone, tag the cached entries (`GetCacheTags`) and invalidate the tag.
+
 ## Transaction Middleware
 
 Wraps downstream handlers in a transaction scope for atomic commit/rollback:
@@ -573,11 +675,11 @@ Wraps downstream handlers in a transaction scope for atomic commit/rollback:
 ```csharp
 services.AddDispatch(dispatch =>
 {
-    dispatch.UseTransaction(); // Registers TransactionMiddleware
+    dispatch.UseTransaction(); // Adds TransactionMiddleware and the TransactionScope-based transaction service
 });
 ```
 
-Ensures that all state changes within the handler execute atomically -- if any step fails, the entire transaction is rolled back.
+Ensures that all state changes within the handler execute atomically -- if any step fails, the entire transaction is rolled back. The transaction is a `System.Transactions.TransactionScope` that flows across `await`, so a connection the handler opens enlists in it when its ADO.NET provider supports ambient transactions (`Microsoft.Data.SqlClient` and `Npgsql` both do by default). Register your own `ITransactionService` to replace it. See [Transactions](../patterns/transactions.md).
 
 :::tip Pipeline Order
 
@@ -601,7 +703,7 @@ services.AddDispatch(dispatch =>
 });
 ```
 
-Calling `UseOutbox()` states that this host stages, so it **requires an `IOutboxStore`**: register one for your provider alongside this call, or the host refuses to start and names the registration it is missing. Staging does **not** happen on its own. The default pipeline seats no middleware at all, so a host needs both halves: an `IOutboxStore` registered for its provider, and the staging stage present on the pipeline the message dispatches through — either `UseOutbox()`, or `pipeline.Use<OutboxStagingMiddleware>()` if you want the stage without the startup check and the cascade step. A handler that writes to the outbox with no staging stage fails at dispatch and the error names both halves; it does not drop the write.
+Calling `UseOutbox()` states that this host stages, so it **requires an `IOutboxStore`**: register one for your provider alongside this call, or the host refuses to start and names the registration it is missing. Staging does **not** happen on its own. The default pipeline seats no middleware at all, so a host needs both halves: an `IOutboxStore` registered for its provider, and the staging stage present on the pipeline the message dispatches through — either `UseOutbox()`, or `pipeline.Use<OutboxStagingMiddleware>()` if you want the stage without the startup check and the cascade step. A host that registers an outbox store and a handler whose constructor takes `IOutboxWriter`, but seats no staging stage on any pipeline, refuses to start and names the handler. An outbox written only by event-sourcing repositories needs no stage and starts normally. A writer the startup check cannot see (one resolved from the container at run time, or a handler registered through a factory) still fails at dispatch with an error naming both halves; the write is never dropped.
 
 Messages are persisted to the outbox store within the current transaction and delivered asynchronously by a background processor.
 
@@ -695,9 +797,9 @@ services.AddDispatch(dispatch =>
 });
 ```
 
-:::tip Pipeline Order
+:::tip Tenant claims and authentication
 
-Place after authentication but before authorization, so tenant context is available for tenant-scoped authorization policies:
+Middleware runs in stage order, not registration order: tenant resolution runs in `PreProcessing`, before `UseAuthentication()` in `Authentication`, and both run before authorization. When an authenticated principal carries a `tenant_id` or `tid` claim, that claim binds the tenant whichever step established the principal. A tenant asserted by the header or by `ITenantAware` that contradicts the claim is refused with `UnauthorizedAccessException`; a tenant that was only the configured default is replaced by the claim for the rest of the pipeline.
 
 ```csharp
 dispatch.UseAuthentication()
@@ -842,6 +944,42 @@ services.AddDispatch(dispatch =>
     dispatch.UseContractVersioning(); // Registers ContractVersionCheckMiddleware
 });
 ```
+
+### Where a message's version comes from
+
+The middleware takes the first of these that answers, in this order:
+
+| Order | Source | Works on a trimmed or Native AOT host |
+|---|---|---|
+| 1 | The version header on the message context (`X-Message-Version` by default) | Yes |
+| 2 | `IVersionedMessage.Version` on the message | Yes |
+| 3 | `[ContractVersion("...")]` on the message type | Yes |
+| 4 | A reader declared with `ContractVersionCheckOptions.ReadVersionFrom<TMessage>` | Yes |
+| 5 | A public property named `Version` or `ContractVersion`, found by reflection | **Not reliably** |
+
+The version found is handed to your `IContractVersionService` together with `SupportedVersions`.
+
+Source 5 depends on property metadata, and a trimmed or Native AOT publish does not keep that metadata for a
+message type unless something else happens to root it (listing the type in a source-generated
+`JsonSerializerContext` is one such thing). Where the metadata is gone the lookup finds nothing and the message
+is treated as carrying no version: with `RequireExplicitVersions` at its default of `false` it reaches the
+handler without a compatibility check. On a host without dynamic code the middleware logs one warning per
+process (event id 31304) the first time a message yields no version and has no such property visible.
+
+If a message type states its version in a property, declare a reader for it. A reader is ordinary compiled
+code, so it behaves the same on every host:
+
+```csharp
+services.Configure<ContractVersionCheckOptions>(options =>
+{
+    options.SupportedVersions = ["1.0", "1.1"];
+    options.ReadVersionFrom<OrderPlaced>(message => message.Version);
+});
+```
+
+A reader applies to the exact message type it is declared for, not to derived types, and a later declaration
+for the same type replaces the earlier one. To refuse any event whose version cannot be found, on any host, set
+`RequireExplicitVersions = true`.
 
 ## Audit Logging Middleware
 

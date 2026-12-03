@@ -13,6 +13,8 @@ Excalibur.Saga.Abstractions.ClaimedSagaTimeout.Timeout.get -> Excalibur.Saga.Abs
 Excalibur.Saga.Abstractions.ClaimedSagaTimeout.Timeout.init -> void
 Excalibur.Saga.Abstractions.ISagaTimeout<TMessage>
 Excalibur.Saga.Abstractions.ISagaTimeout<TMessage>.HandleTimeoutAsync(TMessage message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Saga.Abstractions.ISagaTimeoutClaimRenewal
+Excalibur.Saga.Abstractions.ISagaTimeoutClaimRenewal.TryRenewClaimAsync(Excalibur.Saga.Abstractions.ClaimedSagaTimeout! claim, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Saga.Abstractions.ISagaTimeoutFailureStore
 Excalibur.Saga.Abstractions.ISagaTimeoutFailureStore.GetHeldFailuresAsync(string! tenantId, string? sagaId, int pageSize, string? cursor, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Saga.Abstractions.SagaTimeoutHoldPage!>
 Excalibur.Saga.Abstractions.ISagaTimeoutFailureStore.HoldsSurviveProcessRestart.get -> bool
@@ -96,6 +98,9 @@ Excalibur.Saga.Abstractions.SagaTimeoutHoldToken.Value.get -> string!
 Excalibur.Saga.Abstractions.SagaTimeoutRetirementOutcome
 Excalibur.Saga.Abstractions.SagaTimeoutRetirementOutcome.Retired = 0 -> Excalibur.Saga.Abstractions.SagaTimeoutRetirementOutcome
 Excalibur.Saga.Abstractions.SagaTimeoutRetirementOutcome.Superseded = 1 -> Excalibur.Saga.Abstractions.SagaTimeoutRetirementOutcome
+Excalibur.Saga.Attributes.SagaCompensationAttribute
+Excalibur.Saga.Attributes.SagaCompensationAttribute.ForStep.get -> string!
+Excalibur.Saga.Attributes.SagaCompensationAttribute.SagaCompensationAttribute(string! forStep) -> void
 Excalibur.Saga.Attributes.SagaStepAttribute
 Excalibur.Saga.Attributes.SagaStepAttribute.Order.get -> int
 Excalibur.Saga.Attributes.SagaStepAttribute.Order.set -> void
@@ -125,6 +130,7 @@ Excalibur.Saga.Orchestration.SagaBase<TSagaState>.RecordPendingCompensation(stri
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.RegisterCompensation(string! stepName, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! compensate) -> void
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.RequestTimeoutAsync<TTimeout>(System.TimeSpan delay, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.RequestTimeoutAsync<TTimeout>(System.TimeSpan delay, TTimeout? timeoutData, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Excalibur.Saga.Orchestration.SagaBase<TSagaState>.RunStepsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Saga.Orchestration.SagaStepsOutcome>!
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.SagaBase(TSagaState! initialState, Excalibur.Dispatch.IDispatcher! dispatcher, Microsoft.Extensions.Logging.ILogger! logger) -> void
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.SendCommandAsync<TCommand>(TCommand command, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Saga.Orchestration.SagaBase<TSagaState>.State.get -> TSagaState!
@@ -143,10 +149,17 @@ Excalibur.Saga.Orchestration.SagaHandlingMiddleware.InvokeAsync(Excalibur.Dispat
 Excalibur.Saga.Orchestration.SagaHandlingMiddleware.SagaHandlingMiddleware(Excalibur.Dispatch.Messaging.ISagaCoordinator! coordinator, Microsoft.Extensions.Logging.ILogger<Excalibur.Saga.Orchestration.SagaHandlingMiddleware!>! logger) -> void
 Excalibur.Saga.Orchestration.SagaHandlingMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
 Excalibur.Saga.Orchestration.SagaRegistry
+Excalibur.Saga.Orchestration.SagaStepDeclarations
+Excalibur.Saga.Orchestration.SagaStepDeclarations.Add(string! stepName, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! execute, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>? compensate, System.TimeSpan timeout) -> void
+Excalibur.Saga.Orchestration.SagaStepsOutcome
+Excalibur.Saga.Orchestration.SagaStepsOutcome.Compensated = 1 -> Excalibur.Saga.Orchestration.SagaStepsOutcome
+Excalibur.Saga.Orchestration.SagaStepsOutcome.Completed = 0 -> Excalibur.Saga.Orchestration.SagaStepsOutcome
 Excalibur.Saga.SagaActivitySource
 Excalibur.Saga.SagaOptions
 Excalibur.Saga.SagaOptions.CleanupInterval.get -> System.TimeSpan
 Excalibur.Saga.SagaOptions.CleanupInterval.set -> void
+Excalibur.Saga.SagaOptions.CompletedSagaDedupWindow.get -> System.TimeSpan
+Excalibur.Saga.SagaOptions.CompletedSagaDedupWindow.set -> void
 Excalibur.Saga.SagaOptions.DefaultTimeout.get -> System.TimeSpan
 Excalibur.Saga.SagaOptions.DefaultTimeout.set -> void
 Excalibur.Saga.SagaOptions.EnableAutomaticCleanup.get -> bool
@@ -164,6 +177,8 @@ Excalibur.Saga.SagaOptionsValidator
 Excalibur.Saga.SagaOptionsValidator.SagaOptionsValidator() -> void
 Excalibur.Saga.SagaOptionsValidator.Validate(string? name, Excalibur.Saga.SagaOptions! options) -> Microsoft.Extensions.Options.ValidateOptionsResult!
 Excalibur.Saga.SagaTimeoutOptions
+Excalibur.Saga.SagaTimeoutOptions.AllowVolatileTimeoutStore.get -> bool
+Excalibur.Saga.SagaTimeoutOptions.AllowVolatileTimeoutStore.set -> void
 Excalibur.Saga.SagaTimeoutOptions.BatchSize.get -> int
 Excalibur.Saga.SagaTimeoutOptions.BatchSize.set -> void
 Excalibur.Saga.SagaTimeoutOptions.EnableVerboseLogging.get -> bool
@@ -268,4 +283,5 @@ static Microsoft.Extensions.DependencyInjection.SagaTimeoutServiceCollectionExte
 static Microsoft.Extensions.DependencyInjection.SagaTimeoutServiceCollectionExtensions.AddSagaTimeoutDelivery(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.SagaTimeoutOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SagaTimeoutServiceCollectionExtensions.AddSagaTimeoutDeliveryService(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SagaTimeoutServiceCollectionExtensions.AddSagaTimeoutDeliveryService(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.SagaTimeoutOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+virtual Excalibur.Saga.Orchestration.SagaBase<TSagaState>.DeclareSteps(Excalibur.Saga.Orchestration.SagaStepDeclarations! steps) -> void
 virtual Excalibur.Saga.Orchestration.SagaBase<TSagaState>.SerializeTimeoutData<T>(T data) -> byte[]!

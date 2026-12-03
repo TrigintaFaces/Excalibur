@@ -6,6 +6,7 @@
     <Description>MongoDB Change Streams Change Data Capture (CDC) implementation for Excalibur.</Description>
     <PackageTags>excalibur;cdc;change-data-capture;mongodb;change-streams</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.MongoDB.Tests" />
@@ -38,4 +39,8 @@
     <InternalsVisibleTo Include="Excalibur.Data.MongoDB.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Excalibur.Cdc.Tests" />
+  </ItemGroup>
+
 </Project>

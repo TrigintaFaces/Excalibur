@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // ============================================================================
 // QuickDemo - Interactive Event Dispatch Demo
@@ -94,28 +94,28 @@ namespace QuickDemo
 	/// <summary>
 	/// Handles order placement events.
 	/// </summary>
-	public class OrderHandler : IEventHandler<OrderPlacedEvent>
+	public sealed class OrderHandler : IEventHandler<OrderPlacedEvent>
 	{
 		/// <inheritdoc />
-		public Task HandleAsync(OrderPlacedEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OrderPlacedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(eventMessage);
 			Console.WriteLine($"[OrderHandler] Order placed: {eventMessage.OrderId:N} for ${eventMessage.Amount}");
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	/// <summary>
 	/// Handles shipping events.
 	/// </summary>
-	public class ShippingHandler : IEventHandler<OrderShippedEvent>
+	public sealed class ShippingHandler : IEventHandler<OrderShippedEvent>
 	{
 		/// <inheritdoc />
-		public Task HandleAsync(OrderShippedEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OrderShippedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(eventMessage);
 			Console.WriteLine($"[ShippingHandler] Order shipped: {eventMessage.OrderId:N} at {eventMessage.ShippedAt:HH:mm:ss}");
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

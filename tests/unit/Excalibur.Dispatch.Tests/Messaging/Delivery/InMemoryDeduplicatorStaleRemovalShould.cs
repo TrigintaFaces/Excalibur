@@ -45,12 +45,12 @@ public sealed class InMemoryDeduplicatorStaleRemovalShould : IDisposable
 	private static readonly TimeSpan AlreadyExpiring = TimeSpan.FromTicks(1);
 	private static readonly TimeSpan LongEnoughToStayClaimed = TimeSpan.FromMinutes(5);
 
-	private readonly InMemoryDeduplicator _deduplicator = new(
+	private readonly InMemoryDeduplicator _deduplicator = new InMemoryDeduplicator(
 		Microsoft.Extensions.Options.Options.Create(new InMemoryDeduplicatorOptions
 		{
 			EnableAutomaticCleanup = false,
 			MaxEntries = 0,
-		}),
+		}), new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 		NullLogger<InMemoryDeduplicator>.Instance);
 
 	public void Dispose() => _deduplicator.Dispose();

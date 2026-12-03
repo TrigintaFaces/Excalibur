@@ -77,9 +77,7 @@ public sealed class CosmosDbEventStoreConformanceShould : EventStoreConformanceT
 	/// <c>DatabaseName</c> is load-bearing: the builder writes it onto the options and the store opens that
 	/// database, so this suite runs against the database the fixture names rather than a hardcoded one.
 	/// </remarks>
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 	{
 		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseCosmosDb(cosmos =>
 			_ = cosmos
@@ -87,24 +85,11 @@ public sealed class CosmosDbEventStoreConformanceShould : EventStoreConformanceT
 				.DatabaseName(_fixture.DatabaseName)
 				.ContainerName(_containerName))));
 
-		// The Cosmos builder exposes no resolver method, so the consumer surface is the options type the
-		// registration reads. Configure runs after the registration above and never touches this property
-		// itself, so setting it here is order-independent.
-		_ = services.Configure<CosmosDbEventStoreOptions>(
-			options => options.EventTypeInfoResolver = eventTypeInfoResolver);
 	}
 
-	/// <summary>
-	/// An event type the configured resolver does not declare is refused by throwing, and nothing is
-	/// written.
-	/// </summary>
-	[Fact]
-	public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() =>
-		AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
-
 	/// <inheritdoc />
-	/// <remarks>Cosmos DB caps a transactional batch at 100 operations and offers no larger atomic primitive.</remarks>
-	protected override int? AtomicAppendLimit => 100;
+	/// <remarks>Cosmos DB caps a transactional batch at 100 operations; one operation atomically advances the head.</remarks>
+	protected override int? AtomicAppendLimit => 99;
 
 	/// <summary>SAFETY: an append above this provider's atomic limit is refused whole rather than committed in pieces.</summary>
 	[Fact]
@@ -206,6 +191,11 @@ public sealed class CosmosDbEventStoreConformanceShould : EventStoreConformanceT
 	[Fact]
 	public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() =>
 		LoadAsync_ExistingStream_ShouldReturnAllEvents();
+
+	/// <summary>One event, one story: a load reports exactly the global position the append reported for each event, or none on both.</summary>
+	[Fact]
+	public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() =>
+		LoadAsync_ShouldReportThePositionTheAppendReported();
 
 	/// <summary>Events read back in strictly ascending version order - replay depends on it.</summary>
 	[Fact]

@@ -119,7 +119,7 @@ public sealed class OutboxUnrecognisedOutcomeShould
 			options,
 			new OutcomeReportingStore(outcome),
 			new DispatchJsonSerializer(),
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			log,
 			envelopeDeserializer: null,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

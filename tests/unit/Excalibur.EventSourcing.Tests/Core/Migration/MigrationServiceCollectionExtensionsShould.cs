@@ -38,19 +38,15 @@ public sealed class MigrationServiceCollectionExtensionsShould
 	}
 
 	[Fact]
-	public void RegisterMigrationOptions()
+	public void RegisterNoOptionsForASingleMigratorExecution()
 	{
-		// Arrange
+		// The migrator takes its settings per call; a container-wide instance would be a second, unread source.
 		var services = new ServiceCollection();
 
-		// Act
 		services.AddEventSourcingMigration();
 
-		// Assert
-		var provider = services.BuildServiceProvider();
-		var options = provider.GetRequiredService<IOptions<MigrationOptions>>();
-		options.Value.ShouldNotBeNull();
-		options.Value.BatchSize.ShouldBe(500);
+		services.ShouldNotContain(d => d.ServiceType == typeof(IValidateOptions<MigrationOptions>));
+		services.ShouldNotContain(d => d.ServiceType == typeof(IConfigureOptions<MigrationOptions>));
 	}
 
 	[Fact]

@@ -26,6 +26,8 @@ public static class ObservabilityMetricsServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
+		// DispatchMetrics takes its meter from IMeterFactory; AddMetrics registers it idempotently.
+		_ = services.AddMetrics();
 		services.TryAddSingleton<DispatchMetrics>();
 		services.TryAddSingleton<IDispatchMetrics>(static provider => provider.GetRequiredService<DispatchMetrics>());
 		_ = services.AddOptions<ObservabilityOptions>()

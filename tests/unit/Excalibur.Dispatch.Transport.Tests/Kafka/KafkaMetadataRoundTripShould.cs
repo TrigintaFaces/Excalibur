@@ -138,8 +138,24 @@ public sealed class KafkaMetadataRoundTripShould : IAsyncDisposable
         received.Count.ShouldBe(1);
         var msg = received[0];
 
-        // When no message-id header, receiver falls back to Key or receipt handle
-        msg.Id.ShouldBe("key-no-headers");
+        // NO message-id header is the whole point of this arm, so the receiver falls back. It must
+        // NOT fall back to the partition key: that is the entity id by Kafka convention, shared by
+        // every message for that entity, and this property is documented as identifying A MESSAGE.
+        // The fallback is the receipt handle, which is distinct per record. Asserted as the PROPERTY
+        // rather than as the literal, so a change of handle format does not redden this arm while a
+        // regression to the key does.
+        msg.Id.ShouldNotBe(
+            "key-no-headers",
+            "the Id must never be the partition key. Two distinct messages sharing a key would then "
+            + "carry the same identifier, which is what this property promises cannot happen.");
+        msg.Id.ShouldNotBeNullOrEmpty(
+            "a message with no header still needs an identifier, or a consumer correlating a log line "
+            + "to a delivery has nothing to correlate on.");
+        // The fallback is expected to derive from the record's own position, which names the topic. If
+        // this stops holding, the fallback changed and the new one owes its own injectivity argument.
+        // No custom message: Shouldly's ShouldStartWith takes a Case as its second argument, not a
+        // string, so passing one binds the wrong overload and fails to compile.
+        msg.Id.ShouldStartWith("round-trip-topic");
         msg.CorrelationId.ShouldBeNull();
         msg.ContentType.ShouldBeNull();
         msg.MessageType.ShouldBeNull();

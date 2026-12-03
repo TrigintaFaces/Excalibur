@@ -35,7 +35,7 @@ public sealed class TenantIdentityMiddlewareShould
 
 	private TenantIdentityMiddleware CreateMiddleware(TenantIdentityOptions options)
 	{
-		return new TenantIdentityMiddleware(MsOptions.Create(options), NullTelemetrySanitizer.Instance, _logger);
+		return new TenantIdentityMiddleware(MsOptions.Create(options), MsOptions.Create(new TenantContextOptions()), NullTelemetrySanitizer.Instance, _logger);
 	}
 
 	private static DispatchRequestDelegate CreateSuccessDelegate()
@@ -50,7 +50,7 @@ public sealed class TenantIdentityMiddlewareShould
 	{
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new TenantIdentityMiddleware(null!, NullTelemetrySanitizer.Instance, _logger));
+			new TenantIdentityMiddleware(null!, MsOptions.Create(new TenantContextOptions()), NullTelemetrySanitizer.Instance, _logger));
 	}
 
 	[Fact]
@@ -61,7 +61,7 @@ public sealed class TenantIdentityMiddlewareShould
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new TenantIdentityMiddleware(options, NullTelemetrySanitizer.Instance, null!));
+			new TenantIdentityMiddleware(options, MsOptions.Create(new TenantContextOptions()), NullTelemetrySanitizer.Instance, null!));
 	}
 
 	#endregion
@@ -674,9 +674,9 @@ public sealed class TenantIdentityMiddlewareShould
 	#region Test Message Types
 
 	/// <summary>
-	/// Test message that has a TenantId property for extraction.
+	/// Test message that declares its tenant through ITenantAware.
 	/// </summary>
-	private sealed class TenantAwareMessage : IDispatchMessage
+	private sealed class TenantAwareMessage : IDispatchMessage, ITenantAware
 	{
 		public string TenantId { get; set; } = string.Empty;
 	}

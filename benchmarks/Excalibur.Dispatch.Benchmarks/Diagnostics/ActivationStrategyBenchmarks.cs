@@ -146,10 +146,10 @@ public class ActivationStrategyBenchmarks
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(DiagnosticCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(DiagnosticCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action.Value;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

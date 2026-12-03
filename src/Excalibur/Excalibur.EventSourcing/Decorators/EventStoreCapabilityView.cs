@@ -43,7 +43,7 @@ public abstract class EventStoreCapabilityView(IEventStore outer) : IEventStore
 	public ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken) =>
 		Outer.AppendAsync(aggregateId, aggregateType, events, expectedVersion, cancellationToken);

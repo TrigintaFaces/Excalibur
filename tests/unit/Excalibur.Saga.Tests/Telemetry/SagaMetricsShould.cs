@@ -9,6 +9,7 @@ namespace Excalibur.Saga.Tests.Telemetry;
 /// Unit tests for <see cref="SagaMetrics"/>.
 /// Verifies metrics recording and active saga tracking.
 /// </summary>
+[Collection("SagaActiveGauge")]
 [Trait("Category", "Unit")]
 [Trait("Component", "Saga")]
 public sealed class SagaMetricsShould : IDisposable

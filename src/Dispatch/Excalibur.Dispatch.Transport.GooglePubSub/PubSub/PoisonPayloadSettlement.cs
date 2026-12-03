@@ -5,8 +5,9 @@
 namespace Excalibur.Dispatch.Transport.Google;
 
 /// <summary>
-/// The single, shared decision for how an unprocessable (oversized) poison payload is settled on both
-/// Pub/Sub receive surfaces (streaming subscriber and pull receiver), so the two cannot diverge.
+/// The single, shared decision for how a message that must not be redelivered — an unprocessable
+/// (oversized) payload, or one a handler rejected without requeue — is settled on both Pub/Sub receive
+/// surfaces (streaming subscriber and pull receiver), so the two cannot diverge.
 /// </summary>
 /// <remarks>
 /// A poison payload can never be processed. How it is settled depends on whether a native dead-letter

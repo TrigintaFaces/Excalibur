@@ -166,9 +166,11 @@ public class TransactionCdcHandler : IDataChangeHandler
     private readonly IIdentityMapStore _identityMap;
     private readonly IEventSourcedRepository<Transaction, Guid> _repo;
 
-    public async Task HandleAsync(DataChange change, CancellationToken ct)
+    public string[] TableNames => ["dbo_Transactions"];
+
+    public async Task HandleAsync(DataChangeEvent change, CancellationToken ct)
     {
-        var legacyTxnId = change.GetValue<string>("TransactionId");
+        var legacyTxnId = change.GetNewValue<string>("TransactionId");
         var legacyAccountKey = CompositeKey.Create(
             "ClientNo", change.GetValue<string>("ClientNo"),
             "AccountNo", change.GetValue<string>("AccountNo"));

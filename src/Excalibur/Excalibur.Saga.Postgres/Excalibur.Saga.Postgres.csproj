@@ -48,5 +48,7 @@
     <!-- Shipped schema: a consumer cannot obtain this DDL unless it is packed, and the
          framework does not auto-create tables. Glob matches where the .sql actually lives. -->
     <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+    <!-- Also embedded, so AddPostgresMigrator applies the schema without the consumer copying it. -->
+    <EmbeddedResource Include="Scripts\*.sql" LogicalName="Excalibur.Saga.Postgres.Schema.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

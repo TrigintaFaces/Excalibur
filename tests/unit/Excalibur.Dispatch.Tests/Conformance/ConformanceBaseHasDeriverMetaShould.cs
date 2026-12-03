@@ -73,7 +73,8 @@ public sealed class ConformanceBaseHasDeriverMetaShould
 			// A deriver line: "class Foo : BaseName" or ": BaseName<...>" (possibly followed by more
 			// interfaces). Exclude the abstract base declaration itself and any abstract intermediate.
 			var deriverDecl = new Regex(
-				$@"\bclass\s+\w+\s*(?:<[^>]*>)?\s*:\s*(?:[^/\n]*,\s*)?{Regex.Escape(baseName)}\b",
+				// The optional "(...)" admits a primary constructor between the name and the base list.
+				$@"\bclass\s+\w+\s*(?:<[^>]*>)?\s*(?:\([^)]*\))?\s*:\s*(?:[^/\n]*,\s*)?{Regex.Escape(baseName)}\b",
 				RegexOptions.Compiled);
 
 			var hasConcreteDeriver = fileTexts.Values.Any(text =>

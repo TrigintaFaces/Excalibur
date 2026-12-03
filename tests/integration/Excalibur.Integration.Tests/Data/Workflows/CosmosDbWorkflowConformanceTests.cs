@@ -59,7 +59,12 @@ public sealed class CosmosDbWorkflowConformanceTests
             CreateContainerIfNotExists = true,
         });
 
-        return new CosmosDbEventStore(_fixture.Client, options, NullLogger<CosmosDbEventStore>.Instance, UntenantedContext.Instance);
+        // SingleTenantTestContext, matching the SqlServer, Postgres and MongoDb derivations AND the tenant the
+        // host resolves: AddWorkflows -> AddDefaultTenantContext yields TenantDefaults.DefaultTenantId, not the
+        // untenanted sentinel. The stream reader refuses a tenant outside the store's scope, so the untenanted
+        // context made every replay throw UnauthorizedAccessException.
+        return new CosmosDbEventStore(_fixture.Client, options, NullLogger<CosmosDbEventStore>.Instance,
+            SingleTenantTestContext.Instance);
     }
 
     /// <inheritdoc/>

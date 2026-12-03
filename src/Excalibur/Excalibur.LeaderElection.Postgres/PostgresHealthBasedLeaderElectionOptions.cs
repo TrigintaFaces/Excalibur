@@ -33,6 +33,10 @@ public sealed class PostgresHealthBasedLeaderElectionOptions
 	/// <summary>
 	/// Gets or sets a value indicating whether the leader should step down when unhealthy.
 	/// </summary>
+	/// <remarks>
+	/// When enabled, a leader that reports itself unhealthy releases leadership and stops competing until it next
+	/// reports healthy. A candidate that is not the leader when it reports unhealthy keeps competing.
+	/// </remarks>
 	/// <value>Defaults to <see langword="true"/>.</value>
 	public bool StepDownWhenUnhealthy { get; set; } = true;
 

@@ -13,6 +13,8 @@ Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.ExpiresAt.get 
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.ExpiresAt.init -> void
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.ExpiryPolicy.get -> Excalibur.A3.Governance.AccessReviews.AccessReviewExpiryPolicy
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.ExpiryPolicy.init -> void
+Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.Items.get -> System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.AccessReviews.AccessReviewItem!>!
+Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.Items.init -> void
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.Scope.get -> Excalibur.A3.Governance.AccessReviews.AccessReviewScope!
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.Scope.init -> void
 Excalibur.A3.Governance.AccessReviews.AccessReviewCampaignSummary.StartsAt.get -> System.DateTimeOffset
@@ -371,7 +373,7 @@ Excalibur.A3.Governance.Reporting.IReportFormatter.ContentType.get -> string!
 Excalibur.A3.Governance.Reporting.IReportFormatter.FormatAsync(Excalibur.A3.Governance.Reporting.EntitlementSnapshot! snapshot, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<byte[]!>!
 Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator
 Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator.EvaluateCurrentAsync(string! userId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>!>!
-Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator.EvaluateHypotheticalAsync(string! userId, string! proposedScope, string! proposedGrantType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>!>!
+Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator.EvaluateHypotheticalAsync(string! userId, System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant!>! proposedGrants, string? replacedGrantType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>!>!
 Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator.GetService(System.Type! serviceType) -> object?
 Excalibur.A3.Governance.SeparationOfDuties.ISoDPolicyStore
 Excalibur.A3.Governance.SeparationOfDuties.ISoDPolicyStore.DeletePolicyAsync(string! policyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -393,6 +395,7 @@ Excalibur.A3.Governance.SeparationOfDuties.SoDConflict.Severity.init -> void
 Excalibur.A3.Governance.SeparationOfDuties.SoDConflict.SoDConflict(string! PolicyId, string! UserId, string! ConflictingItem1, string! ConflictingItem2, System.DateTimeOffset DetectedAt, Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity Severity) -> void
 Excalibur.A3.Governance.SeparationOfDuties.SoDConflict.UserId.get -> string!
 Excalibur.A3.Governance.SeparationOfDuties.SoDConflict.UserId.init -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDEvaluatorExtensions
 Excalibur.A3.Governance.SeparationOfDuties.SoDOptions
 Excalibur.A3.Governance.SeparationOfDuties.SoDOptions.DetectiveScanInterval.get -> System.TimeSpan
 Excalibur.A3.Governance.SeparationOfDuties.SoDOptions.DetectiveScanInterval.set -> void
@@ -424,7 +427,22 @@ Excalibur.A3.Governance.SeparationOfDuties.SoDPolicy.TenantId.init -> void
 Excalibur.A3.Governance.SeparationOfDuties.SoDPolicyScope
 Excalibur.A3.Governance.SeparationOfDuties.SoDPolicyScope.Activity = 1 -> Excalibur.A3.Governance.SeparationOfDuties.SoDPolicyScope
 Excalibur.A3.Governance.SeparationOfDuties.SoDPolicyScope.Role = 0 -> Excalibur.A3.Governance.SeparationOfDuties.SoDPolicyScope
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.GrantType.get -> string!
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.GrantType.init -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.Scope.get -> string!
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.Scope.init -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.SoDProposedGrant(string! Scope, string! GrantType, string? TenantId) -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.TenantId.get -> string?
+Excalibur.A3.Governance.SeparationOfDuties.SoDProposedGrant.TenantId.init -> void
 Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity
 Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity.Critical = 2 -> Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity
 Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity.Violation = 1 -> Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity
 Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity.Warning = 0 -> Excalibur.A3.Governance.SeparationOfDuties.SoDSeverity
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException.Conflicts.get -> System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>!
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException.SoDViolationException() -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException.SoDViolationException(string! message) -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException.SoDViolationException(string! message, System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>! conflicts) -> void
+Excalibur.A3.Governance.SeparationOfDuties.SoDViolationException.SoDViolationException(string! message, System.Exception! innerException) -> void
+static Excalibur.A3.Governance.SeparationOfDuties.SoDEvaluatorExtensions.EvaluateHypotheticalAsync(this Excalibur.A3.Governance.SeparationOfDuties.ISoDEvaluator! evaluator, string! userId, string! proposedScope, string! proposedGrantType, string? proposedTenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.A3.Governance.SeparationOfDuties.SoDConflict!>!>!

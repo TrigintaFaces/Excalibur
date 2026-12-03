@@ -25,13 +25,9 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 /// more than one event, that was the ordinary path, not a corner of it.
 /// </para>
 /// <para>
-/// The collision is CONSTRUCTED rather than raced, because a race decided by emulator timing proves
-/// nothing on the run where it does not happen. A document is planted on the contested identifier and
-/// left out of the version sequence, so it collides with the batch exactly as a concurrent writer's
-/// document would while the version probe still reports the stream where the caller expects it -- which
-/// is what puts the append past its pre-check and into the batch. The second arm then races the same
-/// path for real and reports what it observed either way, since a race that did not occur is not
-/// evidence and must not be presented as any.
+/// The first case plants an occupied identifier without a version. This is malformed storage,
+/// not proof of a concurrent append: the atomic batch must fail without inventing a changed
+/// stream version. The second case races actual writers and verifies the measured conflict.
 /// </para>
 /// </remarks>
 [Collection(CosmosDbEventStoreTestCollection.CollectionName)]
@@ -79,7 +75,7 @@ public sealed class CosmosDbEventStoreBatchConflictClassificationShould
 	}
 
 	[Fact]
-	public async Task ReportABatchedLostRaceAsAConcurrencyConflict_NotAsAnOpaqueFailure()
+	public async Task RejectAMalformedOccupiedSlotWithoutInventingAVersionConflict()
 	{
 		await using var store = CreateStore();
 		var eventStore = (IEventStore)store;
@@ -116,9 +112,14 @@ public sealed class CosmosDbEventStoreBatchConflictClassificationShould
 			CancellationToken.None).ConfigureAwait(false);
 
 		loser.Success.ShouldBeFalse("the contested identifier was already taken");
-		loser.IsConcurrencyConflict.ShouldBeTrue(
-			"a batch refused on the contested identifier is a lost race; reported as an opaque failure, the "
-			+ "caller's reload-and-retry policy never fires and an ordinary outcome surfaces as an error");
+        loser.Outcome.ShouldBe(AppendOutcome.Failed,
+            "a malformed item did not advance the stream version; atomic rejection is not a lost version precondition");
+        loser.IsConcurrencyConflict.ShouldBeFalse();
+        (await store.GetCurrentVersionAsync(aggregateId, AggregateType,
+            new Excalibur.Data.CloudNative.PartitionKey(streamId), CancellationToken.None)).ShouldBe(0);
+        var suffix = await container.ReadItemStreamAsync(streamId + ":2", new Microsoft.Azure.Cosmos.PartitionKey(streamId));
+        using (suffix) { suffix.StatusCode.ShouldBe(System.Net.HttpStatusCode.NotFound, "the rejected atomic batch must not leave its suffix"); }
+
 	}
 
 	[Fact]

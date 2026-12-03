@@ -9,6 +9,7 @@ using Excalibur.Dispatch.Transport.RabbitMQ;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 
 namespace Excalibur.Dispatch.Transport.Tests.RabbitMQ;
 
@@ -144,6 +145,82 @@ public sealed class RabbitMqTransportSubscriberShould : IAsyncDisposable
 				global: false,
 				cancellationToken: A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
+	}
+
+	[Fact]
+	public async Task End_the_subscription_with_an_error_when_the_broker_closes_the_channel()
+	{
+		// The subscription used to park on an infinite delay, so a channel the broker closed left it neither
+		// returning nor throwing: deliveries stopped and nothing reported it, and a reconnect decorator, which
+		// restarts a subscription when it ends, could not tell.
+		var channel = A.Fake<IChannel>();
+		AsyncEventHandler<ShutdownEventArgs>? shutdown = null;
+		A.CallTo(channel).Where(call => call.Method.Name == "add_ChannelShutdownAsync")
+			.Invokes(call => shutdown = call.GetArgument<AsyncEventHandler<ShutdownEventArgs>>(0));
+		var consuming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		_ = A.CallTo(() => channel.BasicConsumeAsync(
+				A<string>._, A<bool>._, A<string>._, A<bool>._, A<bool>._,
+				A<IDictionary<string, object?>>._, A<IAsyncBasicConsumer>._, A<CancellationToken>._))
+			.Invokes(() => consuming.TrySetResult())
+			.Returns(Task.FromResult("consumer-tag"));
+		await using var sut = new RabbitMqTransportSubscriber(
+			channel, TestSource, TestQueueName, NullLogger<RabbitMqTransportSubscriber>.Instance);
+		using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+		var run = sut.SubscribeAsync(static (_, _) => Task.FromResult(MessageAction.Acknowledge), stop.Token);
+		await consuming.Task.WaitAsync(TimeSpan.FromSeconds(10));
+		shutdown.ShouldNotBeNull("the subscription watches its channel");
+		await shutdown(channel, new ShutdownEventArgs(ShutdownInitiator.Peer, 404, "NOT_FOUND - no queue 'orders-queue'"));
+
+		var error = await Should.ThrowAsync<InvalidOperationException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+		error.Message.ShouldContain("NOT_FOUND");
+	}
+
+	[Fact]
+	public async Task Leave_a_connection_loss_to_automatic_recovery()
+	{
+		// A connection loss also shuts the channel down, and automatic recovery (on by default) reopens it and the
+		// consumer. Ending the subscription there would defeat that, so it keeps running until cancelled.
+		var channel = A.Fake<IChannel>();
+		AsyncEventHandler<ShutdownEventArgs>? shutdown = null;
+		A.CallTo(channel).Where(call => call.Method.Name == "add_ChannelShutdownAsync")
+			.Invokes(call => shutdown = call.GetArgument<AsyncEventHandler<ShutdownEventArgs>>(0));
+		var consuming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		_ = A.CallTo(() => channel.BasicConsumeAsync(
+				A<string>._, A<bool>._, A<string>._, A<bool>._, A<bool>._,
+				A<IDictionary<string, object?>>._, A<IAsyncBasicConsumer>._, A<CancellationToken>._))
+			.Invokes(() => consuming.TrySetResult())
+			.Returns(Task.FromResult("consumer-tag"));
+		await using var sut = new RabbitMqTransportSubscriber(
+			channel, TestSource, TestQueueName, NullLogger<RabbitMqTransportSubscriber>.Instance);
+		using var stop = new CancellationTokenSource();
+
+		var run = sut.SubscribeAsync(static (_, _) => Task.FromResult(MessageAction.Acknowledge), stop.Token);
+		await consuming.Task.WaitAsync(TimeSpan.FromSeconds(10));
+		await shutdown!(channel, new ShutdownEventArgs(ShutdownInitiator.Library, 541, "End of stream"));
+		await Task.Delay(200);
+
+		run.IsCompleted.ShouldBeFalse("the subscription waits for automatic recovery instead of ending");
+		await stop.CancelAsync();
+		await run.WaitAsync(TimeSpan.FromSeconds(10));
+	}
+
+	[Fact]
+	public async Task Return_normally_when_the_subscription_is_cancelled()
+	{
+		// LIVENESS partner: stopping the subscription closes nothing in error.
+		var channel = A.Fake<IChannel>();
+		using var stop = new CancellationTokenSource();
+		_ = A.CallTo(() => channel.BasicConsumeAsync(
+				A<string>._, A<bool>._, A<string>._, A<bool>._, A<bool>._,
+				A<IDictionary<string, object?>>._, A<IAsyncBasicConsumer>._, A<CancellationToken>._))
+			.Invokes(() => stop.Cancel())
+			.Returns(Task.FromResult("consumer-tag"));
+		await using var sut = new RabbitMqTransportSubscriber(
+			channel, TestSource, TestQueueName, NullLogger<RabbitMqTransportSubscriber>.Instance);
+
+		await sut.SubscribeAsync(static (_, _) => Task.FromResult(MessageAction.Acknowledge), stop.Token)
+			.WaitAsync(TimeSpan.FromSeconds(10));
 	}
 
 	[Fact]

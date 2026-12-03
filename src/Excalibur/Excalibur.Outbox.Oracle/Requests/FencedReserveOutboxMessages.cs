@@ -86,7 +86,8 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<IEnumerable<IOut
 		string fenceTableName,
 		int sqlTimeOutSeconds,
 		IDbTransaction? transaction, string? canonicalScope,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		bool partitionOrdered = false)
 	{
 		// Fence CAS + SKIP-LOCKED cursor claim in ONE block. The MERGE holds the per-scope fence row lock;
 		// the effective high-water is read; the FORALL stamps dispatcher_id on exactly the fetched rows ONLY
@@ -98,10 +99,10 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<IEnumerable<IOut
 		               v_high NUMBER;
 		               CURSOR eligible IS
 		                   SELECT message_id
-		                   FROM {outboxTableName}
+		                   FROM {outboxTableName} o
 		                   WHERE (dispatcher_id IS NULL OR SYSTIMESTAMP > dispatcher_timeout)
 		                     AND (next_attempt_at IS NULL OR next_attempt_at <= SYSTIMESTAMP)
-		                     AND (scheduled_at IS NULL OR scheduled_at <= SYSTIMESTAMP)
+		                     AND (scheduled_at IS NULL OR scheduled_at <= SYSTIMESTAMP){(partitionOrdered ? ReserveOutboxMessages.HeadOfLinePredicate(outboxTableName) : string.Empty)}
 		                   ORDER BY partition_key, sequence_number, occurred_on
 		                   FOR UPDATE SKIP LOCKED;
 		               TYPE id_table IS TABLE OF {outboxTableName}.message_id%TYPE;
@@ -126,7 +127,9 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<IEnumerable<IOut
 		                   FORALL i IN 1 .. claimed_ids.COUNT
 		                       UPDATE {outboxTableName}
 		                       SET dispatcher_id = :ClaimToken,
-		                           dispatcher_timeout = SYSTIMESTAMP + NUMTODSINTERVAL(:ReservationTimeout, 'SECOND')
+		                           dispatcher_timeout = SYSTIMESTAMP + NUMTODSINTERVAL(:ReservationTimeout, 'SECOND'),
+		                           -- Every claim is a delivery, counted in the claim so an abandoned claim still counts.
+		                           delivery_count = delivery_count + 1
 		                       WHERE message_id = claimed_ids(i);
 		               END IF;
 		           END;
@@ -152,7 +155,8 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<IEnumerable<IOut
 		                  attempts AS Attempts,
 		                   error_message AS LastError,
 		                  dispatcher_id AS DispatcherId,
-		                  dispatcher_timeout AS DispatcherTimeout
+		                  dispatcher_timeout AS DispatcherTimeout,
+		                  delivery_count AS DeliveryCount
 		           FROM {outboxTableName}
 		           WHERE {OraclePhysicalOutboxScope.Exact("dispatcher_id", ":ClaimToken")}
 		           ORDER BY partition_key, sequence_number, occurred_on

@@ -10,6 +10,7 @@ using Excalibur.EventSourcing.InMemory;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 using Excalibur.EventSourcing;
 using Company.ExcaliburCqrs.Application.Commands;
@@ -46,24 +47,45 @@ builder.Services.AddPostgresProjectionStore<OrderReadModel>(options =>
 builder.Services.AddInMemoryProjectionStore<OrderReadModel>();
 #endif
 
+builder.Services.AddAggregateHandlerWithResult<Order, Guid, ShipOrderCommand>(
+    command => command.OrderId,
+    (order, _, _) =>
+    {
+        order.Ship();
+        return Task.CompletedTask;
+    });
+
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    dispatch.AddDiscoveredHandlers();
+    // The wire format is the application's choice; a broker transport refuses to start without one.
+    dispatch.WithSerialization(serialization => serialization.RegisterSystemTextJson().UseSystemTextJson());
 #if (UseKafka)
     dispatch.UseKafka(kafka =>
     {
         kafka.BootstrapServers(builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092");
+        if (builder.Environment.IsDevelopment())
+        {
+            kafka.RequireTls(false);
+        }
+        else
+        {
+            kafka.UseSecurityProtocol(Confluent.Kafka.SecurityProtocol.Ssl);
+        }
     });
 #elif (UseRabbitMQ)
     dispatch.UseRabbitMQ(rmq =>
     {
-        rmq.ConnectionString(builder.Configuration["RabbitMQ:ConnectionString"] ?? "amqp://guest:guest@localhost:5672/");
+        rmq.ConnectionString(builder.Configuration["RabbitMQ:ConnectionString"]
+            ?? throw new InvalidOperationException("RabbitMQ:ConnectionString is required."))
+           .RequireTls(!builder.Environment.IsDevelopment());
     });
 #elif (UseAzureServiceBus)
     dispatch.UseAzureServiceBus(asb =>
     {
         asb.ConnectionString(builder.Configuration["AzureServiceBus:ConnectionString"]
             ?? throw new InvalidOperationException("AzureServiceBus:ConnectionString is required."));
+        asb.ConfigureOptions(options => options.Sender.DefaultEntityName = builder.Configuration["AzureServiceBus:EntityName"] ?? "orders");
     });
 #elif (UseAwsSqs)
     dispatch.UseAwsSqs(sqs =>
@@ -74,6 +96,7 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.UseGooglePubSub(pubsub =>
     {
         pubsub.ProjectId(builder.Configuration["GooglePubSub:ProjectId"] ?? "my-project");
+        pubsub.TopicId(builder.Configuration["GooglePubSub:TopicId"] ?? "orders");
     });
 #endif
 });
@@ -158,9 +181,12 @@ app.MapGet("/api/orders/{id:guid}", async (Guid id, long? after, IDispatcher dis
 });
 app.MapPost("/api/orders/{id:guid}/ship", async (Guid id, IDispatcher dispatcher, CancellationToken cancellationToken) =>
 {
-    var result = await dispatcher.DispatchAsync<ShipOrderCommand, SaveResult?>(new ShipOrderCommand(id), cancellationToken);
+    var result = await dispatcher.DispatchAsync<ShipOrderCommand, SaveResult>(new ShipOrderCommand(id), cancellationToken);
     if (!result.Succeeded) { return result.ToHttpResult(); }
-    return result.ReturnValue is { } receipt ? Results.Ok(receipt) : Results.NotFound();
+    return Results.Ok(result.ReturnValue);
 });
 
 app.Run();
+
+// Exposes the entry point to the generated HTTP integration tests.
+public partial class Program;

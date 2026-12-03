@@ -51,5 +51,7 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="Scripts\*.sql" Pack="true" PackagePath="scripts/" />
+    <!-- Also embedded, so AddPostgresMigrator applies the schema without the consumer copying it. -->
+    <EmbeddedResource Include="Scripts\*.sql" LogicalName="Excalibur.Outbox.Postgres.Schema.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

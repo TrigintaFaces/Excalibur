@@ -86,9 +86,7 @@ public sealed class PostgresEventStoreShould
 		var store = new PostgresEventStore(
 			connectionString: "Host=localhost;Database=TestDb",
 			_logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: null,
-			payloadSerializer: null);
+			tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Assert
 		_ = store.ShouldNotBeNull();
@@ -163,9 +161,7 @@ public sealed class PostgresEventStoreShould
 			var store = new PostgresEventStore(
 				dataSource,
 				_logger,
-				tenantContext: TestTenantContext.SingleTenantDefault,
-				internalSerializer: null,
-				payloadSerializer: null);
+				tenantContext: TestTenantContext.SingleTenantDefault);
 
 			// Assert
 			_ = store.ShouldNotBeNull();

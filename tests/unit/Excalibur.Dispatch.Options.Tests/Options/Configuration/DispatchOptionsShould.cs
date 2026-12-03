@@ -135,16 +135,6 @@ public sealed class DispatchOptionsShould
 	}
 
 	[Fact]
-	public void Default_EnablePipelineSynthesis_IsTrue()
-	{
-		// Arrange & Act
-		var options = new DispatchOptions();
-
-		// Assert
-		options.EnablePipelineSynthesis.ShouldBeTrue();
-	}
-
-	[Fact]
 	public void Default_Inbox_IsNotNull()
 	{
 		// Arrange & Act

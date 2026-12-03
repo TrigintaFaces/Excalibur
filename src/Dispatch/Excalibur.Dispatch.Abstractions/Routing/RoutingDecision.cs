@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
+
 namespace Excalibur.Dispatch.Routing;
 
 /// <summary>
@@ -13,8 +15,10 @@ namespace Excalibur.Dispatch.Routing;
 /// should receive the message.
 /// </para>
 /// <para>
-/// Use the factory methods <see cref="Success"/> and <see cref="Failure"/> to
-/// create instances with appropriate initialization.
+/// A decision is produced only by <see cref="Success"/>, <see cref="Failure"/> and <see cref="Local"/>.
+/// A success names a transport and carries no failure reason; a failure carries a reason and names no
+/// transport. There is no public constructor and no settable member, so neither an object initializer
+/// nor a <c>with</c> expression can build any other combination.
 /// </para>
 /// </remarks>
 /// <example>
@@ -37,30 +41,45 @@ namespace Excalibur.Dispatch.Routing;
 /// </example>
 public sealed record RoutingDecision
 {
+	private RoutingDecision(
+		string transport,
+		IReadOnlyList<string> endpoints,
+		IReadOnlyList<string> matchedRules,
+		string? failureReason)
+	{
+		Transport = transport;
+		Endpoints = endpoints;
+		MatchedRules = matchedRules;
+		FailureReason = failureReason;
+	}
+
 	/// <summary>
 	/// Gets the selected transport (e.g., "local", "rabbitmq", "kafka").
 	/// </summary>
 	/// <value>
 	/// The transport name. Empty string indicates routing failure.
 	/// </value>
-	public required string Transport { get; init; }
+	public string Transport { get; }
 
 	/// <summary>
 	/// Gets the target endpoints (e.g., "billing-service", "inventory-service").
 	/// </summary>
 	/// <value>
-	/// A read-only list of endpoint names. May be empty for local-only routing.
+	/// A read-only list of endpoint names. May be empty for local-only routing, and is always empty for a
+	/// failure.
 	/// </value>
-	public required IReadOnlyList<string> Endpoints { get; init; }
+	public IReadOnlyList<string> Endpoints { get; }
 
 	/// <summary>
 	/// Gets a value indicating whether routing succeeded.
 	/// </summary>
 	/// <value>
-	/// <see langword="true"/> if a transport was selected;
-	/// otherwise, <see langword="false"/>.
+	/// <see langword="true"/> if a transport was selected, in which case <see cref="FailureReason"/> is
+	/// <see langword="null"/>; otherwise, <see langword="false"/>, in which case
+	/// <see cref="FailureReason"/> says why and <see cref="Transport"/> is empty.
 	/// </value>
-	public bool IsSuccess => !string.IsNullOrEmpty(Transport);
+	[MemberNotNullWhen(false, nameof(FailureReason))]
+	public bool IsSuccess => FailureReason is null;
 
 	/// <summary>
 	/// Gets the failure reason if routing failed.
@@ -68,7 +87,7 @@ public sealed record RoutingDecision
 	/// <value>
 	/// A description of why routing failed, or <see langword="null"/> if routing succeeded.
 	/// </value>
-	public string? FailureReason { get; init; }
+	public string? FailureReason { get; }
 
 	/// <summary>
 	/// Gets the names of routing rules that matched (for diagnostics).
@@ -76,7 +95,7 @@ public sealed record RoutingDecision
 	/// <value>
 	/// A read-only list of rule names that contributed to this routing decision.
 	/// </value>
-	public IReadOnlyList<string> MatchedRules { get; init; } = [];
+	public IReadOnlyList<string> MatchedRules { get; }
 
 	/// <summary>
 	/// Creates a successful routing decision.
@@ -99,12 +118,7 @@ public sealed record RoutingDecision
 		ArgumentException.ThrowIfNullOrWhiteSpace(transport);
 		ArgumentNullException.ThrowIfNull(endpoints);
 
-		return new RoutingDecision
-		{
-			Transport = transport,
-			Endpoints = endpoints,
-			MatchedRules = matchedRules ?? [],
-		};
+		return new RoutingDecision(transport, endpoints, matchedRules ?? [], failureReason: null);
 	}
 
 	/// <summary>
@@ -119,12 +133,7 @@ public sealed record RoutingDecision
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
-		return new RoutingDecision
-		{
-			Transport = string.Empty,
-			Endpoints = [],
-			FailureReason = reason,
-		};
+		return new RoutingDecision(string.Empty, [], [], reason);
 	}
 
 	/// <summary>
@@ -136,9 +145,5 @@ public sealed record RoutingDecision
 	/// <see cref="Task.CompletedTask"/> / <see cref="Array.Empty{T}"/> pattern
 	/// of caching frequently-used immutable values.
 	/// </remarks>
-	public static RoutingDecision Local { get; } = new()
-	{
-		Transport = "local",
-		Endpoints = [],
-	};
+	public static RoutingDecision Local { get; } = new("local", [], [], failureReason: null);
 }

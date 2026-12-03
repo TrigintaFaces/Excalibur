@@ -3,6 +3,8 @@
 
 using System.Runtime.CompilerServices;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using Excalibur.Dispatch.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Validation;
@@ -83,6 +85,15 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	private object? _pipelineFinalHandler;
 	private object? _pipelineTypedFinalHandler;
 
+	// Once an instance has been reset it is being recycled, so the ambient holder publishes a slot that the
+	// next reset revokes instead of the instance itself (see AmbientValue).
+	private bool _recycled;
+
+	// Set when the pool takes the instance back and cleared when it is rented again. While set, the items and
+	// features refuse access: a reference kept past the dispatch must not read or write a context nobody owns.
+	private bool _returned;
+	private AmbientMessageContextSlot? _ambientSlot;
+
 	/// <summary>
 	/// Backing field for the message type, which every dispatch reads and writes. Held here rather than
 	/// in <see cref="Items"/> so the hot path costs a field access instead of a dictionary read plus a
@@ -105,7 +116,11 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	/// </summary>
 	internal RoutingDecision? CachedRoutingDecision;
 
-	private static readonly IServiceProvider SharedEmptyServiceProvider = new EmptyServiceProvider();
+	/// <summary>
+	/// The one placeholder provider every context built without a provider carries. It resolves nothing, so an
+	/// activation path recognises it by reference and goes to the host's provider instead.
+	/// </summary>
+	internal static readonly IServiceProvider SharedEmptyServiceProvider = new EmptyServiceProvider();
 
 	/// <summary>
 	/// Parameterless constructor for object pooling.
@@ -250,9 +265,6 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	public IDispatchMessage? Message { get; set; } = message ?? throw new ArgumentNullException(nameof(message));
 
 	/// <inheritdoc />
-	public object? Result { get; set; }
-
-	/// <inheritdoc />
 	public IServiceProvider RequestServices
 	{
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -335,9 +347,44 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 
 	// ===== Internal helpers =====
 
+	/// <summary>
+	/// Ends this instance's lifetime until it is rented again. Called by the pool when it takes the instance
+	/// back; a caller resetting a context it owns does not end its lifetime.
+	/// </summary>
+	internal void MarkReturned() => _returned = true;
+
+	/// <summary>
+	/// Gets a value indicating whether a pool currently holds this instance. A pool consults it so that a
+	/// second return of the same instance is ignored rather than putting it in the pool twice.
+	/// </summary>
+	internal bool IsReturned => _returned;
+
+	/// <summary>
+	/// Begins a new lifetime for an instance the pool is handing out.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal void MarkRented()
+	{
+		if (_returned)
+		{
+			_returned = false;
+		}
+	}
+
+	[System.Diagnostics.CodeAnalysis.DoesNotReturn]
+	private static void ThrowReturned() =>
+		throw new ObjectDisposedException(
+			nameof(IMessageContext),
+			"The dispatch has finished and its message context has been returned. Do not keep a message context beyond the handler's awaited work.");
+
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private Dictionary<string, object> EnsureItems()
 	{
+		if (_returned)
+		{
+			ThrowReturned();
+		}
+
 		if (_items is not null)
 		{
 			return _items;
@@ -464,6 +511,11 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private Dictionary<Type, object> EnsureFeatures()
 	{
+		if (_returned)
+		{
+			ThrowReturned();
+		}
+
 		if (_features is not null)
 		{
 			return _features;
@@ -474,6 +526,18 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 			_features ??= [];
 			return _features;
 		}
+	}
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal bool TryGetFeatureFast(Type key, out object? value)
+	{
+		if (_features?.TryGetValue(key, out value) == true)
+		{
+			return true;
+		}
+
+		value = null;
+		return false;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -545,6 +609,34 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	}
 
 	/// <summary>
+	/// Gets the value the ambient context holder stores for this instance: the instance itself until it is first
+	/// reset, and from then on a slot that lives until the next reset.
+	/// </summary>
+	/// <remarks>
+	/// One slot per lifetime, created on the first publication in that lifetime, so a recycled instance costs one
+	/// small allocation per message and an instance that is never reset costs nothing.
+	/// </remarks>
+	internal object AmbientValue
+	{
+		get
+		{
+			if (!_recycled)
+			{
+				return this;
+			}
+
+			var slot = _ambientSlot;
+			if (slot is null)
+			{
+				var created = new AmbientMessageContextSlot(this);
+				slot = Interlocked.CompareExchange(ref _ambientSlot, created, null) ?? created;
+			}
+
+			return slot;
+		}
+	}
+
+	/// <summary>
 	/// Creates a MessageContext for deserialization scenarios where no actual message is available.
 	/// </summary>
 	public static MessageContext CreateForDeserialization(IServiceProvider serviceProvider) => new(EmptyMessage.Instance, serviceProvider);
@@ -555,6 +647,16 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public void Reset()
 	{
+		// End the lifetime the ambient holder published, before any field is cleared: a flow that captured it
+		// (work a handler started and did not await) then reads no context, rather than this instance after it
+		// has been handed to another message.
+		_recycled = true;
+		if (_ambientSlot is { } slot)
+		{
+			_ambientSlot = null;
+			slot.Revoke();
+		}
+
 		_items?.Clear();
 		_features?.Clear();
 
@@ -591,7 +693,6 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 		_causationIdWasExplicitlySet = false;
 
 		Message = null;
-		Result = null;
 
 		if (Metadata is not null)
 		{
@@ -650,6 +751,11 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 			_requestServices = requestServices;
 			_defaultServiceProvider = requestServices;
 		}
+
+		if (_returned)
+		{
+			_returned = false;
+		}
 	}
 
 	/// <summary>
@@ -665,6 +771,11 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 		{
 			_requestServices = requestServices;
 			_defaultServiceProvider = requestServices;
+		}
+
+		if (_returned)
+		{
+			_returned = false;
 		}
 	}
 
@@ -719,8 +830,17 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	/// <summary>
 	/// Empty service provider used as a placeholder when context is in the pool.
 	/// </summary>
-	private sealed class EmptyServiceProvider : IServiceProvider
+	/// <remarks>
+	/// It resolves nothing, and it answers <see cref="IServiceProviderIsService"/> accordingly. Handler
+	/// activation does not ask: it recognises <see cref="SharedEmptyServiceProvider"/> by reference and goes to
+	/// the host's provider, because this instance is the default for every context built by the parameterless
+	/// constructor and attempting it would throw and catch on every dispatch.
+	/// </remarks>
+	private sealed class EmptyServiceProvider : IServiceProvider, IServiceProviderIsService
 	{
-		public object? GetService(Type serviceType) => null;
+		public object? GetService(Type serviceType) =>
+			serviceType == typeof(IServiceProviderIsService) ? this : null;
+
+		public bool IsService(Type serviceType) => false;
 	}
 }

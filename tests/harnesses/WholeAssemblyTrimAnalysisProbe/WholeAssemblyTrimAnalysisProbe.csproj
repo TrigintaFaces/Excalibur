@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot>
+    <!-- Every listed assembly is rooted whole, so the trimmer and the native compiler analyse all of it, not only what
+         a sample program happens to call. Warnings stay warnings: the output of this project is its diagnostic list. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch/Excalibur.Dispatch.csproj" />
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.Caching/Excalibur.Dispatch.Caching.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.DynamoDb/Excalibur.Data.DynamoDb.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.ElasticSearch/Excalibur.Data.ElasticSearch.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.MongoDB/Excalibur.Data.MongoDB.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.Oracle/Excalibur.EventSourcing.Oracle.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.Postgres/Excalibur.EventSourcing.Postgres.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.Redis/Excalibur.EventSourcing.Redis.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Excalibur.EventSourcing.SqlServer.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Inbox.Oracle/Excalibur.Inbox.Oracle.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Inbox.SqlServer/Excalibur.Inbox.SqlServer.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Outbox/Excalibur.Outbox.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Outbox.SqlServer/Excalibur.Outbox.SqlServer.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Excalibur.Dispatch" />
+    <TrimmerRootAssembly Include="Excalibur.Dispatch.Caching" />
+    <TrimmerRootAssembly Include="Excalibur.Data.DynamoDb" />
+    <TrimmerRootAssembly Include="Excalibur.Data.ElasticSearch" />
+    <TrimmerRootAssembly Include="Excalibur.Data.MongoDB" />
+    <TrimmerRootAssembly Include="Excalibur.EventSourcing.Oracle" />
+    <TrimmerRootAssembly Include="Excalibur.EventSourcing.Postgres" />
+    <TrimmerRootAssembly Include="Excalibur.EventSourcing.Redis" />
+    <TrimmerRootAssembly Include="Excalibur.EventSourcing.SqlServer" />
+    <TrimmerRootAssembly Include="Excalibur.Inbox.Oracle" />
+    <TrimmerRootAssembly Include="Excalibur.Inbox.SqlServer" />
+    <TrimmerRootAssembly Include="Excalibur.Outbox" />
+    <TrimmerRootAssembly Include="Excalibur.Outbox.SqlServer" />
+  </ItemGroup>
+</Project>

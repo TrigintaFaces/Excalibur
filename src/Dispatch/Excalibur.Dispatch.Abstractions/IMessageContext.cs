@@ -12,11 +12,17 @@ namespace Excalibur.Dispatch;
 /// </para>
 /// <list type="bullet">
 /// <item>Core identity fields (MessageId, CorrelationId, CausationId)</item>
-/// <item>The message payload and handler result</item>
+/// <item>The message payload</item>
 /// <item>A scoped service provider for dependency resolution</item>
 /// <item>An Items dictionary for middleware data sharing</item>
 /// <item>A Features dictionary for typed feature access (processing, validation, routing, etc.)</item>
 /// </list>
+/// <para>
+/// The context does not carry the handler's response. The response travels on the
+/// <see cref="IMessageResult" /> a dispatch returns, and middleware reads it from the result its next
+/// delegate returns (<see cref="IMessageResult.UntypedReturnValue" />, or
+/// <see cref="IMessageResult{T}.ReturnValue" />).
+/// </para>
 /// <para>
 /// Cross-cutting concerns (identity, routing, processing state, validation, timeout, rate limiting,
 /// transactions) are accessed via typed feature interfaces in the <see cref="Features"/> dictionary.
@@ -53,12 +59,6 @@ public interface IMessageContext
 	/// </summary>
 	/// <value>The message instance or <see langword="null"/>.</value>
 	IDispatchMessage? Message { get; set; }
-
-	/// <summary>
-	/// Gets or sets the result of processing the message.
-	/// </summary>
-	/// <value>The handler result or <see langword="null"/>.</value>
-	object? Result { get; set; }
 
 	/// <summary>
 	/// Gets or sets the scoped service provider for this message processing context.

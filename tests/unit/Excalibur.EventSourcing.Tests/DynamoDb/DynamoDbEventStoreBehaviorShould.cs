@@ -107,7 +107,7 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 		// non-conflict fault, so a `ShouldBeTrue()` here would pass for the wrong reason and lock in a
 		// classification that reports terminal faults (and cancellation) as retryable.
 		var result = await sut.AppendAsync(
-			"agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 0, CancellationToken.None);
+			"agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 0, CancellationToken.None);
 
 		result.Success.ShouldBeFalse();
 		result.IsConcurrencyConflict.ShouldBeFalse();
@@ -115,7 +115,7 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 	}
 
 	[Fact]
-	public async Task AppendAsync_SequentialPath_ReturnConflict_WhenConditionalCheckFails()
+	public async Task AppendAsync_SequentialPath_ReturnFailure_WhenRejectedWithoutAChangedHead()
 	{
 		var client = A.Fake<IAmazonDynamoDB>();
 		// Contiguity pre-check (1gnr3d): stub the tail-version read to match expectedVersion (0) so the code
@@ -128,10 +128,11 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 		var sut = CreateStore(client);
 		var events = new IDomainEvent[] { new TestDomainEvent("evt-1") };
 
-		var result = await sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 0, CancellationToken.None);
+		var result = await sut.AppendAsync("agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 0, CancellationToken.None);
 
 		result.Success.ShouldBeFalse();
-		result.IsConcurrencyConflict.ShouldBeTrue();
+		result.IsConcurrencyConflict.ShouldBeFalse();
+        result.Outcome.ShouldBe(CloudAppendOutcome.Failed);
 	}
 
 	[Fact]
@@ -170,6 +171,19 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 		_ = A.CallTo(() => client.PutItemAsync(A<PutItemRequest>._, A<CancellationToken>._))
 			.ThrowsAsync(new ConditionalCheckFailedException("conflict"));
 
+        A.CallTo(() => client.TransactGetItemsAsync(A<TransactGetItemsRequest>._, A<CancellationToken>._))
+            .ReturnsLazily((TransactGetItemsRequest request, CancellationToken _) => Task.FromResult(new TransactGetItemsResponse
+            {
+                Responses = request.TransactItems.Select(action =>
+                {
+                    var version = long.Parse(action.Get.Key["sk"].N, System.Globalization.CultureInfo.InvariantCulture);
+                    var item = CreateItem(action.Get.Key["pk"].S, "winner-event", version);
+                    item["batchExpectedVersion"] = new AttributeValue { N = "4" };
+                    item["batchEventCount"] = new AttributeValue { N = request.TransactItems.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                    return new ItemResponse { Item = item };
+                }).ToList()
+            }));
+
 		var sut = CreateStore(client);
 		var eventStore = (IEventStore)sut;
 		var events = new IDomainEvent[] { new TestDomainEvent("evt-1") };
@@ -204,11 +218,24 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 				CancellationReasons = [new CancellationReason { Code = "ConditionalCheckFailed" }]
 			});
 
+        A.CallTo(() => client.TransactGetItemsAsync(A<TransactGetItemsRequest>._, A<CancellationToken>._))
+            .ReturnsLazily((TransactGetItemsRequest request, CancellationToken _) => Task.FromResult(new TransactGetItemsResponse
+            {
+                Responses = request.TransactItems.Select(action =>
+                {
+                    var version = long.Parse(action.Get.Key["sk"].N, System.Globalization.CultureInfo.InvariantCulture);
+                    var item = CreateItem(action.Get.Key["pk"].S, "winner-event", version);
+                    item["batchExpectedVersion"] = new AttributeValue { N = "4" };
+                    item["batchEventCount"] = new AttributeValue { N = request.TransactItems.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                    return new ItemResponse { Item = item };
+                }).ToList()
+            }));
+
 		var sut = CreateStore(client);
 		var events = new IDomainEvent[] { new TestDomainEvent("evt-1"), new TestDomainEvent("evt-2") };
 
 		var result = await sut.AppendAsync(
-			"agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 4, CancellationToken.None);
+			"agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 4, CancellationToken.None);
 
 		result.IsConcurrencyConflict.ShouldBeTrue();
 		result.NextExpectedVersion.ShouldBe(
@@ -235,7 +262,7 @@ public sealed class DynamoDbEventStoreBehaviorShould : UnitTestBase
 		var events = new IDomainEvent[] { new TestDomainEvent("evt-1"), new TestDomainEvent("evt-2") };
 
 		var result = await sut.AppendAsync(
-			"agg-1", "Order", new PartitionKey("Order:agg-1"), events, expectedVersion: 4, CancellationToken.None);
+			"agg-1", "Order", new PartitionKey("Order:agg-1"), events.ToEventData(), expectedVersion: 4, CancellationToken.None);
 
 		result.Success.ShouldBeTrue();
 		result.NextExpectedVersion.ShouldBe(6);

@@ -6,6 +6,7 @@ using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 using Excalibur.Dispatch;
@@ -41,25 +42,9 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 
 	private const int MessageSizeEstimatorMaxRetainedCapacity = 64 * 1024;
 
-	/// <summary>
-	/// OpenTelemetry Metrics.
-	/// </summary>
-	private static readonly Meter Meter = new(DispatchTelemetryConstants.Meters.Messaging, "1.0.0");
-
-	private static readonly Counter<long> MessageProcessedCounter = Meter.CreateCounter<long>(
-		name: "dispatch.messaging.messages.processed",
-		unit: "{messages}",
-		description: "Total number of messages processed");
-
-	private static readonly Histogram<double> MessageProcessingDuration = Meter.CreateHistogram<double>(
-		name: "dispatch.messaging.messages.processing_duration",
-		unit: "ms",
-		description: "Duration of message processing in milliseconds");
-
-	private static readonly Counter<long> MessageErrorCounter = Meter.CreateCounter<long>(
-		name: "dispatch.messaging.messages.errors",
-		unit: "{errors}",
-		description: "Total number of message processing errors");
+	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
+	// so its instruments are created once per factory (a startup cost), never once per message.
+	private static readonly ConditionalWeakTable<IMeterFactory, Instruments> InstrumentsByFactory = new();
 
 	private static readonly JsonSerializerOptions MessageSizeSerializerOptions = new();
 
@@ -76,6 +61,7 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 	private readonly IMessageMetrics _messageMetrics;
 	private readonly ITelemetrySanitizer _sanitizer;
 	private readonly ILogger<MetricsLoggingMiddleware> _logger;
+	private readonly Instruments? _instruments;
 	private readonly FrozenSet<string>? _bypassMetricsTypes;
 	private readonly double _sampleRate;
 	private readonly bool _isMetricsCollectionEnabled;
@@ -90,11 +76,13 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 	/// <param name="messageMetrics"> Service for collecting message metrics. </param>
 	/// <param name="sanitizer"> The telemetry sanitizer for PII protection. </param>
 	/// <param name="logger"> Logger for structured logging. </param>
+	/// <param name="meterFactory"> The container's meter factory; when null, no OpenTelemetry metrics are recorded. </param>
 	public MetricsLoggingMiddleware(
 		IOptions<MetricsLoggingOptions> options,
 		IMessageMetrics messageMetrics,
 		ITelemetrySanitizer sanitizer,
-		ILogger<MetricsLoggingMiddleware> logger)
+		ILogger<MetricsLoggingMiddleware> logger,
+		IMeterFactory? meterFactory = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(messageMetrics);
@@ -105,6 +93,7 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 		_messageMetrics = messageMetrics;
 		_sanitizer = sanitizer;
 		_logger = logger;
+		_instruments = meterFactory is null ? null : InstrumentsByFactory.GetValue(meterFactory, static factory => new Instruments(factory));
 		_bypassMetricsTypes = _options.BypassMetricsForTypes is { Length: > 0 } bypassTypes
 			? bypassTypes.ToFrozenSet(StringComparer.Ordinal)
 			: null;
@@ -346,21 +335,21 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 	/// <summary>
 	/// Records OpenTelemetry metrics.
 	/// </summary>
-	private static void RecordOpenTelemetryMetrics(
+	private void RecordOpenTelemetryMetrics(
 		in TagList tags,
 		double durationMs,
 		bool isSuccess)
 	{
-		// Record processing count
-		MessageProcessedCounter.Add(1, tags);
+		if (_instruments is not { } instruments)
+		{
+			return;
+		}
 
-		// Record processing duration
-		MessageProcessingDuration.Record(durationMs, tags);
-
-		// Record error count if applicable
+		instruments.Processed.Add(1, tags);
+		instruments.Duration.Record(durationMs, tags);
 		if (!isSuccess)
 		{
-			MessageErrorCounter.Add(1, tags);
+			instruments.Errors.Add(1, tags);
 		}
 	}
 
@@ -542,4 +531,32 @@ public sealed partial class MetricsLoggingMiddleware : IDispatchMiddleware
 		long MessageSize,
 		string? QueueName,
 		string? Source);
+
+	private sealed class Instruments
+	{
+		[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+			Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+		internal Instruments(IMeterFactory meterFactory)
+		{
+			var meter = meterFactory.Create(DispatchTelemetryConstants.Meters.Messaging, "1.0.0");
+			Processed = meter.CreateCounter<long>(
+				name: "dispatch.messaging.messages.processed",
+				unit: "{messages}",
+				description: "Total number of messages processed");
+			Duration = meter.CreateHistogram<double>(
+				name: "dispatch.messaging.messages.processing_duration",
+				unit: "ms",
+				description: "Duration of message processing in milliseconds");
+			Errors = meter.CreateCounter<long>(
+				name: "dispatch.messaging.messages.errors",
+				unit: "{errors}",
+				description: "Total number of message processing errors");
+		}
+
+		internal Counter<long> Processed { get; }
+
+		internal Histogram<double> Duration { get; }
+
+		internal Counter<long> Errors { get; }
+	}
 }

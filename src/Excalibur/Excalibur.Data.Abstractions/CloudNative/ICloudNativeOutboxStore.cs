@@ -97,8 +97,11 @@ public interface ICloudNativeOutboxStore
 	/// already moved past it, and nothing else will mention it. This read is how such a message is found.
 	/// The ordinary retry path does not need it: recording the failure through
 	/// <see cref="ICloudNativeOutboxStoreBatch.IncrementRetryCountAsync"/> rewrites the document, which puts
-	/// it back on the feed. This read is the backstop for when that did not happen — a publisher that
-	/// swallowed the error, or one that stopped between the failed publish and the record of it.
+	/// it back on the feed, on all three providers. That redelivery is immediate and has no backoff or
+	/// ceiling: a message that can never be sent comes back every time its failure is recorded, so a
+	/// publisher must read <c>RetryCount</c> and stop recording at its own limit. This read is the backstop
+	/// for when the failure was not recorded — a publisher that swallowed the error, or one that stopped
+	/// between the failed publish and the record of it.
 	/// </para>
 	/// <para>
 	/// Run it from a single process — a scheduled sweep or an operator tool — and treat overlapping runs as
@@ -143,6 +146,29 @@ public interface ICloudNativeOutboxStore
 	/// <summary>
 	/// Creates a change feed subscription for outbox processing.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <strong>The subscription is a notification feed, not a delivery guarantee.</strong> It reads; the
+	/// caller sends and calls <see cref="MarkAsPublishedAsync"/>. Nothing in the framework sends a message
+	/// from it, retries a failed send, or sweeps for messages it did not deliver, so a loop built on it
+	/// alone is at-most-once for these messages:
+	/// </para>
+	/// <list type="bullet">
+	/// <item>A message stored while no subscription is running is not delivered by a later Cosmos DB or
+	/// DynamoDB subscription started on the default options, which begin at "now". Firestore delivers every
+	/// unpublished message when a subscription starts.</item>
+	/// <item>A message whose send failed is delivered again only if its document is written again, which
+	/// recording the failure does. A failure that is not recorded is not delivered again by a running
+	/// subscription.</item>
+	/// <item>The subscription holds no lease. Two subscriptions over one outbox each deliver every
+	/// message.</item>
+	/// </list>
+	/// <para>
+	/// <see cref="GetPendingAsync"/> returns the unpublished messages of a partition and is how a message
+	/// the feed did not deliver is found. A publisher that must deliver every staged message has to run
+	/// that read on a schedule as well as the subscription.
+	/// </para>
+	/// </remarks>
 	/// <param name="options">Change feed options.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>A subscription that streams new outbox messages.</returns>

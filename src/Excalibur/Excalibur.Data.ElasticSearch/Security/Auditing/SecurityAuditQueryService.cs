@@ -3,11 +3,14 @@
 
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
+using System.Text.Json;
 
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Excalibur.Data.ElasticSearch.Diagnostics;
+using Excalibur.Data.ElasticSearch.Internal;
 using Excalibur.Dispatch.Diagnostics;
 
 using Microsoft.Extensions.Logging;
@@ -114,20 +117,25 @@ internal sealed class SecurityAuditQueryService
 			_logger.LogInformation("Generating audit report from {StartTime} to {EndTime}", startTime, endTime);
 
 			var maxResults = _configuration.MaxQueryResultSize;
-			var searchResponse = await _elasticsearchClient.SearchAsync<SecurityAuditEvent>(
-				s => s
-					.Indices("security-audit-*")
-					.Query(new MatchAllQuery())
-					.Size(maxResults)
-					.Sort(static so => so.Field(static f => f.Field("timestamp").Order(SortOrder.Asc))),
-				cancellationToken).ConfigureAwait(false);
+			var searchResponse = await SecurityAuditDocuments
+				.SearchAsync(
+					_elasticsearchClient,
+					writer =>
+					{
+						writer.WriteNumber("size", maxResults);
+						FrameworkDocumentTransport.WriteMatchAll(writer);
+						ManagementDocumentTransport.WriteSort(writer, "timestamp", descending: false);
+					},
+					scroll: null,
+					cancellationToken)
+				.ConfigureAwait(false);
 
-			if (!searchResponse.IsValidResponse)
+			if (!searchResponse.Success)
 			{
 				throw new InvalidOperationException($"Failed to retrieve audit logs: {searchResponse.DebugInformation}");
 			}
 
-			var events = searchResponse.Documents.ToList();
+			var events = searchResponse.Hits.Select(static hit => hit.Source).ToList();
 
 			// Calculate report statistics
 			var authenticationEvents = events.Count(static e => e.EventType == SecurityAuditEventType.Authentication);
@@ -236,23 +244,26 @@ internal sealed class SecurityAuditQueryService
 		{
 			_logger.LogDebug("Searching audit events with criteria: {Criteria}", searchCriteria);
 
-			var query = BuildSearchQuery(searchCriteria);
+			var searchResponse = await SecurityAuditDocuments
+				.SearchAsync(
+					_elasticsearchClient,
+					writer =>
+					{
+						writer.WriteNumber("size", searchCriteria.MaxResults);
+						writer.WriteNumber("from", searchCriteria.Skip);
+						WriteSearchQuery(writer, searchCriteria);
+						ManagementDocumentTransport.WriteSort(writer, "timestamp", searchCriteria.SortDescending);
+					},
+					scroll: null,
+					cancellationToken)
+				.ConfigureAwait(false);
 
-			var searchResponse = await _elasticsearchClient.SearchAsync<SecurityAuditEvent>(
-				s => s
-					.Indices("security-audit-*")
-					.Query(query)
-					.Size(searchCriteria.MaxResults)
-					.From(searchCriteria.Skip)
-					.Sort(so => so.Field(f => f.Field("timestamp").Order(searchCriteria.SortDescending ? SortOrder.Desc : SortOrder.Asc))),
-				cancellationToken).ConfigureAwait(false);
-
-			if (!searchResponse.IsValidResponse)
+			if (!searchResponse.Success)
 			{
 				throw new InvalidOperationException($"Failed to search audit events: {searchResponse.DebugInformation}");
 			}
 
-			var events = searchResponse.Documents.ToList();
+			var events = searchResponse.Hits.Select(static hit => hit.Source).ToList();
 
 			_logger.LogDebug("Found {EventCount} audit events matching search criteria", events.Count);
 			return events;
@@ -413,58 +424,54 @@ internal sealed class SecurityAuditQueryService
 	}
 
 	/// <summary>
-	/// Builds Elasticsearch query from search criteria.
+	/// Writes the Elasticsearch query for the search criteria.
 	/// </summary>
-	private static Query BuildSearchQuery(AuditSearchCriteria criteria)
+	private static void WriteSearchQuery(Utf8JsonWriter writer, AuditSearchCriteria criteria)
 	{
-		var queries = new List<Query>();
+		writer.WriteStartObject("query");
+		writer.WriteStartObject("bool");
+		writer.WriteStartArray("must");
 
-		// Time range filter
+		// Time range filter. The bounds are written as the wall-clock time the criteria carry, without an
+		// offset, which is how they have always been sent.
 		if (criteria.StartTime.HasValue || criteria.EndTime.HasValue)
 		{
-			var rangeQuery = new DateRangeQuery("timestamp");
-			if (criteria.StartTime.HasValue)
-			{
-				rangeQuery.Gte = (DateMath)criteria.StartTime.Value.DateTime;
-			}
-
-			if (criteria.EndTime.HasValue)
-			{
-				rangeQuery.Lte = (DateMath)criteria.EndTime.Value.DateTime;
-			}
-
-			queries.Add(rangeQuery);
+			FrameworkDocumentTransport.WriteRangeClause(
+				writer,
+				"timestamp",
+				criteria.StartTime?.DateTime.ToString(WallClockFormat, CultureInfo.InvariantCulture),
+				criteria.EndTime?.DateTime.ToString(WallClockFormat, CultureInfo.InvariantCulture));
 		}
 
 		// User ID filter
 		if (!string.IsNullOrEmpty(criteria.UserId))
 		{
-			queries.Add(new TermQuery { Field = "userId", Value = criteria.UserId });
+			ManagementDocumentTransport.WriteTermQuery(writer, "userId", criteria.UserId);
 		}
 
 		// Event type filter
 		if (!string.IsNullOrEmpty(criteria.EventType))
 		{
-			queries.Add(new TermQuery { Field = "eventType", Value = criteria.EventType });
+			ManagementDocumentTransport.WriteTermQuery(writer, "eventType", criteria.EventType);
 		}
 
 		// Severity filter
 		if (!string.IsNullOrEmpty(criteria.Severity))
 		{
-			queries.Add(new TermQuery { Field = "severity", Value = criteria.Severity });
+			ManagementDocumentTransport.WriteTermQuery(writer, "severity", criteria.Severity);
 		}
 
 		// Source IP filter
 		if (!string.IsNullOrEmpty(criteria.SourceIpAddress))
 		{
-			queries.Add(new TermQuery { Field = "sourceIpAddress", Value = criteria.SourceIpAddress });
+			ManagementDocumentTransport.WriteTermQuery(writer, "sourceIpAddress", criteria.SourceIpAddress);
 		}
 
-		return queries.Count switch
-		{
-			0 => new MatchAllQuery(),
-			1 => queries[0],
-			_ => new BoolQuery { Must = queries },
-		};
+		// An empty must list matches every document.
+		writer.WriteEndArray();
+		writer.WriteEndObject();
+		writer.WriteEndObject();
 	}
+
+	private const string WallClockFormat = "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF";
 }

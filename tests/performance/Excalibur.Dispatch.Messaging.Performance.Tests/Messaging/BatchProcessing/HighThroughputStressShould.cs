@@ -65,7 +65,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -135,7 +135,7 @@ public sealed class HighThroughputStressShould : IDisposable
 			return new ValueTask<IMessageResult>(MessageResult.Success());
 		}
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var stopwatch = Stopwatch.StartNew();
 
@@ -191,7 +191,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -348,7 +348,7 @@ public sealed class HighThroughputStressShould : IDisposable
 			return new ValueTask<IMessageResult>(MessageResult.Success());
 		}
 
-		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory);
+		await using var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _logger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var stopwatch = Stopwatch.StartNew();
 
@@ -445,7 +445,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -501,7 +501,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions
 			{
 				MaxBatchDelay = TimeSpan.FromMilliseconds(10), // Short delay to ensure fast batching
@@ -598,7 +598,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -642,7 +642,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance,
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -725,7 +725,7 @@ public sealed class HighThroughputStressShould : IDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance);
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<BatchProcessor<string>>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_disposables.Add(processor);
 

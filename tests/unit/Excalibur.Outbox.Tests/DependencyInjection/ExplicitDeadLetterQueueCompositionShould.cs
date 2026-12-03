@@ -98,11 +98,11 @@ public sealed class ExplicitDeadLetterQueueCompositionShould
         await using var provider = new ServiceCollection().BuildServiceProvider();
         var messages = new List<string>();
         await using IAsyncDisposable processor = inbox
-            ? new InboxProcessor(Options.Create(new InboxOptions()), A.Fake<IInboxStore>(), provider,
+            ? new InboxProcessor(Options.Create(new InboxOptions()), A.Fake<IInboxStore>(), MeteredServiceProvider.With(provider),
                 new DispatchJsonSerializer(), new CapturingLogger<InboxProcessor>(messages),
                 PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: NullDeadLetterQueue.Instance)
             : new OutboxProcessor(Options.Create(DeliveryOutboxOptions.Balanced()), WorkerStore(),
-                new DispatchJsonSerializer(), provider, new CapturingLogger<OutboxProcessor>(messages),
+                new DispatchJsonSerializer(), MeteredServiceProvider.With(provider), new CapturingLogger<OutboxProcessor>(messages),
                 PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: NullDeadLetterQueue.Instance);
         var warning = messages.Single(message => message.Contains("NullDeadLetterQueue", StringComparison.Ordinal));
         warning.ShouldContain("explicitly selected");
@@ -169,10 +169,10 @@ public sealed class ExplicitDeadLetterQueueCompositionShould
 
     private static object Construct(IServiceProvider provider, bool inbox, IDeadLetterQueue? queue, bool throwingOptions) => inbox
         ? new InboxProcessor(throwingOptions ? new UnreadableOptions<InboxOptions>() : Options.Create(new InboxOptions()),
-            A.Fake<IInboxStore>(), provider, new DispatchJsonSerializer(), NullLogger<InboxProcessor>.Instance,
+            A.Fake<IInboxStore>(), MeteredServiceProvider.With(provider), new DispatchJsonSerializer(), NullLogger<InboxProcessor>.Instance,
             PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: queue)
         : new OutboxProcessor(throwingOptions ? new UnreadableOptions<DeliveryOutboxOptions>() : Options.Create(DeliveryOutboxOptions.Balanced()),
-            A.Fake<IOutboxStore>(), new DispatchJsonSerializer(), provider, NullLogger<OutboxProcessor>.Instance,
+            A.Fake<IOutboxStore>(), new DispatchJsonSerializer(), MeteredServiceProvider.With(provider), NullLogger<OutboxProcessor>.Instance,
             PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: queue);
 
     private sealed class UnreadableOptions<T> : IOptions<T> where T : class

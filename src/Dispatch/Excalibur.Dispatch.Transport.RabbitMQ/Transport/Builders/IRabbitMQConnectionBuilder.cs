@@ -70,4 +70,25 @@ public interface IRabbitMQConnectionBuilder
 	/// Thrown when <paramref name="networkRecoveryInterval"/> is negative or zero.
 	/// </exception>
 	IRabbitMQTransportBuilder AutomaticRecovery(bool enabled, TimeSpan? networkRecoveryInterval = null);
+
+	/// <summary>
+	/// Configures how the first connection to the broker is retried while the host starts.
+	/// </summary>
+	/// <param name="maxRetryCount">
+	/// The maximum number of retries after the first attempt. Use 0 to make a single attempt.
+	/// </param>
+	/// <param name="initialDelay">
+	/// The wait before the first retry; each later wait doubles, up to 30 seconds. When
+	/// <see langword="null"/>, the existing configured value is retained (default 1 second).
+	/// </param>
+	/// <returns>The builder for chaining.</returns>
+	/// <exception cref="ArgumentOutOfRangeException">
+	/// Thrown when <paramref name="maxRetryCount"/> is negative, or <paramref name="initialDelay"/> is
+	/// negative or zero.
+	/// </exception>
+	/// <remarks>
+	/// Only a broker that cannot be reached is retried. An authentication failure, a TLS failure and an
+	/// invalid configuration fail on the first attempt.
+	/// </remarks>
+	IRabbitMQTransportBuilder ConnectRetry(int maxRetryCount, TimeSpan? initialDelay = null);
 }

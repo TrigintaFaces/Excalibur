@@ -66,6 +66,24 @@ public sealed class CosmosDbSagaOptions
 	public int DefaultTtlSeconds { get; set; } = -1;
 
 	/// <summary>
+	/// Gets or sets the container, in <see cref="DatabaseName"/>, that holds the durable timeout store's saga scopes.
+	/// </summary>
+	/// <value>The timeout container name. Defaults to "saga_timeout_scopes"; its partition key path is <c>/id</c>.</value>
+	[Required]
+	public string TimeoutContainerName { get; set; } = "saga_timeout_scopes";
+
+	/// <summary>
+	/// Gets or sets how long a claimed timeout stays leased to its processor before another may claim it.
+	/// </summary>
+	/// <value>The lease in seconds, judged on the Cosmos DB service clock. Defaults to 120.</value>
+	/// <remarks>
+	/// Hosted delivery renews each timeout's lease immediately before delivering it, so the lease only has to
+	/// cover one delivery. A delivery that outlasts it can be delivered a second time by another processor.
+	/// </remarks>
+	[Range(1, int.MaxValue)]
+	public int TimeoutLeaseSeconds { get; set; } = 120;
+
+	/// <summary>
 	/// Validates the options and throws if invalid.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">Thrown when required options are missing.</exception>

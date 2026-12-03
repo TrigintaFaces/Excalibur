@@ -19,9 +19,10 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 /// handler registered", and for an event as nothing at all, since publishing to zero handlers is legal.
 /// </para>
 /// <para>
-/// The registration is now refused where it is made, with a message naming the supported forms. These
-/// arms pair a refusal (safety) with an invocation (liveness): a scan that refused everything would
-/// satisfy the first while making the framework unusable.
+/// An action handler registered by a factory is now resolved through its service type and invoked. An event
+/// handler registered by a factory is refused where it is made, with a message naming the supported forms,
+/// because several handlers share one event interface and a factory names no type to tell them apart. The
+/// arms pair the refusal (safety) with invocations (liveness).
 /// </para>
 /// </remarks>
 public sealed class FactoryRegisteredHandlerIsInvokedShould
@@ -32,19 +33,19 @@ public sealed class FactoryRegisteredHandlerIsInvokedShould
 
 	private sealed class RecordingHandler(List<string> log) : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			log.Add(action.Value);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class RecordingEventHandler(List<string> log) : IEventHandler<ProbeEvent>
 	{
-		public Task HandleAsync(ProbeEvent @event, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeEvent @event, IMessageContext context, CancellationToken cancellationToken)
 		{
 			log.Add(@event.Value);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -70,26 +71,20 @@ public sealed class FactoryRegisteredHandlerIsInvokedShould
 	}
 
 	[Fact]
-	public void RefuseAnActionHandlerRegisteredByFactory()
+	public async Task InvokeAnActionHandlerRegisteredByFactory()
 	{
-		// SAFETY. The registration cannot be indexed, so it must be refused rather than accepted and
-		// silently ignored.
+		// An action has exactly one handler, so a factory registration is resolved through its service type:
+		// the factory runs, with its lifetime, and its product is invoked.
 		var log = new List<string>();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddScoped<IActionHandler<ProbeAction>>(_ => new RecordingHandler(log));
 		_ = services.AddDispatch(_ => { });
+		await using var provider = services.BuildServiceProvider();
 
-		var ex = Should.Throw<InvalidOperationException>(() =>
-		{
-			using var provider = services.BuildServiceProvider();
-			_ = provider.GetRequiredService<IDispatcher>();
-		});
+		_ = await provider.GetRequiredService<IDispatcher>().DispatchAsync(new ProbeAction("by-factory"), CancellationToken.None);
 
-		ex.Message.ShouldContain("factory", customMessage:
-			"the refusal must say WHY the registration was rejected, not merely that it was");
-		ex.Message.ShouldContain("by type", customMessage:
-			"the refusal must name the supported form, or the consumer cannot act on it");
+		log.ShouldBe(["by-factory"], "the factory-registered action handler must be the one invoked");
 	}
 
 	[Fact]

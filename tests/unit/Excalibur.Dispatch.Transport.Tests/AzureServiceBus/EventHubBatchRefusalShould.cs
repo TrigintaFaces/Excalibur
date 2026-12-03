@@ -55,7 +55,7 @@ public sealed class EventHubBatchRefusalShould
         await using var bus = Bus(producer);
 
         _ = await Should.ThrowAsync<InvalidOperationException>(
-            () => bus.PublishAsync(new RefusedEvent(), Context(), CancellationToken.None));
+            () => bus.PublishAsync(new RefusedEvent(), Context(), CancellationToken.None).AsTask());
 
         reachedTheWire.ShouldBeEmpty(
             "nothing was transmitted, which is precisely why a silent success here loses the message");
@@ -104,11 +104,11 @@ public sealed class EventHubBatchRefusalShould
     /// publish rather than the CloudEvents one.
     /// </summary>
     private static AzureEventHubMessageBus Bus(IEventHubProducer producer) =>
-        new(producer, A.Fake<IPayloadSerializer>(), NullLogger<AzureEventHubMessageBus>.Instance);
+        new(producer, A.Fake<IPayloadSerializer>(), NullLogger<AzureEventHubMessageBus>.Instance, "hub");
 
     private static IMessageContext Context()
     {
-        var context = A.Fake<IMessageContext>();
+        var context = FakeMessageContexts.Create();
         _ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
         _ = A.CallTo(() => context.MessageId).Returns(Guid.NewGuid().ToString());
         return context;

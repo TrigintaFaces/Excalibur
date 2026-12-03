@@ -24,7 +24,8 @@ public interface IEventSubscription
 	/// <summary>
 	/// Subscribes to events on the specified stream, delivering batches to the handler.
 	/// </summary>
-	/// <param name="streamId">The stream identifier to subscribe to.</param>
+	/// <param name="streamId">The aggregate identifier to subscribe to.</param>
+	/// <param name="aggregateType">The explicit case-sensitive aggregate type stored with its events.</param>
 	/// <param name="handler">
 	/// The handler that processes batches of domain events. Events are delivered in order.
 	/// </param>
@@ -32,6 +33,7 @@ public interface IEventSubscription
 	/// <returns>A task representing the subscription setup.</returns>
 	Task SubscribeAsync(
 		string streamId,
+		string aggregateType,
 		Func<IReadOnlyList<IDomainEvent>, Task> handler,
 		CancellationToken cancellationToken);
 

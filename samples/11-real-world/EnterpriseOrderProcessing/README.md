@@ -20,8 +20,9 @@ This reference application wires the complete Excalibur.Dispatch and Excalibur f
 > `CustomerName`, so an erasure that tombstoned orders would destroy the transaction record along with
 > the personal data in it -- and tax, warranty and recall obligations attach to that record. Where the
 > law requires a record kept, declare it with `AddErasureRetention(...)` and the erasure will skip it,
-> naming the retention and its legal basis on the certificate. This sample wires erasure registration
-> only; the end-to-end walkthrough -- an erasure across one erasable aggregate and one retained one --
+> naming the retention and its legal basis on the certificate. This sample wires the erasure SERVICES
+> only -- it registers no data LOCATION, which is the separate act that makes a store erasable;
+> the end-to-end walkthrough -- an erasure across one erasable aggregate and one retained one --
 > is in [`samples/06-security/GdprCompliance`](../../06-security/GdprCompliance/README.md).
 | 8 | Observability | OpenTelemetry metrics + distributed tracing | `ConfigureExcaliburMetrics()`, `ConfigureExcaliburTracing()` |
 | 9 | Logging | Serilog structured logging | `ConfigureExcaliburLogging()` |
@@ -95,7 +96,10 @@ services:
       - "1433:1433"
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: dispatch
+      RABBITMQ_DEFAULT_PASS: dispatch
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -156,7 +160,7 @@ Update `Program.cs` connection strings for your environment:
 options.ConnectionString = "Server=localhost;Database=EventStore;Trusted_Connection=true;TrustServerCertificate=true";
 
 // RabbitMQ
-rmq.HostName("localhost").Credentials("guest", "guest");
+rmq.HostName("localhost").Credentials("dispatch", "dispatch");
 ```
 
 ## Related Documentation

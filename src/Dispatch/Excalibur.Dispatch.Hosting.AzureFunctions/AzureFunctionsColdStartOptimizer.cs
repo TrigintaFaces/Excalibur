@@ -7,8 +7,7 @@ namespace Excalibur.Dispatch.Hosting.AzureFunctions;
 /// Azure Functions-specific cold start optimization implementation.
 /// </summary>
 /// <remarks>
-/// Extends <see cref="ColdStartOptimizerBase"/> with Azure-specific SDK warmup
-/// (Application Insights, Key Vault, configuration providers).
+/// Extends <see cref="ColdStartOptimizerBase"/>, which composes the dispatch pipeline, by reading the Azure Functions environment. It creates no SDK clients.
 /// </remarks>
 /// <param name="serviceProvider">The service provider for DI container access.</param>
 /// <param name="logger">The logger instance.</param>
@@ -53,13 +52,13 @@ internal partial class AzureFunctionsColdStartOptimizer(
 		return Task.CompletedTask;
 	}
 
-	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupStarting, LogLevel.Debug, "Starting Azure SDK client warmup")]
+	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupStarting, LogLevel.Debug, "Reading the Azure Functions environment")]
 	private partial void LogAzureSdkWarmupStarting();
 
-	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupCompleted, LogLevel.Debug, "Azure SDK client warmup completed")]
+	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupCompleted, LogLevel.Debug, "Azure Functions environment read")]
 	private partial void LogAzureSdkWarmupCompleted();
 
-	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupFailed, LogLevel.Warning, "Azure SDK client warmup failed")]
+	[LoggerMessage(AzureFunctionsEventId.AzureSdkWarmupFailed, LogLevel.Warning, "Reading the Azure Functions environment failed")]
 	private partial void LogAzureSdkWarmupFailed(Exception ex);
 
 	[LoggerMessage(AzureFunctionsEventId.AppInsightsEnabled, LogLevel.Debug, "Application Insights is enabled")]

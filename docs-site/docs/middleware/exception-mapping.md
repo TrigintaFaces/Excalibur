@@ -222,22 +222,20 @@ mapping.Map<TaskCanceledException>(ex => new MessageProblemDetails
 **Before (manual handling in each handler):**
 
 ```csharp
-// Using IDispatchHandler which returns IMessageResult directly
-public class GetOrderHandler : IDispatchHandler<GetOrderAction>
+// Every handler translates infrastructure exceptions itself
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
-    public async Task<IMessageResult> HandleAsync(
-        GetOrderAction action, IMessageContext context, CancellationToken ct)
+    public async ValueTask<Order> HandleAsync(
+        IMessageContext context,
+        GetOrderAction action, CancellationToken ct)
     {
         try
         {
-            var order = await _repository.GetByIdAsync(action.OrderId, ct);
-            return MessageResult.Success(order);
+            return await _repository.GetByIdAsync(action.OrderId, ct);
         }
         catch (DbException ex)
         {
-            return MessageResult.Failed(
-                ex.Message,
-                new MessageProblemDetails { Status = 500, Title = "Database Error" });
+            throw new InvalidOperationException("Database error while loading the order.", ex);
         }
     }
 }
@@ -247,9 +245,10 @@ public class GetOrderHandler : IDispatchHandler<GetOrderAction>
 
 ```csharp
 // Using IActionHandler - simpler, returns TResult directly
-public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
+        IMessageContext context,
         GetOrderAction action, CancellationToken ct)
     {
         // Just return the result - framework wraps it in IMessageResult

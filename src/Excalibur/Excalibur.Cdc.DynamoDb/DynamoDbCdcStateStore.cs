@@ -30,6 +30,10 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 	private const string UpdatedAtAttribute = "updatedAt";
 	private const string EventCountAttribute = "eventCount";
 
+	// Bounds the compare-and-set loop. Each lost condition means another writer advanced the item in between,
+	// so the next read sees its position; the bound is margin over that race, not a backoff schedule.
+	private const int SaveConflictRetryAttempts = 3;
+
 	private readonly IAmazonDynamoDB _dynamoClient;
 	private readonly string _tableName;
 	private readonly ILogger<DynamoDbCdcStateStore> _logger;
@@ -129,7 +133,32 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The checkpoint never moves backwards on any shard. A position that is behind the stored one on a shard,
+	/// or that omits a shard the stored one holds, is not written, and this overload returns normally because
+	/// the stored position is already at or beyond it; the <see cref="ICdcStateStore"/> overload reports that
+	/// case as <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>.
+	/// </remarks>
 	public async Task SavePositionAsync(
+		string processorName,
+		DynamoDbCdcPosition position,
+		CancellationToken cancellationToken) =>
+		_ = await SaveMonotonicAsync(processorName, position, cancellationToken).ConfigureAwait(false);
+
+	/// <summary>
+	/// Compare-and-set: read the stored position, refuse a save it does not dominate, and write conditionally on
+	/// the stored item being exactly the one that was read.
+	/// </summary>
+	/// <remarks>
+	/// A shard map is only partially ordered, so "at or beyond" means at or beyond the stored sequence number on
+	/// EVERY shard the stored position names (a new shard is progress; a missing one would be re-read from the
+	/// trim horizon). Two positions that each lead on a different shard are incomparable and the incoming one is
+	/// refused, which keeps whichever writer holds the checkpoint advancing. A position on a different stream
+	/// ARN shares no shard with the stored one and is admitted. The condition expression makes the
+	/// read-compare-write atomic; losing it to a concurrent writer re-reads, and a budget spent that way is
+	/// <see cref="CdcPositionSaveOutcome.Contended"/>.
+	/// </remarks>
+	private async Task<CdcPositionSaveOutcome> SaveMonotonicAsync(
 		string processorName,
 		DynamoDbCdcPosition position,
 		CancellationToken cancellationToken)
@@ -140,29 +169,113 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 
 		var positionData = position.ToBase64();
 
-		var request = new PutItemRequest
-		{
-			TableName = _tableName,
-			Item = new Dictionary<string, AttributeValue>
-			{
-				[PkAttribute] = new AttributeValue { S = processorName },
-				[PositionDataAttribute] = new AttributeValue { S = positionData },
-				[UpdatedAtAttribute] = new AttributeValue { S = DateTimeOffset.UtcNow.ToString("O") },
-				[EventCountAttribute] = new AttributeValue { N = position.ShardPositions.Count.ToString() },
-			},
-		};
-
 		try
 		{
-			_ = await _dynamoClient.PutItemAsync(request, cancellationToken).ConfigureAwait(false);
+			for (var attempt = 1; attempt <= SaveConflictRetryAttempts; attempt++)
+			{
+				var current = await _dynamoClient.GetItemAsync(
+					new GetItemRequest
+					{
+						TableName = _tableName,
+						Key = new Dictionary<string, AttributeValue> { [PkAttribute] = new AttributeValue { S = processorName } },
+						ConsistentRead = true,
+					},
+					cancellationToken).ConfigureAwait(false);
+
+				string? storedData = null;
+				if (current.IsItemSet && current.Item.TryGetValue(PositionDataAttribute, out var storedAttribute))
+				{
+					storedData = storedAttribute.S;
+					if (DynamoDbCdcPosition.TryFromBase64(storedData, out var stored) && !IsAtOrBeyond(position, stored!))
+					{
+						return CdcPositionSaveOutcome.RefusedAsStale;
+					}
+				}
+
+				var request = new PutItemRequest
+				{
+					TableName = _tableName,
+					Item = new Dictionary<string, AttributeValue>
+					{
+						[PkAttribute] = new AttributeValue { S = processorName },
+						[PositionDataAttribute] = new AttributeValue { S = positionData },
+						[UpdatedAtAttribute] = new AttributeValue { S = DateTimeOffset.UtcNow.ToString("O") },
+						[EventCountAttribute] = new AttributeValue { N = position.ShardPositions.Count.ToString() },
+					},
+				};
+
+				if (storedData is null)
+				{
+					request.ConditionExpression = "attribute_not_exists(#pd)";
+					request.ExpressionAttributeNames = new Dictionary<string, string> { ["#pd"] = PositionDataAttribute };
+				}
+				else
+				{
+					request.ConditionExpression = "#pd = :expected";
+					request.ExpressionAttributeNames = new Dictionary<string, string> { ["#pd"] = PositionDataAttribute };
+					request.ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":expected"] = new AttributeValue { S = storedData } };
+				}
+
+				try
+				{
+					_ = await _dynamoClient.PutItemAsync(request, cancellationToken).ConfigureAwait(false);
+					LogPositionSaved(processorName, position.ShardPositions.Count);
+					return CdcPositionSaveOutcome.Advanced;
+				}
+				catch (ConditionalCheckFailedException)
+				{
+					// Another writer moved the item between the read and the write; re-read and decide again.
+				}
+			}
 		}
-		catch (AmazonDynamoDBException ex)
+		catch (AmazonDynamoDBException ex) when (ex is not ProvisionedThroughputExceededException)
 		{
 			LogDynamoDbError(nameof(SavePositionAsync), processorName, _tableName, ex);
 			throw;
 		}
 
-		LogPositionSaved(processorName, position.ShardPositions.Count);
+		return CdcPositionSaveOutcome.Contended;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="incoming"/> is at or beyond <paramref name="stored"/> on every shard the stored
+	/// position names. Positions on different streams are not comparable, so the incoming one is admitted.
+	/// </summary>
+	internal static bool IsAtOrBeyond(DynamoDbCdcPosition incoming, DynamoDbCdcPosition stored)
+	{
+		if (!string.Equals(incoming.StreamArn, stored.StreamArn, StringComparison.Ordinal))
+		{
+			return true;
+		}
+
+		foreach (var (shardId, storedSequence) in stored.ShardPositions)
+		{
+			if (!incoming.ShardPositions.TryGetValue(shardId, out var incomingSequence)
+				|| CompareSequenceNumbers(incomingSequence, storedSequence) < 0)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/// <summary>
+	/// Orders two DynamoDB Streams sequence numbers. They are decimal strings of varying length, so between two
+	/// all-digit values the longer (ignoring leading zeros) is the larger; anything else compares ordinally.
+	/// </summary>
+	internal static int CompareSequenceNumbers(string left, string right)
+	{
+		if (IsDigits(left) && IsDigits(right))
+		{
+			var l = left.TrimStart('0');
+			var r = right.TrimStart('0');
+			return l.Length != r.Length ? l.Length.CompareTo(r.Length) : string.CompareOrdinal(l, r);
+		}
+
+		return string.CompareOrdinal(left, right);
+
+		static bool IsDigits(string value) => value.Length > 0 && value.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
 	}
 
 	/// <inheritdoc/>
@@ -232,10 +345,24 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 			dynamoPosition = DynamoDbCdcPosition.FromBase64(position.ToToken());
 		}
 
-		await SavePositionAsync(consumerId, dynamoPosition, cancellationToken).ConfigureAwait(false);
-
-		// No watermark guard on this store: the write is unconditional, so it always advanced.
-		return CdcPositionSaveOutcome.Advanced;
+		try
+		{
+			return await SaveMonotonicAsync(consumerId, dynamoPosition, cancellationToken).ConfigureAwait(false);
+		}
+		catch (ProvisionedThroughputExceededException)
+		{
+			// CONTENTION FOR CAPACITY, surfaced only after the SDK has spent its own retry budget -- so by
+			// the time it reaches here, retrying inside this method would just re-spend a budget that is
+			// already exhausted. The write did not apply and the position did not move: Contended.
+			//
+			// Returning it rather than letting the driver type escape is the contract: a consumer who had
+			// to catch an Amazon exception to handle a declined checkpoint would need the AWS SDK to use
+			// this interface at all, and no two providers threw the same type.
+			//
+			// ConditionalCheckFailedException is handled inside the compare-and-set loop, and an exhausted loop
+			// already returns Contended. TransactionConflictException cannot arise: no transaction is used.
+			return CdcPositionSaveOutcome.Contended;
+		}
 	}
 
 	/// <inheritdoc/>

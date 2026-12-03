@@ -69,17 +69,16 @@ public sealed class N00ucuLiveTenantBridgeProof
 	// IActionHandler<>/IActionHandler<,>/IEventHandler<>/IDocumentHandler<> specifically -- confirmed
 	// by reading DispatchServiceCollectionExtensions.cs directly after IDispatchHandler<T> silently
 	// produced a "succeeded, zero handlers invoked" no-op). IEventHandler<T> has no context parameter,
-	// so the handler reads the context through IMessageContextAccessor -- exactly the real mechanism a
-	// saga handler would use, and exactly what n00ucu is about. (Injecting the accessor is also the
-	// handler declaring it reads the context, which keeps it off the no-ambient fast path.)
-	private sealed class TimeoutFiredHandler(Capture capture, IDispatcher dispatcher, IMessageContextAccessor contextAccessor)
+	// so the handler reads the context it is handed as a parameter, which is what a handler on the
+	// default container does: that container registers no ambient accessor.
+	private sealed class TimeoutFiredHandler(Capture capture, IDispatcher dispatcher)
 		: IEventHandler<TimeoutFiredEvent>
 	{
-		public async Task HandleAsync(TimeoutFiredEvent eventMessage, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(TimeoutFiredEvent eventMessage, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			capture.TimeoutHandlerInvoked = true;
 
-			var context = contextAccessor.MessageContext;
+			var context = messageContext;
 
 			// Channel A: what SagaTimeoutDeliveryService.DeliverTimeoutAsync correctly re-establishes
 			// via `using var tenantScope = TenantContextHolder.BeginScope(partition.TenantId);` around
@@ -91,21 +90,20 @@ public sealed class N00ucuLiveTenantBridgeProof
 			// ApplyAmbientTenantFallback runs.
 			capture.TimeoutHandlerOwnContextTenantId = context?.GetTenantId();
 
-			// Now do exactly what a saga handler does on timeout: publish a follow-up event via the
-			// AMBIENT no-context overload (DispatcherContextExtensions.DispatchAsync), which is what
-			// real handler code calls -- not the explicit-context overload.
-			_ = await dispatcher.DispatchAsync(new FollowUpEvent(), cancellationToken).ConfigureAwait(false);
+			// Now do exactly what a saga handler does on timeout: publish a follow-up event as a child of
+			// the message being handled, through the context the handler was given.
+			_ = await dispatcher.DispatchAsync(new FollowUpEvent(), messageContext.CreateChildContext(), cancellationToken).ConfigureAwait(false);
 		}
 	}
 
-	private sealed class FollowUpHandler(Capture capture, IMessageContextAccessor contextAccessor)
+	private sealed class FollowUpHandler(Capture capture)
 		: IEventHandler<FollowUpEvent>
 	{
-		public Task HandleAsync(FollowUpEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FollowUpEvent eventMessage, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			capture.FollowUpHandlerInvoked = true;
 
-			var context = contextAccessor.MessageContext;
+			var context = messageContext;
 			capture.FollowUpContextTenantId = context?.GetTenantId();
 
 			if (context is not null)
@@ -121,7 +119,7 @@ public sealed class N00ucuLiveTenantBridgeProof
 				capture.FollowUpOutboundMessageTenantId = outbound.TenantId;
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

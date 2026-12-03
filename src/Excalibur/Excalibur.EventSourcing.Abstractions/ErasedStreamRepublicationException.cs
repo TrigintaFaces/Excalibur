@@ -24,7 +24,7 @@ namespace Excalibur.EventSourcing;
 /// exception message nor a log line built from one can disclose which subject was involved.
 /// </para>
 /// <para>
-/// <b>What the caller should do.</b> Discard the in-memory aggregate and reload it. Nothing was staged and
+/// <b>What the caller should do.</b> Discard the in-memory aggregate. Nothing was staged and
 /// nothing was notified, so there is nothing to compensate; the append itself remains durable and erased.
 /// Retrying the same in-memory instance will throw again, which is the intended behaviour.
 /// </para>
@@ -33,8 +33,8 @@ public sealed class ErasedStreamRepublicationException : InvalidOperationExcepti
 {
 	private const string DefaultMessage =
 		"A previously committed append was recognised on retry, but its events are no longer retrievable. "
-		+ "Nothing was staged to the outbox and nothing was notified. Reload the aggregate rather than "
-		+ "retrying the in-memory instance.";
+		+ "Nothing was staged to the outbox and nothing was notified. Discard the in-memory instance; "
+		+ "do not retry it.";
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ErasedStreamRepublicationException"/> class with the

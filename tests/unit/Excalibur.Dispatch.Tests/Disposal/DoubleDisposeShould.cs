@@ -40,7 +40,7 @@ public sealed class DoubleDisposeShould
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		var deduplicator = new InMemoryDeduplicator(
-			dedupOptions,
+			dedupOptions, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 		// Act & Assert
@@ -65,10 +65,9 @@ public sealed class DoubleDisposeShould
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions
 		{
-			ServiceName = "test",
 			ServiceVersion = "1.0.0",
 		});
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert
 		provider.Dispose();
@@ -101,7 +100,7 @@ public sealed class DoubleDisposeShould
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		var deduplicator = new InMemoryDeduplicator(
-			dedupOptions,
+			dedupOptions, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 		// Act -- dispose twice
@@ -136,7 +135,7 @@ public sealed class DoubleDisposeShould
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
 		var deduplicator = new InMemoryDeduplicator(
-			dedupOptions,
+			dedupOptions, new global::Tests.Shared.Helpers.TestMeterFactory(), null,
 			NullLogger<InMemoryDeduplicator>.Instance);
 
 		// Act & Assert -- concurrent dispose should not throw

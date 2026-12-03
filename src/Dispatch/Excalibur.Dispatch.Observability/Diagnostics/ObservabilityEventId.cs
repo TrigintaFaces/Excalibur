@@ -253,17 +253,9 @@ internal static class ObservabilityEventId
 	/// <summary>Trace exported.</summary>
 	public const int TraceExported = 80404;
 
-	/// <summary>Trace sampled.</summary>
-	public const int TraceSampled = 80405;
-
 	/// <summary>Trace dropped.</summary>
 	public const int TraceDropped = 80406;
 
-	/// <summary>Trace sampling instrumentation failed and was skipped (fail-open).</summary>
-	public const int TraceSamplingInstrumentationFailed = 80407;
-
-	/// <summary>A span enricher threw and was skipped; the export continues unaffected (fail-open).</summary>
-	public const int TraceEnrichmentFailed = 80408;
 
 	// ========================================
 	// 80500-80599: Health Checks

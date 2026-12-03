@@ -3,6 +3,7 @@
 
 using AzureServiceBusSample.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -31,7 +32,7 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 	}
 
 	/// <inheritdoc />
-	public Task HandleAsync(OrderPlacedEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderPlacedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -47,6 +48,6 @@ public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 		// - Trigger payment processing
 		// - Update analytics dashboards
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

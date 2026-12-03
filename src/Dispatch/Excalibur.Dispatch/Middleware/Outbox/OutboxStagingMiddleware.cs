@@ -10,8 +10,10 @@ using System.Text.Json;
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Options.Middleware;
+using Excalibur.Dispatch.Outbox;
 using Excalibur.Dispatch.Serialization;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -37,6 +39,13 @@ namespace Excalibur.Dispatch.Middleware.Outbox;
 /// by writing outbox entries within the same <c>IUnitOfWork</c>. The middleware approach
 /// is suitable when eventual consistency is acceptable or when the transport itself
 /// provides delivery guarantees.
+/// </para>
+/// <para>
+/// <strong>Exception:</strong> when a relational inbox has handed this dispatch its transaction and the outbox
+/// store offers <see cref="ITransactionalOutboxPreparer"/>, the messages are staged through that transaction,
+/// so the inbox's processed mark and the outbox rows commit together. A store on a different database refuses
+/// the transaction and the dispatch fails; a store without the capability stages in its own commit and logs a
+/// warning.
 /// </para>
 /// <para>
 /// Staged messages are published by a background service that polls the outbox and marks
@@ -87,6 +96,20 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 		// OutboxStagingWiringValidator now carries the check, registered by UseOutbox() alone, and refuses
 		// to START. When no store is present this middleware stays inert -- see the guard in InvokeAsync.
 	}
+
+	/// <summary>
+	/// Builds the middleware from the container, taking the non-keyed store or, when only the keyed
+	/// <c>"default"</c> store is registered (as <c>AddOutbox&lt;TStore&gt;()</c> does), that one.
+	/// </summary>
+	internal static OutboxStagingMiddleware Create(IServiceProvider serviceProvider) => new(
+		serviceProvider.GetRequiredService<IOptions<OutboxStagingOptions>>(),
+		ResolveStore(serviceProvider),
+		serviceProvider.GetRequiredService<DispatchJsonSerializer>(),
+		serviceProvider.GetRequiredService<ILogger<OutboxStagingMiddleware>>());
+
+	/// <summary>The store staging writes to: the non-keyed store, else the keyed <c>"default"</c> one.</summary>
+	internal static IOutboxStore? ResolveStore(IServiceProvider serviceProvider) =>
+		serviceProvider.GetService<IOutboxStore>() ?? serviceProvider.GetKeyedService<IOutboxStore>("default");
 
 	/// <inheritdoc />
 	public DispatchMiddlewareStage? Stage => DispatchMiddlewareStage.PostProcessing;
@@ -180,14 +203,14 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 	/// </summary>
 	private static Dictionary<string, object> CreateMessageHeaders(
 		OutboxContext outboxContext,
-		OutboundMessageRequest outboundMessage,
+		string messageType,
 		string? traceParent,
 		string? traceState,
 		string? baggage)
 	{
 		var headers = new Dictionary<string, object>(capacity: 8, comparer: StringComparer.Ordinal)
 		{
-			["MessageType"] = outboundMessage.Message.GetType().AssemblyQualifiedName ?? outboundMessage.Message.GetType().Name,
+			["MessageType"] = messageType,
 			["SourceMessageType"] = outboxContext.SourceMessageType,
 			["CreatedAt"] = DateTimeOffset.UtcNow,
 		};
@@ -217,7 +240,7 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 
 		// Persist the W3C tracestate symmetric with the traceparent capture above so the staged envelope
 		// carries the producer's vendor trace state end-to-end (the consumer restores it via
-		// W3CTraceContextMiddleware). Additive and only written when present; no tracestate => no header.
+		// the tracing middleware). Additive and only written when present; no tracestate => no header.
 		if (!string.IsNullOrEmpty(traceState))
 		{
 			headers["tracestate"] = traceState;
@@ -317,14 +340,29 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 		// traceparent capture above. Null when no baggage is present, in which case no baggage header is written.
 		var baggage = GetBaggageHeader(context);
 
+		// Inside a relational inbox's transaction, stage through that transaction so the inbox's processed mark
+		// and these rows commit or roll back together. The preparer is resolved on the outer store so a payload
+		// decorator (encryption) still applies, and a prepared write refuses a transaction on a different
+		// server or database, so the two cannot silently split across databases.
+		var inboxTransaction = (context.GetInboxTransactionScope() as SqlInboxTransactionScope)?.Transaction;
+		ITransactionalOutboxPreparer? preparer = null;
+		if (inboxTransaction is not null)
+		{
+			preparer = _outboxStore!.GetService(typeof(ITransactionalOutboxPreparer)) as ITransactionalOutboxPreparer;
+			if (preparer is null)
+			{
+				LogInboxTransactionNotJoined(_outboxStore.GetType().Name);
+			}
+		}
+
 		foreach (var outboundMessage in outboxContext.OutboundMessages)
 		{
 			try
 			{
 				// Create outbound message for new store interface
-				var messageType = outboundMessage.Message.GetType().Name;
+				var messageType = OutboxMessageTypeResolver.Register(outboundMessage.Message.GetType());
 				var payload = SerializeMessageToBytes(outboundMessage.Message);
-				var headers = CreateMessageHeaders(outboxContext, outboundMessage, traceParent, traceState, baggage);
+				var headers = CreateMessageHeaders(outboxContext, messageType, traceParent, traceState, baggage);
 
 				var storeMessage = new OutboundMessage(
 					messageType,
@@ -338,8 +376,15 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 					ScheduledAt = outboundMessage.ScheduledAt,
 				};
 
-				// Stage message in outbox store
-				await _outboxStore!.StageMessageAsync(storeMessage, cancellationToken).ConfigureAwait(false);
+				if (preparer is not null)
+				{
+					var write = await preparer.PrepareMessageAsync(storeMessage, cancellationToken).ConfigureAwait(false);
+					await write.StageAsync(inboxTransaction!, cancellationToken).ConfigureAwait(false);
+				}
+				else
+				{
+					await _outboxStore!.StageMessageAsync(storeMessage, cancellationToken).ConfigureAwait(false);
+				}
 
 				LogStagedOutboundMessageWithStore(outboundMessage.Message.GetType().Name, storeMessage.Id);
 			}
@@ -348,6 +393,15 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 				LogFailedToStageWithStore(outboundMessage.Message.GetType().Name, ex);
 				throw;
 			}
+		}
+
+		// Each standalone stage above committed on its own, so the rows are visible now: wake an in-process drain
+		// rather than leaving them for its next poll. One lookup per staging batch, never per message. Rows staged
+		// in the inbox's transaction are not visible until it commits, so they are left for the next poll.
+		if (preparer is null)
+		{
+			(context.RequestServices?.GetService(typeof(Excalibur.Dispatch.Outbox.OutboxDispatchSignal))
+				as Excalibur.Dispatch.Outbox.OutboxDispatchSignal)?.Notify();
 		}
 	}
 
@@ -419,4 +473,8 @@ public sealed partial class OutboxStagingMiddleware : IDispatchMiddleware
 	[LoggerMessage(MiddlewareEventId.OutboxStagingFailed + 41, LogLevel.Error,
 		"Failed to serialize message {MessageType} for outbox")]
 	private partial void LogFailedToSerializeMessage(string messageType, Exception ex);
+
+	[LoggerMessage(MiddlewareEventId.MessageStagedInOutbox + 31, LogLevel.Warning,
+		"Outbound messages are staged in a separate commit from the inbox transaction: the outbox store {OutboxStore} cannot join it. A crash between the two commits can lose or duplicate emitted messages; use an outbox store on the inbox's database that supports transactional preparation (SQL Server) for an atomic handled-and-emitted commit.")]
+	private partial void LogInboxTransactionNotJoined(string outboxStore);
 }

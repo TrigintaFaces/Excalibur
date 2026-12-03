@@ -157,14 +157,15 @@ public sealed class RegisterPatientHandler
     private readonly IPatientRepository _patients;
     private readonly IDispatcher _dispatcher;
 
-    public async Task<RegisterPatientResult> HandleAsync(
+    public async ValueTask<RegisterPatientResult> HandleAsync(
+        IMessageContext context,
         RegisterPatientCommand action, CancellationToken cancellationToken)
     {
         var id = Guid.NewGuid();
         // ... save patient ...
 
         await _dispatcher.DispatchAsync(
-            new PatientRegistered(id, action.Email), cancellationToken)
+            new PatientRegistered(id, action.Email), context.CreateChildContext(), cancellationToken)
             .ConfigureAwait(false);
 
         return new RegisterPatientResult { PatientId = id };
@@ -184,7 +185,8 @@ public sealed class PatientRegisteredNotificationHandler
 {
     private readonly INotificationService _notifications;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
+        IMessageContext context,
         PatientRegistered eventMessage, CancellationToken cancellationToken)
     {
         await _notifications.SendAsync(

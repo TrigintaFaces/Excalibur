@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-namespace Excalibur.Dispatch.Delivery;
+namespace Excalibur.Dispatch;
 
 /// <summary>
 /// Defines a handler for processing document-style messages.
@@ -28,11 +28,12 @@ public interface IDocumentHandler<in TDocument>
 	/// Handles the specified document asynchronously.
 	/// </summary>
 	/// <param name="document"> The document to process. </param>
+	/// <param name="context"> The context of the dispatch that delivered this message: its correlation and causation identifiers, tenant, user and items. It is valid only while this call is running; do not keep a reference to it after the returned operation completes. </param>
 	/// <param name="cancellationToken"> The cancellation token to observe. </param>
 	/// <returns> A task representing the asynchronous operation. </returns>
 	/// <remarks>
 	/// Implementations should handle large documents efficiently, potentially using streaming or chunking for memory optimization. Consider
 	/// implementing progress reporting for long-running document processing operations.
 	/// </remarks>
-	Task HandleAsync(TDocument document, CancellationToken cancellationToken);
+	Task HandleAsync(TDocument document, IMessageContext context, CancellationToken cancellationToken);
 }

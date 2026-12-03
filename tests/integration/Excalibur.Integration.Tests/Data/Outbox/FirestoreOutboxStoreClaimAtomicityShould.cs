@@ -334,6 +334,36 @@ public sealed class FirestoreOutboxStoreClaimAtomicityShould
 		return null;
 	}
 
+	/// <summary>
+	/// LIVENESS. A second claimant must reach the unleased message behind a full batch that another claimant
+	/// holds. The lease is not part of the query, so the oldest batch is read whether or not it is claimable.
+	/// RED input: a claim that reads one batch of candidates and stops, which returns nothing here and limits
+	/// a partition to one draining claimant per batch.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	[Fact]
+	public async Task ClaimAnUnleasedMessage_BehindAFullBatchLeasedByAnotherClaimant()
+	{
+		const int BatchSize = 3;
+		var ct = TestContext.Current.CancellationToken;
+		var collection = await CreateCollectionNameAsync().ConfigureAwait(false);
+		var partitionKey = new PartitionKey($"pk-{Guid.NewGuid():N}");
+		var store = await CreateStoreAsync(collection, leaseTimeoutSeconds: 600).ConfigureAwait(false);
+		for (var i = 0; i < (BatchSize * 2) + 1; i++)
+		{
+			(await store.AddAsync(CreateMessage(partitionKey.Value), partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+		}
+
+		(await store.ClaimPendingAsync(partitionKey, (BatchSize * 2) + 1, "claimant-a", ct).ConfigureAwait(false))
+			.Documents.Count.ShouldBe((BatchSize * 2) + 1, "control: the first claimant must hold every one of these");
+		var unleased = CreateMessage(partitionKey.Value);
+		(await store.AddAsync(unleased, partitionKey, ct).ConfigureAwait(false)).Success.ShouldBeTrue();
+
+		var claimed = await store.ClaimPendingAsync(partitionKey, BatchSize, "claimant-b", ct).ConfigureAwait(false);
+
+		claimed.Documents.Select(static m => m.MessageId).ShouldBe([unleased.MessageId]);
+	}
+
 	private static CloudOutboxMessage CreateMessage(string partitionKeyValue) =>
 		new()
 		{

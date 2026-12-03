@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch.Configuration;
-using Excalibur.Dispatch.Options.Threading;
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Dispatch.Threading;
 using Excalibur.Dispatch;
@@ -54,88 +51,6 @@ public static class ThreadingDispatchBuilderExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 
 		_ = builder.Services.AddDispatchThreading();
-		return builder;
-	}
-
-	/// <summary>
-	/// Configures threading options using a delegate for programmatic configuration. Provides maximum flexibility for dynamic threading
-	/// parameter adjustment based on runtime conditions.
-	/// </summary>
-	/// <param name="builder"> The dispatch builder to configure with threading options. </param>
-	/// <param name="configure"> A delegate that receives a ThreadingOptions instance for configuration. </param>
-	/// <returns> The dispatch builder for fluent configuration chaining. </returns>
-	/// <exception cref="ArgumentNullException"> Thrown when <paramref name="builder" /> or <paramref name="configure" /> is null. </exception>
-	/// <remarks>
-	/// <para>
-	/// This overload enables programmatic configuration of threading parameters, allowing applications to adjust concurrency settings based on:
-	/// - Runtime environment detection (CPU cores, memory)
-	/// - Application-specific performance requirements
-	/// - Dynamic load balancing and auto-scaling scenarios.
-	/// </para>
-	/// <para>
-	/// The configure delegate is executed during service registration, enabling access to dependency injection services for complex
-	/// configuration logic.
-	/// </para>
-	/// <para>
-	/// Configuring threading options also registers the threading DI services (the keyed-lock singleton, the
-	/// options validator, and <c>BackgroundExecutionMiddleware</c> as a resolvable service) as part of this
-	/// call - a separate <see cref="UseThreading"/> call is not required for the options/keyed-lock services.
-	/// Registration is idempotent and safe to combine with <see cref="UseThreading"/>. This does <strong>not</strong>
-	/// add background execution to the message pipeline: that middleware only runs handlers in the background
-	/// once <see cref="BackgroundExecutionPipelineExtensions.UseBackgroundExecution"/> is called to insert it.
-	/// </para>
-	/// </remarks>
-	public static IDispatchBuilder WithThreadingOptions(this IDispatchBuilder builder, Action<ThreadingOptions> configure)
-	{
-		ArgumentNullException.ThrowIfNull(builder);
-		ArgumentNullException.ThrowIfNull(configure);
-
-		// Configuring the feature also ENABLES it: register the threading services so the configured options
-		// are actually honored rather than binding an options instance that nothing consumes (pit-of-success).
-		_ = builder.Services.AddDispatchThreading(configure);
-
-		return builder;
-	}
-
-	/// <summary>
-	/// Configures threading options from configuration sources (appsettings.json, environment variables, etc.). Enables externalized
-	/// configuration management for threading parameters in deployment scenarios.
-	/// </summary>
-	/// <param name="builder"> The dispatch builder to configure with threading options. </param>
-	/// <param name="configuration"> The configuration section containing threading options. </param>
-	/// <returns> The dispatch builder for fluent configuration chaining. </returns>
-	/// <exception cref="ArgumentNullException"> Thrown when <paramref name="builder" /> or <paramref name="configuration" /> is null. </exception>
-	/// <remarks>
-	/// <para>
-	/// This method enables configuration binding from external sources, supporting:
-	/// - Environment-specific configuration files (appsettings.Development.json, appsettings.Production.json)
-	/// - Environment variable overrides for containerized deployments
-	/// - Configuration providers (Azure Key Vault, AWS Systems Manager, Kubernetes ConfigMaps)
-	/// - Hot configuration reloading in supported hosting environments.
-	/// </para>
-	/// <para>
-	/// Configuration binding follows standard .NET conventions for property mapping and type conversion. See ThreadingOptions documentation
-	/// for available settings.
-	/// </para>
-	/// <para>
-	/// Binding threading options also registers the threading DI services (the keyed-lock singleton, the
-	/// options validator, and <c>BackgroundExecutionMiddleware</c> as a resolvable service) as part of this
-	/// call - a separate <see cref="UseThreading"/> call is not required for the options/keyed-lock services.
-	/// This does <strong>not</strong> add background execution to the message pipeline: that middleware only
-	/// runs handlers in the background once <see cref="BackgroundExecutionPipelineExtensions.UseBackgroundExecution"/>
-	/// is called to insert it.
-	/// </para>
-	/// </remarks>
-	[RequiresDynamicCode("Configuration binding requires dynamic code generation for property reflection and value conversion.")]
-	public static IDispatchBuilder WithThreadingOptions(this IDispatchBuilder builder, IConfiguration configuration)
-	{
-		ArgumentNullException.ThrowIfNull(builder);
-		ArgumentNullException.ThrowIfNull(configuration);
-
-		// Configuring the feature also ENABLES it: register the threading services bound to configuration so the
-		// bound options are actually honored rather than binding an options instance that nothing consumes.
-		_ = builder.Services.AddDispatchThreading(configuration);
-
 		return builder;
 	}
 

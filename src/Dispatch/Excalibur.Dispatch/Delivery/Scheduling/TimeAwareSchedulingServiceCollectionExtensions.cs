@@ -133,8 +133,6 @@ public static class TimeAwareSchedulingServiceCollectionExtensions
 		_ = services.AddOptions<TimeAwareSchedulerOptions>()
 			.Configure(options =>
 			{
-				options.Adaptive.EnableAdaptiveTimeouts = true;
-				options.Timeouts.LogSchedulingTimeouts = true;
 				configureScheduler?.Invoke(options);
 			})
 			.ValidateOnStart();
@@ -165,8 +163,6 @@ public static class TimeAwareSchedulingServiceCollectionExtensions
 		_ = services.AddOptions<TimeAwareSchedulerOptions>()
 			.Configure(options =>
 			{
-				options.Adaptive.EnableAdaptiveTimeouts = false;
-				options.Timeouts.LogSchedulingTimeouts = false;
 				configureScheduler?.Invoke(options);
 			})
 			.ValidateOnStart();
@@ -202,14 +198,11 @@ public static class TimeAwareSchedulingServiceCollectionExtensions
 		_ = services.AddOptions<TimeAwareSchedulerOptions>()
 			.Configure(options =>
 			{
-				options.Adaptive.EnableAdaptiveTimeouts = true;
 				options.Adaptive.EnableTimeoutEscalation = true;
 				options.Adaptive.MinimumSampleSize = 25;
 				options.Adaptive.AdaptiveTimeoutPercentile = 90;
-				options.Timeouts.LogSchedulingTimeouts = true;
 
 				// Optimize timeouts for high performance
-				options.PollInterval = TimeSpan.FromSeconds(15); // More frequent polling
 				options.Timeouts.ScheduleRetrievalTimeout = TimeSpan.FromSeconds(20);
 				options.Timeouts.DeserializationTimeout = TimeSpan.FromSeconds(5);
 				options.Timeouts.ScheduleUpdateTimeout = TimeSpan.FromSeconds(10);
@@ -263,25 +256,6 @@ public static class TimeAwareSchedulingServiceCollectionExtensions
 		var messageTypeName = typeof(TMessage).FullName ?? typeof(TMessage).Name;
 
 		_ = services.Configure<TimeAwareSchedulerOptions>(options => options.MessageTypeSchedulingTimeouts[messageTypeName] = timeout);
-
-		return services;
-	}
-
-	/// <summary>
-	/// Enables comprehensive timeout logging and metrics for scheduling operations.
-	/// </summary>
-	/// <param name="services"> The service collection. </param>
-	/// <returns> The service collection for method chaining. </returns>
-	public static IServiceCollection EnableSchedulingTimeoutTelemetry(this IServiceCollection services)
-	{
-		_ = services.Configure<TimeAwareSchedulerOptions>(static options =>
-		{
-			options.Timeouts.LogSchedulingTimeouts = true;
-		});
-
-		_ = services.Configure<TimePolicyOptions>(static options =>
-		{
-		});
 
 		return services;
 	}

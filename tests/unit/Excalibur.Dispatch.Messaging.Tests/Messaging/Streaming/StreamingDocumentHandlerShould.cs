@@ -324,6 +324,7 @@ file sealed class GatedStreamingHandler : IStreamingDocumentHandler<TestCsvDocum
 
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		var first = true;

@@ -36,6 +36,8 @@ Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.LockDelay.get -> Sys
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.LockDelay.set -> void
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.MaxRetryAttempts.get -> int
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.MaxRetryAttempts.set -> void
+Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.MonitorInterval.get -> System.TimeSpan
+Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.MonitorInterval.set -> void
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.SessionTTL.get -> System.TimeSpan
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.SessionTTL.set -> void
 Excalibur.LeaderElection.Consul.ConsulLeaderElectionOptions.Token.get -> string?

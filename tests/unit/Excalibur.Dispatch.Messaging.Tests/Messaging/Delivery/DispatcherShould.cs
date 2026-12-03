@@ -19,6 +19,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 using MessageResult = Excalibur.Dispatch.MessageResult;
 
+using Tests.Shared.TestFakes;
+
 namespace Excalibur.Dispatch.Tests.Messaging.Delivery;
 
 [Trait(TraitNames.Category, TestCategories.Unit)]
@@ -93,7 +95,7 @@ public sealed class DispatcherShould
 		var result = await _sut.DispatchAsync<IDispatchAction<string>, string>(msg, _context, cancellationToken: default)
 			;
 
-		result.ShouldBeSameAs(typed);
+		result.ShouldBe(new MessageResult<string>(typed));
 	}
 
 	#region Sprint 70 - Context Management Tests
@@ -118,8 +120,10 @@ public sealed class DispatcherShould
 			.Invokes(() => capturedContext = MessageContextHolder.Current)
 			.Returns(MessageResult.Success());
 
-		// Act
-		_ = await _sut.DispatchAsync(message, realContext, cancellationToken: default);
+		// Act: the ambient context is published only on a host that registered the accessor.
+		await using var host = new ServiceCollection().AddMessageContextAccessor().BuildServiceProvider();
+		var sut = new Dispatcher(_middlewareInvoker, _final, serviceProvider: host);
+		_ = await sut.DispatchAsync(message, realContext, cancellationToken: default);
 
 		// Assert
 		capturedContext.ShouldBe(realContext);
@@ -352,20 +356,17 @@ public sealed class DispatcherShould
 	}
 
 	/// <summary>
-	/// Verifies that Dispatcher throws when not configured (no middleware invoker).
-	/// Sprint 411 T411.4 - Dispatcher edge cases.
+	/// The dispatcher's two required collaborators are required at construction, so an unconfigured
+	/// dispatcher cannot exist and the dispatch path carries no "not configured" check.
 	/// </summary>
 	[Fact]
-	public async Task Throw_InvalidOperationException_When_Not_Configured()
+	public void Refuse_Construction_Without_Its_Required_Collaborators()
 	{
-		// Arrange
-		var unconfiguredDispatcher = new Dispatcher();
-		var message = A.Fake<IDispatchMessage>();
-		var context = new MessageContext();
-
-		// Act & Assert
-		_ = await Should.ThrowAsync<InvalidOperationException>(
-			async () => await unconfiguredDispatcher.DispatchAsync(message, context, CancellationToken.None));
+		Should.Throw<ArgumentNullException>(() => new Dispatcher(null!, _final))
+			.ParamName.ShouldBe("middlewareInvoker");
+		Should.Throw<ArgumentNullException>(() => new Dispatcher(_middlewareInvoker, null!))
+			.ParamName.ShouldBe("finalHandler");
+		Should.NotThrow(() => new Dispatcher(_middlewareInvoker, _final));
 	}
 
 	/// <summary>
@@ -396,23 +397,6 @@ public sealed class DispatcherShould
 
 		// Assert
 		capturedToken.ShouldBe(token);
-	}
-
-	/// <summary>
-	/// Verifies that generic dispatch throws when not configured.
-	/// Sprint 411 T411.4 - Dispatcher edge cases.
-	/// </summary>
-	[Fact]
-	public async Task Generic_Dispatch_Throw_When_Not_Configured()
-	{
-		// Arrange
-		var unconfiguredDispatcher = new Dispatcher();
-		var message = A.Fake<IDispatchAction<string>>();
-		var context = new MessageContext();
-
-		// Act & Assert
-		_ = await Should.ThrowAsync<InvalidOperationException>(
-			async () => await unconfiguredDispatcher.DispatchAsync<IDispatchAction<string>, string>(message, context, CancellationToken.None));
 	}
 
 	/// <summary>
@@ -563,7 +547,7 @@ public sealed class DispatcherShould
 
 		// Assert
 		result.Succeeded.ShouldBeTrue();
-		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<CancellationToken>._))
+		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 		A.CallTo(() => remoteBus.PublishAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
@@ -580,7 +564,7 @@ public sealed class DispatcherShould
 		IMessageContext? capturedAmbient = null;
 		MessageContextHolder.Current = previousAmbient;
 
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<CancellationToken>._))
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<IMessageContext>._, A<CancellationToken>._))
 			.Invokes(() => capturedAmbient = MessageContextHolder.Current)
 			.Returns(Task.FromResult<object?>(null));
 
@@ -618,7 +602,7 @@ public sealed class DispatcherShould
 		IMessageContext? capturedAmbient = null;
 		MessageContextHolder.Current = null;
 
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<CancellationToken>._))
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<IMessageContext>._, A<CancellationToken>._))
 			.Invokes(() => capturedAmbient = MessageContextHolder.Current)
 			.Returns(Task.FromResult<object?>(null));
 
@@ -648,7 +632,7 @@ public sealed class DispatcherShould
 		_ = await dispatcher.DispatchAsync(message, context, CancellationToken.None);
 
 		// Assert
-		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<CancellationToken>._))
+		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -665,7 +649,7 @@ public sealed class DispatcherShould
 
 		// Assert
 		result.ReturnValue.ShouldBe(22);
-		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<CancellationToken>._))
+		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, message, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -675,7 +659,8 @@ public sealed class DispatcherShould
 		// Arrange
 		var (dispatcher, _) = CreateTransportAwareTypedDispatcherForFastPath();
 		var message = new LocalTransportQuery { Value = 21 };
-		var context = new MessageContext { Result = "stale" };
+		var context = new MessageContext();
+		context.Items["Dispatch:Result"] = "stale";
 
 		// Act
 		var result = await dispatcher.DispatchAsync<LocalTransportQuery, int>(message, context, CancellationToken.None)
@@ -684,7 +669,8 @@ public sealed class DispatcherShould
 		// Assert
 		result.Succeeded.ShouldBeTrue();
 		result.ReturnValue.ShouldBe(42);
-		context.Result.ShouldBeOfType<int>().ShouldBe(42);
+		// The typed response travels on the result; the fast path does not box it into the context.
+		context.Items["Dispatch:Result"].ShouldBe("stale");
 	}
 
 	[Fact]
@@ -714,7 +700,7 @@ public sealed class DispatcherShould
 		DeclareSingletonHandler(serviceProvider, typeof(LocalTransportNullableQueryHandler), handler);
 		_ = A.CallTo(() => activator.ActivateHandler(typeof(LocalTransportNullableQueryHandler), A<IMessageContext>._, serviceProvider))
 			.Returns(handler);
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		var localMessageBus = new LocalMessageBus(serviceProvider, registry, activator, localInvoker, localLogger);
@@ -734,10 +720,8 @@ public sealed class DispatcherShould
 			dispatchRouter: null,
 			dispatchOptions: null);
 
-		var context = new MessageContext
-		{
-			Result = "stale",
-		};
+		var context = new MessageContext();
+		context.Items["Dispatch:Result"] = "stale";
 		var message = new LocalTransportNullableQuery();
 
 		// Act
@@ -745,7 +729,7 @@ public sealed class DispatcherShould
 
 		// Assert
 		result.Succeeded.ShouldBeTrue();
-		context.Result.ShouldBeNull();
+		result.UntypedReturnValue.ShouldBeNull("the handler's null response replaces the stale one");
 	}
 
 	[Fact]
@@ -775,7 +759,7 @@ public sealed class DispatcherShould
 		DeclareSingletonHandler(serviceProvider, typeof(LocalTransportNullableQueryHandler), handler);
 		_ = A.CallTo(() => activator.ActivateHandler(typeof(LocalTransportNullableQueryHandler), A<IMessageContext>._, serviceProvider))
 			.Returns(handler);
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		var localMessageBus = new LocalMessageBus(serviceProvider, registry, activator, localInvoker, localLogger);
@@ -795,10 +779,8 @@ public sealed class DispatcherShould
 			dispatchRouter: null,
 			dispatchOptions: null);
 
-		var context = new MessageContext
-		{
-			Result = "stale",
-		};
+		var context = new MessageContext();
+		context.Items["Dispatch:Result"] = "stale";
 		var message = new LocalTransportNullableQuery();
 
 		// Act
@@ -811,7 +793,8 @@ public sealed class DispatcherShould
 		// Assert
 		result.Succeeded.ShouldBeTrue();
 		result.ReturnValue.ShouldBeNull();
-		context.Result.ShouldBeNull();
+		// A stale context value never reaches the typed result, and the fast path leaves the context alone.
+		context.Items["Dispatch:Result"].ShouldBe("stale");
 	}
 
 	[Fact]
@@ -867,6 +850,10 @@ public sealed class DispatcherShould
 		var (dispatcher, _) = CreateTransportAwareTypedDispatcherForFastPath(Microsoft.Extensions.Options.Options.Create(options));
 		var context = new MessageContext();
 		RoutingDecisionAccessor.SetRoutingDecision(context, RoutingDecision.Success("local", ["local"]));
+		var validation = new object();
+		var authorization = new object();
+		context.ValidationResult(validation);
+		context.AuthorizationResult(authorization);
 		var message = new LocalTransportQuery { Value = 21 };
 
 		// Act
@@ -876,9 +863,8 @@ public sealed class DispatcherShould
 		// Assert
 		result.Succeeded.ShouldBeTrue();
 		result.ReturnValue.ShouldBe(42);
-		var routingDecision = result.GetType().GetProperty("RoutingDecision")?.GetValue(result) as RoutingDecision;
-		routingDecision.ShouldNotBeNull();
-		routingDecision.Transport.ShouldBe("local");
+		result.ValidationResult.ShouldBeSameAs(validation);
+		result.AuthorizationResult.ShouldBeSameAs(authorization);
 	}
 
 	[Fact]
@@ -897,7 +883,7 @@ public sealed class DispatcherShould
 		result.Succeeded.ShouldBeTrue();
 		A.CallTo(() => remoteBus.PublishAsync(message, context, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
-		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -925,11 +911,11 @@ public sealed class DispatcherShould
 		DeclareSingletonHandler(serviceProvider, typeof(LocalTransportActionHandler), handler);
 		_ = A.CallTo(() => activator.ActivateHandler(typeof(LocalTransportActionHandler), A<IMessageContext>._, serviceProvider))
 			.Returns(handler);
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		var localMessageBus = new LocalMessageBus(serviceProvider, registry, activator, localInvoker, localLogger);
-		var remoteBus = A.Fake<IMessageBus>();
+		var remoteBus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outLocalBus = localMessageBus;
 		IMessageBus? outRemoteBus = remoteBus;
@@ -977,12 +963,12 @@ public sealed class DispatcherShould
 		DeclareSingletonHandler(serviceProvider, typeof(LocalTransportQueryHandler), handler);
 		_ = A.CallTo(() => activator.ActivateHandler(typeof(LocalTransportQueryHandler), A<IMessageContext>._, serviceProvider))
 			.Returns(handler);
-		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
-			.ReturnsLazily((object _, IDispatchMessage message, CancellationToken _) =>
+		_ = A.CallTo(() => localInvoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
+			.ReturnsLazily((object _, IDispatchMessage message, IMessageContext _, CancellationToken _) =>
 				Task.FromResult<object?>(((LocalTransportQuery)message).Value * 2));
 
 		var localMessageBus = new LocalMessageBus(serviceProvider, registry, activator, localInvoker, localLogger);
-		var remoteBus = A.Fake<IMessageBus>();
+		var remoteBus = MessageBusFakeExtensions.SucceedingBus();
 
 		IMessageBus? outLocalBus = localMessageBus;
 		IMessageBus? outRemoteBus = remoteBus;

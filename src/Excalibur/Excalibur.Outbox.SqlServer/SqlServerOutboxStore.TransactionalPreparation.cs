@@ -13,6 +13,10 @@ public sealed partial class SqlServerOutboxStore
     object? IServiceProvider.GetService(Type serviceType)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
+        if (serviceType == typeof(IOutboxPreparer))
+        {
+            return _legacyJsonOptions is null ? new OrdinaryPreparation(this) : null;
+        }
         if (serviceType == typeof(ITransactionalOutboxPreparer) || serviceType == typeof(ITransactionalOutboxPayloadTransformPreparer))
         {
             // Only the generated-metadata constructor supplies the safe encoded-envelope route.
@@ -149,16 +153,17 @@ public sealed partial class SqlServerOutboxStore
             _table = table; _transportTable = transportTable; _timeout = timeout; _row = row; _transports = transports;
             _canonical = EncodeCanonical();
         }
+        internal string Table => _table;
+        internal int Timeout => _timeout;
         public string MessageId => _row.MessageId;
         public string? TenantId => _row.TenantId;
         public byte[] GetCanonicalWireBytes() => (byte[])_canonical.Clone();
         internal ReadOnlyMemory<byte> BorrowPayload() => _row.MessageBody;
         internal PreparedSqlWrite WithPayload(byte[] ownedPayload) => new(_server, _database, _table, _transportTable, _timeout, _row with { MessageBody = ownedPayload }, _transports);
 
-        public async ValueTask StageAsync(IDbTransaction transaction, CancellationToken cancellationToken)
+        internal SqlConnection ValidateTransaction(IDbTransaction transaction)
         {
             ArgumentNullException.ThrowIfNull(transaction);
-            cancellationToken.ThrowIfCancellationRequested();
             if (transaction is not SqlTransaction sqlTransaction || sqlTransaction.Connection is not { State: ConnectionState.Open } connection)
             {
                 throw new InvalidOperationException("Prepared SQL outbox staging requires an open owning SqlTransaction.");
@@ -168,12 +173,20 @@ public sealed partial class SqlServerOutboxStore
             {
                 throw new InvalidOperationException("Prepared SQL outbox transaction differs from its selected logical backend.");
             }
+            return connection;
+        }
+
+        public async ValueTask StageAsync(IDbTransaction transaction, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var connection = ValidateTransaction(transaction);
+            var sqlTransaction = (SqlTransaction)transaction;
             // These existing requests bind only frozen primitive columns. No connection factory,
             // codec, transform, options read, raw StageMessageAsync, commit or rollback occurs here.
-            _ = await connection.ResolveAsync(new Requests.InsertOutboxMessageRequest(_table, _row, sqlTransaction, _timeout, cancellationToken)).ConfigureAwait(false);
+            _ = await connection.ResolveAsync(new Requests.InsertOutboxMessageRequest(_table, _row with { MessageBody = (byte[])_row.MessageBody.Clone() }, sqlTransaction, _timeout, cancellationToken)).ConfigureAwait(false);
             foreach (var delivery in _transports)
             {
-                _ = await connection.ResolveAsync(new Requests.InsertTransportDeliveryRequest(_transportTable, delivery, TenantId, sqlTransaction, _timeout, cancellationToken)).ConfigureAwait(false);
+                _ = await connection.ResolveAsync(new Requests.InsertTransportDeliveryRequest(_transportTable, FreezeTransport(delivery), TenantId, sqlTransaction, _timeout, cancellationToken)).ConfigureAwait(false);
             }
         }
 

@@ -6,6 +6,11 @@ namespace Excalibur.Dispatch.Messaging;
 /// <summary>
 /// Provides access to the current message context during message processing operations.
 /// </summary>
+/// <remarks>
+/// The accessor is opt-in: register it with <c>services.AddMessageContextAccessor()</c>. A handler does not
+/// need it, because it is handed its context as a parameter of <c>HandleAsync</c>. A host that has not
+/// registered the accessor publishes no ambient context, and resolving this interface there fails.
+/// </remarks>
 public interface IMessageContextAccessor
 {
 	/// <summary>

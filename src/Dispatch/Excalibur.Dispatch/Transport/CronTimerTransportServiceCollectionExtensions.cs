@@ -181,6 +181,8 @@ public static class CronTimerTransportServiceCollectionExtensions
 
 		// Ensure ICronScheduler is registered (idempotent -- may already be registered via AddDelivery)
 		services.TryAddSingleton<ICronScheduler, CronScheduler>();
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
 
 		// Register as a keyed service for multi-transport scenarios
 		_ = services.AddKeyedSingleton(name, (sp, _) =>

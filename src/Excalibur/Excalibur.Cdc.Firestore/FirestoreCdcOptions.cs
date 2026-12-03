@@ -63,6 +63,8 @@ public sealed class FirestoreCdcOptions
 	/// When true, listens to all collections with the same ID across the database.
 	/// For example, if <see cref="CollectionPath"/> is "comments", this will
 	/// listen to all "comments" subcollections under any parent.
+	/// A change then names its document by full path in <c>DocumentId</c>, because a bare id is not unique
+	/// across parents, and the checkpoint orders by that path.
 	/// </remarks>
 	public bool UseCollectionGroup { get; set; }
 

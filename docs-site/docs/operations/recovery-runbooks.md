@@ -297,9 +297,13 @@ JOIN pg_catalog.pg_locks blocking_locks ON blocking_locks.locktype = blocked_loc
 
 3. **Verify projection state:**
    ```sql
-   SELECT * FROM [dbo].[ProjectionCheckpoints]
-   WHERE ProjectionName = 'MyProjection';
+   SELECT SubscriptionName, ProjectionKey, Destination, Position
+   FROM   [dbo].[SubscriptionCheckpoints]
+   WHERE  ProjectionKey = 'MyProjection';
    ```
+
+   A `NULL` `Position` means the checkpoint exists but has not advanced yet — distinct from a missing
+   row, which means the subscription has never been registered.
 
 ### Outbox Recovery
 

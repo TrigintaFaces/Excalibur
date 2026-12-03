@@ -149,6 +149,9 @@ public sealed partial class BackgroundExecutionMiddleware : IDispatchMiddleware
 
 		var snapshot = BackgroundContextSnapshot.Capture(message, context);
 		var scopeFactory = context.RequestServices?.GetService<IServiceScopeFactory>();
+		// The background handler is handed the snapshot as its context. It is also published as the ambient
+		// context only on a host that registered the accessor, as the dispatcher does.
+		var publishAmbient = context.RequestServices?.GetService(typeof(IMessageContextAccessor)) is not null;
 		var tenantId = TenantContextHolder.Current;
 		// Suppress only enqueue-time capture; never keep AsyncFlowControl across an await.
 		var flow = ExecutionContext.IsFlowSuppressed() ? default : ExecutionContext.SuppressFlow();
@@ -157,8 +160,8 @@ public sealed partial class BackgroundExecutionMiddleware : IDispatchMiddleware
 			BackgroundTaskRunner.RunDetachedUntilShutdown(
 				async shutdownToken =>
 				{
-					var previousContext = MessageContextHolder.Current;
-					MessageContextHolder.Current = snapshot;
+					var previousContext = publishAmbient ? MessageContextHolder.Publish(snapshot) : null;
+
 					try
 					{
 						await using var ownedScope = scopeFactory?.CreateAsyncScope();
@@ -166,7 +169,7 @@ public sealed partial class BackgroundExecutionMiddleware : IDispatchMiddleware
 						{
 							snapshot.RequestServices = ownedScope.Value.ServiceProvider;
 						}
-						using var tenantScope = TenantContextHolder.BeginScope(tenantId);
+						using var tenantScope = TenantContextHolder.BeginStoredScope(tenantId);
 						var result = await nextDelegate(message, snapshot, shutdownToken).ConfigureAwait(false);
 						if (!result.Succeeded)
 						{
@@ -191,7 +194,10 @@ public sealed partial class BackgroundExecutionMiddleware : IDispatchMiddleware
 					}
 					finally
 					{
-						MessageContextHolder.Current = previousContext;
+						if (publishAmbient)
+						{
+							MessageContextHolder.Restore(previousContext);
+						}
 					}
 				},
 				onError: null,

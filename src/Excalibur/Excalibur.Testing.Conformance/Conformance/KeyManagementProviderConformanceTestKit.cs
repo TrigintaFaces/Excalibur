@@ -110,6 +110,101 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 	/// <returns>A unique key identifier.</returns>
 	protected virtual string GenerateKeyId() => $"test-key-{Guid.NewGuid():N}";
 
+	/// <summary>
+	/// Gets a value indicating whether the provider numbers a key's versions 1, 2, 3, ... in the order they are
+	/// created. Defaults to <see langword="true"/>.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The contract on <see cref="KeyMetadata.Version"/> is one of identity: within one generation a key's
+	/// versions report distinct numbers, a version's number never changes, and
+	/// <see cref="IKeyManagementProvider.GetKeyVersionAsync"/> returns exactly the version reporting the number
+	/// asked for. It does not promise a starting value, a step, or any order. Every arm asserts that contract
+	/// using the numbers the provider itself reported.
+	/// </para>
+	/// <para>
+	/// A provider that does number densely from one lets the kit assert something the identity contract cannot:
+	/// HOW MANY versions an operation produced. A fresh key reporting 1 and a rotation reporting 2 show that
+	/// provisioning made one version and rotating made one more; no other arm can count, because the interface
+	/// cannot list a key's versions. <see cref="RotateKeyAsync_NewKey_ShouldCreateVersion1"/> carries those
+	/// assertions and runs only when this is <see langword="true"/>.
+	/// </para>
+	/// <para>
+	/// Declare <see langword="false"/> only for a backend that names versions opaquely, so that a dense number
+	/// could not be reported without a side record. That arm is then recorded as skipped rather than run, and
+	/// nothing in the suite counts versions any more. A suite declaring <see langword="false"/> owes a sentence,
+	/// beside the declaration, saying what still shows that its provisioning and rotation produce one version
+	/// each -- otherwise a provider that mints two versions per call passes every remaining arm.
+	/// </para>
+	/// </remarks>
+	protected virtual bool NumbersVersionsDenselyFromOne => true;
+
+	/// <summary>
+	/// Gets a value indicating whether the provider creates a key atomically, so that calls provisioning one
+	/// absent key at the same moment all come away with the same version. Defaults to <see langword="true"/>.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This selects which of two contracts
+	/// <see cref="CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther"/> holds the provider
+	/// to. It gates that arm and no other: provisioning a key that is already present must never rotate or
+	/// demote it on any provider.
+	/// </para>
+	/// <para>
+	/// <see langword="true"/>: every overlapping call returns the same <see cref="KeyMetadata.Version"/> and the
+	/// same <see cref="KeyMetadata.Generation"/>; no second version exists and none is demoted.
+	/// </para>
+	/// <para>
+	/// <see langword="false"/>: for a backend with no conditional create, where overlapping calls may each
+	/// create a version. The arm then requires that every returned version resolves, that exactly one of them
+	/// is the active current version, that each other one is decrypt-only, and that a data key wrapped under
+	/// a demoted version still unwraps. Declaring <see langword="false"/> is not a way to skip the arm: it
+	/// fails a provider that declares non-atomic provisioning and then never produces two versions.
+	/// </para>
+	/// </remarks>
+	protected virtual bool ProvisionsAtomically => true;
+
+	/// <summary>
+	/// Opens another provider instance over the same keys as <paramref name="provider"/>, holding no cached
+	/// metadata, for reading back what a race left behind. The default returns <paramref name="provider"/>
+	/// itself.
+	/// </summary>
+	/// <param name="provider">The instance the arm has been writing through.</param>
+	/// <returns>A second instance over the same keys, or <paramref name="provider"/> when there is none to open.</returns>
+	/// <remarks>
+	/// A provider that caches metadata can answer a read from before a concurrent change. Override this where a
+	/// second instance can be constructed over the same backend and key namespace; the kit disposes an instance
+	/// it is given that is not <paramref name="provider"/>. Where it is not overridden the status assertions
+	/// read through the writing instance, and a stale cache there can hide or invent a failure.
+	/// </remarks>
+	protected virtual IKeyManagementProvider OpenSecondInstance(IKeyManagementProvider provider) => provider;
+
+	/// <summary>
+	/// Returns a version number none of the given versions reports, for probing a version that does not exist.
+	/// </summary>
+	/// <param name="reported">Every version number the provider has reported for the key so far.</param>
+	/// <returns>A positive number not among <paramref name="reported"/>.</returns>
+	private static int UnusedVersion(params int[] reported)
+	{
+		var candidate = 999;
+		while (Array.IndexOf(reported, candidate) >= 0)
+		{
+			candidate++;
+		}
+
+		return candidate;
+	}
+
+	private static int ReportedVersion(KeyRotationResult result, string operation)
+	{
+		if (!result.Success || result.NewKey is null)
+		{
+			throw new TestFixtureAssertionException($"Expected {operation} to succeed and report the new key: {result.ErrorMessage}");
+		}
+
+		return result.NewKey.Version;
+	}
+
 	#region GetKey Tests
 
 	/// <summary>
@@ -217,10 +312,19 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 				throw new TestFixtureAssertionException("Expected GetKeyAsync to return key metadata.");
 			}
 
-			if (result.Version != 2)
+			var createdVersion = ReportedVersion(createResult, "creation");
+			var rotatedVersion = ReportedVersion(rotateResult, "rotation");
+
+			if (rotatedVersion == createdVersion)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected GetKeyAsync to return version 2, but got version {result.Version}.");
+					$"Expected the rotation to report a version number different from the one it replaced, but both report {createdVersion}.");
+			}
+
+			if (result.Version != rotatedVersion)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected GetKeyAsync to return version {rotatedVersion}, the one the rotation reported, but got version {result.Version}.");
 			}
 
 			if (result.Status != KeyStatus.Active)
@@ -251,16 +355,17 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 		{
 			var keyId = GenerateKeyId();
 
-			// Create key (version 1)
-			_ = await provider.RotateKeyAsync(
+			var created = await provider.RotateKeyAsync(
 				keyId,
 				EncryptionAlgorithm.Aes256Gcm,
 				purpose: null,
 				expiresAt: null,
 				CancellationToken.None).ConfigureAwait(false);
 
-			// Act
-			var result = await provider.GetKeyVersionAsync(keyId, 999, CancellationToken.None).ConfigureAwait(false);
+			// Act - a number the key's only version does not report
+			var result = await provider
+				.GetKeyVersionAsync(keyId, UnusedVersion(ReportedVersion(created, "creation")), CancellationToken.None)
+				.ConfigureAwait(false);
 
 			// Assert
 			if (result is not null)
@@ -287,41 +392,50 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 		{
 			var keyId = GenerateKeyId();
 
-			// Create key (version 1)
-			_ = await provider.RotateKeyAsync(
-				keyId,
-				EncryptionAlgorithm.Aes256Gcm,
-				purpose: "encryption",
-				expiresAt: null,
-				CancellationToken.None).ConfigureAwait(false);
+			var firstVersion = ReportedVersion(
+				await provider.RotateKeyAsync(
+					keyId,
+					EncryptionAlgorithm.Aes256Gcm,
+					purpose: "encryption",
+					expiresAt: null,
+					CancellationToken.None).ConfigureAwait(false),
+				"creation");
 
-			// Rotate to version 2
-			_ = await provider.RotateKeyAsync(
-				keyId,
-				EncryptionAlgorithm.Aes256Gcm,
-				purpose: "encryption",
-				expiresAt: null,
-				CancellationToken.None).ConfigureAwait(false);
+			var secondVersion = ReportedVersion(
+				await provider.RotateKeyAsync(
+					keyId,
+					EncryptionAlgorithm.Aes256Gcm,
+					purpose: "encryption",
+					expiresAt: null,
+					CancellationToken.None).ConfigureAwait(false),
+				"rotation");
 
-			// Act - get version 1
-			var result = await provider.GetKeyVersionAsync(keyId, 1, CancellationToken.None).ConfigureAwait(false);
+			if (secondVersion == firstVersion)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected the rotation to report a version number different from the one it replaced, but both report {firstVersion}.");
+			}
+
+			// Act - get the version that was current before the rotation, by the number it reported
+			var result = await provider.GetKeyVersionAsync(keyId, firstVersion, CancellationToken.None).ConfigureAwait(false);
 
 			// Assert
 			if (result is null)
 			{
-				throw new TestFixtureAssertionException("Expected GetKeyVersionAsync to return key metadata.");
+				throw new TestFixtureAssertionException(
+					$"Expected GetKeyVersionAsync to return key metadata for version {firstVersion}, the number the provider reported for it.");
 			}
 
-			if (result.Version != 1)
+			if (result.Version != firstVersion)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected version 1, but got version {result.Version}.");
+					$"Expected version {firstVersion}, but got version {result.Version}.");
 			}
 
 			if (result.Status != KeyStatus.DecryptOnly)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected version 1 to be DecryptOnly after rotation, but got {result.Status}.");
+					$"Expected version {firstVersion} to be DecryptOnly after rotation, but got {result.Status}.");
 			}
 		}
 		finally
@@ -458,9 +572,10 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 	#region RotateKey Tests
 
 	/// <summary>
-	/// Verifies that RotateKeyAsync creates a new key when one doesn't exist.
+	/// Verifies that RotateKeyAsync creates a new, usable key when one doesn't exist, and that the version it
+	/// reports is the one the provider then answers with.
 	/// </summary>
-	public virtual async Task RotateKeyAsync_NewKey_ShouldCreateVersion1()
+	public virtual async Task RotateKeyAsync_NewKey_ShouldCreateAnActiveVersionThatResolves()
 	{
 		// Arrange
 		var provider = CreateProvider();
@@ -487,12 +602,6 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 				throw new TestFixtureAssertionException("Expected NewKey to be populated.");
 			}
 
-			if (result.NewKey.Version != 1)
-			{
-				throw new TestFixtureAssertionException(
-					$"Expected new key to be version 1, but got {result.NewKey.Version}.");
-			}
-
 			if (result.NewKey.Status != KeyStatus.Active)
 			{
 				throw new TestFixtureAssertionException(
@@ -503,6 +612,146 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 			{
 				throw new TestFixtureAssertionException(
 					"Expected PreviousKey to be null for new key creation.");
+			}
+
+			var byNumber = await provider
+				.GetKeyVersionAsync(keyId, result.NewKey.Version, CancellationToken.None).ConfigureAwait(false);
+
+			if (byNumber is null || byNumber.Version != result.NewKey.Version)
+			{
+				throw new TestFixtureAssertionException(
+					$"The new key reported version {result.NewKey.Version}, but asking for that version returned "
+					+ (byNumber is null ? "nothing." : $"version {byNumber.Version}."));
+			}
+
+			var current = await provider.GetKeyAsync(keyId, CancellationToken.None).ConfigureAwait(false);
+
+			if (current is null || current.Version != result.NewKey.Version)
+			{
+				throw new TestFixtureAssertionException(
+					$"The new key reported version {result.NewKey.Version}, but the current key is "
+					+ (current is null ? "absent." : $"version {current.Version}."));
+			}
+		}
+		finally
+		{
+			await CleanupAsync().ConfigureAwait(false);
+			(provider as IDisposable)?.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// Verifies, for a provider that numbers versions densely from one, HOW MANY versions each operation
+	/// produced: a new key is version 1, a rotation makes version 2, and provisioning makes nothing beyond the
+	/// version it reports.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the kit's only count of versions. The identity contract every other arm asserts is satisfied by
+	/// a provider that mints two versions where one was asked for, because the interface cannot list a key's
+	/// versions; a dense numbering makes the count visible, so it is asserted wherever it is available.
+	/// </para>
+	/// <para>
+	/// Runs only when <see cref="NumbersVersionsDenselyFromOne"/> is <see langword="true"/>; otherwise it is
+	/// recorded as skipped, never returned from silently.
+	/// </para>
+	/// </remarks>
+	public virtual async Task RotateKeyAsync_NewKey_ShouldCreateVersion1()
+	{
+		if (!NumbersVersionsDenselyFromOne)
+		{
+			SkipArm(
+				nameof(RotateKeyAsync_NewKey_ShouldCreateVersion1),
+				capability: null,
+				reason: "The suite declares a provider that does not number versions 1, 2, 3, ..., so the literal "
+					+ "numbers this arm asserts cannot hold and the number of versions each operation produced is "
+					+ "not measured by this kit. Recorded rather than returned silently: the suite owes its own "
+					+ "account of what shows provisioning and rotation produce one version each.");
+			return;
+		}
+
+		RecordArmExecuted(nameof(RotateKeyAsync_NewKey_ShouldCreateVersion1));
+
+		const int Writers = 4;
+
+		var provider = CreateProvider();
+		try
+		{
+			// A new key is version 1 and a rotation makes exactly version 2.
+			var rotatedKeyId = GenerateKeyId();
+
+			var created = await provider
+				.RotateKeyAsync(rotatedKeyId, EncryptionAlgorithm.Aes256Gcm, "test", null, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (ReportedVersion(created, "creation") != 1)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected new key to be version 1, but got {created.NewKey!.Version}.");
+			}
+
+			var rotated = await provider
+				.RotateKeyAsync(rotatedKeyId, EncryptionAlgorithm.Aes256Gcm, "test", null, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (ReportedVersion(rotated, "rotation") != 2)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected new key to be version 2, but got {rotated.NewKey!.Version}.");
+			}
+
+			if (rotated.PreviousKey is null || rotated.PreviousKey.Version != 1)
+			{
+				throw new TestFixtureAssertionException(
+					"Expected previous key to be version 1, but got "
+					+ (rotated.PreviousKey is null ? "none." : $"{rotated.PreviousKey.Version}."));
+			}
+
+			if (await provider.GetKeyVersionAsync(rotatedKeyId, 3, CancellationToken.None).ConfigureAwait(false) is not null)
+			{
+				throw new TestFixtureAssertionException(
+					"One creation and one rotation produced more than two versions: version 3 also exists.");
+			}
+
+			// Provisioning an absent key makes version 1 and nothing after it.
+			var provisionedKeyId = GenerateKeyId();
+
+			var provisioned = await provider
+				.CreateKeyIfAbsentAsync(provisionedKeyId, EncryptionAlgorithm.Aes256Gcm, null, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (provisioned.Version != 1)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected a freshly provisioned key to be version 1, but got {provisioned.Version}.");
+			}
+
+			if (await provider.GetKeyVersionAsync(provisionedKeyId, 2, CancellationToken.None).ConfigureAwait(false) is not null)
+			{
+				throw new TestFixtureAssertionException(
+					"Provisioning one key produced more than one version: version 2 also exists.");
+			}
+
+			// Concurrent first provisionings: every number from the lowest reported to the highest, including
+			// any no caller was handed, must still be usable.
+			var racedKeyId = GenerateKeyId();
+
+			var results = await Task.WhenAll(Enumerable.Range(0, Writers).Select(_ => Task.Run(() => provider
+				.CreateKeyIfAbsentAsync(racedKeyId, EncryptionAlgorithm.Aes256Gcm, null, CancellationToken.None))))
+				.ConfigureAwait(false);
+
+			var highest = results.Max(static r => r.Version);
+
+			for (var version = results.Min(static r => r.Version); version <= highest; version++)
+			{
+				var observed = await provider
+					.GetKeyVersionAsync(racedKeyId, version, CancellationToken.None).ConfigureAwait(false);
+
+				if (observed is not null && observed.Status != KeyStatus.Active)
+				{
+					throw new TestFixtureAssertionException(
+						$"Concurrent first provisionings left version {version} as {observed.Status}.");
+				}
 			}
 		}
 		finally
@@ -523,11 +772,12 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 		{
 			var keyId = GenerateKeyId();
 
-			// Create key (version 1)
-			_ = await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
-				.ConfigureAwait(false);
+			var firstVersion = ReportedVersion(
+				await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
+					.ConfigureAwait(false),
+				"creation");
 
-			// Act - rotate to version 2
+			// Act - rotate
 			var result = await provider.RotateKeyAsync(
 				keyId,
 				EncryptionAlgorithm.Aes256Gcm,
@@ -546,10 +796,10 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 				throw new TestFixtureAssertionException("Expected NewKey to be populated.");
 			}
 
-			if (result.NewKey.Version != 2)
+			if (result.NewKey.Version == firstVersion)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected new key to be version 2, but got {result.NewKey.Version}.");
+					$"Expected the rotation to report a version number different from the one it replaced, but both report {firstVersion}.");
 			}
 
 			if (result.PreviousKey is null)
@@ -557,23 +807,46 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 				throw new TestFixtureAssertionException("Expected PreviousKey to be populated for rotation.");
 			}
 
-			if (result.PreviousKey.Version != 1)
+			if (result.PreviousKey.Version != firstVersion)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected previous key to be version 1, but got {result.PreviousKey.Version}.");
+					$"Expected previous key to be version {firstVersion}, but got {result.PreviousKey.Version}.");
 			}
 
-			// Verify previous version is now DecryptOnly
-			var v1Metadata = await provider.GetKeyVersionAsync(keyId, 1, CancellationToken.None).ConfigureAwait(false);
-			if (v1Metadata is null)
+			// Verify the previous version still resolves by its own number and is now DecryptOnly
+			var previous = await provider.GetKeyVersionAsync(keyId, firstVersion, CancellationToken.None).ConfigureAwait(false);
+			if (previous is null)
 			{
-				throw new TestFixtureAssertionException("Expected version 1 to still exist.");
+				throw new TestFixtureAssertionException($"Expected version {firstVersion} to still exist.");
 			}
 
-			if (v1Metadata.Status != KeyStatus.DecryptOnly)
+			if (previous.Version != firstVersion)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected version 1 to be DecryptOnly, but got {v1Metadata.Status}.");
+					$"Asked for version {firstVersion} and was answered with version {previous.Version}.");
+			}
+
+			if (previous.Status != KeyStatus.DecryptOnly)
+			{
+				throw new TestFixtureAssertionException(
+					$"Expected version {firstVersion} to be DecryptOnly, but got {previous.Status}.");
+			}
+
+			// Verify the new version resolves by its own number and is the current one
+			var next = await provider.GetKeyVersionAsync(keyId, result.NewKey.Version, CancellationToken.None).ConfigureAwait(false);
+			if (next is null || next.Version != result.NewKey.Version)
+			{
+				throw new TestFixtureAssertionException(
+					$"The rotation reported version {result.NewKey.Version}, but asking for that version returned "
+					+ (next is null ? "nothing." : $"version {next.Version}."));
+			}
+
+			var current = await provider.GetKeyAsync(keyId, CancellationToken.None).ConfigureAwait(false);
+			if (current is null || current.Version != result.NewKey.Version)
+			{
+				throw new TestFixtureAssertionException(
+					$"The rotation reported version {result.NewKey.Version}, but the current key is "
+					+ (current is null ? "absent." : $"version {current.Version}."));
 			}
 		}
 		finally
@@ -622,10 +895,14 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 	#region CreateKeyIfAbsent Tests
 
 	/// <summary>
-	/// Verifies that provisioning an absent key creates exactly one usable version.
+	/// Verifies that provisioning an absent key creates a usable version that the provider then holds and
+	/// answers for under the number it reported.
 	/// </summary>
 	/// <remarks>
 	/// LIVENESS. Without this, every safety arm below is satisfied by a provider that creates nothing at all.
+	/// That provisioning creates exactly ONE version is asserted by
+	/// <see cref="RotateKeyAsync_NewKey_ShouldCreateVersion1"/>, for providers whose numbering makes a count
+	/// possible.
 	/// </remarks>
 	public virtual async Task CreateKeyIfAbsentAsync_WhenAbsent_ShouldCreateOneActiveVersion()
 	{
@@ -653,13 +930,14 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 					+ "metadata must describe what the backend actually stores, not what the call attempted.");
 			}
 
-			var successor = await provider
-				.GetKeyVersionAsync(keyId, created.Version + 1, CancellationToken.None).ConfigureAwait(false);
+			var byNumber = await provider
+				.GetKeyVersionAsync(keyId, created.Version, CancellationToken.None).ConfigureAwait(false);
 
-			if (successor is not null)
+			if (byNumber is null || byNumber.Version != created.Version)
 			{
 				throw new TestFixtureAssertionException(
-					$"Provisioning one key produced more than one version: version {created.Version + 1} also exists.");
+					$"Provisioning reported version {created.Version}, but asking for that version returned "
+					+ (byNumber is null ? "nothing." : $"version {byNumber.Version}."));
 			}
 		}
 		finally
@@ -680,9 +958,10 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 	/// fenced, and a key nobody asked to rotate. RED input: a second call for an existing key.
 	/// </para>
 	/// <para>
-	/// This arm asserts what every backend can promise. It does NOT assert a version COUNT, because a store
-	/// whose only create operation also adds a version cannot promise that; it asserts that the version which
-	/// was there before is still there and still Active, which every backend can.
+	/// This arm holds on every backend, whatever the suite declares about concurrent provisioning: a second
+	/// call that does not overlap the first adds no version and changes none. It does NOT count versions,
+	/// because the interface cannot list them; it asserts that the version which was there before is still
+	/// there and still Active.
 	/// </para>
 	/// </remarks>
 	public virtual async Task CreateKeyIfAbsentAsync_WhenPresent_ShouldNotRotateOrDemote()
@@ -731,24 +1010,305 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 	}
 
 	/// <summary>
-	/// Verifies that concurrent first provisionings of one key do not demote each other.
+	/// Verifies what concurrent first provisionings of one key leave behind, to the contract the suite declares
+	/// through <see cref="ProvisionsAtomically"/>.
 	/// </summary>
 	/// <remarks>
 	/// <para>
 	/// SAFETY under concurrency, and the arm that RED-detects the original defect. Two ordinary first writes
 	/// for one new subject were enough: each read "absent", and the one that wrote second found the key
-	/// present and rotated it, retiring the version the first had just created. No rotation was requested by
-	/// anyone and no unusual configuration was involved.
+	/// present and rotated it, retiring the version the first had just created.
 	/// </para>
 	/// <para>
-	/// Every caller must come away with the SAME key, and a lost race must be a no-op rather than an error.
-	/// A provider whose backend cannot create without adding a version may leave extra versions behind -- that
-	/// is permitted and is why this arm does not count them -- but no backend may demote one.
+	/// <b>Atomic provisioning (the default).</b> Every racing caller is handed the same version and the same
+	/// generation, that version is the active current one, and no second version exists. Two callers handed
+	/// two different versions fail here even when both versions are usable.
+	/// </para>
+	/// <para>
+	/// <b>Non-atomic provisioning.</b> "No caller is demoted" cannot be kept without a conditional create: a
+	/// caller whose whole call finishes before another's create commits cannot be told from a caller running
+	/// alone. What is required instead is that nothing is LOST. Every returned version resolves; exactly one of
+	/// them is the active current version and is what a lookup of the key returns; each other one is
+	/// decrypt-only -- not absent, not ambiguous, not suspended; and a data key wrapped under a demoted version
+	/// still unwraps. The arm repeats on fresh keys until a round really does produce two versions, and fails
+	/// if none does, so that declaring non-atomic provisioning is never a way to pass without racing.
+	/// </para>
+	/// <para>
+	/// Status is read through <see cref="OpenSecondInstance"/>, so that a cache in the writing instance cannot
+	/// answer for the backend.
 	/// </para>
 	/// </remarks>
 	public virtual async Task CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther()
 	{
-		const int Writers = 4;
+		RecordArmExecuted(nameof(CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther));
+
+		var provider = CreateProvider();
+		try
+		{
+			if (ProvisionsAtomically)
+			{
+				await AssertAtomicFirstProvisioningAsync(provider).ConfigureAwait(false);
+			}
+			else
+			{
+				await AssertNonAtomicFirstProvisioningAsync(provider).ConfigureAwait(false);
+			}
+		}
+		finally
+		{
+			await CleanupAsync().ConfigureAwait(false);
+			(provider as IDisposable)?.Dispose();
+		}
+	}
+
+	private const int RacingWriters = 4;
+
+	private static async Task<KeyMetadata[]> RaceFirstProvisioningsAsync(IKeyManagementProvider provider, string keyId)
+	{
+		using var start = new SemaphoreSlim(0, RacingWriters);
+
+		async Task<KeyMetadata> ProvisionAsync()
+		{
+			await start.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+
+			return await provider
+				.CreateKeyIfAbsentAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+
+		var races = new Task<KeyMetadata>[RacingWriters];
+		for (var i = 0; i < RacingWriters; i++)
+		{
+			races[i] = ProvisionAsync();
+		}
+
+		// Released together so the writers overlap, which is what makes the race reachable at all.
+		start.Release(RacingWriters);
+
+		var results = await Task.WhenAll(races).ConfigureAwait(false);
+
+		foreach (var result in results)
+		{
+			if (!string.Equals(result.KeyId, keyId, StringComparison.Ordinal))
+			{
+				throw new TestFixtureAssertionException(
+					$"A concurrent provisioning returned handle '{result.KeyId}' instead of '{keyId}'.");
+			}
+		}
+
+		return results;
+	}
+
+	private async Task AssertAtomicFirstProvisioningAsync(IKeyManagementProvider provider)
+	{
+		var keyId = GenerateKeyId();
+		var results = await RaceFirstProvisioningsAsync(provider, keyId).ConfigureAwait(false);
+
+		var versions = results.Select(static r => r.Version).Distinct().ToArray();
+		if (versions.Length != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"Concurrent first provisionings of one key returned {versions.Length} different versions "
+				+ $"({string.Join(", ", versions)}). A provider that provisions atomically hands every racing caller "
+				+ "the same key. If the backend has no conditional create, declare non-atomic provisioning and be "
+				+ "held to that contract instead.");
+		}
+
+		var generations = results.Select(static r => r.Generation?.ToString() ?? "(none)").Distinct().ToArray();
+		if (generations.Length != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"Concurrent first provisionings of one key returned one version under {generations.Length} different "
+				+ $"generations ({string.Join(", ", generations)}). A caller binds the generation it was handed into "
+				+ "what it encrypts, so every racing caller must be handed the same one.");
+		}
+
+		var reader = OpenSecondInstance(provider);
+		try
+		{
+			var current = await reader.GetKeyAsync(keyId, CancellationToken.None).ConfigureAwait(false);
+
+			if (current is null || current.Version != versions[0] || current.Status != KeyStatus.Active)
+			{
+				throw new TestFixtureAssertionException(
+					$"Concurrent first provisionings all returned version {versions[0]}, but the key is now "
+					+ (current is null ? "absent." : $"at version {current.Version} with status {current.Status}."));
+			}
+
+			var byNumber = await reader.GetKeyVersionAsync(keyId, versions[0], CancellationToken.None).ConfigureAwait(false);
+
+			if (byNumber is null || byNumber.Status != KeyStatus.Active)
+			{
+				throw new TestFixtureAssertionException(
+					$"Concurrent first provisionings left version {versions[0]} "
+					+ (byNumber is null ? "absent" : $"as {byNumber.Status}")
+					+ ". One writer rotated the key another had just created, so a key nobody asked to retire was "
+					+ "retired and encryption under it is now refused.");
+			}
+		}
+		finally
+		{
+			if (!ReferenceEquals(reader, provider))
+			{
+				(reader as IDisposable)?.Dispose();
+			}
+		}
+	}
+
+	private async Task AssertNonAtomicFirstProvisioningAsync(IKeyManagementProvider provider)
+	{
+		const int Rounds = 20;
+
+		for (var round = 0; round < Rounds; round++)
+		{
+			var keyId = GenerateKeyId();
+			var results = await RaceFirstProvisioningsAsync(provider, keyId).ConfigureAwait(false);
+			var versions = results.Select(static r => r.Version).Distinct().ToArray();
+
+			if (versions.Length < 2)
+			{
+				// This round did not race. Nothing about demotion can be learnt from it.
+				continue;
+			}
+
+			var reader = OpenSecondInstance(provider);
+			try
+			{
+				await AssertNothingWasLostAsync(provider, reader, keyId, versions).ConfigureAwait(false);
+			}
+			finally
+			{
+				if (!ReferenceEquals(reader, provider))
+				{
+					(reader as IDisposable)?.Dispose();
+				}
+			}
+
+			return;
+		}
+
+		throw new TestFixtureAssertionException(
+			$"The suite declared non-atomic provisioning but never diverged: in {Rounds} rounds of {RacingWriters} "
+			+ "concurrent first provisionings, every round returned a single version. Either the provider does "
+			+ "provision atomically, in which case declare that and be held to it, or the arrangement never races "
+			+ "and this arm has examined nothing.");
+	}
+
+	private async Task AssertNothingWasLostAsync(
+		IKeyManagementProvider provider, IKeyManagementProvider reader, string keyId, int[] versions)
+	{
+		var current = await reader.GetKeyAsync(keyId, CancellationToken.None).ConfigureAwait(false);
+
+		if (current is null)
+		{
+			throw new TestFixtureAssertionException("After concurrent first provisionings the key is absent.");
+		}
+
+		if (Array.IndexOf(versions, current.Version) < 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"After concurrent first provisionings the key is at version {current.Version}, which no caller was "
+				+ $"handed (they were handed {string.Join(", ", versions)}).");
+		}
+
+		if (current.Status != KeyStatus.Active)
+		{
+			throw new TestFixtureAssertionException(
+				$"After concurrent first provisionings the current version {current.Version} is {current.Status}, so "
+				+ "nothing can be encrypted under the key.");
+		}
+
+		foreach (var version in versions)
+		{
+			KeyMetadata? observed;
+			try
+			{
+				observed = await reader.GetKeyVersionAsync(keyId, version, CancellationToken.None).ConfigureAwait(false);
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				throw new TestFixtureAssertionException(
+					$"A concurrent provisioning returned version {version}, and asking for that version threw "
+					+ $"{ex.GetType().Name}: {ex.Message}");
+			}
+
+			if (observed is null || observed.Version != version)
+			{
+				throw new TestFixtureAssertionException(
+					$"A concurrent provisioning returned version {version}, but asking for that version returned "
+					+ (observed is null ? "nothing." : $"version {observed.Version}."));
+			}
+
+			var expected = version == current.Version ? KeyStatus.Active : KeyStatus.DecryptOnly;
+			if (observed.Status != expected)
+			{
+				throw new TestFixtureAssertionException(
+					$"After concurrent first provisionings version {version} is {observed.Status}; it must be {expected}. "
+					+ "Exactly one returned version is the active current one, and every other one stays readable "
+					+ "as decrypt-only: a caller already handed it may have sealed data under it.");
+			}
+		}
+
+		var wrapping = provider as IKeyWrappingProvider ?? provider.GetService(typeof(IKeyWrappingProvider)) as IKeyWrappingProvider;
+		if (wrapping is null)
+		{
+			SkipArm(
+				nameof(CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther) + " (unwrap under a demoted version)",
+				typeof(IKeyWrappingProvider),
+				"The provider does not wrap data keys, so that a data key wrapped under a demoted version still "
+				+ "unwraps was not examined. Every other assertion of the arm ran.");
+			return;
+		}
+
+		byte[] dataKey = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+
+		foreach (var version in versions)
+		{
+			if (version == current.Version)
+			{
+				continue;
+			}
+
+			WrappedDataKey wrapped;
+			try
+			{
+				wrapped = await wrapping.WrapDataKeyAsync(keyId, version, dataKey, CancellationToken.None).ConfigureAwait(false);
+			}
+			catch (EncryptionException ex)
+			{
+				// The kit cannot wrap under a version before a race demotes it, so where the provider refuses to
+				// wrap under a demoted version there is nothing here to unwrap. Recorded, not passed over.
+				SkipArm(
+					nameof(CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldNotDemoteEachOther) + " (unwrap under a demoted version)",
+					typeof(IKeyWrappingProvider),
+					$"The provider refused to wrap under demoted version {version} ({ex.Message}), so that a data key "
+					+ "wrapped under it still unwraps was not examined. Every other assertion of the arm ran.");
+				return;
+			}
+
+			var unwrapped = await wrapping.UnwrapDataKeyAsync(keyId, version, wrapped, CancellationToken.None).ConfigureAwait(false);
+
+			if (!unwrapped.AsSpan().SequenceEqual(dataKey))
+			{
+				throw new TestFixtureAssertionException(
+					$"A data key wrapped under demoted version {version} did not unwrap to the same bytes. Data a "
+					+ "caller sealed under the version it was handed would be unreadable.");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Verifies that every version number handed back by concurrent first provisionings of one key resolves.
+	/// </summary>
+	/// <remarks>
+	/// A caller that lost the race still holds a <see cref="KeyMetadata.Version"/> and will bind it into what it
+	/// encrypts. That number must name one version unambiguously: asking for it must answer, must not throw,
+	/// and must answer with the same number. A provider that lets two racing writers stamp the same number onto
+	/// two different backend versions fails here, because the lookup can then no longer say which was meant.
+	/// </remarks>
+	public virtual async Task CreateKeyIfAbsentAsync_ConcurrentFirstWrites_ShouldAllResolve()
+	{
+		const int Writers = 8;
 
 		var provider = CreateProvider();
 		try
@@ -777,39 +1337,26 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 
 			var results = await Task.WhenAll(races).ConfigureAwait(false);
 
-			foreach (var result in results)
+			foreach (var version in results.Select(static r => r.Version).Distinct())
 			{
-				if (!string.Equals(result.KeyId, keyId, StringComparison.Ordinal))
+				KeyMetadata? resolved;
+				try
+				{
+					resolved = await provider.GetKeyVersionAsync(keyId, version, CancellationToken.None).ConfigureAwait(false);
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
 					throw new TestFixtureAssertionException(
-						$"A concurrent provisioning returned handle '{result.KeyId}' instead of '{keyId}'.");
+						$"A concurrent provisioning returned version {version}, and asking for that version threw "
+						+ $"{ex.GetType().Name}: {ex.Message}");
 				}
-			}
 
-			// Whatever versions exist, every one of them must still be usable. A demotion is the harm.
-			var highest = results.Max(static r => r.Version);
-
-			for (var version = results.Min(static r => r.Version); version <= highest; version++)
-			{
-				var observed = await provider
-					.GetKeyVersionAsync(keyId, version, CancellationToken.None).ConfigureAwait(false);
-
-				if (observed is not null && observed.Status != KeyStatus.Active)
+				if (resolved is null || resolved.Version != version)
 				{
 					throw new TestFixtureAssertionException(
-						$"Concurrent first provisionings left version {version} as {observed.Status}. One writer "
-						+ "rotated the key another had just created, so a key nobody asked to retire was retired "
-						+ "and encryption under it is now refused.");
+						$"A concurrent provisioning returned version {version}, but asking for that version returned "
+						+ (resolved is null ? "nothing." : $"version {resolved.Version}."));
 				}
-			}
-
-			var current = await provider.GetKeyAsync(keyId, CancellationToken.None).ConfigureAwait(false);
-
-			if (current is null || current.Status != KeyStatus.Active)
-			{
-				throw new TestFixtureAssertionException(
-					"After concurrent provisioning the key must exist with a usable current version, but it is "
-					+ (current is null ? "absent." : $"{current.Status}."));
 			}
 		}
 		finally
@@ -884,15 +1431,26 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 
 			if (result.State == KeyDestructionState.ScheduledIrreversible)
 			{
-				// Scheduled means recoverable until the window elapses, so the key must remain observable --
-				// otherwise destruction cannot be attested, which is the whole point of the distinction.
+				// Scheduled means recoverable until the window elapses, and that must stay attestable. There are
+				// two conformant shapes. The lookup answers ADDRESSABILITY, so a backend whose soft-deleted keys
+				// are not found by name may answer null -- but then the destruction-status capability is the only
+				// thing that can still say the material exists, and it must say so. Null alone does not pass: a
+				// provider that returns null and cannot report "not destroyed" has made a recoverable key
+				// indistinguishable from a destroyed one.
 				if (metadata is null)
 				{
-					throw new TestFixtureAssertionException(
-						"Expected a scheduled key to remain observable until its window elapses.");
-				}
+					var status = RequireDestructionStatusProvider(provider);
 
-				if (metadata.Status != KeyStatus.PendingDestruction)
+					if (await status.IsKeyDestroyedAsync(keyId, CancellationToken.None).ConfigureAwait(false))
+					{
+						throw new TestFixtureAssertionException(
+							"The destruction was reported as scheduled, the key is no longer found by lookup, and "
+							+ "IsKeyDestroyedAsync reports it destroyed. A scheduled key must remain observable until "
+							+ "its window elapses: either the lookup returns it as PendingDestruction, or the "
+							+ "destruction status reports it not destroyed.");
+					}
+				}
+				else if (metadata.Status != KeyStatus.PendingDestruction)
 				{
 					throw new TestFixtureAssertionException(
 						$"Expected key status to be PendingDestruction, but got {metadata.Status}.");
@@ -1169,10 +1727,11 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 
 			// Guard: the rotation must actually have produced a new version, or "unchanged" is satisfied by
 			// nothing having happened.
-			if (rotated is null || rotated.Version <= first!.Version)
+			// A different number, not a greater one: version numbers carry no order.
+			if (rotated is null || rotated.Version == first!.Version)
 			{
 				throw new TestFixtureAssertionException(
-					"The second rotation did not advance the version, so this arm cannot establish that the "
+					"The second rotation did not produce a different version, so this arm cannot establish that the "
 					+ "generation survives one. A provider whose rotation is a no-op would pass the comparison "
 					+ "below without ever rotating.");
 			}
@@ -1366,10 +1925,14 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 			var keyId = GenerateKeyId();
 
 			// Create key and rotate to have multiple versions
-			_ = await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
-				.ConfigureAwait(false);
-			_ = await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
-				.ConfigureAwait(false);
+			var firstVersion = ReportedVersion(
+				await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
+					.ConfigureAwait(false),
+				"creation");
+			var secondVersion = ReportedVersion(
+				await provider.RotateKeyAsync(keyId, EncryptionAlgorithm.Aes256Gcm, null, null, CancellationToken.None)
+					.ConfigureAwait(false),
+				"rotation");
 
 			// Act
 			var result = await admin.SuspendKeyAsync(keyId, "security-incident", CancellationToken.None).ConfigureAwait(false);
@@ -1381,24 +1944,27 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 			}
 
 			// Verify all versions are suspended
-			var v1Metadata = await provider.GetKeyVersionAsync(keyId, 1, CancellationToken.None).ConfigureAwait(false);
-			var v2Metadata = await provider.GetKeyVersionAsync(keyId, 2, CancellationToken.None).ConfigureAwait(false);
+			var v1Metadata = await provider.GetKeyVersionAsync(keyId, firstVersion, CancellationToken.None).ConfigureAwait(false);
+			var v2Metadata = await provider.GetKeyVersionAsync(keyId, secondVersion, CancellationToken.None).ConfigureAwait(false);
 
 			if (v1Metadata is null || v2Metadata is null)
 			{
-				throw new TestFixtureAssertionException("Expected both versions to exist.");
+				throw new TestFixtureAssertionException(
+					$"Expected both versions to exist, but version {firstVersion} is "
+					+ (v1Metadata is null ? "absent" : "present") + $" and version {secondVersion} is "
+					+ (v2Metadata is null ? "absent." : "present."));
 			}
 
 			if (v1Metadata.Status != KeyStatus.Suspended)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected version 1 to be Suspended, but got {v1Metadata.Status}.");
+					$"Expected version {firstVersion} to be Suspended, but got {v1Metadata.Status}.");
 			}
 
 			if (v2Metadata.Status != KeyStatus.Suspended)
 			{
 				throw new TestFixtureAssertionException(
-					$"Expected version 2 to be Suspended, but got {v2Metadata.Status}.");
+					$"Expected version {secondVersion} to be Suspended, but got {v2Metadata.Status}.");
 			}
 		}
 		finally

@@ -64,6 +64,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		_ = services.AddDispatchMiddleware<ContextCapturingMiddleware>();
 
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 
 		_serviceProvider = services.BuildServiceProvider();
 		_dispatcher = _serviceProvider.GetRequiredService<IDispatcher>();
@@ -331,7 +332,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 
 		// Act
 		var faulted = await Should.ThrowAsync<InvalidOperationException>(
-			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None));
+			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None).AsTask());
 
 		// Assert - the handler's own exception reaches the caller, so a registered exception mapper or typed
 		// handler can see it; a generic failed result would have hidden both the type and the reason.
@@ -349,7 +350,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 
 		// Act
 		_ = await Should.ThrowAsync<InvalidOperationException>(
-			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None));
+			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None).AsTask());
 
 		// Assert - handler received the metadata before it threw
 		FailingCommandHandler.LastCapturedCorrelationId.ShouldBe("fail-meta-001");
@@ -480,7 +481,6 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 			query, context, CancellationToken.None);
 
 		// Assert
-		result.ShouldNotBeNull();
 		result.Succeeded.ShouldBeTrue(result.ErrorMessage);
 		result.ReturnValue.ShouldNotBeNull();
 		result.ReturnValue.ShouldBeOfType<MetadataQueryResult>();
@@ -822,6 +822,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		_ = services.AddTransient<CapturingCommandHandler>();
 		_ = services.AddTransient<IActionHandler<MetadataCommand>, CapturingCommandHandler>();
 		_ = services.AddDispatch(builder => builder.UseContextEnrichment());
+		_ = services.AddMessageContextAccessor();
 
 		using var sp = services.BuildServiceProvider();
 		var dispatcher = sp.GetRequiredService<IDispatcher>();
@@ -852,6 +853,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		_ = services.AddTransient<CapturingCommandHandler>();
 		_ = services.AddTransient<IActionHandler<MetadataCommand>, CapturingCommandHandler>();
 		_ = services.AddDispatch(builder => builder.UseContextEnrichment());
+		_ = services.AddMessageContextAccessor();
 
 		using var sp = services.BuildServiceProvider();
 		var dispatcher = sp.GetRequiredService<IDispatcher>();
@@ -884,6 +886,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		_ = services.AddTransient<CapturingCommandHandler>();
 		_ = services.AddTransient<IActionHandler<MetadataCommand>, CapturingCommandHandler>();
 		_ = services.AddDispatch(builder => builder.UseContextEnrichment());
+		_ = services.AddMessageContextAccessor();
 
 		using var sp = services.BuildServiceProvider();
 		var dispatcher = sp.GetRequiredService<IDispatcher>();
@@ -914,6 +917,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		_ = services.AddTransient<CapturingCommandHandler>();
 		_ = services.AddTransient<IActionHandler<MetadataCommand>, CapturingCommandHandler>();
 		_ = services.AddDispatch(builder => builder.UseContextEnrichment());
+		_ = services.AddMessageContextAccessor();
 
 		using var sp = services.BuildServiceProvider();
 		var dispatcher = sp.GetRequiredService<IDispatcher>();
@@ -1010,7 +1014,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 			s_lastPayload = null;
 		}
 
-		public Task HandleAsync(MetadataCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(MetadataCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_processedIds.Add(action.Id);
 			s_lastPayload = action.Payload;
@@ -1025,7 +1029,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 				}
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -1037,11 +1041,11 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 
 		public static void Reset() => s_lastContext = null;
 
-		public Task<MetadataQueryResult> HandleAsync(MetadataQuery action, CancellationToken cancellationToken)
+		public ValueTask<MetadataQueryResult> HandleAsync(MetadataQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_lastContext = contextAccessor.MessageContext;
 
-			return Task.FromResult(new MetadataQueryResult
+			return ValueTask.FromResult(new MetadataQueryResult
 			{
 				Answer = $"Result for: {action.QueryParam}",
 				Timestamp = DateTimeOffset.UtcNow,
@@ -1063,11 +1067,11 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 			s_lastContext = null;
 		}
 
-		public Task HandleAsync(MetadataEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(MetadataEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_processedEvents.Add(eventMessage.EventId);
 			s_lastContext = contextAccessor.MessageContext;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -1085,7 +1089,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 			s_lastCausationId = null;
 		}
 
-		public Task HandleAsync(FailingMetadataCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FailingMetadataCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			var ctx = contextAccessor.MessageContext;
 			if (ctx != null)
@@ -1105,7 +1109,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 
 		public static void Reset() => s_lastContext = null;
 
-		public async Task HandleAsync(CancellableCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(CancellableCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_lastContext = contextAccessor.MessageContext;
 			await Task.Delay(action.WorkDurationMs, cancellationToken);
@@ -1133,7 +1137,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 
 		public static void Reset() => s_lastContext = null;
 
-		public async Task HandleAsync(ChainingCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(ChainingCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			var parentCtx = contextAccessor.MessageContext;
 			s_lastContext = parentCtx;
@@ -1171,11 +1175,11 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 			s_lastContext = null;
 		}
 
-		public Task HandleAsync(ChildCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ChildCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			s_processedParentIds.Add(action.ParentId);
 			s_lastContext = contextAccessor.MessageContext;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

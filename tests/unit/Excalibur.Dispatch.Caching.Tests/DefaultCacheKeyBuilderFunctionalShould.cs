@@ -101,7 +101,7 @@ public sealed class DefaultCacheKeyBuilderFunctionalShould
 		var context = CreateFakeContext(null, "user-1");
 
 		var action = new NonCacheableAction();
-		// Should not throw - uses "global" for null tenant
+		// Should not throw - a null tenant is folded in as the reserved missing-identity segment
 		var key = builder.CreateKey(action, context);
 		key.ShouldNotBeNullOrWhiteSpace();
 	}
@@ -115,7 +115,7 @@ public sealed class DefaultCacheKeyBuilderFunctionalShould
 		var context = CreateFakeContext("tenant-1", null);
 
 		var action = new NonCacheableAction();
-		// Should not throw - uses "anonymous" for null user
+		// Should not throw - a null user is folded in as the reserved missing-identity segment
 		var key = builder.CreateKey(action, context);
 		key.ShouldNotBeNullOrWhiteSpace();
 	}

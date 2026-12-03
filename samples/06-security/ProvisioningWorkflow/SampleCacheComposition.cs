@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 // Host composition extracted from Program.cs. The sample's top-level statements otherwise exceed the
 // class-coupling analyzer limit, and the limit is doing its job: a reader following the workflow should
 // not have to step over the host's prerequisite wiring to find it.

@@ -34,7 +34,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
-| `Excalibur.Dispatch` | Warns you | Source-generated handler resolution via `PrecompiledHandlerRegistry`. Annotated declarations include `ContextValidationDispatchBuilderExtensions.UseContextValidation`, `ContextValidationServiceCollectionExtensions.AddContextValidation`, `DeliveryServiceCollectionExtensions.AddInboxOptions` and 38 more. Other paths still require their own trim/AOT validation. |
+| `Excalibur.Dispatch` | Warns you | Discovered handlers dispatch through source-generated typed invokers (`PrecompiledDirectActionDispatch`). Annotated declarations include `ContextValidationDispatchBuilderExtensions.UseContextValidation`, `ContextValidationServiceCollectionExtensions.AddContextValidation`, `DeliveryServiceCollectionExtensions.AddInboxOptions` and 38 more. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Abstractions` | Warns you | Interface methods carry warning contracts for their implementations. Annotated declarations include `IFencedOutboxStore.GetUnsentMessagesAsync`, `IOutboxDispatcher.RunOutboxDispatchAsync`, `IOutboxProcessor.DispatchPendingMessagesAsync` and 12 more. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns` | Warns you | Annotated declarations include `ClaimCheck.ClaimCheckMessageSerializer`, `ClaimCheckServiceCollectionExtensions.AddClaimCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns.Azure` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddAzureBlobClaimCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `AzurePatternsServiceCollectionExtensions.AddAzureBlobClaimCheck`. Other paths still require their own trim/AOT validation. |
@@ -45,7 +45,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
-| `Excalibur.Dispatch.Caching` | Warns you | `CachingMiddleware` uses `RuntimeFeature.IsDynamicCodeSupported` branching. See the [scoped HybridCache 10.5.0 default-serializer publish failure](../performance/caching.md); it is not a verdict on every caching configuration. Review this package's warning contracts and internal suppressions for the paths you use. Annotated declarations include `CachingDispatchBuilderExtensions.UseCaching`, `CachingDispatchBuilderExtensions.WithCachingOptions`, `CachingServiceCollectionExtensions.AddCachePolicy` and 7 more. Other paths still require their own trim/AOT validation. |
+| `Excalibur.Dispatch.Caching` | Warns you (from HybridCache) | `AddDispatchCaching()`, `AddCachePolicy` and `UseCaching()` carry no trimming or dynamic-code requirement; add a source-generated context to `CacheOptions.SerializerOptions` and implement `ICacheable<T>` on cached actions. The configuration-binding overloads still carry one. Microsoft.Extensions.Caching.Hybrid 10.5.0 reports its own trimming warnings from the default serializer factory `AddHybridCache()` registers; see [Serialization, trimming and Native AOT](../performance/caching.md#serialization-trimming-and-native-aot). |
 | `Excalibur.Dispatch.Resilience.Polly` | Warns you | Verify the selected Polly version and configured resilience paths. Annotated declarations include `DispatchBuilderResilienceExtensions.UseResilience`, `PollyResilienceServiceCollectionExtensions.AddPollyResilience`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Validation.FluentValidation` | Warns you | Dual-path: `AotFluentValidatorResolver` + source-gen `IAotValidationDispatcher`. Annotated declarations include `FluentValidationServiceCollectionExtensions.WithFluentValidation`. Other paths still require their own trim/AOT validation. |
 
@@ -54,8 +54,8 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
 | `Excalibur.Dispatch.Serialization.MemoryPack` | Warns you | MemoryPack uses source generation. Annotated declarations include `MemoryPack.MemoryPackSerializer`. Other paths still require their own trim/AOT validation. |
-| `Excalibur.Dispatch.Serialization.Avro` | **Not compatible** | Apache.Avro uses runtime code generation |
-| `Excalibur.Dispatch.Serialization.MessagePack` | **Not compatible** | MessagePack reflection-based resolvers |
+| `Excalibur.Dispatch.Serialization.Avro` | **Not compatible** | Apache.Avro reflects to create records and parses schemas with Newtonsoft.Json |
+| `Excalibur.Dispatch.Serialization.MessagePack` | **Not compatible** | MessagePack-CSharp 3.x warns under trimming and AOT even with its generated resolver |
 | `Excalibur.Dispatch.Serialization.Protobuf` | Warns you | Verify the selected Google.Protobuf version and generated-message serialization paths. Annotated declarations include `Protobuf.ProtobufSerializer`. Other paths still require their own trim/AOT validation. |
 
 ### Transport
@@ -74,7 +74,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
-| `Excalibur.Dispatch.Hosting.AspNetCore` | Warns you | Annotated declarations include `EndpointRouteBuilderExtensions.DispatchDeleteAction`, `EndpointRouteBuilderExtensions.DispatchGetAction`, `EndpointRouteBuilderExtensions.DispatchPostAction` and 4 more. Other paths still require their own trim/AOT validation. |
+| `Excalibur.Dispatch.Hosting.AspNetCore` | Warns you | The endpoint helpers that bind a request type with `[AsParameters]` are annotated: `EndpointRouteBuilderExtensions.DispatchDeleteAction`, `EndpointRouteBuilderExtensions.DispatchGetAction`, `EndpointRouteBuilderExtensions.DispatchPostAction` and 3 more. `DispatchPostBodyAction` and every overload that takes an `actionBinder` or `eventBinder` are not, and are verified by a Native AOT publish and run; see [Minimal API Hosting Bridge](../deployment/minimal-api-bridge.md#native-aot-and-trimming). Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.AwsLambda` | Warns you | Annotated declarations include `AwsLambdaServiceCollectionExtensions.AddAwsLambdaServerless`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.AzureFunctions` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddAzureFunctionsServerless`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `AzureFunctionsServiceCollectionExtensions.AddAzureFunctionsServerless`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.GoogleCloudFunctions` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddGoogleCloudFunctionsServerless`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `GoogleCloudFunctionsServiceCollectionExtensions.AddGoogleCloudFunctionsServerless`. Other paths still require their own trim/AOT validation. |
@@ -103,22 +103,22 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Compliance` | Warns you | The public paths listed here carry trim/AOT warning contracts. Annotated declarations include `EncryptionDecryptionService.ExportDecryptedAsync`, `GdprServiceCollectionExtensions.AddRetentionPoliciesFromAssembly`, `RegexDataMasker.MaskObject`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Compliance.Aws` | **Not compatible** | AWS KMS SDK dependency |
 | `Excalibur.Compliance.Azure` | Doesn't warn you | |
-| `Excalibur.Compliance.Vault` | Doesn't warn you | |
+| `Excalibur.Compliance.Vault` | Clean | |
 
 ### Audit Logging
 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
-| `Excalibur.AuditLogging` | Doesn't warn you | |
-| `Excalibur.AuditLogging.Aws` | Doesn't warn you | |
-| `Excalibur.AuditLogging.Datadog` | Doesn't warn you | |
-| `Excalibur.AuditLogging.Elasticsearch` | Doesn't warn you | |
-| `Excalibur.AuditLogging.GoogleCloud` | Doesn't warn you | |
-| `Excalibur.AuditLogging.OpenSearch` | Doesn't warn you | |
+| `Excalibur.AuditLogging` | Clean | |
+| `Excalibur.AuditLogging.Aws` | Clean | |
+| `Excalibur.AuditLogging.Datadog` | Clean | |
+| `Excalibur.AuditLogging.Elasticsearch` | Clean | |
+| `Excalibur.AuditLogging.GoogleCloud` | Clean | |
+| `Excalibur.AuditLogging.OpenSearch` | Clean | |
 | `Excalibur.AuditLogging.Postgres` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddPostgresAuditStore`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `PostgresAuditServiceCollectionExtensions.AddPostgresAuditStore`. Other paths still require their own trim/AOT validation. |
-| `Excalibur.AuditLogging.Sentinel` | Doesn't warn you | |
-| `Excalibur.AuditLogging.Splunk` | Doesn't warn you | |
-| `Excalibur.AuditLogging.SqlServer` | Doesn't warn you | |
+| `Excalibur.AuditLogging.Sentinel` | Clean | |
+| `Excalibur.AuditLogging.Splunk` | Clean | |
+| `Excalibur.AuditLogging.SqlServer` | Clean | |
 
 ### Claim Check
 
@@ -163,9 +163,9 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Data.InMemory` | Warns you | Review this package's warning contracts and internal suppressions for the paths you use. Annotated declarations include `InMemoryPersistenceProvider.InitializeAsync`, `InMemoryPersistenceProvider.PersistToDiskAsync`, `InMemoryServiceCollectionExtensions.AddExcaliburInMemory`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Data.SqlServer` | Warns you | Verify the selected Dapper integration and generated or reflection-based mapping paths. The dead-letter property bag uses a source-generated JSON context; configuration-binding registration can still warn. Annotated path: `AddSqlServerPersistence`. Annotated declarations include `SqlServerPersistenceExtensions.AddSqlServerPersistence`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Data.Postgres` | Warns you | Verify the selected Dapper integration and generated or reflection-based mapping paths. The dead-letter property bag uses a source-generated JSON context; configuration-binding registration can still warn. Annotated declarations include `PostgresPersistenceServiceCollectionExtensions.AddPostgresPersistence`, `PostgresPersistenceServiceCollectionExtensions.AddPostgresPersistenceFromSection`, `PostgresServiceCollectionExtensions.AddPostgresDeadLetterStore`. Other paths still require their own trim/AOT validation. |
-| `Excalibur.Data.MySql` | Doesn't warn you | |
+| `Excalibur.Data.MySql` | Clean | |
 | `Excalibur.Data.MongoDB` | Warns you | Review this package's warning contracts and internal suppressions for the paths you use. Annotated declarations include `MongoDbMaterializedViewStore.GetAsync`, `MongoDbMaterializedViewStore.SaveAsync`, `MongoDbMaterializedViewStore.SaveViewAndPositionAsync` and 9 more. Other paths still require their own trim/AOT validation. |
-| `Excalibur.Data.Redis` | Doesn't warn you | |
+| `Excalibur.Data.Redis` | Clean | |
 | `Excalibur.Data.ElasticSearch` | Warns you | Review this package's warning contracts and internal suppressions for the paths you use. Annotated declarations include `ElasticSearchMaterializedViewStore.GetAsync`, `ElasticSearchMaterializedViewStore.SaveAsync`, `ElasticSearchProjectionStore.GetByIdAsync` and 36 more. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Data.ElasticSearch.Azure` | Warns you | `AddAzureKeyVaultCredentialStorage` is annotated, so the diagnostic surfaces at your call site rather than in this package's own build. Annotated declarations include `ElasticsearchAzureServiceCollectionExtensions.AddAzureKeyVaultCredentialStorage`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Data.DataProcessing` | Warns you | Annotated declarations include `DataProcessingBuilderExtensions.AddProcessorsFromAssembly`, `DataProcessingBuilderExtensions.AddRecordHandlersFromAssembly`, `DataProcessingServiceCollectionExtensions.AddDataProcessing`. Other paths still require their own trim/AOT validation. |
@@ -186,9 +186,9 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.EventSourcing.MongoDB` | Doesn't warn you | Review this package's warning contracts and internal suppressions for the paths you use. |
 | `Excalibur.EventSourcing.Redis` | Doesn't warn you | Review this package's warning contracts and internal suppressions for the paths you use. |
 | `Excalibur.EventSourcing.Sqlite` | Warns you | Annotated path: the `IConfiguration`-binding overload of `UseSqlite`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `SqliteEventSourcingServiceCollectionExtensions.UseSqlite`. Other paths still require their own trim/AOT validation. |
-| `Excalibur.EventSourcing.AwsS3` | Doesn't warn you | Review this package's warning contracts and internal suppressions for the paths you use. |
-| `Excalibur.EventSourcing.AzureBlob` | Doesn't warn you | Review this package's warning contracts and internal suppressions for the paths you use. |
-| `Excalibur.EventSourcing.Gcs` | Doesn't warn you | Review this package's warning contracts and internal suppressions for the paths you use. |
+| `Excalibur.EventSourcing.AwsS3` | Clean | Options are bound from configuration by generated code. |
+| `Excalibur.EventSourcing.AzureBlob` | Clean | Options are bound from configuration by generated code. |
+| `Excalibur.EventSourcing.Gcs` | **Not compatible** | The Google Cloud Storage client library builds each request by reflection. `UseGcsColdEventStore` declares it and refuses to register on a host without dynamic code. Use the AWS S3 or Azure Blob cold store. |
 | `Excalibur.EventSourcing.CosmosDb` | **Not compatible** | CosmosDB SDK dependency |
 | `Excalibur.EventSourcing.DynamoDb` | **Not compatible** | DynamoDB SDK dependency |
 | `Excalibur.EventSourcing.Firestore` | **Not compatible** | Firestore SDK dependency |
@@ -218,7 +218,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Inbox.Postgres` | Doesn't warn you | |
 | `Excalibur.Inbox.Redis` | Doesn't warn you | |
 | `Excalibur.Inbox.ElasticSearch` | Doesn't warn you | |
-| `Excalibur.Inbox.MongoDB` | Doesn't warn you | |
+| `Excalibur.Inbox.MongoDB` | Clean | |
 | `Excalibur.Inbox.DynamoDb` | **Not compatible** | Ships `Excalibur.Data.DynamoDb`, which is not AOT-compatible |
 | `Excalibur.Inbox.Firestore` | **Not compatible** | Ships `Excalibur.Data.Firestore`, which is not AOT-compatible |
 | `Excalibur.Inbox.CosmosDb` | **Not compatible** | CosmosDB SDK dependency |
@@ -242,7 +242,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Cdc` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddCdcHealthCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `CdcHealthChecksBuilderExtensions.AddCdcHealthCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Cdc.SqlServer` | Warns you | Annotated declarations include `DataChangeHandlerCdcBuilderExtensions.AddDataChangeHandlersFromAssembly`, `DataChangeHandlerServiceCollectionExtensions.AddDataChangeHandlersFromAssembly`, `SqlServerCdcHealthChecksBuilderExtensions.AddCdcHealthCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Cdc.Postgres` | Warns you | Annotated path: `UsePostgres` — its only overload. The annotation covers the configuration-binding path the builder exposes, so the call site warns even when you configure in code. Annotated declarations include `CdcBuilderPostgresExtensions.UsePostgres`. Other paths still require their own trim/AOT validation. |
-| `Excalibur.Cdc.MongoDB` | Doesn't warn you | |
+| `Excalibur.Cdc.MongoDB` | Clean | |
 | `Excalibur.Cdc.DynamoDb` | **Not compatible** | Ships `Excalibur.Data.DynamoDb`, which is not AOT-compatible |
 | `Excalibur.Cdc.Firestore` | **Not compatible** | Ships `Excalibur.Data.Firestore`, which is not AOT-compatible |
 | `Excalibur.Cdc.CosmosDb` | **Not compatible** | CosmosDB SDK dependency |
@@ -255,8 +255,8 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.LeaderElection.InMemory` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddInMemoryLeaderElection`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `InMemoryLeaderElectionServiceCollectionExtensions.AddInMemoryLeaderElection`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.LeaderElection.SqlServer` | Clean | `UseSqlServer` no longer binds configuration for you, so that registration does not perform reflective binding. To read options from configuration, call `services.AddOptions<SqlServerLeaderElectionOptions>().BindConfiguration("Section:Path")` alongside the registration — binding is reflective, so the trim/AOT warning belongs at your own call site where the trimmer can see it. |
 | `Excalibur.LeaderElection.Postgres` | Clean | `UsePostgres` no longer binds configuration for you, so that registration does not perform reflective binding. To read options from configuration, call `services.AddOptions<PostgresLeaderElectionOptions>().BindConfiguration("Section:Path")` alongside the registration — binding is reflective, so the trim/AOT warning belongs at your own call site where the trimmer can see it. |
-| `Excalibur.LeaderElection.Redis` | Doesn't warn you | A Windows NativeAOT consumer has exercised the public registration, real Redis renewals, successive fenced tenures, stale-token rejection and joined shutdown with reflection-based JSON disabled. This does not certify every Redis deployment or authentication configuration. |
-| `Excalibur.LeaderElection.MongoDB` | Doesn't warn you | |
+| `Excalibur.LeaderElection.Redis` | Clean | A Windows NativeAOT consumer has exercised the public registration, real Redis renewals, successive fenced tenures, stale-token rejection and joined shutdown with reflection-based JSON disabled. This does not certify every Redis deployment or authentication configuration. |
+| `Excalibur.LeaderElection.MongoDB` | Clean | |
 | `Excalibur.LeaderElection.Consul` | **Not compatible** | Consul SDK dependency |
 | `Excalibur.LeaderElection.Kubernetes` | **Not compatible** | Kubernetes SDK dependency |
 
@@ -354,8 +354,8 @@ The following matrix records dependency paths that require verification for the 
 | Google Firestore SDK | Reflection-based serialization | Firestore data, event sourcing, outbox |
 | Confluent.Kafka | `Activator.CreateInstance` for schema strategies | Kafka transport |
 | FluentValidation | `Expression.Compile()` for validators | FluentValidation middleware |
-| Apache.Avro | Runtime code generation | Avro serialization |
-| MessagePack-CSharp | Reflection-based resolvers | MessagePack serialization |
+| Apache.Avro | Reflection to resolve and create records; Newtonsoft.Json schema parsing | Avro serialization |
+| MessagePack-CSharp | Reflection.Emit and `MakeGenericType` in resolvers reachable from every serialize call (3.x) | MessagePack serialization |
 | protobuf-net | `Expression.Compile()` | *(none currently — `Excalibur.Dispatch.Serialization.Protobuf` uses Google.Protobuf; verify the selected generated-message and serialization paths)* |
 | OpenSearch SDK | Reflection-based serialization | OpenSearch data |
 | Consul SDK | Reflection-based HTTP client | Consul leader election |
@@ -431,6 +431,8 @@ annotations and internal suppressions. They are not native execution certificate
 | `Excalibur.Testing.Containers` | **Not compatible** | Fixtures run under a test host, not a trimmed consumer app; reflection in Testcontainers is acceptable here. |
 | `Excalibur.Workflows.Abstractions` | Clean |  |
 | `Excalibur.Workflows.SqlServer` | Clean |  |
+| `Excalibur.Workflows.Postgres` | Clean |  |
+| `Excalibur.Workflows.MongoDB` | Clean |  |
 | `Excalibur.Workflows` | Warns you | Parameterless `AddWorkflows()` declares reflection trim/dynamic-code requirements. Use `AddWorkflows(YourPayloadContext.Default)` for explicit metadata; the selected consumer workload still requires its own publish/runtime verification. |
 | `Excalibur.Dispatch.AspNetCore` | Warns you | Annotated declarations include `DispatchAspNetCoreServiceCollectionExtensions.AddDispatchAspNetCore`. Other paths still require their own trim/AOT validation. |
 

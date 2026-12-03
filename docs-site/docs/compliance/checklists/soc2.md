@@ -50,9 +50,22 @@ This checklist provides step-by-step guidance for SOC 2 certification preparatio
 | Category | Criteria | Description | Required? | Framework Support |
 |----------|----------|-------------|-----------|-------------------|
 | **Security** | CC1-CC9 | Protection against unauthorized access | YES (always) | ✅ Full |
-| **Availability** | A1-A3 | System uptime and reliability | Optional | ✅ Full |
-| **Processing Integrity** | PI1-PI3 | Data processing accuracy | Optional | ✅ Full |
-| **Confidentiality** | C1-C3 | Protection of confidential data | Optional | ✅ Full |
+| **Availability** | A1-A3 | System uptime and reliability | Optional | ⚠️ Validators ship, none can pass |
+| **Processing Integrity** | PI1-PI3 | Data processing accuracy | Optional | ⚠️ Validators ship, none can pass |
+| **Confidentiality** | C1-C3 | Protection of confidential data | Optional | ⚠️ Validators ship, none can pass |
+
+:::warning Three categories ship a validator that cannot report a control as effective
+`AvailabilityControlValidator`, `ProcessingIntegrityControlValidator` and
+`ConfidentialityControlValidator` construct **only** failure results — they never call the factory that
+assigns `ControlEffectiveness.Effective`. So no `AVL-`, `INT-` or `CNF-` control can report effective, on
+any configuration. The validators run, and the finding they make is always a finding.
+
+This table read **✅ Full** for all three until it was measured. Under the legend below, ✅ means only
+"framework provides automated validation", which is defensible for a validator that exists — but the
+column is headed *Framework Support*, and nobody carries a legend from one screen to the next. If you are
+assembling evidence for these three categories, treat them as **your** controls to evidence and read the
+per-criterion rows further down, which already marked A2 and A3 as partial while this summary said Full.
+:::
 | **Privacy** | P1-P8 | Personal information handling | Optional | ⚠️ Partial (see GDPR checklist) |
 
 **Recommendation:** Start with Security (required) + Availability + Confidentiality for comprehensive cloud service coverage.
@@ -347,6 +360,11 @@ The entity restricts logical access through the use of access control software a
 ```csharp
 using Excalibur.Compliance;
 
+// The KEY-MANAGEMENT provider is what you register; the encryption provider is constructed over
+// it. A host that registers none does NOT START -- the key-durability gate runs under
+// ValidateOnStart and refuses. Register one of the three durable providers
+// (AddAwsKmsKeyManagement, AddAzureKeyVaultKeyManagement, AddVaultKeyManagement), or
+// UseInMemoryKeyManagement for development, which sets the explicit volatile opt-in.
 services.AddEncryption(encryption => encryption
     .UseKeyManagement<AesGcmEncryptionProvider>("aes-gcm-primary")
     .ConfigureOptions(options => options.DefaultPurpose = "field-encryption"));
@@ -674,11 +692,18 @@ services.AddSingleton<IBackupConfigurationProvider, AzureBlobBackupConfiguration
 ```
 
 :::warning What AVL-003 does and does not evidence
-`AvailabilityControlValidator` reports AVL-003 as satisfied when an `IBackupConfigurationProvider`
-is registered and returns `IsBackupConfigured == true`, and it records the provider name and
-description as evidence. Those values are supplied by you. A passing AVL-003 evidences that a
-backup arrangement has been *declared*, not that a backup *exists* or that it can be restored.
-Restoration testing remains entirely your control, and an assessor will ask for its results.
+**`AvailabilityControlValidator` never reports AVL-003 as satisfied, including when an
+`IBackupConfigurationProvider` is registered and returns `IsBackupConfigured == true`.** It records the
+provider name and description as evidence and reports the control as *unverified* -- measured:
+`CreateSuccessResult`, the only call that marks a control effective, is invoked zero times in that
+validator.
+
+That is the honest outcome rather than a limitation, because the values are supplied by you: a
+registered provider evidences that a backup arrangement has been *declared*, not that a backup
+*exists* or that it can be restored. Nothing inside the framework can establish the latter, so it
+reports what it knows and marks the rest unverified. **Do not expect a passing AVL-003 in your
+output, and do not read its absence as a misconfiguration.** Restoration testing is entirely your
+control, and an assessor will ask for its results.
 
 **If no `IBackupConfigurationProvider` is registered, AVL-003 does not pass.** The declared control is absent
 and cannot be verified from inside the framework, so it is reported as an unverified control with the gap
@@ -785,12 +810,18 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox => outbox
     .WithSqlServerDeadLetterQueue(dlq => dlq.ConnectionString = connectionString)
     .EnableBackgroundProcessing()));
 
-// Idempotency
-public class ProcessPaymentCommand : ICommand
-{
-    [IdempotencyKey]
-    public Guid PaymentId { get; set; }  // Duplicate prevention
-}
+// Idempotency. There is no [IdempotencyKey] attribute -- deduplication is middleware, and it keys on
+// the message identity the PRODUCER assigned.
+builder.Services.AddDispatch(dispatch => dispatch.UseIdempotency());
+
+// AND ASSIGN THE IDENTITY, which is the part that decides whether any of this works. A context that
+// was never given one mints a fresh GUID when the id is first read -- correct for logging and wrong
+// for deduplication, because a minted value describes THIS delivery, so a redelivery of the same
+// message produces a different one and nothing collapses them.
+await dispatcher.DispatchAsync(
+    new ProcessPaymentCommand { PaymentId = paymentId },
+    new MessageContext(message, serviceProvider) { MessageId = paymentId.ToString() },
+    cancellationToken);
 ```
 
 - [ ] Test duplicate message handling (verify idempotency)
@@ -802,7 +833,7 @@ public class ProcessPaymentCommand : ICommand
 - Correlation ID tracing
 
 **SSP Statement:**
-> "PI2 is satisfied through the outbox pattern for reliable message publishing. Idempotency keys prevent duplicate processing. Correlation IDs enable end-to-end traceability."
+> "PI2 is satisfied through the outbox pattern for reliable message publishing. Duplicate processing is prevented by the framework's idempotency middleware, keyed on the message identity our producers assign. Correlation IDs enable end-to-end traceability."
 
 #### 4.3 PI3: Output Completeness (Event Ordering + Correlation IDs)
 
@@ -840,7 +871,8 @@ Information designated as confidential is identified and classified.
 **Framework Implementation:**
 - `[PersonalData]` attribute for personal data
 - `[Sensitive]` attribute for confidential data
-- Automatic discovery for data inventory
+- Data inventory built from the locations you REGISTER; annotations drive the coverage gate that refuses
+  an incomplete erasure, and do not by themselves make a store discoverable
 
 **Consumer Checklist:**
 
@@ -885,7 +917,16 @@ public class CreditCard
 - Classification review documentation
 
 **SSP Statement:**
-> "C1 is satisfied through attribute-based data classification. All confidential fields are annotated with `[PersonalData]` or `[Sensitive]` attributes. Automatic discovery generates a comprehensive data inventory."
+> "C1 is satisfied through attribute-based data classification. All confidential fields are annotated
+> with `[PersonalData]` or `[Sensitive]` attributes, and every store holding them is registered with the
+> data inventory. Annotations drive a coverage gate that refuses to report an erasure complete while a
+> location holding classified data is unaccounted for."
+
+> **Do not attest to automatic discovery.** This statement previously read "Automatic discovery generates
+> a comprehensive data inventory." The framework does not do that: the inventory contains the locations
+> you registered, and an unregistered store is invisible to it. Attesting otherwise puts a claim in your
+> evidence that your own configuration may not support, and the gap would be found by your auditor rather
+> than by you.
 
 #### 5.2 C2: Data Protection (Encryption)
 
@@ -893,7 +934,7 @@ public class CreditCard
 Procedures exist to protect information designated as confidential from unauthorized access.
 
 **Framework Implementation:**
-- Field-level encryption for `[PersonalData]` fields on records that also carry `[DataSubjectId]`, and for `[EncryptedField]` properties (in every released version `[Sensitive]` classifies and masks only — see the note below before asserting otherwise)
+- Field-level encryption for `[PersonalData]` fields on records that also carry `[DataSubjectId]`, and for `[EncryptedField]` and `[Sensitive]` properties (`[Sensitive]` selects for encryption as of `10.0.0-alpha.21`; up to `alpha.11` it classified and masked only — see the note below)
 - AES-256-GCM encryption
 - Integration with Azure Key Vault / AWS KMS
 
@@ -907,18 +948,25 @@ Procedures exist to protect information designated as confidential from unauthor
 - Access control tests
 
 **SSP Statement:**
-> "C2 is satisfied through field-level encryption using AES-256-GCM. `[PersonalData]` fields are encrypted at rest on records that also carry `[DataSubjectId]`, with crypto-shredding registered. (In every released version `[Sensitive]` drives masking and classification, not encryption — confirm against the version you hold before adopting this wording.) Access control prevents unauthorized decryption."
+> "C2 is satisfied through field-level encryption using AES-256-GCM. `[PersonalData]` fields are encrypted at rest on records that also carry `[DataSubjectId]`, with crypto-shredding registered. (`[Sensitive]` also selects for encryption as of `10.0.0-alpha.21`; up to `alpha.11` it drove masking and classification only — confirm against the version you hold.) Access control prevents unauthorized decryption."
 
 :::caution `[Sensitive]` and encryption: check the version you hold
 
-In every published version up to and including `10.0.0-alpha.11`, `[Sensitive]` classifies and masks
-only — it does **not** cause encryption at rest. Confirm this against the package you restored rather
-than against our source, which describes the main branch.
+**`10.0.0-alpha.21` carries it: `[Sensitive]` selects a property for encryption at rest**, under the
+configured default key purpose, as well as masking it in logs. Measured from that package's own shipped
+documentation rather than from our source.
 
-On the main branch `[Sensitive]` also selects a property for encryption at rest, under the configured
-default key purpose. **That change is not in any released version.** When a release carries it, this
-note will name that version; until it names one, do not assert encryption on the strength of
-`[Sensitive]` alone.
+**This note previously said the change was "not in any released version", and that was stale.** It
+promised to name the version once a release carried one; alpha.21 does. If you read the older note and
+added `[EncryptedField]` alongside `[Sensitive]` to be safe, that is harmless — selection is a union and
+the value is encrypted exactly once — but it was never necessary on a release that carries this.
+
+What we have **not** narrowed is which release first carried it. The source change landed 2026-09-18,
+which is after `alpha.11`; we did not test the releases between. So on a version between `alpha.11` and
+`alpha.21`, confirm against the package you restored.
+
+In every published version up to and including `10.0.0-alpha.11`, `[Sensitive]` classified and masked
+only and did **not** cause encryption at rest.
 :::
 
 #### 5.3 C3: Data Disposal (Cryptographic Erasure)
@@ -929,7 +977,7 @@ Information designated as confidential is disposed of in accordance with the ent
 **Framework Implementation:**
 - `IErasureService` for GDPR-compliant erasure
 - Cryptographic erasure (key deletion)
-- Erasure certificates as a compliance **record**, not proof of disposal. The `2.0` signature covers the payload in full; the framework ships no verifier for it, and certificates written under format `1.0` signed only three identity fields — see [Known issues](../../known-issues.md)
+- Erasure certificates as a compliance **record**, not proof of disposal. The `2.0` signature covers the payload in full and the framework ships a verifier for it -- `ErasureCertificateVerifier.Verify(certificate, signingKey)` -- which recomputes the signature and returns `Verified`, `SignatureMismatch` or `NotVerifiable`. Certificates written under format `1.0` signed only three identity fields — see [Known issues](../../known-issues.md)
 
 **Consumer Checklist:**
 
@@ -954,16 +1002,22 @@ appear in the tamper-evident audit trail, you must record it there yourself.
 
 :::danger Do not describe an erasure certificate as cryptographic proof of disposal
 **The certificate is a record, not proof.** Its signature (format `2.0`) does cover the payload in
-full, so the claims on a `2.0` certificate are tamper-evident — but **the framework ships no way to
-verify that signature**, and a signature over a claim is not evidence that the claim is true. What
+full, so the claims on a `2.0` certificate are tamper-evident, and
+`ErasureCertificateVerifier.Verify(certificate, signingKey)` checks that signature for you. **But a
+signature over a claim is not evidence that the claim is true** — verification tells you the
+certificate was not altered after we signed it, and nothing more. What
 evidences disposal is your key-management service's record of each key deletion.
 
 Two further points before you cite one in a report:
 
-- **`Verification.Verified` is weaker than it appears.** It is `DeletedKeyIds.Count == KeysDeleted`,
-  so it reads `true` when both are zero. Read `Payload.Verification.DeletedKeyIds` for what was
-  actually shown gone, and `Payload.Verification.Methods` — it reports `None` when nothing
-  substantiated the erasure.
+- **`Verification.Verified` says key destruction substantiated the erasure, and only that.** It is set
+  from whether any key was actually destroyed, so an erasure that shredded no key reports `false`. What
+  it does not tell an auditor is that each individual deletion was confirmed at its store. Read
+  `Payload.Verification.DeletedKeyIds` for what was actually shown gone, and
+  `Payload.Verification.Methods` — it reports `None` when nothing substantiated the erasure.
+- **A signature carries a scheme tag before the MAC.** A `2.0` signature is stored as `v2:` followed by
+  the base64 MAC, so a verifier that compares its computed MAC against the whole stored string rejects
+  every valid certificate. Split on the first colon and check the tag first.
 - **Certificates written by earlier versions carry a weaker signature.** Format `1.0` signed only the
   request id, the subject hash and the completion instant, so its claims could be altered while the
   signature still verified. Check `Payload.Version`.

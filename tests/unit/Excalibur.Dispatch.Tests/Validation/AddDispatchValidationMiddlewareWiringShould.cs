@@ -82,10 +82,10 @@ public sealed class AddDispatchValidationMiddlewareWiringShould
 	{
 		public int HandledCount { get; private set; }
 
-		public Task HandleAsync(RequiredFieldCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(RequiredFieldCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			HandledCount++;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

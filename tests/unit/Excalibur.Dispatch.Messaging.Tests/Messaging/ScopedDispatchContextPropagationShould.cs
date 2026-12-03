@@ -127,14 +127,14 @@ public sealed class ScopedDispatchContextPropagationShould
 			CapturedCorrelationId = null;
 		}
 
-		public Task<string> HandleAsync(ScopedContextQuery action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(ScopedContextQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref s_invocations);
 			CapturedContext = Context;
 			CapturedTenantId = Context?.GetTenantId();
 			CapturedUserId = Context?.GetUserId();
 			CapturedCorrelationId = Context?.CorrelationId;
-			return Task.FromResult(dependency.Marker);
+			return ValueTask.FromResult(dependency.Marker);
 		}
 	}
 }

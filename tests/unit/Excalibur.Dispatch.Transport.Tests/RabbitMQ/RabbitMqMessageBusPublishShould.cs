@@ -96,7 +96,7 @@ public sealed class RabbitMqMessageBusPublishShould : UnitTestBase
 				topologyInitializer: null);
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(
-				() => bus.PublishAsync(action, context, CancellationToken.None));
+				() => bus.PublishAsync(action, context, CancellationToken.None).AsTask());
 
 		exception.Message.ShouldContain("NO_ROUTE");
 	}

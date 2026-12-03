@@ -94,6 +94,9 @@ public sealed class InMemoryProjectionStore<
 	// read-then-write pair.
 	private readonly Lock _writes = new();
 
+	// The highest rebuild fencing token a clear has accepted; guarded by _writes.
+	private long? _rebuildFence;
+
 	/// <inheritdoc />
 	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
@@ -240,6 +243,36 @@ public sealed class InMemoryProjectionStore<
 	}
 
 	/// <inheritdoc />
+	public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		lock (_writes)
+		{
+			return Task.FromResult(_rebuildFence);
+		}
+	}
+
+	/// <inheritdoc />
+	/// <remarks>The fence is compared and the write made under the same write gate as a clear.</remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken)
+	{
+		lock (_writes)
+		{
+			// An absent record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
+			return _rebuildFence is not { } recorded || fencingToken < recorded
+				? Task.FromResult(new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null))
+				: UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
+		}
+	}
+
+	/// <inheritdoc />
 	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
@@ -375,6 +408,37 @@ public sealed class InMemoryProjectionStore<
 
 			return Task.FromResult(new ProjectionRebuildResult(ProjectionRebuildOutcome.Applied));
 		}
+	}
+
+	/// <inheritdoc />
+	public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
+		lock (_writes)
+		{
+			// The fence is checked and advanced under the same gate as the delete.
+			if (fencingToken is { } token)
+			{
+				if (_rebuildFence is { } recorded && token < recorded)
+				{
+					return Task.FromResult(false);
+				}
+
+				_rebuildFence = token;
+			}
+
+			// Retirement markers stay: a cleared destination must still refuse to recreate a retired key.
+			foreach (var (id, entry) in _projections)
+			{
+				if (!IsRetired(entry))
+				{
+					_ = _projections.TryRemove(id, out _);
+				}
+			}
+		}
+
+		return Task.FromResult(true);
 	}
 
 	// Filtering reads the values captured at write time, so it needs no projection object and carries no

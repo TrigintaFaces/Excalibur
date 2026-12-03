@@ -13,6 +13,9 @@ internal sealed class NamedRabbitMqChannel(IChannel channel, IConnection? connec
 
 	internal IChannel Channel { get; } = channel;
 
+	/// <summary>The connection the channel was opened on, or <see langword="null"/> when a caller supplied the channel.</summary>
+	internal IConnection? Connection => connection;
+
 	public ValueTask DisposeAsync()
 	{
 		TaskCompletionSource? owner = null;

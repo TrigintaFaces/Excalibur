@@ -55,6 +55,30 @@ services.AddTenantContext(o =>
 
 The `configure` callback is optional — call `services.AddTenantContext()` to register with defaults.
 
+:::warning A resolving tenant context beside a tenant-scoped store needs multi-tenant mode
+
+With defaults, `RequireTenant` is `false`: the host is in single-tenant mode. A store that scopes rows by
+tenant (the outbox, the inbox, the event and snapshot stores, sagas, audit, the dead-letter store) then
+uses the single-tenant schema, in which rows carry no tenant discriminator. A context that resolves a
+different tenant per request would route several tenants through the same keyed rows, and one tenant's
+message would be deduplicated against another's.
+
+So a host that registers such a store **and** a resolving tenant context while `RequireTenant` is `false`
+is refused at start-up. This applies to `AddTenantContext()` with defaults, to
+`AddHttpGrantAuthorization()`, and to a registration method of another package that calls either of them
+for you. The refusal names the registration that installed the context, for example
+`was installed by AddTenantContext, called from <the method that called it>`, so you can find the call
+even when it is not in your own code.
+
+There are two ways out, depending on what the host is:
+
+- **The host serves several tenants.** Declare it: call `AddMultiTenancy(...)`, which sets
+  `RequireTenant` and makes every store carry the tenant discriminator.
+- **The host serves one tenant.** Do not register a resolving context. With nothing tenant-specific
+  registered, every store and every `ITenantContext` consumer operates as the single canonical tenant.
+
+:::
+
 ### Which tenant context you get
 
 Several packages can each supply a tenant context. `ITenantContext` resolves to the one with the highest
@@ -80,7 +104,7 @@ different modes with the same precedence are refused at startup, naming both.
 | Option | Type | Default | Purpose |
 |--------|------|---------|---------|
 | `RequireTenant` | `bool` | `false` | Selects the deployment mode. When `true`, a tenant-required path that cannot determine its tenant fails fast (throws `TenantRequiredException`) instead of running unscoped. `AddMultiTenancy` sets this for you. When `false`, the host is single-tenant and an unscoped operation is allowed. |
-| `DefaultTenantId` | `string?` | `null` | The explicit tenant identity a single-tenant host operates as. When set, it must not be empty or whitespace (enforced at startup). |
+| `DefaultTenantId` | `string?` | `null` | The explicit tenant identity a single-tenant host operates as. When set, it must not be empty or whitespace, and must not begin or end with whitespace (enforced at startup). |
 
 ## The ambient tenant model
 
@@ -121,13 +145,56 @@ using (TenantContextHolder.BeginScope(context.GetTenantId()))
 }
 ```
 
+`TenantIdentityMiddleware` resolves the tenant in this order: the configured header item (`X-Tenant-ID` by
+default), then the message itself when it implements `ITenantAware` (no reflection, so this works trimmed
+and under Native AOT), then the `tenant_id` or `tid` claim of an authenticated `ClaimsPrincipal` already in
+the context. When such a claim is present it is the tenant: a header or message tenant that contradicts it
+is refused with `UnauthorizedAccessException`. When nothing resolves and `RequireTenant` is `true`, it throws
+`TenantRequiredException`; otherwise it uses `TenantIdentityOptions.DefaultTenantId`.
+
 :::warning Establish the scope from a trusted tenant, not a raw inbound header
-`TenantIdentityMiddleware` derives the tenant from a transport header (`X-Tenant-ID` by default). An
-ambient scope selects the partition every tenant-aware store reads, so opening one directly from an
-unvalidated inbound header lets a caller name another tenant's data. Keep `ValidateTenantAccess`
-enabled, or establish the scope from a tenant you have authorised (a validated claim), before wrapping
-the pipeline.
+A header or message tenant is caller-asserted. An ambient scope selects the partition every tenant-aware
+store reads, so opening one directly from an unvalidated inbound header lets a caller name another tenant's
+data. `ValidateTenantAccess` checks only the identifier's FORMAT (length and `TenantIdPattern`); it does not
+establish that the caller may act for the tenant. Bind the tenant to an authenticated principal that
+carries a tenant claim, established before the pipeline runs (for example by your host), or establish the
+scope from a tenant you have authorised yourself.
 :::
+
+### A tenant identifier never carries leading or trailing whitespace
+
+No value that makes up a tenant identity may begin or end with whitespace. Such an identifier is
+**refused, never trimmed**. Trimming would hand back the identifier of a *different* tenant with no
+diagnostic, silently merging two callers' data; and accepting it is unsafe because .NET compares tenant
+terms ordinally (`"acme "` and `"acme"` are two tenants) while a relational store pads the shorter
+operand when it compares (to the database they are one). Whitespace *inside* an identifier
+(`"acme corp"`) is untouched.
+
+`TenantId.HasSurroundingWhitespace(value)` is the one definition of the rule, and
+`TenantId.ThrowIfSurroundingWhitespace(value)` is the refusal; use them in your own code that accepts a
+tenant identifier. Every framework entry point applies the same check:
+
+| Where the identifier enters | What a padded identifier does |
+|-----------------------------|-------------------------------|
+| `new TenantId(...)`, `TenantScope.Scoped(...)`, `KeyedTenantPartition.Scoped(...)` | Throws `ArgumentException`. |
+| `TenantScope.FromContext(...)`, `KeyedTenantPartition.FromContext(...)` | Throws `ArgumentException`. This is what holds a custom `ITenantContext` to the rule: every tenant-aware store resolves its partition through one of these. |
+| `TenantContextHolder.BeginScope(...)` | Throws `ArgumentException`; the ambient tenant is left unchanged. |
+| `TenantScopedKey.Compose(...)` | Throws `ArgumentException` for a padded tenant term. |
+| `TenantIdentityMiddleware` (header, `ITenantAware` message, or claim) | Refuses the message with the same `UnauthorizedAccessException` an identifier failing `TenantIdPattern` receives, whether or not `ValidateTenantAccess` is enabled. It never falls back to the default tenant. |
+| `HttpContext.TenantId()` | Throws `UnauthorizedAccessException`; it does not fall through to a later source. |
+| A transport endpoint that takes its tenant from the message | Dead-letters the message. |
+| Staging an `OutboundMessage` whose `TenantId` is padded | Throws `ArgumentException` when the message is staged, on the SQL Server, PostgreSQL, Oracle and in-memory outbox stores. The property setter itself accepts any string. |
+| `TenantContextOptions.DefaultTenantId`, `TenantIdentityOptions.DefaultTenantId`, `GrantAuthorizationHttpOptions.DefaultTenantId`, `TransportConsumerOptions.TenantId` | A configuration error: options validation fails at start-up and names the option. |
+
+A value that is `null`, empty or only whitespace is not an identifier at all and keeps its existing
+meaning at each entry point (no tenant, or the untenanted partition).
+
+**Rows already stored under a padded identifier stay readable.** `KeyedTenantPartition.FromStoredValue`
+is total, and the outbox, inbox, scheduling, saga-timeout and dead-letter drains re-establish the tenant
+of a stored row without re-validating it, so such a row is still drained and reports its exact stored
+identifier. It can no longer be *addressed*: a store that resolves its partition from the ambient tenant
+refuses the padded identifier, so nothing new can be read or written under it through the framework. To
+keep that data, rewrite the tenant column to the unpadded identifier in the store itself.
 
 ## `RequireTenant`: fail-fast tenant isolation
 
@@ -178,7 +245,7 @@ services
 | `TenantIsolationStrategy` | What it does | Requirement |
 |---------------------------|--------------|-------------|
 | `RowDiscriminator` | Applies tenant scoping to the contracts listed below — **wrapping some and only verifying others**, see the coverage note. Any other registered contract declared tenant-owned is **refused at startup** unless its provider attests a tenant mechanism. **It does not add a tenant predicate to a store for you.** | At least one decoratable, **tenant-aware** store must be registered before the call. |
-| `Sharding` | Routes each tenant to its own storage shard (delegates to the same routing as `EnableTenantSharding`, so the two seams do not fork). Registered tenant-owned contracts must attest a tenant mechanism here too — sharding confines tenants only while your tenant-to-shard mapping is injective, which is your configuration and not something startup can check, so a store that confines nothing is no safer here. | `AddEventSourcing(es => es.EnableTenantSharding(...))` must have run first. |
+| `Sharding` | Routes each tenant to its own storage shard (delegates to the same routing as `EnableTenantSharding`, so the two seams do not fork). This is how database-per-tenant and schema-per-tenant are composed — see [Database-per-tenant and schema-per-tenant](./event-sourcing/tenant-sharding.md#database-per-tenant-and-schema-per-tenant). **Every registered tenant-owned store must route by shard, or the host refuses to start**: today that is the event store, and the saga store when you supply its resolver. Sharding confines tenants only while your tenant-to-shard mapping is injective, which is your configuration and not something startup can check. | `AddEventSourcing(es => es.EnableTenantSharding(...))` must have run first. |
 
 :::warning Fail-closed by construction
 `AddMultiTenancy` refuses to register a false-isolation configuration:
@@ -188,6 +255,18 @@ services
   rather than silently leaving stores unscoped.
 - A registered **tenant-owned** contract whose provider presents no tenant capability throws, naming the store.
 - `Sharding` without tenant-aware routing enabled throws.
+- Under `Sharding`, a tenant-owned store that keeps every tenant in one database (an outbox, inbox, snapshot,
+  projection, dead-letter, audit or compliance store) refuses to start, naming the store. Such a store still
+  confines reads by a tenant column, but it does not place the tenant's rows in the tenant's shard, which is
+  the promise the strategy makes.
+- An event store or saga store (and, under `RowDiscriminator`, a projection store) registered **after**
+  `AddMultiTenancy` refuses to start. The isolation that call applies covers only the stores present when it
+  runs: row discrimination wraps them, and sharding replaces the event and saga stores with its routing store,
+  which a later registration would displace. Register persistence stores first.
+- A tenant-owned store that **no tenant-aware registration attested** refuses to start, even when another
+  provider of the same contract did attest, in either registration order and under either strategy. The
+  refusal names the contract and the store's concrete type. See
+  [What the startup check builds](#what-the-startup-check-builds).
 
 The `Strategy` check and the tenant-capability requirement both run again at startup. The capability
 requirement has to: reading the service collection answers for the registrations present at the instant
@@ -201,6 +280,29 @@ The remaining composition-time checks (an unset strategy, no decoratable store) 
 `AddMultiTenancy` is called and not repeated later. The call is idempotent — a second `AddMultiTenancy` is a
 no-op, so decorators are never double-wrapped.
 :::
+
+### What the startup check builds
+
+A capability marker belongs to a contract, so on its own it cannot tell two stores of one contract apart:
+an attested inbox and a tenant-unaware inbox registered side by side both looked attested. At host start the
+check therefore **builds every registered tenant-owned store** in a service scope, the way your application
+would first build it, looks through each decorator to the store underneath, and refuses the start unless
+the tenant-aware registration seam attested that store's type for the contract it is registered under. The
+same check runs from `ValidateStartupGates()` on a host-less container.
+
+Two things follow for your own code:
+
+- **A store must not do I/O in its constructor.** The check constructs each store at start, so a constructor
+  that opens a connection now opens it at start, and fails the start when the database is unreachable. Open
+  connections lazily, on the first operation. The PostgreSQL outbox's connection-string registration opens a
+  connection when its `IDb` is first resolved; with multi-tenancy that is now at host start. Register it with a
+  connection factory if your database may be unavailable when the host starts.
+- **A decorator of your own is judged as the store unless it says what it wraps.** The framework's
+  decorators and delegating base classes (`DelegatingEventStore`, `DelegatingSnapshotStore`,
+  `OutboxStoreDecorator`, `IsolatingProjectionStoreDecorator<T>`) implement `IStoreDecorator`, so a decorator
+  derived from one is looked through. A decorator that implements a store contract directly is refused, by
+  name, unless it implements `IStoreDecorator` and returns the store it forwards to from `InnerStore`.
+  Implement it only when every operation goes to that store.
 
 :::danger `RowDiscriminator` does not write a tenant predicate for every store you register
 
@@ -237,7 +339,9 @@ The five are unwrapped deliberately, not by omission. The outbox drain is cross-
 pass carries every tenant's messages and scopes each one individually, so a decorator would find no ambient
 tenant, claim the empty set, and stall the drain permanently — while still passing any test that only asserts
 one tenant cannot see another's rows. The inbox already filters on its composite
-`(TenantId, MessageId, HandlerType)` key, so a decorator would add a second filter without repairing a first.
+`(TenantId, MessageId, HandlerType)` logical key, so a decorator would add a second filter without repairing a first.
+SQL Server additionally requires the computed tenant-length component in its physical key; see the
+[inbox schema](patterns/inbox.md#database-schema).
 Erasure, erasure-request and legal-hold sweeps run from background services with **no** ambient tenant, where
 a decorator would either refuse every erasure or widen one tenant's erasure across all of them.
 
@@ -256,8 +360,8 @@ A tiered **cold** store (`IColdEventStore`) is handled separately — see the no
 **A store outside the wrapped and verified sets is still not scoped by this call — but it is no longer
 ignored.** Any contract the framework declares tenant-owned — including the audit store, the compliance and
 data-inventory stores, the snapshot store and the dead-letter queue — must present a tenant capability from
-its provider's registration. One that presents none is **refused at startup, by name**, instead of being
-registered unscoped with no error.
+its provider's registration, and each registered store of it must be one that registration attested. One that
+presents none is **refused at startup, by name**, instead of being registered unscoped with no error.
 
 Read that as what it is. The refusal is a **registration** check, not confinement: it establishes that the
 provider claims a tenant mechanism, and it neither adds a predicate nor verifies the predicate you wrote.
@@ -268,19 +372,15 @@ failing. Check the specific store's documentation — [audit logging](./complian
 your real database rather than inferring it from this registration.
 
 :::caution Current limitation: three contracts have no capable provider yet
-No provider shipped with the framework currently attests a tenant capability for **`IAuditStore`**,
-**`IDeadLetterQueue`**, or **`IDataInventoryStore`**. Registering any of them in a multi-tenant container
-therefore fails at startup with a message naming the store, and there is no in-framework registration that
-satisfies the check today.
-
-Until a capable provider ships, either **do not register those stores in a multi-tenant container**, or
-**select a different tenant-isolation strategy**. This is a deliberate trade: before this check existed, the
-same configuration started cleanly and read across tenants. A refusal you can see is the safer failure.
+The in-memory, SQL Server and PostgreSQL audit stores, the SQL Server dead-letter queue and the SQL Server
+and PostgreSQL data-inventory stores attest a tenant capability and start in a multi-tenant container. The
+in-memory data-inventory store attests none, so registering it in a multi-tenant container fails at startup
+with a message naming the store. Use a capable provider, or select a different tenant-isolation strategy.
 :::
 
-:::info `ICloudNativeEventStore` was on that list and is not any more
-The document-database event store contract — under which the Cosmos DB, DynamoDB and Firestore
-event-sourcing registrations place their store — used to attest nothing, because those stores composed
+:::info The document-database event stores were on that list and are not any more
+The Cosmos DB, DynamoDB and Firestore event stores — which now register under `IEventStore` alone; the
+separate document-database store contract was removed — used to attest nothing, because those stores composed
 their document keys from the aggregate type and id with no tenant term. The MongoDB event store had the
 same composition and was refused by a different route, on its keyed `IEventStore`.
 
@@ -342,7 +442,7 @@ Even within a keyed store, the guarantee is a property of the **request path**, 
 
 | Inhabitant | Term bound |
 |------------|-----------|
-| `KeyedTenantPartition.Scoped(tenantId)` | The supplied tenant identifier. A `null`, empty, or whitespace value throws `TenantRequiredException`; the reserved sentinel is rejected as a tenant name. |
+| `KeyedTenantPartition.Scoped(tenantId)` | The supplied tenant identifier. A `null`, empty, or whitespace value throws `TenantRequiredException`; the reserved sentinel is rejected as a tenant name, and so is an identifier with leading or trailing whitespace. |
 | `KeyedTenantPartition.Untenanted` | The reserved `__untenanted__` sentinel — a real value, so an untenanted row still emits a real equality term. |
 
 There is no absent inhabitant, no public constructor, and no default, so a keyed request that carries no tenant term cannot be constructed. `KeyedTenantPartition.FromScope(scope)` projects a `TenantScope` onto this family, and `KeyedTenantPartition.FromContext(tenantContext)` derives it from an ambient context that you must supply.

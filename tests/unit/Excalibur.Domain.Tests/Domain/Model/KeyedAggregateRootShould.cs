@@ -190,6 +190,7 @@ public sealed class KeyedAggregateRootShould
 	/// <summary>
 	/// Test aggregate for order scenarios with Guid id and string business key.
 	/// </summary>
+	[MessageName("TestOrderAggregate")]
 	private sealed class TestOrderAggregate : KeyedAggregateRoot<Guid, string>
 	{
 		private string _orderNumber = string.Empty;
@@ -257,6 +258,7 @@ public sealed class KeyedAggregateRootShould
 	/// <summary>
 	/// Test aggregate with int business key to verify different key types work.
 	/// </summary>
+	[MessageName("TestBankAccountAggregate")]
 	private sealed class TestBankAccountAggregate : KeyedAggregateRoot<Guid, int>
 	{
 		private int _accountNumber;

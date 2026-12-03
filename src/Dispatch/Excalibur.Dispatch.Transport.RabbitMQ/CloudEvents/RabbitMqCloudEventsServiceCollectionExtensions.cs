@@ -99,7 +99,7 @@ public static class RabbitMqCloudEventsServiceCollectionExtensions
 
 		services.TryAddSingleton<IRabbitMqCloudEventAdapter, RabbitMqCloudEventAdapter>();
 		services.AddCloudEventEncoder<(IBasicProperties properties, ReadOnlyMemory<byte> body)>(static sp =>
-			(RabbitMqCloudEventAdapter)sp.GetRequiredService<IRabbitMqCloudEventAdapter>());
+			sp.GetRequiredService<IRabbitMqCloudEventAdapter>());
 
 		return services;
 	}

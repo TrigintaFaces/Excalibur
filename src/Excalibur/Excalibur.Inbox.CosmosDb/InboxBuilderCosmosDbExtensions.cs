@@ -11,8 +11,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Excalibur.Inbox;
+using Excalibur.Inbox.CosmosDb;
 
-namespace Excalibur.Inbox.CosmosDb;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring CosmosDB provider on <see cref="IInboxBuilder"/>.
@@ -41,10 +43,6 @@ public static class InboxBuilderCosmosDbExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IInboxBuilder UseCosmosDb(
 		this IInboxBuilder builder,
 		Action<ICosmosDbInboxBuilder> configure)
@@ -64,10 +62,6 @@ public static class InboxBuilderCosmosDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IInboxBuilder builder,
 		CosmosDbInboxBuilder cosmosBuilder,

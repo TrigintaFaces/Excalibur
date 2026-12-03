@@ -10,6 +10,7 @@ namespace FullStackAddExcalibur.Domain;
 /// <summary>
 /// Order aggregate used by the AddExcalibur full-stack sample.
 /// </summary>
+[MessageName("OrderAggregate")]
 public sealed class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<OrderLineItem> _lineItems = [];

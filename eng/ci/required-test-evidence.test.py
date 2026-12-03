@@ -392,7 +392,20 @@ class LaneMinimumWiringTests(unittest.TestCase):
     def test_direct_stronger_authorities_keep_explicit_lane_minima(self):
         ci = (self.root / '.github/workflows/ci.yml').read_text(encoding="utf-8-sig")
         self.assertIn('$minimumExecutedTests = 1 # lane-defined executed count', ci)
-        self.assertIn('inline-native-aot-verdict.py --minimum-executed-tests 2 --exit-code', ci)
+        # Asserted as the PROPERTY -- this lane invokes the AOT verdict with an explicit minimum of 2 --
+        # rather than as a byte-exact flag sequence. The previous form required '--exit-code' to follow
+        # the minimum on the SAME line, and it was stale in two independent ways: 43f17c6b1d split that
+        # flag into --publish-exit-code and --run-exit-code (so '--exit-code' appears nowhere in the
+        # script at all), and the real invocation wraps after the minimum with a PowerShell backtick, so
+        # a single-line assertIn could not have matched even before the rename. The guard itself was
+        # intact at 2 the whole time; only this assertion was wrong, which is the direction that wastes
+        # a reader's time on a control that is working.
+        self.assertIn(
+            'inline-native-aot-verdict.py --minimum-executed-tests 2', ci,
+            'the inline Native AOT lane must invoke the verdict with an explicit executed minimum of 2')
+        # And the exit codes it judges are still passed, under whatever names the script accepts today.
+        self.assertIn('--publish-exit-code', ci)
+        self.assertIn('--run-exit-code', ci)
         for name in ['namespace-validation.yml', 'quality-gates.yml']:
             self.assertIn('minimum_executed_tests = 1  # lane-defined result-count minimum',
                           (self.root / '.github/workflows' / name).read_text(encoding="utf-8-sig"))

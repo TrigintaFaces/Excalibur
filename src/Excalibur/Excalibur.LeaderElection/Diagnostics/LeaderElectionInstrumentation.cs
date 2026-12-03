@@ -29,10 +29,11 @@ internal sealed class LeaderElectionInstrumentation : IDisposable
     internal ActivitySource Activity { get; }
     internal Task Completion => _completed.Task;
 
-    internal static LeaderElectionInstrumentation Create(IMeterFactory? factory) => new(
-        factory?.Create(LeaderElectionTelemetryConstants.MeterName) ?? new Meter(LeaderElectionTelemetryConstants.MeterName),
+    // The factory owns the meter's lifetime; this instrumentation owns only its activity source.
+    internal static LeaderElectionInstrumentation Create(IMeterFactory factory) => new(
+        (factory ?? throw new ArgumentNullException(nameof(factory))).Create(LeaderElectionTelemetryConstants.MeterName),
         new ActivitySource(LeaderElectionTelemetryConstants.ActivitySourceName),
-        ownsMeter: factory is null, ownsActivity: true);
+        ownsMeter: false, ownsActivity: true);
 
     internal InstrumentLease Acquire()
     {

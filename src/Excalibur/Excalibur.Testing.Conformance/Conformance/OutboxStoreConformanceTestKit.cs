@@ -14,6 +14,52 @@ namespace Excalibur.Testing.Conformance;
 /// </summary>
 /// <remarks>
 /// <para>
+/// <b>THE GUARANTEE THIS KIT BINDS, in falsifiable terms, because a passing kit is evidence a consumer
+/// relies on and they are entitled to know what it is evidence OF.</b> The outbox subsystem states its
+/// delivery guarantee as one central invariant plus named sub-invariants; this kit binds the
+/// <i>store-side</i> ones and is explicit about the one it cannot reach. Each row names the arm whose
+/// failure would falsify it.
+/// </para>
+/// <list type="table">
+/// <item><term>S1 — at-most-once per claim</term><description>Two concurrent claimers never claim the
+/// same message; each claim returns a set disjoint from every concurrent one.
+/// <c>GetUnsentMessagesAsync_ConcurrentClaimers_ShouldReceiveDisjointSets</c>.</description></item>
+/// <item><term>R1 — backoff floor</term><description>A message failed through the claim path is NOT
+/// re-claimable within the floor, and IS re-claimable after it. Both directions are bound, because a
+/// store that never re-claims satisfies the first alone: <c>MarkFailed_WithinTheFloor_ShouldNotBe
+/// Reclaimable_ReservedPath</c>, <c>..._UnclaimedPath</c> and
+/// <c>MarkFailed_AfterTheFloorElapses_ShouldBecomeReclaimable</c>.</description></item>
+/// <item><term>R2 — reservation ownership on release</term><description>Only the dispatcher holding a
+/// message's current reservation may release it. Both directions again:
+/// <c>MarkFailed_ByTheClaimOwner_ShouldRecordAndRelease</c> and
+/// <c>MarkFailed_ByANonOwner_ShouldNotReleaseTheClaim</c>.</description></item>
+/// <item><term>R3 — monotonic attempts</term><description>The recorded attempt count never decreases, so
+/// a late report from a superseded dispatcher cannot lower it.
+/// <c>MarkFailed_StaleLateReport_ShouldNotLowerTheAttemptCount</c>.</description></item>
+/// <item><term>F1 — leadership fencing (optional)</term><description>On a store implementing the fenced
+/// contract, a superseded leader presenting a stale token is refused without applying its mutation and
+/// without losing the message. Seven refusal arms, of which
+/// <c>Fencing_SupersededLeader_ShouldNeitherMutateNorLoseTheMessage</c> is the central one, plus two
+/// <c>FencingDiagnostics_*</c> arms that bind the reported high-water mark rather than the refusal
+/// itself — counted separately because a diagnostic arm cannot falsify F1.</description></item>
+/// </list>
+/// <para>
+/// <b>WHAT THIS KIT DOES NOT BIND, AND CANNOT.</b> The subsystem's central invariant — that a message is
+/// handed to a transport only from a lease won at the store, and that <i>every</i> path which hands a
+/// message to a transport wins that lease first — is a property of the PUBLISHER's drain loops, not of
+/// the store. A store cannot observe a dispatch it was never asked to authorise, so no arm here can
+/// detect a drain path that skips the claim. <b>A green run of this kit is therefore not evidence that
+/// every dispatch was preceded by a claim</b>, and S1 is not a substitute: proving two concurrent claims
+/// are disjoint says nothing about whether a dispatch was preceded by a claim at all.
+/// </para>
+/// <para>
+/// <b>TWO ARMS REFUSE RATHER THAN PASS</b> when a store declares a capability its harness does not
+/// exercise — <c>ReclaimFloorSuite_ShouldExerciseThisStoreOrNotDeclareIt</c> and
+/// <c>OwnershipSuite_ShouldExerciseThisStoreOrNotDeclareIt</c>. A capability declared and not exercised
+/// is not a pass, because an arm that returns early at its own gate is indistinguishable in the output
+/// from one that did the work.
+/// </para>
+/// <para>
 /// Inherit from this class and implement <see cref="CreateStoreAsync"/> to verify that
 /// your outbox store implementation conforms to the IOutboxStore contract.
 /// </para>

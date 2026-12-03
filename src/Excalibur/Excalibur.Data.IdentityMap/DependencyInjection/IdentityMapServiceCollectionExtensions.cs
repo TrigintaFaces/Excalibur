@@ -89,6 +89,7 @@ public static class IdentityMapServiceCollectionExtensions
 
 	private static void WrapWithDecorators(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		// Find the existing IIdentityMapStore registration and replace it with a factory
 		// that conditionally wraps with telemetry and caching decorators.
 		var descriptor = services.LastOrDefault(sd => sd.ServiceType == typeof(IIdentityMapStore));
@@ -129,8 +130,7 @@ public static class IdentityMapServiceCollectionExtensions
 
 			if (mapOptions.EnableTelemetry)
 			{
-				var meterFactory = sp.GetService<IMeterFactory>();
-				inner = new TelemetryIdentityMapStoreDecorator(inner, meterFactory);
+				inner = new TelemetryIdentityMapStoreDecorator(inner, sp.GetRequiredService<IMeterFactory>());
 			}
 
 			// Caching decorator: wraps when IDistributedCache is available.

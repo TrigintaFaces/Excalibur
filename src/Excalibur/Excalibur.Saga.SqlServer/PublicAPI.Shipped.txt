@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Saga.SqlServer.DependencyInjection.SagaBuilderSqlServerExtensions
 Excalibur.Saga.SqlServer.ISqlServerSagaBuilder
 Excalibur.Saga.SqlServer.ISqlServerSagaBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Saga.SqlServer.ISqlServerSagaBuilder!
 Excalibur.Saga.SqlServer.ISqlServerSagaBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, System.Func<Microsoft.Data.SqlClient.SqlConnection!>!>! connectionFactory) -> Excalibur.Saga.SqlServer.ISqlServerSagaBuilder!
@@ -59,8 +58,9 @@ Excalibur.Saga.SqlServer.SqlServerSagaTimeoutStoreOptions.SqlServerSagaTimeoutSt
 Excalibur.Saga.SqlServer.SqlServerSagaTimeoutStoreOptions.TableName.get -> string!
 Excalibur.Saga.SqlServer.SqlServerSagaTimeoutStoreOptions.TableName.set -> void
 Excalibur.Saga.SqlServer.SqlServerSagaTimeoutStoreOptions.Validate() -> void
+Microsoft.Extensions.DependencyInjection.SagaBuilderSqlServerExtensions
 Microsoft.Extensions.DependencyInjection.SqlServerSagaExtensions
-static Excalibur.Saga.SqlServer.DependencyInjection.SagaBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.SqlServer.ISqlServerSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!
+static Microsoft.Extensions.DependencyInjection.SagaBuilderSqlServerExtensions.UseSqlServer(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.SqlServer.ISqlServerSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!
 static Microsoft.Extensions.DependencyInjection.SqlServerSagaExtensions.AddSqlServerSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.SqlServer.SqlServerSagaStoreOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SqlServerSagaExtensions.AddSqlServerSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Func<Microsoft.Data.SqlClient.SqlConnection!>!>! connectionFactoryProvider, System.Action<Excalibur.Saga.SqlServer.SqlServerSagaStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.SqlServerSagaExtensions.AddSqlServerSagaStore<TDb>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.SqlServer.SqlServerSagaStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

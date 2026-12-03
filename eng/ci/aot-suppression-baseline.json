@@ -129,45 +129,9 @@
       "warningId": "IL3051"
     },
     {
-      "line": 37,
-      "file": "src/Dispatch/Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage/GcsClaimCheckServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 39,
-      "file": "src/Dispatch/Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage/GcsClaimCheckServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 56,
-      "file": "src/Dispatch/Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage/GcsClaimCheckServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 58,
-      "file": "src/Dispatch/Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage/GcsClaimCheckServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 35,
       "file": "src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/AwsLambdaHostProvider.cs",
       "justification": "DefaultLambdaJsonSerializer is registered as a fallback. Consumers targeting AOT should register SourceGeneratorLambdaJsonSerializer instead.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 24,
-      "file": "src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/AwsLambdaServiceCollectionExtensions.cs",
-      "justification": "AOT-safe: DefaultLambdaJsonSerializer is a TryAdd fallback -- AOT consumers register SourceGeneratorLambdaJsonSerializer first, which takes precedence",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 78,
-      "file": "src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/AwsLambdaServiceCollectionExtensions.cs",
-      "justification": "AOT-safe: IConfiguration.Bind() requires reflection -- see Action<T> overload as AOT alternative",
       "warningId": "IL2026"
     },
     {
@@ -249,18 +213,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 30,
-      "file": "src/Dispatch/Excalibur.Dispatch.Observability/ContextEnrichingExporter.cs",
-      "justification": "Bucket D: enrichment serializes context values reflectively, but BaseExporter<T>.Export is a third-party base member that cannot carry the annotation, so no consumer signal is reachable from here. Tracked for a source-generated context-serialization seam.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 31,
-      "file": "src/Dispatch/Excalibur.Dispatch.Observability/ContextEnrichingExporter.cs",
-      "justification": "Bucket D: enrichment serializes context values reflectively, but BaseExporter<T>.Export is a third-party base member that cannot carry the annotation, so no consumer signal is reachable from here. Tracked for a source-generated context-serialization seam.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 73,
       "file": "src/Dispatch/Excalibur.Dispatch.Patterns.Hosting.Json/DependencyInjection/DispatchPatternsJsonServiceCollectionExtensions.cs",
       "justification": "ClaimCheck serializer construction uses reflection by design.",
@@ -270,30 +222,6 @@
       "line": 75,
       "file": "src/Dispatch/Excalibur.Dispatch.Patterns.Hosting.Json/DependencyInjection/DispatchPatternsJsonServiceCollectionExtensions.cs",
       "justification": "ClaimCheck serializer construction uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 105,
-      "file": "src/Dispatch/Excalibur.Dispatch.Resilience.Polly/DependencyInjection/DispatchResilienceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 107,
-      "file": "src/Dispatch/Excalibur.Dispatch.Resilience.Polly/DependencyInjection/DispatchResilienceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 32,
-      "file": "src/Dispatch/Excalibur.Dispatch.Resilience.Polly/PollyResilienceServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 34,
-      "file": "src/Dispatch/Excalibur.Dispatch.Resilience.Polly/PollyResilienceServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
       "warningId": "IL3050"
     },
     {
@@ -629,13 +557,13 @@
     {
       "line": 109,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Grpc/GrpcTransportAdapter.cs",
-      "justification": "AOT-safe: IDispatchMessage is an open type \u2014 concrete type only known at runtime. AOT consumers should use typed transport overloads.",
+      "justification": "AOT-safe: IDispatchMessage is an open type — concrete type only known at runtime. AOT consumers should use typed transport overloads.",
       "warningId": "IL2026"
     },
     {
       "line": 111,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Grpc/GrpcTransportAdapter.cs",
-      "justification": "AOT-safe: IDispatchMessage is an open type \u2014 concrete type only known at runtime. AOT consumers should use typed transport overloads.",
+      "justification": "AOT-safe: IDispatchMessage is an open type — concrete type only known at runtime. AOT consumers should use typed transport overloads.",
       "warningId": "IL3050"
     },
     {
@@ -1161,18 +1089,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 2508,
-      "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
-      "justification": "A shape probe whose only effect is to decline an optimisation. Fields trimming removed cannot be read, and their absence makes the handler look stateless, so the worst outcome is that a handler is promoted to a shared instance -- which is only reached when the scope resolver separately agrees it may be shared. Requiring the fields be preserved would push a trim contract through every caller in the handler-type flow to keep a heuristic exact.",
-      "warningId": "IL2070"
-    },
-    {
-      "line": 2781,
-      "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
-      "justification": "Handler types are registered at startup and preserved by the DI container.",
-      "warningId": "IL2069"
-    },
-    {
       "line": 2827,
       "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
       "justification": "Handler types are registered at startup and preserved by the DI container.",
@@ -1365,70 +1281,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 70,
-      "file": "src/Excalibur/Excalibur.A3.Governance/AccessReviews/AccessReviewGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.A3.Governance/AccessReviews/AccessReviewGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 91,
-      "file": "src/Excalibur/Excalibur.A3.Governance/NonHumanIdentity/NonHumanIdentityGovernanceBuilderExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 93,
-      "file": "src/Excalibur/Excalibur.A3.Governance/NonHumanIdentity/NonHumanIdentityGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 71,
-      "file": "src/Excalibur/Excalibur.A3.Governance/Provisioning/ProvisioningGovernanceBuilderExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 73,
-      "file": "src/Excalibur/Excalibur.A3.Governance/Provisioning/ProvisioningGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.A3.Governance/SeparationOfDuties/SoDGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 74,
-      "file": "src/Excalibur/Excalibur.A3.Governance/SeparationOfDuties/SoDGovernanceBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 30,
-      "file": "src/Excalibur/Excalibur.A3/Audit/ActivityAudit.cs",
-      "justification": "RequiresUnreferencedCode: JsonStringEnumConverter used for audit serialization only",
-      "warningId": "IL2026",
-      "verdict": "PROPAGATED",
-      "classifiedBy": "inspection"
-    },
-    {
-      "line": 31,
-      "file": "src/Excalibur/Excalibur.A3/Audit/ActivityAudit.cs",
-      "justification": "RequiresDynamicCode: JsonStringEnumConverter used for audit serialization only",
-      "warningId": "IL3050",
-      "verdict": "PROPAGATED",
-      "classifiedBy": "inspection"
-    },
-    {
       "line": 160,
       "file": "src/Excalibur/Excalibur.A3/Audit/ActivityAudit.cs",
       "justification": "The requirement is declared on this getter and reaches the consumer at AuditExcaliburBuilderExtensions.AddAudit, which registers the middleware that reads it. IAuditResult itself stays bare because ActivityAudited implements Request as a plain stored string with no reflection, so annotating the interface would mislabel it.",
@@ -1499,252 +1351,6 @@
       "file": "src/Excalibur/Excalibur.A3/Authorization/Grants/Application/Commands/RevokeGrant/RevokeGrantCommandHandler.cs",
       "justification": "Serialization/reflection inherently not AOT-safe",
       "warningId": "IL3050"
-    },
-    {
-      "line": 37,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Aws/AwsAuditServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 39,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Aws/AwsAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 61,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Aws/AwsAuditServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 63,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Aws/AwsAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 36,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Datadog/DatadogServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 38,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Datadog/DatadogServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 59,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Datadog/DatadogServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 61,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Datadog/DatadogServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 39,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Elasticsearch/ElasticsearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 41,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Elasticsearch/ElasticsearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Elasticsearch/ElasticsearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Elasticsearch/ElasticsearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 36,
-      "file": "src/Excalibur/Excalibur.AuditLogging.GoogleCloud/GoogleCloudServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 38,
-      "file": "src/Excalibur/Excalibur.AuditLogging.GoogleCloud/GoogleCloudServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 59,
-      "file": "src/Excalibur/Excalibur.AuditLogging.GoogleCloud/GoogleCloudServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 61,
-      "file": "src/Excalibur/Excalibur.AuditLogging.GoogleCloud/GoogleCloudServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 39,
-      "file": "src/Excalibur/Excalibur.AuditLogging.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 41,
-      "file": "src/Excalibur/Excalibur.AuditLogging.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.AuditLogging.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.AuditLogging.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 36,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Sentinel/SentinelServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 38,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Sentinel/SentinelServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 60,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Sentinel/SentinelServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Sentinel/SentinelServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 38,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Splunk/SplunkServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 40,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Splunk/SplunkServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 58,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Splunk/SplunkServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 60,
-      "file": "src/Excalibur/Excalibur.AuditLogging.Splunk/SplunkServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.AuditLogging.SqlServer/SqlServerAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.AuditLogging.SqlServer/SqlServerAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 151,
-      "file": "src/Excalibur/Excalibur.AuditLogging.SqlServer/SqlServerAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 153,
-      "file": "src/Excalibur/Excalibur.AuditLogging.SqlServer/SqlServerAuditServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 350,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 352,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 425,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 427,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 516,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 518,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 556,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 618,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 691,
-      "file": "src/Excalibur/Excalibur.AuditLogging/AuditLoggingServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
     },
     {
       "line": 39,
@@ -1913,66 +1519,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 51,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 53,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 79,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 81,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 139,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 141,
-      "file": "src/Excalibur/Excalibur.Cdc.MongoDB/CdcBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 248,
-      "file": "src/Excalibur/Excalibur.Cdc.SqlServer/CdcBuilderSqlServerExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 250,
-      "file": "src/Excalibur/Excalibur.Cdc.SqlServer/CdcBuilderSqlServerExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 96,
-      "file": "src/Excalibur/Excalibur.Cdc/DependencyInjection/CdcServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 98,
-      "file": "src/Excalibur/Excalibur.Cdc/DependencyInjection/CdcServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 33,
       "file": "src/Excalibur/Excalibur.Cdc/DependencyInjection/CdcTrackedTablesPostConfigureOptions.cs",
       "justification": "CdcTableTrackingOptions is a simple POCO with primitive properties; all members are preserved.",
@@ -2029,30 +1575,6 @@
     {
       "line": 57,
       "file": "src/Excalibur/Excalibur.Compliance.Azure/AzureKeyVaultServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 37,
-      "file": "src/Excalibur/Excalibur.Compliance.Vault/VaultServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 39,
-      "file": "src/Excalibur/Excalibur.Compliance.Vault/VaultServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 57,
-      "file": "src/Excalibur/Excalibur.Compliance.Vault/VaultServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 59,
-      "file": "src/Excalibur/Excalibur.Compliance.Vault/VaultServiceCollectionExtensions.cs",
       "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
@@ -2117,42 +1639,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 40,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/CosmosDbServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 42,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/CosmosDbServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 63,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/CosmosDbServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 65,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/CosmosDbServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 18,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/Projections/CosmosDbProjectionStore.cs",
-      "justification": "JSON serialization fallback path uses reflection when consumer does not provide source-gen JsonSerializerOptions",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 19,
-      "file": "src/Excalibur/Excalibur.Data.CosmosDb/Projections/CosmosDbProjectionStore.cs",
-      "justification": "Generic JSON serialization may require dynamic code generation",
-      "warningId": "IL3050"
-    },
-    {
       "line": 11,
       "file": "src/Excalibur/Excalibur.Data.CosmosDb/Projections/CosmosDbProjectionStoreExtensions.cs",
       "justification": "DI registration methods create stores with DynamicallyAccessedMembers-annotated TProjection; consumer types are preserved by the store contract",
@@ -2181,66 +1667,6 @@
       "file": "src/Excalibur/Excalibur.Data.CosmosDb/Snapshots/CosmosDbSnapshotDocument.cs",
       "justification": "JSON serialization is used with known types at runtime",
       "warningId": "IL2026"
-    },
-    {
-      "line": 116,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 118,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 232,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 234,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 278,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 280,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 378,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 380,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 512,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 514,
-      "file": "src/Excalibur/Excalibur.Data.DataProcessing/DataProcessingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
     },
     {
       "line": 41,
@@ -2775,30 +2201,6 @@
       "warningId": "IL2095"
     },
     {
-      "line": 41,
-      "file": "src/Excalibur/Excalibur.Data.Firestore/FirestoreServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.Data.Firestore/FirestoreServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.Data.Firestore/FirestoreServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 66,
-      "file": "src/Excalibur/Excalibur.Data.Firestore/FirestoreServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 93,
       "file": "src/Excalibur/Excalibur.Data.Firestore/Projections/FirestoreProjectionStore.cs",
       "justification": "Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
@@ -2875,30 +2277,6 @@
       "warningId": "IL3051"
     },
     {
-      "line": 41,
-      "file": "src/Excalibur/Excalibur.Data.MongoDB/MongoDbServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.Data.MongoDB/MongoDbServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Data.MongoDB/MongoDbServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 71,
-      "file": "src/Excalibur/Excalibur.Data.MongoDB/MongoDbServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 149,
       "file": "src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotDocument.cs",
       "justification": "AOT: metadata serialization uses reflection-based JSON for Dictionary<string, object>",
@@ -2908,30 +2286,6 @@
       "line": 149,
       "file": "src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotDocument.cs",
       "justification": "AOT: metadata serialization uses reflection-based JSON for Dictionary<string, object>",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 54,
-      "file": "src/Excalibur/Excalibur.Data.MySql/MySqlServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 56,
-      "file": "src/Excalibur/Excalibur.Data.MySql/MySqlServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 87,
-      "file": "src/Excalibur/Excalibur.Data.MySql/MySqlServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 89,
-      "file": "src/Excalibur/Excalibur.Data.MySql/MySqlServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.",
       "warningId": "IL3050"
     },
     {
@@ -3007,42 +2361,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 39,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 41,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 153,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 155,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/OpenSearchServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/Persistence/OpenSearchPersistenceServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 74,
-      "file": "src/Excalibur/Excalibur.Data.OpenSearch/Persistence/OpenSearchPersistenceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 75,
       "file": "src/Excalibur/Excalibur.Data.OpenSearch/Sharding/OpenSearchTenantProjectionStoreResolver.cs",
       "justification": "Serialization/reflection inherently not AOT-safe",
@@ -3061,30 +2379,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 60,
-      "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 95,
-      "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 97,
-      "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 149,
       "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
       "justification": "DI registration of persistence provider",
@@ -3094,42 +2388,6 @@
       "line": 149,
       "file": "src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceServiceCollectionExtensions.cs",
       "justification": "DI registration of persistence provider",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 40,
-      "file": "src/Excalibur/Excalibur.Data.Redis/RedisProviderServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 42,
-      "file": "src/Excalibur/Excalibur.Data.Redis/RedisProviderServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 63,
-      "file": "src/Excalibur/Excalibur.Data.Redis/RedisProviderServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 65,
-      "file": "src/Excalibur/Excalibur.Data.Redis/RedisProviderServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 95,
-      "file": "src/Excalibur/Excalibur.Data.SqlServer/DependencyInjection/SqlServerDataServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 97,
-      "file": "src/Excalibur/Excalibur.Data.SqlServer/DependencyInjection/SqlServerDataServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
       "warningId": "IL3050"
     },
     {
@@ -3157,18 +2415,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 34,
-      "file": "src/Excalibur/Excalibur.Data.SqlServer/Persistence/SqlServerPersistenceExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 36,
-      "file": "src/Excalibur/Excalibur.Data.SqlServer/Persistence/SqlServerPersistenceExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 50,
       "file": "src/Excalibur/Excalibur.Data.SqlServer/TypeHandlers/MoneyTypeHandler.cs",
       "justification": "GetProperty is used for IDbDataParameter implementations that may not be SqlParameter. The Precision/Scale properties are well-known ADO.NET conventions.",
@@ -3190,150 +2436,6 @@
       "line": 66,
       "file": "src/Excalibur/Excalibur.Domain/BoundedContext/BoundedContextServiceCollectionExtensions.cs",
       "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AwsS3/DependencyInjection/AwsS3ColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 45,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AwsS3/DependencyInjection/AwsS3ColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AwsS3/DependencyInjection/AwsS3ColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AwsS3/DependencyInjection/AwsS3ColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AzureBlob/DependencyInjection/AzureBlobColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 45,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AzureBlob/DependencyInjection/AzureBlobColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 62,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AzureBlob/DependencyInjection/AzureBlobColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.EventSourcing.AzureBlob/DependencyInjection/AzureBlobColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.EventSourcing.CosmosDb/DependencyInjection/EventSourcingBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.EventSourcing.CosmosDb/DependencyInjection/EventSourcingBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.EventSourcing.CosmosDb/DependencyInjection/EventSourcingBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.EventSourcing.CosmosDb/DependencyInjection/EventSourcingBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 48,
-      "file": "src/Excalibur/Excalibur.EventSourcing.DynamoDb/DependencyInjection/EventSourcingBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 50,
-      "file": "src/Excalibur/Excalibur.EventSourcing.DynamoDb/DependencyInjection/EventSourcingBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 70,
-      "file": "src/Excalibur/Excalibur.EventSourcing.DynamoDb/DependencyInjection/EventSourcingBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.EventSourcing.DynamoDb/DependencyInjection/EventSourcingBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 47,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Firestore/DependencyInjection/EventSourcingBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 49,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Firestore/DependencyInjection/EventSourcingBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 70,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Firestore/DependencyInjection/EventSourcingBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Firestore/DependencyInjection/EventSourcingBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Gcs/DependencyInjection/GcsColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Gcs/DependencyInjection/GcsColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 63,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Gcs/DependencyInjection/GcsColdEventStoreExtensions.cs",
-      "justification": "Options binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 65,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Gcs/DependencyInjection/GcsColdEventStoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -3361,30 +2463,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 52,
-      "file": "src/Excalibur/Excalibur.EventSourcing.MongoDB/DependencyInjection/EventSourcingBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 54,
-      "file": "src/Excalibur/Excalibur.EventSourcing.MongoDB/DependencyInjection/EventSourcingBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 81,
-      "file": "src/Excalibur/Excalibur.EventSourcing.MongoDB/DependencyInjection/EventSourcingBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 83,
-      "file": "src/Excalibur/Excalibur.EventSourcing.MongoDB/DependencyInjection/EventSourcingBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 780,
       "file": "src/Excalibur/Excalibur.EventSourcing.MongoDB/MongoDbEventStore.cs",
       "justification": "AOT: MongoDB provider uses reflection-based JSON serialization",
@@ -3442,18 +2520,6 @@
       "line": 141,
       "file": "src/Excalibur/Excalibur.EventSourcing.Oracle/Requests/SaveSnapshotRequest.cs",
       "justification": "Metadata serialization inherently uses reflection (matches SqlServerEventStore precedent)",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 113,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Postgres/DependencyInjection/EventSourcingBuilderPostgresExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 115,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Postgres/DependencyInjection/EventSourcingBuilderPostgresExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -3508,30 +2574,6 @@
       "line": 111,
       "file": "src/Excalibur/Excalibur.EventSourcing.Postgres/Requests/SaveSnapshotRequest.cs",
       "justification": "Metadata serialization inherently uses reflection (matches the SqlServer/Oracle snapshot store precedent)",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 50,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/DependencyInjection/EventSourcingBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 52,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/DependencyInjection/EventSourcingBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 73,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/DependencyInjection/EventSourcingBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 75,
-      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/DependencyInjection/EventSourcingBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
       "warningId": "IL3050"
     },
     {
@@ -3697,54 +2739,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 214,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSourcingUtilitiesServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 216,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSourcingUtilitiesServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 259,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSourcingUtilitiesServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 261,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSourcingUtilitiesServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 115,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/TenantShardingServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 117,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/TenantShardingServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 169,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/TieredStorageServiceCollectionExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 171,
-      "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/TieredStorageServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 172,
       "file": "src/Excalibur/Excalibur.EventSourcing/Encryption/Decorators/EncryptingEventStoreDecorator.cs",
       "justification": "Encryption envelope deserialization uses JsonSerializer for a known type at runtime.",
@@ -3778,42 +2772,6 @@
       "line": 268,
       "file": "src/Excalibur/Excalibur.EventSourcing/Encryption/Decorators/EncryptingProjectionStoreDecorator.cs",
       "justification": "Encryption envelope deserialization uses JsonSerializer for a known type at runtime.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 228,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional snapshot upgrading and serialization use reflection; the repository's own rehydration is a delegate-factory + pattern-matched apply (no reflection). AOT consumers select an AOT-safe serializer and the interface contract stays clean.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 230,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional snapshot upgrading and serialization may use dynamic code; the repository's own rehydration does not.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 393,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional serialization uses reflection; the repository's own persistence path does not. AOT consumers select an AOT-safe serializer and the interface contract stays clean.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 395,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional serialization may use dynamic code; the repository's own persistence path does not.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 582,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional serialization uses reflection; the repository's own persistence path does not. AOT consumers select an AOT-safe serializer and the interface contract stays clean.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 584,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Implementation/EventSourcedRepository.cs",
-      "justification": "Optional serialization may use dynamic code; the repository's own persistence path does not.",
       "warningId": "IL3050"
     },
     {
@@ -3925,30 +2883,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 237,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Subscriptions/EventStoreLiveSubscription.cs",
-      "justification": "Event deserialization is inherently dynamic; subscription is not AOT-compatible by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 239,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Subscriptions/EventStoreLiveSubscription.cs",
-      "justification": "Event deserialization requires type metadata; subscription consumers must preserve event types.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 126,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Upcasting/JsonEventTransformer.cs",
-      "justification": "DefaultValue is always a simple JSON-compatible primitive or null; no dynamic code generation needed at runtime.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 128,
-      "file": "src/Excalibur/Excalibur.EventSourcing/Upcasting/JsonEventTransformer.cs",
-      "justification": "DefaultValue is always a simple JSON-compatible primitive or null; no unreferenced types needed.",
-      "warningId": "IL2026"
-    },
-    {
       "line": 114,
       "file": "src/Excalibur/Excalibur.EventSourcing/Views/MaterializedViewProcessor.cs",
       "justification": "Event deserialization is inherently dynamic; materialized view processor requires runtime type resolution.",
@@ -4009,12 +2943,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Hosting.AwsLambda/ExcaliburAwsLambdaServiceCollectionExtensions.cs",
-      "justification": "AOT-safe: IConfiguration.Bind() requires reflection -- see Action<T> overload as AOT alternative",
-      "warningId": "IL2026"
-    },
-    {
       "line": 71,
       "file": "src/Excalibur/Excalibur.Hosting.AwsLambda/ExcaliburAwsLambdaServiceCollectionExtensions.cs",
       "justification": "AOT-safe: IConfiguration.Bind() requires dynamic code -- see Action<T> overload as AOT alternative",
@@ -4045,18 +2973,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 56,
-      "file": "src/Excalibur/Excalibur.Hosting.HealthChecks/HealthChecksBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 58,
-      "file": "src/Excalibur/Excalibur.Hosting.HealthChecks/HealthChecksBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 62,
       "file": "src/Excalibur/Excalibur.Hosting/HostApplicationBuilderExtensions.cs",
       "justification": "ApplicationContextOptions is a simple POCO bound from configuration. All properties are preserved.",
@@ -4070,54 +2986,6 @@
     },
     {
       "line": 44,
-      "file": "src/Excalibur/Excalibur.Inbox.CosmosDb/InboxBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Inbox.CosmosDb/InboxBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Inbox.CosmosDb/InboxBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Inbox.CosmosDb/InboxBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Inbox.DynamoDb/InboxBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Inbox.DynamoDb/InboxBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 66,
-      "file": "src/Excalibur/Excalibur.Inbox.DynamoDb/InboxBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 68,
-      "file": "src/Excalibur/Excalibur.Inbox.DynamoDb/InboxBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
       "file": "src/Excalibur/Excalibur.Inbox.ElasticSearch/InboxBuilderElasticsearchExtensions.cs",
       "justification": "Options validation/binding uses reflection by design.",
       "warningId": "IL2026"
@@ -4141,54 +3009,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 45,
-      "file": "src/Excalibur/Excalibur.Inbox.Firestore/InboxBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 47,
-      "file": "src/Excalibur/Excalibur.Inbox.Firestore/InboxBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 68,
-      "file": "src/Excalibur/Excalibur.Inbox.Firestore/InboxBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 70,
-      "file": "src/Excalibur/Excalibur.Inbox.Firestore/InboxBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 51,
-      "file": "src/Excalibur/Excalibur.Inbox.MongoDB/InboxBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 53,
-      "file": "src/Excalibur/Excalibur.Inbox.MongoDB/InboxBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 79,
-      "file": "src/Excalibur/Excalibur.Inbox.MongoDB/InboxBuilderMongoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 81,
-      "file": "src/Excalibur/Excalibur.Inbox.MongoDB/InboxBuilderMongoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 1318,
       "file": "src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxStore.cs",
       "justification": "JSON serialization for inbox metadata",
@@ -4198,18 +3018,6 @@
       "line": 1318,
       "file": "src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxStore.cs",
       "justification": "JSON serialization for inbox metadata",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 64,
-      "file": "src/Excalibur/Excalibur.Inbox.Postgres/InboxBuilderPostgresExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 66,
-      "file": "src/Excalibur/Excalibur.Inbox.Postgres/InboxBuilderPostgresExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -4222,30 +3030,6 @@
       "line": 1213,
       "file": "src/Excalibur/Excalibur.Inbox.Postgres/PostgresInboxStore.cs",
       "justification": "Serializing IDictionary<string, object> with simple JSON types does not require dynamic code.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Inbox.Redis/InboxBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Inbox.Redis/InboxBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Inbox.Redis/InboxBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Inbox.Redis/InboxBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -4429,54 +3213,6 @@
       "warningId": "IL2026"
     },
     {
-      "line": 54,
-      "file": "src/Excalibur/Excalibur.LeaderElection.MongoDB/DependencyInjection/MongoDbLeaderElectionBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 56,
-      "file": "src/Excalibur/Excalibur.LeaderElection.MongoDB/DependencyInjection/MongoDbLeaderElectionBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 84,
-      "file": "src/Excalibur/Excalibur.LeaderElection.MongoDB/DependencyInjection/MongoDbLeaderElectionBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 86,
-      "file": "src/Excalibur/Excalibur.LeaderElection.MongoDB/DependencyInjection/MongoDbLeaderElectionBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 50,
-      "file": "src/Excalibur/Excalibur.LeaderElection.Redis/DependencyInjection/RedisLeaderElectionBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 52,
-      "file": "src/Excalibur/Excalibur.LeaderElection.Redis/DependencyInjection/RedisLeaderElectionBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 72,
-      "file": "src/Excalibur/Excalibur.LeaderElection.Redis/DependencyInjection/RedisLeaderElectionBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 74,
-      "file": "src/Excalibur/Excalibur.LeaderElection.Redis/DependencyInjection/RedisLeaderElectionBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 99,
       "file": "src/Excalibur/Excalibur.Migrate.Tool/Commands/ScriptCommandHandler.cs",
       "justification": "Assembly loading for migration discovery is inherently reflection-based.",
@@ -4513,54 +3249,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 42,
-      "file": "src/Excalibur/Excalibur.Outbox.CosmosDb/DependencyInjection/OutboxBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Outbox.CosmosDb/DependencyInjection/OutboxBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 65,
-      "file": "src/Excalibur/Excalibur.Outbox.CosmosDb/DependencyInjection/OutboxBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Outbox.CosmosDb/DependencyInjection/OutboxBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.Outbox.DynamoDb/DependencyInjection/OutboxBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 45,
-      "file": "src/Excalibur/Excalibur.Outbox.DynamoDb/DependencyInjection/OutboxBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 65,
-      "file": "src/Excalibur/Excalibur.Outbox.DynamoDb/DependencyInjection/OutboxBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Outbox.DynamoDb/DependencyInjection/OutboxBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 127,
       "file": "src/Excalibur/Excalibur.Outbox.ElasticSearch/ElasticsearchOutboxStore.cs",
       "justification": "Outbox payloads use runtime serialization for message types.",
@@ -4593,30 +3281,6 @@
     {
       "line": 65,
       "file": "src/Excalibur/Excalibur.Outbox.ElasticSearch/OutboxBuilderElasticsearchExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Outbox.Firestore/DependencyInjection/OutboxBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Outbox.Firestore/DependencyInjection/OutboxBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Outbox.Firestore/DependencyInjection/OutboxBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Outbox.Firestore/DependencyInjection/OutboxBuilderFirestoreExtensions.cs",
       "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
@@ -4706,30 +3370,6 @@
       "line": 33,
       "file": "src/Excalibur/Excalibur.Outbox.Postgres/Requests/GetScheduledOutboxMessages.cs",
       "justification": "JSON deserialization of stored message metadata requires runtime code generation; mirrors the reserved-message reload path.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Outbox.Redis/OutboxBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Outbox.Redis/OutboxBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Outbox.Redis/OutboxBuilderRedisExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Outbox.Redis/OutboxBuilderRedisExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -4838,18 +3478,6 @@
       "line": 2094,
       "file": "src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerOutboxStore.cs",
       "justification": "JsonSerializer with generic type requires unreferenced code",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 78,
-      "file": "src/Excalibur/Excalibur.Outbox/DependencyInjection/PartitionedOutboxBuilderExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 80,
-      "file": "src/Excalibur/Excalibur.Outbox/DependencyInjection/PartitionedOutboxBuilderExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
       "warningId": "IL3050"
     },
     {
@@ -4979,102 +3607,6 @@
       "warningId": "IL3050"
     },
     {
-      "line": 43,
-      "file": "src/Excalibur/Excalibur.Saga.CosmosDb/SagaBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 45,
-      "file": "src/Excalibur/Excalibur.Saga.CosmosDb/SagaBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 66,
-      "file": "src/Excalibur/Excalibur.Saga.CosmosDb/SagaBuilderCosmosDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 68,
-      "file": "src/Excalibur/Excalibur.Saga.CosmosDb/SagaBuilderCosmosDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Saga.DynamoDb/SagaBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Saga.DynamoDb/SagaBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 66,
-      "file": "src/Excalibur/Excalibur.Saga.DynamoDb/SagaBuilderDynamoDbExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 68,
-      "file": "src/Excalibur/Excalibur.Saga.DynamoDb/SagaBuilderDynamoDbExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 44,
-      "file": "src/Excalibur/Excalibur.Saga.Firestore/SagaBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 46,
-      "file": "src/Excalibur/Excalibur.Saga.Firestore/SagaBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 67,
-      "file": "src/Excalibur/Excalibur.Saga.Firestore/SagaBuilderFirestoreExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 69,
-      "file": "src/Excalibur/Excalibur.Saga.Firestore/SagaBuilderFirestoreExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 49,
-      "file": "src/Excalibur/Excalibur.Saga.MongoDB/SagaBuilderMongoDBExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 51,
-      "file": "src/Excalibur/Excalibur.Saga.MongoDB/SagaBuilderMongoDBExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 77,
-      "file": "src/Excalibur/Excalibur.Saga.MongoDB/SagaBuilderMongoDBExtensions.cs",
-      "justification": "Options validation/binding uses reflection by design.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 79,
-      "file": "src/Excalibur/Excalibur.Saga.MongoDB/SagaBuilderMongoDBExtensions.cs",
-      "justification": "Configuration binding uses reflection by design.",
-      "warningId": "IL3050"
-    },
-    {
       "line": 46,
       "file": "src/Excalibur/Excalibur.Saga/DependencyInjection/SagaExcaliburBuilderExtensions.cs",
       "justification": "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.",
@@ -5107,7 +3639,7 @@
     {
       "line": 319,
       "file": "src/Excalibur/Excalibur.Saga/DependencyInjection/SagaServiceCollectionExtensions.cs",
-      "justification": "Typed dispatch delegate created at DI composition time with concrete generic arguments. No runtime code generation needed \u2014 the generic method instantiation is known at compile time.",
+      "justification": "Typed dispatch delegate created at DI composition time with concrete generic arguments. No runtime code generation needed — the generic method instantiation is known at compile time.",
       "warningId": "IL3050"
     },
     {
@@ -5271,66 +3803,6 @@
       "file": "src/Excalibur/Excalibur.Security/Encryption/MessageEncryptionMiddleware.cs",
       "justification": "Runtime type inspection is required for property copying during message decryption",
       "warningId": "IL2072"
-    },
-    {
-      "line": 154,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 156,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 229,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 231,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 369,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 371,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 432,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 434,
-      "file": "src/Excalibur/Excalibur.Security/Middleware/SecurityMiddlewareExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
-    },
-    {
-      "line": 141,
-      "file": "src/Excalibur/Excalibur.Security/SecurityServiceCollectionExtensions.cs",
-      "justification": "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL2026"
-    },
-    {
-      "line": 143,
-      "file": "src/Excalibur/Excalibur.Security/SecurityServiceCollectionExtensions.cs",
-      "justification": "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.",
-      "warningId": "IL3050"
     },
     {
       "line": 62,
@@ -5585,6 +4057,24 @@
       "file": "src/Excalibur/Excalibur.EventSourcing/DependencyInjection/EventSourcingBuilderExtensions.cs",
       "justification": "Configuration builds registered apply delegates; processing already requires projection serialization metadata.",
       "warningId": "IL3050"
+    },
+    {
+      "line": 74,
+      "file": "src/Dispatch/Excalibur.Dispatch.Hosting.AspNetCore/EndpointRouteBuilderExtensions.cs",
+      "justification": "Reached only where dynamic code and JSON reflection are available; trimming and Native AOT remove this branch.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 121,
+      "file": "src/Dispatch/Excalibur.Dispatch.Hosting.AspNetCore/EndpointRouteBuilderExtensions.cs",
+      "justification": "Reached only where dynamic code and JSON reflection are available; trimming and Native AOT remove this branch.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 2369,
+      "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
+      "justification": "A shape probe whose only effect is to decline an optimisation. The IL trimmer removes a field only when no instruction reads or writes it, and such a field cannot hold per-message state, so a trimmed handler that carries state still reports the field that carries it; a published trimmed application confirms that. Under Native AOT a field the handler uses can be absent from reflection, and there the scope resolver refuses to share before this result is acted on. Requiring the fields be preserved would push a trim contract through every caller in the handler-type flow.",
+      "warningId": "IL2070"
     }
   ],
   "description": "AOT suppression baseline for Excalibur.Dispatch. Existing suppressions are grandfathered. New suppressions require justification and approval."

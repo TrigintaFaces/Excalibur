@@ -19,7 +19,10 @@ namespace Excalibur.Dispatch.Pooling;
 /// as the underlying pool implementation.
 /// </para>
 /// <para>
-/// Enable via <c>services.AddContextPooling(options => { options.Enabled = true; })</c>.
+/// The framework registers its own pool by default and does not register this one. To use it, register it as
+/// the application's <see cref="IMessageContextPool"/>:
+/// <c>services.Configure&lt;ContextPoolingOptions&gt;(o => { ... })</c> and then
+/// <c>services.AddSingleton&lt;IMessageContextPool&gt;(sp => new MessageContextPoolAdapter(sp, sp.GetRequiredService&lt;IOptions&lt;ContextPoolingOptions&gt;&gt;()))</c>.
 /// </para>
 /// </remarks>
 public sealed class MessageContextPoolAdapter : IMessageContextPool
@@ -72,7 +75,9 @@ public sealed class MessageContextPoolAdapter : IMessageContextPool
 			Interlocked.Increment(ref _rentCount);
 		}
 
-		return _pool.Get();
+		var rented = _pool.Get();
+		rented.MarkRented();
+		return rented;
 	}
 
 	/// <inheritdoc />
@@ -84,6 +89,7 @@ public sealed class MessageContextPoolAdapter : IMessageContextPool
 		}
 
 		var context = _pool.Get();
+		context.MarkRented();
 		context.Initialize(message);
 		return context;
 	}
@@ -93,6 +99,13 @@ public sealed class MessageContextPoolAdapter : IMessageContextPool
 	{
 		if (context is PoolableMessageContext poolable)
 		{
+			// Returning is disposal, and disposal is safe to repeat. Without this a second return puts the same
+			// instance in the pool twice and two renters are handed one object.
+			if (poolable.IsReturned)
+			{
+				return;
+			}
+
 			if (_options.TrackMetrics)
 			{
 				Interlocked.Increment(ref _returnCount);
@@ -123,11 +136,19 @@ public sealed class MessageContextPoolAdapter : IMessageContextPool
 	private sealed class ContextPoolPolicy(IServiceProvider serviceProvider)
 		: PooledObjectPolicy<PoolableMessageContext>
 	{
-		public override PoolableMessageContext Create() => new(serviceProvider);
+		public override PoolableMessageContext Create()
+		{
+			// Reset once at creation so the instance is marked recycled from its first rent: the ambient holder then
+			// publishes a slot each lifetime that the return revokes (see MessageContext.AmbientValue).
+			var context = new PoolableMessageContext(serviceProvider);
+			context.Reset();
+			return context;
+		}
 
 		public override bool Return(PoolableMessageContext obj)
 		{
 			obj.Reset();
+			obj.MarkReturned();
 			return true;
 		}
 	}

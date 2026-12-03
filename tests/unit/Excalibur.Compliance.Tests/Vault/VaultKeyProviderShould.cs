@@ -266,7 +266,7 @@ public sealed class VaultKeyProviderShould
 		metadata.Status.ShouldBe(KeyStatus.Active);
 		metadata.Algorithm.ShouldBe(EncryptionAlgorithm.Aes256Gcm);
 		metadata.CreatedAt.ShouldBe(created);
-		metadata.IsFipsCompliant.ShouldBeTrue();
+		metadata.IsFipsCompliant.ShouldBeFalse(); // default options declare no FIPS build
 	}
 
 	[Fact]

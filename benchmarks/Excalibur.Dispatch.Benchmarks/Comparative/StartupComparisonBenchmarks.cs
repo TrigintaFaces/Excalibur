@@ -155,70 +155,70 @@ public record StartupTestEvent2 : IDispatchEvent
 public sealed class StartupTestCommandHandler : IActionHandler<StartupTestCommand>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestCommand message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestCommand message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Handler 2 for StartupTestCommand2.</summary>
 public sealed class StartupTestCommandHandler2 : IActionHandler<StartupTestCommand2>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestCommand2 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestCommand2 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Handler 3 for StartupTestCommand3.</summary>
 public sealed class StartupTestCommandHandler3 : IActionHandler<StartupTestCommand3>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestCommand3 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestCommand3 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Handler 4 for StartupTestCommand4.</summary>
 public sealed class StartupTestCommandHandler4 : IActionHandler<StartupTestCommand4>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestCommand4 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestCommand4 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Handler 5 for StartupTestCommand5.</summary>
 public sealed class StartupTestCommandHandler5 : IActionHandler<StartupTestCommand5>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestCommand5 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestCommand5 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Event handler 1 for StartupTestEvent.</summary>
 public sealed class StartupTestEventHandler1 : IEventHandler<StartupTestEvent>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Event handler 2 for StartupTestEvent.</summary>
 public sealed class StartupTestEventHandler2 : IEventHandler<StartupTestEvent>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Event handler 3 for StartupTestEvent.</summary>
 public sealed class StartupTestEventHandler3 : IEventHandler<StartupTestEvent>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Event handler 4 for StartupTestEvent2.</summary>
 public sealed class StartupTestEventHandler4 : IEventHandler<StartupTestEvent2>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestEvent2 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestEvent2 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>Event handler 5 for StartupTestEvent2.</summary>
 public sealed class StartupTestEventHandler5 : IEventHandler<StartupTestEvent2>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(StartupTestEvent2 message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(StartupTestEvent2 message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 // ============================================================================

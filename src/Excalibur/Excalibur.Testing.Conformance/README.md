@@ -84,7 +84,6 @@ registrations, so every assertion runs against the object a consumer actually ge
 ```csharp
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json.Serialization.Metadata;
 using System.Threading.Tasks;
 using Excalibur.EventSourcing.SqlServer;
 using Excalibur.Testing.Conformance;
@@ -95,17 +94,11 @@ using Microsoft.Extensions.DependencyInjection;
 public sealed class SqlServerEventStoreConformanceTests(string connectionString, Func<Task> cleanupOwnedTestScope)
     : EventStoreConformanceTestKit
 {
-    protected override void ConfigureProvider(IServiceCollection services, IJsonTypeInfoResolver? eventTypeInfoResolver)
+    protected override void ConfigureProvider(IServiceCollection services)
     {
-        // The same shipped provider registration is used for reflection and supplied-resolver arms.
+        // The shipped provider registration, and nothing else.
         services.AddExcalibur(x => x.AddEventSourcing(es => es.UseSqlServer(sql =>
-        {
-            sql.ConnectionString(connectionString);
-            if (eventTypeInfoResolver is not null)
-            {
-                sql.EventTypeInfoResolver(eventTypeInfoResolver);
-            }
-        })));
+            sql.ConnectionString(connectionString))));
     }
 
     // The runner supplies real cleanup for its exclusively owned, provisioned SQL test scope.

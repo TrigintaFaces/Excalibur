@@ -131,7 +131,11 @@ public sealed class HandlerActivator : IHandlerActivator
 	{
 		ArgumentNullException.ThrowIfNull(handlerType);
 
-		if (typeof(IMessageContextAware).IsAssignableFrom(handlerType) ||
+		// A handler indexed by its service interface was registered by a factory, so its concrete type is not
+		// known until it is resolved; keep it on the context-carrying paths so the resolved handler can be given
+		// the context it may declare.
+		if (handlerType.IsInterface ||
+			typeof(IMessageContextAware).IsAssignableFrom(handlerType) ||
 			GetOrCreateContextSetter(handlerType) is not null || HandlerActivatorRegistry.HasContextSetter(handlerType))
 		{
 			return true;
@@ -146,6 +150,24 @@ public sealed class HandlerActivator : IHandlerActivator
 		// that case fails loudly at its own call site rather than returning null.
 		return DeclaresContextAccessorDependency(handlerType);
 	}
+
+	/// <summary>
+	/// Determines whether the activator writes the message context INTO an instance of
+	/// <paramref name="handlerType"/> on every dispatch -- through <see cref="IMessageContextAware"/>, a
+	/// generated setter, or a settable <see cref="IMessageContext"/> property. Such an instance holds the
+	/// context as state, so one instance shared between dispatches hands each the context written last.
+	/// </summary>
+	/// <remarks>
+	/// Unlike <see cref="RequiresContextInjection"/>, a constructor dependency on
+	/// <see cref="IMessageContextAccessor"/> is not counted: the accessor reads the context per call and is
+	/// safe to share.
+	/// </remarks>
+	internal static bool ReceivesContextPerDispatch(
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
+		Type handlerType) =>
+		typeof(IMessageContextAware).IsAssignableFrom(handlerType)
+		|| HandlerActivatorRegistry.HasContextSetter(handlerType)
+		|| GetOrCreateContextSetter(handlerType) is not null;
 
 	/// <summary>
 	/// Determines whether <paramref name="handlerType"/> takes an <see cref="IMessageContextAccessor"/>

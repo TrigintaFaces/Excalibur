@@ -47,11 +47,11 @@ public sealed class ConcurrencyTestQueryHandler : IActionHandler<ConcurrencyTest
 		set => Interlocked.Exchange(ref _callCount, value);
 	}
 
-	public Task<ConcurrencyTestResult> HandleAsync(ConcurrencyTestQuery message, CancellationToken cancellationToken = default)
+	public ValueTask<ConcurrencyTestResult> HandleAsync(ConcurrencyTestQuery message, IMessageContext context, CancellationToken cancellationToken = default)
 	{
 		_ = Interlocked.Increment(ref _callCount);
 		var result = new ConcurrencyTestResult { Value = message.Value * 2 };
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }
 
@@ -104,7 +104,7 @@ public sealed class ConcurrencyInvalidateCacheCommand : ICacheInvalidator, ITest
 [Trait("Component", "Core")]
 public sealed class ConcurrencyInvalidateCacheCommandHandler : IActionHandler<ConcurrencyInvalidateCacheCommand>
 {
-	public Task HandleAsync(ConcurrencyInvalidateCacheCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(ConcurrencyInvalidateCacheCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>
@@ -153,7 +153,7 @@ public sealed class DistributedCacheConcurrencyShould : IntegrationTestBase
 		var firstTasks = Enumerable.Range(0, 5)
 			.Select(_ => dispatcher.DispatchAsync<ConcurrencyTestQuery, ConcurrencyTestResult>(
 				query,
-				new MessageContext(new TestDispatchAction(), provider), cancellationToken: default));
+				new MessageContext(new TestDispatchAction(), provider), cancellationToken: default).AsTask());
 		var firstResults =
 			await Task.WhenAll(firstTasks);
 
@@ -172,7 +172,7 @@ public sealed class DistributedCacheConcurrencyShould : IntegrationTestBase
 		var invalidationTasks = Enumerable.Range(0, 3)
 			.Select(_ => dispatcher.DispatchAsync(
 				invalidate,
-				new MessageContext(new TestDispatchAction(), provider), cancellationToken: default));
+				new MessageContext(new TestDispatchAction(), provider), cancellationToken: default).AsTask());
 		_ = await Task.WhenAll(invalidationTasks);
 
 		// Invalidation should force at least one recomputation once we dispatch again.

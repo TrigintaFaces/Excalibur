@@ -26,13 +26,7 @@
     <PackageReference Include="Excalibur.Dispatch.Observability" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Hosting" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Outbox" Version="$(ExcaliburDispatchVersion)" />
-    <!--#if (UseSqlServer) -->
     <PackageReference Include="Excalibur.Outbox.SqlServer" Version="$(ExcaliburDispatchVersion)" />
-    <!--#elseif (UsePostgreSql) -->
-    <PackageReference Include="Excalibur.Outbox.Postgres" Version="$(ExcaliburDispatchVersion)" />
-    <!--#elseif (UseInMemoryDatabase) -->
-    <PackageReference Include="Excalibur.Outbox.InMemory" Version="$(ExcaliburDispatchVersion)" />
-    <!--#endif -->
     <!--#if (UseKafka) -->
     <PackageReference Include="Excalibur.Dispatch.Transport.Kafka" Version="$(ExcaliburDispatchVersion)" />
     <!--#endif -->

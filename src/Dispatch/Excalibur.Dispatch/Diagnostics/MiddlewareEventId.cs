@@ -411,6 +411,9 @@ internal static class MiddlewareEventId
 	/// <summary>Contract upgrade required.</summary>
 	public const int ContractUpgradeRequired = 31303;
 
+	/// <summary>The version property convention cannot be relied on for this host.</summary>
+	public const int ContractVersionPropertyConventionUnreliable = 31304;
+
 	// ========================================
 	// 31400-31499: AuditLogging Middleware
 	// ========================================

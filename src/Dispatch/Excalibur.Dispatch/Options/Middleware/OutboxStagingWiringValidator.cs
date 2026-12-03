@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
+using Excalibur.Dispatch.Outbox;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -66,16 +68,34 @@ internal sealed class OutboxStagingWiringValidator : IValidateOptions<OutboxStag
 			return ValidateOptionsResult.Success;
 		}
 
-		if (_serviceProvider.GetService<IOutboxStore>() is not null)
+		// EITHER CONTRACT SATISFIES STAGING, and asking only for IOutboxStore was the defect. There are two
+		// outbox store contracts: a change-feed provider implements a PEER contract with different methods,
+		// not a subtype, so for those hosts no IOutboxStore exists to resolve and no aliasing can invent
+		// one. Such a provider is not non-conformant -- it implements a different capability.
+		//
+		// This layer cannot type-check that peer contract: it is declared in a layer this one does not
+		// depend on, deliberately and permanently. So the provider DECLARES the capability in terms this
+		// layer owns, at the same seam that registers its store, and that declaration is unimplementable
+		// outside the abstractions assembly -- a provider cannot assert it beside a store that is not
+		// there, because the clone does not compile.
+		//
+		// What this replaces: a correctly configured Cosmos, DynamoDB or Firestore host was refused startup
+		// and told to call AddSqlServerOutbox() -- advice that is wrong for it and would make its
+		// configuration worse if followed.
+		if (Excalibur.Dispatch.Middleware.Outbox.OutboxStagingMiddleware.ResolveStore(_serviceProvider) is not null
+			|| _serviceProvider.GetService<IOutboxStagingCapability>() is not null)
 		{
 			return ValidateOptionsResult.Success;
 		}
 
 		return ValidateOptionsResult.Fail(
-			"Outbox staging is enabled and seated in the dispatch pipeline, but no IOutboxStore is registered, " +
+			"Outbox staging is enabled and seated in the dispatch pipeline, but no outbox store is registered, " +
 			"so a handler writing through IOutboxWriter would have nowhere to stage its messages. Register an " +
-			"outbox store for your provider -- for example AddSqlServerOutbox(), AddPostgresOutbox() or the " +
-			"equivalent for the store you use -- alongside the UseOutbox() call that seated this middleware. " +
+			"store for YOUR provider: a polling provider such as SQL Server or Postgres registers IOutboxStore, " +
+			"and a change-feed provider such as Cosmos DB, DynamoDB or Firestore registers its own contract " +
+			"and declares the staging capability. Either satisfies this check, so if you are on a " +
+			"change-feed provider do NOT add a SQL registration -- the store you need is the one your " +
+			"provider already has. Register it alongside the UseOutbox() call that seated this middleware. " +
 			"If you did not intend to use the outbox, remove the UseOutbox() call or set OutboxStagingOptions." +
 			"Enabled to false. A host that does not stage needs neither: the default pipeline seats no " +
 			"middleware at all, so nothing is running unless you asked for it.");

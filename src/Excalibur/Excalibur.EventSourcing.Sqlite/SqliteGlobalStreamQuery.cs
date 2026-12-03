@@ -78,7 +78,7 @@ internal sealed class SqliteGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -100,7 +100,7 @@ internal sealed class SqliteGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 	}
 
 	/// <inheritdoc />
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -150,7 +150,7 @@ internal sealed class SqliteGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 		return connection;
 	}
 
-	private static async ValueTask<IReadOnlyList<StoredEvent>> ReadAsync(
+	private static async ValueTask<IReadOnlyList<PositionedEvent>> ReadAsync(
 		SqliteConnection connection,
 		string sql,
 		object parameters,
@@ -161,10 +161,10 @@ internal sealed class SqliteGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 			new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
 #pragma warning restore CA2100
 
-		var result = new List<StoredEvent>();
+		var result = new List<PositionedEvent>();
 		foreach (var row in rows)
 		{
-			result.Add(new StoredEvent(
+			result.Add(new PositionedEvent(row.GlobalPosition, new StoredEvent(
 				row.EventId,
 				row.AggregateId,
 				row.AggregateType,
@@ -179,7 +179,7 @@ internal sealed class SqliteGlobalStreamQuery : IGlobalStreamQuery, IProjectionD
 			{
 				GlobalPosition = row.GlobalPosition,
 				TenantId = row.TenantId ?? KeyedTenantPartition.Untenanted.TenantId,
-			});
+			}));
 		}
 
 		return result.AsReadOnlyList();

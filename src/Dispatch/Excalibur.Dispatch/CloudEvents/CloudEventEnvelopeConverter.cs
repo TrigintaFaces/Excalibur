@@ -20,6 +20,11 @@ namespace Excalibur.Dispatch.CloudEvents;
 /// <param name="options"> CloudEvent configuration options. </param>
 public sealed class CloudEventEnvelopeConverter(CloudEventOptions options) : ICloudEventEnvelopeConverter
 {
+	/// <summary>
+	/// The trace-context attribute defined by the CloudEvents distributed-tracing extension.
+	/// </summary>
+	private const string DistributedTracingTraceParent = "traceparent";
+
 	private readonly CloudEventOptions _options = options ?? throw new ArgumentNullException(nameof(options));
 
 	/// <inheritdoc />
@@ -129,9 +134,21 @@ public sealed class CloudEventEnvelopeConverter(CloudEventOptions options) : ICl
 	private void AddDoradRequiredAttributes(CloudEvent cloudEvent, MessageEnvelope? context)
 	{
 		SetAttributeIfNotEmpty(cloudEvent, "correlationid", context?.CorrelationId);
+
+		// The cause travels with the event. Without it the receiving side cannot tell a follow-up message
+		// from a root, and the causal chain ends at the first transport boundary.
+		SetAttributeIfNotEmpty(cloudEvent, "causationid", context?.CausationId);
 		SetAttributeIfNotEmpty(cloudEvent, "tenantid", context?.TenantId);
 		SetAttributeIfNotEmpty(cloudEvent, "userid", context?.UserId);
-		SetAttributeIfNotEmpty(cloudEvent, "traceid", context?.TraceParent);
+
+		// "traceparent" is the name the CloudEvents distributed-tracing extension defines, and it carries no
+		// prefix. The attributes above are this framework's own and are namespaced by the configured prefix;
+		// this one is not ours to name. A conformant consumer reads the trace context from this attribute
+		// and no other.
+		if (!string.IsNullOrEmpty(context?.TraceParent))
+		{
+			cloudEvent.SetAttributeFromString(DistributedTracingTraceParent, context.TraceParent);
+		}
 		SetAttributeIfNotEmpty(cloudEvent, "messagetype", context?.MessageType);
 
 		if (context?.DeliveryCount > 0)
@@ -198,9 +215,15 @@ public sealed class CloudEventEnvelopeConverter(CloudEventOptions options) : ICl
 	private void RestoreDoradRequiredProperties(CloudEvent cloudEvent, MessageEnvelope envelope)
 	{
 		RestoreStringProperty(cloudEvent, envelope, "correlationid", (env, value) => env.CorrelationId = value);
+		RestoreStringProperty(cloudEvent, envelope, "causationid", (env, value) => env.CausationId = value);
 		RestoreStringProperty(cloudEvent, envelope, "tenantid", (env, value) => env.TenantId = value);
 		RestoreStringProperty(cloudEvent, envelope, "userid", (env, value) => env.UserId = value);
-		RestoreStringProperty(cloudEvent, envelope, "traceid", (env, value) => env.TraceParent = value);
+
+		var traceParent = cloudEvent[DistributedTracingTraceParent]?.ToString();
+		if (!string.IsNullOrEmpty(traceParent))
+		{
+			envelope.TraceParent = traceParent;
+		}
 
 		RestoreRetryCount(cloudEvent, envelope);
 		RestoreTimestamp(cloudEvent, envelope);

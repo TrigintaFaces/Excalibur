@@ -42,7 +42,6 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 	private static readonly Type[] AllSecurityMiddleware =
 	[
 		typeof(JwtAuthenticationMiddleware),
-		typeof(RateLimitingMiddleware),
 		typeof(MessageEncryptionMiddleware),
 		typeof(MessageSigningMiddleware),
 		typeof(InputValidationMiddleware),
@@ -59,12 +58,6 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 				o.Credentials.SigningKey = TestSigningKey;
 			})),
 			typeof(JwtAuthenticationMiddleware));
-
-	[Fact]
-	public void PlaceRateLimitingInThePipeline_AndNothingElse() =>
-		AssertPipelineContainsExactly(
-			Compose(static services => services.AddRateLimiting(static o => o.Enabled = true)),
-			typeof(RateLimitingMiddleware));
 
 	[Fact]
 	public void PlaceMessageEncryptionInThePipeline_AndNothingElse() =>
@@ -110,7 +103,6 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 		{
 			options.Encryption.EnableEncryption = true;
 			options.Signing.EnableSigning = true;
-			options.RateLimiting.EnableRateLimiting = true;
 			options.Authentication.EnableAuthentication = true;
 			options.Authentication.JwtIssuer = TestIssuer;
 			options.Authentication.JwtAudience = TestAudience;
@@ -121,7 +113,6 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 		var resolved = ResolvedMiddlewareTypes(provider);
 
 		resolved.ShouldContain(typeof(JwtAuthenticationMiddleware));
-		resolved.ShouldContain(typeof(RateLimitingMiddleware));
 		resolved.ShouldContain(typeof(MessageEncryptionMiddleware));
 		resolved.ShouldContain(typeof(MessageSigningMiddleware));
 	}
@@ -154,7 +145,7 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 	{
 		var builder = A.Fake<IDispatchBuilder>();
 		A.CallTo(() => builder.Services)
-			.Returns(Compose(static services => services.AddRateLimiting(static o => o.Enabled = true)));
+			.Returns(Compose(static services => services.AddMessageSigning(static o => o.Enabled = true)));
 
 		builder.UseSecurityMiddleware().ShouldBe(builder);
 	}
@@ -189,12 +180,6 @@ public sealed class SecurityMiddlewareIsWiredIntoThePipelineShould
 				o.Credentials.SigningKey = TestSigningKey;
 			}),
 			typeof(JwtAuthenticationMiddleware));
-
-	[Fact]
-	public void PlaceRateLimitingInTheBuilderPipeline() =>
-		AssertBuilderPipelineWiring(
-			static services => services.AddRateLimiting(static o => o.Enabled = true),
-			typeof(RateLimitingMiddleware));
 
 	[Fact]
 	public void PlaceMessageEncryptionInTheBuilderPipeline() =>

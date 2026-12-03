@@ -15,6 +15,16 @@ public sealed class ProjectionRebuildOptions
     /// <remarks>This is an operator prerequisite, not a distributed lock. For online changes, populate a separate versioned destination and switch readers through the generation cutover gate.</remarks>
     public bool OfflineRebuildAcknowledged { get; set; }
 
+	/// <summary>Gets or sets a value indicating whether in-place rebuilds run on a single host, without leader election.</summary>
+	/// <value>False by default.</value>
+	/// <remarks>
+	/// Without a registered <c>ILeaderElectionFactory</c>, a rebuild excludes only other rebuilds in its own process, and its
+	/// clear is not fenced, so two hosts can both clear and rebuild one destination. An in-place rebuild is therefore
+	/// refused on such a host unless this is set. Set it only when exactly one process ever rebuilds the destination;
+	/// in a fleet, register a leader election instead. It has no effect when a leader election is registered.
+	/// </remarks>
+	public bool SingleHost { get; set; }
+
 	/// <summary>
 	/// Gets or sets the number of events to process per batch during rebuild.
 	/// </summary>

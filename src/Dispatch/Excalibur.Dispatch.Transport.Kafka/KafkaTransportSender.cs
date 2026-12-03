@@ -65,14 +65,11 @@ internal sealed partial class KafkaTransportSender : ITransportSender
 
 			LogMessageSent(message.Id, Destination, deliveryResult.Partition.Value, deliveryResult.Offset.Value);
 
-			return new SendResult
-			{
-				IsSuccess = true,
-				MessageId = message.Id,
-				Partition = deliveryResult.Partition.Value.ToString(),
-				SequenceNumber = deliveryResult.Offset.Value,
-				AcceptedAt = DateTimeOffset.UtcNow,
-			};
+			return SendResult.Success(
+				message.Id,
+				deliveryResult.Offset.Value,
+				deliveryResult.Partition.Value.ToString(),
+				DateTimeOffset.UtcNow);
 		}
 		catch (ProduceException<string, byte[]> ex)
 		{

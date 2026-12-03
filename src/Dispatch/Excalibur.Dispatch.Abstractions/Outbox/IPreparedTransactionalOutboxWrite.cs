@@ -11,22 +11,8 @@ namespace Excalibur.Dispatch;
 /// Implementations must preserve the same row identity and exact encoded values across staging retries.
 /// This handle is process-local; persist its canonical data, never this object or a delegate.
 /// </remarks>
-public interface IPreparedTransactionalOutboxWrite
+public interface IPreparedTransactionalOutboxWrite : IPreparedOutboxWrite
 {
-    /// <summary>Gets the owning provider's immutable outbox row identifier.</summary>
-    string MessageId { get; }
-
-    /// <summary>Gets the immutable message tenant provenance, independent of later ambient context.</summary>
-    string? TenantId { get; }
-
-    /// <summary>Returns a caller-owned copy of the complete, versioned canonical persisted wire representation.</summary>
-    /// <returns>A fresh byte array covering the exact payload, encoded headers/metadata, routing and transport values, and the provider/table ownership binding.</returns>
-    /// <remarks>
-    /// The representation must be unambiguous and stable. Mutating the returned array cannot affect this
-    /// handle. Staging consumes precisely the encoded values represented here, without reserializing caller objects.
-    /// </remarks>
-    byte[] GetCanonicalWireBytes();
-
     /// <summary>Inserts this already-prepared write on the supplied transaction without committing or rolling it back.</summary>
     /// <param name="transaction">The exclusive transaction owned by the coordinating store.</param>
     /// <param name="cancellationToken">The operation cancellation token.</param>

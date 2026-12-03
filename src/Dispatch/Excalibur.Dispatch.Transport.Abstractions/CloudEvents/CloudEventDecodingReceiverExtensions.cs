@@ -48,4 +48,61 @@ public static class CloudEventDecodingReceiverExtensions
 			receiver,
 			new TransportReceivedMessageCloudEventDecoder(binding));
 	}
+
+	/// <summary>
+	/// Wraps a subscriber so that inbound CloudEvents are decoded and published on each message before the
+	/// handler runs.
+	/// </summary>
+	/// <param name="subscriber">The subscriber to wrap.</param>
+	/// <param name="binding">
+	/// The CloudEvents protocol binding this transport speaks. Pass the same binding the transport's
+	/// receiver uses, so the push and pull paths read the same wire format.
+	/// </param>
+	/// <returns>A subscriber that decodes inbound CloudEvents before invoking the handler.</returns>
+	/// <remarks>
+	/// The push-path counterpart of <see cref="WithCloudEventDecoding(ITransportReceiver, CloudEventBinding)"/>,
+	/// with the same outcome: every message is delivered, and the handler reads the result with
+	/// <see cref="CloudEventTransportReceivedMessageExtensions.TryGetCloudEvent"/> or
+	/// <see cref="CloudEventTransportReceivedMessageExtensions.TryGetCloudEventDecodeError"/>.
+	/// </remarks>
+	public static ITransportSubscriber WithCloudEventDecoding(
+		this ITransportSubscriber subscriber,
+		CloudEventBinding binding)
+	{
+		ArgumentNullException.ThrowIfNull(subscriber);
+		ArgumentNullException.ThrowIfNull(binding);
+
+		return new CloudEventDecodingTransportSubscriber(
+			subscriber,
+			new TransportReceivedMessageCloudEventDecoder(binding));
+	}
+
+	/// <summary>
+	/// Decodes the CloudEvent each message carries, if any, and attaches the result to the message.
+	/// </summary>
+	/// <param name="messages">Messages built from a source the framework does not receive through its own receiver, such as a serverless trigger.</param>
+	/// <param name="binding">The transport's CloudEvents binding, which names how binary-mode attributes are carried.</param>
+	/// <param name="cancellationToken">A token to observe while decoding.</param>
+	/// <returns>A task that completes when every message has been examined.</returns>
+	/// <remarks>
+	/// The step <see cref="WithCloudEventDecoding(ITransportReceiver, CloudEventBinding)"/> applies to a receiver,
+	/// for a host that obtains its messages another way. A message that is not a CloudEvent is left as it is. A
+	/// malformed CloudEvent is marked with its decode error and the rest of the batch is still examined; read
+	/// either outcome with <see cref="CloudEventTransportReceivedMessageExtensions.TryGetCloudEvent"/> or
+	/// <see cref="CloudEventTransportReceivedMessageExtensions.TryGetCloudEventDecodeError"/>.
+	/// </remarks>
+	public static async Task DecodeCloudEventsAsync(
+		this IReadOnlyList<TransportReceivedMessage> messages,
+		CloudEventBinding binding,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(messages);
+		ArgumentNullException.ThrowIfNull(binding);
+
+		var decoder = new TransportReceivedMessageCloudEventDecoder(binding);
+		for (var i = 0; i < messages.Count; i++)
+		{
+			await CloudEventDecodingTransportReceiver.AnnotateAsync(decoder, messages[i], cancellationToken).ConfigureAwait(false);
+		}
+	}
 }

@@ -7,11 +7,9 @@ Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.EnableXRay.get -> b
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.EnableXRay.set -> void
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.MetricsNamespace.get -> string!
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.MetricsNamespace.set -> void
-Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.Region.get -> string?
-Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.Region.set -> void
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.SamplingRate.get -> double
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.SamplingRate.set -> void
-Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.ServiceName.get -> string!
+Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.ServiceName.get -> string?
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.ServiceName.set -> void
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.XRayDaemonEndpoint.get -> string?
 Excalibur.Dispatch.Observability.Aws.AwsObservabilityOptions.XRayDaemonEndpoint.set -> void

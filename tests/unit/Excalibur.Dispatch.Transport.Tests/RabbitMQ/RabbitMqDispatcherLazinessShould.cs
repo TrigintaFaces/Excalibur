@@ -95,12 +95,12 @@ public sealed class RabbitMqDispatcherLazinessShould
 
     internal sealed class LocalHandler(HandlerCounter counter) : IActionHandler<LocalAction>
     {
-        public Task HandleAsync(LocalAction action, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(LocalAction action, IMessageContext context, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(action);
             cancellationToken.ThrowIfCancellationRequested();
             counter.Calls++;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 

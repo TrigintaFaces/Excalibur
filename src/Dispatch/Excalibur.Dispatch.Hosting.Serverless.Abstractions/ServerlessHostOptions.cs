@@ -76,7 +76,8 @@ public sealed class ServerlessHostOptions
 	/// </param>
 	/// <returns>
 	/// A non-negative timeout; <see cref="TimeSpan.Zero"/> when already within the cleanup reserve,
-	/// which schedules immediate cancellation.
+	/// which schedules immediate cancellation; <see cref="Timeout.InfiniteTimeSpan"/> when the budget is
+	/// longer than a timer can be set for.
 	/// </returns>
 	internal static TimeSpan ComputeExecutionTimeout(TimeSpan remainingTime, TimeSpan? configuredTimeout)
 	{
@@ -86,8 +87,16 @@ public sealed class ServerlessHostOptions
 			executionTimeout = configured;
 		}
 
-		return executionTimeout > TimeSpan.Zero ? executionTimeout : TimeSpan.Zero;
+		if (executionTimeout <= TimeSpan.Zero)
+		{
+			return TimeSpan.Zero;
+		}
+
+		// An unbounded platform budget (a function timeout of -1) is longer than any timer can be set for.
+		return executionTimeout > MaxTimerDuration ? Timeout.InfiniteTimeSpan : executionTimeout;
 	}
+
+	private static readonly TimeSpan MaxTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
 	/// <summary>
 	/// Gets or sets the preferred serverless platform. If null, auto-detection will be used.

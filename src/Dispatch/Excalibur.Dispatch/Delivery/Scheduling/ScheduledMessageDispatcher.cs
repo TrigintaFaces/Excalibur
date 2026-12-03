@@ -29,7 +29,7 @@ internal static partial class ScheduledMessageDispatcher
 		// A raw null CLEARS the ambient, and a cleared ambient means "no tenant was established" -- which a
 		// multi-tenant store fails closed on. An untenanted schedule is a different state and binds the
 		// reserved untenanted term.
-		using var tenantScope = TenantContextHolder.BeginScope(
+		using var tenantScope = TenantContextHolder.BeginStoredScope(
 			KeyedTenantPartition.FromStoredValue(item.TenantId).TenantId);
 
 		if (!MessageTypeRegistry.TryGetType(item.MessageName, out var type))

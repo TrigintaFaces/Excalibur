@@ -901,8 +901,8 @@ public sealed class PoisonMessageHandlerShould : IDisposable
 	{
 		var dispatcher = A.Fake<IDispatcher>();
 		_ = A.CallTo(dispatcher)
-			.WithReturnType<Task<IMessageResult>>()
-			.Returns(Task.FromResult<IMessageResult>(MessageResult.Success()));
+			.WithReturnType<ValueTask<IMessageResult>>()
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 
 		var services = new ServiceCollection();
 		_ = services.AddSingleton(dispatcher);
@@ -923,8 +923,8 @@ public sealed class PoisonMessageHandlerShould : IDisposable
 	{
 		var dispatcher = A.Fake<IDispatcher>();
 		_ = A.CallTo(dispatcher)
-			.WithReturnType<Task<IMessageResult>>()
-			.Returns(Task.FromResult<IMessageResult>(MessageResult.Failed("the handler refused")));
+			.WithReturnType<ValueTask<IMessageResult>>()
+			.Returns(new ValueTask<IMessageResult>(MessageResult.Failed("the handler refused")));
 
 		var services = new ServiceCollection();
 		_ = services.AddSingleton(dispatcher);

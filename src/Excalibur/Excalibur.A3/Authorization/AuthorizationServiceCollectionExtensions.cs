@@ -49,10 +49,6 @@ public static class AuthorizationServiceCollectionExtensions
 	/// services.AddExcaliburAuthorization(); // adds the handler, the authorization service and the middleware
 	/// </code>
 	/// </remarks>
-	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(
-		"The authorization middleware resolves policy and resource types reflectively. It is registered unconditionally here, so composing authorization always brings the reflective path.")]
-	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode(
-		"The authorization middleware resolves policy and resource types reflectively. It is registered unconditionally here, so composing authorization always brings the reflective path.")]
 	public static IServiceCollection AddExcaliburAuthorization(this IServiceCollection services)
 	{
 		// DispatchAuthorizationService resolves Microsoft's IAuthorizationService, and this method ships an

@@ -17,7 +17,7 @@ A `ProductPriceChanged` integration event consumed across microservices has evol
 1. **Cross-service compatibility** -- Consumer (Cart Service) handles events from producers at any version
 2. **Assembly scanning** -- `ScanAssembly()` auto-discovers upcasters
 3. **Migration artifacts** -- Identifiable defaults (`TenantId="default"`, `OldPrice==NewPrice`) indicate origin version
-4. **UpcastingMessageBusDecorator** -- Transparent upcasting for integration events
+4. **Automatic upcasting** -- once upcasters are registered, an older-version message reaches the latest version's handler
 
 ## Running the Sample
 

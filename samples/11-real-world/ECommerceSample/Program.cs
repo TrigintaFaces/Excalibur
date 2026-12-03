@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
 
@@ -101,7 +101,6 @@ public static class Program
 	{
 		_ = services.AddDispatchTelemetry(static options =>
 		{
-			options.ServiceName = "ECommerce.OrderProcessing";
 			options.ServiceVersion = "1.0.0";
 			options.EnableMetrics = true;
 			options.EnableTracing = true;

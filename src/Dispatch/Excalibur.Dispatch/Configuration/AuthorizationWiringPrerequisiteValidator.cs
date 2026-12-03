@@ -43,6 +43,9 @@ internal sealed class AuthorizationWiringPrerequisiteValidator(IServiceProvider 
 	/// <inheritdoc />
 	public void Validate()
 	{
+		ValidateServiceRegistered(typeof(AuthorizationMiddleware), typeof(IAuthorizationService), "UseAuthorization()");
+		ValidateServiceRegistered(typeof(AuthenticationMiddleware), typeof(IAuthenticationService), "UseAuthentication()");
+
 		var profileRegistry = serviceProvider.GetService<IPipelineProfileRegistry>();
 		var defaultProfileName = profileRegistry?.GetDefaultProfileName();
 		var defaultProfile = defaultProfileName is null ? null : profileRegistry!.GetProfile(defaultProfileName);
@@ -103,6 +106,27 @@ internal sealed class AuthorizationWiringPrerequisiteValidator(IServiceProvider 
 
 		return serviceProvider.GetServices<IDispatchMiddleware>()
 			.Any(static m => m.Unwrap() is AuthorizationMiddleware);
+	}
+
+	/// <summary>
+	/// Refuses startup when a core security middleware was added to the pipeline but the service it delegates to was
+	/// never registered. The framework ships no implementation of either core service, so without this check the
+	/// host starts and the first message fails to resolve the middleware.
+	/// </summary>
+	private void ValidateServiceRegistered(Type middlewareType, Type serviceType, string useMethod)
+	{
+		var isService = serviceProvider.GetService<IServiceProviderIsService>();
+		if (isService is null || !isService.IsService(middlewareType) || isService.IsService(serviceType))
+		{
+			return;
+		}
+
+		throw new InvalidOperationException(
+			$"{useMethod} added {middlewareType.Name} to the dispatch pipeline, but no {serviceType.Name} is registered. " +
+			"Excalibur.Dispatch does not ship an implementation of it. Register your own implementation, or use the " +
+			"authorization integration from the Excalibur.A3 package (AddExcaliburAuthorization()) or the ASP.NET Core " +
+			"authorization integration from the Excalibur.Dispatch.Hosting.AspNetCore package (UseAspNetCoreAuthorization()) " +
+			"instead of this middleware.");
 	}
 
 	/// <inheritdoc />

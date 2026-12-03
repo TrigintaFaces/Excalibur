@@ -28,6 +28,7 @@
     <Compile Include="../../../benchmarks/Excalibur.Benchmarks/EventSourcing/TestDomainEvent.cs" Link="Benchmarks/TestDomainEvent.cs" />
     <Compile Include="../../../benchmarks/Excalibur.Benchmarks/EventSourcing/SqlServerConcurrentAppendBenchmarks.cs" Link="Benchmarks/SqlServerConcurrentAppendBenchmarks.cs" />
     <Compile Include="../../../benchmarks/Excalibur.Benchmarks/EventSourcing/SqlServerEventStoreBenchmarks.cs" Link="Benchmarks/SqlServerEventStoreBenchmarks.cs" />
+    <Compile Include="../../../benchmarks/Excalibur.Benchmarks/EventSourcing/SqlServerBenchmarkSchema.cs" Link="Benchmarks/SqlServerBenchmarkSchema.cs" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/001_CreateEventStoreSchema.sql" LogicalName="BenchmarkSchema.001_CreateEventStoreSchema.sql" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/002_CreateSnapshotSchema.sql" LogicalName="BenchmarkSchema.002_CreateSnapshotSchema.sql" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.EventSourcing.Postgres/Scripts/002_CreateEventStoreSchema.sql" LogicalName="BenchmarkSchema.Postgres.EventStore.sql" />
@@ -35,6 +36,7 @@
   <ItemGroup>
     <!-- ProjectReferences from all merged event sourcing test projects -->
     <!-- From Excalibur.EventSourcing.Tests -->
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Outbox.InMemory\Excalibur.Outbox.InMemory.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.MultiTenancy\Excalibur.MultiTenancy.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.EventSourcing.InMemory\Excalibur.EventSourcing.InMemory.csproj" />

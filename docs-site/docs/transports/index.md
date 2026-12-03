@@ -97,6 +97,64 @@ services.AddDispatch(dispatch =>
 });
 ```
 
+## Receiving messages: the inbound pump
+
+Registering a transport registers its sender and receiver; it does not deliver received messages to your
+handlers. `AddTransportInboundPump(transportName, configure)` does: it receives through the transport's
+pull receiver, dispatches each message through the normal pipeline (inbox, validation, authorization,
+tenancy), and settles it. Handled messages are acknowledged; a message the inbox reports in flight elsewhere
+is requeued, never acknowledged; an unknown type, an undecodable payload or a validation or authorization
+refusal is dead-lettered at once; a received message that no handler is registered for is dead-lettered at
+once too, unless the endpoint sets `AcknowledgeUnhandledMessages` because it expects message types it does
+not handle; other failures are retried after a backoff and dead-lettered at `MaxDeliveryAttempts`. Messages sharing an ordering key run one at a time. The pump refuses to start over a
+transport that reports no dead-letter destination. Azure Service Bus always reports one. AWS SQS, Google
+Pub/Sub, Kafka, Pulsar, RabbitMQ and IBM MQ report one only when you configure it: a dead-letter queue
+(SQS), a dead-letter policy (Pub/Sub), a dead-letter topic (Kafka, Pulsar), a dead-letter exchange
+(RabbitMQ) or a backout queue (IBM MQ). MQTT and gRPC never report one, so the pump does not start over
+them. Delivery is at least once: handlers must be idempotent.
+
+**Azure Event Hubs is publish-only in this framework today: it produces conformant CloudEvents and has no
+receive path.** `AddAzureEventHubsTransport` registers no receiver and no subscriber, so a pump registered
+over an Event Hubs transport refuses to start, naming the missing receiver. To consume from an Event Hub,
+read it with the Azure SDK or an Azure Functions trigger and dispatch from your own code.
+
+```csharp
+services.AddTransportInboundPump("orders", consumer =>
+{
+    consumer.MaxConcurrentMessages = 8;
+    consumer.Tenancy = EndpointTenancy.FromMessage; // the tenant comes from the message's tenantid
+});
+```
+
+The decoded CloudEvent of a message, when there is one, is placed where `CloudEventMiddleware` reads it.
+
+### Serverless triggers
+
+On AWS Lambda and Azure Functions the platform receives the messages, so there is no pump. Register an
+inbound dispatcher for the endpoint and hand it the trigger's batch; it applies the same dispatch and
+settlement rules and tells the trigger what to do with each message:
+
+```csharp
+services.AddTransportInboundDispatcher("orders", consumer => consumer.MaxDeliveryAttempts = 5);
+
+// AWS Lambda, SQS trigger (the event source mapping reports batch item failures)
+public Task<SQSBatchResponse> Handle(SQSEvent sqsEvent, ILambdaContext context) =>
+    _services.GetRequiredKeyedService<ITransportInboundDispatcher>("orders")
+        .DispatchAsync(sqsEvent, CancellationToken.None);
+
+// Azure Functions, Service Bus trigger
+[Function("Orders")]
+public Task Run(
+    [ServiceBusTrigger("orders", Connection = "ServiceBus", IsBatched = true, AutoCompleteMessages = false)]
+    ServiceBusReceivedMessage[] messages,
+    ServiceBusMessageActions actions,
+    CancellationToken cancellationToken) =>
+    _dispatcher.DispatchAsync(messages, actions, cancellationToken);
+```
+
+Messages that share an SQS FIFO group or a Service Bus session are dispatched in order, and once one fails
+the rest of that group is handed back without being dispatched.
+
 ## Transport Interfaces
 
 Dispatch provides minimal transport interfaces inspired by [Microsoft.Extensions.AI](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.ai.ichatclient) (`IChatClient`), [Azure.Messaging.ServiceBus](https://learn.microsoft.com/en-us/dotnet/api/azure.messaging.servicebus.servicebusclient) (`ServiceBusClient`), and `HttpClientFactory` (`DelegatingHandler`).
@@ -140,6 +198,23 @@ means the transport could not determine the outcome, and assuming the work retur
 `requeue` states the outcome you require rather than a hint: `true` asks the broker to deliver the message
 again, `false` asks it not to. An implementation must throw on a known failure, explicit refusal, or
 unsupported requested disposition; it must not silently substitute a different operation.
+
+`requeue: false` is the **dead-letter** outcome. Where the transport has a dead-letter destination
+configured, the message goes there; a receiver never removes a message its dead-letter destination would
+have kept. Where none is configured, the message is discarded and the receiver logs a warning naming it.
+
+| Transport | `requeue: false` with a dead-letter destination | without one |
+|-----------|------------------------------------------------|-------------|
+| Azure Service Bus | Dead-letters to the entity's `$DeadLetterQueue` | (always present) |
+| RabbitMQ | Nack without requeue; the broker routes to the queue's dead-letter exchange | Broker discards |
+| AWS SQS | Leaves the message; the redrive policy moves it once `maxReceiveCount` is exceeded | Deleted |
+| Google Pub/Sub | Nacks; the subscription's dead-letter policy routes it after `maxDeliveryAttempts` | Acknowledged (discarded) |
+| IBM MQ | Moves to the configured backout queue | Throws |
+| Kafka | With the dead-letter decorator applied (`UseDeadLetterQueue`), writes to the dead-letter topic before committing | Offset committed (skipped) |
+| Pulsar | No dead-letter destination is supported by the client | Acknowledged (discarded) |
+
+An SQS or Pub/Sub dead-letter destination is driven by the delivery count, so a rejected message is
+redelivered until that count is exceeded; handlers must be idempotent.
 
 :::caution This contract is newly stated and not every transport meets it yet
 Catch `TransportSettlementException` where conversion is implemented. Unconverted receivers may expose
@@ -194,7 +269,7 @@ above, rather than matching on `MessageId`.
 
 ### ITransportSubscriber (Push-Based)
 
-For transports with native push semantics (Kafka consumer groups, RabbitMQ `BasicConsume`, Azure Event Hubs, Google Pub/Sub streaming pull), `ITransportSubscriber` provides a push-based alternative to the pull-based `ITransportReceiver`:
+For transports with native push semantics (Kafka consumer groups, RabbitMQ `BasicConsume`, Google Pub/Sub streaming pull), `ITransportSubscriber` provides a push-based alternative to the pull-based `ITransportReceiver`:
 
 ```csharp
 public interface ITransportSubscriber : IAsyncDisposable
@@ -231,7 +306,7 @@ All 5 transports implement `ITransportSubscriber`:
 | MessageAction | Azure SB | RabbitMQ | Kafka | AWS SQS | Google Pub/Sub |
 |---------------|----------|----------|-------|---------|----------------|
 | `Acknowledge` | Complete | BasicAck | Commit offset | Delete | Ack |
-| `Reject` | Dead-letter | Nack (no requeue) | Commit (DLQ via decorator) | Delete (DLQ via redrive) | Nack |
+| `Reject` | Dead-letter | Nack (no requeue) | Commit (DLQ via decorator) | Left for redrive with a DLQ, else delete | Nack with a dead-letter policy, else Ack |
 | `Requeue` | Abandon | Nack (requeue) | Seek back | Visibility timeout = 0 | Nack |
 
 **GetService** exposes the underlying subscriber client:
@@ -296,14 +371,69 @@ Each returns the builder, so they compose in any order; `Build()` returns an `IT
 :::note CloudEvents
 The two directions are not symmetric.
 
-**Inbound decoding is applied for you.** Each transport's own registration wraps its receiver with CloudEvent
-decoding for that transport's binding, so there is no call to make and no registration that can be missing.
-The decoded event is attached to the received message's provider data; the message body is not replaced, so
-code that reads the raw body is unaffected and acknowledgement still addresses the original message.
+**Inbound decoding is applied for you, on both receive paths.** Each transport's own registration wraps its
+pull receiver and, where it registers one, its push subscriber with CloudEvent decoding for that transport's
+binding, so there is no call to make and no registration that can be missing. The message body is not
+replaced, so code that reads the raw body is unaffected and settlement still addresses the original message.
+Read the outcome from the received message:
 
-**Outbound formatting is not a sender decorator.** Envelope↔CloudEvent mapping happens in the CloudEvents
-bridge you enable with `AddCloudEvents(...)`, through a single canonical emit path, with the per-transport
-binding (Kafka's structured `ce_` binding, for example) supplied by that transport's CloudEvent adapter.
+```csharp
+if (message.TryGetCloudEvent(out var cloudEvent))
+{
+    // Arrived as a well-formed CloudEvent.
+}
+else if (message.TryGetCloudEventDecodeError(out var error))
+{
+    // Carried CloudEvents markers but was malformed. It is still delivered; reject or dead-letter it.
+}
+```
+
+A message for which neither call succeeds is ordinary traffic. If you compose a subscriber yourself, apply
+the same decoding with `subscriber.WithCloudEventDecoding(binding)`.
+
+**Outbound has two paths, and which one applies depends on what you send through.**
+
+- *Dispatching through the pipeline:* with no CloudEvents registration, the message bus publishes every
+  message as a **binary-mode CloudEvent** under its transport's protocol binding. The serialized payload is
+  the body, the message id is the event id (one id, the same one the receiver reads), the message name is the
+  type, the destination is the source, and the payload's media type is the data content type
+  (`application/octet-stream` when the payload is protected, with the protection marker as the
+  `dispatchencryption` extension). No payload serializer and no reflection are involved. Each transport's
+  options opt out with `PublishCloudEventAttributes = false`:
+
+  | Message bus | Binding | Attributes | Opt out |
+  |---|---|---|---|
+  | Kafka (and the Confluent wire format) | Kafka | `ce_` headers, `content-type` | `KafkaOptions` |
+  | RabbitMQ | house convention | `ce-` headers, AMQP `content_type` | `RabbitMqOptions` |
+  | Azure Service Bus | AMQP 1.0 | `cloudEvents_` application properties, `ContentType` | `AzureServiceBusOptions` |
+  | Azure Event Hubs | AMQP 1.0 | `cloudEvents_` properties, `ContentType` | `AzureEventHubsTransportOptions` |
+  | Google Pub/Sub | Pub/Sub | `ce-` attributes, `content-type` | `GooglePubSubOptions` |
+  | Pulsar | house convention | `ce-` properties, `content-type` | `PulsarOptions` |
+
+  **AWS SQS and SNS do not carry the default envelope.** Neither has a CloudEvents protocol binding, both
+  allow ten message attributes, and a traced, correlated publish already carries most of them, so four more
+  would make ordinary publishes fail. **EventBridge** is not a CloudEvents binding either: its entries carry
+  their own source and detail type. On these, call `AddCloudEventsFor…` to publish CloudEvents.
+
+  **Azure Event Hubs is publish-only in this framework today: it produces conformant CloudEvents and has
+  no receive path.** The table above is its whole CloudEvents capability; nothing in this framework reads
+  an Event Hub.
+
+  Registering CloudEvents for a transport with `AddCloudEvents(...)` and its `AddCloudEventsFor…` method
+  replaces the default with the full envelope-to-CloudEvent mapping on publish, structured or binary,
+  through the CloudEvents bridge and that transport's CloudEvent adapter. The adapter encodes only; a
+  received CloudEvent is decoded by the transport's receiver.
+- *Sending through the keyed `ITransportSender`:* attach the event to the message with
+  `message.WithCloudEvent(cloudEvent)`. The keyed sender registered by Kafka, RabbitMQ, Azure Service Bus,
+  AWS SQS, Google Pub/Sub, gRPC, IBM MQ and Pulsar publishes it in CloudEvents **structured mode** — the
+  event as a JSON document in the body, under the `application/cloudevents+json` content type — and the
+  same transport's receiver and subscriber decode it. MQTT uses its own binding when you have called
+  `AddCloudEventsForMqtt(...)`, and structured mode otherwise. A message you do not call `WithCloudEvent` on
+  is sent unchanged.
+
+The Event Grid sender publishes an attached event as given, every attribute and extension preserved, when
+`SchemaMode` is `CloudEvents`; a message without one is published as a CloudEvent built from its own fields.
+With `SchemaMode = EventGridSchema` an attached event cannot be expressed, and sending one throws.
 :::
 
 ### GetService() — Raw SDK Access
@@ -389,17 +519,17 @@ services.AddOpenTelemetry()
     });
 ```
 
-Standard transport metric names follow `dispatch.transport.*` convention:
+Message counts and processing duration use the OpenTelemetry messaging metric names; the remaining transport
+metrics follow the `dispatch.transport.*` convention:
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `dispatch.transport.messages.sent` | Counter | Messages sent successfully |
-| `dispatch.transport.messages.send_failed` | Counter | Send failures |
-| `dispatch.transport.messages.received` | Counter | Messages received |
+| `messaging.client.sent.messages` | Counter | Messages the producer attempted to send (`error.type` on a failure) |
+| `messaging.client.consumed.messages` | Counter | Messages delivered to the application |
+| `messaging.process.duration` | Histogram | Subscriber handler processing duration (s) |
 | `dispatch.transport.messages.acknowledged` | Counter | Messages acknowledged |
 | `dispatch.transport.messages.rejected` | Counter | Messages rejected |
-| `dispatch.transport.send.duration` | Histogram | Send operation duration (ms) |
-| `dispatch.transport.receive.duration` | Histogram | Receive operation duration (ms) |
+| `messaging.client.operation.duration` | Histogram | Send and receive duration in seconds (`messaging.operation.name` = `send` or `receive`) |
 | `dispatch.transport.batch.size` | Histogram | Batch operation message count |
 
 ## Message Serialization

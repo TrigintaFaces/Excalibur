@@ -412,6 +412,25 @@ public sealed class RbacAuditAnnotationStoreShould
     }
 
     [Fact]
+    public async Task Annotate_async_propagates_write_refusal_without_success_meta_audit()
+    {
+        SetRole(AuditLogRole.SecurityAnalyst);
+        var refusal = new InvalidOperationException("The audit event is unavailable for annotation.");
+        A.CallTo(() => _fakeInnerStore.AnnotateAsync(TestEventId, "note", A<CancellationToken>._))
+            .ThrowsAsync(refusal);
+
+        var actual = await Should.ThrowAsync<InvalidOperationException>(
+            () => _sut.AnnotateAsync(TestEventId, "note", CancellationToken.None));
+
+        actual.ShouldBeSameAs(refusal);
+        A.CallTo(() => _fakeInnerStore.AnnotateAsync(TestEventId, "note", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => _fakeMetaAuditLogger.LogAsync(
+            A<AuditEvent>.That.Matches(e => e.Action == "AuditAnnotation.Annotate" && e.Outcome == AuditOutcome.Success),
+            A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
     public async Task Bookmark_async_emits_meta_audit_event()
     {
         SetRole(AuditLogRole.Administrator);
@@ -548,6 +567,69 @@ public sealed class RbacAuditAnnotationStoreShould
     // ========================================
     // Helpers
     // ========================================
+
+    /// <summary>
+    /// LIVENESS: a page whose first candidates are all unreadable is FILLED, not returned short.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The inner store pages FIRST and this decorator's visibility filter runs SECOND, so a single pass
+    /// returned fewer ids than <c>MaxResults</c> -- or none at all -- while further matching pages still
+    /// existed. The return type is a bare list with no continuation token, so a short page is the signal
+    /// for BOTH "no more results" and "this page happened to be invisible to you": a caller that stops on
+    /// one silently loses the rest of its own readable results.
+    /// </para>
+    /// <para>
+    /// RED input: stop advancing <c>Skip</c> in the decorator and this arm comes back EMPTY, because the
+    /// first page it reads is entirely unreadable. Note that the safety arm above -- the unreadable
+    /// candidate must not appear -- stays green under that same mutation, which is precisely why this
+    /// liveness arm has to exist separately: a decorator returning nothing to everybody satisfies safety.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task Query_by_annotation_fills_a_page_whose_first_candidates_are_all_unreadable()
+    {
+        SetRole(AuditLogRole.ComplianceOfficer);
+        var query = new AuditAnnotationQuery { Tags = ["suspicious"], MaxResults = 2 };
+
+        // The first page matches the query and is entirely invisible to this caller.
+        A.CallTo(() => _fakeInnerStore.QueryByAnnotationAsync(
+                A<AuditAnnotationQuery>.That.Matches(q => q.Skip == 0), A<CancellationToken>._))
+            .Returns<IReadOnlyList<string>>(["hid-1", "hid-2"]);
+
+        // The second page is readable, and before the fix nothing ever asked for it.
+        A.CallTo(() => _fakeInnerStore.QueryByAnnotationAsync(
+                A<AuditAnnotationQuery>.That.Matches(q => q.Skip == 2), A<CancellationToken>._))
+            .Returns<IReadOnlyList<string>>(["ok-1", "ok-2"]);
+
+        // Exhaustion, so the loop has a real end rather than relying on the page budget alone.
+        A.CallTo(() => _fakeInnerStore.QueryByAnnotationAsync(
+                A<AuditAnnotationQuery>.That.Matches(q => q.Skip >= 4), A<CancellationToken>._))
+            .Returns<IReadOnlyList<string>>([]);
+
+        A.CallTo(() => _fakeInnerStore.GetAnnotationsAsync("hid-1", A<CancellationToken>._))
+            .Returns(new AuditAnnotations("hid-1", [], [], []));
+        A.CallTo(() => _fakeInnerStore.GetAnnotationsAsync("hid-2", A<CancellationToken>._))
+            .Returns(new AuditAnnotations("hid-2", [], [], []));
+        A.CallTo(() => _fakeInnerStore.GetAnnotationsAsync("ok-1", A<CancellationToken>._))
+            .Returns(new AuditAnnotations("ok-1", ["suspicious"], [], []));
+        A.CallTo(() => _fakeInnerStore.GetAnnotationsAsync("ok-2", A<CancellationToken>._))
+            .Returns(new AuditAnnotations("ok-2", ["suspicious"], [], []));
+
+        var result = await _sut.QueryByAnnotationAsync(query, CancellationToken.None);
+
+        result.Count.ShouldBe(
+            2,
+            "the decorator must keep asking until the page is full or the inner store is exhausted. "
+            + "Returning the first page's survivors -- none -- tells the caller the enumeration ended, "
+            + "when two readable results were one page away. There is no continuation token in this "
+            + $"contract, so a short page is indistinguishable from exhaustion. Got {result.Count}.");
+
+        result.ShouldNotContain(
+            "hid-1",
+            "filling the page must not weaken the visibility filter: an unreadable candidate still leaks "
+            + "the existence of its annotations by appearing at all.");
+    }
 
     private void SetRole(AuditLogRole role)
     {

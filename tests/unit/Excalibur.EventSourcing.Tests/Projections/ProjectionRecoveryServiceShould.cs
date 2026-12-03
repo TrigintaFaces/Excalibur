@@ -47,7 +47,7 @@ public sealed class ProjectionRecoveryServiceShould
 		var storedEvents = new List<StoredEvent>
 		{
 			new("e1", "order-1", "Order", nameof(TestOrderPlaced),
-				Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow)
+				Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 }
 		};
 
 		A.CallTo(() => _eventStore.LoadAsync("order-1", A<string>._, A<CancellationToken>._))
@@ -89,7 +89,7 @@ public sealed class ProjectionRecoveryServiceShould
 			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(new List<StoredEvent>
 			{
 				new("e1", "order-1", "Order", nameof(TestOrderPlaced),
-					Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow)
+					Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 }
 			}));
 
 		A.CallTo(() => _eventSerializer.ResolveType(nameof(TestOrderPlaced)))
@@ -190,9 +190,9 @@ public sealed class ProjectionRecoveryServiceShould
 		var storedEvents = new List<StoredEvent>
 		{
 			new("e1", "order-1", "Order", nameof(TestOrderPlaced),
-				Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow),
+				Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
 			new("e2", "order-1", "Order", nameof(TestOrderPlaced),
-				Array.Empty<byte>(), null, 2, DateTimeOffset.UtcNow)
+				Array.Empty<byte>(), null, 2, DateTimeOffset.UtcNow) { GlobalPosition = 2 }
 		};
 
 		A.CallTo(() => _eventStore.LoadAsync("order-1", A<string>._, A<CancellationToken>._))

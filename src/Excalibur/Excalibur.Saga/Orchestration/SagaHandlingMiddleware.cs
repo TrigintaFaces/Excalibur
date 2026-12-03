@@ -19,6 +19,9 @@ namespace Excalibur.Saga.Orchestration;
 public sealed partial class SagaHandlingMiddleware(ISagaCoordinator coordinator, ILogger<SagaHandlingMiddleware> logger)
 	: IDispatchMiddleware
 {
+	// Left on the message context when a saga declined the event under its own guard.
+	internal const string DeclinedItemKey = "excalibur.saga.event.declined";
+
 	/// <summary>
 	/// Gets the middleware execution stage. Saga handling occurs at the end of the pipeline after main handlers complete. This ensures that
 	/// business logic executes first, followed by saga coordination for workflow orchestration.
@@ -71,6 +74,38 @@ public sealed partial class SagaHandlingMiddleware(ISagaCoordinator coordinator,
 			LogSagaHandlingFailed(sagaEvent.GetType().Name, ex);
 
 			throw;
+		}
+
+		// A DECLINED EVENT IS NOT A DELIVERED ONE. The saga recorded nothing so that the event stays
+		// deliverable, and that only holds if this dispatch is not reported as a success: a successful
+		// result is what lets a transport acknowledge the message and the timeout delivery service retire
+		// the timeout row. An unsuccessful result with no terminal classification is what the retry
+		// middleware retries while attempts remain and what the timeout delivery service refuses to retire.
+		if (context.ContainsItem(DeclinedItemKey))
+		{
+			_ = context.Items.Remove(DeclinedItemKey);
+
+			if (result.Succeeded)
+			{
+				return MessageResult.Failed(
+					$"The saga declined {sagaEvent.GetType().Name} for saga '{sagaEvent.SagaId}': its guard "
+					+ "was not satisfied, so the event was not processed and must be delivered again.");
+			}
+		}
+
+		// A CONTINUATION WITH NO SAGA IS NOT A DELIVERED ONE EITHER. It usually raced ahead of the event that
+		// starts its saga; reporting it unsuccessful gives the retry middleware and the transport the chance
+		// to offer it again once the start has committed, and dead-letters it when that bound is spent.
+		if (context.ContainsItem(SagaNotFound.ItemKey))
+		{
+			_ = context.Items.Remove(SagaNotFound.ItemKey);
+
+			if (result.Succeeded)
+			{
+				return MessageResult.Failed(
+					$"No saga '{sagaEvent.SagaId}' exists for {sagaEvent.GetType().Name}, which does not start one, "
+					+ "so the event was not processed and must be delivered again.");
+			}
 		}
 
 		return result;

@@ -7,6 +7,8 @@ using System.Diagnostics.CodeAnalysis;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Serialization.Protobuf;
 
+using Google.Protobuf.Reflection;
+
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -38,10 +40,8 @@ public static class ProtobufSerializationExtensions
 	/// Call this method to opt into Protobuf for Google Cloud Platform and AWS interoperability.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "ProtobufSerializer uses reflection (GetProperty) to read the static Parser and Descriptor properties on Google.Protobuf generated types. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "ProtobufSerializer uses reflection (GetProperty) to read the static Parser and Descriptor properties on Google.Protobuf generated types. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
+	[RequiresUnreferencedCode(ProtobufSerializer.ReflectionMessage)]
+	[RequiresDynamicCode(ProtobufSerializer.ReflectionMessage)]
 	public static IServiceCollection AddProtobufSerializer(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -57,10 +57,8 @@ public static class ProtobufSerializationExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="configure"> Configuration delegate for Protobuf serialization options. </param>
 	/// <returns> The service collection for method chaining. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "ProtobufSerializer uses reflection (GetProperty) to read the static Parser and Descriptor properties on Google.Protobuf generated types. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "ProtobufSerializer uses reflection (GetProperty) to read the static Parser and Descriptor properties on Google.Protobuf generated types. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
+	[RequiresUnreferencedCode(ProtobufSerializer.ReflectionMessage)]
+	[RequiresDynamicCode(ProtobufSerializer.ReflectionMessage)]
 	public static IServiceCollection AddProtobufSerializer(
 		this IServiceCollection services,
 		Action<ProtobufSerializationOptions> configure)
@@ -74,5 +72,38 @@ public static class ProtobufSerializationExtensions
 		var serializer = new ProtobufSerializer(options);
 
 		return services.SetCurrentSerializer(SerializerIds.Protobuf, serializer, "Protobuf");
+	}
+
+	/// <summary>
+	/// Adds Protobuf as the binary serializer for the specified message types, without reflection.
+	/// </summary>
+	/// <param name="services"> The service collection. </param>
+	/// <param name="messages">
+	/// The descriptors of every message type serialized, typically each generated type's static
+	/// <c>Descriptor</c> property. A type not listed is refused at serialization time.
+	/// </param>
+	/// <param name="configure"> An optional delegate to configure Protobuf serialization options. </param>
+	/// <returns> The service collection for method chaining. </returns>
+	/// <remarks>
+	/// This is the overload to use in a trimmed or ahead-of-time published host: each parser is taken from
+	/// its descriptor, so no generated type is inspected by reflection.
+	/// </remarks>
+	/// <example>
+	/// <code>
+	/// services.AddProtobufSerializer([OrderPlaced.Descriptor, OrderShipped.Descriptor]);
+	/// </code>
+	/// </example>
+	public static IServiceCollection AddProtobufSerializer(
+		this IServiceCollection services,
+		IEnumerable<MessageDescriptor> messages,
+		Action<ProtobufSerializationOptions>? configure = null)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		ArgumentNullException.ThrowIfNull(messages);
+
+		var options = new ProtobufSerializationOptions();
+		configure?.Invoke(options);
+
+		return services.SetCurrentSerializer(SerializerIds.Protobuf, new ProtobufSerializer(options, messages), "Protobuf");
 	}
 }

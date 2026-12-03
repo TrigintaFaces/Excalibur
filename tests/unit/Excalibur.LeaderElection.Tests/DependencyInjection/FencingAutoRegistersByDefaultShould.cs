@@ -79,7 +79,9 @@ public sealed class FencingAutoRegistersByDefaultShould
 		using var services = Build(entryPoint, optOut: false);
 
 		var provider = services.GetRequiredService<IFencingTokenProvider>();
-		if (entryPoint.StartsWith("kubernetes", StringComparison.Ordinal))
+		// Read-native providers: the election advances the counter inside its own atomic claim, so the
+		// registered provider must NOT expose a mint a second channel could race against the claim.
+		if (entryPoint.StartsWith("kubernetes", StringComparison.Ordinal) || entryPoint.StartsWith("mongodb", StringComparison.Ordinal))
 		{
 			(provider is IFencingTokenIssuer).ShouldBeFalse();
 			services.GetService<IFencingTokenIssuer>().ShouldBeNull();
@@ -136,10 +138,67 @@ public sealed class FencingAutoRegistersByDefaultShould
 		Should.Throw<InvalidOperationException>(() => validator.Validate()).Message.ShouldContain("IFencingTokenIssuer");
 	}
 
-	private static ServiceProvider Build(string entryPoint, bool optOut)
+	public static TheoryData<string> ClaimMintingEntryPoints() => new()
+	{
+		"consul-standalone", "consul-builder", "postgres-standalone", "postgres-healthbased-standalone",
+		"postgres-builder", "redis-builder", "sqlserver-healthbased-standalone", "sqlserver-builder",
+		"sqlserver-factory-builder",
+	};
+
+	[Theory]
+	[MemberData(nameof(ClaimMintingEntryPoints))]
+	public async Task RefuseAnIndependentlyRegisteredIssuer_AlongsideAnElectionThatMintsInItsClaim(string entryPoint)
+	{
+		// SAFETY. These elections assign the token inside the claim only with their own provider. An issuer the
+		// application registers itself would be minted after the claim, where a stalled candidate can push the
+		// mark past the current holder's token, so the registration must be refused rather than honoured.
+		var independent = A.Fake<IFencingTokenIssuer>();
+		await using var services = Build(entryPoint, optOut: false, s => s.AddSingleton<IFencingTokenProvider>(independent));
+
+		(await Should.ThrowAsync<InvalidOperationException>(() => ResolveElectionAsync(services))).Message
+			.ShouldContain("independently registered IFencingTokenIssuer");
+	}
+
+	[Theory]
+	[MemberData(nameof(ClaimMintingEntryPoints))]
+	public async Task ResolveTheElection_WithTheBuiltInProviderOrWithFencingOptedOut(string entryPoint)
+	{
+		// LIVENESS. The refusal must not fire for the default registration or for an explicit opt-out.
+		await using (var services = Build(entryPoint, optOut: false)) { await ResolveElectionAsync(services); }
+		await using (var optedOut = Build(entryPoint, optOut: true)) { await ResolveElectionAsync(optedOut); }
+	}
+
+	// Resolves every election the entry point exposes: its election singleton and its factory. The builder's
+	// default aliases forward to a store registration that may not exist, which is not what is under test.
+	private static async Task ResolveElectionAsync(ServiceProvider services)
+	{
+		var resolved = 0;
+		if (TryResolve(() => services.GetKeyedService<ILeaderElection>("default") ?? services.GetService<ILeaderElection>()) is not null)
+		{
+			resolved++;
+		}
+
+		if (TryResolve(() => services.GetKeyedService<ILeaderElectionFactory>("default") ?? services.GetService<ILeaderElectionFactory>()) is { } factory)
+		{
+			var created = factory.CreateElection("claim-minting-resource", null);
+			resolved++;
+			if (created is IAsyncDisposable owned) { await owned.DisposeAsync(); }
+		}
+
+		resolved.ShouldBeGreaterThan(0, "the entry point must expose an election or a factory");
+	}
+
+	private static T? TryResolve<T>(Func<T?> resolve) where T : class
+	{
+		try { return resolve(); }
+		catch (InvalidOperationException ex) when (ex.Message.StartsWith("No keyed service", StringComparison.Ordinal)) { return null; }
+	}
+
+	private static ServiceProvider Build(string entryPoint, bool optOut, Action<IServiceCollection>? before = null)
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		before?.Invoke(services);
 
 		switch (entryPoint)
 		{

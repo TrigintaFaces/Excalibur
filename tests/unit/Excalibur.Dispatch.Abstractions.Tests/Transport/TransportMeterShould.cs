@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.Metrics;
+
 using Excalibur.Dispatch.Transport;
 
 namespace Excalibur.Dispatch.Tests.Transport;
@@ -12,6 +14,37 @@ namespace Excalibur.Dispatch.Tests.Transport;
 [Trait("Component", "Core")]
 public sealed class TransportMeterShould
 {
+	private readonly TransportMeter _meter = new(new TestMeterFactory());
+
+	[Fact]
+	public void RecordTheOperationDurationInSecondsWithTheMessagingAttributes()
+	{
+		var factory = new TestMeterFactory();
+		var meter = new TransportMeter(factory);
+		var recorded = new List<(string Instrument, string? Unit, double Value, Dictionary<string, object?> Tags)>();
+		using var listener = new MeterListener();
+		listener.InstrumentPublished = (instrument, l) =>
+		{
+			if (factory.Created.Contains(instrument.Meter))
+			{
+				l.EnableMeasurementEvents(instrument);
+			}
+		};
+		listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+			recorded.Add((instrument.Name, instrument.Unit, value, tags.ToArray().ToDictionary(t => t.Key, t => t.Value))));
+		listener.Start();
+
+		meter.RecordOperationDuration("azure-servicebus", TransportMeter.Receive, TimeSpan.FromMilliseconds(250), "processing_failed");
+
+		var entry = recorded.ShouldHaveSingleItem();
+		entry.Instrument.ShouldBe("messaging.client.operation.duration");
+		entry.Unit.ShouldBe("s");
+		entry.Value.ShouldBe(0.25, 0.0001);
+		entry.Tags["messaging.system.name"].ShouldBe("azure.servicebus");
+		entry.Tags["messaging.operation.name"].ShouldBe("receive");
+		entry.Tags["error.type"].ShouldBe("processing_failed");
+	}
+
 	[Fact]
 	public void MeterName_HasExpectedValue()
 	{
@@ -27,73 +60,31 @@ public sealed class TransportMeterShould
 	}
 
 	[Fact]
-	public void RecordMessageSent_DoesNotThrow()
-	{
-		// Act & Assert - should not throw
-		Should.NotThrow(() => TransportMeter.RecordMessageSent("test-transport", "rabbitmq"));
-	}
-
-	[Fact]
-	public void RecordMessageSent_WithMessageType_DoesNotThrow()
-	{
-		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordMessageSent("test-transport", "rabbitmq", "OrderCreated"));
-	}
-
-	[Fact]
-	public void RecordMessageReceived_DoesNotThrow()
-	{
-		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordMessageReceived("test-transport", "kafka"));
-	}
-
-	[Fact]
-	public void RecordMessageReceived_WithMessageType_DoesNotThrow()
-	{
-		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordMessageReceived("test-transport", "kafka", "OrderUpdated"));
-	}
-
-	[Fact]
 	public void RecordError_DoesNotThrow()
 	{
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordError("test-transport", "rabbitmq", "timeout"));
-	}
-
-	[Fact]
-	public void RecordSendDuration_DoesNotThrow()
-	{
-		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordSendDuration("test-transport", "rabbitmq", 42.5));
-	}
-
-	[Fact]
-	public void RecordReceiveDuration_DoesNotThrow()
-	{
-		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordReceiveDuration("test-transport", "kafka", 15.3));
+		Should.NotThrow(() => _meter.RecordError("test-transport", "rabbitmq", "timeout"));
 	}
 
 	[Fact]
 	public void RecordTransportStarted_DoesNotThrow()
 	{
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordTransportStarted("test-transport", "rabbitmq"));
+		Should.NotThrow(() => _meter.RecordTransportStarted("test-transport", "rabbitmq"));
 	}
 
 	[Fact]
 	public void RecordTransportStopped_DoesNotThrow()
 	{
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RecordTransportStopped("test-transport", "rabbitmq"));
+		Should.NotThrow(() => _meter.RecordTransportStopped("test-transport", "rabbitmq"));
 	}
 
 	[Fact]
 	public void UpdateTransportState_DoesNotThrow()
 	{
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.UpdateTransportState(
+		Should.NotThrow(() => _meter.UpdateTransportState(
 			"meter-test-transport", "rabbitmq", isConnected: true, pendingMessages: 10));
 	}
 
@@ -101,30 +92,50 @@ public sealed class TransportMeterShould
 	public void RemoveTransport_DoesNotThrow()
 	{
 		// Arrange
-		TransportMeter.UpdateTransportState("removable-transport", "kafka", isConnected: true);
+		_meter.UpdateTransportState("removable-transport", "kafka", isConnected: true);
 
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RemoveTransport("removable-transport"));
+		Should.NotThrow(() => _meter.RemoveTransport("removable-transport"));
 	}
 
 	[Fact]
 	public void RemoveTransport_NonExistent_DoesNotThrow()
 	{
 		// Act & Assert
-		Should.NotThrow(() => TransportMeter.RemoveTransport("non-existent-transport"));
+		Should.NotThrow(() => _meter.RemoveTransport("non-existent-transport"));
 	}
 
 	[Fact]
 	public void UpdateTransportState_CanUpdateExistingState()
 	{
 		// Arrange
-		TransportMeter.UpdateTransportState("update-test", "rabbitmq", isConnected: true, pendingMessages: 5);
+		_meter.UpdateTransportState("update-test", "rabbitmq", isConnected: true, pendingMessages: 5);
 
 		// Act & Assert - updating should not throw
-		Should.NotThrow(() => TransportMeter.UpdateTransportState(
+		Should.NotThrow(() => _meter.UpdateTransportState(
 			"update-test", "rabbitmq", isConnected: false, pendingMessages: 0));
 
 		// Cleanup
-		TransportMeter.RemoveTransport("update-test");
+		_meter.RemoveTransport("update-test");
+	}
+
+	private sealed class TestMeterFactory : IMeterFactory
+	{
+		internal List<Meter> Created { get; } = [];
+
+		public Meter Create(MeterOptions options)
+		{
+			var meter = new Meter(options);
+			Created.Add(meter);
+			return meter;
+		}
+
+		public void Dispose()
+		{
+			foreach (var meter in Created)
+			{
+				meter.Dispose();
+			}
+		}
 	}
 }

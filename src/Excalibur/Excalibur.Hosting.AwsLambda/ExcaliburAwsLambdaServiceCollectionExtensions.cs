@@ -41,7 +41,7 @@ public static class ExcaliburAwsLambdaServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
-		// Dispatch bridge: registers IServerlessHostProvider, IColdStartOptimizer, DefaultLambdaJsonSerializer
+		// Dispatch bridge: registers IServerlessHostProvider and IColdStartOptimizer
 		_ = services.AddAwsLambdaServerless();
 
 		// No Excalibur-layer registrations. This is deliberately empty rather than forgotten: saga, event
@@ -82,8 +82,6 @@ public static class ExcaliburAwsLambdaServiceCollectionExtensions
 	/// <exception cref="ArgumentNullException"> Thrown when services or configuration is null. </exception>
 	[RequiresUnreferencedCode("IConfiguration binding uses reflection. AOT consumers should use the Action<ServerlessHostOptions> overload instead.")]
 	[RequiresDynamicCode("Configuration binding and options validation use reflection, which requires runtime code generation. Use source-generated registration when targeting Native AOT.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "AOT-safe: IConfiguration.Bind() requires reflection -- see Action<T> overload as AOT alternative")]
 	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
 		Justification = "AOT-safe: IConfiguration.Bind() requires dynamic code -- see Action<T> overload as AOT alternative")]
 	public static IServiceCollection AddExcaliburAwsLambdaServerless(

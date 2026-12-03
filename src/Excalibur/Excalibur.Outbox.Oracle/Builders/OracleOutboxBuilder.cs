@@ -10,7 +10,7 @@ namespace Excalibur.Outbox.Oracle;
 /// <summary>
 /// Internal implementation of the Oracle outbox builder.
 /// </summary>
-internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
+public sealed class OracleOutboxBuilder
 {
 	private readonly OracleOutboxStoreOptions _options;
 
@@ -18,7 +18,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	/// Initializes a new instance of the <see cref="OracleOutboxBuilder"/> class.
 	/// </summary>
 	/// <param name="options">The Oracle outbox options to configure.</param>
-	public OracleOutboxBuilder(OracleOutboxStoreOptions options)
+	internal OracleOutboxBuilder(OracleOutboxStoreOptions options)
 	{
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 	}
@@ -36,13 +36,20 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	internal Func<IServiceProvider, CancellationToken, ValueTask<OracleConnection>>? ConfiguredWorkerFactory { get; private set; }
 	internal List<Action<OracleOutboxStoreOptions>> ConfigurationOverrides { get; } = [];
 
-	internal void SetWorkerFactory(Func<IServiceProvider, CancellationToken, ValueTask<OracleConnection>> factory) => ConfiguredWorkerFactory = factory;
+	/// <inheritdoc/>
+	public OracleOutboxBuilder WorkerConnectionFactory(
+		Func<IServiceProvider, CancellationToken, ValueTask<OracleConnection>> factory)
+	{
+		ArgumentNullException.ThrowIfNull(factory);
+		ConfiguredWorkerFactory = factory;
+		return this;
+	}
 
 	internal string? ConnectionStringNameValue { get; private set; }
 	internal string? BindConfigurationPath { get; private set; }
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder ConnectionString(string connectionString)
+	public OracleOutboxBuilder ConnectionString(string connectionString)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 		ConfiguredConnectionString = connectionString;
@@ -53,7 +60,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder ConnectionFactory(Func<IServiceProvider, IDb> dbFactory)
+	public OracleOutboxBuilder ConnectionFactory(Func<IServiceProvider, IDb> dbFactory)
 	{
 		ArgumentNullException.ThrowIfNull(dbFactory);
 		ConfiguredDbFactory = dbFactory;
@@ -64,7 +71,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder SchemaName(string schema)
+	public OracleOutboxBuilder SchemaName(string schema)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(schema);
 		_options.SchemaName = schema;
@@ -73,7 +80,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder TableName(string tableName)
+	public OracleOutboxBuilder TableName(string tableName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 		_options.OutboxTableName = tableName;
@@ -82,7 +89,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder DeadLetterTableName(string tableName)
+	public OracleOutboxBuilder DeadLetterTableName(string tableName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 		_options.DeadLetterTableName = tableName;
@@ -91,7 +98,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <summary>Sets the command timeout for Oracle operations.</summary>
-	public IOracleOutboxBuilder CommandTimeout(TimeSpan timeout)
+	public OracleOutboxBuilder CommandTimeout(TimeSpan timeout)
 	{
 		if (timeout <= TimeSpan.Zero)
 		{
@@ -105,7 +112,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <summary>Sets the reservation timeout for message processing.</summary>
-	public IOracleOutboxBuilder ReservationTimeout(TimeSpan timeout)
+	public OracleOutboxBuilder ReservationTimeout(TimeSpan timeout)
 	{
 		if (timeout <= TimeSpan.Zero)
 		{
@@ -118,7 +125,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <summary>Sets the maximum delivery attempts before dead lettering.</summary>
-	public IOracleOutboxBuilder MaxAttempts(int maxAttempts)
+	public OracleOutboxBuilder MaxAttempts(int maxAttempts)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxAttempts, 0);
 		_options.MaxAttempts = maxAttempts;
@@ -127,7 +134,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder ConnectionStringName(string name)
+	public OracleOutboxBuilder ConnectionStringName(string name)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		ConnectionStringNameValue = name;
@@ -138,7 +145,7 @@ internal sealed class OracleOutboxBuilder : IOracleOutboxBuilder
 	}
 
 	/// <inheritdoc/>
-	public IOracleOutboxBuilder BindConfiguration(string sectionPath)
+	public OracleOutboxBuilder BindConfiguration(string sectionPath)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(sectionPath);
 		BindConfigurationPath = sectionPath;

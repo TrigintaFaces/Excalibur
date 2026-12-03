@@ -27,4 +27,24 @@ public interface ILeaderProcessingGate : IProcessingGate
 	/// (for example, a single-instance deployment or no leader election configured).
 	/// </value>
 	long? FencingToken { get; }
+
+	/// <summary>
+	/// Gives up the current tenure because a protected resource refused its fencing token as stale, so that
+	/// the next acquisition mints a fresh token.
+	/// </summary>
+	/// <param name="observedHighWater">
+	/// The high-water mark the refusing resource reported, or <see langword="null"/> when it is unknown.
+	/// </param>
+	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+	/// <returns>A task that completes when the tenure has been given up and a new acquisition has been requested.</returns>
+	/// <remarks>
+	/// A leader whose token a resource has refused stays refused for as long as it holds that token: renewing
+	/// the lease keeps the token, and only a new acquisition mints a higher one. Callers invoke this when the
+	/// gate still reports the refused token as current. When <paramref name="observedHighWater"/> is supplied
+	/// and the election can raise its counter, the next acquisition mints above it, so one relinquish is enough
+	/// even when the counter is far behind the resource. Otherwise the next token comes from the election's own
+	/// counter. An implementation with no tenure to give up (a single-instance deployment, a pinned token)
+	/// completes without effect.
+	/// </remarks>
+	ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken);
 }

@@ -163,6 +163,7 @@ public sealed class StreamingBackpressureShould
 
 		public async Task HandleAsync(
 			IAsyncEnumerable<TestBatchDocument> documents,
+			IMessageContext context,
 			CancellationToken cancellationToken)
 		{
 			await foreach (var doc in documents.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -187,6 +188,7 @@ public sealed class StreamingBackpressureShould
 	{
 		public async IAsyncEnumerable<TestDataRow> HandleAsync(
 			TestCsvDocument document,
+			IMessageContext context,
 			[EnumeratorCancellation] CancellationToken cancellationToken)
 		{
 			foreach (var row in document.Rows)

@@ -87,7 +87,7 @@ public interface IKafkaTransportBuilder
 | Pattern | Count | Examples |
 |---------|-------|---------|
 | Fluent builder returning self | ~12 | `IRabbitMQTransportBuilder`, `IKafkaTransportBuilder`, `ICdcBuilder`, `ISagaBuilder` |
-| Sub-builders (nested fluent) | ~8 | `IRabbitMQQueueBuilder`, `IRabbitMQExchangeBuilder`, `IKafkaProducerBuilder` |
+| Sub-builders (nested fluent) | ~8 | `IRabbitMQQueueBuilder`, `IRabbitMQExchangeBuilder`, `KafkaProducerBuilder` |
 | `Action<Options>` only | ~15+ | Various `AddExcalibur*(Action<Options>)` |
 | Returns `IServiceCollection` | ~5 | `AddExcaliburOutbox` |
 | Mapping builders | 3 | `IMessageMappingBuilder`, `IMessageTypeMappingBuilder<T>` |
@@ -96,7 +96,7 @@ public interface IKafkaTransportBuilder
 
 1. **`AddExcaliburOutbox`** returns `IServiceCollection` but has sub-features (DLQ, multi-transport) — should use Pattern 2 with `IOutboxBuilder`.
 
-2. **CDC providers** each have their own builder (`IMongoDbCdcBuilder`, `IFirestoreCdcBuilder`, etc.) — should share a base `ICdcProviderBuilder` interface for common operations.
+2. **CDC providers** each have their own builder (`MongoDbCdcBuilder`, `IFirestoreCdcBuilder`, etc.) — should share a base `ICdcProviderBuilder` interface for common operations.
 
 3. **RabbitMQ** has 5 sub-builders (queue, exchange, binding, dead letter, transport) — correct Pattern 3 but deep nesting may hurt discoverability. Consider consolidating queue+exchange into one builder.
 

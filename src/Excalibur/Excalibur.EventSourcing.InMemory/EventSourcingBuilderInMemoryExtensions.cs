@@ -4,8 +4,10 @@
 using Excalibur.EventSourcing.DependencyInjection;
 
 using Microsoft.Extensions.DependencyInjection;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.InMemory;
 
-namespace Excalibur.EventSourcing.InMemory;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring in-memory event sourcing on <see cref="IEventSourcingBuilder"/>.

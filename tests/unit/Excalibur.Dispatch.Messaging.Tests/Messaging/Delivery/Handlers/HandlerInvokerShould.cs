@@ -38,7 +38,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var message = new TestMessage();
 
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_invoker.InvokeAsync(null!, message, CancellationToken.None));
+			_invoker.InvokeAsync(null!, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	[Fact]
@@ -47,7 +47,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskOnlyHandler();
 
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_invoker.InvokeAsync(handler, null!, CancellationToken.None));
+			_invoker.InvokeAsync(handler, null!, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	#endregion
@@ -60,7 +60,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskOnlyHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeNull();
 	}
@@ -71,7 +71,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskResultHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<int>().ShouldBe(42);
 	}
@@ -82,7 +82,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskStringHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<string>().ShouldBe("hello");
 	}
@@ -93,7 +93,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskBoolTrueHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<bool>().ShouldBeTrue();
 	}
@@ -104,7 +104,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskBoolFalseHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<bool>().ShouldBeFalse();
 	}
@@ -119,7 +119,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new ValueTaskOnlyHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeNull();
 	}
@@ -130,7 +130,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new ValueTaskResultHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<int>().ShouldBe(99);
 	}
@@ -141,7 +141,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new ValueTaskBoolHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		result.ShouldBeOfType<bool>().ShouldBeTrue();
 	}
@@ -152,7 +152,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new BatchResultHandler();
 		var message = new TestMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		_ = result.ShouldBeAssignableTo<IReadOnlyList<IMessageResult>>();
 		var batchResults = (IReadOnlyList<IMessageResult>)result!;
@@ -171,7 +171,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var message = new TestMessage();
 
 		_ = await Should.ThrowAsync<InvalidOperationException>(() =>
-			_invoker.InvokeAsync(handler, message, CancellationToken.None));
+			_invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	[Fact]
@@ -181,7 +181,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var message = new TestMessage();
 
 		var exception = await Should.ThrowAsync<InvalidOperationException>(() =>
-			_invoker.InvokeAsync(handler, message, CancellationToken.None));
+			_invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 
 		exception.Message.ShouldBe("Handler failed");
 	}
@@ -195,7 +195,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		cts.Cancel();
 
 		_ = await Should.ThrowAsync<OperationCanceledException>(() =>
-			_invoker.InvokeAsync(handler, message, cts.Token));
+			_invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), cts.Token));
 	}
 
 	#endregion
@@ -209,11 +209,11 @@ public sealed class HandlerInvokerShould : IDisposable
 		var message = new TestMessage();
 
 		// First call builds the invoker
-		var result1 = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result1 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result1.ShouldBe(42);
 
 		// Second call should use cached invoker (we verify behavior works the same)
-		var result2 = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result2 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result2.ShouldBe(42);
 	}
 
@@ -224,10 +224,10 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler2 = new ValueTaskResultHandler();
 		var message = new TestMessage();
 
-		var result1 = await _invoker.InvokeAsync(handler1, message, CancellationToken.None);
+		var result1 = await _invoker.InvokeAsync(handler1, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result1.ShouldBe(42);
 
-		var result2 = await _invoker.InvokeAsync(handler2, message, CancellationToken.None);
+		var result2 = await _invoker.InvokeAsync(handler2, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result2.ShouldBe(99);
 	}
 
@@ -241,7 +241,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		_ = Interlocked.Exchange(ref s_syntheticPrecompiledInvocations, 0);
 
 		HandlerInvokerRegistry.RegisterInvoker<PrecompiledPathHandler, PrecompiledPathMessage, int>(
-			(handler, message, ct) =>
+			(handler, message, context, ct) =>
 			{
 				_ = Interlocked.Increment(ref s_syntheticPrecompiledInvocations);
 				return Task.FromResult(777);
@@ -250,7 +250,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new PrecompiledPathHandler();
 		var message = new PrecompiledPathMessage();
 
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// The registered invoker (returns 777) should be preferred over
 		// the expression-compiled invoker (which would return 13).

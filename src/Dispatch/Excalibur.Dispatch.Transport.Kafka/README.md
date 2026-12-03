@@ -1,6 +1,6 @@
 # Excalibur.Dispatch.Transport.Kafka
 
-Apache Kafka transport implementation for the Excalibur framework, providing partitioned, distributed event streaming with exactly-once semantics and CloudEvents publishing and decoding.
+Apache Kafka transport implementation for the Excalibur framework, providing partitioned, distributed event streaming with at-least-once delivery and CloudEvents publishing and decoding.
 
 ## Part Of
 
@@ -17,7 +17,7 @@ This package is included in the following metapackages:
 This package provides Apache Kafka integration for Excalibur.Dispatch, enabling:
 
 - **Partitioned Messaging**: Distributed streaming with partitioning and consumer groups
-- **Exactly-Once Semantics**: Idempotent producers and transactional messaging
+- **At-Least-Once Delivery**: A received message can be delivered more than once, so handlers must be idempotent. The idempotent producer and the transactional id are producer-side settings; they do not make handling a received message exactly-once
 - **CloudEvents Support**: Standards-compliant structured event formatting on outbound messages. Inbound messages are decoded automatically. On the send path, registering the bundled encoder is annotated for trimming and ahead-of-time builds (it serializes payloads with reflection-based JSON); supply your own `ICloudEventEncoder<TOutbound>` over a source-generated serializer to avoid the requirement. Inbound decoding is trim-safe and ahead-of-time-safe, attaches the decoded event to the message rather than replacing it, and delivers every message in the batch — a malformed one arrives carrying a decode error instead of a decoded event, never dropped.
 - **Flexible Partitioning**: Multiple strategies including correlation ID, tenant ID, and round-robin
 - **Compression**: Multiple algorithms (Snappy, LZ4, ZSTD, GZIP)
@@ -268,7 +268,7 @@ services.Configure<KafkaCloudEventOptions>(options =>
     // Partitioning strategy
     options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
 
-    // Exactly-once semantics
+    // Producer idempotence (producer-side only; delivery to handlers is at least once)
     options.Producer.EnableIdempotentProducer = true;
     options.Producer.EnableTransactions = false;
     options.Producer.TransactionalId = null;
@@ -663,7 +663,7 @@ services.Configure<KafkaCloudEventOptions>(options =>
     // Partitioning
     options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
 
-    // Exactly-once
+    // Producer idempotence (producer-side only)
     options.Producer.EnableIdempotentProducer = true;
     options.Producer.EnableTransactions = false;
     options.Producer.TransactionalId = null;

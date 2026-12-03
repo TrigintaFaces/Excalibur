@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.Orchestration;
 
@@ -48,6 +51,10 @@ public static class SagaConfiguration
             info.Handles<PaymentFailed>();
             info.Handles<PaymentTimeout>();
         });
+
+        // A second saga, whose steps and compensations are declared by attribute.
+        services.AddSaga<ShipmentBookingSaga, ShipmentBookingState>();
+        SagaRegistry.Register<ShipmentBookingSaga, ShipmentBookingState>(info => info.StartsWith<BookShipment>());
 
         return services;
     }

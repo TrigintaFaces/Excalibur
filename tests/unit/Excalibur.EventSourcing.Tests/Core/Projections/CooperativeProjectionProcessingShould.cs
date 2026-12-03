@@ -297,19 +297,19 @@ public sealed class CooperativeProjectionProcessingShould
 		return registry;
 	}
 
-	private static IReadOnlyList<StoredEvent> Events(GlobalStreamPosition after, int head) =>
+	private static IReadOnlyList<PositionedEvent> Events(GlobalStreamPosition after, int head) =>
 		[.. Enumerable.Range(1, head).Where(position => position > after.Position)
 			.Select(position => new StoredEvent($"event-{position}", "order-1", "Order", "TestOrderPlaced",
-				[1], null, position, DateTimeOffset.UnixEpoch) { GlobalPosition = position })];
+				[1], null, position, DateTimeOffset.UnixEpoch) { GlobalPosition = position }.AtItsPosition())];
 
 	private sealed class Stream(long head,
-		Func<GlobalStreamPosition, int, CancellationToken, ValueTask<IReadOnlyList<StoredEvent>>> read) : IGlobalStreamQuery
+		Func<GlobalStreamPosition, int, CancellationToken, ValueTask<IReadOnlyList<PositionedEvent>>> read) : IGlobalStreamQuery
 	{
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) => ValueTask.FromResult(head);
-		public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
+		public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
 			CancellationToken cancellationToken) =>
 			(await read(position, maxCount, cancellationToken).ConfigureAwait(false)).Take(maxCount).ToArray();
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position,
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position,
 			int maxCount, CancellationToken cancellationToken) => ReadAllAsync(position, maxCount, cancellationToken);
 	}
 

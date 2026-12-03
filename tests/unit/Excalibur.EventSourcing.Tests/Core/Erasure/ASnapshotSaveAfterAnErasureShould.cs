@@ -96,18 +96,10 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 		// The store creates a document because none exists.
 		await _snapshotStore.SaveSnapshotAsync(preErasureSnapshot, CancellationToken.None).ConfigureAwait(false);
 
-		var loaded = await CreateRepository().GetByIdAsync(aggregateId, CancellationToken.None).ConfigureAwait(false);
-
-		// POSITIVE predicate, deliberately. "Not the pre-erasure state" is satisfied by a throw, by a
-		// null and by any half-erased aggregate, so it would pass for reasons unrelated to the defect.
-		// This asserts the loaded aggregate EQUALS the erased sentinel, field for field; and reaching the
-		// assertion at all is the no-throw half, since a throwing load never gets here.
-		_ = loaded.ShouldNotBeNull("a load that returned null would not be this defect -- it is a "
-			+ "never-existed answer, and the arm must not accept it as an erasure");
-
-		Observe(loaded).ShouldBe(
-			ErasedState,
-			"a completed erasure must leave the erased sentinel readable and nothing else");
+		// POSITIVE predicate, deliberately. "Not the pre-erasure state" is satisfied by a null, by a
+		// half-erased aggregate and by any unrelated throw, so it would pass for reasons unrelated to the
+		// defect. This asserts the load is refused with EXACTLY the erased-stream exception.
+		await AssertRefusedAsErasedAsync(CreateRepository(), aggregateId).ConfigureAwait(false);
 	}
 
 	// POSITIVE CONTROL, and it is the one control that cannot be skipped. It proves the snapshot this
@@ -159,16 +151,10 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 			"the erasure rewrites rows in place, so the stream's highest version survives it unchanged");
 		preErasureSnapshot.Version.ShouldBe(3L);
 
-		var repository = CreateRepository(verifyStreamReachesSnapshot: true);
-		var loaded = await repository.GetByIdAsync(aggregateId, CancellationToken.None).ConfigureAwait(false);
-
-		_ = loaded.ShouldNotBeNull(
-			"with the probe on, a detected version hole would throw rather than return -- so reaching a "
-			+ "non-null aggregate here is itself the evidence that the probe did not fire");
-		Observe(loaded).ShouldBe(
-			ErasedState,
-			"with the probe ON -- the only detection path a consumer can switch on -- a completed erasure "
-			+ "must still leave only the erased sentinel readable");
+		// With the probe ON -- the only detection path a consumer can switch on -- a detected version hole
+		// throws a plain InvalidOperationException. The exact-type assertion in the helper is therefore also
+		// the evidence that the probe did not fire: the refusal is the erased-stream one and nothing else.
+		await AssertRefusedAsErasedAsync(CreateRepository(verifyStreamReachesSnapshot: true), aggregateId).ConfigureAwait(false);
 	}
 
 	// LIVENESS. Without this, both arms above are satisfied by a repository that refuses every load and
@@ -176,7 +162,7 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 	// must still return the erased sentinel rather than null or a throw, and the snapshot the other arms
 	// re-save must genuinely have held the subject's personal data.
 	[Fact]
-	public async Task StillReturnTheErasedSentinelWhenNoLateSaveLands()
+	public async Task StillRefuseTheLoadAsErasedWhenNoLateSaveLands()
 	{
 		var aggregateId = Guid.NewGuid().ToString();
 		var preErasureSnapshot = await PersistSubjectAndBuildSnapshotAsync(aggregateId).ConfigureAwait(false);
@@ -188,19 +174,21 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 		await _snapshotStore.SaveSnapshotAsync(preErasureSnapshot, CancellationToken.None).ConfigureAwait(false);
 		(await RunErasureAsync(aggregateId).ConfigureAwait(false)).Success.ShouldBeTrue();
 
-		var loaded = await CreateRepository().GetByIdAsync(aggregateId, CancellationToken.None).ConfigureAwait(false);
-
-		_ = loaded.ShouldNotBeNull("an erased stream returns a defined sentinel, never null");
-		Observe(loaded).ShouldBe(
-			ErasedState,
-			"erasure must be effective in THIS fixture -- if it is not, the resurrection arm is measuring "
-			+ "an erasure that never happened");
+		// Erasure must be effective in THIS fixture -- if it is not, the resurrection arm is measuring an
+		// erasure that never happened.
+		await AssertRefusedAsErasedAsync(CreateRepository(), aggregateId).ConfigureAwait(false);
 	}
 
-	// The erased sentinel, stated once: a fresh aggregate at version 0 holding none of the subject's
-	// data. Every arm compares against this by equality rather than asserting a negation.
-	private static (long Version, string? FullName, string? Email, bool Consent) ErasedState =>
-		(0L, null, null, false);
+	// The erased answer, stated once: the load is refused with exactly ErasedStreamException, whose message
+	// names no aggregate. A null, a returned aggregate of any shape, and any other exception all fail here.
+	private static async Task AssertRefusedAsErasedAsync(
+		EventSourcedRepository<ErasureSubjectAggregate> repository, string aggregateId)
+	{
+		var refusal = await Should.ThrowAsync<ErasedStreamException>(
+			() => repository.GetByIdAsync(aggregateId, CancellationToken.None)).ConfigureAwait(false);
+		refusal.GetType().ShouldBe(typeof(ErasedStreamException));
+		refusal.Message.ShouldNotContain(aggregateId);
+	}
 
 	public void Dispose() => _snapshotStore.Dispose();
 
@@ -293,7 +281,7 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 			{
 				VerifyStreamReachesSnapshot = verifyStreamReachesSnapshot,
 			}),
-			snapshotManager: new SnapshotStoreManager(_snapshotStore, AggregateTypeName));
+			snapshotManager: new SnapshotStoreManager(_snapshotStore, AggregateTypeName), tenantContext: TestTenantContext.SingleTenantDefault);
 	}
 
 	private sealed record SubjectState(string? FullName, string? Email, bool ConsentRecorded);
@@ -314,8 +302,8 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 		public Task SaveSnapshotAsync(string streamId, ISnapshot snapshot, CancellationToken cancellationToken) =>
 			store.SaveSnapshotAsync(snapshot, cancellationToken).AsTask();
 
-		public async Task<ISnapshot?> GetLatestSnapshotAsync(string streamId, CancellationToken cancellationToken) =>
-			await store.GetLatestSnapshotAsync(streamId, aggregateType, cancellationToken).ConfigureAwait(false);
+		public async Task<ISnapshot?> GetLatestSnapshotAsync(string streamId, string requestedType, CancellationToken cancellationToken) =>
+			await store.GetLatestSnapshotAsync(streamId, requestedType, cancellationToken).ConfigureAwait(false);
 
 		public Task<TAggregate> RestoreFromSnapshotAsync<TAggregate>(
 			ISnapshot snapshot,
@@ -328,6 +316,7 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 		}
 	}
 
+	[MessageName("ErasureSubjectAggregate")]
 	internal sealed class ErasureSubjectAggregate : AggregateRoot
 	{
 		public ErasureSubjectAggregate()

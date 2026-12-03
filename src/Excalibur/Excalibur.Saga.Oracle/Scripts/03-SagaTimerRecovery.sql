@@ -1,7 +1,8 @@
 -- Oracle ordinary timer receiver v1. STATE metadata is separate script02.
 -- Defaults DISPATCH.SAGATIMEOUTS; adapt ALL owner/table occurrences for a configured direct payload table.
 -- No runtime DDL. DDL implicitly commits; runtime refuses partial schema. Preserve compact authority
--- after payload retirement/state purge. No TTL/global quota/automatic eviction.
+-- after payload retirement/state purge. No TTL/global quota/automatic eviction; authority the recovery fence
+-- dominates (cancelled or consumed timers of earlier batches) is pruned as batches apply.
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
     n NUMBER;
@@ -18,6 +19,14 @@ DECLARE
         SELECT COUNT(*) INTO n FROM ALL_TAB_COLUMNS WHERE OWNER='DISPATCH' AND TABLE_NAME='SAGATIMEOUTS' AND COLUMN_NAME=p_name;
         IF n=0 THEN
             BEGIN EXECUTE IMMEDIATE 'ALTER TABLE DISPATCH.SAGATIMEOUTS ADD ('||p_name||' '||p_type||')';
+            EXCEPTION WHEN OTHERS THEN IF SQLCODE<>-1430 THEN RAISE; END IF; END;
+        END IF;
+    END;
+    PROCEDURE ensure_scope_column(p_name VARCHAR2,p_type VARCHAR2) IS
+    BEGIN
+        SELECT COUNT(*) INTO n FROM ALL_TAB_COLUMNS WHERE OWNER='DISPATCH' AND TABLE_NAME='SAGATIMERRECOVERYSCOPES' AND COLUMN_NAME=p_name;
+        IF n=0 THEN
+            BEGIN EXECUTE IMMEDIATE 'ALTER TABLE DISPATCH.SAGATIMERRECOVERYSCOPES ADD ('||p_name||' '||p_type||')';
             EXCEPTION WHEN OTHERS THEN IF SQLCODE<>-1430 THEN RAISE; END IF; END;
         END IF;
     END;
@@ -59,6 +68,11 @@ CONSTRAINT CK_STRR_ID CHECK((ActionKind=3 AND IdBytes IS NULL) OR (ActionKind IN
     ensure_column('OWNEDGENERATION','NUMBER(19) NULL');
     ensure_column('OWNEDSTATETYPE','NVARCHAR2(500) NULL');
     ensure_column('RECOVERYSAGAGUID','RAW(16) NULL');
+    -- Pruning state: each applied batch removes authority the recovery fence dominates and records how far it
+    -- pruned. Re-running this script adds the columns to an existing schema; the receiver refuses until they exist.
+    ensure_scope_column('PRUNEDTHROUGH','NUMBER(19) DEFAULT 0 NOT NULL');
+    ensure_scope_column('RETIREDINCARNATIONID','RAW(16) NULL');
+    ensure_scope_column('RETIREDTOKEN','RAW(16) NULL');
     ensure_index('UX_STRI_TRACKED',q'[CREATE UNIQUE INDEX DISPATCH.UX_STRI_TRACKED ON DISPATCH.SAGATIMERRECOVERYTIMERS(CASE WHEN Tracked=1 THEN TargetId ELSE NULL END,CASE WHEN Tracked=1 THEN IdKey ELSE NULL END)]');
     ensure_index('IX_STRT_DOMAIN',q'[CREATE INDEX DISPATCH.IX_STRT_DOMAIN ON DISPATCH.SAGATIMEOUTS(TenantId,RecoverySagaGuid)]');
     BEGIN

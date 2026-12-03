@@ -18,6 +18,14 @@ namespace Excalibur.EventSourcing.TieredStorage;
 /// </remarks>
 internal sealed class ColdArchiveMigrationBaseline
 {
+	/// <summary>Checks validated JSON archives without constructing unselected stored events.</summary>
+	internal static void VerifyPreservedBy(ColdArchiveRangeDecoder.ValidatedArchive source,
+		ColdArchiveRangeDecoder.ValidatedArchive destination, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(source);
+		source.VerifyPreservedBy(destination, cancellationToken);
+	}
+
 	private readonly KeyedTenantPartition _tenant;
 	private readonly string _aggregateId;
 	private readonly string _aggregateType;
@@ -86,7 +94,8 @@ internal sealed class ColdArchiveMigrationBaseline
 		&& string.Equals(left.EventType, right.EventType, StringComparison.Ordinal)
 		&& string.Equals(left.TenantId, right.TenantId, StringComparison.Ordinal)
 		&& left.Version == right.Version
-		&& left.GlobalPosition == right.GlobalPosition
+		// An absent position and the older 0 encoding are the same statement: no position was allocated.
+		&& (left.GlobalPosition is null or 0 ? right.GlobalPosition is null or 0 : left.GlobalPosition == right.GlobalPosition)
 		&& left.Timestamp.EqualsExact(right.Timestamp)
 		&& SameArchiveTime(left.ArchivedAt, right.ArchivedAt)
 		&& SameBytes(left.EventData, right.EventData)

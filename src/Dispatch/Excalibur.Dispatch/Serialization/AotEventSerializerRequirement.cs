@@ -2,17 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-using Excalibur.Dispatch.Options.Configuration;
-
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 
 namespace Excalibur.Dispatch.Serialization;
 
 /// <summary>
 /// Registers the requirement that an application without runtime code generation supply its own event
-/// serializer, and makes a composition that does not supply one fail at startup.
+/// serializer before anything uses one.
 /// </summary>
 /// <remarks>
 /// There is no ahead-of-time default event serializer, and there cannot be one: the source-generated
@@ -20,6 +17,12 @@ namespace Excalibur.Dispatch.Serialization;
 /// assembly over the consumer's own event types, which the framework cannot synthesize. The reflection
 /// based default is therefore not registered where reflection cannot run, and this type replaces it with
 /// a deterministic failure that names the call which fixes it.
+/// <para>
+/// Dispatching messages does not use an event serializer, so a composition that never resolves one starts
+/// and runs without registering one. The packages that do need one -- event sourcing, for example -- resolve
+/// it in their own startup validation, so a composition that uses them without registering a serializer
+/// still fails when the host starts, with this message, rather than at the first append.
+/// </para>
 /// </remarks>
 internal static class AotEventSerializerRequirement
 {
@@ -35,7 +38,7 @@ internal static class AotEventSerializerRequirement
 		+ "services.AddAotEventSerializer(MyJsonContext.Default).";
 
 	/// <summary>
-	/// Registers the failing placeholder and the startup validation that reports it.
+	/// Registers the failing placeholder.
 	/// </summary>
 	/// <param name="services"> The service collection. </param>
 	internal static void Register(IServiceCollection services)
@@ -46,23 +49,5 @@ internal static class AotEventSerializerRequirement
 		// TryAdd, not Add: AddAotEventSerializer replaces the IEventSerializer descriptor and may run
 		// either side of this call. Whichever order the consumer writes, their registration survives.
 		services.TryAdd(placeholder);
-
-		// The placeholder only throws once something resolves the serializer, which is later than the
-		// composition root and later than it needs to be. Validating at startup rejects the composition
-		// itself, before a message is handled.
-		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DispatchOptions>>(
-			new PlaceholderStillRegistered(services, placeholder)));
-		_ = services.AddOptions<DispatchOptions>().ValidateOnStart();
-	}
-
-	/// <summary>
-	/// Fails validation while the failing placeholder is still the registered event serializer -- that is,
-	/// while the consumer has not registered one of their own.
-	/// </summary>
-	private sealed class PlaceholderStillRegistered(IServiceCollection services, ServiceDescriptor placeholder)
-		: IValidateOptions<DispatchOptions>
-	{
-		public ValidateOptionsResult Validate(string? name, DispatchOptions options) =>
-			services.Contains(placeholder) ? ValidateOptionsResult.Fail(Message) : ValidateOptionsResult.Success;
 	}
 }

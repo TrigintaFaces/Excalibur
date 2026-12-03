@@ -412,30 +412,30 @@ public sealed class HandlerActivatorShould
 
 	public sealed class TestActivationHandler : IActionHandler<TestActivationCommand>
 	{
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class HandlerWithContextProperty : IActionHandler<TestActivationCommand>
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class HandlerWithoutContextProperty : IActionHandler<TestActivationCommand>
 	{
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class HandlerWithReadOnlyContextProperty : IActionHandler<TestActivationCommand>
 	{
 		public IMessageContext? Context { get; }
 
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class HandlerWithMultipleContextProperties : IActionHandler<TestActivationCommand>
@@ -443,19 +443,19 @@ public sealed class HandlerActivatorShould
 		public IMessageContext? Context { get; set; }
 		public IMessageContext? AnotherContext { get; set; }
 
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
-			=> Task.CompletedTask;
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.CompletedTask;
 	}
 
 	public sealed class HandlerWithStaticContextProperty : IActionHandler<TestActivationCommand>
 	{
 		public static IMessageContext? CapturedContext { get; private set; }
 
-		public Task HandleAsync(TestActivationCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestActivationCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

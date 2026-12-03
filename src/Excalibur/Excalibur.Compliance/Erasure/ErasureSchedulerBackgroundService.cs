@@ -318,7 +318,7 @@ internal sealed partial class ErasureSchedulerBackgroundService : BackgroundServ
 						result.KeysDeleted,
 						result.RecordsAffected);
 			}
-			else if (result.Outcome == ErasureExecutionOutcome.Refused)
+			else if (result.Outcome is ErasureExecutionOutcome.Refused or ErasureExecutionOutcome.Superseded)
 			{
 				// A REFUSAL IS NOT A FAULT, so it must not spend this request's fault budget. The executor
 				// declined and destroyed nothing -- a legal hold deferring the erasure, another executor
@@ -330,6 +330,9 @@ internal sealed partial class ErasureSchedulerBackgroundService : BackgroundServ
 				// The request is left exactly as the executor left it, so whatever re-enumerates that
 				// state picks it up -- a still-Scheduled request on the next poll, a deferred one through
 				// the hold re-evaluation pass.
+				//
+				// A SUPERSEDED RUN IS HANDLED THE SAME WAY, for the same reason: another instance holds the
+				// request, so there is no fault here to count and nothing this instance may write to it.
 				_ = _retryAttempts.TryRemove(request.RequestId, out _);
 				LogErasureSchedulerRequestRefused(request.RequestId, result.ErrorMessage);
 			}
@@ -388,6 +391,22 @@ internal sealed partial class ErasureSchedulerBackgroundService : BackgroundServ
 		{
 			_ = _retryAttempts.TryRemove(request.RequestId, out _);
 			LogErasureDeferredByLegalHold(request.RequestId);
+			return;
+		}
+
+		// THE SAME TREATMENT, FOR A MECHANICAL DEFERRAL RATHER THAN A LEGAL ONE. The executing instance's
+		// retention view is behind the deployment's, so it destroyed nothing. That is not a fault and must
+		// not spend the fault budget: routing it into the failure path would, at exhaustion, write a
+		// terminal Failed that nothing enumerates -- converting a correct withholding into a permanent
+		// non-erasure, which is the trap the branch above exists to avoid.
+		//
+		// Left standing deliberately, because standing is what makes it discoverable: the state is
+		// durable and self-describing, so a re-evaluation pass finds it once the deploy converges, and an
+		// operator listing pending erasures sees a stalled rollout rather than silence.
+		if (current?.Status is ErasureRequestStatus.AwaitingRetentionConvergence)
+		{
+			_ = _retryAttempts.TryRemove(request.RequestId, out _);
+			LogErasureAwaitingRetentionConvergence(request.RequestId);
 			return;
 		}
 
@@ -583,6 +602,16 @@ internal sealed partial class ErasureSchedulerBackgroundService : BackgroundServ
 			"Erasure request {RequestId} is deferred by an active legal hold. This is lawful and is NOT a failure: the deferral is left standing rather than retried or marked failed, and the request becomes executable again once no hold blocks it")]
 	private partial void LogErasureDeferredByLegalHold(Guid requestId);
 
+	/// <summary>Records that an erasure is waiting for the deployment's retention views to converge.</summary>
+	[LoggerMessage(
+		EventId = 92740,
+		Level = LogLevel.Warning,
+		Message = "Erasure request {RequestId} is awaiting retention convergence: this instance's view of "
+			+ "the deployment's retention declarations is behind the recorded one, so it destroyed nothing. "
+			+ "A deploy that adds a retention produces this state transiently; one that persists is a "
+			+ "stalled rollout and the erasure obligation is still outstanding.")]
+	private partial void LogErasureAwaitingRetentionConvergence(Guid requestId);
+
 	[LoggerMessage(
 			ComplianceEventId.ErasureSchedulerRetrying,
 			LogLevel.Information,
@@ -634,13 +663,53 @@ internal sealed partial class ErasureSchedulerBackgroundService : BackgroundServ
 
 internal static class ErasureRequestTenantScope
 {
+	/// <summary>
+	/// Enters the tenant scope an erasure request was filed under, refusing a request that does not record
+	/// one.
+	/// </summary>
+	/// <param name="request">The recorded erasure request.</param>
+	/// <returns>A scope that restores the previous ambient tenant identity when disposed.</returns>
+	/// <exception cref="ArgumentException">
+	/// The request records no tenant identity, or records a blank one.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// <b>An absent tenant identity is REFUSED rather than defaulted, and that is the whole of this
+	/// method.</b> It previously substituted <c>TenantScope.UntenantedSentinel</c> for a null, which turned
+	/// "we never recorded whose data this is" into "this data belongs to nobody" -- two different facts
+	/// with the same representation.
+	/// </para>
+	/// <para>
+	/// <b>There is no legitimate null here, which is why refusing costs nothing.</b>
+	/// <see cref="ErasureStatus.TenantId"/> is documented as the exact ambient term the write path
+	/// encrypted under, and a single-tenant deployment files as <c>TenantDefaults.DefaultTenantId</c> --
+	/// a real tenant identity, not a reserved marker. So a single-tenant host already records a value, and
+	/// a null means the identity was never captured.
+	/// </para>
+	/// <para>
+	/// <b>And the substitution was in the direction that destroys data.</b> Key handles are derived from
+	/// this identity. Deriving them from a reserved marker, for a request whose real owner is unknown,
+	/// means destroying keys under an identity that is not the one the data was encrypted under -- while
+	/// the run reports success, because nothing downstream can tell a substituted scope from a recorded
+	/// one. Refusing surfaces the gap to an operator who can still answer it; defaulting spends the one
+	/// irreversible operation in this subsystem on a guess.
+	/// </para>
+	/// </remarks>
 	public static IDisposable Begin(ErasureStatus request)
 	{
+		ArgumentNullException.ThrowIfNull(request);
+
 		var tenantId = request.TenantId;
-		if (tenantId is not null && string.IsNullOrWhiteSpace(tenantId))
+		if (string.IsNullOrWhiteSpace(tenantId))
 		{
-			throw new ArgumentException("A recorded erasure tenant identity cannot be blank.", nameof(request));
+			throw new ArgumentException(
+				"An erasure request must record the tenant identity it was filed under; this one records "
+				+ "none. Key handles are derived from that identity, so there is nothing safe to assume: a "
+				+ "single-tenant host files as the default tenant identity, which is a real identity, so an "
+				+ "absent value means it was never captured rather than that the data is untenanted.",
+				nameof(request));
 		}
-		return TenantContextHolder.BeginScope(tenantId ?? TenantScope.UntenantedSentinel);
+
+		return TenantContextHolder.BeginScope(tenantId);
 	}
 }

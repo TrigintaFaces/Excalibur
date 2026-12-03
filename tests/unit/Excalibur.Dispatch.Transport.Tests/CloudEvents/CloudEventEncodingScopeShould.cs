@@ -70,12 +70,33 @@ public sealed class CloudEventEncodingScopeShould
     /// CloudEvents types in the package, against a control of seven in Kafka -- so nothing is displaced.
     /// A transport WITH its own binding must not be added here without answering that question first.
     /// </para>
+    /// <para>
+    /// <b>Kafka, RabbitMQ, Google Pub/Sub, Azure Service Bus and AWS SQS joined, and the question was
+    /// answered per transport.</b> Each ships a protocol binding, but on its message-bus path, not on the
+    /// keyed <see cref="ITransportSender"/>: none of those five sender classes mentions CloudEvents at
+    /// all (zero occurrences each, against a control of eighteen in the MQTT sender), so there is no
+    /// binding on this path for the shared encoder to override. What was there instead was a property
+    /// loop that published the attached event's CLR type name as a header.
+    /// <c>CloudEventSendPathEncodingShould</c> binds the emitted shape for each one.
+    /// </para>
+    /// <para>
+    /// <b>MQTT joined conditionally.</b> Its sender DOES carry a binding, used when the MQTT CloudEvents
+    /// encoder is registered, and in that case the registration leaves the sender unwrapped so the
+    /// binding is not overridden. The shared encoder is applied only when no MQTT encoder is registered,
+    /// which is the one configuration where the sender had nothing to consume the attached event.
+    /// </para>
     /// </remarks>
     private static readonly string[] RuledEncodingTransports =
     [
+        "Excalibur.Dispatch.Transport.AwsSqs",
+        "Excalibur.Dispatch.Transport.AzureServiceBus",
+        "Excalibur.Dispatch.Transport.GooglePubSub",
         "Excalibur.Dispatch.Transport.Grpc",
         "Excalibur.Dispatch.Transport.IbmMq",
+        "Excalibur.Dispatch.Transport.Kafka",
+        "Excalibur.Dispatch.Transport.Mqtt",
         "Excalibur.Dispatch.Transport.Pulsar",
+        "Excalibur.Dispatch.Transport.RabbitMQ",
     ];
 
     /// <summary>One type per transport package, used only to force its assembly to load.</summary>
@@ -143,7 +164,9 @@ public sealed class CloudEventEncodingScopeShould
 
         var sender = provider.GetRequiredKeyedService<ITransportSender>("scope");
 
-        _ = sender.ShouldBeOfType<Decorators.CloudEventEncodingTransportSender>(
+        // The outermost decorator applies payload protection; the encoding decorator sits beneath it in the chain
+        // every send goes through.
+        _ = sender.GetService(typeof(Decorators.CloudEventEncodingTransportSender)).ShouldNotBeNull(
             "gRPC is in the ruled encoding scope, so the sender a consumer resolves must be wrapped. An "
             + "unwrapped sender ships the caller's raw body with no CloudEvents framing - silently, and "
             + "indistinguishably from a message that never carried an event.");

@@ -33,6 +33,18 @@ Where:
 
 ## Complete Meter Catalog
 
+The **meter name string** is the contract. Pass it as a literal when you register a subscription or
+write a filtering rule.
+
+The `Constants Class` column records where each name is declared in the source, for readers working in
+the code. Most of those classes are internal implementation details and cannot be referenced from a
+consumer project — `DispatchTelemetryConstants`, `StreamingHandlerTelemetryConstants`,
+`TransportTelemetryConstants`, `GooglePubSubTelemetryConstants`,
+`ContextObservabilityTelemetryConstants`, `ErasureTelemetryConstants`, `CdcTelemetryConstants`,
+`AuditTelemetryConstants` and `LeaderElectionTelemetryConstants` are all internal. Two are public and
+supported: `TransportMeter.MeterName` and `EventSourcingMeters.EventStore` /
+`EventSourcingMeters.SnapshotStore`.
+
 ### Dispatch Domain
 
 | Meter Name | Package | Constants Class |
@@ -112,25 +124,44 @@ Transport-specific activity sources follow `Excalibur.Dispatch.Transport.{Transp
 
 ## Metric Instrument Naming
 
-Individual metric instruments (counters, histograms, gauges) follow a lower-case dot-separated convention:
+Individual metric instruments (counters, histograms, gauges) are lower-case, with dots between
+segments and `snake_case` within a segment:
 
 ```
 {prefix}.{component}.{measurement}
 ```
+
+Two things the shape above does not show, both visible in the names themselves:
+
+- **`snake_case` is used inside a segment**, so a multi-word segment is not split with a dot:
+  `dispatch.circuit_breaker.transitions`, `dispatch.transport.errors_total`,
+  `dispatch.transport.messages.dead_lettered`.
+- **The segment count varies.** Three is common, but four is too
+  (`dispatch.transport.messages.acknowledged`), so do not treat `{prefix}.{component}.{measurement}`
+  as a fixed arity.
 
 ### Prefix Patterns
 
 | Prefix | Used By | Example |
 |--------|---------|---------|
 | `dispatch.messages.*` | Core dispatch | `dispatch.messages.processed` |
-| `dispatch.transport.*` | Transport layer | `dispatch.transport.messages.sent` |
-| `dispatch.circuitbreaker.*` | Circuit breaker | `dispatch.circuitbreaker.state_changes` |
-| `dispatch.leaderelection.*` | Leader election | `dispatch.leaderelection.acquisitions` |
-| `excalibur.streaming.*` | Streaming handlers | `excalibur.streaming.documents.processed` |
+| `dispatch.transport.*` | Transport layer | `dispatch.transport.messages.acknowledged` |
+| `dispatch.circuit_breaker.*` | Circuit breaker | `dispatch.circuit_breaker.transitions` |
+| `dispatch.streaming.*` | Streaming handlers | `dispatch.streaming.documents.processed` |
+| `dispatch.erasure.*` | GDPR erasure | `dispatch.erasure.requests.submitted` |
+| `excalibur.leaderelection.*` | Leader election | `excalibur.leaderelection.acquisitions` |
 | `excalibur.cdc.*` | CDC processing | `excalibur.cdc.events.processed` |
 | `excalibur.audit.*` | Audit logging | `excalibur.audit.events.recorded` |
-| `excalibur.erasure.*` | GDPR erasure | `excalibur.erasure.requests.submitted` |
 | `excalibur.eventsourcing.*` | Event sourcing | `excalibur.eventsourcing.eventstore.operations` |
+
+**Transport send, receive and duration instruments are the exception.** They carry
+[OpenTelemetry messaging semantic-convention](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-metrics/)
+names rather than a `dispatch.`-prefixed one, because conformant consumers expect the standard names:
+`messaging.client.sent.messages`, `messaging.client.consumed.messages` and
+`messaging.process.duration`. There is no `dispatch.transport.messages.sent` or
+`dispatch.transport.messages.received`. The `dispatch.transport.*` prefix covers the instruments that
+have no semantic-convention equivalent, such as `dispatch.transport.errors_total` and
+`dispatch.transport.messages.dead_lettered`.
 
 ### Tag Naming
 
@@ -188,8 +219,10 @@ The following meters use ad-hoc string literals instead of shared constants clas
 
 Additionally, some metric instrument name prefixes are inconsistent:
 - Core dispatch uses `dispatch.*` prefix (e.g., `dispatch.messages.processed`)
-- Streaming uses `excalibur.streaming.*` prefix (e.g., `excalibur.streaming.documents.processed`)
-- CDC/audit/erasure use `excalibur.*` prefix (e.g., `excalibur.cdc.events.processed`)
+- CDC and audit use the `excalibur.*` prefix (e.g., `excalibur.cdc.events.processed`)
+- The prefix does not follow the package boundary in either direction: leader election lives in
+  `Excalibur.LeaderElection` and uses `excalibur.leaderelection.*`, while GDPR erasure lives in
+  `Excalibur.Compliance` and uses `dispatch.erasure.*`
 
 The recommended pattern for new instruments is `excalibur.{component}.{measurement}`.
 

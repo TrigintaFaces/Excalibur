@@ -124,4 +124,78 @@ public sealed class MessageMetadataShould
 		modified.CorrelationId.ShouldBe("b");
 		original.MessageId.ShouldBe("a");
 	}
+
+	/// <summary>
+	/// THE PROPERTY THAT MATTERS: the same message identity always yields the same metadata identity.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <c>CreateDefault</c> used to take no parameters and mint a GUID for both the message id and the
+	/// correlation id. Deduplication keys on the message identity, and what it needs is a property of the
+	/// VALUE -- invariance across deliveries -- not a property of the write. A minted value satisfies
+	/// "somebody set this" and fails "the same message presents the same value", so a redelivery arrived
+	/// under a fresh key, no duplicate was recognised, the handler ran twice and the dispatch reported
+	/// success. Nothing downstream could learn otherwise.
+	/// </para>
+	/// <para>
+	/// This arm asserts INVARIANCE rather than non-emptiness, because non-emptiness is exactly what the
+	/// minting version satisfied. Restore the mint and this reddens; a blank-check arm would not.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void CreateDefaultYieldTheSameIdentityForTheSameMessage()
+	{
+		var first = Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault("order-42");
+		var second = Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault("order-42");
+
+		first.MessageId.ShouldBe(
+			second.MessageId,
+			"two deliveries of one message must present the same identity, or deduplication cannot "
+			+ "recognise the second as a duplicate. A minted identity passes every non-emptiness check and "
+			+ "fails this one, which is the whole defect.");
+		first.MessageId.ShouldBe("order-42", "the caller's identity must be used verbatim, not derived.");
+	}
+
+	/// <summary>
+	/// A blank identity is refused rather than defaulted, because a blank cannot be told from an absent one.
+	/// </summary>
+	[Fact]
+	public void CreateDefaultRefuseABlankIdentity()
+	{
+		_ = Should.Throw<ArgumentException>(() => Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault(null!));
+		_ = Should.Throw<ArgumentException>(() => Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault(""));
+		_ = Should.Throw<ArgumentException>(() => Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault("   "));
+	}
+
+	/// <summary>
+	/// LIVENESS: the correlation scope still defaults to the message's own identity.
+	/// </summary>
+	/// <remarks>
+	/// The aliasing was never the defect -- a message that originates work is the root of its own trace,
+	/// which is what W3C trace context does too. What was wrong is that the shared value was INVENTED, so
+	/// the two fields were indistinguishable from each other AND from a single delivery. Rooted at a real
+	/// identity the aliasing is meaningful, so this arm keeps it rather than letting a fix remove it.
+	/// </remarks>
+	[Fact]
+	public void CreateDefaultRootTheCorrelationScopeAtTheMessageWhenNoneIsGiven() =>
+		Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault("order-42").CorrelationId.ShouldBe(
+			"order-42",
+			"a message that originates work is the root of its own correlation scope. Defaulting it to the "
+			+ "message identity is correct once that identity is real.");
+
+	/// <summary>
+	/// LIVENESS: an explicit correlation scope is honoured, so a message joining an existing trace can.
+	/// </summary>
+	[Fact]
+	public void CreateDefaultHonourAnExplicitCorrelationScope()
+	{
+		var metadata = Excalibur.Dispatch.Metadata.MessageMetadata.CreateDefault("order-42", "checkout-session-7");
+
+		metadata.CorrelationId.ShouldBe(
+			"checkout-session-7",
+			"a message that joins an existing trace must be able to say so, or the override is inert and "
+			+ "the parameter is decoration.");
+		metadata.MessageId.ShouldBe(
+			"order-42", "and the correlation scope must not overwrite the message's own identity.");
+	}
 }

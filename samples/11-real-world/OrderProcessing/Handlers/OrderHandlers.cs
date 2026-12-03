@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -27,7 +28,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"  [CreateOrderHandler] Creating order {action.OrderId.ToString()[..8]}");
 
@@ -56,7 +57,7 @@ public sealed class CancelOrderHandler : IActionHandler<CancelOrderCommand>
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(CancelOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(CancelOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"  [CancelOrderHandler] Cancelling order {action.OrderId.ToString()[..8]}");
 
@@ -82,7 +83,7 @@ public sealed class ConfirmDeliveryHandler : IActionHandler<ConfirmDeliveryComma
 		_repository = repository ?? throw new ArgumentNullException(nameof(repository));
 	}
 
-	public async Task HandleAsync(ConfirmDeliveryCommand action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(ConfirmDeliveryCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"  [ConfirmDeliveryHandler] Confirming delivery for order {action.OrderId.ToString()[..8]}");
 

@@ -20,12 +20,10 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This store is the clearest case in the set, and it is worth saying why rather than leaving it to look
-/// like the others. The whole append is ONE Lua script evaluation, which Redis runs atomically on the
-/// server. So once the script has been dispatched there are exactly two possibilities — it ran, or it did
-/// not — and a lost reply cannot distinguish them. There is no partial state for a probe to measure, so
-/// <see cref="AppendOutcome.Unknown"/> is not a fallback here: it is the precise answer, and the dispatch
-/// guard alone is sufficient for this store to be honest.
+/// These cases lose the reply before or after a complete Lua script evaluation. Both must report
+/// <see cref="AppendOutcome.Unknown"/>. Redis script isolation does not roll back earlier writes after
+/// a runtime error, so these cases do not establish all-or-nothing behavior for intermediate script
+/// failures. Unknown covers those unproven effects too; it must never be interpreted as rollback.
 /// </para>
 /// </remarks>
 [Collection(RedisEventStoreTestCollection.CollectionName)]

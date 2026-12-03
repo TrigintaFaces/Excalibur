@@ -4,7 +4,7 @@
 namespace Excalibur.Compliance;
 
 /// <summary>
-/// What an erasure execution attempt actually did — which is five distinguishable outcomes, not two.
+/// What an erasure execution attempt actually did — which is six distinguishable outcomes, not two.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -85,4 +85,24 @@ public enum ErasureExecutionOutcome
 	/// The erasure was attempted and failed. Retrying it is the appropriate response.
 	/// </summary>
 	Failed = 5,
+
+	/// <summary>
+	/// This executor lost custody of the request to another instance while it was running, and stopped.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>Not a refusal, because destruction may already have happened,</b> and not a failure, because
+	/// nothing the executor attempted failed. Keys it destroyed and recorded before the loss are on the
+	/// request's record and counted on the result; the instance holding the request now finishes it and
+	/// records the outcome.
+	/// </para>
+	/// <para>
+	/// <b>At most one call to the key provider can follow the loss.</b> The executor learns it was
+	/// superseded when a write to the store is refused, and those writes sit on either side of each
+	/// destruction, so a claim lost between a key's staged decision and its destruction still lets that
+	/// one destruction through. The message says when that happened. Do not retry from here and do not
+	/// spend a fault budget on it: the request belongs to somebody else.
+	/// </para>
+	/// </remarks>
+	Superseded = 6,
 }

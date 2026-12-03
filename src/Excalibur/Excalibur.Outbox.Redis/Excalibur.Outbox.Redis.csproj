@@ -6,6 +6,7 @@
     <Description>Redis implementation of the outbox pattern for Excalibur.</Description>
     <PackageTags>excalibur;outbox;messaging;redis</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.Redis.Tests" />

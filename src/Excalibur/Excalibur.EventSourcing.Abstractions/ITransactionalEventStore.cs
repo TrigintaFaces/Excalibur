@@ -75,7 +75,7 @@ public interface ITransactionalEventStore : IEventStore
 	/// </remarks>
 	/// <param name="aggregateId">The aggregate identifier.</param>
 	/// <param name="aggregateType">The aggregate type name.</param>
-	/// <param name="events">The events to append.</param>
+	/// <param name="events">The serialized events to append, persisted exactly as given.</param>
 	/// <param name="expectedVersion">The expected current version (-1 for a new aggregate).</param>
 	/// <param name="stageOutbox">
 	/// A callback that stages outbox messages on the supplied transaction. It is invoked only when
@@ -87,7 +87,7 @@ public interface ITransactionalEventStore : IEventStore
 	ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 		CancellationToken cancellationToken);

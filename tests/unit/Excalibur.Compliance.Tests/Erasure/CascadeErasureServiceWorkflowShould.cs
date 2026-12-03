@@ -39,6 +39,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 10, // Deep enough that without cycle detection it would hang
 		};
@@ -66,6 +67,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 1, // Only go 1 level deep from root
 		};
@@ -98,6 +100,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 3,
 		};
@@ -125,6 +128,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 2,
 			DryRun = true,
@@ -161,6 +165,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 3,
 		};
@@ -183,6 +188,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 2,
 		};
@@ -208,6 +214,7 @@ public sealed class CascadeErasureServiceWorkflowShould
 
 		var options = new CascadeErasureOptions
 		{
+			RelatedSubjectLegalBasis = ErasureLegalBasis.DataNoLongerNecessary,
 			IncludeRelatedRecords = true,
 			RelationshipDepth = 2,
 		};

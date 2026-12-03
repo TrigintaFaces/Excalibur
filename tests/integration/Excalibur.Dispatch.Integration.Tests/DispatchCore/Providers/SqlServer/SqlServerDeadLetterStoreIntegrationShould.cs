@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Data.SqlServer;
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
+using Excalibur.Dispatch.Integration.Tests.DispatchCore.DeadLetter;
 using System.Diagnostics.CodeAnalysis;
 
 using Dapper;
@@ -28,6 +31,7 @@ namespace Excalibur.Dispatch.Integration.Tests.DispatchCore.Providers.SqlServer;
 [Collection(ContainerCollections.SqlServer)]
 [Trait(TraitNames.Component, TestComponents.Data)]
 [Trait("Database", "SqlServer")]
+[Trait("Pattern", "STORE")]
 [SuppressMessage("Design", "CA1506", Justification = "Integration test requires multiple dependencies for proper setup")]
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait(TraitNames.Component, TestComponents.Core)]
@@ -295,7 +299,83 @@ public sealed class SqlServerDeadLetterStoreIntegrationShould : IntegrationTestB
 		loaded.Properties["AnotherKey"].ShouldBe("AnotherValue");
 	}
 
-	private SqlServerDeadLetterStore CreateDeadLetterStore()
+    [Theory]
+    [InlineData("tenant", "tenant ")]
+    [InlineData("tenant ", "tenant")]
+    [InlineData(null, "__untenanted__ ")]
+    [InlineData("__untenanted__ ", null)]
+    public async Task ConfineEveryOperationToExactTenant(string? firstTenant, string? secondTenant)
+    {
+        await InitializeDeadLetterTableAsync();
+        await ClearAllMessagesAsync();
+        var ct = TestCancellationToken;
+
+        // Exactly one side of each row is padded. A padded identifier is refused at every door that
+        // authors a tenant identity, so that side cannot be a caller: its row is stored under a staging
+        // tenant and re-stamped with the raw client, and every operation is made as the unpadded tenant.
+        var (plainTenant, paddedTenant) = RawTenantRows.IsPadded(firstTenant) ? (secondTenant, firstTenant!) : (firstTenant, secondTenant!);
+        RawTenantRows.IsPadded(paddedTenant).ShouldBeTrue();
+        RawTenantRows.IsPadded(plainTenant).ShouldBeFalse();
+        await Should.ThrowAsync<ArgumentException>(() => CreateDeadLetterStore(paddedTenant).GetCountAsync(ct));
+
+        const string table = "[dbo].[DeadLetterMessages]";
+        var plain = CreateDeadLetterStore(plainTenant);
+        var stagingTenant = RawTenantRows.NewStagingTenant();
+        var original = CreateTestDeadLetterMessage();
+        original.MessageBody = "padded-tenant-body";
+        original.MovedToDeadLetterAt = DateTimeOffset.UtcNow.AddDays(-60);
+        await CreateDeadLetterStore(stagingTenant).StoreAsync(original, ct);
+        (await RawTenantRows.RestampAsync(_sqlFixture.ConnectionString, table, stagingTenant, paddedTenant, ct)).ShouldBe(1);
+
+        Task<int> PaddedRowsAsync(bool replayed) => RawTenantRows.CountExactAsync(
+            _sqlFixture.ConnectionString, table, paddedTenant,
+            "MessageId = @MessageId AND MessageBody = 'padded-tenant-body' AND IsReplayed = @IsReplayed",
+            new { original.MessageId, IsReplayed = replayed }, ct);
+        async Task SetPaddedReplayedAsync(bool replayed)
+        {
+            await using var connection = new SqlConnection(_sqlFixture.ConnectionString);
+            await connection.OpenAsync(ct);
+            (await connection.ExecuteAsync(
+                $"UPDATE {table} SET IsReplayed = @IsReplayed WHERE MessageId = @MessageId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId)",
+                new { original.MessageId, IsReplayed = replayed, TenantId = paddedTenant })).ShouldBe(1);
+        }
+
+        // A foreign-only row must not count as present, even in the replay verdict's second query.
+        (await plain.GetByIdAsync(original.MessageId, ct)).ShouldBeNull();
+        (await plain.GetMessagesAsync(new DeadLetterFilter(), ct)).ShouldBeEmpty();
+        (await plain.GetCountAsync(ct)).ShouldBe(0);
+        (await plain.MarkAsReplayedAsync(original.MessageId, ct)).ShouldBe(DeadLetterReplayOutcome.MessageNotFound);
+        (await PaddedRowsAsync(replayed: false)).ShouldBe(1);
+        await SetPaddedReplayedAsync(true);
+        await plain.ReleaseReplayClaimAsync(original.MessageId, ct);
+        (await PaddedRowsAsync(replayed: true)).ShouldBe(1, "the neighbour must not release the padded tenant's replay claim.");
+        await SetPaddedReplayedAsync(false);
+        (await plain.DeleteAsync(original.MessageId, ct)).ShouldBeFalse();
+        (await plain.CleanupOldMessagesAsync(30, ct)).ShouldBe(0);
+        (await PaddedRowsAsync(replayed: false)).ShouldBe(1);
+
+        // The same producer message ID is valid in both exact tenant partitions.
+        var neighbor = CreateTestDeadLetterMessage();
+        neighbor.MessageId = original.MessageId;
+        neighbor.MessageBody = "plain-tenant-body";
+        neighbor.MovedToDeadLetterAt = original.MovedToDeadLetterAt;
+        await plain.StoreAsync(neighbor, ct);
+        (await plain.GetByIdAsync(original.MessageId, ct)).ShouldNotBeNull().MessageBody.ShouldBe(neighbor.MessageBody);
+        (await plain.GetMessagesAsync(new DeadLetterFilter(), ct)).ShouldHaveSingleItem().Id.ShouldBe(neighbor.Id);
+        (await plain.GetCountAsync(ct)).ShouldBe(1);
+        (await plain.MarkAsReplayedAsync(original.MessageId, ct)).ShouldBe(DeadLetterReplayOutcome.Claimed);
+        (await PaddedRowsAsync(replayed: false)).ShouldBe(1, "claiming the neighbour's row must not claim the padded tenant's.");
+        (await plain.MarkAsReplayedAsync(original.MessageId, ct)).ShouldBe(DeadLetterReplayOutcome.AlreadyReplayed);
+        await plain.ReleaseReplayClaimAsync(original.MessageId, ct);
+        (await plain.GetByIdAsync(original.MessageId, ct)).ShouldNotBeNull().IsReplayed.ShouldBeFalse();
+        (await plain.DeleteAsync(original.MessageId, ct)).ShouldBeTrue();
+        (await PaddedRowsAsync(replayed: false)).ShouldBe(1);
+        await plain.StoreAsync(neighbor, ct);
+        (await plain.CleanupOldMessagesAsync(30, ct)).ShouldBe(1);
+        (await PaddedRowsAsync(replayed: false)).ShouldBe(1, "the neighbour's retention sweep must not delete the padded tenant's row.");
+    }
+
+	private SqlServerDeadLetterStore CreateDeadLetterStore(string? tenantId = null)
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new SqlServerDeadLetterOptions
 		{
@@ -308,7 +388,7 @@ public sealed class SqlServerDeadLetterStoreIntegrationShould : IntegrationTestB
 		// No ambient tenant: these arms exercise the single-tenant host shape, which is the configuration a
 		// consumer gets when they never register an ITenantContext. The store folds a null context onto the
 		// untenanted partition rather than emitting a tenant-blind statement, so this stays a concrete term.
-		return new SqlServerDeadLetterStore(options, tenantContext: new TestTenantContext(TenantScope.UntenantedSentinel), logger);
+		return new SqlServerDeadLetterStore(options, tenantContext: new TestTenantContext(tenantId ?? TenantScope.UntenantedSentinel), new SqlDataAccessPolicyFactory(NullLogger<SqlDataAccessPolicyFactory>.Instance), logger);
 	}
 
 	private static DeadLetterMessage CreateTestDeadLetterMessage(
@@ -339,53 +419,6 @@ public sealed class SqlServerDeadLetterStoreIntegrationShould : IntegrationTestB
 		_ = await connection.ExecuteAsync("DELETE FROM [dbo].[DeadLetterMessages]");
 	}
 
-	private async Task InitializeDeadLetterTableAsync()
-	{
-		const string createTableSql = """
-			IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterMessages]') AND type in (N'U'))
-			BEGIN
-			    CREATE TABLE [dbo].[DeadLetterMessages] (
-			        Id NVARCHAR(100) NOT NULL PRIMARY KEY,
-			        MessageId NVARCHAR(255) NOT NULL,
-			        MessageType NVARCHAR(500) NOT NULL,
-			        MessageBody NVARCHAR(MAX) NOT NULL,
-			        MessageMetadata NVARCHAR(MAX) NOT NULL,
-			        Reason NVARCHAR(MAX) NOT NULL,
-			        ExceptionDetails NVARCHAR(MAX) NULL,
-			        ProcessingAttempts INT NOT NULL DEFAULT 0,
-			        MovedToDeadLetterAt DATETIMEOFFSET NOT NULL,
-			        FirstAttemptAt DATETIMEOFFSET NULL,
-			        LastAttemptAt DATETIMEOFFSET NULL,
-			        IsReplayed BIT NOT NULL DEFAULT 0,
-			        ReplayedAt DATETIMEOFFSET NULL,
-			        SourceSystem NVARCHAR(255) NULL,
-			        CorrelationId NVARCHAR(255) NULL,
-			        Properties NVARCHAR(MAX) NULL,
-			        -- Mirrors the shipped schema exactly, including NOT NULL and the '__untenanted__' default.
-			        -- NULL-able would be wrong in a way this suite could not see: a scoped predicate written as
-			        -- TenantId = @TenantId never matches NULL, so an untenanted row would silently vanish from
-			        -- every scoped read instead of belonging to the untenanted partition.
-			        [TenantId] NVARCHAR(255) NOT NULL DEFAULT '__untenanted__',
-			        INDEX IX_DeadLetterMessages_MessageId (MessageId),
-			        INDEX IX_DeadLetterMessages_MessageType (MessageType),
-			        INDEX IX_DeadLetterMessages_MovedToDeadLetterAt (MovedToDeadLetterAt)
-			    );
-			END
-
-			-- The CREATE above is guarded by IF NOT EXISTS, so a container that already holds the pre-tenancy
-			-- table from an earlier run would keep it and every tenant-scoped statement would fail on a missing
-			-- column. The shipped schema carries the same ALTER for exactly this reason; the fixture must too,
-			-- or the suite passes on a clean container and fails on a reused one.
-			IF NOT EXISTS (SELECT * FROM sys.columns
-			               WHERE object_id = OBJECT_ID(N'[dbo].[DeadLetterMessages]') AND name = N'TenantId')
-			BEGIN
-			    ALTER TABLE [dbo].[DeadLetterMessages]
-			    ADD [TenantId] NVARCHAR(255) NOT NULL CONSTRAINT [DF_DeadLetterMessages_TenantId] DEFAULT '__untenanted__';
-			END
-			""";
-
-		await using var connection = new SqlConnection(_sqlFixture.ConnectionString);
-		await connection.OpenAsync(TestCancellationToken);
-		_ = await connection.ExecuteAsync(createTableSql);
-	}
+	private Task InitializeDeadLetterTableAsync() =>
+        ShippedDeadLetterSchema.ProvisionSqlServerAsync(_sqlFixture.ConnectionString, TestCancellationToken);
 }

@@ -24,16 +24,16 @@ public sealed class ContextDeclarationShould
     /// <summary>Declares nothing: safe to run without an ambient context.</summary>
     private sealed class UndeclaredHandler : IActionHandler<Ping>
     {
-        public Task HandleAsync(Ping action, CancellationToken cancellationToken) => Task.CompletedTask;
+        public ValueTask HandleAsync(Ping action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     /// <summary>Declares by constructor-injecting the accessor.</summary>
     private sealed class AccessorInjectingHandler(IMessageContextAccessor contextAccessor) : IActionHandler<Ping>
     {
-        public Task HandleAsync(Ping action, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(Ping action, IMessageContext context, CancellationToken cancellationToken)
         {
             _ = contextAccessor.MessageContext;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 
@@ -42,7 +42,7 @@ public sealed class ContextDeclarationShould
     {
         public IMessageContext? MessageContext { get; set; }
 
-        public Task HandleAsync(Ping action, CancellationToken cancellationToken) => Task.CompletedTask;
+        public ValueTask HandleAsync(Ping action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     [Fact]

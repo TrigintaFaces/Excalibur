@@ -17,6 +17,8 @@ namespace Excalibur.Dispatch.Observability.Context;
 /// </summary>
 public sealed class ContextFlowMetrics : IContextFlowMetrics, IDisposable
 {
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	private readonly Meter _meter;
 
 	private readonly TagCardinalityGuard _fieldNameGuard = new();
@@ -42,20 +44,6 @@ public sealed class ContextFlowMetrics : IContextFlowMetrics, IDisposable
 	private long _contextsPreservedSuccessfully;
 	private long _activeContexts;
 	private long _maxLineageDepth;
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="ContextFlowMetrics" /> class.
-	/// </summary>
-	/// <param name="options"> Configuration options for context observability. </param>
-	public ContextFlowMetrics(IOptions<ContextObservabilityOptions> options)
-	{
-		ArgumentNullException.ThrowIfNull(options);
-		_meter = new Meter(ContextObservabilityTelemetryConstants.MeterName, "1.0.0");
-
-		InitializeCounters();
-		InitializeHistograms();
-		InitializeGauges();
-	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ContextFlowMetrics" /> class using an <see cref="IMeterFactory"/>.
@@ -287,9 +275,11 @@ public sealed class ContextFlowMetrics : IContextFlowMetrics, IDisposable
 	}
 
 	/// <summary>
-	/// Disposes the metrics resources.
+	/// Releases nothing: the meter belongs to the container's meter factory, which disposes it.
 	/// </summary>
-	public void Dispose() => _meter?.Dispose();
+	public void Dispose()
+	{
+	}
 
 	private static string TruncateFieldName(string fieldName)
 	{

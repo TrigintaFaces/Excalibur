@@ -74,6 +74,43 @@ public sealed class MongoDbSnapshotStoreConformanceShould : SnapshotConformanceT
 				new AmbientTenantContext()));
 	}
 
+	// The metadata a snapshot was saved with comes back with it, each value as the primitive its JSON
+	// denotes. Mutant: have the read path return no metadata, drop a key, or hand back the raw JSON
+	// element instead of the primitive -> RED.
+	[Fact]
+	public async Task ReadBackTheMetadataASnapshotWasSavedWith()
+	{
+		var aggregateId = Guid.NewGuid().ToString();
+		const string aggregateType = "MetadataAggregate";
+
+		await SnapshotStore!.SaveSnapshotAsync(
+			new Excalibur.Domain.Model.Snapshot
+			{
+				SnapshotId = Guid.NewGuid().ToString(),
+				AggregateId = aggregateId,
+				AggregateType = aggregateType,
+				Version = 1,
+				Data = new byte[] { 1 },
+				CreatedAt = DateTimeOffset.UtcNow,
+				Metadata = new Dictionary<string, object>(StringComparer.Ordinal)
+				{
+					["source"] = "import", ["attempt"] = 3, ["sequence"] = 9_000_000_000L, ["ratio"] = 1.5d, ["final"] = true,
+				},
+			},
+			TestContext.Current.CancellationToken);
+
+		var loaded = await SnapshotStore.GetLatestSnapshotAsync(aggregateId, aggregateType, TestContext.Current.CancellationToken);
+
+		_ = loaded.ShouldNotBeNull();
+		var metadata = loaded.Metadata.ShouldNotBeNull("a snapshot saved with metadata must read back with it");
+		metadata.Count.ShouldBe(5);
+		metadata["source"].ShouldBe("import");
+		metadata["attempt"].ShouldBe(3);
+		metadata["sequence"].ShouldBe(9_000_000_000L);
+		metadata["ratio"].ShouldBe(1.5d);
+		metadata["final"].ShouldBe(true);
+	}
+
 	/// <inheritdoc/>
 	protected override async Task DisposeSnapshotStoreAsync()
 	{

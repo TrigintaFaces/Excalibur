@@ -21,7 +21,12 @@ public sealed class PostgresMigratorOptions
 	/// <summary>
 	/// Gets or sets the assembly containing migration scripts as embedded resources.
 	/// </summary>
-	/// <value>The migration assembly.</value>
+	/// <value>
+	/// The migration assembly. When this and <see cref="MigrationNamespace"/> are both left unset, the migrator
+	/// applies this package's own schema scripts (snapshot, event store, cursor map, subscription checkpoint and
+	/// projection tables, for the default <c>public</c> schema and table names), which ship embedded in the
+	/// package.
+	/// </value>
 	public Assembly? MigrationAssembly { get; set; }
 
 	/// <summary>

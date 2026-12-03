@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Cdc.Postgres.CdcBuilderPostgresExtensions
 Excalibur.Cdc.Postgres.IPostgresCdcBuilder
 Excalibur.Cdc.Postgres.IPostgresCdcConnectionBuilder
 Excalibur.Cdc.Postgres.IPostgresCdcConnectionBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Cdc.Postgres.IPostgresCdcBuilder!
@@ -120,6 +119,8 @@ Excalibur.Cdc.Postgres.PostgresDataChange.DataType.init -> void
 Excalibur.Cdc.Postgres.PostgresDataChange.HasChanged.get -> bool
 Excalibur.Cdc.Postgres.PostgresDataChange.IsPrimaryKey.get -> bool
 Excalibur.Cdc.Postgres.PostgresDataChange.IsPrimaryKey.init -> void
+Excalibur.Cdc.Postgres.PostgresDataChange.IsValueUntransmitted.get -> bool
+Excalibur.Cdc.Postgres.PostgresDataChange.IsValueUntransmitted.init -> void
 Excalibur.Cdc.Postgres.PostgresDataChange.NewValue.get -> object?
 Excalibur.Cdc.Postgres.PostgresDataChange.NewValue.init -> void
 Excalibur.Cdc.Postgres.PostgresDataChange.OldValue.get -> object?
@@ -153,6 +154,7 @@ Excalibur.Cdc.Postgres.PostgresDataChangeType.Update = 2 -> Excalibur.Cdc.Postgr
 Excalibur.Cdc.Postgres.PostgresDataChangeTypeExtensions
 Excalibur.Cdc.Postgres.PostgresStalePositionDetector
 Excalibur.Cdc.Postgres.PostgresStalePositionReasonCodes
+Microsoft.Extensions.DependencyInjection.CdcBuilderPostgresExtensions
 Microsoft.Extensions.DependencyInjection.PostgresCdcExtensions
 const Excalibur.Cdc.Postgres.PostgresStalePositionDetector.ConnectionFailure = "08006" -> string!
 const Excalibur.Cdc.Postgres.PostgresStalePositionDetector.FeatureNotSupported = "0A000" -> string!
@@ -169,7 +171,6 @@ const Excalibur.Cdc.Postgres.PostgresStalePositionReasonCodes.WalPositionStale =
 override Excalibur.Cdc.Postgres.PostgresCdcPosition.Equals(object? obj) -> bool
 override Excalibur.Cdc.Postgres.PostgresCdcPosition.GetHashCode() -> int
 override Excalibur.Cdc.Postgres.PostgresCdcPosition.ToString() -> string!
-static Excalibur.Cdc.Postgres.CdcBuilderPostgresExtensions.UsePostgres(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Postgres.IPostgresCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Excalibur.Cdc.Postgres.PostgresCdcConnectionBuilderExtensions.StateConnectionFactory(this Excalibur.Cdc.Postgres.IPostgresCdcConnectionBuilder! builder, System.Func<System.IServiceProvider!, System.Func<Npgsql.NpgsqlConnection!>!>! stateConnectionFactory) -> Excalibur.Cdc.Postgres.IPostgresCdcBuilder!
 static Excalibur.Cdc.Postgres.PostgresCdcPosition.FromChangePosition(Excalibur.Dispatch.ChangePosition? position) -> Excalibur.Cdc.Postgres.PostgresCdcPosition
 static Excalibur.Cdc.Postgres.PostgresCdcPosition.Parse(string! lsnString) -> Excalibur.Cdc.Postgres.PostgresCdcPosition
@@ -193,6 +194,7 @@ static Excalibur.Cdc.Postgres.PostgresStalePositionDetector.IsStalePositionSqlSt
 static Excalibur.Cdc.Postgres.PostgresStalePositionDetector.StalePositionSqlStates.get -> System.Collections.Generic.IReadOnlySet<string!>!
 static Excalibur.Cdc.Postgres.PostgresStalePositionReasonCodes.FromErrorMessage(string? errorMessage) -> string!
 static Excalibur.Cdc.Postgres.PostgresStalePositionReasonCodes.FromSqlState(string? sqlState) -> string!
+static Microsoft.Extensions.DependencyInjection.CdcBuilderPostgresExtensions.UsePostgres(this Excalibur.Cdc.ICdcBuilder! builder, System.Action<Excalibur.Cdc.Postgres.IPostgresCdcBuilder!>! configure) -> Excalibur.Cdc.ICdcBuilder!
 static Microsoft.Extensions.DependencyInjection.PostgresCdcExtensions.AddPostgresCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.Postgres.PostgresCdcOptions!>! configure, System.Action<Excalibur.Cdc.Postgres.PostgresCdcStateStoreOptions!>? configureStateStoreOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PostgresCdcExtensions.AddPostgresCdc(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.Postgres.PostgresCdcOptions!>! configure, System.Func<System.IServiceProvider!, Excalibur.Cdc.Postgres.IPostgresCdcStateStore!>! stateStoreFactory, System.Action<Excalibur.Cdc.Postgres.PostgresCdcStateStoreOptions!>? configureStateStoreOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PostgresCdcExtensions.AddPostgresCdcWithInMemoryState(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Cdc.Postgres.PostgresCdcOptions!>! configure, System.Action<Excalibur.Cdc.Postgres.PostgresCdcStateStoreOptions!>? configureStateStoreOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

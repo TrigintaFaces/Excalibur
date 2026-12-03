@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Excalibur.Dispatch.Caching;
 
@@ -106,6 +109,31 @@ public sealed class CacheOptions
 	internal static readonly TimeSpan DefaultTagStampLifetime = TimeSpan.FromDays(1000);
 
 	/// <summary>
+	/// Gets or sets a value indicating whether a cached value whose stored type name matches no declared
+	/// response type may be resolved by scanning every loaded assembly.
+	/// </summary>
+	/// <value>
+	/// <see langword="false"/> by default. A cache entry carries the type name it was stored under, so
+	/// resolving that name against the whole host lets the entry select any type in the process and have
+	/// it constructed. The default instead reconstructs the value as the response type the requesting
+	/// message declares, which needs no scan and is unaffected by trimming. Enable this only where the
+	/// cache contents are trusted and a stored value is deliberately a type the message does not declare.
+	/// The scan needs reflection, so it has no effect in a trimmed or Native AOT application.
+	/// </value>
+	public bool AllowCachedTypeAssemblyScan { get; set; }
+
+	/// <summary>
+	/// Gets the JSON serializer options a cached result is written and read with.
+	/// </summary>
+	/// <value>
+	/// Options whose resolver chain falls back to reflection where the runtime supports it. In a trimmed or Native AOT
+	/// application the chain starts empty: add the source-generated context that describes your cached result types,
+	/// for example <c>options.SerializerOptions.TypeInfoResolverChain.Insert(0, MyJsonContext.Default)</c>. A result whose
+	/// type the options cannot describe is not cached; the handler serves every request for it.
+	/// </value>
+	public JsonSerializerOptions SerializerOptions { get; } = CreateSerializerOptions();
+
+	/// <summary>
 	/// Gets or sets the global cache policy to apply to all cacheable operations. Can be overridden per operation.
 	/// </summary>
 	/// <value>The global cache policy to apply to all cacheable operations.</value>
@@ -134,6 +162,21 @@ public sealed class CacheOptions
 	/// </summary>
 	/// <value>Expiration and behavior configuration for cache operations.</value>
 	public CacheBehaviorOptions Behavior { get; set; } = new();
+
+	private static JsonSerializerOptions CreateSerializerOptions()
+	{
+		var options = new JsonSerializerOptions();
+		if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)
+		{
+#pragma warning disable IL2026 // Reached only where dynamic code and JSON reflection are available; trimming and Native AOT remove this branch.
+#pragma warning disable IL3050 // Same guard: the ahead-of-time compiler substitutes both switches and drops the reflection resolver.
+			options.TypeInfoResolverChain.Add(new DefaultJsonTypeInfoResolver());
+#pragma warning restore IL3050
+#pragma warning restore IL2026
+		}
+
+		return options;
+	}
 }
 
 /// <summary>

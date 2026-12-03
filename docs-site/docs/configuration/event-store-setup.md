@@ -179,7 +179,6 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
         opts =>
         {
             opts.OutboxStagingStrategy = OutboxStagingStrategy.Transactional;
-            opts.EnableAutoUpcast = true;
             opts.EnableAutoSnapshotUpgrade = true;
             opts.TargetSnapshotVersion = 2;
         });
@@ -189,10 +188,11 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 | Option | Default | Description |
 |--------|---------|-------------|
 | `OutboxStagingStrategy` | `Auto` | How integration events are staged to the outbox during save (`Auto`, `Transactional`, `EventuallyConsistent`, `Deferred`) |
-| `EnableAutoUpcast` | `false` | Apply upcasting pipeline during event replay |
 | `EnableAutoSnapshotUpgrade` | `false` | Upgrade snapshots on load via `SnapshotVersionManager` |
 | `TargetSnapshotVersion` | `1` | Target version for automatic snapshot upgrades |
 | `VerifyStreamReachesSnapshot` | `false` | Verify on load that the event stream still reaches the version of the snapshot being rehydrated from |
+
+Upcasting is not a per-aggregate option. `AddUpcastingPipeline(u => u.EnableAutoUpcastOnReplay())` is the one switch, and every reader of the event store honours it: the repository, the async and global-stream projection hosts, rebuild, recovery, ephemeral projections, materialized views and live subscriptions all hand you the upcast shape. A per-aggregate switch would let an aggregate and the projections reading its events see two different versions of the same event.
 
 #### Verifying a stream still reaches its snapshot
 
@@ -450,7 +450,9 @@ services.AddMultiTenancy(o => o.Strategy = TenantIsolationStrategy.RowDiscrimina
   Those five are left unwrapped deliberately. The outbox drain is cross-tenant by design: one pass carries
   every tenant's messages and scopes each one individually, so a tenant-scoped decorator would find no
   ambient tenant, claim the empty set, and stall the drain. The inbox already filters on its composite
-  `(TenantId, MessageId, HandlerType)` key. Erasure, erasure-request and legal-hold sweeps run from
+  `(TenantId, MessageId, HandlerType)` logical key. SQL Server's physical key also requires its computed
+  tenant-length discriminator; see the [inbox schema](../patterns/inbox.md#database-schema).
+  Erasure, erasure-request and legal-hold sweeps run from
   background services with no ambient tenant, where a decorator would either refuse every erasure or widen
   it across tenants.
 

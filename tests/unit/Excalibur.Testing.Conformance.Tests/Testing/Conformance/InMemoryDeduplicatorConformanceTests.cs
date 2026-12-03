@@ -55,7 +55,7 @@ public sealed class InMemoryDeduplicatorConformanceTests : DeduplicatorConforman
 			EnableAutomaticCleanup = false,
 		});
 		var logger = NullLogger<InMemoryDeduplicator>.Instance;
-		return new InMemoryDeduplicator(options, logger);
+		return new InMemoryDeduplicator(options, new global::Tests.Shared.Helpers.TestMeterFactory(), null, logger);
 	}
 
 	#region IsDuplicateAsync Tests

@@ -3,7 +3,6 @@
 
 using Excalibur.Data.Sharding;
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.MongoDB;
@@ -36,9 +35,7 @@ public static class MongoDbTenantShardingExtensions
 				sp.GetRequiredService<ITenantShardMap>(),
 				sp.GetRequiredService<ILoggerFactory>(),
 				sp.GetRequiredService<IOptions<MongoDbEventStoreOptions>>(),
-				sp.GetRequiredService<ITenantContext>(),
-				sp.GetService<ISerializer>(),
-				sp.GetService<IPayloadSerializer>()));
+				sp.GetRequiredService<ITenantContext>()));
 
 		return builder;
 	}

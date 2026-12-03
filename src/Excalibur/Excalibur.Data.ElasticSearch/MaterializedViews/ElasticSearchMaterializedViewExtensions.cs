@@ -9,8 +9,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using Excalibur.Dispatch;
+using Excalibur.Data.ElasticSearch;
+using Excalibur.Data;
+using Excalibur.Data.ElasticSearch.MaterializedViews;
 
-namespace Excalibur.Data.ElasticSearch.MaterializedViews;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for registering Elasticsearch materialized view store.

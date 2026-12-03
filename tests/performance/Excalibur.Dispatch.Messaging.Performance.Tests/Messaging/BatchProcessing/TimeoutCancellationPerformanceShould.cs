@@ -48,7 +48,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 					_ = Interlocked.Increment(ref processedCount);
 				}
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -106,7 +106,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 				_ = Interlocked.Add(ref completedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -198,7 +198,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 						(completed, 0, avgLatency),
 						(key, existing) => (existing.Completed + completed, existing.TimedOut, avgLatency));
 				},
-				_logger,
+				_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 				new MicroBatchOptions { MaxBatchSize = 5, MaxBatchDelay = TimeSpan.FromMilliseconds(5) });
 
 			processors.Add(processor);
@@ -290,7 +290,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 					budgetTracking.Add((simulatedRemaining, processingTime));
 				}
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 10, MaxBatchDelay = TimeSpan.FromMilliseconds(5) });
 
 		_disposables.Add(processor);
@@ -349,7 +349,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 				_ = Interlocked.Add(ref completedWithoutToken, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 20, MaxBatchDelay = TimeSpan.FromMilliseconds(1) });
 
 		_disposables.Add(processorWithoutToken);
@@ -371,7 +371,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 				_ = Interlocked.Add(ref completedWithToken, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 20, MaxBatchDelay = TimeSpan.FromMilliseconds(1) });
 
 		_disposables.Add(processorWithToken);
@@ -430,7 +430,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 				await Task.Delay(Random.Shared.Next(1, 50)).ConfigureAwait(false);
 				_ = Interlocked.Add(ref completedCount, batch.Count);
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 5, MaxBatchDelay = TimeSpan.FromMilliseconds(2) });
 
 		_disposables.Add(processor);
@@ -532,7 +532,7 @@ public sealed class TimeoutCancellationPerformanceShould : IDisposable
 					}
 				}
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 10, MaxBatchDelay = TimeSpan.FromMilliseconds(10) });
 
 		_disposables.Add(processor);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.EventSourcing;
 
@@ -26,7 +27,7 @@ public sealed class GetTodoHandler : IActionHandler<GetTodoQuery, TodoDto?>
 		_projectionStore = projectionStore ?? throw new ArgumentNullException(nameof(projectionStore));
 	}
 
-	public async Task<TodoDto?> HandleAsync(GetTodoQuery action, CancellationToken cancellationToken)
+	public async ValueTask<TodoDto?> HandleAsync(GetTodoQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var projection = await _projectionStore.GetByIdAsync(
 			action.TodoId.ToString(), cancellationToken).ConfigureAwait(false);
@@ -47,7 +48,7 @@ public sealed class ListTodosHandler : IActionHandler<ListTodosQuery, IReadOnlyL
 		_projectionStore = projectionStore ?? throw new ArgumentNullException(nameof(projectionStore));
 	}
 
-	public async Task<IReadOnlyList<TodoDto>> HandleAsync(ListTodosQuery action, CancellationToken cancellationToken)
+	public async ValueTask<IReadOnlyList<TodoDto>> HandleAsync(ListTodosQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var projections = await _projectionStore.QueryAsync(
 			filters: null, options: null, cancellationToken).ConfigureAwait(false);

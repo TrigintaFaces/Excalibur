@@ -99,9 +99,29 @@ public sealed partial class FencingTokenMiddleware(
 		var token = context.GetItem<long>(FencingTokenKey);
 		var resourceId = context.GetItem<string>(FencingResourceIdKey);
 
+		// AN UNREADABLE RESOURCE ID IS REFUSED, FOR THE SAME REASON THE NON-POSITIVE TOKEN BELOW IS, and
+		// that reason was already written down six lines from here while this branch kept passing the
+		// message through: "The message asserted fencing by carrying both keys, so passing it through
+		// unchecked is not the conservative option: refusing is."
+		//
+		// The guard above establishes that BOTH keys are present, which is the caller declaring intent to
+		// fence. Reaching this line therefore means the resource id was asserted and is unusable -- empty,
+		// or an item of the wrong type, since GetItem<string> yields null for either and cannot tell them
+		// apart. There is nothing to validate a token against, so the only outcomes available are "refuse"
+		// and "skip fencing for a message that asked for it".
+		//
+		// Skipping was the shipped behaviour and it was SILENT: no log, no failure, and a caller that
+		// believed it was fenced. A fencing bypass that leaves no trace is worse than a loud refusal on
+		// every axis -- the refusal is recoverable by fixing the context, and the bypass is discovered
+		// only by whatever the second writer corrupts.
 		if (string.IsNullOrEmpty(resourceId))
 		{
-			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+			LogUnreadableFencingResourceId(token, context.MessageId ?? string.Empty);
+			return MessageResult.Failed(
+				$"Fencing token {token} was supplied without a usable resource identifier, so it cannot be "
+				+ "validated against anything. Operation rejected. Set the fencing resource id on the "
+				+ "message context alongside the token; a message that carries one without the other "
+				+ "cannot be fenced.");
 		}
 
 		// A FENCING TOKEN IS STRICTLY POSITIVE, SO A NON-POSITIVE VALUE IS NOT A TOKEN AND MUST BE REFUSED
@@ -138,6 +158,10 @@ public sealed partial class FencingTokenMiddleware(
 	[LoggerMessage(3002, LogLevel.Warning,
 		"Fencing token {Token} for resource {ResourceId} on message {MessageId} is not strictly positive - rejecting operation")]
 	private partial void LogNonPositiveFencingToken(long token, string resourceId, string messageId);
+
+	[LoggerMessage(3003, LogLevel.Warning,
+		"Fencing token {Token} on message {MessageId} has no usable resource identifier - rejecting operation")]
+	private partial void LogUnreadableFencingResourceId(long token, string messageId);
 
 	[LoggerMessage(3001, LogLevel.Debug,
 		"Fencing token {Token} validated for resource {ResourceId} on message {MessageId}")]

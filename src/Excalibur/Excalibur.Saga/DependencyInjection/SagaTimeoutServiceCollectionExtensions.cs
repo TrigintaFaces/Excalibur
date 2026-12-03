@@ -78,6 +78,8 @@ public static class SagaTimeoutServiceCollectionExtensions
 		// which registers the same instance the AddSaga<T>() calls populate.
 		services.TryAddSingleton<ISagaTypeRegistry, SagaTypeRegistry>();
 
+		AddTimeoutStorePrerequisite(services);
+
 		// Register hosted service
 		_ = services.AddHostedService<SagaTimeoutDeliveryService>();
 
@@ -123,6 +125,8 @@ public static class SagaTimeoutServiceCollectionExtensions
 		// which registers the same instance the AddSaga<T>() calls populate.
 		services.TryAddSingleton<ISagaTypeRegistry, SagaTypeRegistry>();
 
+		AddTimeoutStorePrerequisite(services);
+
 		// Register hosted service
 		_ = services.AddHostedService<SagaTimeoutDeliveryService>();
 
@@ -158,8 +162,10 @@ public static class SagaTimeoutServiceCollectionExtensions
 		// which registers the same instance the AddSaga<T>() calls populate.
 		services.TryAddSingleton<ISagaTypeRegistry, SagaTypeRegistry>();
 
+		AddTimeoutStorePrerequisite(services);
+
 		// Register hosted service only (store must be registered separately)
-		_ = services.AddHostedService<SagaTimeoutDeliveryService>();
+		AddDeliveryServiceRequiringAStore(services);
 
 		return services;
 	}
@@ -194,9 +200,35 @@ public static class SagaTimeoutServiceCollectionExtensions
 		// which registers the same instance the AddSaga<T>() calls populate.
 		services.TryAddSingleton<ISagaTypeRegistry, SagaTypeRegistry>();
 
+		AddTimeoutStorePrerequisite(services);
+
 		// Register hosted service only (store must be registered separately)
-		_ = services.AddHostedService<SagaTimeoutDeliveryService>();
+		AddDeliveryServiceRequiringAStore(services);
 
 		return services;
 	}
+
+	// Registered BEFORE the delivery service: hosted services start in registration order, and a host
+	// pairing a durable saga store with the in-memory timeout store must be refused before the pump runs.
+	private static void AddTimeoutStorePrerequisite(IServiceCollection services)
+	{
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, Excalibur.Saga.DependencyInjection.SagaTimeoutStorePrerequisiteValidator>());
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, Excalibur.Saga.DependencyInjection.SagaTimeoutStorePrerequisiteValidator>());
+	}
+
+	// Through a factory, so that a host which registered no timeout store is told so by name when it
+	// starts. Registered by type, the same host fails as an unresolvable service, and only where the
+	// container validates its registrations; elsewhere it fails the same way on start with no remedy named.
+	private static void AddDeliveryServiceRequiringAStore(IServiceCollection services) =>
+		_ = services.AddHostedService(static provider => new SagaTimeoutDeliveryService(
+			provider.GetService<ISagaTimeoutStore>() ?? throw new InvalidOperationException(
+				"Saga timeout delivery is registered but no ISagaTimeoutStore is. AddSagaTimeoutDeliveryService() "
+				+ "registers the delivery service alone: register a timeout store before the host starts, or call "
+				+ "AddSagaTimeoutDelivery() instead, which registers the in-memory store with it."),
+			provider,
+			provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SagaTimeoutDeliveryService>>(),
+			provider.GetRequiredService<IOptions<SagaTimeoutOptions>>(),
+			provider.GetRequiredService<ISagaTypeRegistry>()));
 }

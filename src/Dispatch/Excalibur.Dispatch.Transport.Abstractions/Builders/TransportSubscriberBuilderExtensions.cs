@@ -50,7 +50,7 @@ public static class TransportSubscriberBuilderExtensions
 	/// <summary>
 	/// Adds self-healing reconnect/backoff to the subscriber pipeline: when the inner
 	/// subscription faults with a non-cancellation error the loop backs off and re-subscribes, so a transient
-	/// receive/stream fault no longer silently kills the subscriber. Cooperative cancellation propagates and is
+	/// receive/stream fault does not end the subscription. Cooperative cancellation propagates and is
 	/// never retried.
 	/// </summary>
 	/// <remarks>

@@ -199,10 +199,11 @@ public static class KubernetesLeaderElectionExtensions
 		}
 
 		// Register the factory with telemetry wrapping
+		_ = services.AddMetrics();
 		_ = services.AddSingleton<ILeaderElectionFactory>(sp =>
 		{
 			var inner = ActivatorUtilities.CreateInstance<KubernetesLeaderElectionFactory>(sp);
-			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Kubernetes");
+			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Kubernetes");
 		});
 
 		// Register a hosted service for automatic leader election if needed

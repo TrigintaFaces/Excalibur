@@ -21,7 +21,8 @@ public static class MongoDbFencingTokenServiceCollectionExtensions
 	/// <returns>The service collection for chaining.</returns>
 	/// <remarks>
 	/// Requires an <see cref="MongoDB.Driver.IMongoClient"/> to be registered (the same client used by
-	/// <c>UseMongoDB(...)</c> leader election). Uses <c>TryAdd</c> so a consumer-supplied provider takes
+	/// <c>UseMongoDB(...)</c> leader election). The provider reads the fencing counter that the election
+	/// advances inside the atomic acquisition of its lock document; it does not mint. Uses <c>TryAdd</c> so a consumer-supplied provider takes
 	/// precedence. <c>UseMongoDB(...)</c> already registers this by default (fencing is on by default;
 	/// <c>WithoutFencingTokens()</c> opts out) — this method exists for a consumer composing services
 	/// manually without going through that entry point, and satisfies the startup prerequisite check the
@@ -32,7 +33,6 @@ public static class MongoDbFencingTokenServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(services);
 
 		services.TryAddSingleton<IFencingTokenProvider, MongoDbFencingTokenProvider>();
-		services.RegisterFencingIssuerProjection();
 		services.TryAddSingleton<FencingTokenMiddleware>();
 
 		return services;

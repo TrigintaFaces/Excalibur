@@ -8,7 +8,7 @@ namespace Excalibur.Dispatch.Benchmarks.Infrastructure;
 /// <summary>Returns benchmark rentals while preserving each fixture's completion shape.</summary>
 internal static class FreshContextBenchmarkDispatch
 {
-    internal static Task<IMessageResult> DispatchAsync<TMessage>(
+    internal static ValueTask<IMessageResult> DispatchAsync<TMessage>(
         IDispatcher? dispatcher, IMessageContextFactory? contextFactory, TMessage message)
         where TMessage : IDispatchMessage
     {
@@ -16,7 +16,7 @@ internal static class FreshContextBenchmarkDispatch
         ArgumentNullException.ThrowIfNull(contextFactory);
 
         var context = contextFactory.CreateContext();
-        Task<IMessageResult> task;
+        ValueTask<IMessageResult> task;
         try
         {
             task = dispatcher.DispatchAsync(message, context, CancellationToken.None);
@@ -36,7 +36,7 @@ internal static class FreshContextBenchmarkDispatch
         return AwaitAndReturnAsync(task, contextFactory, context);
     }
 
-    internal static Task<IMessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
+    internal static ValueTask<MessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
         IDispatcher? dispatcher, IMessageContextFactory? contextFactory, TMessage message)
         where TMessage : IDispatchAction<TResponse>
     {
@@ -44,7 +44,7 @@ internal static class FreshContextBenchmarkDispatch
         ArgumentNullException.ThrowIfNull(contextFactory);
 
         var context = contextFactory.CreateContext();
-        Task<IMessageResult<TResponse>> task;
+        ValueTask<MessageResult<TResponse>> task;
         try
         {
             task = dispatcher.DispatchAsync<TMessage, TResponse>(message, context, CancellationToken.None);
@@ -64,7 +64,7 @@ internal static class FreshContextBenchmarkDispatch
         return AwaitAndReturnAsync(task, contextFactory, context);
     }
 
-    internal static async Task<IMessageResult> DispatchAwaitedAsync<TMessage>(
+    internal static async ValueTask<IMessageResult> DispatchAwaitedAsync<TMessage>(
         IDispatcher? dispatcher, IMessageContextFactory? contextFactory, TMessage message)
         where TMessage : IDispatchMessage
     {
@@ -83,7 +83,7 @@ internal static class FreshContextBenchmarkDispatch
         }
     }
 
-    internal static async Task<IMessageResult<TResponse>> DispatchAwaitedAsync<TMessage, TResponse>(
+    internal static async ValueTask<MessageResult<TResponse>> DispatchAwaitedAsync<TMessage, TResponse>(
         IDispatcher? dispatcher, IMessageContextFactory? contextFactory, TMessage message)
         where TMessage : IDispatchAction<TResponse>
     {
@@ -102,8 +102,8 @@ internal static class FreshContextBenchmarkDispatch
         }
     }
 
-    private static async Task<IMessageResult> AwaitAndReturnAsync(
-        Task<IMessageResult> task, IMessageContextFactory contextFactory, IMessageContext context)
+    private static async ValueTask<IMessageResult> AwaitAndReturnAsync(
+        ValueTask<IMessageResult> task, IMessageContextFactory contextFactory, IMessageContext context)
     {
         try
         {
@@ -115,8 +115,8 @@ internal static class FreshContextBenchmarkDispatch
         }
     }
 
-    private static async Task<IMessageResult<TResponse>> AwaitAndReturnAsync<TResponse>(
-        Task<IMessageResult<TResponse>> task, IMessageContextFactory contextFactory, IMessageContext context)
+    private static async ValueTask<MessageResult<TResponse>> AwaitAndReturnAsync<TResponse>(
+        ValueTask<MessageResult<TResponse>> task, IMessageContextFactory contextFactory, IMessageContext context)
     {
         try
         {

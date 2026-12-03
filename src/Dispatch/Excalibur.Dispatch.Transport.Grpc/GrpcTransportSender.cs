@@ -152,12 +152,7 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 					TotalMessages = messages.Count,
 					SuccessCount = 0,
 					FailureCount = messages.Count,
-					Results = [.. messages.Select(m => new SendResult
-					{
-						IsSuccess = false,
-						MessageId = m.Id,
-						Error = mismatch,
-					})],
+					Results = [.. messages.Select(m => SendResult.Failure(m.Id, mismatch))],
 					Duration = stopwatch.Elapsed,
 				};
 			}
@@ -170,22 +165,13 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 			{
 				var r = response.Results[i];
 				results[i] = r.IsSuccess
-					? new SendResult
+					// The server reports no sequence number, partition or acceptance time for a batch entry.
+					? SendResult.Success(messages[i].Id, sequenceNumber: null, partition: null, acceptedAt: null)
+					: SendResult.Failure(messages[i].Id, new SendError
 					{
-						IsSuccess = true,
-						MessageId = messages[i].Id,
-						SequenceNumber = null,
-					}
-					: new SendResult
-					{
-						IsSuccess = false,
-						MessageId = messages[i].Id,
-						Error = new SendError
-						{
-							Code = r.ErrorCode ?? "GrpcError",
-							Message = r.ErrorMessage ?? "Unknown error",
-						},
-					};
+						Code = r.ErrorCode ?? "GrpcError",
+						Message = r.ErrorMessage ?? "Unknown error",
+					});
 			}
 
 			var successCount = results.Count(static r => r.IsSuccess);
@@ -209,7 +195,7 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 			// null, which left a caller unable to say which input a failed entry belonged to.
 			var error = SendError.FromException(ex, IsTransient(ex));
 			var failedResults = messages
-				.Select(m => new SendResult { IsSuccess = false, MessageId = m.Id, Error = error })
+				.Select(m => SendResult.Failure(m.Id, error))
 				.ToList();
 
 			return new BatchSendResult

@@ -44,10 +44,6 @@ public static class EventSourcingBuilderFirestoreExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IEventSourcingBuilder UseFirestore(
 		this IEventSourcingBuilder builder,
 		Action<IFirestoreEventSourcingBuilder> configure)
@@ -67,10 +63,6 @@ public static class EventSourcingBuilderFirestoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		FirestoreEventSourcingBuilder firestoreBuilder,
@@ -96,7 +88,8 @@ public static class EventSourcingBuilderFirestoreExtensions
 		}
 
 		// Register ValidateOnStart
-		builder.Services.AddOptions<FirestoreEventStoreOptions>().ValidateOnStart();
+		builder.Services.AddOptions<FirestoreEventStoreOptions>()
+			.ValidateOnStart();
 
 		// Register validator
 		builder.Services.TryAddEnumerable(
@@ -165,16 +158,9 @@ public static class EventSourcingBuilderFirestoreExtensions
 		// rather than keep attesting a confinement it no longer provides.
 		_ = builder.Services.AddTenantAwareStore<IEventStore, FirestoreEventStore>();
 
-		// The store is also registered under ICloudNativeEventStore, which is separately [TenantOwned]. A
-		// capability is required per CONTRACT, so attesting IEventStore alone leaves a multi-tenant host
-		// refused on the document contract and this store's confinement unreachable through the supported
-		// composition. Emitted from the same seam, over the same store, so neither attestation can be
-		// present without the ambient tenant the store was built with.
-		_ = builder.Services.AddTenantAwareStore<ICloudNativeEventStore, FirestoreEventStore>();
 		builder.Services.AddKeyedSingleton<IEventStore>("firestore", (sp, _) => sp.GetRequiredService<FirestoreEventStore>());
 		builder.Services.TryAddKeyedSingleton<IEventStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IEventStore>("firestore"));
-		builder.Services.TryAddSingleton<ICloudNativeEventStore>(sp => sp.GetRequiredService<FirestoreEventStore>());
 	}
 
 	private static void RegisterBuilderManagedClient(

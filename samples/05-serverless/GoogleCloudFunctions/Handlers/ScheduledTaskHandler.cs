@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GoogleCloudFunctionsSample.Messages;
@@ -26,7 +27,7 @@ public sealed class ScheduledTaskHandler : IEventHandler<ScheduledTaskEvent>
 	}
 
 	/// <inheritdoc/>
-	public Task HandleAsync(ScheduledTaskEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(ScheduledTaskEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -41,6 +42,6 @@ public sealed class ScheduledTaskHandler : IEventHandler<ScheduledTaskEvent>
 		// 2. Clean up expired data in Firestore
 		// 3. Trigger batch processing in Dataflow
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

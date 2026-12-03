@@ -54,7 +54,8 @@ public static class SqlServerLegalHoldStoreServiceCollectionExtensions
 				sp.GetRequiredService<IOptions<SqlServerLegalHoldStoreOptions>>(),
 				sp.GetRequiredService<ILogger<SqlServerLegalHoldStore>>(),
 				sp.GetRequiredService<ITenantContext>(),
-				sp.GetRequiredService<IOptions<TenantContextOptions>>()));
+				sp.GetRequiredService<IOptions<TenantContextOptions>>(),
+				sp.GetService<TimeProvider>() ?? TimeProvider.System));
 		services.TryAddSingleton<ILegalHoldStore>(sp => sp.GetRequiredService<SqlServerLegalHoldStore>());
 		services.TryAddSingleton<ILegalHoldQueryStore>(sp => sp.GetRequiredService<SqlServerLegalHoldStore>());
 
@@ -109,7 +110,8 @@ public static class SqlServerLegalHoldStoreServiceCollectionExtensions
 				sp.GetRequiredService<IOptions<SqlServerLegalHoldStoreOptions>>(),
 				sp.GetRequiredService<ILogger<SqlServerLegalHoldStore>>(),
 				sp.GetRequiredService<ITenantContext>(),
-				sp.GetRequiredService<IOptions<TenantContextOptions>>()));
+				sp.GetRequiredService<IOptions<TenantContextOptions>>(),
+				sp.GetService<TimeProvider>() ?? TimeProvider.System));
 		services.TryAddSingleton<ILegalHoldStore>(sp => sp.GetRequiredService<SqlServerLegalHoldStore>());
 		services.TryAddSingleton<ILegalHoldQueryStore>(sp => sp.GetRequiredService<SqlServerLegalHoldStore>());
 

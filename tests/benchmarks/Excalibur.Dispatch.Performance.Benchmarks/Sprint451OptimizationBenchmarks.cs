@@ -101,7 +101,7 @@ public class Sprint451OptimizationBenchmarks
 	public async Task<object?> CachedInvoker_AsyncAwait()
 	{
 		var invoker = GetCachedInvokerAsyncAwait(typeof(ResultHandler));
-		return await invoker(_resultHandler, _message, _ct).ConfigureAwait(false);
+		return await invoker(_resultHandler, _message, SharedHandlerContext.Instance, _ct).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -112,7 +112,7 @@ public class Sprint451OptimizationBenchmarks
 	public Task<object?> CachedInvoker_ContinueWith()
 	{
 		var invoker = GetCachedInvokerContinueWith(typeof(ResultHandler));
-		return invoker(_resultHandler, _message, _ct);
+		return invoker(_resultHandler, _message, SharedHandlerContext.Instance, _ct);
 	}
 
 	#endregion
@@ -229,7 +229,7 @@ public class Sprint451OptimizationBenchmarks
 	{
 		// PERF-4: Async/await cached invoker
 		var invoker = GetCachedInvokerAsyncAwait(typeof(ResultHandler));
-		var result = await invoker(_resultHandler, _message, _ct).ConfigureAwait(false);
+		var result = await invoker(_resultHandler, _message, SharedHandlerContext.Instance, _ct).ConfigureAwait(false);
 
 		// PERF-6: Cached result factory
 		var factory = CachedFactories.GetOrAdd(typeof(string), CreateFactory);
@@ -245,7 +245,7 @@ public class Sprint451OptimizationBenchmarks
 	{
 		// Legacy: ContinueWith invoker
 		var invoker = GetCachedInvokerContinueWith(typeof(ResultHandler));
-		var result = await invoker(_resultHandler, _message, _ct).ConfigureAwait(false);
+		var result = await invoker(_resultHandler, _message, SharedHandlerContext.Instance, _ct).ConfigureAwait(false);
 
 		// Legacy: Uncached reflection
 		var typedMethod = GenericSuccessMethod.MakeGenericMethod(typeof(string));
@@ -256,10 +256,10 @@ public class Sprint451OptimizationBenchmarks
 
 	#region Helper Methods
 
-	private static readonly ConcurrentDictionary<Type, Func<object, IDispatchMessage, CancellationToken, Task<object?>>> AsyncAwaitInvokers = new();
-	private static readonly ConcurrentDictionary<Type, Func<object, IDispatchMessage, CancellationToken, Task<object?>>> ContinueWithInvokers = new();
+	private static readonly ConcurrentDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>> AsyncAwaitInvokers = new();
+	private static readonly ConcurrentDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>> ContinueWithInvokers = new();
 
-	private static Func<object, IDispatchMessage, CancellationToken, Task<object?>> GetCachedInvokerAsyncAwait(Type handlerType)
+	private static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>> GetCachedInvokerAsyncAwait(Type handlerType)
 	{
 		return AsyncAwaitInvokers.GetOrAdd(handlerType, static type =>
 		{
@@ -267,7 +267,7 @@ public class Sprint451OptimizationBenchmarks
 			var returnsVoidTask = method.ReturnType == typeof(Task);
 
 			// PERF-4: Async/await pattern - no closure per-call
-			return async (handler, message, ct) =>
+			return async (handler, message, context, ct) =>
 			{
 				var result = method.Invoke(handler, [message, ct]);
 
@@ -289,7 +289,7 @@ public class Sprint451OptimizationBenchmarks
 		});
 	}
 
-	private static Func<object, IDispatchMessage, CancellationToken, Task<object?>> GetCachedInvokerContinueWith(Type handlerType)
+	private static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>> GetCachedInvokerContinueWith(Type handlerType)
 	{
 		return ContinueWithInvokers.GetOrAdd(handlerType, static type =>
 		{
@@ -297,7 +297,7 @@ public class Sprint451OptimizationBenchmarks
 			var returnsVoidTask = method.ReturnType == typeof(Task);
 
 			// Legacy: ContinueWith pattern - allocates closure per-call
-			return (handler, message, ct) =>
+			return (handler, message, context, ct) =>
 			{
 				var result = method.Invoke(handler, [message, ct]);
 

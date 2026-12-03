@@ -5,11 +5,16 @@ namespace Excalibur.Dispatch.Hosting.Serverless;
 
 /// <summary>
 /// Shared base class for cold start optimizers across serverless platforms.
-/// Extracts common singleton warmup, JIT compilation, and lifecycle patterns.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Warm-up resolves <see cref="IDispatcher"/> and <see cref="IDispatchPipeline"/> from the container, which
+/// composes every configured pipeline and constructs its middleware: the work the first invocation would
+/// otherwise pay for. It dispatches no message, so no handler or middleware runs and nothing is audited,
+/// counted or authorized on a synthetic message.
+/// </para>
 /// <para>Subclasses override <see cref="IsEnabled"/> and <see cref="WarmupPlatformSdkAsync"/>
-/// to provide platform-specific behavior (AWS SDK, Azure SDK, GCP SDK).</para>
+/// to provide platform-specific behavior.</para>
 /// </remarks>
 public abstract partial class ColdStartOptimizerBase : IColdStartOptimizer
 {
@@ -54,14 +59,11 @@ public abstract partial class ColdStartOptimizerBase : IColdStartOptimizer
 
 		LogWarmingUpServices(PlatformName);
 
-		// 1. DI Container Pre-initialization
-		await WarmupSingletonServicesAsync().ConfigureAwait(false);
+		// 1. Compose the dispatcher and its pipelines.
+		WarmupDispatchPipeline();
 
-		// 2. Platform-specific SDK warmup
+		// 2. Platform-specific warmup.
 		await WarmupPlatformSdkAsync().ConfigureAwait(false);
-
-		// 3. JIT compilation warmup
-		WarmupJitCompilation();
 
 		LogServicesWarmedUp(PlatformName);
 	}
@@ -79,53 +81,23 @@ public abstract partial class ColdStartOptimizerBase : IColdStartOptimizer
 	protected abstract Task WarmupPlatformSdkAsync();
 
 	/// <summary>
-	/// Pre-initializes singleton services from the DI container.
+	/// Resolves the dispatcher and the default pipeline, which composes every configured pipeline and constructs
+	/// its middleware. A composition failure is logged and left for the first invocation to report.
 	/// </summary>
-	private async Task WarmupSingletonServicesAsync()
+	private void WarmupDispatchPipeline()
 	{
 		LogSingletonWarmupStarting();
 
 		try
 		{
-			var scopeFactory = _serviceProvider.GetService<IServiceScopeFactory>();
-
-			if (scopeFactory is not null)
-			{
-				await using var scope = scopeFactory.CreateAsyncScope();
-				_ = scope.ServiceProvider.GetService<ILoggerFactory>();
-			}
-			else
-			{
-				_ = _serviceProvider.GetService<ILoggerFactory>();
-			}
+			_ = _serviceProvider.GetService<IDispatcher>();
+			_ = _serviceProvider.GetService<IDispatchPipeline>();
 
 			LogSingletonWarmupCompleted();
 		}
 		catch (Exception ex)
 		{
 			LogSingletonWarmupFailed(ex);
-		}
-	}
-
-	/// <summary>
-	/// Triggers JIT compilation for critical code paths.
-	/// </summary>
-	private void WarmupJitCompilation()
-	{
-		LogJitWarmupStarting();
-
-		try
-		{
-			_ = DateTimeOffset.UtcNow.ToString("O");
-			_ = Guid.NewGuid().ToString();
-			const string warmupPayload = "{\"warmup\":true}";
-			_ = warmupPayload.Length;
-
-			LogJitWarmupCompleted();
-		}
-		catch (Exception ex)
-		{
-			LogJitWarmupFailed(ex);
 		}
 	}
 
@@ -151,26 +123,14 @@ public abstract partial class ColdStartOptimizerBase : IColdStartOptimizer
 	private partial void LogServicesWarmedUp(string platformName);
 
 	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 14, LogLevel.Debug,
-		"Starting DI singleton service warmup")]
+		"Starting dispatch pipeline warmup")]
 	private partial void LogSingletonWarmupStarting();
 
 	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 15, LogLevel.Debug,
-		"DI singleton service warmup completed")]
+		"Dispatch pipeline warmup completed")]
 	private partial void LogSingletonWarmupCompleted();
 
 	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 16, LogLevel.Warning,
-		"DI singleton service warmup failed")]
+		"Dispatch pipeline warmup failed; the first invocation will report the composition error")]
 	private partial void LogSingletonWarmupFailed(Exception ex);
-
-	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 17, LogLevel.Debug,
-		"Starting JIT compilation warmup")]
-	private partial void LogJitWarmupStarting();
-
-	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 18, LogLevel.Debug,
-		"JIT compilation warmup completed")]
-	private partial void LogJitWarmupCompleted();
-
-	[LoggerMessage(ServerlessEventId.ColdStartOptimizationCompleted + 19, LogLevel.Warning,
-		"JIT compilation warmup failed")]
-	private partial void LogJitWarmupFailed(Exception ex);
 }

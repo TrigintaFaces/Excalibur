@@ -110,8 +110,6 @@ public sealed class ProviderDataAnnotationsShould : UnitTestBase
 	[Theory]
 	// --- Inbox providers ---
 	[InlineData(typeof(Inbox.DynamoDb.DynamoDbInboxOptions), "DefaultTtlSeconds")]
-	[InlineData(typeof(Inbox.ElasticSearch.ElasticsearchInboxOptions), "RetentionDays")]
-	[InlineData(typeof(Inbox.Firestore.FirestoreInboxOptions), "DefaultTtlSeconds")]
 	[InlineData(typeof(Inbox.Firestore.FirestoreInboxOptions), "TimeoutInSeconds")]
 	[InlineData(typeof(Inbox.InMemory.InMemoryInboxOptions), "MaxEntries")]
 	[InlineData(typeof(Inbox.MongoDB.MongoDbInboxOptions), "DefaultTtlSeconds")]
@@ -125,7 +123,6 @@ public sealed class ProviderDataAnnotationsShould : UnitTestBase
 	[InlineData(typeof(Inbox.Redis.RedisInboxOptions), "ConnectTimeoutMs")]
 	[InlineData(typeof(Inbox.Redis.RedisInboxOptions), "SyncTimeoutMs")]
 	// --- Outbox providers ---
-	[InlineData(typeof(Outbox.ElasticSearch.ElasticsearchOutboxOptions), "DefaultBatchSize")]
 	[InlineData(typeof(Outbox.Redis.RedisOutboxOptions), "DatabaseId")]
 	[InlineData(typeof(Outbox.Redis.RedisOutboxOptions), "SentMessageTtlSeconds")]
 	[InlineData(typeof(Outbox.Redis.RedisOutboxOptions), "ConnectTimeoutMs")]

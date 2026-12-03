@@ -20,7 +20,19 @@ namespace Excalibur.Dispatch.Tests.Functional;
 /// </summary>
 /// <remarks>
 ///     <para>
-///     <strong>The bug (pre-fix):</strong> <c>AddDefaultDispatchPipelines()</c> configured the "Default"
+///     <strong>READ THIS BEFORE DIAGNOSING A FAILURE HERE.</strong> The outbox records a staged entry's
+///     <c>MessageType</c> as the type IDENTITY, not the short name: absent an explicit message name,
+///     <c>OutboxMessageTypeResolver.Register</c> returns
+///     <c>$"{type.FullName}, {type.Assembly.GetName().Name}"</c>. These arms once compared it to
+///     <c>nameof(WidgetOrderPlaced)</c>, which can never match for any type in any namespace, and three of
+///     them were RED for a long time against a staging path that worked correctly. The historical note
+///     below describes a REAL but LONG-FIXED bypass defect, and reading the red arms through that note is
+///     what made the true cause take several wrong turns to find: every reader, including an architect,
+///     assumed a bypass because this paragraph used to name one first. <strong>Assert on the entry's
+///     contents, and when an assertion fails, print what the store actually held.</strong>
+///     </para>
+///     <para>
+///     <strong>The historical bug, FIXED and retained only for context:</strong> <c>AddDefaultDispatchPipelines()</c> configured the "Default"
 ///     pipeline with <c>ForMessageKinds(MessageKinds.All)</c> but never <c>UseProfile("default")</c> (unlike
 ///     its <c>Strict</c>/<c>Events</c> siblings). With no profile selected the pipeline registers zero
 ///     middleware (<c>PipelineBuilder.HasMiddlewareRegistered == false</c>), so <c>DispatchBuilder</c> falls
@@ -57,6 +69,130 @@ public sealed class DefaultPipelineOutboxWiringShould : FunctionalTestBase
     ///     <see cref="IDispatcher.DispatchAsync"/> path (NOT by invoking the middleware directly), then the
     ///     event IS staged in the outbox store — proving the default pipeline's outbox-staging middleware ran.
     /// </summary>
+    [Fact]
+    public async Task RunProfileConfiguredMiddlewareInTheFailingRegistrationOrder()
+    {
+        // CLOSES hypothesis (c) for the three RED arms in this file. The sibling arm
+        // WireMiddlewareForAProfileConfiguredPipelineOnDispatchAsync proves a marker runs through a
+        // profile-configured pipeline -- but it builds its container WITHOUT AddDispatchPipeline() and
+        // AddDefaultDispatchPipelines(), which is exactly the difference between it and the failures.
+        //
+        // So this arm puts a marker in the pipeline through BuildProvider, i.e. the FAILING registration
+        // order, and asks one question: does profile-configured middleware execute there at all?
+        //   marker runs      -> the chain does contain the profile's entries; (c) dies and the defect is
+        //                       in staging itself, not in composition
+        //   marker silent    -> (c) confirmed: the profile's entries are not reaching the resolved
+        //                       pipeline when those two registrations precede AddDispatch(configure)
+        // Replicates BuildProvider's EXACT registration order -- AddDispatchPipeline() then
+        // AddDefaultDispatchPipelines() then a single AddDispatch(configure) -- but seats a MARKER
+        // alongside the staging middleware in that one lambda. BuildProvider itself calls
+        // AddDispatch(configure), so a second call here is refused outright; the marker has to go
+        // INSIDE the same lambda, which is what makes this a faithful probe of the failing order.
+        var marker = new MiddlewareExecutionMarker();
+        var services = new ServiceCollection();
+        services.AddLogging(static b => b.SetMinimumLevel(LogLevel.Warning));
+        services.AddSingleton(marker);
+        services.AddSingleton<ObservableMarkerMiddleware>();
+        var outbox = new ObservableOutboxStore();
+        services.AddSingleton<IOutboxStore>(outbox);
+        services.AddSingleton(new HandlerInvocationState());
+        services.AddScoped<IActionHandler<PlaceWidgetOrder>, PlaceWidgetOrderHandler>();
+        services.Configure<OutboxStagingOptions>(static o => o.Enabled = true);
+
+        services.AddDispatchPipeline();
+        services.AddDefaultDispatchPipelines();
+        _ = services.AddDispatch(static builder => builder.ConfigurePipeline(
+            "Default",
+            static pipeline => pipeline
+                .ForMessageKinds(MessageKinds.All)
+                .Use<ObservableMarkerMiddleware>()
+                .Use<OutboxStagingMiddleware>()));
+        services.AddDispatchHandlers();
+
+        await using var provider = services.BuildServiceProvider();
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var dispatcher = scope.ServiceProvider.GetRequiredService<IDispatcher>();
+            var context = scope.ServiceProvider.GetRequiredService<IMessageContextFactory>().CreateContext();
+            context.MessageId = Guid.NewGuid().ToString();
+
+            _ = await dispatcher
+                .DispatchAsync(new PlaceWidgetOrder { OrderId = $"order-{Guid.NewGuid():N}" }, context, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
+        marker.Executed.ShouldBeTrue(
+            "profile-configured middleware did not execute in the registration order the failing arms "
+            + "use (AddDispatchPipeline + AddDefaultDispatchPipelines before AddDispatch(configure)). "
+            + "That confirms the composition-membership hypothesis rather than a staging defect.");
+
+        // The marker running proves the chain contains and runs the profile's entries. OutboxStagingMiddleware
+        // is seated in the SAME lambda, so if staging still does not happen the defect is in the staging
+        // stage itself -- not in composition, not in the invoker, not in the bypass.
+        outbox.StagedMessages.Any(static m => IsWidgetOrderPlaced(m.MessageType)).ShouldBeTrue(
+            "the marker executed, so the profile's middleware chain runs in this registration order, yet "
+            + "OutboxStagingMiddleware -- seated in the same lambda -- staged nothing. Staged: "
+            + string.Join(", ", outbox.StagedMessages.Select(static m => m.MessageType)));
+    }
+
+    [Fact]
+    public void DiscriminateBetweenAPipelineBypassAndASilentlyNullProfileMiddleware()
+    {
+        // DIAGNOSTIC ARM for the three RED arms in this file. Their symptom -- configured middleware
+        // never runs -- is produced by TWO different causes that are observationally identical from the
+        // outside, and the class doc's mention of _canBypassAllMiddleware has had every reader
+        // (including the architect) assuming the first:
+        //
+        //   (a) the invoker reports HasMiddleware == false, so DispatchAsync bypasses the whole chain;
+        //   (b) the invoker reports HasMiddleware == true, but the profile's middleware entry is a
+        //       factory over GetService (PipelineBuilder.cs:249) which returns NULL for a type the
+        //       container cannot construct -- so the pipeline runs and the stage contributes nothing.
+        //
+        // The two have different fixes, so this arm names which one is live rather than asserting the
+        // end-to-end behaviour the other arms already cover.
+        var outbox = new ObservableOutboxStore();
+        using var provider = BuildProvider(services =>
+        {
+            services.AddSingleton<IOutboxStore>(outbox);
+            services.AddSingleton(new HandlerInvocationState());
+            services.AddScoped<IActionHandler<PlaceWidgetOrder>, PlaceWidgetOrderHandler>();
+            services.Configure<OutboxStagingOptions>(static o => o.Enabled = true);
+        });
+
+        var invoker = provider.GetRequiredService<IDispatchMiddlewareInvoker>();
+        var concrete = invoker as global::Excalibur.Dispatch.Delivery.Pipeline.DispatchMiddlewareInvoker;
+        concrete.ShouldNotBeNull("the configured invoker should be the concrete one the dispatcher consults");
+
+        var resolved = provider.GetService<OutboxStagingMiddleware>();
+
+        // Report both facts in one failure message so the cause is readable from the test output alone.
+        var diagnosis =
+            $"HasMiddleware={concrete!.HasMiddleware}, OutboxStagingMiddleware resolves to "
+            + (resolved is null ? "NULL" : resolved.GetType().Name);
+
+        concrete.HasMiddleware.ShouldBeTrue(
+            "cause (a): the invoker sees no middleware, so DispatchAsync bypasses the chain. " + diagnosis);
+
+        resolved.ShouldNotBeNull(
+            "cause (b): the invoker sees middleware but the profile entry resolves to null through "
+            + "GetService, so the stage is silently absent. " + diagnosis);
+
+        // WHAT THIS ARM CANNOT DECIDE, stated so nobody reads it as more than it is.
+        // Neither assertion above establishes that OutboxStagingMiddleware is IN the chain:
+        // HasMiddleware == true only says SOME middleware is seated (AddDefaultDispatchPipelines seats
+        // others), and resolving the type from DI only says the container CAN build one. The list the
+        // invoker is constructed from lives on DispatchRuntimeState.DefaultPipeline.ResolvedMiddleware
+        // (DispatchBuilder.cs:360), and DispatchRuntimeState is a PRIVATE NESTED type -- unreachable from
+        // a test even with InternalsVisibleTo, and not worth reflecting into from a functional arm.
+        //
+        // So a third cause survives this arm: the chain is non-empty, the staging middleware is
+        // constructible, and the resolved default pipeline does not contain it. Distinguishing that needs
+        // either a marker middleware in the same profile (the shape
+        // WireMiddlewareForAProfileConfiguredPipelineOnDispatchAsync already uses) or an accessor on the
+        // composed pipeline that does not exist today.
+    }
+
     [Fact]
     public async Task StageEventViaDefaultDispatchAsyncWhenOutboxInfraRegistered()
     {
@@ -96,7 +232,7 @@ public sealed class DefaultPipelineOutboxWiringShould : FunctionalTestBase
         // Assert AC-K.1 — the event is observable as a staged outbox entry. This is ONLY true if the default
         // pipeline's OutboxStagingMiddleware ran on the default DispatchAsync path (RED pre-fix, GREEN post-fix).
         var staged = await WaitForConditionAsync(
-                () => outbox.StagedMessages.Any(m => m.MessageType == nameof(WidgetOrderPlaced)),
+                () => outbox.StagedMessages.Any(m => IsWidgetOrderPlaced(m.MessageType)),
                 TimeSpan.FromSeconds(5))
             .ConfigureAwait(false);
 
@@ -105,7 +241,7 @@ public sealed class DefaultPipelineOutboxWiringShould : FunctionalTestBase
             "plain IDispatcher.DispatchAsync — pre-fix the empty 'Default' pipeline is bypassed and nothing stages.");
 
         outbox.StagedMessages
-            .Count(m => m.MessageType == nameof(WidgetOrderPlaced))
+            .Count(m => IsWidgetOrderPlaced(m.MessageType))
             .ShouldBe(1, "exactly one event should be staged for one dispatched command");
     }
 
@@ -179,7 +315,7 @@ public sealed class DefaultPipelineOutboxWiringShould : FunctionalTestBase
 
         // Signal 3 — the post-processing stage (OutboxStagingMiddleware, pos 7 of 8) executed after the handler.
         var staged = await WaitForConditionAsync(
-                () => outbox.StagedMessages.Any(m => m.MessageType == nameof(WidgetOrderPlaced)),
+                () => outbox.StagedMessages.Any(m => IsWidgetOrderPlaced(m.MessageType)),
                 TimeSpan.FromSeconds(5))
             .ConfigureAwait(false);
 
@@ -336,6 +472,29 @@ public sealed class DefaultPipelineOutboxWiringShould : FunctionalTestBase
     ///     handlers/stores/options via <paramref name="configure"/>. The observable store (when registered) is
     ///     added BEFORE the pipeline so the framework's TryAdd-based default wiring defers to it.
     /// </summary>
+
+    /// <summary>
+    ///     Matches a staged entry's recorded message type against <see cref="WidgetOrderPlaced"/>.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///     These arms previously compared <c>MessageType</c> to <c>nameof(WidgetOrderPlaced)</c>, i.e. the
+    ///     SHORT name. The outbox records the type identity, not the short name:
+    ///     <c>OutboxMessageTypeResolver.Register</c> returns
+    ///     <c>$"{type.FullName}, {type.Assembly.GetName().Name}"</c> when the type carries no explicit
+    ///     message name. So the comparison could never match for any type in any namespace, and these arms
+    ///     were RED against a staging path that works correctly.
+    ///     </para>
+    ///     <para>
+    ///     Matching on the full name keeps the assertion specific -- it still fails if a DIFFERENT event is
+    ///     staged -- while not re-encoding the resolver's exact format, which is free to add an explicit
+    ///     message name later.
+    ///     </para>
+    /// </remarks>
+    private static bool IsWidgetOrderPlaced(string? messageType) =>
+        messageType is not null
+        && messageType.StartsWith(typeof(WidgetOrderPlaced).FullName!, StringComparison.Ordinal);
+
     private static ServiceProvider BuildProvider(Action<IServiceCollection> configure)
     {
         var services = new ServiceCollection();
@@ -564,11 +723,11 @@ public sealed class WidgetOrderPlaced : IDispatchEvent
 internal sealed class PlaceWidgetOrderHandler(IOutboxWriter outboxWriter, HandlerInvocationState state)
     : IActionHandler<PlaceWidgetOrder>
 {
-    public async Task HandleAsync(PlaceWidgetOrder action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(PlaceWidgetOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         state.Record(action.OrderId);
         await outboxWriter
-            .WriteAsync(new WidgetOrderPlaced { OrderId = action.OrderId }, destination: "widgets", cancellationToken)
+            .WriteAsync(new WidgetOrderPlaced { OrderId = action.OrderId }, destination: "widgets", context, cancellationToken)
             .ConfigureAwait(false);
     }
 }
@@ -576,10 +735,10 @@ internal sealed class PlaceWidgetOrderHandler(IOutboxWriter outboxWriter, Handle
 /// <summary>Handler that records its invocation but does NOT touch the outbox (for the no-store / fast-path guards).</summary>
 internal sealed class NoOutboxWidgetHandler(HandlerInvocationState state) : IActionHandler<PlaceWidgetOrder>
 {
-    public Task HandleAsync(PlaceWidgetOrder action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(PlaceWidgetOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         state.Record(action.OrderId);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 

@@ -265,6 +265,12 @@ services.AddSentinelAuditExporter(options =>
 
 Persist audit events to SQL Server for relational querying and long-term retention.
 
+Tenant-scoped queries, annotations and `PurgeTenantAsync` compare exact tenant identities, including
+trailing spaces. Legacy SQL `NULL` and the reserved untenanted sentinel share one partition; a named
+tenant with a trailing space remains separate. Chain-range verification preserves these partitions
+when selecting the preceding and following records. `PurgeExpiredAsync` remains estate-wide, and
+purge operations delete the affected events' annotations transactionally.
+
 ### Installation
 
 ```bash

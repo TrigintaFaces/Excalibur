@@ -13,7 +13,7 @@
 [![Release Date](https://img.shields.io/github/release-date/TrigintaFaces/Excalibur?style=flat-square)](https://github.com/TrigintaFaces/Excalibur/releases/latest)
 <!-- badges -->
 
-**.NET messaging framework with CQRS, event sourcing, and production hosting â€” 194 packages, NativeAOT scenarios and guidance**
+**.NET messaging framework with CQRS, event sourcing, and production hosting, built to run trimmed and Native AOT**
 
 **[Read the full documentation](https://docs.excalibur-dispatch.dev/)**
 
@@ -27,6 +27,28 @@ This repository ships **two cooperating frameworks**:
 |-------|------------------|------------------|
 | **Dispatch (Messaging Core)** | Message contracts, handlers, middleware pipeline, transports, diagnostics hooks, thin ASP.NET Core bridge | `Excalibur.Dispatch`, `Excalibur.Dispatch.Abstractions`, `Excalibur.Dispatch.Hosting.AspNetCore`, `Excalibur.Dispatch.Transport.*`, `Excalibur.Dispatch.Observability` |
 | **Excalibur (CQRS + Hosting)** | Aggregates, repositories, event stores, sagas, leader election, compliance, ASP.NET Core & serverless hosting templates | `Excalibur.Domain`, `Excalibur.EventSourcing.*`, `Excalibur.Application`, `Excalibur.Hosting.*`, `Excalibur.Compliance.*`, `Excalibur.LeaderElection.*` |
+
+### What a dispatch costs
+
+A typed dispatch to a `Singleton` handler allocates **24 bytes per message**. A handler registered
+`Transient` — the discovery default — adds one handler instance per dispatch, 24 bytes on 64-bit .NET,
+for **48 bytes** in total. Measured 2 December 2026 as the median of three independent processes on one
+machine; the per-process figures and the limits of that measurement are in its
+[proof sheet](benchmarks/baselines/net10.0/dispatch-local-overhead-20261202/README.md).
+
+A handler receives its message context as a **parameter** of `HandleAsync`, so the dispatcher publishes
+nothing in order to flow it. Call `AddMessageContextAccessor()` only when code that cannot be handed the
+context — a service beneath a handler, for instance — has to read it. The dispatcher then publishes the
+context for the duration of the handler, so that a message the handler dispatches next is a child of the
+one it is processing — same correlation, causation, tenant and user — without the handler passing
+anything. That publication is an `AsyncLocal` write and an execution-context copy per dispatch, and its
+cost grows with the number of `AsyncLocal` values your application keeps live. A host that does not
+register the accessor pays none of it.
+
+That trade is worth stating plainly, because the quiet direction is the default one. Without the accessor,
+a `DispatchAsync(message, cancellationToken)` call made inside a handler starts a **new root** — no tenant,
+no correlation inherited — and nothing reports that it happened. Pass `context.CreateChildContext()` to
+dispatch a child explicitly, or register the accessor and have it inherited for you.
 
 Start with Dispatch when you need a MediatR-class dispatcher. Layer Excalibur packages on later when you need full CQRS, event sourcing, or production hosting.
 
@@ -63,7 +85,6 @@ dotnet add package Excalibur.Dispatch
 
 ```csharp
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -83,18 +104,18 @@ app.Run();
 public record CreateOrder(string CustomerId, List<string> Items) : IDispatchAction;
 
 // Handle it
-public class CreateOrderHandler : IActionHandler<CreateOrder>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrder>
 {
-    public Task HandleAsync(CreateOrder action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CreateOrder action, IMessageContext context, CancellationToken cancellationToken)
     {
         // Your business logic here
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
 
 The hand-written endpoint above is one of three ways to get from an HTTP request to a handler. They mix
-freely in the same application â€” pick per endpoint.
+freely in the same application — pick per endpoint.
 
 #### Declarative route registration
 
@@ -120,16 +141,16 @@ public record CreateOrderRequest(string CustomerId, List<string> Items);
 
 `DispatchGetAction`, `DispatchPutAction` and `DispatchPostEvent` are the siblings, and a
 `<TRequest, TAction, TResponse>` overload returns the handler's value as `200 OK`. Every overload takes an
-optional `responseHandler` when you want your own mapping; without one, `ToHttpResult()` maps the result â€”
+optional `responseHandler` when you want your own mapping; without one, `ToHttpResult()` maps the result —
 the value on success, `403` on an authorization failure, `400` on validation, `ProblemDetails` when the
 failure carries them, `500` otherwise.
 
-**These overloads bind parameters reflectively and are not Native AOT or trimming safe** â€” they declare that
+**These overloads bind parameters reflectively and are not Native AOT or trimming safe** — they declare that
 with `[RequiresDynamicCode]` / `[RequiresUnreferencedCode]`. Under AOT, use a hand-written endpoint.
 
 #### Railway-oriented composition
 
-`Map`, `Bind`, `Match` and `Tap` compose over `IMessageResult<T>` â€” and over `Task<IMessageResult<T>>`, so
+`Map`, `Bind`, `Match` and `Tap` compose over `IMessageResult<T>` — and over `Task<IMessageResult<T>>`, so
 there is no intermediate `await`. Each short-circuits on failure and carries the original `ProblemDetails`
 through, so the success path reads as one expression with no error branches inside it:
 
@@ -166,6 +187,9 @@ using Excalibur.Outbox.SqlServer;
 
 var connectionString = builder.Configuration.GetConnectionString("Default")!;
 
+// The composable entry point. Excalibur.Dispatch.SqlServer / .Postgres (AddDispatchWithSqlServer,
+// AddDispatchWithPostgres) and Excalibur.SqlServer / .Postgres (AddExcaliburSqlServer, AddExcaliburPostgres)
+// wrap it; see "Which entry point?" in the pick-your-stack guide.
 builder.Services.AddDispatch(typeof(Program).Assembly);
 builder.Services.AddExcalibur(x => x
     .AddEventSourcing(es => es.UseSqlServer(sql => sql.ConnectionString(connectionString)))
@@ -174,7 +198,7 @@ builder.Services.AddExcalibur(x => x
 
 Changing provider is one word. Install that provider's package and replace `UseSqlServer` with
 `UsePostgres`, `UseOracle`, `UseMongoDB`, `UseCosmosDb`, `UseDynamoDb`, `UseFirestore`, `UseRedis` or
-`UseSqlite` â€” every provider offers the same call, and the outbox builder adds `UseElasticSearch` and
+`UseSqlite` — every provider offers the same call, and the outbox builder adds `UseElasticSearch` and
 `UseMarten`. Some providers place that extension in their own namespace rather than
 `Microsoft.Extensions.DependencyInjection`, so follow the `using` your chosen package declares.
 
@@ -215,6 +239,24 @@ Dispatch is built for low allocation and predictable latency on the local dispat
 figures below are measurements taken on one machine under stated conditions. They are not
 guarantees, and the only number that matters for your service is the one you measure in it.
 
+### Native AOT size and cold start — November 24, 2026
+
+The [HelloAot sample](samples/10-aot/HelloAot/) (one event, one handler, generated registration), published
+for `win-x64` with .NET SDK 10.0.404 and run 15 times on one Windows 11 developer machine that was also
+running other builds:
+
+| Build | Executable | Process start to first dispatch | Launch to exit |
+|-------|-----------:|--------------------------------:|---------------:|
+| Native AOT | 6.7 MB, self-contained | median 78 ms (min 43) | median 303 ms (min 183) |
+| JIT, framework-dependent | 4 MB plus the shared runtime | median 437 ms (min 353) | median 866 ms (min 457) |
+
+```bash
+dotnet publish samples/10-aot/HelloAot -c Release -r win-x64 -p:BuildExamplesAndTests=true -o out/aot
+dotnet publish samples/10-aot/HelloAot -c Release -r win-x64 --self-contained false -p:PublishAot=false -p:BuildExamplesAndTests=true -o out/jit
+```
+
+Not measured: Linux, a cloud function host, or memory. The sample's README has the method.
+
 ### Verified component measurement — November 4, 2026
 
 A matched managed WarmPath query experiment measured **20.8–23.3% lower process-mean time**
@@ -223,11 +265,38 @@ This applies to that component fixture, not the historical typed-query table bel
 rankings, or production DataProcessing throughput. The paired timing interval is wide; controls
 do not establish environmental equivalence. See the [measurement report](docs/performance/pooled-metadata-query-2026-11-04.md)
 for exact workloads, source hashes, runtime, commands, uncertainty and raw evidence. Actual
-NativeAOT correctness checks are recorded separately from these managed timings. The final scoped review is recorded in
-`artifacts/benchmarks/current-refresh-20261101/pooled-metadata-final-admission-r1.json`;
-the original aggregation record retains its earlier pending status.
+NativeAOT correctness checks are recorded separately from these managed timings. The
+original aggregation record retains its earlier pending status.
 
-### Historical local dispatch observations â€” October 19, 2026
+### Local dispatch overhead — December 2, 2026
+
+Median of three independent processes per fixture. BenchmarkDotNet 0.15.8, warm-path job, in-process emit
+toolchain; .NET 10.0.15, SDK 10.0.404, x64 RyuJIT; Intel Core i9-14900K, Windows 11 build 26300.9974.
+These measure the **default** registration — no `IMessageContextAccessor`, so the dispatcher publishes
+nothing to flow the context.
+
+| Path | Latency | Allocation |
+|---|---:|---:|
+| Single command | ~76 ns | **48 B** |
+| Single command, singleton promotion configured | ~63 ns | **24 B** |
+| Typed query, default pipeline | ~90 ns | **48 B** |
+| Typed query, context-less overload | ~91 ns | **48 B** |
+| Typed query, singleton promotion configured | ~76 ns | **24 B** |
+
+The command handler is a no-op; query handlers double the input ID. These fixtures measure dispatch and
+completion overhead rather than application work. Allocation was byte-identical across all three
+processes of every fixture. A sixth fixture, the strict direct-local command profile, measured 71–143 ns
+between processes; it is recorded as inconclusive rather than summarised into a single figure.
+
+**Allocation fell against the October figures below, and that comparison is sound**: MediatR 12.5.0 —
+unchanged third-party code at a pinned version — allocated byte-identical 152 B and 224 B in both epochs.
+**Latency is not comparable between the two epochs**: that same unchanged peer moved by up to 35% across
+them, because the runtime moved from 10.0.12 to 10.0.15, so no speed change is claimed here.
+
+Per-process figures, binary hashes, the exact commands and the full limits of the run:
+[proof sheet](benchmarks/baselines/net10.0/dispatch-local-overhead-20261202/README.md).
+
+### Historical local dispatch observations — October 19, 2026
 
 Median of independent processes: commands and queries measured 19 October 2026. BenchmarkDotNet 0.15.8, adaptive
 warm-path job, in-process emit toolchain; .NET 10.0.12, SDK 10.0.401, x64 RyuJIT; Intel Core
@@ -271,6 +340,12 @@ publication and reported approximately 160 B with one additional `AsyncLocal` va
 and 992 B with fifteen. That attribution and scaling have not been re-established
 for the current source and runtime; measure the complete application workload.
 
+Two things have since changed and both bear on reading those older figures. The command fixture now
+allocates 48 B rather than 96 B, so the 96 B total the attribution was computed against no longer holds.
+And ambient publication is opt-in: a host that has not called `AddMessageContextAccessor()` performs no
+`AsyncLocal` write per dispatch, so the per-`AsyncLocal` scaling above applies only to hosts that have
+registered the accessor.
+
 ### Earlier measurements, and what has not been re-measured
 
 The command and query figures above replace the corresponding rows of a September 2026
@@ -287,7 +362,7 @@ They describe that epoch's code. Do not quote them as current.
 
 - **Allocations in the local-overhead table were byte-identical per method across processes.**
   The October 19 command observations ranged from 58.10 to 65.27 ns (about 12.3% maximum/minimum spread). The October 19 query process
-  ranges were 134â€“141 ns (default), 144â€“147 ns (context-less) and 143â€“153 ns
+  ranges were 134–141 ns (default), 144–147 ns (context-less) and 143–153 ns
   (promotion configured). BenchmarkDotNet's error describes spread within one
   process, not reproducibility between processes; these observations establish no
   stable latency.
@@ -332,7 +407,7 @@ For detailed benchmarks, methodology caveats, and raw reports, see:
 
 ## Status & Testing
 
-- **194 NuGet packages** across Dispatch, Excalibur, and hosting families (438 projects in the solution)
+- **NuGet packages** across Dispatch, Excalibur, and hosting families: the published set is the projects in `eng/ci/shards/ShippingOnly.slnf`, so count it there rather than trusting a number here (`dotnet pack eng/ci/shards/ShippingOnly.slnf` produced 194 packages on 2026-11-24). `git ls-files 'src/**/*.csproj'` is larger because it also lists analyzers, code fixes and other projects that ship inside another package
 - **Supported framework:** .NET 10.0 (LTS)
 - **Historical compatibility declarations:** earlier documentation reported `IsAotCompatible=true` for 148 of 194 packages; that inventory is undated here and is not a current recount or native execution certification. See the [NativeAOT verification scope](docs-site/docs/advanced/native-aot.md#verification-scope).
 - **Over 100,000 automated tests** across the CI shards (unit, integration, functional, conformance, performance)
@@ -361,14 +436,14 @@ dotnet test Excalibur.sln
 
 ## License
 
-You may use Excalibur under the **Excalibur License 1.1**, **AGPL-3.0-or-later**, or **SSPL-1.0** â€” your
+You may use Excalibur under the **Excalibur License 1.1**, **AGPL-3.0-or-later**, or **SSPL-1.0** — your
 choice ([LICENSE](LICENSE)). Under the Excalibur License you may build, sell, host and support your own
 applications on the framework, including commercially. You may not resell the framework itself or
 offer it to others as a hosted service. See the [plain-language summary](docs-site/docs/legal/index.md)
 and the full texts in [`licenses/`](licenses/).
 
 There is no licence key, no activation step, and no per-message, per-endpoint or per-seat metering.
-Building, shipping and operating your own applications on Excalibur costs nothing â€” including
+Building, shipping and operating your own applications on Excalibur costs nothing — including
 commercially, and including when you run those applications as a hosted service for your own
 customers. The restrictions are on the framework itself, not on what you build with it.
 

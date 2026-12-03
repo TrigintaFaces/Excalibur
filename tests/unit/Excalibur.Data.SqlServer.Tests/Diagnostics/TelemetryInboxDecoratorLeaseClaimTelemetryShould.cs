@@ -55,7 +55,7 @@ public sealed class TelemetryInboxDecoratorLeaseClaimTelemetryShould
 		});
 		listener.Start();
 
-		var decorator = (ILeasedInboxStore)new TelemetryInboxStoreDecorator(inner);
+		var decorator = (ILeasedInboxStore)new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_ = await decorator.TryAcquireLeaseAsync("msg-1", "TestHandler", TimeSpan.FromMinutes(5), CancellationToken.None);
 

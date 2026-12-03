@@ -94,6 +94,21 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 		return ValueTask.CompletedTask;
 	}
 
+	/// <summary>A second instance over the same records: another decorator over another inner store, on the same table.</summary>
+	protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => CreateStore();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations_Test() =>
+		VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified_Test() =>
+		VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange_Test() =>
+		VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange();
+
 	/// <inheritdoc/>
 	protected override IAuditStore CreateStore() =>
 		Wrap(new TestTenantContext(TenantScope.UntenantedSentinel));
@@ -118,7 +133,7 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 
 		var inner = new PostgresAuditStore(
 			Microsoft.Extensions.Options.Options.Create(options),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			tenantContext,
 			EnabledTestLogger.Create<PostgresAuditStore>());
 
@@ -129,7 +144,8 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 			// (AuditEncryptionOptions.cs:27,33), so this is the configuration a consumer gets by calling
 			// the decorator with no options of their own. Turning either off to make an arm pass would
 			// test a configuration nobody runs.
-			Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions()));
+			Microsoft.Extensions.Options.Options.Create(new AuditEncryptionOptions()),
+			tenantContext);
 	}
 
 	private sealed class AmbientAuditTenantContext : ITenantContext
@@ -234,6 +250,8 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 				outcome                 INT          NOT NULL,
 				timestamp               TIMESTAMPTZ  NOT NULL,
 				actor_id                TEXT         NOT NULL,
+				actor_id_hash           BYTEA,
+				actor_id_hash_key_id    TEXT,
 				actor_type              VARCHAR(50),
 				resource_id             VARCHAR(256),
 				resource_type           VARCHAR(100),
@@ -260,118 +278,43 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// <para>
-	/// THE KIT'S ARM CANNOT HOLD HERE, AND THE REASON IS THE SUBJECT UNDER TEST. This decorator stores the
-	/// actor id as randomized authenticated ciphertext, so two records holding the same actor id hold
-	/// different bytes and the inner store's <c>actor_id = @ActorId</c> can match neither. No amount of
-	/// forwarding fixes that; the comparison the kit asks for does not exist for this column.
-	/// </para>
-	/// <para>
-	/// What the arm asserts instead is the behaviour the contract requires when a filter cannot be served:
-	/// a refusal that names the field. It is deliberately STRONGER than the base arm, not weaker -- it
-	/// pins the exception type and the field name, AND it goes on to prove the records are present and
-	/// readable by a filter that is servable. That second half is the whole finding: before this, the call
-	/// succeeded and returned an empty list, so an operator asking what an actor did was told nothing
-	/// while these very rows sat in the table. The arm now fails if that empty answer ever comes back.
-	/// </para>
-	/// <para>
-	/// A consumer who needs this query turns off <c>AuditEncryptionOptions.EncryptActorId</c> and stores
-	/// the actor id in the clear. That trade is the consumer's to make, and the store no longer makes it
-	/// for them by answering nothing.
-	/// </para>
+	/// The kit's arm, run with the actor id encrypted by randomized authenticated encryption. It holds because the
+	/// Postgres store keeps an actor index (a keyed hash of the plaintext actor, per tenant) and the decorator hands
+	/// it the plaintext actor with the encrypted record. Before the index, this override asserted a refusal: the
+	/// comparison against randomized ciphertext matched nothing, and the empty answer read as "this actor did
+	/// nothing". The kit arm asserts both halves: actor-1 finds its own event and not actor-2's.
 	/// </remarks>
-	public override async Task QueryAsync_ByActorId_ShouldFilter()
-	{
-		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
-
-		var actor1Event = CreateAuditEvent(actorId: "actor-1");
-		var actor2Event = CreateAuditEvent(actorId: "actor-2");
-
-		_ = await store.StoreAsync(actor1Event, CancellationToken.None).ConfigureAwait(false);
-		_ = await store.StoreAsync(actor2Event, CancellationToken.None).ConfigureAwait(false);
-
-		try
-		{
-			var results = await store
-				.QueryAsync(new AuditQuery { ActorId = "actor-1" }, CancellationToken.None)
-				.ConfigureAwait(false);
-
-			throw new TestFixtureAssertionException(
-				"Filtering by an encrypted actor id returned "
-				+ results.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
-				+ " events instead of refusing. The comparison cannot match randomized ciphertext, so any "
-				+ "answer here is a wrong answer -- and an empty one is the dangerous kind, because it "
-				+ "reads as 'this actor did nothing'.");
-		}
-		catch (NotSupportedException ex)
-		{
-			if (!ex.Message.Contains(nameof(AuditQuery.ActorId), StringComparison.Ordinal))
-			{
-				throw new TestFixtureAssertionException(
-					"The refusal must name the field that could not be served so the caller knows which part "
-					+ "of their query to change. Message was: " + ex.Message);
-			}
-		}
-
-		// The events are present. Establishing this is what separates "cannot be filtered" from "was never
-		// stored" -- and it is the claim the silent empty result used to make falsely.
-		var byEventType = await store
-			.QueryAsync(new AuditQuery { EventTypes = [actor1Event.EventType] }, CancellationToken.None)
-			.ConfigureAwait(false);
-
-		if (!byEventType.Any(e => e.EventId == actor1Event.EventId)
-			|| !byEventType.Any(e => e.EventId == actor2Event.EventId))
-		{
-			throw new TestFixtureAssertionException(
-				"Both events must still be retrievable by a servable filter. If they are not, the refusal "
-				+ "above is masking a store that did not persist them at all.");
-		}
-
-		// And they decrypt back to the plaintext the caller supplied, so the actor id is recoverable by
-		// reading -- just not by asking the database to compare it.
-		if (!byEventType.Any(e => string.Equals(e.ActorId, "actor-1", StringComparison.Ordinal)))
-		{
-			throw new TestFixtureAssertionException(
-				"The encrypted actor id must round-trip to its plaintext on retrieval.");
-		}
-	}
+	public override Task QueryAsync_ByActorId_ShouldFilter() => base.QueryAsync_ByActorId_ShouldFilter();
 
 	/// <summary>
-	/// Asserts that a count over an encrypted field is refused rather than answered with zero.
+	/// Asserts that a count over the encrypted actor id is answered through the actor index: the actor's own events
+	/// are counted, another actor's are not.
 	/// </summary>
 	/// <remarks>
-	/// The kit has no count-by-actor arm, and the omission mattered: <c>CountAsync</c> carried the same
-	/// defect as <c>QueryAsync</c> and nothing would have caught it. A zero is worse than an empty list.
-	/// An empty list at least invites the question "did the filter work"; a zero is a number, it looks like
-	/// a measurement, and it is the value a compliance report would print next to an actor's name.
+	/// The kit has no count-by-actor arm, and the omission mattered: <c>CountAsync</c> carried the same defect as
+	/// <c>QueryAsync</c>. A zero is worse than an empty list: it looks like a measurement, and it is the value a
+	/// compliance report would print next to an actor's name. RED against a store that compares the stored
+	/// (randomized) actor id, which counts zero.
 	/// </remarks>
-	/// <returns>A task that completes when the refusal has been asserted.</returns>
+	/// <returns>A task that completes when the count has been asserted.</returns>
 	[Fact]
-	public async Task CountAsync_ByEncryptedActorId_ShouldRefuseRatherThanCountZero()
+	public async Task CountAsync_ByEncryptedActorId_ShouldCountThroughTheActorIndex()
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 
-		_ = await store.StoreAsync(CreateAuditEvent(actorId: "actor-1"), CancellationToken.None)
-			.ConfigureAwait(false);
+		_ = await store.StoreAsync(CreateAuditEvent(actorId: "actor-1"), CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(CreateAuditEvent(actorId: "actor-1"), CancellationToken.None).ConfigureAwait(false);
+		_ = await store.StoreAsync(CreateAuditEvent(actorId: "actor-2"), CancellationToken.None).ConfigureAwait(false);
 
-		try
+		var actor1 = await store.CountAsync(new AuditQuery { ActorId = "actor-1" }, CancellationToken.None).ConfigureAwait(false);
+		var actor3 = await store.CountAsync(new AuditQuery { ActorId = "actor-3" }, CancellationToken.None).ConfigureAwait(false);
+
+		if (actor1 != 2 || actor3 != 0)
 		{
-			var count = await store
-				.CountAsync(new AuditQuery { ActorId = "actor-1" }, CancellationToken.None)
-				.ConfigureAwait(false);
-
 			throw new TestFixtureAssertionException(
-				"Counting by an encrypted actor id returned "
-				+ count.ToString(System.Globalization.CultureInfo.InvariantCulture)
-				+ " instead of refusing. The stored event exists; a count that cannot see it must say so.");
-		}
-		catch (NotSupportedException ex)
-		{
-			if (!ex.Message.Contains(nameof(AuditQuery.ActorId), StringComparison.Ordinal))
-			{
-				throw new TestFixtureAssertionException(
-					"The refusal must name the field that could not be counted. Message was: " + ex.Message);
-			}
+				"Counting by an encrypted actor id must count that actor's events and no other's: expected 2 and 0, got "
+				+ actor1.ToString(System.Globalization.CultureInfo.InvariantCulture) + " and "
+				+ actor3.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".");
 		}
 	}
 
@@ -392,9 +335,9 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 
 		try
 		{
-			var results = await store
+			var results = (await store
 				.QueryAsync(new AuditQuery { IpAddress = "10.0.0.1" }, CancellationToken.None)
-				.ConfigureAwait(false);
+				.ConfigureAwait(false)).Records;
 
 			throw new TestFixtureAssertionException(
 				"Filtering by an encrypted IP address returned "
@@ -448,7 +391,11 @@ public sealed class EncryptingAuditStoreConformanceTests : AuditStoreConformance
 	public Task QueryAsync_ByActorId_ShouldFilter_Test() => QueryAsync_ByActorId_ShouldFilter();
 
 	[Fact]
-	public Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults_Test() => QueryAsync_Pagination_ShouldRespectSkipAndMaxResults();
+	public Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce_Test() => QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce();
+
+	[Fact]
+	public Task QueryAsync_TiedTimestamps_ShouldOrderTotally_Test() =>
+		QueryAsync_TiedTimestamps_ShouldOrderTotally();
 
 	[Fact]
 	public Task CountAsync_WithFilters_ShouldReturnCount_Test() => CountAsync_WithFilters_ShouldReturnCount();

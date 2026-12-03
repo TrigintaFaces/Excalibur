@@ -16,6 +16,8 @@ namespace Excalibur.Data.SqlServer.Persistence;
 /// </summary>
 public class SqlServerPersistenceMetrics : IDisposable
 {
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	private readonly Meter _meter;
 	private readonly SqlServerPersistenceOptions _options;
 
@@ -86,12 +88,14 @@ public class SqlServerPersistenceMetrics : IDisposable
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SqlServerPersistenceMetrics" /> class.
 	/// </summary>
+	/// <param name="meterFactory"> The container's meter factory, which owns the meter. </param>
 	/// <param name="options"> The persistence options. </param>
-	public SqlServerPersistenceMetrics(IOptions<SqlServerPersistenceOptions> options)
+	public SqlServerPersistenceMetrics(IMeterFactory meterFactory, IOptions<SqlServerPersistenceOptions> options)
 	{
+		ArgumentNullException.ThrowIfNull(meterFactory);
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 
-		_meter = new Meter(SqlServerPersistenceTelemetryConstants.MeterName, SqlServerPersistenceTelemetryConstants.Version);
+		_meter = meterFactory.Create(SqlServerPersistenceTelemetryConstants.MeterName, SqlServerPersistenceTelemetryConstants.Version);
 
 		_activeConnections = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
 		_activeTransactions = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
@@ -496,11 +500,8 @@ public class SqlServerPersistenceMetrics : IDisposable
 	/// Releases the unmanaged resources used by the <see cref="SqlServerPersistenceMetrics"/> and optionally releases the managed resources.
 	/// </summary>
 	/// <param name="disposing">True to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
+	/// <remarks> The meter belongs to the container's meter factory, which disposes it; nothing is released here. </remarks>
 	protected virtual void Dispose(bool disposing)
 	{
-		if (disposing)
-		{
-			_meter?.Dispose();
-		}
 	}
 }

@@ -20,7 +20,7 @@ namespace Excalibur.Workflows.SqlServer;
 /// <remarks>
 /// <para>
 /// <see cref="TryEnqueueAsync"/> is a <em>conditional insert</em>: a unique constraint on
-/// <c>(TenantId, InstanceId, SignalId)</c> makes a redelivery a no-op (the unique-violation is caught and
+/// <c>(TenantId, TenantIdLength, InstanceId, SignalId)</c> makes a redelivery a no-op (the unique-violation is caught and
 /// reported as "not newly admitted"), never an upsert — matching the contract's idempotence promise for the
 /// lifetime of the durable store. <see cref="DrainAsync"/> orders by an <c>IDENTITY</c> arrival sequence,
 /// never a wall-clock timestamp, so consumption order is deterministic and reproducible.
@@ -112,19 +112,29 @@ public sealed class SqlServerWorkflowSignalInbox : IWorkflowSignalInbox
         ArgumentException.ThrowIfNullOrWhiteSpace(signalId);
         ArgumentException.ThrowIfNullOrWhiteSpace(signalName);
 
-        // Conditional insert: the UNIQUE (TenantId, InstanceId, SignalId) constraint makes redelivery
+        var tenantId = CurrentTenantPartition.TenantId;
+        var qualifiedTable = _options.QualifiedTableName;
+        var commandTimeout = _options.CommandTimeoutSeconds;
+
+        // Conditional insert: the UNIQUE (TenantId, TenantIdLength, InstanceId, SignalId) constraint makes redelivery
         // idempotent WITHIN a tenant, while leaving two tenants' identically-named signals as the distinct
         // signals they are. The table name is the only interpolated fragment and comes from trusted options,
         // never caller input; every value is a @-parameter.
 #pragma warning disable CA2100 // Table identifier is from trusted configuration, not user input.
         var sql = $"""
-            INSERT INTO {_options.QualifiedTableName} (TenantId, InstanceId, SignalId, SignalName, PayloadJson)
-            VALUES (@TenantId, @InstanceId, @SignalId, @SignalName, @PayloadJson)
+            DECLARE @Admitted TABLE (Sequence BIGINT NOT NULL);
+            INSERT INTO {qualifiedTable} (TenantId, InstanceId, SignalId, SignalName, PayloadJson)
+            OUTPUT INSERTED.Sequence INTO @Admitted
+            VALUES (@TenantId, @InstanceId, @SignalId, @SignalName, @PayloadJson);
+            SELECT COUNT(*) FROM @Admitted;
             """;
 #pragma warning restore CA2100
 
         await using var connection = _connectionFactory();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        await SqlServerWorkflowSignalInboxSchemaGuard.VerifyAsync(
+            connection, qualifiedTable, commandTimeout, cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -132,25 +142,40 @@ public sealed class SqlServerWorkflowSignalInbox : IWorkflowSignalInbox
                 sql,
                 new
                 {
-                    TenantId = CurrentTenantPartition.TenantId,
+                    TenantId = tenantId,
                     InstanceId = instanceId,
                     SignalId = signalId,
                     SignalName = signalName,
                     PayloadJson = payloadJson
                 },
-                commandTimeout: _options.CommandTimeoutSeconds,
+                commandTimeout: commandTimeout,
                 cancellationToken: cancellationToken);
 
-            _ = await connection.ExecuteAsync(command).ConfigureAwait(false);
+            var admitted = await connection.ExecuteScalarAsync<int>(command).ConfigureAwait(false);
+            if (admitted != 1)
+            {
+                throw new InvalidOperationException("The workflow signal insert did not confirm admission.");
+            }
             return true;
         }
         catch (SqlException ex) when (ex.Number is 2627 or 2601)
         {
-            // Unique constraint / index violation: this tenant has already admitted a signal with the same
-            // (InstanceId, SignalId). Redelivery is a no-op — report "not newly admitted", never an upsert.
-            // Another tenant's identical pair does not reach here: it is a different row under the widened
-            // key, so it is admitted rather than mistaken for a duplicate of this one.
-            return false;
+            // A different unique constraint can fail too. Only this tenant's durable identity is
+            // evidence of redelivery; another tenant's row must never silently suppress admission.
+            var witnessSql = $"""
+                SELECT COUNT(*) FROM {qualifiedTable}
+                WHERE TenantId = @TenantId AND TenantIdLength = DATALENGTH(@TenantId)
+                  AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
+                  AND InstanceId = @InstanceId AND SignalId = @SignalId;
+                """;
+            var existing = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+                witnessSql, new { TenantId = tenantId, InstanceId = instanceId, SignalId = signalId },
+                commandTimeout: commandTimeout, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            if (existing == 1)
+            {
+                return false;
+            }
+            throw;
         }
     }
 
@@ -160,12 +185,17 @@ public sealed class SqlServerWorkflowSignalInbox : IWorkflowSignalInbox
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
+        var tenantId = CurrentTenantPartition.TenantId;
+        var qualifiedTable = _options.QualifiedTableName;
+        var commandTimeout = _options.CommandTimeoutSeconds;
 
 #pragma warning disable CA2100 // Table identifier is from trusted configuration, not user input.
         var sql = $"""
             SELECT Sequence, SignalId, SignalName, PayloadJson
-            FROM {_options.QualifiedTableName}
-            WHERE TenantId = @TenantId AND InstanceId = @InstanceId
+            FROM {qualifiedTable}
+            WHERE TenantId = @TenantId AND TenantIdLength = DATALENGTH(@TenantId)
+              AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
+              AND InstanceId = @InstanceId
             ORDER BY Sequence ASC
             """;
 #pragma warning restore CA2100
@@ -173,14 +203,56 @@ public sealed class SqlServerWorkflowSignalInbox : IWorkflowSignalInbox
         await using var connection = _connectionFactory();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+        await SqlServerWorkflowSignalInboxSchemaGuard.VerifyAsync(
+            connection, qualifiedTable, commandTimeout, cancellationToken).ConfigureAwait(false);
+
         var command = new CommandDefinition(
             sql,
-            new { TenantId = CurrentTenantPartition.TenantId, InstanceId = instanceId },
-            commandTimeout: _options.CommandTimeoutSeconds,
+            new { TenantId = tenantId, InstanceId = instanceId },
+            commandTimeout: commandTimeout,
             cancellationToken: cancellationToken);
 
         var rows = await connection.QueryAsync<WorkflowSignalEntry>(command).ConfigureAwait(false);
         return rows.ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<int> RemoveAsync(
+        string instanceId,
+        IReadOnlyCollection<string>? signalIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
+        if (signalIds is { Count: 0 })
+        {
+            return 0;
+        }
+
+        var tenantId = CurrentTenantPartition.TenantId;
+        var qualifiedTable = _options.QualifiedTableName;
+        var commandTimeout = _options.CommandTimeoutSeconds;
+
+        // Same tenant term as the drain: InstanceId is not unique on this table, so the predicate restricts.
+#pragma warning disable CA2100 // Table identifier is from trusted configuration, not user input.
+        var sql = $"""
+            DELETE FROM {qualifiedTable}
+            WHERE TenantId = @TenantId AND TenantIdLength = DATALENGTH(@TenantId)
+              AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
+              AND InstanceId = @InstanceId
+            """ + (signalIds is null ? string.Empty : " AND SignalId IN @SignalIds");
+#pragma warning restore CA2100
+
+        await using var connection = _connectionFactory();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        await SqlServerWorkflowSignalInboxSchemaGuard.VerifyAsync(
+            connection, qualifiedTable, commandTimeout, cancellationToken).ConfigureAwait(false);
+
+        return await connection.ExecuteAsync(new CommandDefinition(
+            sql,
+            new { TenantId = tenantId, InstanceId = instanceId, SignalIds = signalIds },
+            commandTimeout: commandTimeout,
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 
     private static Func<SqlConnection> CreateConnectionFactory(SqlServerWorkflowSignalInboxOptions? options)

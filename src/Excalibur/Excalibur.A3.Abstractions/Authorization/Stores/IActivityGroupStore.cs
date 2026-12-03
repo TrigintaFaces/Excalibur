@@ -181,7 +181,38 @@ public interface IActivityGroupStore : IServiceProvider
 	/// <param name="name">The activity group name, BARE — unique only within <paramref name="tenantId"/>.</param>
 	/// <param name="activityName">The activity name to associate.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns>Number of rows affected.</returns>
+	/// <returns>
+	/// <c>1</c> when the association was added, and <c>0</c> when the same
+	/// <paramref name="tenantId"/>, <paramref name="name"/> and <paramref name="activityName"/> triple
+	/// was already present.
+	/// </returns>
+	/// <remarks>
+	/// <para>
+	/// <b>AN EXISTING TRIPLE IS NOT AN ERROR. Every implementation MUST return <c>0</c> and MUST NOT
+	/// throw.</b> This is <c>TryAdd</c> semantics, and it is a requirement on implementors rather than a
+	/// description of one of them: a store that raises a provider exception for a duplicate is not a
+	/// conforming implementation of this interface.
+	/// </para>
+	/// <para>
+	/// <b>Why this is stated rather than left to the provider.</b> It used to be unstated, and the
+	/// implementations diverged in kind: the relational stores let their primary key raise a provider
+	/// exception, while the in-memory store added-if-absent and returned <c>0</c>. Store-agnostic code
+	/// therefore got a silent <c>0</c> in development and an unhandled provider exception in production,
+	/// from the same call, with this interface promising neither. A caller cannot write a correct
+	/// <see langword="catch" /> against a contract that names no exception.
+	/// </para>
+	/// <para>
+	/// <b>The key still exists and still protects the table.</b> It is simply no longer the thing that
+	/// reports an expected outcome. Implementations express this with an add-if-absent statement -- a
+	/// <c>NOT EXISTS</c> guard or <c>ON CONFLICT DO NOTHING</c> -- rather than by catching the key
+	/// violation, because a catch cannot distinguish that key's violation from any other constraint the
+	/// table may carry and would swallow a real defect.
+	/// </para>
+	/// <para>
+	/// A caller that needs to know whether the association already existed reads the return value. A
+	/// caller that does not care can ignore it; repeating the call is safe and idempotent.
+	/// </para>
+	/// </remarks>
 	Task<int> CreateActivityGroupAsync(string tenantId, string name,
 		string activityName, CancellationToken cancellationToken);
 

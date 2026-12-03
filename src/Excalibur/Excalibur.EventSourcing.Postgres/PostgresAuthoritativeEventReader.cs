@@ -18,7 +18,7 @@ namespace Excalibur.EventSourcing.Postgres;
 /// identity and must not serve cached query results. The role check rejects replicas, not misconfigured
 /// writable copies. A null scope is reserved for the provider's internal estate-wide composition.
 /// </remarks>
-internal sealed class PostgresAuthoritativeEventReader : IEventStoreAuthoritativeReader
+internal sealed partial class PostgresAuthoritativeEventReader : IEventStoreAuthoritativeReader, IEventStoreStreamReader
 {
 	private readonly NpgsqlDataSource _dataSource;
 	private readonly Lazy<string> _qualifiedTable;

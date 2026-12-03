@@ -9,7 +9,7 @@ Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.MaxBatchSize.get -> i
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.MaxBatchSize.set -> void
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.MaxRetryAttempts.get -> int
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.MaxRetryAttempts.set -> void
-Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.ProjectId.get -> string!
+Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.ProjectId.get -> string?
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.ProjectId.set -> void
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.ResourceType.get -> string!
 Excalibur.AuditLogging.GoogleCloud.GoogleCloudAuditOptions.ResourceType.set -> void

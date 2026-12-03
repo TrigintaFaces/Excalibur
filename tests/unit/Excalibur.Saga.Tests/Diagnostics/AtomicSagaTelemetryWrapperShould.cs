@@ -56,7 +56,7 @@ public sealed class AtomicSagaTelemetryWrapperShould
             { durations.Enqueue((Tag(tags, "operation"), value)); }
         });
         listener.Start();
-        using var decorator = new TelemetrySagaStoreDecorator(leaf);
+        using var decorator = new TelemetrySagaStoreDecorator(leaf, new global::Tests.Shared.Helpers.TestMeterFactory());
         ISagaStore outer = decorator;
         var facet = outer.GetService(typeof(ISagaAtomicTransitionStore)).ShouldBeAssignableTo<ISagaAtomicTransitionStore>().ShouldNotBeNull();
         facet.ShouldNotBeSameAs(leaf);
@@ -99,10 +99,10 @@ public sealed class AtomicSagaTelemetryWrapperShould
     [Fact]
     public async Task WithholdUnsupportedCapabilityAndRecheckSupportOnAlreadyDiscoveredFacade()
     {
-        using var plain = new TelemetrySagaStoreDecorator(new StateOnly());
+        using var plain = new TelemetrySagaStoreDecorator(new StateOnly(), new global::Tests.Shared.Helpers.TestMeterFactory());
         ((ISagaStore)plain).GetService(typeof(ISagaAtomicTransitionStore)).ShouldBeNull();
         var leaf = new Leaf();
-        using var decorator = new TelemetrySagaStoreDecorator(leaf);
+        using var decorator = new TelemetrySagaStoreDecorator(leaf, new global::Tests.Shared.Helpers.TestMeterFactory());
         var facade = ((ISagaStore)decorator).GetService(typeof(ISagaAtomicTransitionStore))
             .ShouldBeAssignableTo<ISagaAtomicTransitionStore>().ShouldNotBeNull();
         leaf.Advertise = false;
@@ -145,7 +145,7 @@ public sealed class AtomicSagaTelemetryWrapperShould
             {Interlocked.Increment(ref callbacks);throw new InvalidOperationException("throwing histogram listener");}
         });
         listener.Start();
-        using var decorator=new TelemetrySagaStoreDecorator(leaf);
+        using var decorator=new TelemetrySagaStoreDecorator(leaf, new global::Tests.Shared.Helpers.TestMeterFactory());
         var facade=((ISagaStore)decorator).GetService(typeof(ISagaAtomicTransitionStore))
             .ShouldBeAssignableTo<ISagaAtomicTransitionStore>().ShouldNotBeNull();
         var identity=new SagaTransitionIdentity("tenantA",type,Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),"delivery");
@@ -204,7 +204,7 @@ public sealed class AtomicSagaTelemetryWrapperShould
             { Interlocked.Increment(ref callbacks); throw new InvalidOperationException("duration observer"); }
         });
         listener.Start();
-        using var decorator = new TelemetrySagaStoreDecorator(leaf);
+        using var decorator = new TelemetrySagaStoreDecorator(leaf, new global::Tests.Shared.Helpers.TestMeterFactory());
         var facade = ((ISagaStore)decorator).GetService(typeof(ISagaAtomicTransitionStore))
             .ShouldBeAssignableTo<ISagaAtomicTransitionStore>().ShouldNotBeNull();
         var identity = new SagaTransitionIdentity("tenantA", type, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "delivery");

@@ -27,14 +27,37 @@ This registers: Dispatch core, SQL Server event sourcing, outbox, hosting, inbox
 
 ## Component Toggles
 
-All components are enabled by default. Disable optional components via the options:
+Every component is enabled by default except compliance. A host that sets only the connection string
+starts. Turn components off, or compliance on, through the options:
 
 ```csharp
 services.AddExcaliburSqlServer(sql =>
 {
     sql.ConnectionString = connectionString;
     sql.UseLeaderElection = false; // skip leader election
-    sql.UseCompliance = false;     // skip GDPR/compliance
+    sql.UseCompliance = true;      // add GDPR/compliance; see below
+});
+```
+
+### What `UseCompliance` needs from you
+
+Compliance is off by default because it has two requirements this package cannot meet for you. A host
+that sets `UseCompliance = true` and is missing either one is refused at start-up, and the refusal names
+what is missing:
+
+- **An encryption provider.** Key escrow encrypts every key it stores. Register one with
+  `services.AddComplianceEncryption(...)`, backed by a key service that outlives the process.
+- **A hashing pepper.** Set `DataSubjectHashingOptions.Pepper` to a high-entropy secret from your
+  secret manager.
+
+```csharp
+services.AddComplianceEncryption(encryption => { /* your key service */ });
+services.Configure<DataSubjectHashingOptions>(o => o.Pepper = pepperFromYourSecretManager);
+
+services.AddExcaliburSqlServer(sql =>
+{
+    sql.ConnectionString = connectionString;
+    sql.UseCompliance = true;
 });
 ```
 

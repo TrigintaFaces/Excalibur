@@ -57,7 +57,8 @@ BEGIN
         [UpdatedAt]           DATETIMEOFFSET  NOT NULL,
         [LastAppliedPosition] BIGINT          NOT NULL
             CONSTRAINT [DF_{ProjectionTableName}_LastAppliedPosition] DEFAULT (-2),
-        CONSTRAINT [PK_{ProjectionTableName}] PRIMARY KEY ([TenantId], [Id])
+        [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
+        CONSTRAINT [PK_{ProjectionTableName}] PRIMARY KEY ([TenantId], [TenantIdLength], [Id])
     );
 END;
 GO

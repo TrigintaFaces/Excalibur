@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using FluentValidationSample.Commands;
@@ -16,13 +17,13 @@ namespace FluentValidationSample.Handlers;
 /// </summary>
 public sealed class CreateUserCommandHandler : IActionHandler<CreateUserCommand>
 {
-	public Task HandleAsync(CreateUserCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(CreateUserCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// In a real application, this would create the user in the database
 		Console.WriteLine($"  [Handler] Creating user: {action.Username} ({action.Email})");
 		Console.WriteLine($"  [Handler] Age: {action.Age}");
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -31,7 +32,7 @@ public sealed class CreateUserCommandHandler : IActionHandler<CreateUserCommand>
 /// </summary>
 public sealed class CreateOrderCommandHandler : IActionHandler<CreateOrderCommand>
 {
-	public Task HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var total = action.Quantity * action.UnitPrice;
 		var hasPromo = !string.IsNullOrWhiteSpace(action.PromoCode);
@@ -41,7 +42,7 @@ public sealed class CreateOrderCommandHandler : IActionHandler<CreateOrderComman
 		Console.WriteLine($"  [Handler] Total: ${total:F2}{(hasPromo ? $" (Promo: {action.PromoCode})" : "")}");
 		Console.WriteLine($"  [Handler] Shipping to: {action.ShippingAddress}");
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -50,7 +51,7 @@ public sealed class CreateOrderCommandHandler : IActionHandler<CreateOrderComman
 /// </summary>
 public sealed class UpdateProfileCommandHandler : IActionHandler<UpdateProfileCommand>
 {
-	public Task HandleAsync(UpdateProfileCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(UpdateProfileCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"  [Handler] Updating profile for user: {action.UserId}");
 
@@ -74,7 +75,7 @@ public sealed class UpdateProfileCommandHandler : IActionHandler<UpdateProfileCo
 			Console.WriteLine($"  [Handler] - Phone: {action.PhoneNumber}");
 		}
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -83,7 +84,7 @@ public sealed class UpdateProfileCommandHandler : IActionHandler<UpdateProfileCo
 /// </summary>
 public sealed class RegisterEmailCommandHandler : IActionHandler<RegisterEmailCommand>
 {
-	public Task HandleAsync(RegisterEmailCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(RegisterEmailCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"  [Handler] Registering email: {action.Email}");
 		Console.WriteLine($"  [Handler] Terms accepted: {action.AcceptTerms}");
@@ -93,6 +94,6 @@ public sealed class RegisterEmailCommandHandler : IActionHandler<RegisterEmailCo
 			Console.WriteLine($"  [Handler] Referral code: {action.ReferralCode}");
 		}
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

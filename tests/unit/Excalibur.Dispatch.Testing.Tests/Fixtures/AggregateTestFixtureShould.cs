@@ -374,6 +374,7 @@ public sealed class AggregateTestFixtureShould
 		public string ItemId { get; init; }
 	}
 
+	[MessageName("TestAggregate")]
 	private sealed class TestAggregate : AggregateRoot
 	{
 		public List<string> Items { get; } = [];

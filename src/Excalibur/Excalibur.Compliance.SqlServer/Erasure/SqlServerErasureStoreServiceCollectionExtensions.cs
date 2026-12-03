@@ -60,7 +60,8 @@ public static class SqlServerErasureStoreServiceCollectionExtensions
 				sp.GetRequiredService<IDataSubjectHasher>(),
 				sp.GetRequiredService<ILogger<SqlServerErasureStore>>(),
 				sp.GetRequiredService<ITenantContext>(),
-				sp.GetRequiredService<IOptions<TenantContextOptions>>()));
+				sp.GetRequiredService<IOptions<TenantContextOptions>>(),
+				sp.GetService<TimeProvider>() ?? TimeProvider.System));
 		services.TryAddSingleton<IErasureStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
 		services.TryAddSingleton<IErasureCertificateStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
 		services.TryAddSingleton<IErasureQueryStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
@@ -73,6 +74,21 @@ public static class SqlServerErasureStoreServiceCollectionExtensions
 		// the erasure enumerates it; resolving the two from different instances would let the write record
 		// into one object and the erasure enumerate another, which is a subject whose keys nothing destroys.
 		services.TryAddSingleton<IKeyMintLedger>(sp => sp.GetRequiredService<SqlServerErasureStore>());
+
+		// THE RETENTION-STALENESS LEDGER, registered beside the store because it takes the SAME
+		// IOptions<SqlServerErasureStoreOptions> the store does -- so it needs no configuration of its
+		// own, and a consumer who wires the store gets a working staleness gate by default.
+		//
+		// It shipped unregistered, and nothing in the tree registered either provider's ledger.
+		// ErasureRetentionStalenessGate resolves it with GetService and reads null as "this
+		// deployment is one process, so no instance can hold a stale view" -- a premise it cannot
+		// check. Unregistered, it therefore refused nothing on exactly the multi-instance
+		// deployments where a stale view is the only way a retained key can be destroyed, while
+		// the guarantee doc had already withdrawn the consumer's quiescing obligation on the
+		// strength of that refusal.
+		services.TryAddSingleton<SqlServerErasureRetentionDeclarationLedger>();
+		services.TryAddSingleton<IErasureRetentionDeclarationLedger>(
+			sp => sp.GetRequiredService<SqlServerErasureRetentionDeclarationLedger>());
 		services.TryAddSingleton<IDataSubjectTokenFingerprintLedger>(
 			sp => sp.GetRequiredService<SqlServerErasureStore>());
 
@@ -149,7 +165,8 @@ public static class SqlServerErasureStoreServiceCollectionExtensions
 				sp.GetRequiredService<IDataSubjectHasher>(),
 				sp.GetRequiredService<ILogger<SqlServerErasureStore>>(),
 				sp.GetRequiredService<ITenantContext>(),
-				sp.GetRequiredService<IOptions<TenantContextOptions>>()));
+				sp.GetRequiredService<IOptions<TenantContextOptions>>(),
+				sp.GetService<TimeProvider>() ?? TimeProvider.System));
 		services.TryAddSingleton<IErasureStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
 		services.TryAddSingleton<IErasureCertificateStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
 		services.TryAddSingleton<IErasureQueryStore>(sp => sp.GetRequiredService<SqlServerErasureStore>());
@@ -162,6 +179,21 @@ public static class SqlServerErasureStoreServiceCollectionExtensions
 		// the erasure enumerates it; resolving the two from different instances would let the write record
 		// into one object and the erasure enumerate another, which is a subject whose keys nothing destroys.
 		services.TryAddSingleton<IKeyMintLedger>(sp => sp.GetRequiredService<SqlServerErasureStore>());
+
+		// THE RETENTION-STALENESS LEDGER, registered beside the store because it takes the SAME
+		// IOptions<SqlServerErasureStoreOptions> the store does -- so it needs no configuration of its
+		// own, and a consumer who wires the store gets a working staleness gate by default.
+		//
+		// It shipped unregistered, and nothing in the tree registered either provider's ledger.
+		// ErasureRetentionStalenessGate resolves it with GetService and reads null as "this
+		// deployment is one process, so no instance can hold a stale view" -- a premise it cannot
+		// check. Unregistered, it therefore refused nothing on exactly the multi-instance
+		// deployments where a stale view is the only way a retained key can be destroyed, while
+		// the guarantee doc had already withdrawn the consumer's quiescing obligation on the
+		// strength of that refusal.
+		services.TryAddSingleton<SqlServerErasureRetentionDeclarationLedger>();
+		services.TryAddSingleton<IErasureRetentionDeclarationLedger>(
+			sp => sp.GetRequiredService<SqlServerErasureRetentionDeclarationLedger>());
 		services.TryAddSingleton<IDataSubjectTokenFingerprintLedger>(
 			sp => sp.GetRequiredService<SqlServerErasureStore>());
 

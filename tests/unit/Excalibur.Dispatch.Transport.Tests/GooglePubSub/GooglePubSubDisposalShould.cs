@@ -19,7 +19,7 @@ public sealed class GooglePubSubDisposalShould
 	[Trait("Pattern", "TRANSPORT")]
 	public void DisposeMetricsWithoutThrowing()
 	{
-		var metrics = new GooglePubSubMetrics();
+		var metrics = new GooglePubSubMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 		metrics.Dispose();
 	}
 }

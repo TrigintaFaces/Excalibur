@@ -1,4 +1,7 @@
-﻿// Access Reviews Sample
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Access Reviews Sample
 // Demonstrates creating an access review campaign, recording decisions,
 // and observing expiry policy behavior using in-memory stores.
 

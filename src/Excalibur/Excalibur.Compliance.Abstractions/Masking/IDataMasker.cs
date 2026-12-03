@@ -43,12 +43,39 @@ public interface IDataMasker
 	/// <param name="obj">The object to mask.</param>
 	/// <returns>A copy of the object with sensitive data masked.</returns>
 	/// <remarks>
-	/// Properties marked with [PersonalData(MaskInLogs = true)] or [Sensitive(MaskInLogs = true)]
-	/// will have their values masked. The original object is not modified.
+	/// <para>
+	/// A string property marked with [PersonalData(MaskInLogs = true)] or [Sensitive(MaskInLogs = true)] has its
+	/// whole value replaced with mask characters, whatever the value looks like, under the JSON name it is
+	/// serialized with (including an explicit [JsonPropertyName]) and at any depth of nested objects and
+	/// collections. Every other string is scanned for the configured patterns. The original object is not
+	/// modified.
+	/// </para>
+	/// <para>
+	/// A marked property that is not a string is left as it is, because replacing it would change the shape
+	/// the type deserializes from.
+	/// </para>
 	/// </remarks>
 	[RequiresUnreferencedCode("Object masking uses JSON serialization which may require preserved members for the runtime type.")]
 	[RequiresDynamicCode("Object masking uses JSON serialization which may require dynamic code generation.")]
 	T MaskObject<T>(T obj) where T : class;
+
+	/// <summary>
+	/// Masks sensitive properties in an object using source-generated JSON metadata, so it works trimmed and
+	/// under Native AOT.
+	/// </summary>
+	/// <typeparam name="T">The type of object to mask.</typeparam>
+	/// <param name="obj">The object to mask.</param>
+	/// <param name="typeInfo">
+	/// The type's JSON metadata, typically from a <see cref="System.Text.Json.Serialization.JsonSerializerContext"/>
+	/// that also covers every nested type that carries marked properties.
+	/// </param>
+	/// <returns>A copy of the object with sensitive data masked.</returns>
+	/// <remarks>
+	/// Behaves as <see cref="MaskObject{T}(T)"/>: a marked string is replaced as a whole, under the name the
+	/// metadata serializes it with, at any depth the metadata describes; other strings are pattern-scanned.
+	/// A nested type the metadata's resolver does not cover is not walked.
+	/// </remarks>
+	T MaskObject<T>(T obj, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo) where T : class;
 
 	/// <summary>
 	/// Masks sensitive data patterns in a string using default rules.

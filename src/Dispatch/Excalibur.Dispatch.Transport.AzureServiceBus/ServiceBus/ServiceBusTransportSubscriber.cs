@@ -242,6 +242,8 @@ internal sealed partial class ServiceBusTransportSubscriber : ITransportSubscrib
 		return new TransportReceivedMessage
 		{
 			Id = sbMessage.MessageId,
+			// Set by the sender and unchanged on redelivery, so it is the key a redelivery is recognised by.
+			MessageId = string.IsNullOrEmpty(sbMessage.MessageId) ? null : sbMessage.MessageId,
 			Body = sbMessage.Body.ToMemory(),
 			ContentType = sbMessage.ContentType,
 			MessageType = messageType,

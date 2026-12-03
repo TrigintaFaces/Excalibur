@@ -49,7 +49,7 @@ public sealed class ErasureVerificationServiceShould
 
 		// Setup default audit store behavior (return completion event)
 		_ = A.CallTo(() => _fakeAuditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(new List<AuditEvent>
+			.Returns(new AuditPage(new List<AuditEvent>
 			{
 				new AuditEvent
 				{
@@ -60,7 +60,7 @@ public sealed class ErasureVerificationServiceShould
 					Timestamp = DateTimeOffset.UtcNow,
 					ActorId = "system"
 				}
-			});
+			}, null));
 
 		_sut = new ErasureVerificationService(
 			_fakeStore,

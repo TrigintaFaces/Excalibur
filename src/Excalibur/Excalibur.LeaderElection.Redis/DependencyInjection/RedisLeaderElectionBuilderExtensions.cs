@@ -46,10 +46,6 @@ public static class RedisLeaderElectionBuilderExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static ILeaderElectionBuilder UseRedis(
 		this ILeaderElectionBuilder builder,
 		Action<IRedisLeaderElectionBuilder> configure)
@@ -68,10 +64,6 @@ public static class RedisLeaderElectionBuilderExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		ILeaderElectionBuilder builder,
 		RedisLeaderElectionBuilder redisBuilder,
@@ -114,24 +106,26 @@ public static class RedisLeaderElectionBuilderExtensions
 		RegisterRedisLeaderElectionSingleton(builder.Services, lockKey);
 
 		// Register keyed with telemetry decorator
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElection>("redis", (sp, _) =>
 		{
 			var inner = sp.GetRequiredService<RedisLeaderElection>();
-			return TelemetryLeaderElection.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Redis");
+			return TelemetryLeaderElection.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Redis");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElection>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElection>("redis"));
 
 		// Register factory
+		_ = builder.Services.AddMetrics();
 		builder.Services.AddKeyedSingleton<ILeaderElectionFactory>("redis", (sp, _) =>
 		{
 			var redis = sp.GetRequiredService<IConnectionMultiplexer>();
 			var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
 			var electionOptions = sp.GetRequiredService<IOptions<LeaderElectionOptions>>();
 			var failureClassifier = sp.GetService<IMessageFailureClassifier>();
-			var fencingTokenProvider = sp.GetService<IFencingTokenIssuer>();
+			var fencingTokenProvider = ResolveFencing(sp);
 			var inner = new RedisLeaderElectionFactory(redis, loggerFactory, electionOptions, failureClassifier, fencingTokenProvider);
-			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetService<IMeterFactory>(), "Redis");
+			return TelemetryLeaderElectionFactory.CreateOwned(inner, sp.GetRequiredService<IMeterFactory>(), "Redis");
 		});
 		builder.Services.TryAddKeyedSingleton<ILeaderElectionFactory>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<ILeaderElectionFactory>("redis"));
@@ -158,6 +152,14 @@ public static class RedisLeaderElectionBuilderExtensions
 			ActivatorUtilities.CreateInstance<RedisFencingTokenProvider>(sp));
 
 	/// <summary>
+	/// Resolves the election's issuer, handing it the built-in provider itself when that is the selected
+	/// reader, so the election can claim the lock and mint its token in one atomic script; an independently
+	/// registered issuer is refused.
+	/// </summary>
+	private static IFencingTokenIssuer? ResolveFencing(IServiceProvider sp) =>
+		sp.SelectClaimMintingIssuer<RedisFencingTokenProvider>("Redis");
+
+	/// <summary>
 	/// Registers the <see cref="RedisLeaderElection"/> singleton, resolving its optional collaborators
 	/// (failure classifier, fencing-token provider) from the service provider at construction time.
 	/// </summary>
@@ -174,7 +176,7 @@ public static class RedisLeaderElectionBuilderExtensions
 				// optional classifier-accelerated self-demotion (null when none registered → grace-only).
 				FailureClassifier = sp.GetService<IMessageFailureClassifier>(),
 				// optional fencing-token issuance at acquisition (null when fencing not enabled).
-				FencingTokenProvider = sp.GetService<IFencingTokenIssuer>(),
+				FencingTokenProvider = ResolveFencing(sp),
 			};
 			return new RedisLeaderElection(redis, lockKey, options, logger, context);
 		});

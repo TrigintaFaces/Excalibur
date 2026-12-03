@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Outbox.Tests.SqlServer;
 
 /// <summary>
-/// Unit tests for <see cref="ISqlServerOutboxBuilder"/> implementation.
+/// Unit tests for <see cref="SqlServerOutboxBuilder"/> implementation.
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]

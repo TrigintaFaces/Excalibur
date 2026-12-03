@@ -6,7 +6,7 @@ Excalibur.AuditLogging.Datadog.DatadogAuditExporter.ExportAsync(Excalibur.Compli
 Excalibur.AuditLogging.Datadog.DatadogAuditExporter.ExportBatchAsync(System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>! auditEvents, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditExportBatchResult!>!
 Excalibur.AuditLogging.Datadog.DatadogAuditExporter.Name.get -> string!
 Excalibur.AuditLogging.Datadog.DatadogExporterOptions
-Excalibur.AuditLogging.Datadog.DatadogExporterOptions.ApiKey.get -> string!
+Excalibur.AuditLogging.Datadog.DatadogExporterOptions.ApiKey.get -> string?
 Excalibur.AuditLogging.Datadog.DatadogExporterOptions.ApiKey.set -> void
 Excalibur.AuditLogging.Datadog.DatadogExporterOptions.DatadogExporterOptions() -> void
 Excalibur.AuditLogging.Datadog.DatadogExporterOptions.Hostname.get -> string?

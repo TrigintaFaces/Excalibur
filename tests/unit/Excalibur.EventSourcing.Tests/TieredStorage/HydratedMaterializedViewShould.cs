@@ -63,7 +63,7 @@ public sealed class HydratedMaterializedViewShould
                 writes.Add(next);
                 return ValueTask.FromResult(ViewPositionSaveOutcome.Advanced);
             });
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IGlobalStreamQuery>(fixture.Query);

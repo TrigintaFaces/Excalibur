@@ -3,13 +3,10 @@
 
 using System.Diagnostics.CodeAnalysis;
 
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Routing;
 using Excalibur.Dispatch.Routing.Builder;
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -22,7 +19,6 @@ public static class RoutingServiceCollectionExtensions
 	/// Adds dispatch routing services to the service collection with default configuration.
 	/// </summary>
 	/// <param name="services">The service collection to add routing services to.</param>
-	/// <param name="configure">Optional configuration action for routing options.</param>
 	/// <returns>The same service collection instance for method chaining.</returns>
 	/// <remarks>
 	/// <para>
@@ -31,38 +27,9 @@ public static class RoutingServiceCollectionExtensions
 	/// on the <see cref="Excalibur.Dispatch.Configuration.IDispatchBuilder"/> instead.
 	/// </para>
 	/// </remarks>
-	public static IServiceCollection AddDispatchRouting(this IServiceCollection services, Action<RoutingOptions>? configure = null)
+	public static IServiceCollection AddDispatchRouting(this IServiceCollection services)
 	{
-		var optionsBuilder = services.AddOptions<RoutingOptions>();
-		if (configure != null)
-		{
-			_ = optionsBuilder.Configure(configure);
-		}
-
-		_ = optionsBuilder.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<RoutingOptions>, RoutingOptionsValidator>());
-
-		RegisterRoutingServices(services);
-
-		return services;
-	}
-
-	/// <summary>
-	/// Adds dispatch routing services to the service collection using an <see cref="IConfiguration"/> section.
-	/// </summary>
-	/// <param name="services">The service collection to add routing services to.</param>
-	/// <param name="configuration">The configuration section to bind to <see cref="RoutingOptions"/>.</param>
-	/// <returns>The same service collection instance for method chaining.</returns>
-	public static IServiceCollection AddDispatchRouting(this IServiceCollection services, IConfiguration configuration)
-	{
-		ArgumentNullException.ThrowIfNull(configuration);
-
-		_ = services.AddOptions<RoutingOptions>()
-			.Bind(configuration)
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<RoutingOptions>, RoutingOptionsValidator>());
+		ArgumentNullException.ThrowIfNull(services);
 
 		RegisterRoutingServices(services);
 

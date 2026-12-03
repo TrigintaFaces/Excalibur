@@ -1,6 +1,6 @@
 # Excalibur.Dispatch.Transport.AzureServiceBus
 
-Azure messaging transport implementation for the Excalibur framework, providing integration with Azure Service Bus, Event Hubs, and Storage Queues.
+Azure messaging transport implementation for the Excalibur framework, providing an Azure Service Bus transport (send and receive), an Azure Event Hubs transport (publish-only), and registration of an Azure Storage `QueueClient`.
 
 ## Part Of
 
@@ -17,11 +17,11 @@ This package is included in the following metapackages:
 This package provides Azure messaging integration for Excalibur.Dispatch, enabling:
 
 - **Azure Service Bus**: Enterprise messaging with queues, topics, and sessions
-- **Azure Event Hubs**: Partitioned event streaming
-- **Azure Storage Queues**: Simple, cost-effective queue storage
+- **Azure Event Hubs**: PUBLISH-ONLY. The transport sends events through `EventHubProducerClient`; there is no receive path
+- **Azure Storage Queues**: `AddAzureStorageQueueTransport()` registers a keyed `QueueClient` for the queue you name. The framework provides no sender and no receiver for it: you use the `QueueClient` yourself
 - **CloudEvents Support**: Standards-compliant structured and binary event formatting on outbound messages. Inbound messages are decoded automatically. On the send path, registering the bundled encoder is annotated for trimming and ahead-of-time builds (it serializes payloads with reflection-based JSON); supply your own `ICloudEventEncoder<TOutbound>` over a source-generated serializer to avoid the requirement. Inbound decoding is trim-safe and ahead-of-time-safe, attaches the decoded event to the message rather than replacing it, and delivers every message in the batch — a malformed one arrives carrying a decode error instead of a decoded event, never dropped.
-- **Managed Identity**: Passwordless authentication with Azure AD
-- **Dead Letter Handling**: Built-in dead letter queue support
+- **Managed Identity**: Passwordless authentication through `DefaultAzureCredential`
+- **Dead Letter Handling**: Service Bus dead-letter queue support
 
 ## Installation
 
@@ -49,17 +49,13 @@ services.Configure<AzureServiceBusOptions>(options =>
 services.Configure<AzureServiceBusOptions>(options =>
 {
     options.Namespace = "mynamespace.servicebus.windows.net";
+    options.UseManagedIdentity = true;
     options.Sender.DefaultEntityName = "my-queue";
 });
 ```
 
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    options.Authentication.UseManagedIdentity = true;
-    options.FullyQualifiedNamespace = "mynamespace.servicebus.windows.net";
-});
-```
+Both settings are required: a namespace without `UseManagedIdentity = true`, and without a connection
+string, fails when the client is created. The client authenticates with `DefaultAzureCredential`.
 
 #### Environment Variables
 
@@ -73,6 +69,8 @@ services.Configure<AzureServiceBusOptions>(configuration.GetSection("Azure:Servi
 ```
 
 ### Event Hubs
+
+The Event Hubs transport is PUBLISH-ONLY: it sends events and has no receive path.
 
 #### Connection String
 
@@ -93,64 +91,50 @@ services.AddAzureEventHubsTransport(eh => eh
 
 ### Storage Queues
 
+`AddAzureStorageQueueTransport()` registers an Azure `QueueClient`, keyed by the transport name, and
+nothing else. There is no sender, no receiver, no polling and no dead-letter handling for Storage Queues in
+this package. Resolve the `QueueClient` and call it yourself.
+
 #### Connection String
 
 ```csharp
-services.Configure<AzureStorageQueueOptions>(options =>
-{
-    options.ConnectionString = "DefaultEndpointsProtocol=https;AccountName=...";
-    options.QueueName = "my-queue";
-});
+services.AddAzureStorageQueueTransport("orders", sq => sq
+    .ConnectionString("DefaultEndpointsProtocol=https;AccountName=...")
+    .QueueName("my-queue"));
 ```
 
 #### Managed Identity
 
 ```csharp
-services.Configure<AzureStorageQueueOptions>(options =>
+services.AddAzureStorageQueueTransport("orders", sq => sq
+    .StorageAccountUri(new Uri("https://mystorageaccount.queue.core.windows.net/"))
+    .UseManagedIdentity()
+    .QueueName("my-queue"));
+```
+
+#### Using the registered client
+
+```csharp
+public sealed class OrderQueue([FromKeyedServices("orders")] QueueClient queue)
 {
-    options.StorageAccountUri = new Uri("https://mystorageaccount.queue.core.windows.net/");
-    options.QueueName = "my-queue";
-});
+    public Task SendAsync(string body, CancellationToken cancellationToken) =>
+        queue.SendMessageAsync(body, cancellationToken);
+}
 ```
 
 ### Authentication
 
-#### Managed Identity (Production Recommended)
+Each transport authenticates with a connection string, or with `DefaultAzureCredential` when you select
+managed identity (`UseManagedIdentity = true` on `AzureServiceBusOptions`; `.UseManagedIdentity()` on the
+Event Hubs and Storage Queue builders). The package exposes no service-principal, client-secret or Key
+Vault settings of its own: `DefaultAzureCredential` reads a service principal from its standard environment
+variables, and a connection string held in Key Vault reaches the transport through your application's
+configuration.
 
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    options.Authentication.UseManagedIdentity = true;
-    options.FullyQualifiedNamespace = "mynamespace.servicebus.windows.net";
-});
-```
-
-Required Azure RBAC roles:
+Azure RBAC roles for managed identity:
 - **Service Bus**: `Azure Service Bus Data Sender`, `Azure Service Bus Data Receiver`
-- **Event Hubs**: `Azure Event Hubs Data Sender`, `Azure Event Hubs Data Receiver`
+- **Event Hubs**: `Azure Event Hubs Data Sender` (the transport only sends)
 - **Storage Queues**: `Storage Queue Data Contributor`
-
-#### Service Principal
-
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    options.Authentication.TenantId = "your-tenant-id";
-    options.Authentication.ClientId = "your-client-id";
-    options.Authentication.ClientSecret = "your-client-secret";
-    options.FullyQualifiedNamespace = "mynamespace.servicebus.windows.net";
-});
-```
-
-#### Key Vault Integration
-
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    options.KeyVaultUrl = new Uri("https://mykeyvault.vault.azure.net/");
-    options.Authentication.UseManagedIdentity = true;
-});
-```
 
 ### Message Configuration
 
@@ -181,52 +165,21 @@ services.AddAzureEventHubsTransport("telemetry", eh => eh
     .EventHubName("my-eventhub"));
 ```
 
-The Event Hubs transport publishes through `EventHubProducerClient`; connection and hub
-identity are the whole of its configuration surface. Consumer-side tuning (consumer group,
-prefetch, batch size, starting position) is not exposed by this transport.
+The Event Hubs transport is PUBLISH-ONLY. It publishes through `EventHubProducerClient` and has no
+receive path, so there is no consumer group, prefetch, batch size or starting position to configure.
+Connection and hub identity are the whole of its configuration surface.
 
 #### Storage Queue Settings
 
-```csharp
-services.Configure<AzureStorageQueueOptions>(options =>
-{
-    // Connection
-    options.StorageAccountUri = new Uri("https://mystorageaccount.queue.core.windows.net/");
-    options.QueueName = "my-queue";
-
-    // Processing
-    options.MaxConcurrentMessages = 10;              // Concurrent processing
-    options.Polling.MaxMessages = 10;                // Messages per poll (max 32)
-    options.Polling.PollingInterval = TimeSpan.FromSeconds(1);
-    options.Polling.VisibilityTimeout = TimeSpan.FromMinutes(5);
-
-    // Dead letter handling
-    options.DeadLetterQueueName = "my-queue-dlq";
-    options.MaxDequeueCount = 5;                     // Retries before DLQ
-
-    // Security
-    options.EncryptionProviderName = null;           // Named encryption provider, or null to disable
-
-    // Debugging
-    options.Polling.EnableVerboseLogging = false;
-    options.Polling.EmptyQueueDelayMs = 1000;
-});
-```
+`AzureStorageQueueTransportOptions` carries exactly these settings: `Name`, `QueueName`, and under
+`Connection`: `ConnectionString`, `StorageAccountUri` and `UseManagedIdentity`. There are no polling,
+concurrency, visibility-timeout, dead-letter or encryption settings, because the package does not receive
+from the queue.
 
 ### Retry Policies
 
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    options.RetryOptions = new AzureRetryOptions
-    {
-        MaxRetryAttempts = 3,                        // Retry attempts
-        Delay = TimeSpan.FromSeconds(1),             // Initial delay
-        MaxDelay = TimeSpan.FromSeconds(10),         // Max delay
-        Mode = RetryMode.Exponential                 // or Fixed
-    };
-});
-```
+The package exposes no retry settings of its own. The Azure SDK clients it creates use their default retry
+policies.
 
 ## Health Checks
 
@@ -284,14 +237,12 @@ public class ServiceBusHealthCheck(ITransportHealthChecker healthChecker) : IHea
 
 #### Event Hubs
 
-- Scale based on **partition count** (1 consumer per partition max)
-- Use **consumer groups** for multiple applications
-- Evaluate **prefetch count** against completed throughput, memory, lock duration and ordering requirements
+- This transport is PUBLISH-ONLY. Consuming from an event hub (partitions, consumer groups, checkpoints) is outside it; use the Azure SDK's own processor for that
 - Consider **Capture** for archival to storage
 
 #### Storage Queues
 
-- Simple horizontal scaling with multiple consumers
+- The package registers a `QueueClient` only; sending, receiving and scaling consumers are your code
 - Azure Queue Storage documents a [target of up to 2,000 messages/sec per queue for 1 KiB messages](https://learn.microsoft.com/en-us/azure/storage/queues/scalability-targets). Achieved throughput depends on the workload; this service target is not a framework measurement or a comparison with Service Bus.
 - Cost-effective for simple queue scenarios
 
@@ -432,43 +383,9 @@ services.Configure<AzureServiceBusOptions>(options =>
 });
 ```
 
-```csharp
-services.Configure<AzureProviderOptions>(options =>
-{
-    // Authentication
-    options.Authentication.UseManagedIdentity = true;
-    options.FullyQualifiedNamespace = "mynamespace.servicebus.windows.net";
-    options.Authentication.TenantId = "";
-    options.Authentication.ClientId = "";
-    options.Authentication.ClientSecret = "";
-
-    // Azure metadata
-    options.SubscriptionId = "";
-    options.ResourceGroup = "";
-
-    // Key Vault
-    options.KeyVaultUrl = null;
-
-    // Storage (for checkpointing)
-    options.Storage.StorageAccountName = "";
-    options.Storage.StorageAccountKey = "";
-    options.Storage.StorageAccountUri = null;
-
-    // Settings
-    options.MaxMessageSizeBytes = 262144;  // 256 KB
-    options.EnableSessions = false;
-    options.PrefetchCount = 10;
-
-    // Retry
-    options.RetryOptions = new AzureRetryOptions
-    {
-        MaxRetryAttempts = 3,
-        Delay = TimeSpan.FromSeconds(1),
-        MaxDelay = TimeSpan.FromSeconds(10),
-        Mode = RetryMode.Exponential
-    };
-});
-```
+`AzureServiceBusOptions` also carries `UseManagedIdentity`, `ConnectionStringName`,
+`PublishCloudEventAttributes`, and on `Processor`: `DefaultEntityName`, `AutoCompleteMessages`,
+`MaxAutoLockRenewalDuration`, `ReceiveMode`, `RequiresSession` and `MaxPayloadBytes`.
 
 ### Event Hubs
 
@@ -485,39 +402,20 @@ services.AddAzureEventHubsTransport("telemetry", eh => eh
     .EventHubName("my-eventhub"));
 ```
 
-`AzureEventHubsTransportOptions` carries exactly these settings: `Name`, `ConnectionString`,
-`FullyQualifiedNamespace`, `UseManagedIdentity` and `EventHubName`. Reach them directly with
-`eh.ConfigureOptions(o => ...)` when binding from configuration.
+`AzureEventHubsTransportOptions` carries these settings: `Name`, `ConnectionString`,
+`ConnectionStringName`, `FullyQualifiedNamespace`, `UseManagedIdentity`, `EventHubName` and
+`PublishCloudEventAttributes`. Reach them directly with `eh.ConfigureOptions(o => ...)` when binding from
+configuration. All of them configure publishing; the transport is PUBLISH-ONLY.
 
 ### Storage Queues
 
 ```csharp
-services.Configure<AzureStorageQueueOptions>(options =>
-{
-    // Connection
-    options.ConnectionString = null;
-    options.StorageAccountUri = new Uri("https://mystorageaccount.queue.core.windows.net/");
-    options.QueueName = "my-queue";
-
-    // Processing
-    options.MaxConcurrentMessages = 10;
-    options.Polling.MaxMessages = 10;
-    options.Polling.PollingInterval = TimeSpan.FromSeconds(1);
-    options.Polling.VisibilityTimeout = TimeSpan.FromMinutes(5);
-    options.Polling.EmptyQueueDelayMs = 1000;
-
-    // Dead letter
-    options.DeadLetterQueueName = null;
-    options.MaxDequeueCount = 5;
-
-    // Security
-    options.EncryptionProviderName = null;
-
-    // Debugging
-    options.Polling.EnableVerboseLogging = false;
-    options.Polling.CustomProperties["my-key"] = "my-value";
-});
+services.AddAzureStorageQueueTransport("orders", sq => sq
+    .ConnectionString("DefaultEndpointsProtocol=https;AccountName=...")   // or .StorageAccountUri(...).UseManagedIdentity()
+    .QueueName("my-queue"));
 ```
+
+This registers a keyed `QueueClient` and nothing else.
 
 ## See Also
 

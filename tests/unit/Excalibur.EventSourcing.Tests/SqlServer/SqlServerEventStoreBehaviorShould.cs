@@ -66,94 +66,51 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 			sut.LoadAsync("agg-1", "Order", 10, CancellationToken.None).AsTask());
 	}
 
-	[Fact]
-	public void SerializeEvent_UsePayloadSerializer_WhenProvided()
+	// Serialization now happens above the store, in EventDataEncoder; these arms bind the bytes the encoder
+	// produces, which are the bytes this store persists verbatim.
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PreserveResolverAdmissionWhenPersistenceCodecOwnsEncoding(bool declared)
 	{
-		var payloadSerializer = new StubPayloadSerializer([7, 8, 9]);
-		var sut = new SqlServerEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: null,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(SqlServerEventStore).GetMethod("SerializeEvent", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
+		var codec = A.Fake<IEventSerializer>();
+		A.CallTo(() => codec.SerializeEvent(A<IDomainEvent>._)).Returns([0, 255, 37]);
+		var resolver = A.Fake<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver>();
+		A.CallTo(() => resolver.GetTypeInfo(A<Type>._, A<JsonSerializerOptions>._))
+			.ReturnsLazily((Type type, JsonSerializerOptions options) => declared
+				? new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver().GetTypeInfo(type, options)
+				: null);
+		var encoder = new EventDataEncoder(codec, resolver);
 
-		// The stream identity is reported on the exception raised when a configured type-info resolver
-		// does not declare the event type, so it travels with the event into serialization.
-		var bytes = (byte[])method!.Invoke(sut, [new TestDomainEvent("evt-1"), "agg-1", "Order"])!;
-
-		bytes.ShouldBe([7, 8, 9]);
-		payloadSerializer.SerializeCallCount.ShouldBe(1);
-	}
-
-	[Fact]
-	public void SerializeEventWithEnvelopeSupport_PrependFormatMarker_WhenInternalSerializerConfigured()
-	{
-		var payloadSerializer = new StubPayloadSerializer([1, 2, 3, 4]);
-		var internalSerializer = new StubInternalSerializer([9, 10, 11]);
-		var sut = new SqlServerEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: internalSerializer,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(SqlServerEventStore).GetMethod(
-			"SerializeEventWithEnvelopeSupport",
-			BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var bytes = (byte[])method!.Invoke(sut, [Named(new TestDomainEvent("evt-2")), "agg-1", "Order", 2L])!;
-
-		bytes.Length.ShouldBe(4);
-		bytes[0].ShouldBe((byte)0x01);
-		bytes[1].ShouldBe((byte)9);
-		bytes[2].ShouldBe((byte)10);
-		bytes[3].ShouldBe((byte)11);
-	}
-
-	[Fact]
-	public void SerializeEventWithEnvelopeSupport_FallbackToPayloadSerializer_WhenInternalSerializerMissing()
-	{
-		var payloadSerializer = new StubPayloadSerializer([5, 6, 7]);
-		var sut = new SqlServerEventStore(
-			InvalidConnectionString,
-			Logger,
-			tenantContext: TestTenantContext.SingleTenantDefault,
-			internalSerializer: null,
-			payloadSerializer: payloadSerializer);
-		var method = typeof(SqlServerEventStore).GetMethod(
-			"SerializeEventWithEnvelopeSupport",
-			BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var bytes = (byte[])method!.Invoke(sut, [Named(new TestDomainEvent("evt-3")), "agg-1", "Order", 3L])!;
-
-		bytes.ShouldBe([5, 6, 7]);
-		payloadSerializer.SerializeCallCount.ShouldBe(1);
+		if (declared)
+		{
+			encoder.Encode(new TestDomainEvent("evt-codec"), "agg-1", "Order").Data.ToArray().ShouldBe([0, 255, 37]);
+			A.CallTo(() => codec.SerializeEvent(A<IDomainEvent>._)).MustHaveHappenedOnceExactly();
+		}
+		else
+		{
+			_ = Should.Throw<EventTypeNotDeclaredException>(() => encoder.Encode(new TestDomainEvent("evt-codec"), "agg-1", "Order"));
+			A.CallTo(() => codec.SerializeEvent(A<IDomainEvent>._)).MustNotHaveHappened();
+		}
 	}
 
 	[Fact]
 	public void SerializeMetadata_ReturnJsonPayload()
 	{
-		var sut = new SqlServerEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault);
-		var method = typeof(SqlServerEventStore).GetMethod("SerializeMetadata", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
+		var encoded = DomainEventAppendExtensions.DefaultEncoder.Encode(
+			new TestDomainEvent("evt-1", new Dictionary<string, object> { ["k"] = "v" }), "agg-1", "Order");
 
-		var payload = (byte[])method!.Invoke(sut, [new Dictionary<string, object> { ["k"] = "v" }])!;
-		payload.Length.ShouldBeGreaterThan(0);
+		encoded.Metadata.ShouldNotBeNull().Length.ShouldBeGreaterThan(0);
 	}
 
 	[Fact]
 	[Trait("Pattern", "Regression")]
 	public void SerializeEvent_PreserveCanonicalBytesForDerivedEventEnumsAndNulls()
 	{
-		var sut = new SqlServerEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault);
-		var method = typeof(SqlServerEventStore).GetMethod("SerializeEvent", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
 		IDomainEvent domainEvent = new DerivedWireFormatEvent("wire-event", DayOfWeek.Friday, null);
 		var expected = JsonSerializer.SerializeToUtf8Bytes(domainEvent, domainEvent.GetType(), EventSerializationDefaults.CreateCanonicalOptions());
-		var actual = (byte[])method.Invoke(sut, [domainEvent, "agg-1", "Order"])!;
+		var actual = DomainEventAppendExtensions.DefaultEncoder.Encode(domainEvent, "agg-1", "Order").Data.ToArray();
 
 		actual.ShouldBe(expected);
 		using var json = JsonDocument.Parse(actual);
@@ -165,9 +122,6 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 	[Trait("Pattern", "Regression")]
 	public void SerializeMetadata_PreserveCanonicalBytesForHeterogeneousValues()
 	{
-		var sut = new SqlServerEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault);
-		var method = typeof(SqlServerEventStore).GetMethod("SerializeMetadata", BindingFlags.Instance | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
 		IDictionary<string, object> metadata = new Dictionary<string, object>
 		{
 			["MixedCaseKey"] = new MetadataValue(DayOfWeek.Friday, "<quoted>\"", null),
@@ -176,7 +130,8 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 			["numbers"] = new[] { 1, 2, 3 },
 		};
 		var expected = JsonSerializer.SerializeToUtf8Bytes(metadata, EventSerializationDefaults.CreateCanonicalOptions());
-		var actual = (byte[])method.Invoke(sut, [metadata])!;
+		var actual = DomainEventAppendExtensions.DefaultEncoder.Encode(new TestDomainEvent("evt-m", metadata), "agg-1", "Order")
+			.Metadata.ShouldNotBeNull().ToArray();
 
 		actual.ShouldBe(expected);
 		using var json = JsonDocument.Parse(actual);
@@ -190,25 +145,20 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 	{
 		var expectedReflection = bool.Parse(Environment.GetEnvironmentVariable("EXCALIBUR_TEST_JSON_REFLECTION") ?? "true");
 		JsonSerializer.IsReflectionEnabledByDefault.ShouldBe(expectedReflection);
+		var codec = A.Fake<IEventSerializer>();
+		A.CallTo(() => codec.SerializeEvent(A<IDomainEvent>._)).Returns([1]);
+		var encoder = new EventDataEncoder(codec);
+		var withMetadata = new TestDomainEvent("guard-event", new Dictionary<string, object> { ["key"] = "value" });
+
 		if (!expectedReflection)
 		{
-			// Fail during construction, before a database connection or durable append is possible.
-			var error = Should.Throw<InvalidOperationException>(() =>
-				new SqlServerEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault));
-			error.Message.ShouldContain("EventTypeInfoResolver");
+			// Refused before any store is reached, naming the registration that fixes it.
+			var error = Should.Throw<InvalidOperationException>(() => encoder.Encode(withMetadata, "agg-1", "Order"));
+			error.Message.ShouldContain("AddAotEventSerializer");
 			return;
 		}
 
-		var sut = new SqlServerEventStore(InvalidConnectionString, Logger, TestTenantContext.SingleTenantDefault);
-		foreach (var (name, arguments) in new (string, object?[])[]
-		{
-			("SerializeEvent", [new TestDomainEvent("guard-event"), "agg-1", "Order"]),
-			("SerializeMetadata", [new Dictionary<string, object> { ["key"] = "value" }]),
-		})
-		{
-			var method = typeof(SqlServerEventStore).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
-			((byte[])method.Invoke(sut, arguments)!).ShouldNotBeEmpty();
-		}
+		encoder.Encode(withMetadata, "agg-1", "Order").Metadata.ShouldNotBeNull().Length.ShouldBeGreaterThan(0);
 	}
 
 	[Fact]
@@ -217,15 +167,18 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 	{
 		var expectedReflection = bool.Parse(Environment.GetEnvironmentVariable("EXCALIBUR_TEST_JSON_REFLECTION") ?? "true");
 		JsonSerializer.IsReflectionEnabledByDefault.ShouldBe(expectedReflection);
-		var sut = new SqlServerEventStore(() => new Microsoft.Data.SqlClient.SqlConnection(InvalidConnectionString),
-			Logger, TestTenantContext.SingleTenantDefault, eventTypeInfoResolver: SqlWireJsonContext.Default);
-		var domainEvent = new SqlWireEvent("generated-event");
-		var serializeEvent = typeof(SqlServerEventStore).GetMethod("SerializeEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		using var eventJson = JsonDocument.Parse((byte[])serializeEvent.Invoke(sut, [domainEvent, "agg-1", "Order"])!);
+		var encoder = new EventDataEncoder(
+			new AotJsonEventSerializer(SqlWireJsonContext.Default, typeof(SqlWireEvent)), SqlWireJsonContext.Default);
+		var domainEvent = new SqlWireEvent("generated-event")
+		{
+			Metadata = new Dictionary<string, object> { ["MixedKey"] = "value", ["count"] = 42, ["enabled"] = true },
+		};
+
+		var encoded = encoder.Encode(domainEvent, "agg-1", "Order");
+
+		using var eventJson = JsonDocument.Parse(encoded.Data);
 		eventJson.RootElement.GetProperty("eventId").GetString().ShouldBe("generated-event");
-		var serializeMetadata = typeof(SqlServerEventStore).GetMethod("SerializeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		using var metadataJson = JsonDocument.Parse((byte[])serializeMetadata.Invoke(sut,
-			[new Dictionary<string, object> { ["MixedKey"] = "value", ["count"] = 42, ["enabled"] = true }])!);
+		using var metadataJson = JsonDocument.Parse(encoded.Metadata.ShouldNotBeNull());
 		metadataJson.RootElement.GetProperty("MixedKey").GetString().ShouldBe("value");
 		metadataJson.RootElement.GetProperty("count").GetInt32().ShouldBe(42);
 		metadataJson.RootElement.GetProperty("enabled").GetBoolean().ShouldBeTrue();
@@ -254,32 +207,6 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 
 		var message = (string)method!.Invoke(null, [new InvalidOperationException("only")])!;
 		message.ShouldBe("only");
-	}
-
-	[Fact]
-	public void ExtractCorrelationId_ResolveBothKeyCasings()
-	{
-		var method = typeof(SqlServerEventStore).GetMethod("ExtractCorrelationId", BindingFlags.Static | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var upper = new IDomainEvent[] { new TestDomainEvent("evt-1", new Dictionary<string, object> { ["CorrelationId"] = "c1" }) };
-		method!.Invoke(null, [upper]).ShouldBe("c1");
-
-		var lower = new IDomainEvent[] { new TestDomainEvent("evt-2", new Dictionary<string, object> { ["correlationId"] = "c2" }) };
-		method.Invoke(null, [lower]).ShouldBe("c2");
-
-		var none = new IDomainEvent[] { new TestDomainEvent("evt-3", null) };
-		method.Invoke(null, [none]).ShouldBeNull();
-	}
-
-	[Fact]
-	public void ExtractEventId_ReturnFirstNonEmptyId()
-	{
-		var method = typeof(SqlServerEventStore).GetMethod("ExtractEventId", BindingFlags.Static | BindingFlags.NonPublic);
-		method.ShouldNotBeNull();
-
-		var events = new IDomainEvent[] { new TestDomainEvent("", null), new TestDomainEvent("evt-9", null) };
-		method!.Invoke(null, [events]).ShouldBe("evt-9");
 	}
 
 	[Fact]
@@ -317,41 +244,6 @@ public sealed class SqlServerEventStoreBehaviorShould : UnitTestBase
 	private sealed record DerivedWireFormatEvent(string EventId, DayOfWeek Status, string? Optional) : WireFormatEvent(EventId);
 	private sealed record MetadataValue(DayOfWeek Status, string Text, string? Optional);
 
-	private sealed class StubPayloadSerializer(byte[] payload) : IPayloadSerializer
-	{
-		public int SerializeCallCount { get; private set; }
-
-		public byte[] Serialize<T>(T value)
-		{
-			SerializeCallCount++;
-			return payload;
-		}
-
-		public T Deserialize<T>(byte[] data) => throw new NotSupportedException();
-		public byte GetCurrentSerializerId() => 1;
-		public string GetCurrentSerializerName() => "stub";
-		public byte[] SerializeObject(object value, Type type) => payload;
-		public object DeserializeObject(byte[] data, Type type) => throw new NotSupportedException();
-	}
-
-	private sealed class StubInternalSerializer(byte[] payload) : ISerializer
-	{
-		public string Name => "stub";
-		public string Version => "1.0";
-		public string ContentType => "application/octet-stream";
-
-		public void Serialize<T>(T value, IBufferWriter<byte> bufferWriter) =>
-			bufferWriter.Write(payload);
-
-		public T Deserialize<T>(ReadOnlySpan<byte> data) =>
-			throw new NotSupportedException();
-
-		public byte[] SerializeObject(object value, Type type) => payload;
-
-		public object DeserializeObject(ReadOnlySpan<byte> data, Type type) =>
-			throw new NotSupportedException();
-	}
-
 	private static NamedEvent Named(IDomainEvent @event) =>
 		new[] { @event }.AsNamedEvents()[0];
 }
@@ -362,9 +254,13 @@ internal sealed record SqlWireEvent(string EventId) : IDomainEvent
 	public string AggregateId => "agg-1";
 	public long Version => 1;
 	public DateTimeOffset OccurredAt => new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-	public IDictionary<string, object>? Metadata => null;
+	public IDictionary<string, object>? Metadata { get; init; }
 }
 
+[JsonSourceGenerationOptions(
+	PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+	UseStringEnumConverter = true,
+	DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(SqlWireEvent))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int))]

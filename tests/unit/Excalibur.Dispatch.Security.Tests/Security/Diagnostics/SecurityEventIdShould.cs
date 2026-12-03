@@ -638,6 +638,10 @@ public sealed class SecurityEventIdShould : UnitTestBase
 			SecurityEventId.SigningMiddlewareNoSignatureFound,
 			SecurityEventId.SigningMiddlewareSignatureVerified,
 			SecurityEventId.SigningMiddlewareSignatureVerificationFailed,
+			SecurityEventId.SigningMiddlewareReplayRejected,
+			SecurityEventId.SigningMiddlewareSignatureOutsideWindow,
+			SecurityEventId.SigningMiddlewareClaimInFlight,
+			SecurityEventId.SigningMiddlewareClaimOverrun,
 
 			// Encryption Core (70300-70399)
 			SecurityEventId.MessageEncryptionExecuting,
@@ -656,9 +660,8 @@ public sealed class SecurityEventIdShould : UnitTestBase
 			SecurityEventId.DataProtectionConfigurationValidated,
 			SecurityEventId.DataProtectionValidationFailed,
 			SecurityEventId.DataProtectionConfigurationValidationFailed,
-			SecurityEventId.EncryptionMiddlewareEncryptionFailed,
-			SecurityEventId.EncryptionMiddlewareMessageEncrypted,
-			SecurityEventId.EncryptionMiddlewareMessageDecrypted,
+			SecurityEventId.EncryptionMiddlewareUnencryptedSendRefused,
+			SecurityEventId.EncryptionMiddlewarePlaintextSensitiveRefused,
 
 			// Encryption Migration (70400-70499)
 			SecurityEventId.EncryptionMigrationServiceCreated,

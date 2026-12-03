@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
+
 using Excalibur.Data.DataProcessing;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.InMemory;
@@ -64,7 +65,7 @@ internal static class Example
         {
             builder.RegisterEventTypes<AccountOpened>();
             builder.EnableProjectionProcessing(options => options.SubscriptionScope = "bulk-sample/memory-events/memory-views");
-            builder.AddRepository<Account>(_ => new Account());
+            builder.AddRepository<Account>(id => new Account(id));
             builder.AddProjection<BackfillAccountProjection>(projection => projection.Inline()
                 .When<AccountOpened>((state, e, _) =>
                 {
@@ -139,8 +140,14 @@ internal sealed record AccountOpened : DomainEvent
     public required decimal InitialDeposit { get; init; }
 }
 
+[MessageName("Account")]
 internal sealed class Account : AggregateRoot
 {
+    public Account() { }
+
+    // The repository loads a stream by the identifier of the aggregate its factory builds.
+    public Account(string id) : base(id) { }
+
     public void Open(string id, decimal deposit) =>
         RaiseEvent(new AccountOpened { AccountId = id, InitialDeposit = deposit });
 

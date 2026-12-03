@@ -270,7 +270,7 @@ internal static class TwoTenantCryptoShredEndpoint
 
 			// aggregateType: null — not stored inside an aggregate, so the fields are protected by the
 			// subject's own handle in this tenant, which is the one an erasure of this tenant destroys.
-			await cryptor.EncryptFieldsAsync(note, aggregateType: null, cancellationToken).ConfigureAwait(false);
+			await CryptoShredWalkthroughEndpoint.EncryptRetryingWhileSealedAsync(cryptor, note, cancellationToken).ConfigureAwait(false);
 
 			return (subjectKey.KeyId, subjectKey.Generation?.ToString() ?? string.Empty, note);
 		}

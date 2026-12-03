@@ -89,10 +89,10 @@ namespace DispatchBoundaryExample
 
     public sealed class EchoHandler : IActionHandler<Echo, string>
     {
-        public Task<string> HandleAsync(Echo action, CancellationToken cancellationToken)
+        public ValueTask<string> HandleAsync(Echo action, IMessageContext context, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(action.Text);
+            return ValueTask.FromResult(action.Text);
         }
     }
 }

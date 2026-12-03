@@ -78,7 +78,7 @@ public sealed class TracingMiddlewareFunctionalShould : IDisposable
 	private Activity FindActivityByMessageId(string messageId)
 	{
 		var matching = _capturedActivities
-			.Where(a => a.GetTagItem("message.id")?.ToString() == messageId)
+			.Where(a => a.GetTagItem("messaging.message.id")?.ToString() == messageId)
 			.ToList();
 		matching.ShouldHaveSingleItem();
 		return matching[0];
@@ -100,9 +100,9 @@ public sealed class TracingMiddlewareFunctionalShould : IDisposable
 
 		var activity = FindActivityByMessageId(uniqueId);
 		activity.GetTagItem("message.type").ShouldNotBeNull();
-		activity.GetTagItem("message.id").ShouldBe(uniqueId);
+		activity.GetTagItem("messaging.message.id").ShouldBe(uniqueId);
 		activity.GetTagItem("dispatch.correlation.id").ShouldBe("corr-456");
-		activity.GetTagItem("dispatch.operation").ShouldBe("handle");
+		activity.GetTagItem("messaging.operation.type").ShouldBe("process");
 	}
 
 	[Fact]

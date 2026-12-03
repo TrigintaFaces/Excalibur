@@ -182,6 +182,10 @@ public sealed class CertificateIssuanceNeedsAReadableRegistryShould
 		{
 			o.KeyShredOnlyErasure = false;
 			o.Retention.SigningKey = new byte[32];
+
+			// Zero grace: these arms file and execute at once, and the executor refuses a request that is not due.
+			o.MinimumGracePeriod = TimeSpan.Zero;
+			o.DefaultGracePeriod = TimeSpan.Zero;
 		});
 
 		_ = services.AddNoLegalHolds();
@@ -272,6 +276,11 @@ public sealed class CertificateIssuanceNeedsAReadableRegistryShould
 		// arm turns on: the registry read above runs first and is what fails.
 		public Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsAsync(
 			string dataSubjectId,
+			CancellationToken cancellationToken) =>
+			Task.FromResult<IReadOnlyList<DataLocation>>([]);
+
+		public Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsByHashAsync(
+			string dataSubjectIdHash,
 			CancellationToken cancellationToken) =>
 			Task.FromResult<IReadOnlyList<DataLocation>>([]);
 

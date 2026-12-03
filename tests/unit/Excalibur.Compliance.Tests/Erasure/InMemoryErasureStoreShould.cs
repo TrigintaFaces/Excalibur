@@ -77,7 +77,7 @@ public sealed class InMemoryErasureStoreShould
     public async Task Update_status_successfully()
     {
         var request = CreateRequest();
-        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(72), CancellationToken.None);
+        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(-1), CancellationToken.None);
 
         // Custody is taken through the claim, which is the only member that mints the identity a fenced
         // write presents. It advances the status as part of the SAME indivisible step.
@@ -109,7 +109,7 @@ public sealed class InMemoryErasureStoreShould
     public async Task Prevent_concurrent_transition_to_in_progress()
     {
         var request = CreateRequest();
-        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(72), CancellationToken.None);
+        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(-1), CancellationToken.None);
 
         var first = await _sut.ClaimForExecutionAsync(
             request.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), CancellationToken.None);
@@ -130,7 +130,7 @@ public sealed class InMemoryErasureStoreShould
     {
         var request = CreateRequest();
         var certId = Guid.NewGuid();
-        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(72), CancellationToken.None);
+        await _sut.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddHours(-1), CancellationToken.None);
 
         // A completion is a FENCED write, so the run takes custody first and presents its identity.
         var claim = await _sut.ClaimForExecutionAsync(

@@ -300,13 +300,15 @@ public sealed class ElasticsearchOutboxLegacyEnqueueTransformShould(Elasticsearc
         {
             using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             createAttempted = true;
-            var create = await fixture.Client.Indices.CreateAsync(index, operation.Token).ConfigureAwait(false);
-            create.IsValidResponse.ShouldBeTrue();
             store = new ElasticsearchOutboxStore(fixture.Client, Options.Create(new ElasticsearchOutboxOptions
             {
                 IndexName = index, RefreshPolicy = ElasticsearchRefreshPolicy.WaitFor,
                 LeaseTimeoutSeconds = 120, FailureBackoffFloorSeconds = 1,
             }), NullLogger<ElasticsearchOutboxStore>.Instance);
+
+            // The store creates its own index and refuses one it did not, so the index is created by the store's
+            // first read rather than by this fixture.
+            (await store.GetAllTenantsFailedMessagesAsync(1, null, 1, operation.Token).ConfigureAwait(false)).ShouldBeEmpty();
             await assertion(store, index, operation.Token).ConfigureAwait(false);
         }
         catch (Exception error) { primary = error; }

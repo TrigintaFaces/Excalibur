@@ -45,10 +45,6 @@ public static class MemoryPackSerializationServiceCollectionExtensions
 	/// Verify NativeAOT with the concrete payloads and APIs; registration alone does not certify compatibility.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "MemoryPack serializer type is preserved through DI registration.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "MemoryPack serializer requires dynamic code for type handling.")]
 	public static IServiceCollection AddMemoryPackSerializer(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);

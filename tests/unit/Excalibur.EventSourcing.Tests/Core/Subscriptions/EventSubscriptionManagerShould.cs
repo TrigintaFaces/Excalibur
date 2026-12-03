@@ -12,6 +12,7 @@ namespace Excalibur.EventSourcing.Tests.Core.Subscriptions;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "EventSourcing")]
+[Trait("Pattern", "Contract")]
 public sealed class EventSubscriptionManagerShould : IAsyncDisposable
 {
 	public async ValueTask DisposeAsync()
@@ -29,7 +30,7 @@ public sealed class EventSubscriptionManagerShould : IAsyncDisposable
 		_eventStore = A.Fake<IEventStore>();
 		_eventSerializer = A.Fake<IEventSerializer>();
 		_loggerFactory = NullLoggerFactory.Instance;
-		_sut = new EventSubscriptionManager(_eventStore, _eventSerializer, _loggerFactory);
+		_sut = new EventSubscriptionManager(_eventStore, _eventSerializer, _loggerFactory, UntenantedContext.Instance);
 	}
 
 	[Fact]
@@ -134,10 +135,10 @@ public sealed class EventSubscriptionManagerShould : IAsyncDisposable
 	public void ThrowOnNullConstructorArgs()
 	{
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(null!, _eventSerializer, _loggerFactory));
+			new EventSubscriptionManager(null!, _eventSerializer, _loggerFactory, UntenantedContext.Instance));
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(_eventStore, null!, _loggerFactory));
+			new EventSubscriptionManager(_eventStore, null!, _loggerFactory, UntenantedContext.Instance));
 		Should.Throw<ArgumentNullException>(() =>
-			new EventSubscriptionManager(_eventStore, _eventSerializer, null!));
+			new EventSubscriptionManager(_eventStore, _eventSerializer, null!, UntenantedContext.Instance));
 	}
 }

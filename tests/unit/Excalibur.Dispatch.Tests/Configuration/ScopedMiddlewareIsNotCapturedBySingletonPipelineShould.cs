@@ -282,10 +282,10 @@ public sealed class ScopedMiddlewareIsNotCapturedBySingletonPipelineShould
 
 		public int HandledCount => Volatile.Read(ref _handledCount);
 
-		public Task HandleAsync(ProbeCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref _handledCount);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -354,10 +354,10 @@ public sealed class ScopedMiddlewareIsNotCapturedBySingletonPipelineShould
 	private sealed class ScopedDependencyRecordingHandler(ScopeProbeRecorder recorder, ScopedProbeDependency dependency)
 		: IActionHandler<ProbeCommand>
 	{
-		public Task HandleAsync(ProbeCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.RecordHandlerDependency(dependency);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

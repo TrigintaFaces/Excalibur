@@ -39,6 +39,14 @@ public static class ElasticsearchInboxExtensions
 		services.TryAddKeyedSingleton<IInboxStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IInboxStore>("elasticsearch"));
 
+		// The unkeyed contract, forwarding to keyed "default" so the two views cannot disagree. The retry drain and
+		// the inbox service take IInboxStore unkeyed; without this a host that calls only this extension has a store
+		// nothing can be given. TryAdd, so a registration the application made first still wins.
+		services.TryAddSingleton<IInboxStore>(static sp => sp.GetRequiredKeyedService<IInboxStore>("default"));
+
+		// Creates or checks the index when the host starts; the store makes the same check before first use.
+		_ = services.AddHostedService<InboxIndexInitializer>();
+
 		return services;
 	}
 

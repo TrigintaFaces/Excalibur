@@ -253,7 +253,7 @@ public sealed class OutboxStagedPayloadDrainShould : UnitTestBase
 					A<IDispatchMessage>._,
 					A<IMessageContext>._,
 					A<CancellationToken>._))
-				.Returns(Task.FromResult<IMessageResult>(DispatchMessageResult.Success()));
+				.Returns(new ValueTask<IMessageResult>(DispatchMessageResult.Success()));
 
 			var services = new ServiceCollection();
 			_ = services.AddLogging();
@@ -288,7 +288,7 @@ public sealed class OutboxStagedPayloadDrainShould : UnitTestBase
 				options,
 				Store,
 				serializer,
-				_provider,
+				MeteredServiceProvider.With(_provider),
 				NullLogger<OutboxProcessor>.Instance,
 				deadLetterQueue: DeadLetterQueue,
 				circuitBreakerRegistry: CircuitBreakerRegistry);

@@ -139,7 +139,7 @@ public sealed class NoHandlersRegisteredWarningShould
 
 	private sealed class WarningProbeHandler : IActionHandler<WarningProbeAction>
 	{
-		public Task HandleAsync(WarningProbeAction message, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(WarningProbeAction message, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 }

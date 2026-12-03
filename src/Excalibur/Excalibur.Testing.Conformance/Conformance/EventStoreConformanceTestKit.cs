@@ -22,7 +22,7 @@ namespace Excalibur.Testing.Conformance;
 /// <remarks>
 /// <para>
 /// Inherit from this class and implement
-/// <see cref="ConfigureProvider(IServiceCollection, IJsonTypeInfoResolver?)"/> to verify that your event
+/// <see cref="ConfigureProvider(IServiceCollection)"/> to verify that your event
 /// store implementation conforms to the IEventStore contract.
 /// </para>
 /// <para>
@@ -31,7 +31,7 @@ namespace Excalibur.Testing.Conformance;
 /// </para>
 /// <para>
 /// <b>This kit is trim-excluded, not trim-safe, and that is a statement about the event-store contract
-/// rather than about the kit.</b> The arms append domain events and read them back through the store, and a conformant store deserializes the event payload into the consumer's own event types. No annotation on this kit can reach
+/// rather than about the kit.</b> The arms append serialized fixture events and read them back through the store, and a conformant store deserializes the event payload into the consumer's own event types. No annotation on this kit can reach
 /// those types, so a deriving suite must itself carry
 /// <see cref="System.Diagnostics.CodeAnalysis.RequiresUnreferencedCodeAttribute"/> — or suppress the
 /// warning deliberately — when it is compiled with the trim analyzer enabled. Overriding an arm
@@ -66,10 +66,6 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	/// registration extension.
 	/// </summary>
 	/// <param name="services">The service collection the provider registers itself into.</param>
-	/// <param name="eventTypeInfoResolver">
-	/// The type-info resolver the registration must hand to the store, or <see langword="null"/> for the
-	/// reflection path every other arm uses.
-	/// </param>
 	/// <remarks>
 	/// <para>
 	/// <strong>The kit never accepts a constructed store.</strong> It resolves
@@ -91,24 +87,12 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	/// Registering the store by hand here reintroduces exactly the hole this seam closes.
 	/// </para>
 	/// <para>
-	/// <strong>The resolver is a parameter rather than a second seam.</strong> A provider carries the
-	/// host's resolver on its own options type, so only the provider's own registration knows how to hand
-	/// it over. Passing it through the one registration path — rather than adding a separate
-	/// "configure with a resolver" method — means there is no second path to keep in step with the first,
-	/// and a provider that ignores the argument fails the refusal arm rather than silently skipping it.
-	/// Pass it to whichever option your provider exposes, e.g.
-	/// <c>es =&gt; es.UseSqlServer(cs, sql =&gt; sql.EventTypeInfoResolver(eventTypeInfoResolver))</c>, and
-	/// leave the registration otherwise identical.
-	/// </para>
-	/// <para>
 	/// An <see cref="ITenantContext"/> is already registered when this runs, and the provider must consult
 	/// it rather than replace it. The kit verifies that it survives registration and fails loudly if it did
 	/// not — see the diagnostic below.
 	/// </para>
 	/// </remarks>
-	protected abstract void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver);
+	protected abstract void ConfigureProvider(IServiceCollection services);
 
 	/// <summary>Resolves the reserved untenanted partition — a concrete term, never an absent one.</summary>
 	private sealed class UntenantedContext : ITenantContext
@@ -154,11 +138,6 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		new(ReferenceEqualityComparer.Instance);
 	private readonly Dictionary<IEventStore, IGlobalStreamQuery> _globalQueries = new(ReferenceEqualityComparer.Instance);
 
-	// The refusal arm's store, held apart from the map above because it differs by REGISTRATION rather
-	// than by ambient tenant: same provider, same backing set, same untenanted partition, but registered
-	// with the host resolver attached. Keeping it out of the map means no other arm can accidentally
-	// address it and start refusing the ordinary fixture events.
-	private IEventStore? _resolverStore;
 
 	private readonly UntenantedContext _untenantedHost = new();
 
@@ -175,21 +154,9 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	private IEventStore CreateStore(ITenantContext ambientTenant) =>
 		_resolvedStores.TryGetValue(ambientTenant, out var alreadyResolved)
 			? alreadyResolved
-			: _resolvedStores[ambientTenant] = BuildStore(ambientTenant, eventTypeInfoResolver: null);
+			: _resolvedStores[ambientTenant] = BuildStore(ambientTenant);
 
-	/// <summary>
-	/// Resolves the provider's store registered with the conformance type-info resolver attached.
-	/// </summary>
-	/// <remarks>
-	/// Registered against the same untenanted ambient context and the same backing set as
-	/// <see cref="CreateStore()"/>, so the two differ in exactly one thing: whether the host declared a
-	/// closed set of event types. That is what makes the pair a controlled comparison rather than two
-	/// unrelated observations.
-	/// </remarks>
-	private IEventStore CreateResolverStore() =>
-		_resolverStore ??= BuildStore(_untenantedHost, ConformanceResolverContext.Default);
-
-	private IEventStore BuildStore(ITenantContext ambientTenant, IJsonTypeInfoResolver? eventTypeInfoResolver)
+	private IEventStore BuildStore(ITenantContext ambientTenant)
 	{
 		var services = new ServiceCollection();
 
@@ -208,7 +175,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		// premise the untenanted round-trip arm asserts.
 		_ = services.Configure<TenantContextOptions>(static o => o.RequireTenant = true);
 
-		ConfigureProvider(services, eventTypeInfoResolver);
+		ConfigureProvider(services);
 
 		var provider = services.BuildServiceProvider();
 
@@ -321,7 +288,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var events = CreateTestEvents(aggregateId, 3);
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events,
@@ -378,7 +345,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		AppendResult result;
 		try
 		{
-			result = await store.AppendAsync(
+			result = await store.AppendEventsAsync(
 				aggregateId,
 				DefaultAggregateType,
 				CreateTestEvents(aggregateId, Count),
@@ -487,7 +454,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		}
 
 		var followUpId = GenerateAggregateId();
-		var followUp = await store.AppendAsync(
+		var followUp = await store.AppendEventsAsync(
 			followUpId,
 			DefaultAggregateType,
 			CreateTestEvents(followUpId, 1),
@@ -580,11 +547,11 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 				{
 					throw new TestFixtureAssertionException("The global reader did not advance in strict position order.");
 				}
-				if (remaining.Remove(entry.EventId))
+				if (remaining.Remove(entry.Event.EventId))
 				{
 					positions.Add(entry.GlobalPosition);
 				}
-				cursor = new GlobalStreamPosition(entry.GlobalPosition, entry.Timestamp);
+				cursor = new GlobalStreamPosition(entry.GlobalPosition, entry.Event.Timestamp);
 			}
 		}
 
@@ -606,14 +573,14 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var events1 = CreateTestEvents(aggregateId, 2);
 		var events2 = CreateTestEvents(aggregateId, 1, 2);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events1,
 			-1,
 			CancellationToken.None).ConfigureAwait(false);
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events2,
@@ -662,7 +629,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 
 		// Seed the stream so it measurably sits at version 0.
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 1),
@@ -672,7 +639,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		const long StaleExpectedVersion = 5;
 		const long MeasuredVersion = 0;
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 1, StaleExpectedVersion + 1),
@@ -751,7 +718,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 
 		// Seed the stream so it sits at version 0 (a single event appended to a new stream).
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 1),
@@ -759,58 +726,122 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 			CancellationToken.None).ConfigureAwait(false);
 
 		const int concurrentAttempts = 10;
-		var tasks = new List<Task<AppendResult>>(concurrentAttempts);
-		for (var i = 0; i < concurrentAttempts; i++)
-		{
-			// Every racer expects the stream to still be at version 0. Invoke AppendAsync directly and
-			// collect the tasks so they run concurrently (Task.Run is banned here, RS0030); each call
-			// starts before the WhenAll await, so async stores genuinely overlap.
-			tasks.Add(store.AppendAsync(
-				aggregateId,
-				DefaultAggregateType,
-				CreateTestEvents(aggregateId, 1),
-				0,
-				CancellationToken.None).AsTask());
-		}
 
-		var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+		// A CONTENDED SUBSTRATE CAN REFUSE THE WHOLE RACE, AND THAT IS NOT A STORE DEFECT.
+		//
+		// Measured on the Firestore emulator: all ten racers returned Aborted with "Transaction lock
+		// timeout", so nothing committed and no racer claimed to know whether it had. The store was never
+		// asked the question. This arm reported that as a safety violation, which is the wrong diagnosis and
+		// trains a reader to re-run until green -- which is how a real contention defect gets dismissed.
+		//
+		// Re-racing is sound HERE AND ONLY HERE: when nothing committed the stream still holds just the seed,
+		// so the same expected version is still correct and the aggregate needs no reset. A double write, or
+		// any other shape, fails immediately below and is NEVER retried.
+		const int raceAttempts = 3;
 
-		// Built before the first assertion because every assertion below cites it. An earlier revision of
-		// this arm reported only a COUNT, and when it failed on a real provider the reason was not
-		// recoverable from the artifacts at all.
-		var loserReports = string.Join(
-			"; ",
-			results
-				.Where(r => !r.Success)
-				.Select(r => $"[outcome={r.Outcome}, conflict={r.IsConcurrencyConflict}, error={r.ErrorMessage ?? "<none>"}]"));
-
-		// Safety: exactly one racer may win.
-		var successCount = results.Count(r => r.Success);
-		if (successCount != 1)
-		{
-			throw new TestFixtureAssertionException(
-				$"Expected exactly one concurrent append at the same expected version to succeed but {successCount} did. "
-				+ "Zero has two causes and this count does not separate them: no racer committed, or one committed "
-				+ "and was told otherwise because its acknowledgement was lost -- opposite remedies. More than one "
-				+ "means the version is not a unique slot. The outcome of each loser below is what distinguishes "
-				+ $"them. Loser reports: {loserReports}");
-		}
-
-
-		// SAFETY, and the assertion that actually decides this arm: the stream holds the seed plus the
-		// single winner, and nothing else. This is what "exactly one succeeded" has to MEAN in the store,
-		// and it is checked against the store rather than inferred from the result objects -- a lost write
-		// and a double write are both visible here and neither is visible in a classification.
-		var loaded = await store.LoadAsync(
+		// THE EXPECTATION IS DERIVED FROM THE STREAM, NEVER FROM A LITERAL, and a mutant is why.
+		// An earlier revision of this restructure compared the post-race length against a hard-coded 2 --
+		// "the seed plus one winner" -- which is only the same thing while the seed is exactly one event.
+		// Seeding two made every racer conflict against the real version, nothing committed, the length was
+		// still 2, and the arm read that as a clean exactly-one-winner and PASSED. The proxy was the defect:
+		// a length is not a count of what this race appended unless it is measured against what was there
+		// before.
+		var beforeRace = await store.LoadAsync(
 			aggregateId, DefaultAggregateType, CancellationToken.None).ConfigureAwait(false);
+		var lengthWithOneWinner = beforeRace.Count + 1;
 
-		if (loaded.Count != 2)
+		IReadOnlyList<AppendResult> results = [];
+		var loserReports = string.Empty;
+		IReadOnlyList<StoredEvent> loaded = [];
+
+		for (var raceAttempt = 1; raceAttempt <= raceAttempts; raceAttempt++)
+		{
+			var tasks = new List<Task<AppendResult>>(concurrentAttempts);
+			for (var i = 0; i < concurrentAttempts; i++)
+			{
+				// Every racer expects the stream to still be at version 0. Invoke AppendAsync directly and
+				// collect the tasks so they run concurrently (Task.Run is banned here, RS0030); each call
+				// starts before the WhenAll await, so async stores genuinely overlap.
+				tasks.Add(store.AppendEventsAsync(
+					aggregateId,
+					DefaultAggregateType,
+					CreateTestEvents(aggregateId, 1),
+					0,
+					CancellationToken.None).AsTask());
+			}
+
+			results = await Task.WhenAll(tasks).ConfigureAwait(false);
+
+			// Built before the first assertion because every assertion below cites it. An earlier revision of
+			// this arm reported only a COUNT, and when it failed on a real provider the reason was not
+			// recoverable from the artifacts at all.
+			loserReports = string.Join(
+				"; ",
+				results
+					.Where(r => !r.Success)
+					.Select(r => $"[outcome={r.Outcome}, conflict={r.IsConcurrencyConflict}, error={r.ErrorMessage ?? "<none>"}]"));
+
+			// THE STORE DECIDES, AND IT IS ASKED FIRST. This arm used to classify the result objects before
+			// ever reading the stream, so in the one case where the classification is ambiguous it could never
+			// reach its own authoritative check. A lost write and a double write are both visible here and
+			// neither is visible in a count of successes.
+			loaded = await store.LoadAsync(
+				aggregateId, DefaultAggregateType, CancellationToken.None).ConfigureAwait(false);
+
+			if (loaded.Count > lengthWithOneWinner)
+			{
+				// NEVER RETRIED: more than one racer committed, so the expected version is not a unique slot,
+				// which is the defect this arm exists for.
+				throw new TestFixtureAssertionException(
+					$"After {concurrentAttempts} appends racing at the same expected version, the stream must hold "
+					+ $"what it held before plus the one winner -- {lengthWithOneWinner} events -- but holds "
+					+ $"{loaded.Count}. A loser "
+					+ "committed as well, so the expected version is no longer a unique slot. "
+					+ $"Loser reports: {loserReports}");
+			}
+
+			if (loaded.Count == lengthWithOneWinner)
+			{
+				// Exactly one append committed. That is the safety property, and it holds whatever the result
+				// objects said -- a committer whose acknowledgement was lost reports Unknown, which the honesty
+				// section below permits and which this arm must not call a violation.
+				break;
+			}
+
+			// Nothing committed. Two causes, and only the losers' own outcomes separate them.
+			var everyRacerUndetermined = results.All(
+				r => !r.Success && r.Outcome == AppendOutcome.Unknown);
+
+			if (everyRacerUndetermined && raceAttempt < raceAttempts)
+			{
+				// The substrate refused the race: nothing committed and nobody claims to know. Ask again.
+				continue;
+			}
+
+			throw new TestFixtureAssertionException(
+				everyRacerUndetermined
+					? $"After {raceAttempts} attempts, every one of {concurrentAttempts} racers reported Unknown "
+						+ "and the stream still holds only the seed, so no append committed and no racer claims to "
+						+ "know whether it did. That is the SUBSTRATE refusing the whole race, not the store "
+						+ "failing to keep exactly-one-winner: the store was never asked. Treat it as a fixture "
+						+ "condition -- reduce the contention this fixture creates, or run the arm against "
+						+ $"infrastructure that can serve it. Loser reports: {loserReports}"
+					: $"The stream holds {loaded.Count} events, unchanged from before, after {concurrentAttempts} "
+						+ "appends racing at the same "
+						+ "expected version, so NO append committed -- and at least one racer reported something "
+						+ "other than Unknown, so this is not a substrate that declined the race. A winner's "
+						+ $"commit was lost. Loser reports: {loserReports}");
+		}
+
+		// HONESTY: no two racers may both claim success when one event landed. Exactly-one is decided by the
+		// store above; this catches a store that TELLS two callers it wrote for them.
+		var successCount = results.Count(r => r.Success);
+		if (successCount > 1)
 		{
 			throw new TestFixtureAssertionException(
-				$"After {concurrentAttempts} appends racing at the same expected version, the stream must hold the "
-				+ $"seed event plus the one winner -- two events -- but holds {loaded.Count}. Fewer means the "
-				+ "winner's commit was lost; more means a loser committed as well and the version is no longer a "
-				+ $"unique slot. Loser reports: {loserReports}");
+				$"{successCount} racers reported success while the stream grew by exactly one event. "
+				+ "Only one of them wrote it, so the others are reporting a write they did not perform, and a "
+				+ $"caller cannot tell which. Loser reports: {loserReports}");
 		}
 
 		// HONESTY: a loser must report an outcome it can actually support. Two values qualify and the
@@ -884,7 +915,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var events = CreateTestEvents(aggregateId, 1);
 
-		var first = await store.AppendAsync(
+		var first = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, -1, CancellationToken.None).ConfigureAwait(false);
 
 		if (!first.Success)
@@ -894,7 +925,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		}
 
 		// The SAME event instances, at the SAME expected version. Indistinguishable from a driver retry.
-		var retry = await store.AppendAsync(
+		var retry = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, -1, CancellationToken.None).ConfigureAwait(false);
 
 		if (!retry.Success)
@@ -904,6 +935,26 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 				+ "events are durably present, which is what success means. Reporting a concurrency conflict "
 				+ "sends the caller to reload-and-retry, which appends the same business event again at the "
 					+ $"conflict={retry.IsConcurrencyConflict}, error={retry.ErrorMessage}");
+		}
+
+		// AND THE OUTCOME, NOT JUST SUCCESS. This is the half that was missing, and its absence made
+		// the arm unable to fail for the thing it exists to prove. Success is derived TRUE for both
+		// Committed and AlreadyCommitted, so asserting Success alone cannot distinguish a store that
+		// RECOGNISED its own earlier write from one that merely did not duplicate it. Measured before
+		// this was added: reverting a provider to a plain success result left the entire suite green.
+		//
+		// The recognised outcome is load-bearing rather than cosmetic -- it is what drives the
+		// erased-stream republication refusal, and the stores that can actually be erased are exactly
+		// the ones this arm is wired into.
+		if (retry.Outcome != AppendOutcome.AlreadyCommitted)
+		{
+			throw new TestFixtureAssertionException(
+				"A retry of the same events at the same expected version must report Outcome = "
+				+ $"AlreadyCommitted, but reported {retry.Outcome}. Success alone is not enough: it is true "
+				+ "for Committed as well, so a store that silently appended again -- or that reports a "
+				+ "fresh commit for a write it actually recognised -- passes a Success-only assertion. A "
+				+ "caller cannot tell the two apart either, and the recognised outcome is what the "
+				+ "erased-stream republication refusal reads.");
 		}
 
 		// LIVENESS, and the assertion that actually matters: the stream must still hold ONE event.
@@ -933,7 +984,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var events = CreateTestEvents(aggregateId, 3);
 
-		var first = await store.AppendAsync(
+		var first = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, -1, CancellationToken.None).ConfigureAwait(false);
 
 		if (!first.Success)
@@ -942,7 +993,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 				$"The first append must succeed before the retry can be tested. Error: {first.ErrorMessage}");
 		}
 
-		var retry = await store.AppendAsync(
+		var retry = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, -1, CancellationToken.None).ConfigureAwait(false);
 
 		if (!retry.Success)
@@ -950,6 +1001,26 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 			throw new TestFixtureAssertionException(
 				"Re-presenting a multi-event batch at the same expected version must be reported as SUCCESS. "
 				+ $"conflict={retry.IsConcurrencyConflict}, error={retry.ErrorMessage}");
+		}
+
+		// AND THE OUTCOME, NOT JUST SUCCESS. This is the half that was missing, and its absence made
+		// the arm unable to fail for the thing it exists to prove. Success is derived TRUE for both
+		// Committed and AlreadyCommitted, so asserting Success alone cannot distinguish a store that
+		// RECOGNISED its own earlier write from one that merely did not duplicate it. Measured before
+		// this was added: reverting a provider to a plain success result left the entire suite green.
+		//
+		// The recognised outcome is load-bearing rather than cosmetic -- it is what drives the
+		// erased-stream republication refusal, and the stores that can actually be erased are exactly
+		// the ones this arm is wired into.
+		if (retry.Outcome != AppendOutcome.AlreadyCommitted)
+		{
+			throw new TestFixtureAssertionException(
+				"A retry of the same events at the same expected version must report Outcome = "
+				+ $"AlreadyCommitted, but reported {retry.Outcome}. Success alone is not enough: it is true "
+				+ "for Committed as well, so a store that silently appended again -- or that reports a "
+				+ "fresh commit for a write it actually recognised -- passes a Success-only assertion. A "
+				+ "caller cannot tell the two apart either, and the recognised outcome is what the "
+				+ "erased-stream republication refusal reads.");
 		}
 
 		var loaded = await store.LoadAsync(
@@ -978,7 +1049,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 
 		// Establish a stream that already exists, so the retry below extends rather than creates.
-		var seed = await store.AppendAsync(
+		var seed = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, CreateTestEvents(aggregateId, 1), -1, CancellationToken.None)
 			.ConfigureAwait(false);
 
@@ -989,7 +1060,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 
 		var events = CreateTestEvents(aggregateId, 1, 1);
 
-		var extend = await store.AppendAsync(
+		var extend = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, 0, CancellationToken.None).ConfigureAwait(false);
 
 		if (!extend.Success)
@@ -998,7 +1069,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		}
 
 		// The same events, at the same expected version, against a stream that has already moved past it.
-		var retry = await store.AppendAsync(
+		var retry = await store.AppendEventsAsync(
 			aggregateId, DefaultAggregateType, events, 0, CancellationToken.None).ConfigureAwait(false);
 
 		if (!retry.Success)
@@ -1031,7 +1102,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		for (var i = 0; i < concurrentAttempts; i++)
 		{
 			var aggregateId = GenerateAggregateId();
-			tasks.Add(store.AppendAsync(
+			tasks.Add(store.AppendEventsAsync(
 				aggregateId,
 				DefaultAggregateType,
 				CreateTestEvents(aggregateId, 1),
@@ -1059,14 +1130,14 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var events1 = CreateTestEvents(aggregateId, 2);
 		var events2 = CreateTestEvents(aggregateId, 3, 2);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events1,
 			-1,
 			CancellationToken.None).ConfigureAwait(false);
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events2,
@@ -1103,7 +1174,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var events1 = CreateTestEvents(aggregateId, 2);
 
-		var seed = await store.AppendAsync(
+		var seed = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events1,
@@ -1136,7 +1207,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 				+ "observe a version change on a stream it cannot read");
 		}
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			Array.Empty<IDomainEvent>(),
@@ -1202,7 +1273,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var testEvents = CreateTestEvents(aggregateId, 5);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			testEvents,
@@ -1222,6 +1293,77 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
+	/// Verifies that a per-aggregate load reports, for every event, exactly the global position the append
+	/// reported for it: the allocated position where the store allocates one, and none where it does not.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// One event, one story. A store that reports a position on append and a different value on read-back
+	/// (a fabricated <c>0</c>, or a number on one path and nothing on the other) hands a consumer a position
+	/// the store never measured, and nothing fails: a lag check or a checkpoint built from it is silently
+	/// wrong. A store that reports no position on append must report none on read, and a store that
+	/// allocates one must return the same value from <c>LoadAsync</c>, including from a version.
+	/// </para>
+	/// </remarks>
+	public virtual async Task LoadAsync_ShouldReportThePositionTheAppendReported()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var aggregateId = GenerateAggregateId();
+		const int Count = 3;
+
+		var result = await store.AppendEventsAsync(
+			aggregateId,
+			DefaultAggregateType,
+			CreateTestEvents(aggregateId, Count),
+			-1,
+			CancellationToken.None).ConfigureAwait(false);
+
+		if (!result.Success)
+		{
+			throw new TestFixtureAssertionException($"Expected append to succeed but got: {result.ErrorMessage}");
+		}
+
+		if (result.FirstEventPosition is { } reportedFirst && result.LastEventPosition != reportedFirst + Count - 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"The append reported first position {reportedFirst} and last position '{result.LastEventPosition}' "
+				+ $"for {Count} events; a block of {Count} spans exactly {Count} positions.");
+		}
+
+		var all = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+			.ConfigureAwait(false);
+		var tail = await store.LoadAsync(aggregateId, DefaultAggregateType, 0, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (all.Count != Count || tail.Count != Count - 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"Expected {Count} events from a full load and {Count - 1} from version 0, but loaded {all.Count} and {tail.Count}.");
+		}
+
+		for (var i = 0; i < Count; i++)
+		{
+			long? expected = result.FirstEventPosition is { } first ? first + i : null;
+			RequirePosition(all[i], expected, "LoadAsync");
+			if (i > 0)
+			{
+				RequirePosition(tail[i - 1], expected, "LoadAsync from a version");
+			}
+		}
+
+		static void RequirePosition(StoredEvent loaded, long? expected, string path)
+		{
+			if (loaded.GlobalPosition != expected)
+			{
+				throw new TestFixtureAssertionException(
+					$"Event '{loaded.EventId}' (version {loaded.Version}) was appended at global position "
+					+ $"'{expected}' but {path} reported '{loaded.GlobalPosition}'. A store reports the position it "
+					+ "allocated on every path, or no position on any path; an empty value here means none.");
+			}
+		}
+	}
+
+	/// <summary>
 	/// Verifies that events are loaded in version order.
 	/// </summary>
 	public virtual async Task LoadAsync_ShouldReturnEventsInVersionOrder()
@@ -1230,7 +1372,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var testEvents = CreateTestEvents(aggregateId, 5);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			testEvents,
@@ -1261,7 +1403,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var testEvents = CreateTestEvents(aggregateId, 5);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			testEvents,
@@ -1296,7 +1438,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var aggregateId = GenerateAggregateId();
 		var testEvents = CreateTestEvents(aggregateId, 3);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			testEvents,
@@ -1330,14 +1472,14 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var eventsTypeA = CreateTestEvents(aggregateId, 2);
 		var eventsTypeB = CreateTestEvents(aggregateId, 3);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			"TypeA",
 			eventsTypeA,
 			-1,
 			CancellationToken.None).ConfigureAwait(false);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			"TypeB",
 			eventsTypeB,
@@ -1378,14 +1520,14 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var events1 = CreateTestEvents(aggregateId1, 2);
 		var events2 = CreateTestEvents(aggregateId2, 4);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId1,
 			DefaultAggregateType,
 			events1,
 			-1,
 			CancellationToken.None).ConfigureAwait(false);
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId2,
 			DefaultAggregateType,
 			events2,
@@ -1429,7 +1571,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var testEvent = TestDomainEvent.Create(aggregateId, 0);
 		var originalEventId = testEvent.EventId;
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			[testEvent],
@@ -1485,7 +1627,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 			Payload = "test-with-metadata"
 		};
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			[testEvent],
@@ -1531,7 +1673,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		ambient.SwitchTo("conformance-tenant-a");
 		var aggregateId = GenerateAggregateId();
 		var events = CreateTestEvents(aggregateId, 3);
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events,
@@ -1595,7 +1737,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 
 		var aggregateId = GenerateAggregateId();
 		var events = CreateTestEvents(aggregateId, 3);
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			events,
@@ -1653,7 +1795,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var sharedAggregateId = GenerateAggregateId();
 
 		ambient.SwitchTo("conformance-tenant-a");
-		var appendA = await store.AppendAsync(
+		var appendA = await store.AppendEventsAsync(
 			sharedAggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(sharedAggregateId, 3),
@@ -1670,7 +1812,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 
 		// B has never written this aggregate, so in B's partition the stream does not exist and -1 is the
 		// correct expected version. A shared counter rejects this as a conflict.
-		var appendB = await store.AppendAsync(
+		var appendB = await store.AppendEventsAsync(
 			sharedAggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(sharedAggregateId, 2),
@@ -1694,7 +1836,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		// per-partition versioning, not about the base, and measuring keeps its diagnosis specific: a store
 		// that got the base wrong is reported by the arms that assert the base, not as a "shared counter"
 		// here. Appending the same shape to an identifier no tenant has used yields the reference.
-		var referenceAppend = await store.AppendAsync(
+		var referenceAppend = await store.AppendEventsAsync(
 			GenerateAggregateId(),
 			DefaultAggregateType,
 			CreateTestEvents(sharedAggregateId, 2),
@@ -1755,7 +1897,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var untenanted = CreateStore(new UntenantedContext());
 
 		var aggregateId = GenerateAggregateId();
-		var appended = await untenanted.AppendAsync(
+		var appended = await untenanted.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 3),
@@ -1821,7 +1963,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 
 			try
 			{
-				_ = await store.AppendAsync(
+				_ = await store.AppendEventsAsync(
 					invalidId!,
 					DefaultAggregateType,
 					events,
@@ -1859,7 +2001,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var aggregateId = GenerateAggregateId();
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 3),
@@ -1867,7 +2009,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 			CancellationToken.None).ConfigureAwait(false);
 
 		// The stream now sits at version 2. Expecting 5 would leave versions 3 and 4 absent.
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 1, 5),
@@ -1904,7 +2046,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var aggregateId = GenerateAggregateId();
 
-		var result = await store.AppendAsync(
+		var result = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 1, 5),
@@ -1941,7 +2083,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var aggregateId = GenerateAggregateId();
 
-		_ = await store.AppendAsync(
+		_ = await store.AppendEventsAsync(
 			aggregateId,
 			DefaultAggregateType,
 			CreateTestEvents(aggregateId, 5),
@@ -2020,118 +2162,6 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
-	/// Verifies that an event type the host's configured resolver does not declare is refused by throwing,
-	/// and that nothing is written.
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// A host supplying a source-generated resolver is stating the closed set of event types its process
-	/// will ever write. An event outside that set cannot be serialized, and no retry, reload or
-	/// reconfiguration at run time reaches it — only a change to the program does. That places it on the
-	/// throwing side of this interface's outcome-or-defect line, alongside a blank identifier and an
-	/// oversized batch, rather than among the returned failures.
-	/// </para>
-	/// <para>
-	/// The distinction was worth a shared arm because the family did not agree about it. Half the stores
-	/// threw and half returned a failure, and each provider had a hand-written test of its own that agreed
-	/// with its own provider — so ten passing tests coexisted with a contract that had no single answer. A
-	/// returned failure is indistinguishable from a transient store fault, so a caller retries it; every
-	/// retry then fails identically and the events are never persisted, quietly, while the same consumer
-	/// code against a throwing provider stops at the first append.
-	/// </para>
-	/// <para>
-	/// The final assertion is the one a per-provider test is most likely to omit: refusing loudly is only
-	/// half the contract, and a store that threw <em>after</em> writing part of the batch would satisfy
-	/// every other assertion here while leaving a torn stream behind.
-	/// </para>
-	/// </remarks>
-	/// <returns>A task representing the conformance arm.</returns>
-	public virtual async Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing()
-	{
-		// FIXTURE DISCRIMINATOR, and it runs first on purpose. The same provider, the same event type, the
-		// same call -- with no resolver configured. It must SUCCEED. If this store simply could not write
-		// this type for some unrelated reason, this arm would fail here rather than passing below for the
-		// wrong reason, which is the failure mode a lone "it threw" assertion cannot detect.
-		var reflectionStore = await CreateStoreForArmAsync().ConfigureAwait(false);
-		var reflectionId = GenerateAggregateId();
-
-		var reflectionResult = await reflectionStore.AppendAsync(
-			reflectionId,
-			DefaultAggregateType,
-			[new UndeclaredConformanceEvent { AggregateId = reflectionId }],
-			expectedVersion: -1,
-			CancellationToken.None).ConfigureAwait(false);
-
-		if (!reflectionResult.Success)
-		{
-			throw new TestFixtureAssertionException(
-				"With no type-info resolver configured, this store must serialize any event type through "
-				+ "reflection. It refused instead, so the refusal below would prove nothing about the "
-				+ $"resolver. Error: {reflectionResult.ErrorMessage}");
-		}
-
-		var store = CreateResolverStore();
-		var aggregateId = GenerateAggregateId();
-
-		var before = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
-			.ConfigureAwait(false);
-
-		EventTypeNotDeclaredException? thrown = null;
-
-		try
-		{
-			_ = await store.AppendAsync(
-				aggregateId,
-				DefaultAggregateType,
-				[new UndeclaredConformanceEvent { AggregateId = aggregateId }],
-				expectedVersion: -1,
-				CancellationToken.None).ConfigureAwait(false);
-		}
-		catch (EventTypeNotDeclaredException ex)
-		{
-			thrown = ex;
-		}
-
-		if (thrown is null)
-		{
-			throw new TestFixtureAssertionException(
-				"Appending an event type the configured resolver does not declare must throw "
-				+ "EventTypeNotDeclaredException. This store did not throw it. Either it reported the "
-				+ "refusal as a returned AppendResult failure -- which a caller cannot tell apart from a "
-				+ "transient fault, and so retries forever -- or it never consulted the host's resolver at "
-				+ "all and serialized through reflection, which is the AOT defect this arm exists to catch.");
-		}
-
-		if (thrown.EventType != typeof(UndeclaredConformanceEvent))
-		{
-			throw new TestFixtureAssertionException(
-				"The exception must name the type that was actually refused. Expected "
-				+ $"{nameof(UndeclaredConformanceEvent)}, but EventType was "
-				+ $"{thrown.EventType?.Name ?? "null"}. A caller reads this to find out what to declare.");
-		}
-
-		if (thrown.InnerException is not NotSupportedException)
-		{
-			throw new TestFixtureAssertionException(
-				"The refusal must carry the serializer's own exception as its inner exception, so the "
-				+ "reason is traceable to the resolver that was consulted. Inner exception was "
-				+ $"{thrown.InnerException?.GetType().Name ?? "null"}.");
-		}
-
-		var after = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
-			.ConfigureAwait(false);
-
-		if (after.Count != before.Count)
-		{
-			throw new TestFixtureAssertionException(
-				$"A refused append must write nothing. The stream held {before.Count} events before the "
-				+ $"refusal and {after.Count} after, so this store wrote part of the batch and then threw. "
-				+ "A partially written batch is a torn event-stream prefix, which event sourcing must "
-				+ "never produce -- serialize the whole batch before writing any of it.");
-		}
-	}
-
-	/// <summary>
 	/// The largest number of events this provider can append in ONE all-or-nothing operation, or
 	/// <see langword="null"/> when it has no such ceiling.
 	/// </summary>
@@ -2190,7 +2220,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 			var unboundedId = GenerateAggregateId();
 			const int ProbeSize = 150;
 
-			var unboundedResult = await unboundedStore.AppendAsync(
+			var unboundedResult = await unboundedStore.AppendEventsAsync(
 				unboundedId,
 				DefaultAggregateType,
 				CreateTestEvents(unboundedId, ProbeSize),
@@ -2226,7 +2256,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 		var atLimitStore = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var atLimitId = GenerateAggregateId();
 
-		var atLimitResult = await atLimitStore.AppendAsync(
+		var atLimitResult = await atLimitStore.AppendEventsAsync(
 			atLimitId,
 			DefaultAggregateType,
 			CreateTestEvents(atLimitId, atomicLimit),
@@ -2249,7 +2279,7 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 
 		try
 		{
-			_ = await store.AppendAsync(
+			_ = await store.AppendEventsAsync(
 				aggregateId,
 				DefaultAggregateType,
 				oversized,

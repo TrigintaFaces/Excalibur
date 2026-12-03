@@ -7,6 +7,7 @@ namespace Company.ExcaliburDdd.Domain.Aggregates;
 /// <summary>
 /// Order aggregate root demonstrating event sourcing with pattern matching.
 /// </summary>
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderItem> _items = [];

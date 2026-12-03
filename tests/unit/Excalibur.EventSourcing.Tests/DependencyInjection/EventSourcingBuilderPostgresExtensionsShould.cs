@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.EventSourcing.DependencyInjection;
+using Excalibur.EventSourcing.Queries;
 using Excalibur.EventSourcing.Postgres;
 using Excalibur.EventSourcing.Postgres.DependencyInjection;
 
@@ -23,6 +24,43 @@ public sealed class EventSourcingBuilderPostgresExtensionsShould
 		var svc = services ?? new ServiceCollection();
 		return new ExcaliburEventSourcingBuilder(svc);
 	}
+
+    [Fact]
+    public void DeclareProvenanceBeforeResolvingFromAFrozenCollection()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        CreateBuilder(services).UsePostgres(pg => pg.ConnectionString(TestConnectionString));
+        services.Count(d => d.ServiceType == typeof(GlobalStreamReaderProvenance)).ShouldBe(1);
+        services.MakeReadOnly();
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IGlobalStreamQuery>().ShouldNotBeNull();
+        provider.GetServices<GlobalStreamReaderProvenance>().ShouldHaveSingleItem().ProviderName.ShouldBe("UsePostgres");
+    }
+
+    [Fact]
+    public void PreserveEveryRegistrationDeclarationEvenWhenReaderTryAddIsANoOp()
+    {
+        var services = new ServiceCollection();
+        var builder = CreateBuilder(services);
+        builder.UsePostgres(pg => pg.ConnectionString(TestConnectionString));
+        builder.UsePostgres(pg => pg.ConnectionString(TestConnectionString));
+        services.Count(d => d.ServiceType == typeof(IGlobalStreamQuery)).ShouldBe(1);
+        services.Count(d => d.ServiceType == typeof(GlobalStreamReaderProvenance)).ShouldBe(2);
+    }
+
+    [Fact]
+    public void PreserveACustomReaderAndStillDeclareTheProvider()
+    {
+        var services = new ServiceCollection();
+        var custom = A.Fake<IGlobalStreamQuery>();
+        services.AddSingleton(custom);
+        CreateBuilder(services).UsePostgres(pg => pg.ConnectionString(TestConnectionString));
+        services.MakeReadOnly();
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IGlobalStreamQuery>().ShouldBeSameAs(custom);
+        provider.GetServices<GlobalStreamReaderProvenance>().ShouldHaveSingleItem().ProviderName.ShouldBe("UsePostgres");
+    }
 
 	#region UsePostgres(Action<IPostgresEventSourcingBuilder>) Tests
 

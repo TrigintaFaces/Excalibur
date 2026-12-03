@@ -17,6 +17,7 @@ using Excalibur.Dispatch.Options.Middleware;
 using MiddlewareTimeoutOptions = Excalibur.Dispatch.Options.Middleware.TimeoutOptions;
 using MiddlewareTransactionOptions = Excalibur.Dispatch.Options.Middleware.TransactionOptions;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Tests.Options.Middleware;
 
 [Trait(TraitNames.Category, TestCategories.Unit)]
@@ -278,7 +279,7 @@ public sealed class MiddlewareOptionsShould
 		opts.Enabled.ShouldBeTrue();
 		opts.EnablePerTenantLimiting.ShouldBeTrue();
 		opts.DefaultLimit.ShouldNotBeNull();
-		opts.DefaultLimit.Algorithm.ShouldBe(MiddlewareRateLimitAlgorithm.TokenBucket);
+		opts.DefaultLimit.Algorithm.ShouldBe(RateLimitAlgorithm.TokenBucket);
 		opts.DefaultLimit.TokenLimit.ShouldBe(100);
 		opts.GlobalLimit.ShouldNotBeNull();
 		opts.GlobalLimit.TokenLimit.ShouldBe(1000);

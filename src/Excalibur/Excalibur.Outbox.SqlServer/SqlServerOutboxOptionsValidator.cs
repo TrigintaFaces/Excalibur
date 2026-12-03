@@ -33,8 +33,8 @@ internal sealed class SqlServerOutboxOptionsValidator(
 
 	/// <summary>
 	/// Gets or sets a value indicating whether the builder configured a connection
-	/// via <see cref="ISqlServerOutboxBuilder.ConnectionFactory"/> or
-	/// <see cref="ISqlServerOutboxBuilder.ConnectionStringName"/>.
+	/// via <see cref="SqlServerOutboxBuilder.ConnectionFactory"/> or
+	/// <see cref="SqlServerOutboxBuilder.ConnectionStringName"/>.
 	/// </summary>
 	internal bool HasBuilderConnection { get; init; }
 
@@ -97,6 +97,11 @@ internal sealed class SqlServerOutboxOptionsValidator(
 		if (!SqlIdentifierValidator.IsValid(options.Tables.FenceTableName))
 		{
 			return ValidateOptionsResult.Fail("FenceTableName contains invalid characters. Only alphanumeric characters and underscores are allowed.");
+		}
+
+		if (!SqlIdentifierValidator.IsValid(options.Tables.SubmissionReceiptsTableName))
+		{
+			return ValidateOptionsResult.Fail("SubmissionReceiptsTableName must be a valid SQL identifier.");
 		}
 
 		var pollingIntervalSeconds = _processingOptions.Value.PollingInterval.TotalSeconds;

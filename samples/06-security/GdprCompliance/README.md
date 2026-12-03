@@ -436,13 +436,12 @@ outside any scope: the start-up seeding, the erase/tombstone endpoints, and the 
 scheduler. The untenanted partition is a partition this framework names, and reads and writes there are
 confined to it exactly as a named tenant's are.
 
-> **Scope of this walkthrough.** It erases in the **untenanted** partition, which is the one partition the
-> background erasure scheduler can carry a request for: the scheduler establishes no ambient tenant, so a
-> request filed by a *named* tenant is found by its scan and then reported `Request not found` by every
-> tenant-scoped store call that follows it. Key *separation* -- the property this endpoint exists to show --
-> is demonstrated for all three tenants, named ones included. Driving an erasure to completion from a named
-> tenant needs the scheduler to establish the scope its own request recorded, and there is no public API to
-> drive one by hand in the meantime.
+> **Scope of this walkthrough.** This endpoint erases in the **untenanted** partition and demonstrates
+> key separation across all three partitions, including named tenants. The framework scheduler also
+> supports named-tenant requests: it establishes the owner scope recorded by each request before
+> execution and restores the previous scope afterward. The named-tenant regression verifies that
+> tenant T's request completes while tenant U's key remains readable. This endpoint's narrower scenario
+> should not be read as a restriction on the scheduler or as a complete provider certification.
 
 ## Run locally
 
@@ -533,7 +532,11 @@ GdprCompliance/
 
 ## Production notes
 
-- Swap `AddInMemoryErasureStore` for `AddSqlServerErasureStore(...)` in production.
+- To use SQL Server, replace `AddInMemoryErasureStore` with `AddSqlServerErasureStore(...)` and follow
+  the [SQL Server provisioning instructions](../../../src/Excalibur/Excalibur.Compliance.SqlServer/README.md).
+  Apply the current scripts, including `008_AddRetentionDeclarationLedger.sql`, before serving requests.
+  Automatic creation does not upgrade existing tables. Tenant IDs and aggregate-type names are exact,
+  including trailing spaces; use the same identities in retention declarations and stored events.
 - For encrypted-at-rest PII, also register `IEncryptionProvider` + an active key
   in your KMS provider of choice.
 - `RetentionDays` does not delete anything by itself. Declare the types whose retention is

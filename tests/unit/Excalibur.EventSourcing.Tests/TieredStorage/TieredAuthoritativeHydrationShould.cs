@@ -53,7 +53,7 @@ public sealed class TieredAuthoritativeHydrationShould
 			? await _store.LoadAsync("aggregate", "Order", 0, CancellationToken.None)
 			: await _store.LoadAsync("aggregate", "Order", CancellationToken.None);
 		result.Select(e => e.Version).ShouldBe(fromVersion ? new long[] { 1 } : new long[] { 0, 1 });
-		result.Select(e => e.GlobalPosition).ShouldBe(fromVersion ? new long[] { 101 } : new long[] { 100, 101 });
+		result.Select(e => e.GlobalPosition).ShouldBe(fromVersion ? new long?[] { 101 } : new long?[] { 100, 101 });
 		result[^1].EventType.ShouldBe(ErasedEventMarker.EventType);
 		result[^1].EventData.ShouldBeNull();
 		result[^1].Metadata.ShouldBeNull();

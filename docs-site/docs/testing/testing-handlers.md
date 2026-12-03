@@ -54,7 +54,7 @@ A handler is a class with dependencies and a `HandleAsync` method. Test it like 
 ```csharp
 public record CreateOrderAction(string CustomerId, List<string> Items) : IDispatchAction;
 
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IOrderRepository _repository;
     private readonly ILogger<CreateOrderHandler> _logger;
@@ -65,7 +65,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
         _logger = logger;
     }
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = new Order(action.CustomerId, action.Items);
         await _repository.SaveAsync(order, cancellationToken);
@@ -129,13 +129,14 @@ public class CreateOrderHandlerShould
 ```csharp
 public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
 
-public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
+public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
     private readonly IOrderRepository _repository;
 
     public GetOrderHandler(IOrderRepository repository) => _repository = repository;
 
-    public async Task<Order> HandleAsync(
+    public async ValueTask<Order> HandleAsync(
+        IMessageContext context,
         GetOrderAction action, CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken)
@@ -198,14 +199,15 @@ Event handlers follow the same pattern. The difference is that events are broadc
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreatedEvent(Guid OrderId, string CustomerId) : DomainEvent;
 
-public class SendOrderConfirmationHandler : IEventHandler<OrderCreatedEvent>
+public sealed class SendOrderConfirmationHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IEmailService _emailService;
 
     public SendOrderConfirmationHandler(IEmailService emailService)
         => _emailService = emailService;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
+        IMessageContext context,
         OrderCreatedEvent @event, CancellationToken cancellationToken)
     {
         await _emailService.SendOrderConfirmationAsync(

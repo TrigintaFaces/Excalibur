@@ -16,7 +16,7 @@ internal static class PostgresTransactionalHistory
                     // history observation and projection publication. Do not skip locked rows.
 #pragma warning disable CA2100 // Identifiers validated by PgTableName; all values are parameters.
                     command.CommandText = $"""
-                        SELECT event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp
+                        SELECT event_id, aggregate_id, aggregate_type, event_type, event_data, metadata, version, timestamp, position
                         FROM {table}
                         WHERE aggregate_id = @Id AND aggregate_type = @Type
                           AND COALESCE(tenant_id, @Untenanted) = @Tenant
@@ -35,7 +35,8 @@ internal static class PostgresTransactionalHistory
                             history.Add(new StoredEvent(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
                                 await reader.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : (byte[])reader.GetValue(4),
                                 await reader.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : (byte[])reader.GetValue(5),
-                                reader.GetInt64(6), await reader.GetFieldValueAsync<DateTimeOffset>(7, cancellationToken).ConfigureAwait(false)) { TenantId = tenant });
+                                reader.GetInt64(6), await reader.GetFieldValueAsync<DateTimeOffset>(7, cancellationToken).ConfigureAwait(false))
+                                { TenantId = tenant, GlobalPosition = reader.GetInt64(8) });
                         }
                     }
 

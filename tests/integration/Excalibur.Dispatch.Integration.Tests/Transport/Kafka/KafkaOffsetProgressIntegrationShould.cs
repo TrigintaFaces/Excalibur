@@ -154,7 +154,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		remaining.Select(m => m.Id).ShouldBe(["m3"]);
 	}
 
-	// ---- Rejection without requeue is terminal, and still bound by the prefix ----
+	// ---- Rejection without requeue is terminal only with a dead-letter destination, and still bound by the prefix ----
 
 	[Fact]
 	public async Task NotLoseAnOutstandingMessage_WhenALaterOneIsRejectedToTheDeadLetterPath()
@@ -163,18 +163,50 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		var topic = $"progress-reject-{Guid.NewGuid():N}";
 		var group = $"progress-group-{Guid.NewGuid():N}";
 		await ProduceAsync(topic, [("m0", 8), ("m1", 8)]);
+		var deadLetter = A.Fake<IDeadLetterQueueManager>();
+		_ = A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, A<string>._, A<Exception?>._, A<CancellationToken>._))
+			.Returns(Task.FromResult("dlq-1"));
 
-		await using (var first = CreateReceiver(topic, group, out var consumer))
+		await using (var first = CreateReceiver(topic, group, out var consumer, deadLetter: deadLetter))
 		{
 			var batch = await ReceiveAtLeastAsync(first, 2);
 			await first.RejectAsync(batch[1], "poison", requeue: false, TestContext.Current.CancellationToken);
 			consumer.Close();
 		}
 
+		// m1 reached a terminal decision (copied to the dead-letter destination), but m0 never did, so the committed
+		// position cannot have passed m0 and both come back from it.
+		A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, "poison", A<Exception?>._, A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 2);
 
 		redelivered.Select(m => m.Id).ShouldBe(["m0", "m1"]);
+	}
+
+	[Fact]
+	public async Task RefuseARejectWithNoDeadLetterDestination_AndLoseNothing()
+	{
+		RequireKafka();
+		var topic = $"progress-reject-refused-{Guid.NewGuid():N}";
+		var group = $"progress-group-{Guid.NewGuid():N}";
+		await ProduceAsync(topic, [("m0", 8), ("m1", 8)]);
+
+		await using (var first = CreateReceiver(topic, group, out var consumer))
+		{
+			var batch = await ReceiveAtLeastAsync(first, 2);
+			await first.AcknowledgeAsync(batch[0], TestContext.Current.CancellationToken);
+
+			// Nowhere to put a copy: the receiver refuses rather than commit past the record.
+			_ = await Should.ThrowAsync<TransportSettlementException>(
+				() => first.RejectAsync(batch[1], "poison", requeue: false, TestContext.Current.CancellationToken));
+			consumer.Close();
+		}
+
+		await using var second = CreateReceiver(topic, group, out _);
+		var redelivered = await ReceiveAtLeastAsync(second, 1);
+
+		redelivered.Select(m => m.Id).ShouldBe(["m1"], "LIVENESS: the acknowledged record advances, the refused one comes back");
 	}
 
 	// ---- Requeue retries inside the same healthy consumer ----
@@ -332,7 +364,8 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		string topic,
 		string groupId,
 		out IConsumer<string, byte[]> consumer,
-		KafkaPartitionProgress? progress = null)
+		KafkaPartitionProgress? progress = null,
+		IDeadLetterQueueManager? deadLetter = null)
 	{
 		var config = new ConsumerConfig
 		{
@@ -350,7 +383,8 @@ public sealed class KafkaOffsetProgressIntegrationShould
 			NullLogger<KafkaTransportReceiver>.Instance,
 			MaxPayloadBytes,
 			decodeConfluentFraming: false,
-			progress);
+			progress,
+			poison: new KafkaPoisonRecordRouter(deadLetter, meter: null, topic, NullLogger.Instance));
 	}
 
 	/// <summary>

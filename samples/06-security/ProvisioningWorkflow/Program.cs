@@ -1,4 +1,7 @@
-﻿// Provisioning Workflow Sample
+﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Provisioning Workflow Sample
 // Demonstrates creating a provisioning request, risk scoring, approval chain,
 // and grant creation using in-memory stores.
 

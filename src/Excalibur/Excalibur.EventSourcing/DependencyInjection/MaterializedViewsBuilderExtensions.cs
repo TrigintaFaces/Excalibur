@@ -137,6 +137,7 @@ public static class MaterializedViewsBuilderExtensions
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<MaterializedViewHealthCheckOptions>, MaterializedViewHealthCheckOptionsValidator>());
 
+		_ = builder.Services.AddMetrics();
 		builder.Services.TryAddSingleton<MaterializedViewMetrics>();
 		builder.Services.TryAddSingleton(TimeProvider.System);
 
@@ -163,6 +164,7 @@ public static class MaterializedViewsBuilderExtensions
 	public static IMaterializedViewsBuilder WithMetrics(this IMaterializedViewsBuilder builder)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
+		_ = builder.Services.AddMetrics();
 		builder.Services.TryAddSingleton<MaterializedViewMetrics>();
 		return builder;
 	}

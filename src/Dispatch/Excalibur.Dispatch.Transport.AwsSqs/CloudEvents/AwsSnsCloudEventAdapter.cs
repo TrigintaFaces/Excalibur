@@ -1,16 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
-using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text;
-using System.Text.Json;
 
 using Amazon.SimpleNotificationService.Model;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Options.CloudEvents;
@@ -78,49 +73,6 @@ internal sealed class AwsSnsCloudEventAdapter : ICloudEventEncoder<PublishReques
 		: Options.DispatchExtensionPrefix.Replace("-", string.Empty, StringComparison.Ordinal);
 
 	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectMode(
-		PublishRequest transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		if (transportMessage.MessageAttributes.TryGetValue(StructuredContentTypeAttribute, out var contentTypeAttr) &&
-			contentTypeAttr.StringValue?.Contains("cloudevents", StringComparison.OrdinalIgnoreCase) == true)
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Structured);
-		}
-
-		if (transportMessage.MessageAttributes.ContainsKey(CeSpecVersionAttribute) &&
-			transportMessage.MessageAttributes.ContainsKey(CeTypeAttribute))
-		{
-			return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Binary);
-		}
-
-		if (!string.IsNullOrWhiteSpace(transportMessage.Message))
-		{
-			try
-			{
-				using var document = JsonDocument.Parse(transportMessage.Message);
-				var root = document.RootElement;
-				if (root.TryGetProperty("specversion", out _) &&
-					root.TryGetProperty("type", out _) &&
-					root.TryGetProperty("source", out _) &&
-					root.TryGetProperty("id", out _))
-				{
-					return ValueTask.FromResult<CloudEventMode?>(CloudEventMode.Structured);
-				}
-			}
-			catch
-			{
-				// Ignore parse errors; fall through.
-			}
-		}
-
-		return ValueTask.FromResult<CloudEventMode?>(null);
-	}
-
-	/// <inheritdoc />
 	public async Task<PublishRequest> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
 		CloudEventMode mode,
@@ -165,39 +117,6 @@ internal sealed class AwsSnsCloudEventAdapter : ICloudEventEncoder<PublishReques
 		return await Task.FromResult(request).ConfigureAwait(false);
 	}
 
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromTransportMessageAsync(
-		PublishRequest transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var mode = await TryDetectMode(transportMessage, cancellationToken).ConfigureAwait(false)
-				   ?? Options.DefaultMode;
-
-		var cloudEvent = mode switch
-		{
-			CloudEventMode.Structured => await ParseStructuredMessageAsync(transportMessage.Message).ConfigureAwait(false),
-			CloudEventMode.Binary => ParseBinaryMessage(transportMessage),
-			_ => throw new NotSupportedException($"CloudEvent mode '{mode}' is not supported for AWS SNS."),
-		};
-
-		EnrichFromAttributes(cloudEvent, transportMessage.MessageAttributes);
-
-		if (!string.IsNullOrWhiteSpace(transportMessage.Subject) && string.IsNullOrWhiteSpace(cloudEvent.Subject))
-		{
-			cloudEvent.Subject = transportMessage.Subject;
-		}
-
-		_logger.LogDebug(
-			"Converted SNS transport message to CloudEvent {EventId} using {Mode} mode",
-			cloudEvent.Id,
-			mode);
-
-		return cloudEvent;
-	}
-
 	/// <summary>
 	/// Convenience API to convert a CloudEvent to an SNS <see cref="PublishRequest" /> for a specific topic.
 	/// </summary>
@@ -215,76 +134,6 @@ internal sealed class AwsSnsCloudEventAdapter : ICloudEventEncoder<PublishReques
 		return request;
 	}
 
-	/// <summary>
-	/// Converts a raw SNS JSON payload into a CloudEvent, preserving CloudEvent attributes when present.
-	/// </summary>
-	/// <returns> A <see cref="Task" /> representing the asynchronous operation. </returns>
-	public async Task<CloudEvent?> FromSnsMessageAsync(
-		string snsMessageJson,
-		CancellationToken cancellationToken)
-	{
-		ArgumentException.ThrowIfNullOrEmpty(snsMessageJson);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		try
-		{
-			using var document = JsonDocument.Parse(snsMessageJson);
-			var root = document.RootElement;
-
-			if (root.TryGetProperty("Message", out var messageElement))
-			{
-				var publishRequest = new PublishRequest
-				{
-					Message = messageElement.GetString() ?? string.Empty,
-					MessageAttributes = new Dictionary<string, MessageAttributeValue>(StringComparer.Ordinal),
-				};
-
-				if (root.TryGetProperty("Subject", out var subjectElement))
-				{
-					publishRequest.Subject = subjectElement.GetString();
-				}
-
-				if (root.TryGetProperty("MessageAttributes", out var attributesElement) &&
-					attributesElement.ValueKind == JsonValueKind.Object)
-				{
-					foreach (var attribute in attributesElement.EnumerateObject())
-					{
-						if (!attribute.Value.TryGetProperty("Value", out var valueElement))
-						{
-							continue;
-						}
-
-						var type = attribute.Value.TryGetProperty("Type", out var typeElement)
-							? typeElement.GetString() ?? StringAttributeType
-							: StringAttributeType;
-
-						publishRequest.MessageAttributes[attribute.Name] = new MessageAttributeValue
-						{
-							DataType = type,
-							StringValue = valueElement.GetString(),
-						};
-					}
-				}
-
-				return await FromTransportMessageAsync(publishRequest, cancellationToken).ConfigureAwait(false);
-			}
-
-			// Structured CloudEvent payload without SNS envelope.
-			var fallbackRequest = new PublishRequest
-			{
-				Message = snsMessageJson,
-				MessageAttributes = new Dictionary<string, MessageAttributeValue>(StringComparer.Ordinal),
-			};
-
-			return await FromTransportMessageAsync(fallbackRequest, cancellationToken).ConfigureAwait(false);
-		}
-		catch (Exception ex)
-		{
-			_logger.LogError(ex, "Failed to convert SNS message to CloudEvent");
-			return null;
-		}
-	}
-
 	private string EncodeBinaryBody(CloudEvent cloudEvent) => cloudEvent.Data switch
 	{
 		null => string.Empty,
@@ -296,17 +145,6 @@ internal sealed class AwsSnsCloudEventAdapter : ICloudEventEncoder<PublishReques
 
 	private static MessageAttributeValue CreateStringAttribute(string value) =>
 		new() { DataType = StringAttributeType, StringValue = value };
-
-	private static bool IsRequiredCloudEventAttribute(string attributeName) =>
-		attributeName.Equals(CeSpecVersionAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTypeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeSourceAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeIdAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTimeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeDataContentTypeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeSubjectAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeDataSchemaAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTimeoutAttribute, StringComparison.OrdinalIgnoreCase);
 
 	private void ApplyCloudEventAttributes(
 		IDictionary<string, MessageAttributeValue> attributes,
@@ -436,134 +274,6 @@ internal sealed class AwsSnsCloudEventAdapter : ICloudEventEncoder<PublishReques
 		if (!_snsOptions.IncludeMessageAttributes)
 		{
 			request.MessageAttributes.Clear();
-		}
-	}
-
-	private async Task<CloudEvent> ParseStructuredMessageAsync(string message)
-	{
-		if (string.IsNullOrWhiteSpace(message))
-		{
-			throw new InvalidOperationException("Structured CloudEvent payload is empty.");
-		}
-
-		await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(message));
-		var cloudEvent = await _serializer.Formatter.DecodeStructuredModeMessageAsync(stream, contentType: null, extensionAttributes: null)
-			.ConfigureAwait(false);
-		return cloudEvent;
-	}
-
-	private CloudEvent ParseBinaryMessage(PublishRequest request)
-	{
-		if (!request.MessageAttributes.TryGetValue(CeTypeAttribute, out var typeAttr) ||
-			!request.MessageAttributes.TryGetValue(CeSourceAttribute, out var sourceAttr) ||
-			!request.MessageAttributes.TryGetValue(CeIdAttribute, out var idAttr))
-		{
-			throw new InvalidOperationException("SNS message is missing required CloudEvent attributes.");
-		}
-
-		var cloudEvent = new CloudEvent(Options.SpecVersion)
-		{
-			Type = typeAttr.StringValue,
-			Id = idAttr.StringValue,
-			Source = Uri.TryCreate(sourceAttr.StringValue, UriKind.RelativeOrAbsolute, out var sourceUri)
-				? sourceUri
-				: Options.DefaultSource,
-		};
-
-		if (request.MessageAttributes.TryGetValue(CeTimeAttribute, out var timeAttr) &&
-			DateTimeOffset.TryParse(timeAttr.StringValue, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp))
-		{
-			cloudEvent.Time = timestamp;
-		}
-
-		if (request.MessageAttributes.TryGetValue(CeDataContentTypeAttribute, out var contentTypeAttr))
-		{
-			cloudEvent.DataContentType = contentTypeAttr.StringValue;
-		}
-
-		if (request.MessageAttributes.TryGetValue(CeSubjectAttribute, out var subjectAttr))
-		{
-			cloudEvent.Subject = subjectAttr.StringValue;
-		}
-
-		if (request.MessageAttributes.TryGetValue(CeDataSchemaAttribute, out var schemaAttr) &&
-			Uri.TryCreate(schemaAttr.StringValue, UriKind.RelativeOrAbsolute, out var schemaUri))
-		{
-			cloudEvent.DataSchema = schemaUri;
-		}
-
-		if (!string.IsNullOrWhiteSpace(request.Message))
-		{
-			cloudEvent.Data = request.Message;
-		}
-
-		return cloudEvent;
-	}
-
-	private void EnrichFromAttributes(
-		CloudEvent cloudEvent,
-		IDictionary<string, MessageAttributeValue> attributes)
-	{
-		if (attributes.TryGetValue(CeSubjectAttribute, out var subjectAttr) && string.IsNullOrEmpty(cloudEvent.Subject))
-		{
-			cloudEvent.Subject = subjectAttr.StringValue;
-		}
-
-		if (attributes.TryGetValue(CeDataContentTypeAttribute, out var contentTypeAttr) &&
-			string.IsNullOrEmpty(cloudEvent.DataContentType))
-		{
-			cloudEvent.DataContentType = contentTypeAttr.StringValue;
-		}
-
-		if (attributes.TryGetValue(CeTimeoutAttribute, out var timeoutAttr))
-		{
-			cloudEvent["timeout"] = timeoutAttr.StringValue;
-		}
-
-		if (attributes.TryGetValue(TraceParentAttribute, out var traceAttr))
-		{
-			cloudEvent[TraceParentAttribute] = traceAttr.StringValue;
-		}
-
-		foreach (var attribute in attributes)
-		{
-			if (!attribute.Key.StartsWith("ce-", StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			if (IsRequiredCloudEventAttribute(attribute.Key))
-			{
-				continue;
-			}
-
-			var extensionName = attribute.Key[3..];
-			cloudEvent[extensionName] ??= attribute.Value.StringValue;
-		}
-
-		RestoreDispatchAttributes(cloudEvent, attributes);
-	}
-
-	private void RestoreDispatchAttributes(
-		CloudEvent cloudEvent,
-		IDictionary<string, MessageAttributeValue> attributes)
-	{
-		foreach (var attribute in attributes)
-		{
-			if (!attribute.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			var extensionName = attribute.Key[DispatchPrefix.Length..];
-			var value = attribute.Value.StringValue;
-			if (string.IsNullOrEmpty(value))
-			{
-				continue;
-			}
-
-			cloudEvent[DispatchPrefixWithoutSeparator + extensionName] = value;
-			cloudEvent[DispatchPrefix + extensionName] ??= value;
 		}
 	}
 

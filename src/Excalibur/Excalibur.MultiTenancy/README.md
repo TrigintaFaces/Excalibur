@@ -5,7 +5,7 @@ First-class, free multi-tenancy composition for Excalibur. One `AddMultiTenancy(
 ## Strategies
 
 - **Row-discriminator** — a single shared store per subsystem with a `TenantId` predicate applied inside every query. `AddMultiTenancy` wraps each registered `IEventStore`, `IProjectionStore<T>`, and `ISagaStore` with its fail-closed tenant-scoping decorator: an operation with no ambient tenant throws rather than running unscoped.
-- **Sharding** — a dedicated store per tenant, selected per operation by tenant-aware routing. `AddMultiTenancy(Sharding)` registers tenant routing (the same wiring `EnableTenantSharding(...)` uses) and enforces the ambient-tenant requirement. The consumer supplies the shard map and provider-specific store resolvers.
+- **Sharding** — a dedicated store per tenant, selected per operation by tenant-aware routing. This is how database-per-tenant (one connection string per shard) and schema-per-tenant (one connection string, one `SchemaName` per shard) are composed. `AddMultiTenancy(Sharding)` registers tenant routing (the same wiring `EnableTenantSharding(...)` uses) and enforces the ambient-tenant requirement. The consumer supplies the shard map and provider-specific store resolvers. Every registered store holding tenant rows must route by shard, or the host refuses to start: today that is the event store, and the saga store with a resolver you supply. Outbox, inbox, snapshot, projection, dead-letter, audit and compliance stores do not route by shard and are refused.
 
 ## Usage
 

@@ -381,6 +381,9 @@ internal static class DataMongoDbEventId
 	/// <summary>CDC fatal (non-retryable) error — processor stops instead of reconnecting.</summary>
 	public const int CdcFatalError = 104940;
 
+	/// <summary>CDC resume point was lost from the oplog; the configured recovery strategy reopened the stream.</summary>
+	public const int CdcStalePositionRecovered = 104941;
+
 	// ========================================
 	// 104950-104969: Grants
 	// ========================================

@@ -198,14 +198,18 @@ Excalibur.Compliance.AuditIntegrityOutcome.Verified = 1 -> Excalibur.Compliance.
 Excalibur.Compliance.AuditIntegrityOutcome.ViolationsDetected = 2 -> Excalibur.Compliance.AuditIntegrityOutcome
 Excalibur.Compliance.AuditIntegrityResult
 Excalibur.Compliance.AuditIntegrityResult.CompromisedChainCount.get -> int
+Excalibur.Compliance.AuditIntegrityResult.CoveredAsOf.get -> System.DateTimeOffset?
 Excalibur.Compliance.AuditIntegrityResult.EndDate.get -> System.DateTimeOffset
 Excalibur.Compliance.AuditIntegrityResult.EventsVerified.get -> long
+Excalibur.Compliance.AuditIntegrityResult.FirstSequenceNumber.get -> long?
 Excalibur.Compliance.AuditIntegrityResult.FirstViolationEventId.get -> string?
 Excalibur.Compliance.AuditIntegrityResult.IsHashChained.get -> bool
+Excalibur.Compliance.AuditIntegrityResult.LastSequenceNumber.get -> long?
 Excalibur.Compliance.AuditIntegrityResult.Outcome.get -> Excalibur.Compliance.AuditIntegrityOutcome
 Excalibur.Compliance.AuditIntegrityResult.StartDate.get -> System.DateTimeOffset
 Excalibur.Compliance.AuditIntegrityResult.VerifiedAt.get -> System.DateTimeOffset
 Excalibur.Compliance.AuditIntegrityResult.ViolationDescription.get -> string?
+Excalibur.Compliance.AuditIntegrityResult.WithCoverage(long firstSequenceNumber, long lastSequenceNumber, System.DateTimeOffset coveredAsOf) -> Excalibur.Compliance.AuditIntegrityResult!
 Excalibur.Compliance.AuditLogEncryptionOptions
 Excalibur.Compliance.AuditLogEncryptionOptions.AuditLogEncryptionOptions() -> void
 Excalibur.Compliance.AuditLogEncryptionOptions.EncryptFields.get -> System.Collections.Generic.IList<string!>!
@@ -220,6 +224,14 @@ Excalibur.Compliance.AuditOutcome.Error = 3 -> Excalibur.Compliance.AuditOutcome
 Excalibur.Compliance.AuditOutcome.Failure = 1 -> Excalibur.Compliance.AuditOutcome
 Excalibur.Compliance.AuditOutcome.Pending = 4 -> Excalibur.Compliance.AuditOutcome
 Excalibur.Compliance.AuditOutcome.Success = 0 -> Excalibur.Compliance.AuditOutcome
+Excalibur.Compliance.AuditPage
+Excalibur.Compliance.AuditPage.AuditPage(System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>! Records, string? NextPageToken) -> void
+Excalibur.Compliance.AuditPage.HasMore.get -> bool
+Excalibur.Compliance.AuditPage.NextPageToken.get -> string?
+Excalibur.Compliance.AuditPage.NextPageToken.init -> void
+Excalibur.Compliance.AuditPage.Records.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>!
+Excalibur.Compliance.AuditPage.Records.init -> void
+Excalibur.Compliance.AuditPageTokenCodec
 Excalibur.Compliance.AuditPersistenceException
 Excalibur.Compliance.AuditPersistenceException.AuditPersistenceException() -> void
 Excalibur.Compliance.AuditPersistenceException.AuditPersistenceException(string! message) -> void
@@ -249,12 +261,12 @@ Excalibur.Compliance.AuditQuery.OrderByDescending.get -> bool
 Excalibur.Compliance.AuditQuery.OrderByDescending.init -> void
 Excalibur.Compliance.AuditQuery.Outcomes.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditOutcome>?
 Excalibur.Compliance.AuditQuery.Outcomes.init -> void
+Excalibur.Compliance.AuditQuery.PageToken.get -> string?
+Excalibur.Compliance.AuditQuery.PageToken.init -> void
 Excalibur.Compliance.AuditQuery.ResourceId.get -> string?
 Excalibur.Compliance.AuditQuery.ResourceId.init -> void
 Excalibur.Compliance.AuditQuery.ResourceType.get -> string?
 Excalibur.Compliance.AuditQuery.ResourceType.init -> void
-Excalibur.Compliance.AuditQuery.Skip.get -> int
-Excalibur.Compliance.AuditQuery.Skip.init -> void
 Excalibur.Compliance.AuditQuery.StartDate.get -> System.DateTimeOffset?
 Excalibur.Compliance.AuditQuery.StartDate.init -> void
 Excalibur.Compliance.BackupShare
@@ -381,10 +393,20 @@ Excalibur.Compliance.CascadeErasureOptions
 Excalibur.Compliance.CascadeErasureOptions.CascadeErasureOptions() -> void
 Excalibur.Compliance.CascadeErasureOptions.DryRun.get -> bool
 Excalibur.Compliance.CascadeErasureOptions.DryRun.set -> void
+Excalibur.Compliance.CascadeErasureOptions.IdType.get -> Excalibur.Compliance.DataSubjectIdType
+Excalibur.Compliance.CascadeErasureOptions.IdType.set -> void
 Excalibur.Compliance.CascadeErasureOptions.IncludeRelatedRecords.get -> bool
 Excalibur.Compliance.CascadeErasureOptions.IncludeRelatedRecords.set -> void
+Excalibur.Compliance.CascadeErasureOptions.LegalBasis.get -> Excalibur.Compliance.ErasureLegalBasis
+Excalibur.Compliance.CascadeErasureOptions.LegalBasis.set -> void
+Excalibur.Compliance.CascadeErasureOptions.RelatedSubjectLegalBasis.get -> Excalibur.Compliance.ErasureLegalBasis?
+Excalibur.Compliance.CascadeErasureOptions.RelatedSubjectLegalBasis.set -> void
 Excalibur.Compliance.CascadeErasureOptions.RelationshipDepth.get -> int
 Excalibur.Compliance.CascadeErasureOptions.RelationshipDepth.set -> void
+Excalibur.Compliance.CascadeErasureOptions.RequestedBy.get -> string!
+Excalibur.Compliance.CascadeErasureOptions.RequestedBy.set -> void
+Excalibur.Compliance.CascadeErasureOptions.TenantId.get -> string?
+Excalibur.Compliance.CascadeErasureOptions.TenantId.set -> void
 Excalibur.Compliance.CascadeErasureResult
 Excalibur.Compliance.CascadeErasureResult.BlockedSubjects.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Compliance.CascadeErasureResult.BlockedSubjects.init -> void
@@ -489,8 +511,6 @@ Excalibur.Compliance.ConsentOptions
 Excalibur.Compliance.ConsentOptions.ConsentOptions() -> void
 Excalibur.Compliance.ConsentOptions.DefaultExpirationDays.get -> int
 Excalibur.Compliance.ConsentOptions.DefaultExpirationDays.set -> void
-Excalibur.Compliance.ConsentOptions.RequireExplicitConsent.get -> bool
-Excalibur.Compliance.ConsentOptions.RequireExplicitConsent.set -> void
 Excalibur.Compliance.ConsentRecord
 Excalibur.Compliance.ConsentRecord.ExpiresAt.get -> System.DateTimeOffset?
 Excalibur.Compliance.ConsentRecord.ExpiresAt.init -> void
@@ -506,24 +526,6 @@ Excalibur.Compliance.ConsentRecord.SubjectId.get -> string!
 Excalibur.Compliance.ConsentRecord.SubjectId.init -> void
 Excalibur.Compliance.ConsentRecord.WithdrawnAt.get -> System.DateTimeOffset?
 Excalibur.Compliance.ConsentRecord.WithdrawnAt.init -> void
-Excalibur.Compliance.ControlDefinition
-Excalibur.Compliance.ControlDefinition.ControlDefinition() -> void
-Excalibur.Compliance.ControlDefinition.ControlId.get -> string!
-Excalibur.Compliance.ControlDefinition.ControlId.set -> void
-Excalibur.Compliance.ControlDefinition.Criterion.get -> Excalibur.Compliance.TrustServicesCriterion
-Excalibur.Compliance.ControlDefinition.Criterion.set -> void
-Excalibur.Compliance.ControlDefinition.Description.get -> string!
-Excalibur.Compliance.ControlDefinition.Description.set -> void
-Excalibur.Compliance.ControlDefinition.Frequency.get -> Excalibur.Compliance.ControlFrequency
-Excalibur.Compliance.ControlDefinition.Frequency.set -> void
-Excalibur.Compliance.ControlDefinition.Implementation.get -> string!
-Excalibur.Compliance.ControlDefinition.Implementation.set -> void
-Excalibur.Compliance.ControlDefinition.Name.get -> string!
-Excalibur.Compliance.ControlDefinition.Name.set -> void
-Excalibur.Compliance.ControlDefinition.Type.get -> Excalibur.Compliance.ControlType
-Excalibur.Compliance.ControlDefinition.Type.set -> void
-Excalibur.Compliance.ControlDefinition.ValidatorTypeName.get -> string?
-Excalibur.Compliance.ControlDefinition.ValidatorTypeName.set -> void
 Excalibur.Compliance.ControlDescription
 Excalibur.Compliance.ControlDescription.ControlId.get -> string!
 Excalibur.Compliance.ControlDescription.ControlId.init -> void
@@ -746,14 +748,6 @@ Excalibur.Compliance.DataMapEntry.RecordCount.get -> long?
 Excalibur.Compliance.DataMapEntry.RecordCount.init -> void
 Excalibur.Compliance.DataMapEntry.TableName.get -> string!
 Excalibur.Compliance.DataMapEntry.TableName.init -> void
-Excalibur.Compliance.DataPortabilityOptions
-Excalibur.Compliance.DataPortabilityOptions.DataPortabilityOptions() -> void
-Excalibur.Compliance.DataPortabilityOptions.ExportDirectory.get -> string!
-Excalibur.Compliance.DataPortabilityOptions.ExportDirectory.set -> void
-Excalibur.Compliance.DataPortabilityOptions.MaxExportSize.get -> long
-Excalibur.Compliance.DataPortabilityOptions.MaxExportSize.set -> void
-Excalibur.Compliance.DataPortabilityOptions.RetentionPeriod.get -> System.TimeSpan
-Excalibur.Compliance.DataPortabilityOptions.RetentionPeriod.set -> void
 Excalibur.Compliance.DataStoreKind
 Excalibur.Compliance.DataStoreKind.DataStoreKind() -> void
 Excalibur.Compliance.DataStoreKind.Equals(Excalibur.Compliance.DataStoreKind other) -> bool
@@ -996,6 +990,7 @@ Excalibur.Compliance.EncryptionVersion.Major.get -> int
 Excalibur.Compliance.EncryptionVersion.Major.init -> void
 Excalibur.Compliance.EncryptionVersion.Minor.get -> int
 Excalibur.Compliance.EncryptionVersion.Minor.init -> void
+Excalibur.Compliance.ErasureAuditActions
 Excalibur.Compliance.ErasureCertificate
 Excalibur.Compliance.ErasureCertificate.Payload.get -> Excalibur.Compliance.ErasureCertificatePayload!
 Excalibur.Compliance.ErasureCertificate.Payload.init -> void
@@ -1034,6 +1029,7 @@ Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimOutcome.AlreadyClaimed = 2 -> Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimOutcome.Granted = 1 -> Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimOutcome.NotDetermined = 0 -> Excalibur.Compliance.ErasureClaimOutcome
+Excalibur.Compliance.ErasureClaimOutcome.NotDue = 5 -> Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimOutcome.NotFound = 4 -> Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimOutcome.StatusMismatch = 3 -> Excalibur.Compliance.ErasureClaimOutcome
 Excalibur.Compliance.ErasureClaimResult
@@ -1096,6 +1092,7 @@ Excalibur.Compliance.ErasureExecutionOutcome.NotDetermined = 0 -> Excalibur.Comp
 Excalibur.Compliance.ErasureExecutionOutcome.PartiallyCompleted = 2 -> Excalibur.Compliance.ErasureExecutionOutcome
 Excalibur.Compliance.ErasureExecutionOutcome.Refused = 4 -> Excalibur.Compliance.ErasureExecutionOutcome
 Excalibur.Compliance.ErasureExecutionOutcome.Succeeded = 1 -> Excalibur.Compliance.ErasureExecutionOutcome
+Excalibur.Compliance.ErasureExecutionOutcome.Superseded = 6 -> Excalibur.Compliance.ErasureExecutionOutcome
 Excalibur.Compliance.ErasureExecutionResult
 Excalibur.Compliance.ErasureExecutionResult.ErrorMessage.get -> string?
 Excalibur.Compliance.ErasureExecutionResult.ErrorMessage.init -> void
@@ -1117,6 +1114,27 @@ Excalibur.Compliance.ErasureFailureReason.Timeout = 9 -> Excalibur.Compliance.Er
 Excalibur.Compliance.ErasureFailureReason.Unknown = 0 -> Excalibur.Compliance.ErasureFailureReason
 Excalibur.Compliance.ErasureFailureReason.ValidationFailed = 1 -> Excalibur.Compliance.ErasureFailureReason
 Excalibur.Compliance.ErasureFailureReason.VerificationFailed = 4 -> Excalibur.Compliance.ErasureFailureReason
+Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.Absent = 2 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.AwaitingProviderDestruction = 3 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.CannotBeConfirmed = 4 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.Destroyed = 1 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.DestructionCancelled = 5 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleDisposition.NotDetermined = 0 -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleOutcome
+Excalibur.Compliance.ErasureHandleOutcome.Detail.get -> string?
+Excalibur.Compliance.ErasureHandleOutcome.Detail.init -> void
+Excalibur.Compliance.ErasureHandleOutcome.Disposition.get -> Excalibur.Compliance.ErasureHandleDisposition
+Excalibur.Compliance.ErasureHandleOutcome.Disposition.init -> void
+Excalibur.Compliance.ErasureHandleOutcome.ErasureHandleOutcome(string! KeyHandle, Excalibur.Compliance.ErasureHandleDisposition Disposition, string? Detail) -> void
+Excalibur.Compliance.ErasureHandleOutcome.IsTerminal.get -> bool
+Excalibur.Compliance.ErasureHandleOutcome.KeyHandle.get -> string!
+Excalibur.Compliance.ErasureHandleOutcome.KeyHandle.init -> void
+Excalibur.Compliance.ErasureJournalWriteOutcome
+Excalibur.Compliance.ErasureJournalWriteOutcome.Applied = 1 -> Excalibur.Compliance.ErasureJournalWriteOutcome
+Excalibur.Compliance.ErasureJournalWriteOutcome.ClaimLost = 2 -> Excalibur.Compliance.ErasureJournalWriteOutcome
+Excalibur.Compliance.ErasureJournalWriteOutcome.NotDetermined = 0 -> Excalibur.Compliance.ErasureJournalWriteOutcome
+Excalibur.Compliance.ErasureJournalWriteOutcome.SealLost = 3 -> Excalibur.Compliance.ErasureJournalWriteOutcome
 Excalibur.Compliance.ErasureLegalBasis
 Excalibur.Compliance.ErasureLegalBasis.ChildData = 6 -> Excalibur.Compliance.ErasureLegalBasis
 Excalibur.Compliance.ErasureLegalBasis.ConsentWithdrawal = 2 -> Excalibur.Compliance.ErasureLegalBasis
@@ -1140,8 +1158,6 @@ Excalibur.Compliance.ErasureOperationException.Reason.init -> void
 Excalibur.Compliance.ErasureOperationException.RequestId.get -> System.Guid?
 Excalibur.Compliance.ErasureOperationException.RequestId.init -> void
 Excalibur.Compliance.ErasureOptions
-Excalibur.Compliance.ErasureOptions.AllowImmediateErasure.get -> bool
-Excalibur.Compliance.ErasureOptions.AllowImmediateErasure.set -> void
 Excalibur.Compliance.ErasureOptions.DefaultGracePeriod.get -> System.TimeSpan
 Excalibur.Compliance.ErasureOptions.DefaultGracePeriod.set -> void
 Excalibur.Compliance.ErasureOptions.EnableAutoDiscovery.get -> bool
@@ -1155,14 +1171,10 @@ Excalibur.Compliance.ErasureOptions.MaximumGracePeriod.get -> System.TimeSpan
 Excalibur.Compliance.ErasureOptions.MaximumGracePeriod.set -> void
 Excalibur.Compliance.ErasureOptions.MinimumGracePeriod.get -> System.TimeSpan
 Excalibur.Compliance.ErasureOptions.MinimumGracePeriod.set -> void
-Excalibur.Compliance.ErasureOptions.NotifyOnCompletion.get -> bool
-Excalibur.Compliance.ErasureOptions.NotifyOnCompletion.set -> void
-Excalibur.Compliance.ErasureOptions.OperatesNoLegalHolds.get -> bool
-Excalibur.Compliance.ErasureOptions.OperatesNoLegalHolds.set -> void
-Excalibur.Compliance.ErasureOptions.RequireVerification.get -> bool
-Excalibur.Compliance.ErasureOptions.RequireVerification.set -> void
 Excalibur.Compliance.ErasureOptions.Retention.get -> Excalibur.Compliance.ErasureRetentionOptions!
 Excalibur.Compliance.ErasureOptions.Retention.set -> void
+Excalibur.Compliance.ErasureOptions.RetentionConvergenceWindow.get -> System.TimeSpan
+Excalibur.Compliance.ErasureOptions.RetentionConvergenceWindow.set -> void
 Excalibur.Compliance.ErasureOptions.VerificationMethods.get -> Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.ErasureOptions.VerificationMethods.set -> void
 Excalibur.Compliance.ErasureRequest
@@ -1192,6 +1204,7 @@ Excalibur.Compliance.ErasureRequest.TenantId.get -> string?
 Excalibur.Compliance.ErasureRequest.TenantId.init -> void
 Excalibur.Compliance.ErasureRequestStatus
 Excalibur.Compliance.ErasureRequestStatus.AwaitingKeyDestruction = 8 -> Excalibur.Compliance.ErasureRequestStatus
+Excalibur.Compliance.ErasureRequestStatus.AwaitingRetentionConvergence = 10 -> Excalibur.Compliance.ErasureRequestStatus
 Excalibur.Compliance.ErasureRequestStatus.BlockedByLegalHold = 4 -> Excalibur.Compliance.ErasureRequestStatus
 Excalibur.Compliance.ErasureRequestStatus.Cancelled = 5 -> Excalibur.Compliance.ErasureRequestStatus
 Excalibur.Compliance.ErasureRequestStatus.Completed = 3 -> Excalibur.Compliance.ErasureRequestStatus
@@ -1233,12 +1246,26 @@ Excalibur.Compliance.ErasureRetentionOptions.CertificateRetentionPeriod.set -> v
 Excalibur.Compliance.ErasureRetentionOptions.ErasureRetentionOptions() -> void
 Excalibur.Compliance.ErasureRetentionOptions.SigningKey.get -> byte[]!
 Excalibur.Compliance.ErasureRetentionOptions.SigningKey.set -> void
-Excalibur.Compliance.ErasureRetentionOptions.SigningKeyId.get -> string?
-Excalibur.Compliance.ErasureRetentionOptions.SigningKeyId.set -> void
 Excalibur.Compliance.ErasureScope
 Excalibur.Compliance.ErasureScope.Selective = 2 -> Excalibur.Compliance.ErasureScope
 Excalibur.Compliance.ErasureScope.Tenant = 1 -> Excalibur.Compliance.ErasureScope
 Excalibur.Compliance.ErasureScope.User = 0 -> Excalibur.Compliance.ErasureScope
+Excalibur.Compliance.ErasureSealGrant
+Excalibur.Compliance.ErasureSealGrant.ClaimIdentity.get -> string!
+Excalibur.Compliance.ErasureSealGrant.DataSubjectIdHash.get -> string!
+Excalibur.Compliance.ErasureSealGrant.Epoch.get -> long
+Excalibur.Compliance.ErasureSealGrant.ErasureSealGrant(Excalibur.Dispatch.TenantId! owner, string! dataSubjectIdHash, string! claimIdentity, long epoch) -> void
+Excalibur.Compliance.ErasureSealGrant.Owner.get -> Excalibur.Dispatch.TenantId!
+Excalibur.Compliance.ErasureSealOutcome
+Excalibur.Compliance.ErasureSealOutcome.ClaimLost = 3 -> Excalibur.Compliance.ErasureSealOutcome
+Excalibur.Compliance.ErasureSealOutcome.Granted = 1 -> Excalibur.Compliance.ErasureSealOutcome
+Excalibur.Compliance.ErasureSealOutcome.HeldByAnother = 2 -> Excalibur.Compliance.ErasureSealOutcome
+Excalibur.Compliance.ErasureSealOutcome.NotDetermined = 0 -> Excalibur.Compliance.ErasureSealOutcome
+Excalibur.Compliance.ErasureSealResult
+Excalibur.Compliance.ErasureSealResult.ErasureSealResult(Excalibur.Compliance.ErasureSealOutcome outcome, Excalibur.Compliance.ErasureSealGrant? grant, System.Guid? heldByRequestId) -> void
+Excalibur.Compliance.ErasureSealResult.Grant.get -> Excalibur.Compliance.ErasureSealGrant?
+Excalibur.Compliance.ErasureSealResult.HeldByRequestId.get -> System.Guid?
+Excalibur.Compliance.ErasureSealResult.Outcome.get -> Excalibur.Compliance.ErasureSealOutcome
 Excalibur.Compliance.ErasureStatus
 Excalibur.Compliance.ErasureStatus.CanCancel.get -> bool
 Excalibur.Compliance.ErasureStatus.CancellationReason.get -> string?
@@ -1262,6 +1289,8 @@ Excalibur.Compliance.ErasureStatus.ExecutedAt.get -> System.DateTimeOffset?
 Excalibur.Compliance.ErasureStatus.ExecutedAt.init -> void
 Excalibur.Compliance.ErasureStatus.ExternalReference.get -> string?
 Excalibur.Compliance.ErasureStatus.ExternalReference.init -> void
+Excalibur.Compliance.ErasureStatus.HandleOutcomes.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.ErasureHandleOutcome!>!
+Excalibur.Compliance.ErasureStatus.HandleOutcomes.init -> void
 Excalibur.Compliance.ErasureStatus.IdType.get -> Excalibur.Compliance.DataSubjectIdType
 Excalibur.Compliance.ErasureStatus.IdType.init -> void
 Excalibur.Compliance.ErasureStatus.IsExecuted.get -> bool
@@ -1309,8 +1338,10 @@ Excalibur.Compliance.ErasureSummary.TablesAffected.init -> void
 Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.Applied = 1 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.ClaimLost = 2 -> Excalibur.Compliance.ErasureWriteOutcome
+Excalibur.Compliance.ErasureWriteOutcome.MintInFlight = 6 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.NotDetermined = 0 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.NotFound = 4 -> Excalibur.Compliance.ErasureWriteOutcome
+Excalibur.Compliance.ErasureWriteOutcome.SealLost = 5 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.StatusRefused = 3 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.EscrowOptions
 Excalibur.Compliance.EscrowOptions.Algorithm.get -> Excalibur.Compliance.EncryptionAlgorithm
@@ -1493,7 +1524,7 @@ Excalibur.Compliance.IAuditQuery
 Excalibur.Compliance.IAuditQuery.CountAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Compliance.IAuditQuery.GetByIdAsync(string! eventId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
 Excalibur.Compliance.IAuditQuery.GetLastEventAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent?>!
-Excalibur.Compliance.IAuditQuery.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.AuditEvent!>!>!
+Excalibur.Compliance.IAuditQuery.QueryAsync(Excalibur.Compliance.AuditQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditPage!>!
 Excalibur.Compliance.IAuditQuery.VerifyChainIntegrityAsync(System.DateTimeOffset startDate, System.DateTimeOffset endDate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditIntegrityResult!>!
 Excalibur.Compliance.IAuditStore
 Excalibur.Compliance.IAuditWriter
@@ -1551,6 +1582,7 @@ Excalibur.Compliance.IDataInventoryQueryStore
 Excalibur.Compliance.IDataInventoryQueryStore.FindRegistrationsForDataSubjectAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.DataLocationRegistration!>!>!
 Excalibur.Compliance.IDataInventoryQueryStore.GetDataMapEntriesAsync(string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.DataMapEntry!>!>!
 Excalibur.Compliance.IDataInventoryQueryStore.GetDiscoveredLocationsAsync(string! dataSubjectId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.DataLocation!>!>!
+Excalibur.Compliance.IDataInventoryQueryStore.GetDiscoveredLocationsByHashAsync(string! dataSubjectIdHash, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.DataLocation!>!>!
 Excalibur.Compliance.IDataInventoryService
 Excalibur.Compliance.IDataInventoryService.DiscoverAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataInventory!>!
 Excalibur.Compliance.IDataInventoryService.GetDataMapAsync(string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataMap!>!
@@ -1566,6 +1598,7 @@ Excalibur.Compliance.IDataMasker
 Excalibur.Compliance.IDataMasker.Mask(string! input, Excalibur.Compliance.MaskingRules! rules) -> string!
 Excalibur.Compliance.IDataMasker.MaskAll(string! input) -> string!
 Excalibur.Compliance.IDataMasker.MaskObject<T>(T! obj) -> T!
+Excalibur.Compliance.IDataMasker.MaskObject<T>(T! obj, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T!>! typeInfo) -> T!
 Excalibur.Compliance.IDataPortabilityService
 Excalibur.Compliance.IDataPortabilityService.ExportAsync(string! subjectId, Excalibur.Compliance.ExportFormat format, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataExportResult!>!
 Excalibur.Compliance.IDataPortabilityService.GetExportStatusAsync(string! exportId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.DataExportResult?>!
@@ -1621,6 +1654,8 @@ Excalibur.Compliance.IErasureContributor
 Excalibur.Compliance.IErasureContributor.CoveredStoreKinds.get -> System.Collections.Generic.IReadOnlySet<Excalibur.Compliance.DataStoreKind>!
 Excalibur.Compliance.IErasureContributor.EraseAsync(Excalibur.Compliance.ErasureContributorContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureContributorResult!>!
 Excalibur.Compliance.IErasureContributor.Name.get -> string!
+Excalibur.Compliance.IErasureExecutor
+Excalibur.Compliance.IErasureExecutor.ExecuteAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureExecutionResult!>!
 Excalibur.Compliance.IErasureHoldReevaluationProcessor
 Excalibur.Compliance.IErasureHoldReevaluationProcessor.ReevaluateDeferredErasuresAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Excalibur.Compliance.IErasureQueryStore
@@ -1649,10 +1684,18 @@ Excalibur.Compliance.IErasureStore.GetStagedKeyGenerationsAsync(System.Guid requ
 Excalibur.Compliance.IErasureStore.GetStatusAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureStatus?>!
 Excalibur.Compliance.IErasureStore.RecordCancellationAsync(System.Guid requestId, string! reason, string! cancelledBy, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.IErasureStore.RecordCompletionAsync(System.Guid requestId, int keysDeleted, int recordsAffected, System.Guid certificateId, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureWriteOutcome>!
-Excalibur.Compliance.IErasureStore.RecordKeyDestroyedAsync(System.Guid requestId, string! keyHandle, string! keyGeneration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Compliance.IErasureStore.RecordHandleOutcomeAsync(System.Guid requestId, Excalibur.Compliance.ErasureHandleOutcome! outcome, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureJournalWriteOutcome>!
+Excalibur.Compliance.IErasureStore.RecordKeyDestroyedAsync(System.Guid requestId, string! keyHandle, string! keyGeneration, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureJournalWriteOutcome>!
 Excalibur.Compliance.IErasureStore.SaveRequestAsync(Excalibur.Compliance.ErasureRequest! request, System.DateTimeOffset scheduledExecutionTime, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Compliance.IErasureStore.StageKeyDestructionAsync(System.Guid requestId, string! keyHandle, string! keyGeneration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Compliance.IErasureStore.StageKeyDestructionAsync(System.Guid requestId, string! keyHandle, string! keyGeneration, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureJournalWriteOutcome>!
 Excalibur.Compliance.IErasureStore.UpdateStatusAsync(System.Guid requestId, Excalibur.Compliance.ErasureRequestStatus status, Excalibur.Compliance.ErasureRequestStatus? expectedStatus, string? errorMessage, string? claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureWriteOutcome>!
+Excalibur.Compliance.IErasureSubjectSealStore
+Excalibur.Compliance.IErasureSubjectSealStore.IsHeldAsync(Excalibur.Compliance.ErasureSealGrant! seal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Compliance.IErasureSubjectSealStore.ListHandlesAsync(Excalibur.Compliance.ErasureSealGrant! seal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.MintLedgerSnapshot?>!
+Excalibur.Compliance.IErasureSubjectSealStore.RecordCompletionAsync(Excalibur.Compliance.ErasureSealGrant! seal, System.Guid requestId, int keysDeleted, int recordsAffected, System.Guid certificateId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureWriteOutcome>!
+Excalibur.Compliance.IErasureSubjectSealStore.ReleaseAsync(Excalibur.Compliance.ErasureSealGrant! seal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Compliance.IErasureSubjectSealStore.SealAsync(System.Guid requestId, Excalibur.Dispatch.TenantId! owner, string! dataSubjectIdHash, string! claimIdentity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureSealResult!>!
+Excalibur.Compliance.IErasureSubjectSealStore.StageKeyDestructionAsync(Excalibur.Compliance.ErasureSealGrant! seal, System.Guid requestId, string! keyHandle, string! keyGeneration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.ErasureJournalWriteOutcome>!
 Excalibur.Compliance.IErasureVerificationService
 Excalibur.Compliance.IErasureVerificationService.GenerateReportAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.VerificationReport!>!
 Excalibur.Compliance.IErasureVerificationService.VerifyErasureAsync(System.Guid requestId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.VerificationResult!>!
@@ -1681,10 +1724,12 @@ Excalibur.Compliance.IKeyDestructionStatusProvider
 Excalibur.Compliance.IKeyDestructionStatusProvider.IsKeyDestroyedAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.IKeyEscrowService
 Excalibur.Compliance.IKeyEscrowService.BackupKeyAsync(string! keyId, System.ReadOnlyMemory<byte> keyMaterial, Excalibur.Compliance.EscrowOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EscrowReceipt!>!
-Excalibur.Compliance.IKeyEscrowService.GenerateRecoveryTokensAsync(string! keyId, int custodianCount, int threshold, System.TimeSpan? expiresIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.RecoveryToken![]!>!
+Excalibur.Compliance.IKeyEscrowService.GenerateRecoveryTokensAsync(string! keyId, int? custodianCount, int? threshold, System.TimeSpan? expiresIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.RecoveryToken![]!>!
 Excalibur.Compliance.IKeyEscrowService.GetEscrowStatusAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EscrowStatus?>!
 Excalibur.Compliance.IKeyEscrowService.RecoverKeyAsync(string! keyId, Excalibur.Compliance.RecoveryToken! token, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.ReadOnlyMemory<byte>>!
 Excalibur.Compliance.IKeyEscrowService.RevokeEscrowAsync(string! keyId, string? reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Compliance.IKeyGenerationDestructionStatusProvider
+Excalibur.Compliance.IKeyGenerationDestructionStatusProvider.IsGenerationDestroyedAsync(string! keyId, string! keyGeneration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.IKeyManagementAdmin
 Excalibur.Compliance.IKeyManagementAdmin.DeleteKeyAsync(string! keyId, int retentionDays, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyDestructionOutcome>!
 Excalibur.Compliance.IKeyManagementAdmin.ListKeysAsync(Excalibur.Compliance.KeyStatus? status, string? purpose, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.KeyMetadata!>!>!
@@ -1699,8 +1744,8 @@ Excalibur.Compliance.IKeyManagementProvider.RotateKeyAsync(string! keyId, Excali
 Excalibur.Compliance.IKeyMintLedger
 Excalibur.Compliance.IKeyMintLedger.IsDurable.get -> bool
 Excalibur.Compliance.IKeyMintLedger.ListHandlesAsync(Excalibur.Dispatch.TenantId! tenantId, string! dataSubjectIdHash, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.MintLedgerSnapshot!>!
-Excalibur.Compliance.IKeyMintLedger.MarkMintedAsync(string! keyHandle, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Compliance.IKeyMintLedger.RecordMintIntentAsync(string! keyHandle, Excalibur.Dispatch.TenantId! tenantId, string! dataSubjectIdHash, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Compliance.IKeyMintLedger.MarkMintedAsync(string! keyHandle, long sealEpoch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Compliance.IKeyMintLedger.RecordMintIntentAsync(string! keyHandle, Excalibur.Dispatch.TenantId! tenantId, string! dataSubjectIdHash, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Compliance.IKeyRotationAlertHandler
 Excalibur.Compliance.IKeyRotationAlertHandler.HandleExpirationWarningAsync(Excalibur.Compliance.KeyExpirationAlert! alert, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Compliance.IKeyRotationAlertHandler.HandleRotationFailureAsync(Excalibur.Compliance.KeyRotationFailureAlert! alert, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -1711,6 +1756,7 @@ Excalibur.Compliance.IKeyRotationScheduler.ForceRotateAsync(string! keyId, strin
 Excalibur.Compliance.IKeyRotationScheduler.GetNextRotationTimeAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.DateTimeOffset?>!
 Excalibur.Compliance.IKeyRotationScheduler.IsRotationDueAsync(string! keyId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Compliance.IKeyWrappingProvider
+Excalibur.Compliance.IKeyWrappingProvider.GetWrappingKeyVersionAsync(string! keyId, Excalibur.Compliance.WrappedDataKey! wrappedKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.KeyMetadata?>!
 Excalibur.Compliance.IKeyWrappingProvider.UnwrapDataKeyAsync(string! keyId, int version, Excalibur.Compliance.WrappedDataKey! wrappedKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<byte[]!>!
 Excalibur.Compliance.IKeyWrappingProvider.WrapDataKeyAsync(string! keyId, int version, byte[]! dataKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.WrappedDataKey!>!
 Excalibur.Compliance.ILegalHoldQueryStore
@@ -1720,8 +1766,8 @@ Excalibur.Compliance.ILegalHoldQueryStore.GetExpiredHoldsAsync(System.Threading.
 Excalibur.Compliance.ILegalHoldQueryStore.ListActiveHoldsAsync(string? tenantId, System.DateTimeOffset asOf, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.LegalHold!>!>!
 Excalibur.Compliance.ILegalHoldQueryStore.ListAllHoldsAsync(string? tenantId, System.DateTimeOffset? fromDate, System.DateTimeOffset? toDate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.LegalHold!>!>!
 Excalibur.Compliance.ILegalHoldService
-Excalibur.Compliance.ILegalHoldService.CheckHoldsAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
-Excalibur.Compliance.ILegalHoldService.CheckHoldsByHashAsync(string! dataSubjectIdHash, string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
+Excalibur.Compliance.ILegalHoldService.CheckHoldsAsync(string! dataSubjectId, Excalibur.Compliance.DataSubjectIdType idType, string? tenantId, System.DateTimeOffset lapseEvaluatedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
+Excalibur.Compliance.ILegalHoldService.CheckHoldsByHashAsync(string! dataSubjectIdHash, string? tenantId, System.DateTimeOffset lapseEvaluatedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHoldCheckResult!>!
 Excalibur.Compliance.ILegalHoldService.CreateHoldAsync(Excalibur.Compliance.LegalHoldRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHold!>!
 Excalibur.Compliance.ILegalHoldService.GetHoldAsync(System.Guid holdId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.LegalHold?>!
 Excalibur.Compliance.ILegalHoldService.ListActiveHoldsAsync(string? tenantId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Compliance.LegalHold!>!>!
@@ -2133,10 +2179,16 @@ Excalibur.Compliance.MasterKeyBackup.Metadata.get -> System.Collections.Generic.
 Excalibur.Compliance.MasterKeyBackup.Metadata.init -> void
 Excalibur.Compliance.MasterKeyBackup.Purpose.get -> string?
 Excalibur.Compliance.MasterKeyBackup.Purpose.init -> void
+Excalibur.Compliance.MasterKeyBackup.WrappedDataKey.get -> Excalibur.Compliance.WrappedDataKey?
+Excalibur.Compliance.MasterKeyBackup.WrappedDataKey.init -> void
 Excalibur.Compliance.MasterKeyBackup.WrappingAlgorithm.get -> Excalibur.Compliance.EncryptionAlgorithm
 Excalibur.Compliance.MasterKeyBackup.WrappingAlgorithm.init -> void
+Excalibur.Compliance.MasterKeyBackup.WrappingKeyGeneration.get -> string?
+Excalibur.Compliance.MasterKeyBackup.WrappingKeyGeneration.init -> void
 Excalibur.Compliance.MasterKeyBackup.WrappingKeyId.get -> string?
 Excalibur.Compliance.MasterKeyBackup.WrappingKeyId.init -> void
+Excalibur.Compliance.MasterKeyBackup.WrappingKeyVersion.get -> int
+Excalibur.Compliance.MasterKeyBackup.WrappingKeyVersion.init -> void
 Excalibur.Compliance.MasterKeyBackupErrorCode
 Excalibur.Compliance.MasterKeyBackupErrorCode.BackupExpired = 3 -> Excalibur.Compliance.MasterKeyBackupErrorCode
 Excalibur.Compliance.MasterKeyBackupErrorCode.BackupNotFound = 2 -> Excalibur.Compliance.MasterKeyBackupErrorCode
@@ -2298,8 +2350,10 @@ Excalibur.Compliance.MigrationStatus.SucceededItems.init -> void
 Excalibur.Compliance.MigrationStatus.TotalItems.get -> int
 Excalibur.Compliance.MigrationStatus.TotalItems.init -> void
 Excalibur.Compliance.MintLedgerSnapshot
+Excalibur.Compliance.MintLedgerSnapshot.Abandoned.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Compliance.MintLedgerSnapshot.All.get -> System.Collections.Generic.IEnumerable<string!>!
 Excalibur.Compliance.MintLedgerSnapshot.MintLedgerSnapshot(System.Collections.Generic.IReadOnlyList<string!>! minted, System.Collections.Generic.IReadOnlyList<string!>! pendingMint) -> void
+Excalibur.Compliance.MintLedgerSnapshot.MintLedgerSnapshot(System.Collections.Generic.IReadOnlyList<string!>! minted, System.Collections.Generic.IReadOnlyList<string!>! pendingMint, System.Collections.Generic.IReadOnlyList<string!>! abandoned) -> void
 Excalibur.Compliance.MintLedgerSnapshot.Minted.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Compliance.MintLedgerSnapshot.PendingMint.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Compliance.MultiRegionAuditEvents
@@ -2632,8 +2686,6 @@ Excalibur.Compliance.RetentionContributorResult.RecordsCleaned.init -> void
 Excalibur.Compliance.RetentionContributorResult.Success.get -> bool
 Excalibur.Compliance.RetentionContributorResult.Success.init -> void
 Excalibur.Compliance.RetentionEnforcementOptions
-Excalibur.Compliance.RetentionEnforcementOptions.BatchSize.get -> int
-Excalibur.Compliance.RetentionEnforcementOptions.BatchSize.set -> void
 Excalibur.Compliance.RetentionEnforcementOptions.DryRun.get -> bool
 Excalibur.Compliance.RetentionEnforcementOptions.DryRun.set -> void
 Excalibur.Compliance.RetentionEnforcementOptions.Enabled.get -> bool
@@ -2694,16 +2746,10 @@ Excalibur.Compliance.Soc2MonitoringOptions.MonitoringInterval.get -> System.Time
 Excalibur.Compliance.Soc2MonitoringOptions.MonitoringInterval.set -> void
 Excalibur.Compliance.Soc2MonitoringOptions.Soc2MonitoringOptions() -> void
 Excalibur.Compliance.Soc2Options
-Excalibur.Compliance.Soc2Options.CustomControls.get -> System.Collections.Generic.List<Excalibur.Compliance.ControlDefinition!>!
-Excalibur.Compliance.Soc2Options.CustomControls.set -> void
 Excalibur.Compliance.Soc2Options.DefaultTestSampleSize.get -> int
 Excalibur.Compliance.Soc2Options.DefaultTestSampleSize.set -> void
 Excalibur.Compliance.Soc2Options.EnabledCategories.get -> Excalibur.Compliance.TrustServicesCategory[]!
 Excalibur.Compliance.Soc2Options.EnabledCategories.set -> void
-Excalibur.Compliance.Soc2Options.EvidenceRetentionPeriod.get -> System.TimeSpan
-Excalibur.Compliance.Soc2Options.EvidenceRetentionPeriod.set -> void
-Excalibur.Compliance.Soc2Options.IncludeSubServiceOrganizations.get -> bool
-Excalibur.Compliance.Soc2Options.IncludeSubServiceOrganizations.set -> void
 Excalibur.Compliance.Soc2Options.MinimumTypeIIPeriodDays.get -> int
 Excalibur.Compliance.Soc2Options.MinimumTypeIIPeriodDays.set -> void
 Excalibur.Compliance.Soc2Options.Monitoring.get -> Excalibur.Compliance.Soc2MonitoringOptions!
@@ -2788,6 +2834,12 @@ Excalibur.Compliance.SubjectKey.KeyId.get -> string!
 Excalibur.Compliance.SubjectKey.KeyId.init -> void
 Excalibur.Compliance.SubjectKey.SubjectKey() -> void
 Excalibur.Compliance.SubjectKey.SubjectKey(string! KeyId, Excalibur.Compliance.KeyGeneration? Generation) -> void
+Excalibur.Compliance.SubjectSealedForErasureException
+Excalibur.Compliance.SubjectSealedForErasureException.ErasureRequestId.get -> System.Guid?
+Excalibur.Compliance.SubjectSealedForErasureException.ErasureRequestId.init -> void
+Excalibur.Compliance.SubjectSealedForErasureException.SubjectSealedForErasureException() -> void
+Excalibur.Compliance.SubjectSealedForErasureException.SubjectSealedForErasureException(string! message) -> void
+Excalibur.Compliance.SubjectSealedForErasureException.SubjectSealedForErasureException(string! message, System.Exception? innerException) -> void
 Excalibur.Compliance.SystemDescription
 Excalibur.Compliance.SystemDescription.DataTypes.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Compliance.SystemDescription.DataTypes.set -> void
@@ -3008,6 +3060,10 @@ const Excalibur.Compliance.EncryptedData.CurrentFormatVersion = 2 -> int
 const Excalibur.Compliance.EncryptedFieldBinding.MaxEncodedEnvelopeLength = 1048576 -> int
 const Excalibur.Compliance.EncryptedFieldBinding.StringEnvelopePrefix = "EXCR1:" -> string!
 const Excalibur.Compliance.EncryptedFieldBinding.SupportedTypeNames = "string, byte[]" -> string!
+const Excalibur.Compliance.ErasureAuditActions.Completed = "DataErasure.Completed" -> string!
+const Excalibur.Compliance.ErasureAuditActions.Failed = "DataErasure.Failed" -> string!
+const Excalibur.Compliance.ErasureAuditActions.KeyDeleted = "DataErasure.KeyDeleted" -> string!
+const Excalibur.Compliance.ErasureAuditActions.RolledBack = "DataErasure.RolledBack" -> string!
 override Excalibur.Compliance.DataLocationKey.ToString() -> string!
 override Excalibur.Compliance.DataStoreKind.Equals(object? obj) -> bool
 override Excalibur.Compliance.DataStoreKind.GetHashCode() -> int
@@ -3022,6 +3078,10 @@ override Excalibur.Compliance.RetentionScope.ToString() -> string!
 static Excalibur.Compliance.AuditIntegrityResult.NoEventsInScope(System.DateTimeOffset startDate, System.DateTimeOffset endDate) -> Excalibur.Compliance.AuditIntegrityResult!
 static Excalibur.Compliance.AuditIntegrityResult.Verified(long eventsVerified, System.DateTimeOffset startDate, System.DateTimeOffset endDate, bool isHashChained) -> Excalibur.Compliance.AuditIntegrityResult!
 static Excalibur.Compliance.AuditIntegrityResult.ViolationsDetected(long eventsVerified, System.DateTimeOffset startDate, System.DateTimeOffset endDate, string! firstViolationEventId, string! violationDescription, int compromisedChainCount, bool isHashChained) -> Excalibur.Compliance.AuditIntegrityResult!
+static Excalibur.Compliance.AuditPage.Empty.get -> Excalibur.Compliance.AuditPage!
+static Excalibur.Compliance.AuditPageTokenCodec.Fingerprint(Excalibur.Compliance.AuditQuery! query) -> string!
+static Excalibur.Compliance.AuditPageTokenCodec.Format(string! storeIdentity, string! predicateFingerprint, bool descending, string? partition, long watermark, long lastTimestampTicks, long lastSequence) -> string!
+static Excalibur.Compliance.AuditPageTokenCodec.TryOpen(string? token, string! storeIdentity, string! predicateFingerprint, bool descending, string? partition, out long watermark, out long lastTimestampTicks, out long lastSequence) -> bool
 static Excalibur.Compliance.BackupShare.Combine(System.Collections.Generic.IEnumerable<Excalibur.Compliance.BackupShare!>! shares) -> Excalibur.Compliance.BackupShare!
 static Excalibur.Compliance.BatchMigrationOptions.Default.get -> Excalibur.Compliance.BatchMigrationOptions!
 static Excalibur.Compliance.CanonicalAuditProjection.MetadataField(Excalibur.Compliance.AuditEvent! auditEvent) -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
@@ -3055,6 +3115,7 @@ static Excalibur.Compliance.EncryptedData.IsFieldEncrypted(System.ReadOnlySpan<b
 static Excalibur.Compliance.EncryptedData.IsFieldEncrypted(byte[]? data) -> bool
 static Excalibur.Compliance.EncryptedData.MagicBytes.get -> System.ReadOnlySpan<byte>
 static Excalibur.Compliance.EncryptedData.TryParse(System.ReadOnlySpan<byte> framed, out Excalibur.Compliance.EncryptedData? envelope) -> bool
+static Excalibur.Compliance.EncryptedData.UnwrapEnvelope(System.ReadOnlySpan<byte> framed) -> System.ReadOnlySpan<byte>
 static Excalibur.Compliance.EncryptedFieldBinding.Inspect(System.Type! type, out System.Collections.Generic.IReadOnlyList<string!>! unhonourable) -> System.Reflection.PropertyInfo![]!
 static Excalibur.Compliance.EncryptedFieldBinding.IsMarkedEncrypted(System.Reflection.PropertyInfo! property, object! instance) -> bool
 static Excalibur.Compliance.EncryptedFieldBinding.IsSupported(System.Type! propertyType) -> bool
@@ -3075,6 +3136,7 @@ static Excalibur.Compliance.EncryptionVersion.operator >(Excalibur.Compliance.En
 static Excalibur.Compliance.EncryptionVersion.operator >=(Excalibur.Compliance.EncryptionVersion left, Excalibur.Compliance.EncryptionVersion right) -> bool
 static Excalibur.Compliance.ErasureClaimResult.AlreadyClaimed() -> Excalibur.Compliance.ErasureClaimResult
 static Excalibur.Compliance.ErasureClaimResult.Granted(string! claimIdentity) -> Excalibur.Compliance.ErasureClaimResult
+static Excalibur.Compliance.ErasureClaimResult.NotDue() -> Excalibur.Compliance.ErasureClaimResult
 static Excalibur.Compliance.ErasureClaimResult.NotFound() -> Excalibur.Compliance.ErasureClaimResult
 static Excalibur.Compliance.ErasureClaimResult.StatusMismatch() -> Excalibur.Compliance.ErasureClaimResult
 static Excalibur.Compliance.ErasureContributorResult.Failed(string! errorMessage) -> Excalibur.Compliance.ErasureContributorResult!
@@ -3087,6 +3149,7 @@ static Excalibur.Compliance.ErasureExecutionResult.Failed(string! errorMessage) 
 static Excalibur.Compliance.ErasureExecutionResult.PartiallySucceeded(int keysDeleted, int recordsAffected, string! errorMessage) -> Excalibur.Compliance.ErasureExecutionResult!
 static Excalibur.Compliance.ErasureExecutionResult.Refused(string! reason) -> Excalibur.Compliance.ErasureExecutionResult!
 static Excalibur.Compliance.ErasureExecutionResult.Succeeded(int keysDeleted, int recordsAffected) -> Excalibur.Compliance.ErasureExecutionResult!
+static Excalibur.Compliance.ErasureExecutionResult.Superseded(int keysDeleted, string! reason) -> Excalibur.Compliance.ErasureExecutionResult!
 static Excalibur.Compliance.ErasureOperationException.BlockedByLegalHold(System.Guid requestId, System.Guid holdId, string! caseReference) -> Excalibur.Compliance.ErasureOperationException!
 static Excalibur.Compliance.ErasureOperationException.KeyDeletionFailed(System.Guid requestId, string! keyId, System.Exception? inner = null) -> Excalibur.Compliance.ErasureOperationException!
 static Excalibur.Compliance.ErasureOperationException.ValidationFailed(System.Guid requestId, string! message) -> Excalibur.Compliance.ErasureOperationException!
@@ -3151,6 +3214,8 @@ static Excalibur.Compliance.RetentionScope.For(string! aggregateType) -> Excalib
 static Excalibur.Compliance.RetentionScope.NotInAnAggregate.get -> Excalibur.Compliance.RetentionScope
 static Excalibur.Compliance.RetentionScope.operator !=(Excalibur.Compliance.RetentionScope left, Excalibur.Compliance.RetentionScope right) -> bool
 static Excalibur.Compliance.RetentionScope.operator ==(Excalibur.Compliance.RetentionScope left, Excalibur.Compliance.RetentionScope right) -> bool
+static Excalibur.Compliance.SubjectSealedForErasureException.Overtaken(System.Guid? erasureRequestId) -> Excalibur.Compliance.SubjectSealedForErasureException!
+static Excalibur.Compliance.SubjectSealedForErasureException.Sealed(System.Guid? erasureRequestId) -> Excalibur.Compliance.SubjectSealedForErasureException!
 static Excalibur.Compliance.TrustServicesCriteriaExtensions.GetCategory(this Excalibur.Compliance.TrustServicesCriterion criterion) -> Excalibur.Compliance.TrustServicesCategory
 static Excalibur.Compliance.TrustServicesCriteriaExtensions.GetCriteria(this Excalibur.Compliance.TrustServicesCategory category) -> System.Collections.Generic.IEnumerable<Excalibur.Compliance.TrustServicesCriterion>!
 static Excalibur.Compliance.TrustServicesCriteriaExtensions.GetDisplayName(this Excalibur.Compliance.TrustServicesCriterion criterion) -> string!

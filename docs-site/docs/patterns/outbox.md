@@ -291,14 +291,17 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox => outbox
 
 ### Usage in Handlers
 
-Inject `IOutboxWriter` into your handler and call `WriteAsync` to stage outbound messages.
-Verify the actual staging path and transaction participation; `ConsistencyMode` alone does not
-make a separate business write atomic with staging:
+Inject `IOutboxWriter` into your handler and call `WriteAsync` to buffer outbound messages.
+Successful completion means buffered, not durably stored or delivered. Middleware stages the buffer
+after successful downstream completion. `ConsistencyMode` validates startup prerequisites; it does
+not select a transactional writer or make a separate business write atomic with staging.
+The example below has a crash window between the business commit and outbox staging:
 
 ```csharp ignore
 using Excalibur.Dispatch.Outbox;
+using Excalibur.Dispatch;
 
-public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IDbConnection _db;
     private readonly IOutboxWriter _outboxWriter;
@@ -309,13 +312,12 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
         _outboxWriter = outboxWriter;
     }
 
-    public async Task<IMessageResult> HandleAsync(
+    public async ValueTask<Guid> HandleAsync(
         CreateOrderAction action,
         IMessageContext context,
         CancellationToken ct)
     {
         using var transaction = _db.BeginTransaction();
-        context.SetItem("Transaction", transaction);
 
         // Save domain changes
         var orderId = Guid.NewGuid();
@@ -324,17 +326,23 @@ public class CreateOrderHandler : IDispatchHandler<CreateOrderAction>
             new { Id = orderId, action.CustomerId },
             transaction);
 
-        // Stage outbound work; verify transaction participation separately.
+        // Buffer outbound work. This call does not enlist in the transaction above.
         await _outboxWriter.WriteAsync(
             new OrderCreatedEvent(orderId, action.CustomerId),
             destination: "orders",
+            context,
             ct);
 
         transaction.Commit();
-        return MessageResult.Success();
+        return orderId;
     }
 }
 ```
+
+`WriteAsync` takes the context of the dispatch the write belongs to as a required parameter: inside a
+handler, pass the `context` parameter of `HandleAsync`. The message is buffered on that context until
+the dispatch completes. The writer does not read an ambient context, so it works on a host that has not
+registered `IMessageContextAccessor`.
 
 For scheduled delivery, use the `WriteScheduledAsync` extension method:
 
@@ -343,8 +351,28 @@ await _outboxWriter.WriteScheduledAsync(
     new ReminderEvent(orderId),
     destination: "reminders",
     scheduledAt: DateTimeOffset.UtcNow.AddHours(24),
+    context,
     ct);
 ```
+
+Custom writers support this extension by implementing the public optional `IScheduledOutboxWriter`
+capability alongside `IOutboxWriter`. Unsupported writers throw `NotSupportedException` when called;
+the extension never falls back to immediate delivery. Preserve the scheduled timestamp through buffering
+and staging, including when a writer decorates another writer.
+
+#### Native AOT and custom writers
+
+The framework writer only buffers messages, so ordinary and scheduled writer calls need no AOT
+suppression. Configure generated serialization metadata for every payload at the later staging and
+delivery boundaries. Custom writer implementations must also keep buffering analyzable; removing an
+annotation from the framework contract does not make reflection or runtime code generation in a custom
+implementation safe.
+
+The unused internal `TransactionalOutboxWriter` has been removed. It was never selected by public
+registration and did not enlist its write in a database transaction. The separate provider capability
+`ITransactionalOutboxWriter` and event-sourced repository transactional staging remain available for
+explicit atomic participation. An object stored under a context `Transaction` key is not evidence of
+enlistment.
 
 ### Consistency Modes
 
@@ -490,13 +518,16 @@ their own collation. See [Polling provider capabilities](#polling-provider-capab
 ```csharp
 services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 {
-    outbox.UseElasticSearch(options =>
+    outbox.UseElasticSearch(es =>
     {
-        options.IndexName = "excalibur-outbox";
-        options.DefaultBatchSize = 100;
+        es.NodeUri(new Uri("http://localhost:9200"))
+          .IndexName("excalibur-outbox");
     });
 }));
 ```
+
+The batch size is not a store option: every claim takes its size as an argument. The store creates its
+index and refuses one that has any other mapping, so point `IndexName` at a name nothing else uses.
 
 ### Firestore
 
@@ -537,6 +568,13 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
     });
 }));
 ```
+
+:::warning Firestore, Cosmos DB and DynamoDB register a store, not a delivery worker
+These three calls give you a store and a push subscription. The framework does not send what is stored in
+them, and the subscription alone is at-most-once. Read
+[Change-feed stores: delivery is your code](#change-feed-stores-delivery-is-your-code) before relying on
+one.
+:::
 
 ## Database Schema
 
@@ -656,6 +694,7 @@ CREATE TABLE IF NOT EXISTS public.outbox (
     -- value survives the stage-then-reload round trip.
     occurred_on         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     attempts            INT           NOT NULL DEFAULT 0,
+    delivery_count      INT           NOT NULL DEFAULT 0,
     error_message       TEXT,
     -- The claim token written by a drain that has reserved the row, and the instant that
     -- reservation lapses. Together they form the reservation lease.
@@ -712,7 +751,10 @@ CREATE INDEX IF NOT EXISTS ix_outbox_dead_letters_occurred_on ON public.outbox_d
 
 :::tip Run the shipped script instead
 `Excalibur.Outbox.Postgres/Scripts/001_CreateOutboxSchema.sql` is the authority for this schema and
-is reproduced above. It is packed inside the NuGet package under `scripts/`.
+is reproduced above. It is packed inside the NuGet package under `scripts/`, and also embedded in the
+assembly: `AddPostgresMigrator` (from `Excalibur.EventSourcing.Postgres`) configured with only a
+connection string and `AutoMigrateOnStartup = true` applies it on startup, for the default schema and
+table names.
 
 **It provisions and it upgrades.** The table and index statements are `CREATE ... IF NOT EXISTS`, so
 they do nothing against objects that already exist; the script then runs a guarded
@@ -804,6 +846,39 @@ Both opt-ins use the registered `IOutboxProcessor` unless you supply a custom `I
 Configure Dispatch and an outbox store before starting the host. See
 [Publisher Configuration](#publisher-configuration) below for the default processing path and custom extension point.
 :::
+
+### Waking the drain instead of waiting for the poll
+
+A message staged through the dispatch pipeline in the same process wakes that process's drain at once.
+Anything else — a message staged by another instance, or written inside your own transaction — waits up to
+one `PollingInterval`. On PostgreSQL you can close that gap with a notification channel:
+
+```csharp
+services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+{
+    outbox.UsePostgres(pg => pg
+              .ConnectionString(connectionString)
+              .NotificationChannel("excalibur_outbox"))
+          .EnableBackgroundProcessing();
+}));
+```
+
+With a channel set, every stage also calls `pg_notify` in the same statement batch, so the notification is
+delivered when the staging transaction commits and never for one that rolls back. Each host keeps one
+dedicated connection that `LISTEN`s on the channel and wakes its drain. Set the same channel on every
+instance that stages or drains.
+
+- **Polling stays on.** It is the recovery path: if the listener's connection drops it reconnects with
+  backoff, wakes the drain once it is back, and anything missed in between waits at most one interval.
+- **Scheduled messages are not notified**; the poll picks them up once they fall due.
+- **One extra connection per host**, held open. `LISTEN` needs a session, so it does not work through a
+  transaction-pooling proxy such as PgBouncer in transaction mode; point the outbox at a session-mode
+  endpoint if you enable the channel.
+- The channel name is a PostgreSQL identifier: letters, digits and underscores, at most 63 characters.
+  Startup validation rejects anything else.
+
+Measured against a real PostgreSQL container with an 8-second polling interval, a message staged by a second
+instance reached the transport in under 10 ms with the channel, and in about 7 seconds without it.
 
 ### Quartz Job (Scheduled Processing)
 
@@ -1008,6 +1083,24 @@ reports terminal messages as discarded. It never supplies that choice implicitly
 nonnull queue alone does not establish durable storage or atomic transfer between the
 queue and outbox; verify the selected provider and recovery path.
 
+### Messages that never report back
+
+`MaxAttempts` counts recorded failures. A message whose publish takes the process down records no
+failure, so on its own it would be claimed again forever. The SQL Server, PostgreSQL, Oracle and
+in-memory stores therefore count every claim, and the default processor dead-letters a message claimed
+more than `OutboxDeliveryOptions.MaxDeliveryCount` times (default 10) with
+`DeadLetterReason.PoisonMessage` before publishing it again:
+
+```csharp
+services.Configure<OutboxDeliveryOptions>(options => options.MaxDeliveryCount = 10);
+```
+
+A claim released without an attempt (an open circuit breaker, shutdown) also counts, as an abandoned
+delivery does on a broker, so size the ceiling to the polling cadence of a long transport outage.
+Existing SQL Server, PostgreSQL and Oracle databases gain the count column when the packaged schema
+script is re-applied; the upgrade is idempotent. Other stores report a count of zero and the ceiling
+does not apply to them.
+
 ### Exhausted delivery during a dead-letter outage
 
 The facade's `MaxRetryCount` excludes the initial attempt. Its delivery-option mapping adds the
@@ -1033,6 +1126,22 @@ selection behavior for the chosen provider. Ordering eligible rows for a claim d
 delivery or completion order: parallel processing, retries and multiple drainers can reorder effects.
 An earlier row may be temporarily ineligible for retry while a later row proceeds. `GroupKey` is an
 independent logical grouping label; it does not itself establish an ordering guarantee.
+
+To deliver each partition key strictly in sequence order on SQL Server, PostgreSQL or Oracle, turn on
+`EnforcePartitionOrder` (off by default). A message with a partition key is then not claimed while an earlier
+undelivered message of the same tenant and key is still in the outbox:
+
+```csharp
+services.AddSqlServerOutboxStore(options =>
+{
+    options.ConnectionString = connectionString;
+    options.Processing.EnforcePartitionOrder = true;
+});
+```
+
+The cost is one message in flight per key, and a key whose first message keeps failing delivers nothing
+else until that message is sent or dead-lettered. On PostgreSQL and Oracle the option is
+`PostgresOutboxStoreOptions.EnforcePartitionOrder` and `OracleOutboxStoreOptions.EnforcePartitionOrder`.
 
 > This is message-level ordering persisted on each row. It is distinct from [Partitioned Outbox](#partitioned-outbox) processing, which divides processor loops into partitions; measure completed throughput while preserving required ordering and ownership.
 
@@ -1081,7 +1190,7 @@ a fenced processor needs the corresponding fenced routes. Staging alone does not
 | Redis | C, D; no F/FD | One Lua action compares stored receipt and live lease using Redis `TIME` | Atomicity is within its configured key/index topology; no durable monotonic scope fence across asynchronous replica rollback |
 | MongoDB | C, D; no F/FD | Single-document update pipeline/preimage; `$$NOW` | Requires admitted simple-binary collection/unique `_id` identity. One document's atomicity does not include unrelated business documents |
 | Elasticsearch | C, D; no F/FD | Sequence-number/primary-term CAS and script recheck using node clock | Bounded conflicts can return `Unknown`; refresh/search visibility differs from accepted mutation |
-| Marten | C only; no D or F/FD | Owned PostgreSQL transaction locks acquisition row before Marten document; database claim clock | Document and claim settle together. Default processor fails closed without D; a publisher route without terminal store dead-letter is a different composition |
+| Marten | C and D; no F/FD | Owned PostgreSQL transaction locks acquisition row before Marten document; database claim clock | Document and claim settle together, including the terminal dead-letter transition. Not fenced: under a leader election use `AsSingleWriter()` |
 
 Stored send timestamps and conversion of requested retry instants can use a client clock even when live
 lease eligibility uses the server clock. A lease is acquisition ownership, not a durable leadership fence.
@@ -1090,9 +1199,69 @@ not automatically confine a worker or operator query to the request's ambient te
 lease authority and tenant provenance must be preserved separately.
 
 Cosmos DB, DynamoDB and Firestore use the separate `ICloudNativeOutboxStore` family and its change-feed,
-claim and batch contracts. They are not interchangeable polling rows. SQL Server's multi-transport row
-capability does not by itself certify per-leg acquisition ownership or every broker/store combination.
-Delivery remains at-least-once; side effects outside the specified transaction need idempotency.
+claim and batch contracts. They are not interchangeable polling rows, and the framework does not drain
+them: see [Change-feed stores](#change-feed-stores-delivery-is-your-code) below. SQL Server's
+multi-transport row capability does not by itself certify per-leg acquisition ownership or every
+broker/store combination. For the eight polling stores delivery remains at-least-once; side effects
+outside the specified transaction need idempotency.
+
+### Change-feed stores: delivery is your code
+
+The Cosmos DB, DynamoDB and Firestore packages give you a store and a subscription
+(`SubscribeToNewMessagesAsync`). The subscription reads; your loop sends and calls `MarkAsPublishedAsync`.
+The framework has no background worker for these stores, does not retry a failed send, and does not sweep
+for a message the subscription did not deliver. **A loop built on the subscription alone is at-most-once
+for the messages below, not at-least-once.**
+
+| | Cosmos DB | DynamoDB | Firestore |
+|---|---|---|---|
+| Stored while no subscription was running | Not delivered on the default options (start is "now"). `ChangeFeedStartPosition.Beginning` reads the container from its start | Not delivered on the default options (each shard is read from its latest record). `Beginning` replays every insert the stream retains, including messages published since, so it redelivers those | Delivered when a subscription starts |
+| Send failed, failure recorded with `IncrementRetryCountAsync` | Delivered again, immediately | Delivered again, immediately | Delivered again, immediately |
+| Send failed, nothing recorded | Not delivered again | Not delivered again | Not delivered again until a subscription is started |
+| Two subscriptions on one outbox | Both deliver every message | Both deliver every message | Both deliver every message |
+| How long the feed keeps a change | No fixed period; only the latest version of a document, and a deleted or expired document leaves the feed | 24 hours | Nothing is kept: a listener is a live query |
+
+Measured against the Cosmos DB emulator, LocalStack and the Firestore emulator with five staged messages:
+a default subscription started afterwards delivered 0 of 5 on Cosmos DB and DynamoDB and 5 of 5 on
+Firestore; two subscriptions each delivered 5 of 5 on all three. Retention is from the vendors'
+documentation: [DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html),
+[Cosmos DB change feed modes](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed-modes),
+[Firestore listeners](https://firebase.google.com/docs/firestore/query-data/listen).
+
+What to do until the framework drains these stores itself:
+
+- Run one subscriber per outbox, or make the receiver idempotent on `MessageId`.
+- Record every failed send with `IncrementRetryCountAsync`, read `RetryCount` on the redelivered message,
+  and stop at your own limit. The redelivery has no backoff.
+- Sweep on a schedule: `GetPendingAsync(partitionKey, batchSize, ct)` returns a partition's unpublished
+  messages, oldest first. Send and mark each one. This is the only thing that finds a message stored while
+  nothing was listening, or one whose failure was never recorded.
+- Do not start a Cosmos DB or DynamoDB subscription on the default options after downtime and assume it
+  caught up.
+
+To see what is stored and unpublished right now, with the default container, table, index and collection
+names:
+
+```sql
+-- Cosmos DB (cross-partition)
+SELECT c.id, c.partitionKey, c.createdAt, c.retryCount, c.lastError
+FROM c WHERE c.isPublished = false
+```
+
+```bash
+# DynamoDB: the pending index holds unpublished messages
+aws dynamodb scan --table-name outbox --index-name ix_pk_createdAt \
+  --filter-expression "isPublished = :f" \
+  --expression-attribute-values '{":f":{"BOOL":false}}'
+```
+
+```csharp
+// Firestore
+var unpublished = await db.Collection("outbox")
+    .WhereEqualTo("isPublished", false)
+    .OrderBy("createdAt")
+    .GetSnapshotAsync(ct);
+```
 
 ### Verification scope
 
@@ -1107,7 +1276,7 @@ provider/connection/isolation/transport combination:
 | Redis | 102 | Real Redis controls, including fresh per-acquisition receipts and retained legacy-owner behavior |
 | MongoDB | 111 | Real-server simple-schema admission/refusal, receipt identity, separate case IDs and point-lookup controls; broader unit controls are separate |
 | Elasticsearch | 95 | Real Elasticsearch completion controls |
-| Marten | 91 | Real Marten claim/document controls; does not invent DLQ support |
+| Marten | 91 | Real Marten claim/document controls, including claim-scoped dead-lettering |
 
 Unit, in-memory and capability-discovery controls supplement these real-server populations; they do
 not certify persistence. Their changing test counts are deliberately omitted here.
@@ -1251,8 +1420,27 @@ When using event sourcing, integration events can be staged to the unified outbo
 |----------|----------|-----------|
 | `Auto` (default) | Framework selects the best available strategy | No configuration needed |
 | `Transactional` | Stages events in the same supported DB transaction as the event append | Atomicity depends on transaction participation; delivery duplicates remain possible |
-| `EventuallyConsistent` | Stages events after a successful append in a separate call | A crash between append and staging leaves a recovery gap; measure save and delivery costs |
+| `EventuallyConsistent` | Stages events after a successful append in a separate call | A process that stops between the append and the staging loses the integration event: the domain events are stored, the integration events are never published, and nothing durable records that one was owed. `Auto` selects this strategy whenever no transactional pair is registered |
 | `Deferred` | No staging during save; a background service picks up events later | Recovery and delivery depend on the background path; measure complete operation costs |
+
+With eventually-consistent staging, an outbox failure propagates even after the event append has
+committed. Preserve the original aggregate and pending events for recovery. An exception reporting an
+existing message ID does not prove that its tenant, payload, routing, and metadata match this operation;
+the repository does not treat that exception as successful staging. A partial-stage retry can therefore
+remain blocked by an existing message until the complete operation is reconciled. Do not clear the
+pending events or resubmit them under new IDs to bypass this failure. Use supported transactional
+staging when event and outbox writes must commit together.
+
+Eventually-consistent saves containing integration events reserve recovery capacity before append
+when the repository has a tenant context. Within that repository instance, only one such operation
+per tenant, aggregate type, and aggregate ID may remain unresolved; concurrent attempts on that
+operation are rejected before persistence. The instance admits at most 1,024 unresolved operations.
+Resolve pending work before submitting another operation on the same stream or exceeding that limit.
+A successful save frees its reservation; an uncertain append retains it, including after a cancelled
+or rejected retry. Only authoritative append success permits the repository to skip append on recovery.
+An identity change after possible commit revokes that permission and requires store reconciliation.
+This admission rule does not cover domain-only saves or other staging strategies, bound payload bytes,
+or provide cross-process exclusion. Keep the repository and original operation available for recovery.
 
 ### Configuration
 
@@ -1278,8 +1466,36 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 When `OutboxStagingStrategy.Auto` is configured (the default), the repository checks at save time:
 
 1. If an `ITransactionalEventStore` (a transactional event store) **and** an `ITransactionalOutboxWriter` are registered, uses **Transactional**
-2. If only `IOutboxStore` is registered, uses **EventuallyConsistent**
+2. If only `IOutboxStore` is registered, uses **EventuallyConsistent** (see the store requirement below)
 3. If neither is registered, uses **Deferred** (no staging)
+
+:::warning Eventually-consistent staging needs an outbox store that offers `IOutboxPreparer`
+The repository stages integration events through `IOutboxPreparer` (see [Immutable prepared admission](#immutable-prepared-admission)).
+Only the SQL Server store and the in-memory testing store offer it, and only when generated
+`OutboxMetadataSerialization` is registered; staging also needs a registered `IPayloadSerializer`. The PostgreSQL,
+Oracle, MongoDB, Redis, Elasticsearch and Marten stores do not offer it. The Cosmos DB, DynamoDB and Firestore
+outboxes register no `IOutboxStore`, so `Auto` resolves to `Deferred` beside them and an integration event would
+be saved and staged nowhere.
+
+A host is refused at start-up when a repository registered with `AddRepository` would stage (its strategy
+chosen, or resolved from `Auto`), the registered outbox store cannot, and at least one integration event type is
+registered. The message names the aggregate, the store, the event type and the setting. A host with no
+integration event type registered starts unchanged.
+
+The save is guarded as well: saving an aggregate that raised an integration event throws before anything is
+appended when the store cannot stage it, and on `Auto` beside a Cosmos DB, DynamoDB or Firestore outbox. If you
+publish integration events yourself, state `Deferred`:
+
+```csharp
+services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
+    es.AddRepository<Order>(
+        id => new Order(id),
+        opts => opts.OutboxStagingStrategy = OutboxStagingStrategy.Deferred)));
+```
+
+Otherwise use `Transactional` where the event store supports it. On SQL Server and in-memory, register
+`OutboxMetadataSerialization` and an `IPayloadSerializer` and the default strategy stages.
+:::
 
 Selecting `OutboxStagingStrategy.Transactional` explicitly (rather than `Auto`) without both pieces of infrastructure fails fast at startup via a `ValidateOnStart` guard, naming exactly what is missing — it never silently degrades to non-atomic staging.
 
@@ -1295,7 +1511,7 @@ public interface ITransactionalEventStore : IEventStore
     ValueTask<AppendResult> AppendWithOutboxStagingAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,   // already serialized by EventDataEncoder
         long expectedVersion,
         Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
         CancellationToken cancellationToken);
@@ -1320,7 +1536,7 @@ public interface ITransactionalOutboxWriter
 }
 ```
 
-NoSQL providers (CosmosDB, DynamoDB, MongoDB, etc.) do not implement this interface. Use `EventuallyConsistent` or `Deferred` staging with NoSQL event stores.
+NoSQL providers (CosmosDB, DynamoDB, MongoDB, etc.) do not implement this interface. With a NoSQL event store, `EventuallyConsistent` staging works only over an outbox store that offers `IOutboxPreparer` (see the warning above); otherwise use `Deferred`.
 
 ### Standard Header Names
 
@@ -1501,6 +1717,62 @@ independently named SQL stores. Separate service providers construct independent
 
 This generated Stage route is SQL Server-specific here. Header metadata does not configure arbitrary dead-letter
 payload serialization or establish a full NativeAOT guarantee for every provider and transport.
+
+## Immutable prepared admission
+
+SQL Server and the in-memory testing provider expose `IOutboxPreparer` through
+`store.GetService(typeof(IOutboxPreparer))` when generated `OutboxMetadataSerialization` is registered.
+Prepare once with a fixed admission deadline and retain the returned `IPreparedOutboxStage` for retries.
+Preparation freezes the encoded message, headers and transport entries; later caller mutation cannot
+change that submission. Header values are persisted JSON values, not arbitrary cloned CLR objects.
+
+`Staged` acknowledges atomic acceptance of the message, transport entries and receipt within the
+provider's storage lifetime. `AlreadyStaged` requires a matching retained receipt; a delivery row alone
+is insufficient evidence. `Conflict` identifies an incompatible retained submission. For `Unknown`,
+retry the original handle rather than regenerating identifiers, timestamps or deadlines.
+`AdmissionExpired` refuses a new insertion but does not prove an earlier uncertain attempt rolled back.
+These are admission outcomes; transport delivery remains at least once.
+
+SQL Server stores its nondecreasing expiry floor inside `OutboxSubmissions` (`RecordKind=0`). Receipts
+use `RecordKind=1`. Apply the shipped schema before staging or cleanup, and never delete or reset the
+control row. Cleanup and terminal expiry refusal commit the floor with their effects, preventing clock
+rollback from reopening expired admission after receipt removal. Missing history fails closed; a schema
+rerun never reconstructs it from an empty receipt table. Earlier prepared-receipt schemas without this
+history require a fresh receipt estate for the greenfield protocol. A forward clock jump can shorten
+admission availability until wall time catches up.
+
+The in-memory equivalent lasts only for its store instance and independently bounds retained receipts
+with `MaxPreparedSubmissions`. It offers no restart durability. Both providers use versioned SHA-256
+receipt digests and rely on collision resistance. SQL delivery IDs remain globally unique under their
+SQL collation; exact tenant/message receipt identities do not introduce tenant-local delivery IDs.
+
+Ordinary handles own their transaction. `IPreparedTransactionalOutboxWrite` remains provisional until
+its caller commits and cannot be cast to this capability. Telemetry mediates ordinary preparation;
+encryption currently withholds it. Eventually-consistent aggregate saves use these handles when the selected outer store exposes
+the capability; other providers and unsupported decorator compositions fail before append. Handles are process-local and do not provide producer crash
+recovery. The runnable `samples/04-reliability/PreparedOutbox` application demonstrates generated
+metadata, retry outcomes and managed/native execution with both supported providers. Existing host
+composition is sufficient; no separate project template is required.
+
+### Aggregate recovery admission
+
+Eventually-consistent aggregate saves require `ITenantContext` and prepare the entire integration-event
+batch before appending. They retain immutable handles and the accepted prefix, preserving the original
+session token when staging resumes. Only `Staged` and `AlreadyStaged` advance that prefix. Other outcomes
+and exceptions retain pending events; an old duplicate exception is not acceptance evidence.
+
+Configure `EventSourcedRepositoryOptions.OutboxAdmissionWindow` for the recovery admission window
+(default 24 hours, positive). Its deadline is captured once before encoding. Expiry blocks every new
+append-capable attempt, including an uncertain retry, and that refusal remains latched across local
+clock rollback. Confirmed appends may reconcile retained receipts after expiry; acknowledged messages
+are never restaged merely to obtain fresh receipts. Never extend the deadline or change event IDs to
+bypass an uncertain result. Expiry can leave committed events awaiting publication.
+
+Retained recovery is local to one repository instance, bounded to 1,024 unresolved operations. It does
+not survive process termination or make cross-store writes atomic. Serverless restart recovery remains
+required work; use supported transactional staging for an atomic event/outbox commit. The
+`AggregateHandlers` sample exercises actual prepared acceptance followed by a withheld acknowledgement,
+including native execution. Existing host registration and generated metadata suffice without a new template.
 
 ## SQL Server mutation outcomes
 

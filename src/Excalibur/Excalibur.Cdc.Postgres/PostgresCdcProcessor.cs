@@ -33,6 +33,13 @@ namespace Excalibur.Cdc.Postgres;
 /// <see cref="GetCurrentPositionAsync"/> and useful for monitoring. It does not decide where processing resumes,
 /// so editing or rewinding it does not cause a replay. To replay, reposition or recreate the replication slot.
 /// </para>
+/// <para>
+/// <b>A lost slot is refused, not re-created.</b> With <see cref="PostgresCdcReplicationOptions.AutoCreateSlot"/>
+/// the slot is created only when the processor has no saved position. If the processor has a saved position and the
+/// slot is missing, processing stops with a <see cref="CdcStalePositionException"/> instead of creating a slot at the
+/// current write-ahead log position, which would skip every change committed while the slot was missing. Restore the
+/// slot, or clear the processor's state to accept that gap and start again.
+/// </para>
 /// </remarks>
 public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 {
@@ -75,7 +82,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 	private int _activeOperation;
 
 	private LogicalReplicationConnection? _replicationConnection;
-	private PostgresCdcPosition _currentPosition;
 	private PostgresCdcPosition _confirmedPosition;
 	private volatile bool _disposed;
 
@@ -129,7 +135,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 		_failureClassifier = failureClassifier;
 		_timeProvider = timeProvider ?? TimeProvider.System;
 		_healthState = healthState;
-		_currentPosition = PostgresCdcPosition.Start;
 		_confirmedPosition = PostgresCdcPosition.Start;
 	}
 
@@ -167,9 +172,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 		_confirmedPosition = await _stateStore
 			.GetLastPositionAsync(_options.ProcessorId, _options.ReplicationSlotName, cancellationToken)
 			.ConfigureAwait(false);
-
-		_currentPosition = _confirmedPosition;
-
 		LogResuming(_confirmedPosition.LsnString);
 
 		_backoff = new CdcTransientFailureBackoff(
@@ -271,9 +273,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 		_confirmedPosition = await _stateStore
 			.GetLastPositionAsync(_options.ProcessorId, _options.ReplicationSlotName, cancellationToken)
 			.ConfigureAwait(false);
-
-		_currentPosition = _confirmedPosition;
-
 		await EnsureConnectionAsync(cancellationToken).ConfigureAwait(false);
 
 		using var pollActivity = CdcActivitySource.StartPollActivity("Postgres");
@@ -309,9 +308,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 				count++;
 			}
 
-			// Observed position advances as messages are read; it is NOT durably acknowledged here.
-			_currentPosition = new PostgresCdcPosition(message.WalEnd);
-
 			// Durably confirm/ack ONLY at a committed transaction boundary, after every change in the
 			// transaction was successfully handed off — never mid-transaction, never for Begin/Relation/
 			// unhandled messages, never past a change whose handler threw (a throw above skips this).
@@ -340,10 +336,34 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// <para>
+	/// <b>Returns the CONFIRMED position, never the observed one, and the distinction is the whole point.</b>
+	/// The processor retains <c>_confirmedPosition</c>, which advances only at a committed transaction
+	/// boundary, after every change in that transaction was handed
+	/// to a handler whose call returned.
+	/// </para>
+	/// <para>
+	/// <b>This used to return the observed one, and that silently LOST changes.</b> A caller's only way to
+	/// confirm is this accessor followed by <see cref="ConfirmPositionAsync" />. With the observed position,
+	/// a handler that threw on change 3 of a 5-change transaction left the internal path correctly
+	/// withholding its acknowledgement -- and then the caller durably confirmed a WAL position past change 3,
+	/// so changes 3, 4 and 5 were gone. Changes 4 and 5 had never even been read. No exception, no log.
+	/// </para>
+	/// <para>
+	/// After a mid-transaction failure this therefore returns the PREVIOUS commit boundary, so confirming it
+	/// redelivers the whole transaction. That is at-least-once and handlers must be idempotent, which is the
+	/// guarantee this seam already documents -- and it is the only safe answer, because the handled prefix of
+	/// an incomplete transaction is not a confirmable WAL position.
+	/// </para>
+	/// </remarks>
 	public Task<PostgresCdcPosition> GetCurrentPositionAsync(CancellationToken cancellationToken)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
-		return Task.FromResult(_currentPosition);
+
+		// A single 8-byte LSN, so this read is atomic on every platform this targets; no lock is needed and
+		// none exists in this type.
+		return Task.FromResult(_confirmedPosition);
 	}
 
 	/// <inheritdoc/>
@@ -438,6 +458,11 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 				ColumnName = column.ColumnName,
 				DataType = column.DataTypeId.ToString(),
 				NewValue = await GetValueAsync(value, cancellationToken).ConfigureAwait(false),
+
+				// CAPTURED HERE AND NOT INFERRED FROM THE VALUE, because the value cannot carry it: a column
+				// PostgreSQL did not send and a column holding SQL NULL both arrive as null, and an applier
+				// that cannot tell them apart will write one over the other.
+				IsValueUntransmitted = value.IsUnchangedToastedValue,
 				IsPrimaryKey = (column.Flags & RelationMessage.Column.ColumnFlags.PartOfKey) != 0,
 			};
 
@@ -457,9 +482,17 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 			return null;
 		}
 
+		// NOTHING IS RETURNED FOR A VALUE THE STREAM DID NOT SEND. This used to return the literal string
+		// "<TOASTED>", which an applier writes to the target -- REPLACING a value the source still holds,
+		// with nothing downstream able to detect that it happened. PostgreSQL omits a large out-of-line
+		// value precisely when it did NOT change, so the correct action is to apply nothing at all.
+		//
+		// The caller distinguishes this null from a real SQL NULL through PostgresDataChange
+		// .IsValueUntransmitted, which is also what makes HasChanged report false -- a value that was not
+		// sent is a value that did not change.
 		if (value.IsUnchangedToastedValue)
 		{
-			return "<TOASTED>";
+			return null;
 		}
 
 		// Read as text - specific type handling can be added as needed
@@ -490,6 +523,13 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 				DataType = newCol.DataType,
 				OldValue = oldValue,
 				NewValue = newCol.NewValue,
+
+				// CARRIED THROUGH THE MERGE, and this is the path that matters: PostgreSQL only omits an
+				// unchanged large value on an UPDATE, so the merge is the ONLY place the flag is ever read.
+				// Reconstructing the change without it put the old value on one side and an absent value on
+				// the other, which compares as different -- so the column reported a change again and an
+				// applier would overwrite a value the source still holds.
+				IsValueUntransmitted = newCol.IsValueUntransmitted,
 				IsPrimaryKey = newCol.IsPrimaryKey,
 			};
 		})];
@@ -554,6 +594,23 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 
 	private async Task EnsureReplicationSlotAsync(CancellationToken cancellationToken)
 	{
+		// A slot is created only on a FIRST start. Once this processor has checkpointed, a missing slot means it
+		// was lost (dropped, not synced across a failover, not restored), and a slot created now would begin at
+		// the current WAL position: every change committed while it was missing would be skipped with no trace.
+		// That gap is not ours to accept on the consumer's behalf, so refuse and leave the decision to them.
+		if (_confirmedPosition.IsValid)
+		{
+			var lost = await PostgresLostReplicationSlot
+				.DetectAsync(_options, _confirmedPosition, cancellationToken)
+				.ConfigureAwait(false);
+			if (lost is not null)
+			{
+				await _replicationConnection!.DisposeAsync().ConfigureAwait(false);
+				_replicationConnection = null;
+				throw lost;
+			}
+		}
+
 		try
 		{
 			// Check if slot already exists by trying to create it
@@ -627,9 +684,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 				LogProcessed(changeEvent.ChangeType, changeEvent.FullTableName, changeEvent.Position.LsnString);
 			}
 
-			// Observed position advances as messages are read; it is NOT durably acknowledged here.
-			_currentPosition = new PostgresCdcPosition(message.WalEnd);
-
 			// Durably confirm/ack ONLY at a committed transaction boundary, after every change in the
 			// transaction was successfully handed off (see ProcessBatchAsync) — never mid-transaction,
 			// never past a change whose handler threw.
@@ -679,7 +733,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 		return message switch
 		{
 			BeginMessage begin => OneOrNone(HandleBegin(begin)),
-			CommitMessage commit => OneOrNone(HandleCommit(commit)),
 			InsertMessage insert => OneOrNone(await HandleInsertAsync(insert, cancellationToken).ConfigureAwait(false)),
 			FullUpdateMessage fullUpdate => OneOrNone(await HandleFullUpdateAsync(fullUpdate, cancellationToken).ConfigureAwait(false)),
 			IndexUpdateMessage indexUpdate => OneOrNone(await HandleIndexUpdateAsync(indexUpdate, cancellationToken).ConfigureAwait(false)),
@@ -688,7 +741,7 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 			KeyDeleteMessage keyDelete => OneOrNone(await HandleKeyDeleteAsync(keyDelete, cancellationToken).ConfigureAwait(false)),
 			DeleteMessage delete => OneOrNone(await HandleDefaultDeleteAsync(delete, cancellationToken).ConfigureAwait(false)),
 			TruncateMessage truncate => HandleTruncate(truncate),
-			_ => [], // Ignore relation, type, origin messages
+			_ => [], // Commit confirmation belongs to the consume loop; other control messages yield no changes.
 		};
 	}
 
@@ -703,13 +756,6 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 	{
 		_currentTransactionId = begin.TransactionXid;
 		_currentCommitTime = begin.TransactionCommitTimestamp;
-		return null;
-	}
-
-	private PostgresDataChangeEvent? HandleCommit(CommitMessage commit)
-	{
-		// Save position after each transaction
-		_currentPosition = new PostgresCdcPosition(commit.TransactionEndLsn);
 		return null;
 	}
 

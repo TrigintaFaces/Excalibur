@@ -117,7 +117,6 @@ This is the entire application. Copy it as-is.
 
 ```csharp runnable title="Program.cs"
 using Excalibur.Dispatch;
-using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -147,10 +146,10 @@ public record CreateOrderRequest(string CustomerId, List<string> Items);
 
 public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    public Task HandleAsync(CreateOrderAction action, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         // Your business logic here.
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```

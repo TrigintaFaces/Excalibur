@@ -26,16 +26,14 @@ public sealed class TransportTelemetryConstantsShould
     [Fact]
     public void MetricNames_Should_Have_Correct_Values()
     {
-        TransportTelemetryConstants.MetricNames.MessagesSent.ShouldBe("dispatch.transport.messages.sent");
-        TransportTelemetryConstants.MetricNames.MessagesSendFailed.ShouldBe("dispatch.transport.messages.send_failed");
-        TransportTelemetryConstants.MetricNames.MessagesReceived.ShouldBe("dispatch.transport.messages.received");
+        TransportTelemetryConstants.MetricNames.ClientSentMessages.ShouldBe("messaging.client.sent.messages");
+        TransportTelemetryConstants.MetricNames.ClientConsumedMessages.ShouldBe("messaging.client.consumed.messages");
+        TransportTelemetryConstants.MetricNames.ProcessDuration.ShouldBe("messaging.process.duration");
         TransportTelemetryConstants.MetricNames.MessagesAcknowledged.ShouldBe("dispatch.transport.messages.acknowledged");
         TransportTelemetryConstants.MetricNames.MessagesRejected.ShouldBe("dispatch.transport.messages.rejected");
         TransportTelemetryConstants.MetricNames.MessagesDeadLettered.ShouldBe("dispatch.transport.messages.dead_lettered");
         TransportTelemetryConstants.MetricNames.BatchSize.ShouldBe("dispatch.transport.batch.size");
         TransportTelemetryConstants.MetricNames.MessagesRequeued.ShouldBe("dispatch.transport.messages.requeued");
-        TransportTelemetryConstants.MetricNames.HandlerErrors.ShouldBe("dispatch.transport.handler.errors");
-        TransportTelemetryConstants.MetricNames.HandlerDuration.ShouldBe("dispatch.transport.handler.duration");
     }
 
     [Fact]

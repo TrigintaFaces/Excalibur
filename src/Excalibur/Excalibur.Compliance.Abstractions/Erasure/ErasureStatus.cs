@@ -150,6 +150,23 @@ public sealed record ErasureStatus
 	public IReadOnlyCollection<string> DestroyedKeyHandles { get; init; } = [];
 
 	/// <summary>
+	/// Gets what this request established about each key handle it enumerated, one entry per handle.
+	/// </summary>
+	/// <value>
+	/// The latest recorded outcome for each handle, in the order the handles were first recorded. Empty when
+	/// the request has enumerated nothing yet, never <see langword="null"/>.
+	/// </value>
+	/// <remarks>
+	/// A handle the request is still waiting on carries
+	/// <see cref="ErasureHandleDisposition.AwaitingProviderDestruction"/>; every other entry is terminal. A
+	/// request is completed only when every entry is <see cref="ErasureHandleDisposition.Destroyed"/> or
+	/// <see cref="ErasureHandleDisposition.Absent"/>, so an entry reading
+	/// <see cref="ErasureHandleDisposition.CannotBeConfirmed"/> names a handle the erasure could not finish
+	/// and says why.
+	/// </remarks>
+	public IReadOnlyList<ErasureHandleOutcome> HandleOutcomes { get; init; } = [];
+
+	/// <summary>
 	/// Gets the number of records affected.
 	/// </summary>
 	public int? RecordsAffected { get; init; }

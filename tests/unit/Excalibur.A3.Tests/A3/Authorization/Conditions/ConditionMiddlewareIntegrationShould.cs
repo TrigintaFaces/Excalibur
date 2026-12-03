@@ -45,6 +45,10 @@ public sealed class ConditionMiddlewareIntegrationShould : IDisposable
 
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         _ = services.AddScoped(_ => _accessToken);
+
+        // The authorization middleware resolves the IDENTITY contract, which is all it reads. The same
+        // fake serves it because IAccessToken derives from IAuthenticationToken.
+        _ = services.AddScoped<Excalibur.A3.Authentication.IAuthenticationToken>(_ => _accessToken);
         _serviceProvider = services.BuildServiceProvider();
         _requestScope = _serviceProvider.CreateScope();
     }

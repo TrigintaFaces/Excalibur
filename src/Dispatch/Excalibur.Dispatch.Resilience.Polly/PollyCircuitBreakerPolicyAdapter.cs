@@ -35,6 +35,7 @@ public sealed partial class PollyCircuitBreakerPolicyAdapter : ICoreCircuitBreak
 	private readonly CircuitBreakerManualControl _manualControl;
 	private readonly ILogger _logger;
 	private readonly string _circuitName;
+	private readonly TimeProvider _timeProvider;
 	private readonly Lock _lock = new();
 
 	private CircuitState _currentState = CircuitState.Closed;
@@ -47,16 +48,42 @@ public sealed partial class PollyCircuitBreakerPolicyAdapter : ICoreCircuitBreak
 	/// <param name="options">Circuit breaker configuration options.</param>
 	/// <param name="circuitName">Optional name for the circuit breaker (used in logging and events).</param>
 	/// <param name="logger">Optional logger instance.</param>
+	/// <remarks>
+	/// An adapter constructed this way builds its pipeline with Polly's defaults: the system clock and no
+	/// telemetry. The registration extensions build it from Polly's registry instead, so it runs on the
+	/// container's <see cref="TimeProvider"/> and emits Polly's telemetry.
+	/// </remarks>
 	public PollyCircuitBreakerPolicyAdapter(
 		CircuitBreakerOptions options,
 		string? circuitName = null,
 		ILogger? logger = null)
+		: this(options, circuitName, logger, ResiliencePipelineBuilders.Standalone)
+	{
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PollyCircuitBreakerPolicyAdapter"/> class from a pipeline
+	/// builder source.
+	/// </summary>
+	/// <param name="options">Circuit breaker configuration options.</param>
+	/// <param name="circuitName">Optional name for the circuit breaker (used in logging, events and telemetry).</param>
+	/// <param name="logger">Optional logger instance.</param>
+	/// <param name="createBuilder">The source of the pipeline builder; its clock also stamps state changes.</param>
+	internal PollyCircuitBreakerPolicyAdapter(
+		CircuitBreakerOptions options,
+		string? circuitName,
+		ILogger? logger,
+		Func<ResiliencePipelineBuilder> createBuilder)
 	{
 		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(createBuilder);
 
 		_circuitName = circuitName ?? "default";
 		_logger = logger ?? NullLogger.Instance;
 		_manualControl = new CircuitBreakerManualControl();
+
+		var builder = ResiliencePipelineBuilders.Create(createBuilder, ResiliencePipelineBuilders.CircuitBreaker, _circuitName);
+		_timeProvider = builder.TimeProvider ?? TimeProvider.System;
 
 		// No range check here on purpose. MinimumThroughput carries its own floor of 2, enforced by the
 		// options validator at startup. Re-checking it at construction would reject a value the options
@@ -64,7 +91,7 @@ public sealed partial class PollyCircuitBreakerPolicyAdapter : ICoreCircuitBreak
 		// and it would surface on the first message through a transport rather than at configuration.
 
 		// Create Polly resilience pipeline with circuit breaker strategy
-		_pipeline = new ResiliencePipelineBuilder()
+		_pipeline = builder
 			.AddCircuitBreaker(new CircuitBreakerStrategyOptions
 			{
 				FailureRatio = options.FailureRatio,
@@ -80,7 +107,7 @@ public sealed partial class PollyCircuitBreakerPolicyAdapter : ICoreCircuitBreak
 					{
 						var previousState = _currentState;
 						_currentState = CircuitState.Open;
-						_lastOpenedAt = DateTimeOffset.UtcNow;
+						_lastOpenedAt = _timeProvider.GetUtcNow();
 						LogCircuitOpened(_circuitName, args.Outcome.Exception);
 						RaiseStateChanged(previousState, CircuitState.Open, args.Outcome.Exception);
 					}
@@ -336,7 +363,7 @@ public sealed partial class PollyCircuitBreakerPolicyAdapter : ICoreCircuitBreak
 		{
 			PreviousState = previousState,
 			NewState = newState,
-			Timestamp = DateTimeOffset.UtcNow,
+			Timestamp = _timeProvider.GetUtcNow(),
 			CircuitName = _circuitName,
 			TriggeringException = triggeringException,
 		});

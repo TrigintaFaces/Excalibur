@@ -12,14 +12,14 @@ This sample demonstrates how to configure Dispatch with a RabbitMQ transport and
 ### 1. Start RabbitMQ
 
 ```bash
-docker run -d -p 5672:5672 -p 15672:15672 rabbitmq:3-management
+docker run -d -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=dispatch -e RABBITMQ_DEFAULT_PASS=dispatch rabbitmq:4-management
 ```
 
 ### 2. Verify RabbitMQ is Running
 
 Open the management UI at [http://localhost:15672](http://localhost:15672)
-- Username: `guest`
-- Password: `guest`
+- Username: `dispatch`
+- Password: `dispatch`
 
 ### 3. Run the Sample
 
@@ -69,14 +69,14 @@ builder.Services.AddDispatch(dispatch =>
 The sample uses the outbox and inbox patterns for reliable messaging:
 
 ```csharp
-builder.Services.AddOutbox<InMemoryOutboxStore>();
+builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
+	outbox.UseInMemory().EnableBackgroundProcessing()));
 builder.Services.AddInbox<InMemoryInboxStore>();
 // The inbox/outbox processors require an explicit dead-letter decision -- there is no default, so no
 // deployment can silently discard a message it failed to deliver. This sample has no durable store to
 // dead-letter into, so it chooses discard; a real deployment registers a durable queue instead, for
 // example WithSqlServerDeadLetterQueue(...) on the outbox builder.
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
-builder.Services.AddOutboxHostedService();
 builder.Services.AddInboxHostedService();
 ```
 
@@ -105,7 +105,7 @@ RemoteBusSample/
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `RabbitMq:ConnectionString` | AMQP connection string | `amqp://guest:guest@localhost:5672/` |
+| `RabbitMq:ConnectionString` | AMQP connection string | `amqp://dispatch:dispatch@localhost:5672/` |
 
 The broker these samples run against is plaintext, so the registration calls `RequireTls(false)`.
 The transport otherwise refuses an unencrypted connection; a real deployment uses an `amqps://`

@@ -8,7 +8,12 @@
     <DispatchPackageVersion Condition="'$(DispatchPackageVersion)' == ''">0.0.0-local</DispatchPackageVersion>
   </PropertyGroup>
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
+    <!-- AOT: not supported, and declared so. Measured with a Native AOT publish and run: Google.Apis builds each
+         request by reflecting over the request object (ParameterUtils.IterateParameters) and serializes with
+         Newtonsoft.Json, so the native executable fails its first storage call with a parameter reported as
+         missing. Google.Cloud.Storage.V1 ships no IsTrimmable/IsAotCompatible metadata. The trim analyzer stays
+         on so this package's own code keeps being checked. -->
+    <IsAotCompatible>false</IsAotCompatible>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <PublishAot Condition="'$(PublishAot)' == ''">false</PublishAot>
   </PropertyGroup>

@@ -57,7 +57,7 @@ public sealed class GooglePubSubNamedMessageBusShould
 			serializer.Deserialize<PubSubEvent>(auditMessage.ShouldNotBeNull().Data.ToByteArray()).Value.ShouldBe("audit");
 			using var canceled = new CancellationTokenSource();
 			canceled.Cancel();
-			_ = await Should.ThrowAsync<OperationCanceledException>(() => ordersBus.PublishAsync(new PubSubEvent("cancelled"), CreateContext(), canceled.Token));
+			_ = await Should.ThrowAsync<OperationCanceledException>(() => ordersBus.PublishAsync(new PubSubEvent("cancelled"), CreateContext(), canceled.Token).AsTask());
 		}
 		A.CallTo(() => orders.PublishAsync(A<PubsubMessage>._)).MustHaveHappenedOnceExactly();
 		A.CallTo(() => audit.PublishAsync(A<PubsubMessage>._)).MustHaveHappenedOnceExactly();
@@ -149,7 +149,7 @@ public sealed class GooglePubSubNamedMessageBusShould
 
 	private static IMessageContext CreateContext()
 	{
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		return context;
 	}

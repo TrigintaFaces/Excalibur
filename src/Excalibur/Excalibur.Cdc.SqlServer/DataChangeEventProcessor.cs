@@ -4,7 +4,6 @@
 
 
 using System.Data;
-using System.Collections.Frozen;
 
 using Excalibur.Data.SqlServer.Diagnostics;
 using Excalibur.Dispatch;
@@ -102,24 +101,27 @@ public partial class DataChangeEventProcessor : CdcProcessor, IDataChangeEventPr
 	/// </summary>
 	/// <param name="cancellationToken"> A token to observe while waiting for the task to complete. </param>
 	/// <returns> The total number of events processed. </returns>
-	public Task<int> ProcessCdcChangesAsync(CancellationToken cancellationToken) =>
-		ProcessBatchAsync(
-			(changeEvent, token) => HandleCdcDataChangeEventsAsync(changeEvent, token).AsTask(),
-			cancellationToken);
+	/// <remarks>
+	/// The <see cref="IDataChangeHandler"/> instances for a call are resolved from a service scope created for that
+	/// call and disposed when it returns, so a handler registered Scoped or Transient is a new instance on every call
+	/// and is disposed with its scope, and a Singleton handler is the same instance every time.
+	/// </remarks>
+	public async Task<int> ProcessCdcChangesAsync(CancellationToken cancellationToken)
+	{
+		var scope = _serviceProvider.CreateAsyncScope();
+		await using (scope.ConfigureAwait(false))
+		{
+			var handlers = BuildHandlerMap(scope.ServiceProvider);
 
-	/// <summary>
-	/// Lazy-initialized, frozen table-to-handler map. Caches handler instances resolved from
-	/// the root <see cref="IServiceProvider"/>. Handlers should be registered as singletons;
-	/// if scoped behavior is needed, inject <see cref="IServiceScopeFactory"/>
-	/// into the handler implementation.
-	/// </summary>
-	private volatile FrozenDictionary<string, IDataChangeHandler>? _handlerMap;
+			return await ProcessBatchAsync(
+				(changeEvent, token) => HandleCdcDataChangeEventsAsync(handlers, changeEvent, token).AsTask(),
+				cancellationToken).ConfigureAwait(false);
+		}
+	}
 
-	private IDataChangeHandler GetHandler(string tableName)
+	private IDataChangeHandler GetHandler(IReadOnlyDictionary<string, IDataChangeHandler> map, string tableName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
-
-		var map = _handlerMap ??= BuildHandlerMap(_serviceProvider);
 
 		// Translate capture instance name to logical table name for handler lookup.
 		// CDC rows carry the capture instance (e.g. "dbo_Customers") but handlers
@@ -136,7 +138,7 @@ public partial class DataChangeEventProcessor : CdcProcessor, IDataChangeEventPr
 		return handler;
 	}
 
-	private static FrozenDictionary<string, IDataChangeHandler> BuildHandlerMap(IServiceProvider serviceProvider)
+	private static Dictionary<string, IDataChangeHandler> BuildHandlerMap(IServiceProvider serviceProvider)
 	{
 		var handlers = serviceProvider.GetServices<IDataChangeHandler>();
 		var dict = new Dictionary<string, IDataChangeHandler>(StringComparer.OrdinalIgnoreCase);
@@ -154,25 +156,29 @@ public partial class DataChangeEventProcessor : CdcProcessor, IDataChangeEventPr
 			}
 		}
 
-		return dict.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+		return dict;
 	}
 
 	/// <summary>
 	/// Handles a collection of CDC data change event by invoking the appropriate handler.
 	/// </summary>
+	/// <param name="handlers"> The handlers resolved for this call, by table name. </param>
 	/// <param name="changeEvent"> A <see cref="DataChangeEvent" /> instance to process. </param>
 	/// <param name="cancellationToken"> A token to observe while waiting for the task to complete. </param>
 	/// <returns> The number of events successfully processed. </returns>
 	/// <exception cref="CdcMissingTableHandlerException">
 	/// Thrown when no handler is found for a table, and <see cref="IDatabaseOptions.StopOnMissingTableHandler" /> is true.
 	/// </exception>
-	private async ValueTask HandleCdcDataChangeEventsAsync(DataChangeEvent changeEvent, CancellationToken cancellationToken)
+	private async ValueTask HandleCdcDataChangeEventsAsync(
+		IReadOnlyDictionary<string, IDataChangeHandler> handlers,
+		DataChangeEvent changeEvent,
+		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(changeEvent);
 
 		try
 		{
-			var handler = GetHandler(changeEvent.TableName);
+			var handler = GetHandler(handlers, changeEvent.TableName);
 
 			await handler.HandleAsync(changeEvent, cancellationToken).ConfigureAwait(false);
 

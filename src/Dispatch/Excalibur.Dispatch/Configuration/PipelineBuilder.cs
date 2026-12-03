@@ -216,8 +216,10 @@ public sealed partial class PipelineBuilder : IPipelineBuilder
 	{
 		ArgumentNullException.ThrowIfNull(profile);
 
-		// Clear existing middleware and apply profile
-		_middlewares.Clear();
+		// A profile is a baseline. Selecting one replaces what an earlier selection seated and keeps every
+		// middleware added explicitly, whichever was configured first: clearing those would discard a
+		// control the caller asked for, with nothing raised.
+		_ = _middlewares.RemoveAll(static registration => registration.FromProfile);
 		_diagnosticProfileName = profile.Name;
 
 		// The gap this comment used to describe is closed. Criticality is now carried on the
@@ -249,7 +251,7 @@ public sealed partial class PipelineBuilder : IPipelineBuilder
 				sp => sp.GetService(middlewareType) as IDispatchMiddleware,
 				stage: null,
 				condition: null,
-				entry.Criticality));
+				entry.Criticality) { FromProfile = true });
 		}
 
 		return this;
@@ -510,6 +512,11 @@ public sealed partial class PipelineBuilder : IPipelineBuilder
 		MiddlewareCriticality criticality,
 		bool isDeferredMetadata = false)
 	{
+		/// <summary>
+		/// Gets a value indicating whether a profile seated this registration, as opposed to an explicit call.
+		/// </summary>
+		public bool FromProfile { get; init; }
+
 		/// <summary>
 		/// Gets the middleware implementation type, or <see langword="null" /> for a factory registration.
 		/// </summary>

@@ -5,6 +5,12 @@ stamp propagation to a second provider after its memo refreshes. It also checks 
 stamp preservation and native string-cache invalidation. The backend is shared in-memory
 storage; no Redis server or application database is used.
 
+`CachingRoundTripArm.cs` drives the caching middleware that `AddDispatchCaching()` registers: a
+first host stores an `ICacheable<T>` result in a distributed cache it shares with a second host,
+the second host is served the typed result without running the handler, and a result whose type
+the application's `JsonSerializerContext` does not describe is served by the handler every time
+instead of being cached.
+
 ```powershell
 dotnet publish tests/harnesses/CacheInvalidationAotProbe/CacheInvalidationAotProbe.csproj -c Release -r win-x64 -m:1 -nodeReuse:false -p:UseSharedCompilation=false -p:BuildExamplesAndTests=true
 ```
@@ -21,14 +27,20 @@ argument as a second project (`MSB1008`). On Windows the native link locates the
 through `vswhere.exe`; if the Visual Studio Installer directory is not on `PATH` the link fails with
 exit code 123 naming `vswhere.exe` rather than the missing `PATH` entry.
 
-The provider-construction suppression covers only the registration API's warnings about
-runtime-type result deserialization, which this probe never invokes. It does not establish
-NativeAOT support for Dispatch result caching or remote cached-result eviction.
+The probe carries no trimming or AOT suppression; `AddDispatchCaching()` no longer carries a
+trimming or dynamic-code requirement.
 
-Current verification is **blocked**, not passed: on 2026-11-04 UTC, the .NET 10 publish
-reported IL2026, IL3050 and IL2070 errors in HybridCache's default JSON serializer factory.
-These compiler errors remain unsuppressed. Original registration and subsequent compiler
-failures are retained under
-`artifacts/benchmarks/current-refresh-20261101/direct-invalidation-native-publish-r1`
-and `direct-invalidation-native-publish-r2`. Bead `Excalibur_Dispatch-kpc7hg` tracks
-the remaining verification. The managed caching suite is separate evidence.
+**The warnings-as-errors publish still fails, and not because of this repository's code.**
+Measured 2026-11-25 with Microsoft.Extensions.Caching.Hybrid 10.5.0: every remaining IL warning
+(three each of IL2026, IL3050 and IL2070) is in that package's own `DefaultJsonSerializerFactory`,
+which `AddHybridCache()` registers unconditionally (upstream: dotnet/extensions issue 5624). No
+`Excalibur.*` assembly produces one. To measure behaviour natively while that stands, publish with
+the warnings reported rather than fatal and count them by origin:
+
+```powershell
+dotnet publish tests/harnesses/CacheInvalidationAotProbe/CacheInvalidationAotProbe.csproj -c Release -r win-x64 -nodeReuse:false -p:BuildExamplesAndTests=true -p:TreatWarningsAsErrors=false -p:ILLinkTreatWarningsAsErrors=false -o artifacts/cache-invalidation-aot
+./artifacts/cache-invalidation-aot/CacheInvalidationAotProbe.exe
+```
+
+Bead `Excalibur_Dispatch-kpc7hg` tracks the upstream warnings. The managed caching suite is
+separate evidence.

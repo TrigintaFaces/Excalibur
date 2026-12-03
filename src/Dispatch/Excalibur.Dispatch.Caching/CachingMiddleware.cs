@@ -13,6 +13,7 @@ using System.Text.Json;
 
 using Excalibur.Dispatch.Caching.Diagnostics;
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Resilience;
 using Excalibur.Dispatch.Validation;
 
@@ -119,20 +120,14 @@ internal sealed class CachingMiddleware(
 	private readonly IResultCachePolicy? _globalPolicy = globalPolicy ?? options.Value.GlobalPolicy;
 	private bool _startupWarningEmitted;
 
+	// Read once: the tenancy mode is fixed for the life of the host.
+	private readonly bool _tenantRequired =
+		(services.GetService(typeof(IOptions<TenantContextOptions>)) as IOptions<TenantContextOptions>)?.Value.RequireTenant ?? false;
+
 	/// <inheritdoc />
 	public DispatchMiddlewareStage? Stage => DispatchMiddlewareStage.Cache;
 
 	/// <inheritdoc />
-	[UnconditionalSuppressMessage("AOT", "IL2046:RequiresUnreferencedCode mismatch",
-		Justification = "This implementation reflects; IDispatchMiddleware does not declare that, because a consumer-authored "
-		+ "middleware need not reflect and must not inherit the claim. This type is internal, so the requirement cannot reach a "
-		+ "consumer through it; it is declared on the caching registration methods, which is where a consumer opts in.")]
-	[UnconditionalSuppressMessage("AOT", "IL3051:RequiresDynamicCode mismatch",
-		Justification = "This implementation requires runtime code generation; IDispatchMiddleware does not declare that, because "
-		+ "a consumer-authored middleware need not. This type is internal, so the requirement is declared on the caching "
-		+ "registration methods, which is where a consumer opts in.")]
-	[RequiresUnreferencedCode("JIT path uses MakeGenericType and Type.GetInterfaces for dynamic cache policy resolution. AOT path uses CachePolicyRegistry.")]
-	[RequiresDynamicCode("JIT path uses MakeGenericType for CachedMessageResult<T> and IResultCachePolicy<T> resolution. AOT path uses registry lookups.")]
 	public async ValueTask<IMessageResult> InvokeAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -155,6 +150,14 @@ internal sealed class CachingMiddleware(
 		}
 
 		if (message is not IDispatchAction { } action)
+		{
+			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+		}
+
+		// A host that requires a tenant must not cache a message that reached this stage without one. The
+		// key builder folds a missing tenant into one shared segment, so every such message would share an
+		// entry across tenants. Skipping costs a cache miss; caching could serve another tenant's result.
+		if (_tenantRequired && string.IsNullOrEmpty(context.GetTenantId()))
 		{
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
@@ -199,8 +202,6 @@ internal sealed class CachingMiddleware(
 	/// <summary>
 	/// Resolves the IDispatchAction interface for a type using a bounded cache.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2070:DynamicallyAccessedMembers",
-		Justification = "GetInterfaces is used for well-known IDispatchAction<> interface resolution. Types implementing IDispatchAction are preserved by DI registration.")]
 	private static Type? GetActionInterface([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type messageType)
 	{
 		if (_actionInterfaceCache.TryGetValue(messageType, out var cached))
@@ -249,10 +250,22 @@ internal sealed class CachingMiddleware(
 	/// Deserializes a cached value from its stored form.
 	/// </summary>
 	/// <param name="cachedResult">The cached value to deserialize.</param>
+	/// <param name="declaredResponseType">
+	/// The response type the requesting message declares through <see cref="IDispatchAction{TResponse}"/>.
+	/// This is the declared source and the default: it is the type the caller will accept anyway, and it
+	/// comes from the consumer's own contract rather than from the cache entry.
+	/// </param>
+	/// <param name="allowAssemblyScan">
+	/// When <see langword="true"/>, and no declared type is available, the stored type name is resolved
+	/// against every loaded assembly. Off by default.
+	/// </param>
+	/// <param name="serializerOptions">The options the entry was written with, which supply the value's type metadata.</param>
 	/// <returns>The deserialized value.</returns>
-	[RequiresUnreferencedCode("Resolves the stored type name against the loaded assemblies and deserializes by System.Type, both of which require types that trimming may remove.")]
-	[RequiresDynamicCode("Deserializes the stored value by System.Type, which requires runtime code generation.")]
-	private static object DeserializeCachedValue(CachedValue cachedResult)
+	private static object DeserializeCachedValue(
+		CachedValue cachedResult,
+		Type? declaredResponseType,
+		bool allowAssemblyScan,
+		JsonSerializerOptions serializerOptions)
 	{
 		var cachedValue = cachedResult.Value;
 
@@ -261,11 +274,21 @@ internal sealed class CachingMiddleware(
 		{
 			try
 			{
-				var targetType = ResolveTypeByName(cachedResult.TypeName);
-				if (targetType != null)
+				// The stored name rides on the cache entry, so letting it select any type in the host is
+				// the deserialization gadget-chain vector. The declared response type is matched against
+				// the stored name by string instead: that keeps the stored-vs-requested mismatch
+				// detectable without resolving anything, and a name the message does not declare is
+				// resolved only where the consumer opted in. An undeclared name with no opt-in leaves the
+				// JsonElement, which the caller already treats as a miss and fails open on.
+				var targetType = NamesDeclaredResponseType(cachedResult.TypeName, declaredResponseType)
+					? declaredResponseType
+					: allowAssemblyScan ? ResolveTypeByNameWhereSupported(cachedResult.TypeName) : null;
+
+				// Read with the same metadata the entry was written with, so a trimmed or Native AOT host needs only
+				// the source-generated context it supplied on the cache options.
+				if (targetType != null && serializerOptions.TryGetTypeInfo(targetType, out var typeInfo))
 				{
-					var json = jsonElement.GetRawText();
-					cachedValue = JsonSerializer.Deserialize(json, targetType)!;
+					cachedValue = JsonSerializer.Deserialize(jsonElement, typeInfo)!;
 				}
 			}
 			catch (JsonException)
@@ -295,16 +318,21 @@ internal sealed class CachingMiddleware(
 	/// <param name="context">The message context.</param>
 	/// <param name="nextDelegate">The next middleware delegate.</param>
 	/// <param name="logger">Logger used to report an entry whose stored type does not match the requested one.</param>
+	/// <param name="allowAssemblyScan">
+	/// Whether a stored type name that the requesting message does not declare may be resolved against
+	/// the loaded assemblies. Off by default.
+	/// </param>
+	/// <param name="serializerOptions">The options the entry was written with, which supply the value's type metadata.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The message result.</returns>
-	[RequiresUnreferencedCode("Calls DeserializeCachedValue, which resolves the stored type name by reflection.")]
-	[RequiresDynamicCode("Calls DeserializeCachedValue which uses dynamic code for deserialization")]
 	private static async Task<(IMessageResult Result, bool ServedFromCache)> HandleCachedResultAsync(
 		CachedValue? cachedResult,
 		IDispatchMessage message,
 		IMessageContext context,
 		DispatchRequestDelegate nextDelegate,
 		ILogger logger,
+		bool allowAssemblyScan,
+		JsonSerializerOptions serializerOptions,
 		CancellationToken cancellationToken)
 	{
 		// If we have a cache hit
@@ -315,11 +343,6 @@ internal sealed class CachingMiddleware(
 			{
 				// Fresh execution - return the original result
 				_ = context.Items.Remove("Dispatch:OriginalResult");
-				if (context.Result is null && originalResult is IMessageResult originalMessageResult)
-				{
-					context.Result = ExtractReturnValue(originalMessageResult);
-				}
-
 				return ((IMessageResult)originalResult, false);
 			}
 
@@ -342,8 +365,14 @@ internal sealed class CachingMiddleware(
 					return (await nextDelegate(message, context, cancellationToken).ConfigureAwait(false), false);
 				}
 
+				// Resolved before deserializing: IDispatchAction<TResponse> is the response type this
+				// message declares, so it is the declared target the stored value is reconstructed as.
+				// ICacheable<T> derives from IDispatchAction<T>, so both cacheable paths supply it.
+				var messageType = message.GetType();
+				var declaredResponseType = (message as ICacheable)?.ResultType ?? ReflectDeclaredResponseType(messageType);
+
 				// Cache hit - deserialize value and return directly without calling handler
-				var cachedValue = DeserializeCachedValue(cachedResult);
+				var cachedValue = DeserializeCachedValue(cachedResult, declaredResponseType, allowAssemblyScan, serializerOptions);
 
 				// Fast path: a message implementing ICacheable<T> builds its own typed result through a
 				// default interface method (ICacheable.CreateCachedResult), so T is known at the
@@ -362,21 +391,12 @@ internal sealed class CachingMiddleware(
 						return (await nextDelegate(message, context, cancellationToken).ConfigureAwait(false), false);
 					}
 
-					context.Result = cachedValue;
-
 					return (typedResult, true);
 				}
 
-				// Determine the return type from the message type
-				var messageType = message.GetType();
-#pragma warning disable IL2072 // DynamicallyAccessedMembers requirement on GetActionInterface
-				var actionInterface = GetActionInterface(messageType);
-#pragma warning restore IL2072
-
-				if (actionInterface is not null)
+				if (declaredResponseType is not null)
 				{
-					// Get the TResponse type from IDispatchAction<TResponse>
-					var returnType = actionInterface.GetGenericArguments()[0];
+					var returnType = declaredResponseType;
 
 					// Create CachedMessageResult<T> using reflection
 					var resultInstance = CreateCachedMessageResult(returnType, cachedValue);
@@ -389,16 +409,16 @@ internal sealed class CachingMiddleware(
 						return (await nextDelegate(message, context, cancellationToken).ConfigureAwait(false), false);
 					}
 
-					context.Result = cachedValue;
-
 					return (resultInstance, true);
 				}
 
-#pragma warning disable IL2075 // GetInterfaces on runtime type for diagnostic message only
-				var implementedInterfaces = string.Join(
-					", ",
-					messageType.GetInterfaces().Select(static i => i.Name));
+				var implementedInterfaces = string.Empty;
+				if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)
+				{
+#pragma warning disable IL2075 // Diagnostic text only, and reached only where reflection is available; trimming and Native AOT remove this branch.
+					implementedInterfaces = string.Join(", ", messageType.GetInterfaces().Select(static i => i.Name));
 #pragma warning restore IL2075
+				}
 				throw new InvalidOperationException(
 					string.Format(
 						CultureInfo.CurrentCulture,
@@ -421,8 +441,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="nextDelegate">The next middleware delegate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The message result.</returns>
-	[RequiresUnreferencedCode("Calls HandleCachedResultAsync, which resolves the stored type name by reflection.")]
-	[RequiresDynamicCode("Calls HandleCachedResultAsync which uses dynamic code for deserialization")]
 	private async Task<IMessageResult> HandleInterfaceCacheableAsync(
 		IDispatchMessage message,
 		string key,
@@ -437,12 +455,9 @@ internal sealed class CachingMiddleware(
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
 
-		// Check if would cache null (to determine if we should use caching at all)
-		var wouldCacheNull = ShouldCache(message, result: null);
-		if (!wouldCacheNull)
-		{
-			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
-		}
+		// The result cache policy is NOT consulted here. It decides whether a RESULT is stored, and there is no
+		// result yet: asking it about null and reading "no" as "never cache this message" turned a policy of
+		// "do not cache null" into no caching at all. It is asked with the real value in CreateCacheValueAsync.
 
 		// Get expiration and tags
 		var expiration = GetExpiration(cacheableInfo);
@@ -482,22 +497,6 @@ internal sealed class CachingMiddleware(
 	}
 
 	/// <summary>
-	/// Checks if a message type should be cached based on policy.
-	/// </summary>
-	/// <param name="message">The message to check.</param>
-	/// <returns>True if the message type should be cached; otherwise, false.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "GetMessagePolicy and ShouldCache take the registry path when RuntimeFeature.IsDynamicCodeSupported is false, and the ahead-of-time compiler substitutes that switch and removes the MakeGenericType branch, so no dynamic code is reachable here.")]
-	private bool ShouldCacheMessageType(IDispatchMessage message)
-	{
-		// Pre-check: only verify the policy decision (ShouldCache), not result-dependent checks
-		// like IgnoreNullResult or OnlyIfSuccess. Those checks are evaluated after the handler executes
-		// with the actual return value in CreateAttributeCacheValueAsync/CreateCacheValueAsync.
-		var messagePolicy = GetMessagePolicy(message);
-		return messagePolicy == null || ShouldCache(message, result: null);
-	}
-
-	/// <summary>
 	/// Creates a cached value for attribute-based caching by executing the message handler.
 	/// </summary>
 	/// <param name="message">The message to process.</param>
@@ -507,8 +506,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="tags">The cache tags for the entry, used to embed each tag's write-time version stamp.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The cached value.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "GetMessagePolicy and ShouldCache take the registry path when RuntimeFeature.IsDynamicCodeSupported is false, and the ahead-of-time compiler substitutes that switch and removes the MakeGenericType branch, so no dynamic code is reachable here.")]
 	private async Task<CachedValue> CreateAttributeCacheValueAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -519,13 +516,11 @@ internal sealed class CachingMiddleware(
 	{
 		var messageResult = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		var returnValue = ExtractReturnValue(messageResult);
-		var shouldCache = ShouldCacheBasedOnPolicy(message, returnValue, attr, context);
-
-		if (returnValue != null)
-		{
-			context.Result = returnValue;
-			context.Items["Dispatch:Result"] = returnValue;
-		}
+		// A failed result is never cached: Failed<T> carries default(T), which for a value type is a real value
+		// that a later hit would serve as a success.
+		var shouldCache = messageResult is { Succeeded: true }
+			&& ShouldCacheBasedOnPolicy(message, returnValue, attr, context)
+			&& CanStore(returnValue);
 
 		if (messageResult != null)
 		{
@@ -589,8 +584,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="tags">The cache tags for the entry, used to embed each tag's write-time version stamp.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The cached value.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "GetMessagePolicy and ShouldCache take the registry path when RuntimeFeature.IsDynamicCodeSupported is false, and the ahead-of-time compiler substitutes that switch and removes the MakeGenericType branch, so no dynamic code is reachable here.")]
 	private async Task<CachedValue> CreateCacheValueAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -608,15 +601,12 @@ internal sealed class CachingMiddleware(
 		// Honor BOTH the registered cache policy AND the message's own ICacheable.ShouldCache
 		// decision. On the interface caching path the policy alone previously drove the decision,
 		// so an ICacheable result returning ShouldCache=false was silently cached anyway.
-		var shouldCache = ShouldCache(message, returnValue)
-			&& cacheable.ShouldCache(returnValue);
-
-		// Store the return value in context
-		if (returnValue != null)
-		{
-			context.Result = returnValue;
-			context.Items["Dispatch:Result"] = returnValue;
-		}
+		// A failed result is never cached: Failed<T> carries default(T), which for a value type is a real value
+		// that a later hit would serve as a success.
+		var shouldCache = messageResult is { Succeeded: true }
+			&& ShouldCache(message, returnValue)
+			&& cacheable.ShouldCache(returnValue)
+			&& CanStore(returnValue);
 
 		// Store the original message result in the item for returning
 		if (messageResult != null)
@@ -688,8 +678,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="nextDelegate">The next middleware delegate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The message result.</returns>
-	[RequiresUnreferencedCode("Calls HandleCachedResultAsync, which resolves the stored type name by reflection.")]
-	[RequiresDynamicCode("Calls HandleCachedResultAsync which uses dynamic code for deserialization")]
 	private async Task<IMessageResult> HandleAttributeCacheableAsync(
 		IDispatchMessage message,
 		string key,
@@ -699,11 +687,8 @@ internal sealed class CachingMiddleware(
 	{
 		var attr = message.GetType().GetCustomAttribute<CacheResultAttribute>(inherit: true);
 
-		// Check if policy allows caching this message type
-		if (!ShouldCacheMessageType(message))
-		{
-			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
-		}
+		// The result cache policy is asked once the handler has produced a result (CreateAttributeCacheValueAsync),
+		// never before: see HandleInterfaceCacheableAsync.
 
 		var (expiration, tags) = GetAttributeCacheConfiguration(attr);
 
@@ -738,8 +723,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="nextDelegate">The next middleware delegate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The resolved message result.</returns>
-	[RequiresUnreferencedCode("Calls CompleteCacheOperationAsync, which resolves the stored type name by reflection.")]
-	[RequiresDynamicCode("Calls CompleteCacheOperationAsync which uses dynamic code for deserialization")]
 	private async Task<IMessageResult> ExecuteWithCacheAsync(
 		string key,
 		Func<CancellationToken, ValueTask<CachedValue>> valueFactory,
@@ -923,8 +906,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="attr"> The cache result attribute. </param>
 	/// <param name="context"> The message context. </param>
 	/// <returns> True if the result should be cached; otherwise, false. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "ShouldCache uses MakeGenericType which is guarded by RuntimeFeature.IsDynamicCodeSupported check.")]
 	private bool ShouldCacheBasedOnPolicy(
 		IDispatchMessage message,
 		object? returnValue,
@@ -947,21 +928,22 @@ internal sealed class CachingMiddleware(
 	/// and the middleware falls back to the global policy.
 	/// </remarks>
 	[SuppressMessage("Design", "MA0038:Make method static", Justification = "Method uses services field from primary constructor")]
-	[RequiresDynamicCode("JIT path calls System.Type.MakeGenericType(params Type[])")]
 	private object? GetMessagePolicy(IDispatchMessage message)
 	{
 		ArgumentNullException.ThrowIfNull(message);
 
 		var messageType = message.GetType();
 
-		if (!RuntimeFeature.IsDynamicCodeSupported)
+		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
 		{
 			// AOT path: use pre-populated CachePolicyRegistry instead of MakeGenericType.
 			// Registry is populated at DI composition time via AddCachePolicy<TMessage, TPolicy>().
 			return services.GetService<CachePolicyRegistry>()?.GetPolicy(messageType);
 		}
 
+#pragma warning disable IL3050 // Reached only where dynamic code is available; trimming and Native AOT take the registry branch above.
 		var policyType = typeof(IResultCachePolicy<>).MakeGenericType(messageType);
+#pragma warning restore IL3050
 		return services.GetService(policyType);
 	}
 
@@ -969,20 +951,17 @@ internal sealed class CachingMiddleware(
 	/// Determines whether the result of a message should be cached based on configured policies.
 	/// </summary>
 	/// <param name="message">The message being processed.</param>
-	/// <param name="result">The result of processing the message. Can be null for pre-checks.</param>
+	/// <param name="result">The result the handler produced.</param>
 	/// <returns>True if the result should be cached; otherwise, false.</returns>
 	/// <remarks>
 	/// The message-specific policy is resolved with <see cref="GetMessagePolicy" /> and invoked via reflection. When an incompatible policy
 	/// type is registered or the policy throws an exception, the invocation is caught and ignored so the global policy is evaluated instead.
 	/// </remarks>
-	[RequiresDynamicCode("JIT path calls GetMessagePolicy which uses MakeGenericType")]
-	[UnconditionalSuppressMessage("Trimming", "IL2075:Type.GetMethod may break with trimming",
-		Justification = "AOT-safe: AOT path uses CachePolicyRegistry delegate; JIT path uses reflection with null checks and try-catch")]
 	private bool ShouldCache(IDispatchMessage message, object? result)
 	{
 		ArgumentNullException.ThrowIfNull(message);
 
-		if (!RuntimeFeature.IsDynamicCodeSupported)
+		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
 		{
 			// AOT path: use pre-populated registry delegate — no reflection needed.
 			var registry = services.GetService<CachePolicyRegistry>();
@@ -1009,8 +988,12 @@ internal sealed class CachingMiddleware(
 		var policyInstance = GetMessagePolicy(message);
 		if (policyInstance is not null)
 		{
-			var policyType = policyInstance.GetType();
-			var method = policyType.GetMethod("ShouldCache");
+			// Looked up on the CONTRACT, which declares exactly one such method. The concrete class may declare
+			// several (it can also implement the global contract), and a lookup by name there is ambiguous.
+#pragma warning disable IL3050, IL2075 // Reached only where reflection is available; trimming and Native AOT take the registry branch above.
+			var method = typeof(IResultCachePolicy<>).MakeGenericType(message.GetType())
+				.GetMethod(nameof(IResultCachePolicy<>.ShouldCache));
+#pragma warning restore IL3050, IL2075
 			if (method != null)
 			{
 				try
@@ -1033,6 +1016,90 @@ internal sealed class CachingMiddleware(
 		}
 
 		return _globalPolicy?.ShouldCache(message, result) ?? true;
+	}
+
+	/// <summary>
+	/// Decides whether a stored type name names the response type the requesting message declares.
+	/// </summary>
+	/// <remarks>
+	/// A string comparison, deliberately: it makes the declared type usable as the reconstruction target
+	/// without resolving anything, and it keeps a stored name that is NOT the declared type detectable
+	/// rather than silently coerced into it.
+	/// </remarks>
+	/// <param name="storedTypeName"> The type name recorded on the cache entry. </param>
+	/// <param name="declaredResponseType"> The response type the message declares, if any. </param>
+	/// <returns> <see langword="true"/> when the stored name names the declared type. </returns>
+	private static bool NamesDeclaredResponseType(string? storedTypeName, Type? declaredResponseType)
+	{
+		if (storedTypeName is null || declaredResponseType is null)
+		{
+			return false;
+		}
+
+		if (string.Equals(storedTypeName, declaredResponseType.AssemblyQualifiedName, StringComparison.Ordinal)
+			|| string.Equals(storedTypeName, declaredResponseType.FullName, StringComparison.Ordinal))
+		{
+			return true;
+		}
+
+		var separator = storedTypeName.IndexOf(',', StringComparison.Ordinal);
+
+		return separator > 0
+			&& string.Equals(storedTypeName[..separator], declaredResponseType.FullName, StringComparison.Ordinal);
+	}
+
+	/// <summary>
+	/// Resolves the response type a message declares through <see cref="IDispatchAction{TResponse}"/> by reflecting over its
+	/// interfaces, for a message that is not an <see cref="ICacheable{T}"/>.
+	/// </summary>
+	/// <param name="messageType"> The runtime type of the message. </param>
+	/// <returns> The declared response type, or <see langword="null"/> where reflection is unavailable or none is declared. </returns>
+	/// <remarks>
+	/// Under trimming or Native AOT such a message never reaches here: the default key builder derives no key for it, so it
+	/// is not cached.
+	/// </remarks>
+	private static Type? ReflectDeclaredResponseType(Type messageType)
+	{
+		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
+		{
+			return null;
+		}
+
+#pragma warning disable IL2067 // Reached only where reflection is available; trimming and Native AOT take the branch above.
+		return GetActionInterface(messageType)?.GetGenericArguments()[0];
+#pragma warning restore IL2067
+	}
+
+	private static Type? ResolveTypeByNameWhereSupported(string typeName)
+	{
+		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
+		{
+			return null;
+		}
+
+#pragma warning disable IL2026 // The opt-in assembly scan runs only where reflection is available; trimming and Native AOT take the branch above.
+		return ResolveTypeByName(typeName);
+#pragma warning restore IL2026
+	}
+
+	/// <summary>
+	/// Determines whether a result can be stored: a value the serializer options cannot describe is not cached, so the handler
+	/// serves every request for it rather than the entry failing to serialize.
+	/// </summary>
+	/// <param name="value"> The result about to be cached. </param>
+	/// <returns> <see langword="true"/> when the value is null or its runtime type has metadata. </returns>
+	private bool CanStore(object? value)
+	{
+		if (value is null || _options.SerializerOptions.TryGetTypeInfo(value.GetType(), out _))
+		{
+			return true;
+		}
+
+		logger.LogWarning(
+			"Result type {ResultType} has no JSON metadata in CacheOptions.SerializerOptions, so it is not cached. Add a "
+			+ "source-generated context that describes it to CacheOptions.SerializerOptions.TypeInfoResolverChain.",
+			value.GetType().FullName);
+		return false;
 	}
 
 	[RequiresUnreferencedCode("Searches the loaded assemblies for the stored type name, which requires a type that trimming may remove.")]
@@ -1136,7 +1203,6 @@ internal sealed class CachingMiddleware(
 			&& string.Equals(storedActionTypeName, requesting, StringComparison.Ordinal);
 	}
 
-	[RequiresDynamicCode("JIT path uses Type.MakeGenericType to construct CachedMessageResult<T>.")]
 	private static IMessageResult? CreateCachedMessageResult(Type returnType, object cachedValue)
 	{
 		// A cache key is not unique across action types. The key comes from the action itself via
@@ -1153,13 +1219,15 @@ internal sealed class CachingMiddleware(
 			return null;
 		}
 
-		if (!RuntimeFeature.IsDynamicCodeSupported)
+		if (!RuntimeFeature.IsDynamicCodeSupported || !JsonSerializer.IsReflectionEnabledByDefault)
 		{
 			// AOT path: MakeGenericType is unavailable. Use non-generic wrapper.
 			return new CachedObjectMessageResult(cachedValue);
 		}
 
+#pragma warning disable IL3050 // Reached only where dynamic code is available; trimming and Native AOT take the branch above.
 		var resultWrapperType = typeof(CachedMessageResult<>).MakeGenericType(returnType);
+#pragma warning restore IL3050
 		var constructor = resultWrapperType.GetConstructors()
 			.FirstOrDefault(static ctor => ctor.GetParameters().Length == 1)
 			?? throw new InvalidOperationException(
@@ -1200,8 +1268,6 @@ internal sealed class CachingMiddleware(
 	/// <param name="nextDelegate">The next middleware delegate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The resolved message result.</returns>
-	[RequiresUnreferencedCode("Calls HandleCachedResultAsync, which resolves the stored type name by reflection.")]
-	[RequiresDynamicCode("Calls HandleCachedResultAsync which uses dynamic code for deserialization")]
 	private async Task<IMessageResult> CompleteCacheOperationAsync(
 		string key,
 		CachedValue? cachedResult,
@@ -1239,7 +1305,14 @@ internal sealed class CachingMiddleware(
 		// handler runs — so counting it on the way in overstates the hit rate by exactly the number of key
 		// collisions, which is the population the guards exist to catch.
 		var (result, servedFromCache) = await HandleCachedResultAsync(
-				cachedResult, message, context, nextDelegate, logger, cancellationToken)
+				cachedResult,
+				message,
+				context,
+				nextDelegate,
+				logger,
+				_options.AllowCachedTypeAssemblyScan,
+				_options.SerializerOptions,
+				cancellationToken)
 			.ConfigureAwait(false);
 
 		RecordHitOrMiss(servedFromCache);

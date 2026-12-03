@@ -1,10 +1,10 @@
 #nullable enable
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions
-Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.DefaultBatchSize.get -> int
-Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.DefaultBatchSize.set -> void
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.ElasticsearchOutboxOptions() -> void
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.FailureBackoffFloorSeconds.get -> int
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.FailureBackoffFloorSeconds.set -> void
+Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.HeaderTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.HeaderTypeInfoResolver.set -> void
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.IndexName.get -> string!
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.IndexName.set -> void
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.LeaseTimeoutSeconds.get -> int
@@ -13,7 +13,6 @@ Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.ProcessorId.get -> str
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.ProcessorId.set -> void
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.RefreshPolicy.get -> Excalibur.Data.ElasticSearch.Persistence.ElasticsearchRefreshPolicy
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions.RefreshPolicy.set -> void
-Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxSerializer
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxStore
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxStore.CleanupAllTenantsSentMessagesAsync(System.DateTimeOffset olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -42,7 +41,6 @@ Excalibur.Outbox.ElasticSearch.IElasticSearchOutboxBuilder.NodeUris(System.Colle
 Excalibur.Outbox.ElasticSearch.IElasticSearchOutboxBuilder.SourceSerializer(System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! resolver) -> Excalibur.Outbox.ElasticSearch.IElasticSearchOutboxBuilder!
 Microsoft.Extensions.DependencyInjection.ElasticsearchOutboxExtensions
 Microsoft.Extensions.DependencyInjection.OutboxBuilderElasticsearchExtensions
-static Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxSerializer.Create(Elastic.Clients.Elasticsearch.IElasticsearchClientSettings! settings, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? additionalTypes = null) -> Elastic.Clients.Elasticsearch.Serialization.DefaultSourceSerializer!
 static Microsoft.Extensions.DependencyInjection.ElasticsearchOutboxExtensions.AddElasticsearchOutboxStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ElasticsearchOutboxExtensions.UseElasticsearchOutboxStore(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Outbox.ElasticSearch.ElasticsearchOutboxOptions!>! configure) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.OutboxBuilderElasticsearchExtensions.UseElasticSearch(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.ElasticSearch.IElasticSearchOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!

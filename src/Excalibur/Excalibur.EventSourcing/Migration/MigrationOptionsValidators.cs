@@ -6,35 +6,8 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.EventSourcing.Migration;
 
 /// <summary>
-/// Validates <see cref="MigrationOptions"/> at startup so a misconfigured migration fails fast
-/// instead of surfacing as a deep runtime error mid-migration.
-/// </summary>
-internal sealed class MigrationOptionsValidator : IValidateOptions<MigrationOptions>
-{
-	/// <inheritdoc />
-	public ValidateOptionsResult Validate(string? name, MigrationOptions options)
-	{
-		ArgumentNullException.ThrowIfNull(options);
-
-		if (options.BatchSize < 1)
-		{
-			return ValidateOptionsResult.Fail(
-				$"{nameof(MigrationOptions.BatchSize)} must be greater than zero.");
-		}
-
-		if (options.MaxEvents < 0)
-		{
-			return ValidateOptionsResult.Fail(
-				$"{nameof(MigrationOptions.MaxEvents)} must not be negative (0 means no limit).");
-		}
-
-		return ValidateOptionsResult.Success;
-	}
-}
-
-/// <summary>
 /// Validates <see cref="MigrationRunnerOptions"/> at startup so a misconfigured migration runner fails fast
-/// instead of surfacing as a deep runtime error when migrations are discovered or executed.
+/// instead of surfacing as a deep runtime error when migrations are executed.
 /// </summary>
 internal sealed class MigrationRunnerOptionsValidator : IValidateOptions<MigrationRunnerOptions>
 {
@@ -53,6 +26,12 @@ internal sealed class MigrationRunnerOptionsValidator : IValidateOptions<Migrati
 		{
 			return ValidateOptionsResult.Fail(
 				$"{nameof(MigrationRunnerOptions.BatchSize)} must be greater than zero.");
+		}
+
+		if (options.MaxEvents < 0)
+		{
+			return ValidateOptionsResult.Fail(
+				$"{nameof(MigrationRunnerOptions.MaxEvents)} must not be negative (0 means no limit).");
 		}
 
 		return ValidateOptionsResult.Success;

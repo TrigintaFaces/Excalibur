@@ -19,27 +19,9 @@ using Xunit;
 namespace Excalibur.Integration.Tests.Data.EventStore;
 
 /// <summary>
-/// Author≠impl real-infra lock for the row-discriminator tenancy keystone — the SQL Server
-/// <see cref="SqlServerEventStore"/> derives a tenant scope from the ambient <see cref="ITenantContext"/>
-/// and applies a row-level <c>TenantId</c> discriminator (<c>AND TenantId = @TenantId</c>) in the same atomic
-/// statement on every read/write, so one tenant can NEVER observe another tenant's event streams — and the
-/// non-multi-tenant path (no tenant context) round-trips unchanged with no tenant column referenced at all.
+/// Exercises tenant isolation against SQL Server, including case, trailing spaces and the
+/// explicit untenanted partition. Each isolation control also verifies the owner's data remains usable.
 /// </summary>
-/// <remarks>
-/// <b>verify-against-real-infra-not-mock:</b> runs against a real SQL Server (TestContainers) so the
-/// <c>WHERE TenantId = @TenantId</c> predicate is evaluated by the real engine — a mock cannot reproduce
-/// row-level scoping or the non-MT (predicate-free) round-trip. NON-SKIPPED
-/// (<c>DockerAvailable.ShouldBeTrue</c>). Shares the SQL Server container via the collection fixture.
-/// <para>
-/// <b>Both arms (testing-patterns §3):</b> SAFETY — tenant B's scoped read must not see tenant A's rows;
-/// LIVENESS — tenant A still reads its own stream, and the non-MT store round-trips its events.
-/// </para>
-/// <para>
-/// <b>RED-on-mutant:</b> drop the <c>TenantId</c> predicate from the Load/IsErased requests ⇒ tenant B's
-/// <c>LoadAsync</c> returns tenant A's events ⇒ the isolation facts go RED. Emit the predicate on the
-/// unscoped path ⇒ the non-MT round-trip throws on the (real) missing column binding.
-/// </para>
-/// </remarks>
 [Collection(SqlServerEventStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Component", "Core")]
@@ -48,7 +30,175 @@ public sealed class SqlServerEventStoreTenantIsolationShould
 {
 	private const string AggregateType = "Order";
 
+	// A padded tenant can no longer be AUTHORED through the store (every tenant door refuses surrounding
+	// whitespace), so the padded neighbor in the arms below is planted with the raw client. What they protect is
+	// unchanged: SQL Server pads the shorter operand of '=', so the store's predicate for "T" matches a stored
+	// "T " row unless its length term holds. Dropping that term turns each of these arms red.
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	[Trait("Pattern", "Regression")]
+	public async Task NeverReadAnotherTenantThatDiffersOnlyByTrailingSpace(bool storedWithSpace, bool sentinel)
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("Tenant isolation requires actual SQL comparison semantics.");
+		await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
+		var tenant = sentinel ? TenantScope.UntenantedSentinel : "tenant-" + Guid.NewGuid().ToString("N");
+		var unpadded = StoreFor(sentinel ? null : tenant);
+		var stream = Guid.NewGuid().ToString("N");
+		var written = await unpadded.AppendAsync(stream, AggregateType, [new OrderPlaced(stream, 0)], -1, CancellationToken.None)
+			.ConfigureAwait(false);
+		written.Outcome.ShouldBe(AppendOutcome.Committed);
+		(await RetagStreamAsync(tenant, tenant + " ", stream).ConfigureAwait(false)).ShouldBe(1);
+
+		if (storedWithSpace)
+		{
+			// Only the padded tenant holds the stream: the unpadded reader must see nothing.
+			(await unpadded.LoadAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false)).ShouldBeEmpty();
+		}
+		else
+		{
+			// Both tenants hold the stream: the unpadded reader must see exactly its own event.
+			var own = new OrderPlaced(stream, 0);
+			(await unpadded.AppendAsync(stream, AggregateType, [own], -1, CancellationToken.None).ConfigureAwait(false))
+				.Outcome.ShouldBe(AppendOutcome.Committed, "the padded neighbor's row is not this tenant's stream head");
+			(await unpadded.LoadAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false))
+				.ShouldHaveSingleItem().EventId.ShouldBe(own.EventId);
+		}
+
+		(await CountStreamAsync(tenant + " ", stream).ConfigureAwait(false)).ShouldBe(1, "the padded row is still stored, untouched");
+		await Should.ThrowAsync<ArgumentException>(async () =>
+			await StoreFor(tenant + " ").LoadAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+	}
+
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task AppendAndRetryTheSameIdentityIndependentlyForTrailingSpaceTenants()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("Tenant uniqueness requires actual SQL keys.");
+		await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
+		var tenant = "tenant-" + Guid.NewGuid().ToString("N");
+		var first = StoreFor(tenant);
+		var stream = Guid.NewGuid().ToString("N");
+		var payload = new OrderPlaced(stream, 0);
+		var a = await first.AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false);
+		a.Outcome.ShouldBe(AppendOutcome.Committed);
+
+		// The committed event now belongs to the padded neighbor: same stream, same version, same event id.
+		(await RetagStreamAsync(tenant, tenant + " ", stream).ConfigureAwait(false)).ShouldBe(1);
+
+		// Neither the version check nor the idempotent-retry lookup may match the neighbor's row.
+		var b = await first.AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false);
+		b.Outcome.ShouldBe(AppendOutcome.Committed);
+		b.FirstEventPosition.ShouldNotBe(a.FirstEventPosition);
+		var retry = await first.AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false);
+		retry.Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
+		retry.FirstEventPosition.ShouldBe(b.FirstEventPosition);
+		(await CountStreamAsync(tenant + " ", stream, "[Position] = @v", a.FirstEventPosition).ConfigureAwait(false))
+			.ShouldBe(1, "the neighbor keeps its own row at its own position");
+		(await CountStreamAsync(tenant, stream).ConfigureAwait(false)).ShouldBe(1);
+		await Should.ThrowAsync<ArgumentException>(async () =>
+			await StoreFor(tenant + " ").AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false))
+			.ConfigureAwait(false);
+	}
+
 	private readonly SqlServerEventStoreContainerFixture _fixture;
+
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task EraseOnlyTheExactTenantAndKeepItsNeighborSnapshot()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue();
+		await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
+		var tenant = "tenant-" + Guid.NewGuid().ToString("N");
+		var stream = Guid.NewGuid().ToString("N");
+		var first = StoreFor(tenant);
+		var payload = new OrderPlaced(stream, 0);
+
+		// The padded neighbor's event and snapshot are written as the unpadded tenant and re-tagged raw; the
+		// unpadded tenant then writes its own event and snapshot for the same stream.
+		(await first.AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false))
+			.Outcome.ShouldBe(AppendOutcome.Committed);
+		(await RetagStreamAsync(tenant, tenant + " ", stream).ConfigureAwait(false)).ShouldBe(1);
+		(await first.AppendAsync(stream, AggregateType, [payload], -1, CancellationToken.None).ConfigureAwait(false))
+			.Outcome.ShouldBe(AppendOutcome.Committed);
+		var snapshotsA = new SqlServerSnapshotStore(_fixture.CreateConnection,
+			NullLogger<SqlServerSnapshotStore>.Instance, new FixedTenant(tenant));
+		var snapshotId = Guid.NewGuid().ToString("N");
+		await snapshotsA.SaveSnapshotAsync(new ConfiguredSnapshot(snapshotId, stream, AggregateType, 0,
+			DateTimeOffset.UtcNow, new byte[] { 2 }, null, tenant), CancellationToken.None).ConfigureAwait(false);
+		(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, SnapshotTable, tenant, tenant + " ", "[AggregateId] = @v", stream)
+			.ConfigureAwait(false)).ShouldBe(1);
+		(await snapshotsA.GetLatestSnapshotAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeNull("the neighbor's snapshot is not this tenant's");
+		await snapshotsA.SaveSnapshotAsync(new ConfiguredSnapshot(snapshotId, stream, AggregateType, 0,
+			DateTimeOffset.UtcNow, new byte[] { 1 }, null, tenant), CancellationToken.None).ConfigureAwait(false);
+		(await snapshotsA.GetLatestSnapshotAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false))!
+			.Data.ToArray().ShouldBe(new byte[] { 1 });
+		(await RawPaddedTenant.CountAsync(_fixture.ConnectionString, SnapshotTable, tenant + " ", "[AggregateId] = @v AND [Data] = 0x02", stream)
+			.ConfigureAwait(false)).ShouldBe(1, "saving as the unpadded tenant must insert, not overwrite the neighbor's snapshot");
+
+		(await first.EraseEventsAsync(stream, AggregateType, Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false)).ShouldBe(1);
+		(await first.IsErasedAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		(await CountStreamAsync(tenant + " ", stream, "[EventData] IS NOT NULL").ConfigureAwait(false))
+			.ShouldBe(1, "the neighbor's event must keep its payload");
+		(await CountStreamAsync(tenant, stream, "[EventData] IS NULL").ConfigureAwait(false)).ShouldBe(1);
+		await snapshotsA.DeleteSnapshotsAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false);
+		(await snapshotsA.GetLatestSnapshotAsync(stream, AggregateType, CancellationToken.None).ConfigureAwait(false)).ShouldBeNull();
+		(await RawPaddedTenant.CountAsync(_fixture.ConnectionString, SnapshotTable, tenant + " ", "[AggregateId] = @v AND [Data] = 0x02", stream)
+			.ConfigureAwait(false)).ShouldBe(1, "the neighbor's snapshot survives this tenant's delete");
+		await Should.ThrowAsync<ArgumentException>(async () =>
+			await StoreFor(tenant + " ").EraseEventsAsync(stream, AggregateType, Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false))
+			.ConfigureAwait(false);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait("Pattern", "Regression")]
+	public async Task ScanOneTenantAtATimeWithoutMixingArchiveEligibility(bool firstIneligible)
+	{
+		_fixture.DockerAvailable.ShouldBeTrue();
+		await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
+		await _fixture.CleanupTableAsync().ConfigureAwait(false);
+		var tenant = "tenant-" + Guid.NewGuid().ToString("N");
+		var stream = Guid.NewGuid().ToString("N");
+		var first = StoreFor(tenant);
+
+		// The padded neighbor's event is written as the unpadded tenant and re-tagged raw.
+		(await first.AppendAsync(stream, AggregateType,
+			[new OrderPlaced(stream, 0) { OccurredAt = DateTimeOffset.UtcNow.AddDays(firstIneligible ? -30 : 0) }], -1, CancellationToken.None)
+			.ConfigureAwait(false)).Success.ShouldBeTrue();
+		(await RetagStreamAsync(tenant, tenant + " ", stream).ConfigureAwait(false)).ShouldBe(1);
+		(await first.AppendAsync(stream, AggregateType,
+			[new OrderPlaced(stream, 0) { OccurredAt = DateTimeOffset.UtcNow.AddDays(firstIneligible ? 0 : -30) }], -1, CancellationToken.None)
+			.ConfigureAwait(false)).Success.ShouldBeTrue();
+		var scanner = new SqlServerArchiveScanner(_fixture.CreateConnection, _fixture.SchemaName, _fixture.TableName);
+		var policy = new ArchivePolicy { MaxAge = TimeSpan.FromDays(7) };
+		var pageA = await scanner.ScanArchiveCandidatesAsync(policy, 1, null, CancellationToken.None).ConfigureAwait(false);
+		if (firstIneligible) { pageA.Candidates.ShouldBeEmpty(); }
+		else { pageA.Candidates.ShouldHaveSingleItem().Tenant.TenantId.ShouldBe(tenant); }
+		pageA.Continuation.ShouldNotBeNull();
+		var pageB = await scanner.ScanArchiveCandidatesAsync(policy, 1, pageA.Continuation, CancellationToken.None).ConfigureAwait(false);
+		if (firstIneligible) { pageB.Candidates.ShouldHaveSingleItem().Tenant.TenantId.ShouldBe(tenant + " "); }
+		else { pageB.Candidates.ShouldBeEmpty(); }
+		pageB.Continuation.ShouldNotBeNull("the ineligible neighboring tenant was examined separately");
+		var end = await scanner.ScanArchiveCandidatesAsync(policy, 1, pageB.Continuation, CancellationToken.None).ConfigureAwait(false);
+		end.Continuation.ShouldBeNull();
+	}
+
+	private string EventTable => $"[{_fixture.SchemaName}].[{_fixture.TableName}]";
+
+	private const string SnapshotTable = "[dbo].[EventStoreSnapshots]";
+
+	// The stream id is a test-generated GUID, so it is inlined; the tenant values are always parameters.
+	private Task<int> RetagStreamAsync(string from, string to, string stream) =>
+		RawPaddedTenant.RetagAsync(_fixture.ConnectionString, EventTable, from, to, $"[AggregateId] = N'{stream}'");
+
+	private Task<int> CountStreamAsync(string tenant, string stream, string? and = null, object? andValue = null) =>
+		RawPaddedTenant.CountAsync(_fixture.ConnectionString, EventTable, tenant,
+			$"[AggregateId] = N'{stream}'" + (and is null ? string.Empty : $" AND {and}"), andValue);
 
 	public SqlServerEventStoreTenantIsolationShould(SqlServerEventStoreContainerFixture fixture) => _fixture = fixture;
 
@@ -148,7 +298,7 @@ private sealed record OrderPlaced(string AggregateId, long Version) : IDomainEve
 		}
 		var query = provider.GetRequiredService<IGlobalStreamQuery>();
 		var global = await query.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None).ConfigureAwait(false);
-		global.ShouldContain(e => e.EventId == eventId && e.AggregateId == aggregateId);
+		global.ShouldContain(e => e.Event.EventId == eventId && e.Event.AggregateId == aggregateId);
 		var snapshots = provider.GetRequiredKeyedService<ISnapshotStore>("default");
 		var snapshot = new ConfiguredSnapshot(Guid.NewGuid().ToString("N"), aggregateId, AggregateType,
 			0, DateTimeOffset.UtcNow, new byte[] { 1, 2, 3 }, null, null);
@@ -191,7 +341,7 @@ private sealed record OrderPlaced(string AggregateId, long Version) : IDomainEve
 			all.Select(e => e.Version).ShouldBe(new long[] { 0, 1 });
 			all[0].EventData.ShouldBeNull();
 			all[0].ArchivedAt.ShouldNotBeNull();
-			all[0].GlobalPosition.ShouldBeGreaterThan(0);
+			all[0].GlobalPosition!.Value.ShouldBeGreaterThan(0);
 
 			var suffix = await store.LoadAsync(aggregateId, AggregateType, 0, CancellationToken.None);
 			suffix.Count.ShouldBe(1);

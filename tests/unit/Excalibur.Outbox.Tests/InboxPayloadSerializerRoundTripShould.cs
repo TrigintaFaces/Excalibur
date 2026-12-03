@@ -79,7 +79,7 @@ public sealed class InboxPayloadSerializerRoundTripShould
 		await using var processor = new InboxProcessor(
 			SingleMessageOptions(),
 			DrainStoreFor(entry),
-			dispatchProvider,
+			MeteredServiceProvider.With(dispatchProvider),
 			new DispatchJsonSerializer(),
 			NullLogger<InboxProcessor>.Instance,
 			deadLetterQueue: deadLetterQueue,
@@ -127,7 +127,7 @@ public sealed class InboxPayloadSerializerRoundTripShould
 		await using var processor = new InboxProcessor(
 			SingleMessageOptions(),
 			DrainStoreFor(entry),
-			dispatchProvider,
+			MeteredServiceProvider.With(dispatchProvider),
 			new DispatchJsonSerializer(),
 			NullLogger<InboxProcessor>.Instance,
 			payloadSerializer: payloadSerializer,
@@ -170,7 +170,7 @@ public sealed class InboxPayloadSerializerRoundTripShould
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult(success));
+			.Returns(new ValueTask<IMessageResult>(success));
 		return dispatcher;
 	}
 

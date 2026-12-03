@@ -27,7 +27,7 @@ namespace Excalibur.EventSourcing.Tests.Core.Projections;
 public sealed class ProjectionRebuildServiceExtendedShould
 {
 	private readonly IEventSerializer _eventSerializer = A.Fake<IEventSerializer>();
-	private readonly ProjectionRebuildOptions _options = new() { OfflineRebuildAcknowledged = true };
+	private readonly ProjectionRebuildOptions _options = new() { OfflineRebuildAcknowledged = true, SingleHost = true };
 
 	private ProjectionRebuildService CreateService(IServiceProvider sp)
 	{
@@ -47,15 +47,15 @@ public sealed class ProjectionRebuildServiceExtendedShould
 		projection.AddHandler<RebuildTestEvent>((state, _) => state.Count++);
 
 		var storedEvent = new StoredEvent("e1", "agg-1", "Agg", "RebuildTestEvent",
-			new byte[] { 1 }, null, 1, DateTimeOffset.UtcNow);
+			new byte[] { 1 }, null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
 		var callCount = 0;
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 			.ReturnsLazily(() =>
 			{
 				var c = Interlocked.Increment(ref callCount);
 				return c == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { storedEvent })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { storedEvent }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("RebuildTestEvent")).Returns(typeof(RebuildTestEvent));
@@ -91,7 +91,7 @@ public sealed class ProjectionRebuildServiceExtendedShould
 		var globalQuery = A.Fake<IGlobalStreamQuery>();
 		var projection = new MultiStreamProjection<RebuildTestState>();
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var sp = SubscriptionCheckpointTestSetup.CreateRebuildProvider<RebuildTestState>();
 		A.CallTo(() => sp.GetService(typeof(IGlobalStreamQuery))).Returns(globalQuery);
@@ -124,7 +124,7 @@ public sealed class ProjectionRebuildServiceExtendedShould
 			inlineApply: null));
 
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var sp = SubscriptionCheckpointTestSetup.CreateRebuildProvider<RebuildTestState>();
 		A.CallTo(() => sp.GetService(typeof(IGlobalStreamQuery))).Returns(globalQuery);
@@ -158,12 +158,15 @@ public sealed class ProjectionRebuildServiceExtendedShould
 			{
 				var c = Interlocked.Increment(ref callCount);
 				return c == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new StoredEvent[]
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new StoredEvent[]
 					{
-						new("e-bad", "agg-1", "Agg", "BadEvent", new byte[] { 1 }, null, 1, DateTimeOffset.UtcNow),
-						new("e-good", "agg-1", "Agg", "RebuildTestEvent", new byte[] { 2 }, null, 2, DateTimeOffset.UtcNow),
-					})
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+						// Global positions 1 and 2, contiguous from the start, so the rebuild reaches the poison
+						// event. Left at 0, the page was refused for ordering before any event was resolved, and
+						// this arm passed without exercising the halt it names.
+						new("e-bad", "agg-1", "Agg", "BadEvent", new byte[] { 1 }, null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
+						new("e-good", "agg-1", "Agg", "RebuildTestEvent", new byte[] { 2 }, null, 2, DateTimeOffset.UtcNow) { GlobalPosition = 2 },
+					}).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("BadEvent"))
@@ -182,8 +185,9 @@ public sealed class ProjectionRebuildServiceExtendedShould
 		var sut = CreateService(sp);
 
 		// Act — the rebuild halts at the poison event and rethrows.
-		_ = await Should.ThrowAsync<Exception>(
+		var halt = await Should.ThrowAsync<Exception>(
 			() => sut.RebuildAsync<RebuildTestState>(CancellationToken.None)).ConfigureAwait(false);
+		halt.Message.ShouldContain("Unknown event type", Case.Sensitive, "the rebuild must halt AT the poison event, not for an unrelated reason before it");
 
 		// Assert — the rebuild did NOT complete, and no (incomplete) state was persisted past the poison.
 		var status = await sut.GetStatusAsync<RebuildTestState>(CancellationToken.None).ConfigureAwait(false);
@@ -214,10 +218,10 @@ public sealed class ProjectionRebuildServiceExtendedShould
 					cts.Cancel();
 				}
 
-				return new ValueTask<IReadOnlyList<StoredEvent>>(new StoredEvent[]
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((new StoredEvent[]
 				{
-					new($"e-{c}", "agg-1", "Agg", "Evt", new byte[] { 1 }, null, c, DateTimeOffset.UtcNow),
-				});
+					new($"e-{c}", "agg-1", "Agg", "Evt", new byte[] { 1 }, null, c, DateTimeOffset.UtcNow) { GlobalPosition = c },
+				}).AtTheirPositions());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType(A<string>._)).Returns(typeof(RebuildTestEvent));

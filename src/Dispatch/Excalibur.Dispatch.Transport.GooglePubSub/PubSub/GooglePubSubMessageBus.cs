@@ -53,7 +53,7 @@ internal sealed partial class GooglePubSubMessageBus(
 	private readonly GooglePubSubOptions _options = options;
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -66,7 +66,7 @@ internal sealed partial class GooglePubSubMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogSentAction, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization.
@@ -76,22 +76,26 @@ internal sealed partial class GooglePubSubMessageBus(
 		var payload = serializer.SerializeObject(action, action.GetType());
 
 		var traceParent = context.GetTraceParent();
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 		var message = new PubsubMessage { Data = ByteString.CopyFrom(payload) };
 		if (!string.IsNullOrEmpty(traceParent))
 		{
 			message.Attributes["traceparent"] = traceParent;
 		}
 
+		AddReceiverAttributes(message, action, context);
 		_ = await client.PublishAsync(message).ConfigureAwait(false);
 
 		if (logger.IsEnabled(LogLevel.Information))
 		{
 			LogSentAction(action.GetType().Name);
 		}
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -104,7 +108,7 @@ internal sealed partial class GooglePubSubMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization.
@@ -114,22 +118,26 @@ internal sealed partial class GooglePubSubMessageBus(
 		var payload = serializer.SerializeObject(evt, evt.GetType());
 
 		var traceParent = context.GetTraceParent();
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 		var message = new PubsubMessage { Data = ByteString.CopyFrom(payload) };
 		if (!string.IsNullOrEmpty(traceParent))
 		{
 			message.Attributes["traceparent"] = traceParent;
 		}
 
+		AddReceiverAttributes(message, evt, context);
 		_ = await client.PublishAsync(message).ConfigureAwait(false);
 
 		if (logger.IsEnabled(LogLevel.Information))
 		{
 			LogPublishedEvent(evt.GetType().Name);
 		}
+
+		return MessageResult.Success();
 	}
 
 	/// <inheritdoc/>
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -142,7 +150,7 @@ internal sealed partial class GooglePubSubMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization.
@@ -152,17 +160,47 @@ internal sealed partial class GooglePubSubMessageBus(
 		var payload = serializer.SerializeObject(doc, doc.GetType());
 
 		var traceParent = context.GetTraceParent();
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
 		var message = new PubsubMessage { Data = ByteString.CopyFrom(payload) };
 		if (!string.IsNullOrEmpty(traceParent))
 		{
 			message.Attributes["traceparent"] = traceParent;
 		}
 
+		AddReceiverAttributes(message, doc, context);
 		_ = await client.PublishAsync(message).ConfigureAwait(false);
 
 		if (logger.IsEnabled(LogLevel.Information))
 		{
 			LogSentDocument(doc.GetType().Name);
+		}
+
+		return MessageResult.Success();
+	}
+
+	// The default (non-CloudEvents) path carries what the receiving side reads: the message type the inbound pump
+	// resolves the handler from, the producer's message id, and every propagated item as an attribute of its own
+	// name, as the CloudEvents path carries each one as an extension attribute. A signature travels as propagated
+	// items, so a path that dropped them sent every signed message unsigned.
+	private void AddReceiverAttributes(PubsubMessage message, IDispatchMessage dispatchMessage, IMessageContext context)
+	{
+		foreach (var item in context.GetPropagatedItems())
+		{
+			message.Attributes[item.Key] = item.Value;
+		}
+
+		var messageType = OutboundTransportHeaders.MessageTypeOf(dispatchMessage, context);
+		var messageId = OutboundTransportHeaders.MessageIdOf(context);
+		message.Attributes[OutboundTransportHeaders.MessageType] = messageType;
+		message.Attributes[OutboundTransportHeaders.MessageId] = messageId;
+		message.Attributes[OutboundTransportHeaders.ContentType] = OutboundCloudEventAttributes.DataContentTypeOf(context);
+		if (_options.PublishCloudEventAttributes)
+		{
+			// By default the message is also a binary-mode CloudEvent under the Pub/Sub binding (ce- attributes, the
+			// content-type attribute as datacontenttype), whose id is the message id.
+			OutboundCloudEventAttributes.Write(
+				CloudEventBinding.GooglePubSub, context, messageId, messageType, _options.Connection.TopicName, hasNativeContentType: true,
+				message.Attributes, static (a, name, value) => a[name] = value);
 		}
 	}
 
@@ -208,8 +246,8 @@ internal sealed partial class GooglePubSubMessageBus(
 		var envelope = CreateEnvelope(message, context);
 		try
 		{
-			var transportMessage = await cloudEventBridge!
-				.ToTransportAsync<PubsubMessage>(envelope, cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			var transportMessage = await CloudEventPayloadProtection.ToTransportAsync<PubsubMessage>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			_ = await client.PublishAsync(transportMessage).ConfigureAwait(false);

@@ -36,8 +36,38 @@ services.AddDispatchKafka(kafka =>
 
 `AddDispatchKafka` calls `AddDispatch` internally and configures `UseKafka`, `UseResilience`, and `UseObservability`. Pass an optional second parameter (`Action<IDispatchBuilder>`) for additional pipeline configuration. See [Package Guide](../package-guide.md#experience-metapackages) for details.
 
-Note: The Kafka transport uses `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]` attributes due to schema registry serialization requirements.
+Note: `AddKafkaTransport` and `UseKafka` carry no trimming or AOT annotation. Enabling the schema registry
+(`UseSchemaRegistry`, `UseConfluentSchemaRegistry`, `AddConfluentFormat`) does, because its serializers use
+reflection-based JSON. `AddDispatchKafka` is annotated because, without `configureDispatch`, it scans the
+entry assembly for handlers. The package does not declare `IsAotCompatible`: Confluent.Kafka 2.14.0 ships no
+trimming metadata, so the toolchain cannot vouch for it.
 :::
+
+## Taking the broker address from a named connection string
+
+Set `ConnectionStringName` instead of the address when the broker is provisioned for you and its
+address arrives as a connection string. A .NET Aspire app host that adds a Kafka resource and
+references your project writes `ConnectionStrings__messaging` into it, and this reads it:
+
+```csharp
+services.AddKafkaTransport("kafka", kafka => kafka.ConfigureOptions(options =>
+    options.ConnectionStringName = "messaging"));
+```
+
+Three things to know about it:
+
+- **The name wins.** If you set both, the resolved value replaces `BootstrapServers`. It has to:
+  `BootstrapServers` defaults to `localhost:9092`, so there is no way to tell a value you chose from
+  the default, and preferring the property would silently ignore your name on every default host.
+- **A name that resolves to nothing is refused at startup.** You get an error naming the connection
+  and the transport, not a transport quietly pointed at `localhost:9092` — which is the failure that
+  looks like it is working.
+- **Configuration is only required if you use this.** Registering the transport without a connection
+  name needs no `IConfiguration`.
+
+The same option exists on the RabbitMQ, Azure Service Bus and Azure Event Hubs transports, with the
+same three rules. On RabbitMQ the resolved URI is still subject to every check a hand-written one
+gets, including the refusal of default `guest` credentials.
 
 ## Quick Start
 
@@ -57,6 +87,49 @@ services.AddDispatch(dispatch =>
     });
 });
 ```
+
+### Receiving: the inbound pump
+
+Registering the transport does not, by itself, deliver received records to your handlers. Add the
+inbound pump for the transport name, and a dead-letter destination; the pump refuses to start without one,
+because a record that fails for good would otherwise be lost:
+
+```csharp
+services.AddKafkaDeadLetterQueue("kafka", dlq => { /* dead-letter topic settings */ });
+services.AddInMemoryInboxStore(); // Kafka counts no deliveries; the inbox keeps the attempt count
+services.AddTransportInboundPump("kafka", consumer =>
+{
+    consumer.MaxConcurrentMessages = 4;   // records sharing a key still run one at a time
+    consumer.MaxDeliveryAttempts = 5;     // then the record is dead-lettered
+});
+```
+
+The pump receives through the transport's pull receiver, dispatches each record through the normal
+pipeline, and settles it: a handled record is acknowledged; an unknown type, an undecodable payload or a
+validation or authorization refusal is dead-lettered at once; any other failure is retried after a backoff
+(1 s, doubling, capped at 60 s) and dead-lettered at the attempt limit. Delivery is at least once, so
+handlers must be idempotent. Kafka keeps no delivery count, so the pump reads the attempt count from the
+inbox store (the retry count the inbox records each time an attempt fails), and it refuses to start when no
+inbox store is registered: register one (`AddInMemoryInboxStore`, or a durable store so the count survives
+a restart). When a rebalance revokes a partition, handlers working
+on its records are cancelled and their records are not settled. Only the receiver commits offsets, and only
+up to the lowest offset still owed.
+
+A `Reject` with no dead-letter destination is refused by the receiver and redelivered by the subscriber; a
+rejected record is never committed past without a copy.
+
+### Receiving directly: the subscriber
+
+`ITransportSubscriber` is the direct-use API: it calls your handler on the consumer's poll loop, one record at a
+time. The consumer does not poll while a handler runs, and a consumer that does not poll within
+`MaxPollIntervalMs` (default 300 000 ms) is removed from its group, after which its partitions' records run on
+another member. So each handler invocation gets a budget of 90% of `MaxPollIntervalMs`: its cancellation token
+is cancelled when the budget runs out, and a handler that outlives it is treated as lost even if it returns an
+acknowledgement. Its record is not committed; it is sought back at once and redelivered, so it may run twice. Each
+overrun is logged (event 22955) and counted on `dispatch.transport.messages.handler_budget_exceeded`.
+
+Handlers on the subscriber must finish inside `MaxPollIntervalMs`. For handlers that can run longer, use the
+inbound pump, which runs handlers off the poll loop.
 
 ### Standalone Registration
 ```csharp
@@ -202,6 +275,25 @@ services.Configure<KafkaOptions>(options =>
 #### Partition Assignment Strategy
 
 The consumer's partition assignment strategy is configurable via `options.Consumer.PartitionAssignmentStrategy` (type `Confluent.Kafka.PartitionAssignmentStrategy?`). It defaults to `CooperativeSticky`, which performs incremental rebalances so partitions that are not being reassigned keep consuming during a rebalance. The consumer commits offsets for partitions as they are revoked, so a cooperative rebalance does not lose committed progress. Set the value to `null` to defer to the broker/client default. This setting is ignored when the KIP-848 `consumer` group protocol is used, where assignment is performed server-side.
+
+### CloudEvents by default
+
+Every record the Kafka message bus publishes is a binary-mode CloudEvent under the CloudEvents Kafka
+protocol binding, with no registration: the serialized payload is the record value and the required
+attributes are headers — `ce_specversion` (`1.0`), `ce_id` (the message id), `ce_type` (the declared
+`[MessageName]`, or the CLR type's full name when none is declared), `ce_source` (the topic) and `ce_time`.
+Any CloudEvents-aware consumer can type and deduplicate these records, and this framework's own Kafka
+receiver decodes them. The path uses no reflection.
+
+To publish the plain record instead (key, payload and an optional `traceparent` header), opt out for the
+named transport:
+
+```csharp
+services.Configure<KafkaOptions>("kafka", options => options.PublishCloudEventAttributes = false);
+```
+
+Registering CloudEvents for Kafka (below) replaces the default with the full envelope mapping in structured
+or binary mode.
 
 ### CloudEvents Options
 Configure CloudEvents via `ConfigureCloudEvents()` on the transport builder for delivery guarantees, partitioning, and topic creation:

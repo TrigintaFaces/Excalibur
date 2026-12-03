@@ -53,28 +53,46 @@ internal sealed partial class SoDPreventiveMiddleware(
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
 
-		var conflicts = await evaluator.EvaluateHypotheticalAsync(
-			grantCommand.UserId, grantCommand.Qualifier, grantCommand.GrantType, cancellationToken)
-			.ConfigureAwait(false);
-
-		if (conflicts.Count == 0)
+		IReadOnlyList<SoDConflict> blockingConflicts;
+		IReadOnlyList<SoDConflict> warnings;
+		try
 		{
-			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+			// The same decision the grant write makes (SoDEnforcingGrantStore): one evaluator, one severity rule.
+			(blockingConflicts, warnings) = await SoDGrantEnforcement.DecideAsync(
+				evaluator,
+				opts,
+				grantCommand.UserId,
+				[new SoDProposedGrant(
+					grantCommand.Qualifier,
+					grantCommand.GrantType,
+
+				// The AMBIENT tenant, and deliberately NOT TenantContextHolder.AmbientContext.TenantId,
+				// which never answers null: on a tenanted host with no scope established that would hand the
+				// evaluator the untenanted sentinel, and the proposed role would be expanded in the wrong
+				// partition -- missing conflicts while looking like it evaluated. Null here is honest, and
+				// the evaluator's documented fallback covers it. IGrantCommand carries no tenant of its own.
+				TenantContextHolder.Current)],
+				replacedGrantType: null,
+				cancellationToken).ConfigureAwait(false);
+		}
+		catch (InvalidOperationException declined)
+		{
+			// FAIL CLOSED. A PREVENTIVE control that could not evaluate must not let the grant through --
+			// that is precisely the outcome it exists to prevent. Refused cleanly, with the reason, rather
+			// than letting the exception escape as an unhandled fault: the caller gets something actionable
+			// and the grant does not happen.
+			LogSoDNotEvaluated(logger, grantCommand.UserId, grantCommand.Qualifier, declined.Message);
+
+			return MessageResult.Failed(
+				$"Separation of duties could not be evaluated for granting '{grantCommand.Qualifier}' to "
+				+ $"user '{grantCommand.UserId}', so the grant is refused rather than allowed unchecked. "
+				+ declined.Message);
 		}
 
-		// Check severity threshold
-		var blockingConflicts = new List<SoDConflict>();
-		foreach (var conflict in conflicts)
+		foreach (var conflict in warnings)
 		{
-			if (conflict.Severity >= opts.MinimumEnforcementSeverity)
-			{
-				blockingConflicts.Add(conflict);
-			}
-			else
-			{
-				LogSoDWarning(logger, conflict.PolicyId, grantCommand.UserId,
-					conflict.ConflictingItem1, conflict.ConflictingItem2);
-			}
+			LogSoDWarning(logger, conflict.PolicyId, grantCommand.UserId,
+				conflict.ConflictingItem1, conflict.ConflictingItem2);
 		}
 
 		if (blockingConflicts.Count > 0)
@@ -93,6 +111,10 @@ internal sealed partial class SoDPreventiveMiddleware(
 	[LoggerMessage(EventId = 3510, Level = LogLevel.Warning,
 		Message = "SoD warning: policy '{PolicyId}' detects conflict for user '{UserId}' between '{Item1}' and '{Item2}' (below enforcement threshold).")]
 	private static partial void LogSoDWarning(ILogger logger, string policyId, string userId, string item1, string item2);
+
+	[LoggerMessage(EventId = 3512, Level = LogLevel.Error,
+		Message = "SoD NOT EVALUATED for user '{UserId}' and '{Qualifier}': {Reason} The grant was refused.")]
+	private static partial void LogSoDNotEvaluated(ILogger logger, string userId, string qualifier, string reason);
 
 	[LoggerMessage(EventId = 3511, Level = LogLevel.Warning,
 		Message = "SoD BLOCKED: policy '{PolicyId}' prevents granting '{Qualifier}' to user '{UserId}'. {ConflictCount} conflict(s).")]

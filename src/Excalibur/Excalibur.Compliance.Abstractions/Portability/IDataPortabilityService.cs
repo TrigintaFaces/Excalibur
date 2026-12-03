@@ -99,27 +99,3 @@ public enum ExportStatus
 	/// </summary>
 	Expired = 3
 }
-
-/// <summary>
-/// Configuration options for data portability export.
-/// </summary>
-public sealed class DataPortabilityOptions
-{
-	/// <summary>
-	/// Gets or sets the directory where exports are stored.
-	/// Default: "exports".
-	/// </summary>
-	public string ExportDirectory { get; set; } = "exports";
-
-	/// <summary>
-	/// Gets or sets the maximum export size in bytes.
-	/// Default: 100 MB.
-	/// </summary>
-	public long MaxExportSize { get; set; } = 100 * 1024 * 1024;
-
-	/// <summary>
-	/// Gets or sets the retention period for exported data before automatic cleanup.
-	/// Default: 7 days.
-	/// </summary>
-	public TimeSpan RetentionPeriod { get; set; } = TimeSpan.FromDays(7);
-}

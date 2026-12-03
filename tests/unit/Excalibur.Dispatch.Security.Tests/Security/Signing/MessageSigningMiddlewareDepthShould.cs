@@ -3,7 +3,12 @@
 
 #pragma warning disable IL2026, IL3050 // Suppress for test - RequiresUnreferencedCode/RequiresDynamicCode
 
+using System.Globalization;
+
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Routing;
 using Excalibur.Security;
 
 using MsOptions = Microsoft.Extensions.Options.Options;
@@ -21,23 +26,24 @@ public sealed class MessageSigningMiddlewareDepthShould
 {
 	private readonly IMessageSigningService _signingService;
 	private readonly IDispatchMessage _message;
-	private readonly IMessageContext _context;
+	private readonly MessageContext _context;
 	private readonly IMessageResult _successResult;
 	private readonly IMessageResult _failedResult;
-	private readonly Dictionary<string, object> _contextItems;
+	private readonly IDictionary<string, object> _contextItems;
 
 	public MessageSigningMiddlewareDepthShould()
 	{
 		_signingService = A.Fake<IMessageSigningService>();
 		_message = A.Fake<IDispatchMessage>();
-		_context = A.Fake<IMessageContext>();
+		_context = new MessageContext();
 		_successResult = A.Fake<IMessageResult>();
 		_failedResult = A.Fake<IMessageResult>();
-		_contextItems = new Dictionary<string, object>(StringComparer.Ordinal);
+		_contextItems = _context.Items;
 
 		A.CallTo(() => _successResult.Succeeded).Returns(true);
 		A.CallTo(() => _failedResult.Succeeded).Returns(false);
-		A.CallTo(() => _context.Items).Returns(_contextItems);
+		// Routed to a transport, so a dispatch that is not marked inbound is one that leaves the process.
+		_context.GetOrCreateRoutingFeature().RoutingDecision = RoutingDecision.Success("rabbitmq", ["rabbitmq"]);
 	}
 
 	[Fact]
@@ -47,7 +53,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 		var options = new SigningOptions { Enabled = true, RequireValidSignature = false };
 		var sut = CreateMiddleware(options);
 
-		_contextItems["MessageDirection"] = "Incoming";
+		MarkInbound();
 		// No "MessageSignature" in items
 
 		DispatchRequestDelegate next = (_, _, _) => new ValueTask<IMessageResult>(_successResult);
@@ -68,7 +74,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 		var options = new SigningOptions { Enabled = true, RequireValidSignature = true };
 		var sut = CreateMiddleware(options);
 
-		_contextItems["MessageDirection"] = "Incoming";
+		MarkInbound();
 		// No "MessageSignature" in items
 
 		DispatchRequestDelegate next = (_, _, _) => new ValueTask<IMessageResult>(_successResult);
@@ -118,7 +124,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 		};
 		var sut = CreateMiddleware(options);
 
-		_contextItems["TenantId"] = "tenant-abc";
+		_context.GetOrCreateIdentityFeature().TenantId = "tenant-abc";
 
 		SigningContext? capturedContext = null;
 		A.CallTo(() => _signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -137,7 +143,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 	}
 
 	[Fact]
-	public async Task ExtractKeyId_FromContext()
+	public async Task IgnoreAKeyIdCarriedByTheContext()
 	{
 		// Arrange
 		var options = new SigningOptions
@@ -159,9 +165,9 @@ public sealed class MessageSigningMiddlewareDepthShould
 		// Act
 		await sut.InvokeAsync(_message, _context, next, CancellationToken.None);
 
-		// Assert — should use context key ID over default
+		// Assert — the key is the configured one; a value on the context never selects it
 		capturedContext.ShouldNotBeNull();
-		capturedContext!.KeyId.ShouldBe("custom-key-123");
+		capturedContext!.KeyId.ShouldBe("default-key");
 	}
 
 	[Fact]
@@ -191,7 +197,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 	}
 
 	[Fact]
-	public async Task ExtractPurpose_FromContext()
+	public async Task IgnoreAPurposeCarriedByTheContext()
 	{
 		// Arrange
 		var sut = CreateMiddleware(new SigningOptions { Enabled = true });
@@ -210,13 +216,13 @@ public sealed class MessageSigningMiddlewareDepthShould
 
 		// Assert
 		capturedContext.ShouldNotBeNull();
-		capturedContext!.Purpose.ShouldBe("data-integrity");
+		capturedContext!.Purpose.ShouldBeNull();
 	}
 
 	[Fact]
-	public async Task SkipSigning_WhenOutgoingResultFailed()
+	public async Task SignBeforeTheTransportSends_WhateverItsOutcome()
 	{
-		// Arrange — outgoing message, but next delegate returns failed result
+		// Arrange — outgoing message; the transport (next) then fails
 		var sut = CreateMiddleware(new SigningOptions { Enabled = true });
 
 		DispatchRequestDelegate next = (_, _, _) => new ValueTask<IMessageResult>(_failedResult);
@@ -224,14 +230,14 @@ public sealed class MessageSigningMiddlewareDepthShould
 		// Act
 		var result = await sut.InvokeAsync(_message, _context, next, CancellationToken.None);
 
-		// Assert — signing not called because result was not successful
+		// Assert — the signature was produced before the send, which is the only time it can reach the wire
 		result.Succeeded.ShouldBeFalse();
 		A.CallTo(() => _signingService.SignMessageAsync(
-			A<string>._, A<SigningContext>._, A<CancellationToken>._)).MustNotHaveHappened();
+			A<string>._, A<SigningContext>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
 	[Fact]
-	public async Task VerifyIncoming_WithAlgorithmFromContext()
+	public async Task VerifyIncoming_WithTheReceiversAlgorithm_NotTheMessages()
 	{
 		// Arrange — incoming + signature + algorithm stored in context
 		var options = new SigningOptions
@@ -242,7 +248,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 		};
 		var sut = CreateMiddleware(options);
 
-		_contextItems["MessageDirection"] = "Incoming";
+		MarkInbound();
 		_contextItems["MessageSignature"] = "sig-value";
 		_contextItems["SignatureAlgorithm"] = "HMACSHA512";
 
@@ -256,9 +262,9 @@ public sealed class MessageSigningMiddlewareDepthShould
 		// Act
 		await sut.InvokeAsync(_message, _context, next, CancellationToken.None);
 
-		// Assert — algorithm from context overrides default
+		// Assert — the algorithm the sender claims is ignored; the receiver's configuration decides
 		capturedContext.ShouldNotBeNull();
-		capturedContext!.Algorithm.ShouldBe(SigningAlgorithm.HMACSHA512);
+		capturedContext!.Algorithm.ShouldBe(SigningAlgorithm.HMACSHA256);
 	}
 
 	[Fact]
@@ -286,7 +292,7 @@ public sealed class MessageSigningMiddlewareDepthShould
 		var options = new SigningOptions { Enabled = true, RequireValidSignature = true };
 		var sut = CreateMiddleware(options);
 
-		_contextItems["MessageDirection"] = "Incoming";
+		MarkInbound();
 		_contextItems["MessageSignature"] = "bad-sig";
 
 		A.CallTo(() => _signingService.VerifySignatureAsync(A<string>._, A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -302,15 +308,10 @@ public sealed class MessageSigningMiddlewareDepthShould
 	}
 
 	[Fact]
-	public async Task SetIncludeTimestamp_FromOptions()
+	public async Task AlwaysTimestampTheSignature()
 	{
-		// Arrange
-		var options = new SigningOptions
-		{
-			Enabled = true,
-			IncludeTimestampByDefault = true,
-		};
-		var sut = CreateMiddleware(options);
+		// Arrange — the timestamp is what the replay window is measured against, so it is not optional
+		var sut = CreateMiddleware(new SigningOptions { Enabled = true });
 
 		SigningContext? capturedContext = null;
 		A.CallTo(() => _signingService.SignMessageAsync(A<string>._, A<SigningContext>._, A<CancellationToken>._))
@@ -325,6 +326,13 @@ public sealed class MessageSigningMiddlewareDepthShould
 		// Assert
 		capturedContext.ShouldNotBeNull();
 		capturedContext!.IncludeTimestamp.ShouldBeTrue();
+	}
+
+	private void MarkInbound()
+	{
+		_context.SetMessageDirection(MessageDirection.Inbound);
+		_contextItems["SignedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+		_contextItems["SignatureNonce"] = "nonce";
 	}
 
 	private MessageSigningMiddleware CreateMiddleware(SigningOptions? options = null)

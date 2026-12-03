@@ -156,6 +156,16 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 ```
 
 Per-aggregate options use named `IOptionsMonitor<AutoSnapshotOptions>` keyed by aggregate type name.
+Global settings apply to every aggregate. Per-aggregate settings run after global settings in either
+registration order; properties left untouched inherit their global values. An explicit `null` assignment
+in a per-aggregate delegate disables that threshold. Both delegate and configuration overloads validate
+configured thresholds at host startup, including per-aggregate-only registrations.
+
+Configuration overloads use generated binding in the event-sourcing package. On a global configuration
+reload, cached aggregate settings are invalidated and refreshed on their next lookup. Existing callers
+may finish using previously obtained settings. Default-name and explicitly named configuration sources
+retain their options-change notifications; a global reload does not emit a notification for every
+arbitrary aggregate name. Configuration cannot supply a `CustomPolicy` delegate; configure it in code.
 
 ### Custom Policy
 
@@ -168,19 +178,26 @@ public sealed record SnapshotDecisionContext(
     long CurrentVersion,
     long? LastSnapshotVersion,       // null if never snapshotted
     DateTimeOffset? LastSnapshotTimestamp, // null if never snapshotted
-    int EventsSinceSnapshot);
+    long EventsSinceSnapshot);
 ```
 
 ### How It Works
 
 1. After `SaveAsync` commits events and runs the post-commit notification handlers, the repository evaluates the auto-snapshot policy.
 2. If any threshold is met, `aggregate.CreateSnapshot()` is called and the snapshot is saved.
-3. If the snapshot save fails, the error is logged at `Warning` level but **does not propagate** -- the original save already succeeded.
+3. Snapshot option retrieval, strategy/custom-policy evaluation, creation and persistence are best-effort after commit. Failures are reported at `Warning` level when the diagnostic sink is available; they do not replace the successful `SaveResult` or its session token. Cancellation during this optional work also leaves the committed result intact.
 4. Aggregates at version 1 (just created) are never auto-snapshotted.
+
+`EventsSinceSnapshot` is a `long`, matching aggregate versions. Custom policies receive the actual count even above `Int32.MaxValue`; keep calculations as `long` rather than narrowing them to `int`. A failed snapshot can be retried on a later save without submitting the committed command again.
 
 ### Observability
 
 Auto-snapshot operations emit OpenTelemetry-compatible metrics via the `Excalibur.EventSourcing.AutoSnapshot` Meter:
+
+Metric listeners are isolated from snapshot execution. A throwing listener does not prevent policy
+evaluation, turn a successfully persisted snapshot into a failed attempt, or suppress the warning
+about an actual snapshot failure. The committed event save and its session token remain successful.
+If a diagnostic sink fails, that sink may miss the measurement or warning; persistence is unaffected.
 
 | Metric | Type | Description |
 |--------|------|-------------|
@@ -222,6 +239,7 @@ public record OrderLineState(
 The `ISnapshot` interface uses `ReadOnlyMemory<byte> Data` for serialized state, ensuring immutability. Use the built-in `Snapshot` record:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; }
@@ -322,7 +340,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
         var result = await _eventStore.AppendAsync(
             aggregate.Id,
             aggregate.AggregateType,
-            uncommittedEvents,
+            _encoder.Encode(uncommittedEvents, aggregate.Id, aggregate.AggregateType),
             aggregate.Version - uncommittedEvents.Count,
             ct);
 
@@ -665,3 +683,4 @@ services.AddSingleton<ISnapshotStore, InMemorySnapshotStore>();
 - [Snapshot Setup](../configuration/snapshot-setup.md) — Step-by-step configuration guide for snapshot providers
 - [Caching](../performance/caching.md) — Complementary caching strategies for read-model performance
 - [Event Store Providers](./providers.md) — Provider-specific snapshot store implementations
+

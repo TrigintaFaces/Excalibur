@@ -148,14 +148,16 @@ public sealed class RabbitMQTransportBuilderShould : UnitTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		services.AddLogging();
-		services.AddSingleton(A.Fake<IChannel>());
+		// Keyed, not unkeyed: the subscriber resolves "<name>:subscriber-qos" for its own prefetch channel,
+		// so an unkeyed fake is never consulted and the arm would fail on a live broker connection.
+		services.AddKeyedSingleton<IChannel>("test:subscriber-qos", A.Fake<IChannel>());
 
 		// Act
 		_ = services.AddRabbitMQTransport("test", rmq =>
 		{
 			// A valid connection string is now required: options validation is eager at resolution
 			// (ValidateOnStart wired with the ingress payload-guard option).
-			_ = rmq.ConnectionString("amqp://appuser:S3cretPw0rd@localhost:5672/");
+			_ = rmq.ConnectionString("amqps://appuser:S3cretPw0rd@localhost:5672/");
 			_ = rmq.ConfigureQueue(queue =>
 			{
 				_ = queue.Name("queue-a").PrefetchCount(42);

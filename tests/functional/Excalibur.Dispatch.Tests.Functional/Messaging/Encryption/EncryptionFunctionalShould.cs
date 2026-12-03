@@ -101,22 +101,25 @@ public sealed class EncryptionFunctionalShould
 
 		public string CapturedPayload { get; private set; } = string.Empty;
 
-		public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Capture(serializer.SerializeObject(action, action.GetType()));
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
-		public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Capture(serializer.SerializeObject(evt, evt.GetType()));
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
-		public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+		public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Capture(serializer.SerializeObject(doc, doc.GetType()));
-			return Task.CompletedTask;
+			await Task.CompletedTask.ConfigureAwait(false);
+			return MessageResult.Success();
 		}
 
 		private void Capture(byte[] bytes)

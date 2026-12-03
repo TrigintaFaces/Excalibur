@@ -33,6 +33,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         RuntimeFeature.IsDynamicCodeSupported.ShouldBeTrue("this is the ordinary JIT legacy-functionality control, not a simulated Native test");
         var services = new ServiceCollection();
         services.AddWorkflows();
+        services.RetryEngineErrorsImmediately();
         using var provider = services.BuildServiceProvider();
         var options = Prepared(provider);
         var payload = new EchoPayload("legacy-\u03bb", 9001);
@@ -50,6 +51,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         services.AddSingleton(A.Fake<IEventStore>());
         services.AddSingleton(A.Fake<IEventSerializer>());
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         using var provider = services.BuildServiceProvider();
         using var first = provider.CreateScope();
         using var second = provider.CreateScope();
@@ -71,6 +73,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         var services = new ServiceCollection();
         if (legacyFirst) services.AddWorkflows();
         services.AddWorkflows(UnrelatedJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         if (!legacyFirst) services.AddWorkflows();
         using var provider = services.BuildServiceProvider();
         var error = Should.Throw<NotSupportedException>(() => WorkflowPayloadSerializer.Serialize(new EchoPayload("not-registered", 1), Prepared(provider)));
@@ -82,7 +85,9 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     {
         var services = new ServiceCollection();
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         services.Count(descriptor => descriptor.ServiceType == typeof(WorkflowPreparedPayloadOptions)).ShouldBe(1);
         services.Count(descriptor => descriptor.ServiceType == typeof(WorkflowPayloadSelection)).ShouldBe(1);
         using var provider = services.BuildServiceProvider();
@@ -94,6 +99,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     {
         var services = new ServiceCollection();
         services.AddWorkflows(UnrelatedJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         Should.Throw<InvalidOperationException>(() => services.AddWorkflows(PayloadJsonContext.Default));
         using var provider = services.BuildServiceProvider();
         Should.Throw<NotSupportedException>(() => WorkflowPayloadSerializer.Serialize(new EchoPayload("missing", 1), Prepared(provider)));
@@ -107,6 +113,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         var services = new ServiceCollection();
         if (configureFirst) services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = PayloadJsonContext.Default);
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         if (!configureFirst) services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = PayloadJsonContext.Default);
         using var provider = services.BuildServiceProvider();
         WorkflowPayloadSerializer.Serialize(new EchoPayload("same-options", 2), Prepared(provider)).ShouldContain("same-options");
@@ -120,6 +127,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         var services = new ServiceCollection();
         if (configureFirst) services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = PayloadJsonContext.Default);
         services.AddWorkflows(UnrelatedJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         if (!configureFirst) services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = PayloadJsonContext.Default);
         using var provider = services.BuildServiceProvider();
         var error = Should.Throw<InvalidOperationException>(() => Prepared(provider));
@@ -131,6 +139,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     {
         var services = new ServiceCollection();
         services.AddWorkflows();
+        services.RetryEngineErrorsImmediately();
         services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = PayloadJsonContext.Default);
         services.Configure<WorkflowOptions>(options => options.PayloadTypeInfoResolver = UnrelatedJsonContext.Default);
         using var provider = services.BuildServiceProvider();
@@ -142,8 +151,10 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     {
         var services = new ServiceCollection();
         services.AddWorkflows();
+        services.RetryEngineErrorsImmediately();
         using var first = services.BuildServiceProvider(); // Deliberately do not resolve its payload options yet.
         services.AddWorkflows(UnrelatedJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         using var second = services.BuildServiceProvider();
         WorkflowPayloadSerializer.Serialize(new EchoPayload("first-provider", 4), Prepared(first)).ShouldContain("first-provider");
         Should.Throw<NotSupportedException>(() => WorkflowPayloadSerializer.Serialize(new EchoPayload("second-provider", 4), Prepared(second)));
@@ -155,6 +166,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     {
         var services = new ServiceCollection();
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         services.Configure<WorkflowOptions>(options =>
         {
             options.MaxReplayEvents = 31;
@@ -171,9 +183,13 @@ public sealed class WorkflowPreparedPayloadOptionsShould
     public async Task SerializeExplicitMetadataSignalPayloadIntoTheRealInbox()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(A.Fake<IEventStore>());
+
+        // A real journal: a signal is refused for a terminal instance, so delivery reads the journal head.
+        services.AddInMemoryEventStore();
+        services.AddSingleton<IEventStore>(sp => sp.GetRequiredKeyedService<IEventStore>("inmemory"));
         services.AddSingleton(A.Fake<IEventSerializer>());
         services.AddWorkflows(PayloadJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();
@@ -191,6 +207,7 @@ public sealed class WorkflowPreparedPayloadOptionsShould
         services.AddSingleton(A.Fake<IEventStore>());
         services.AddSingleton(A.Fake<IEventSerializer>());
         services.AddWorkflows(UnrelatedJsonContext.Default);
+        services.RetryEngineErrorsImmediately();
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var executor = scope.ServiceProvider.GetRequiredService<IWorkflowExecutor>();

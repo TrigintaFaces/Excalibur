@@ -205,10 +205,10 @@ public sealed class AuditLoggingCoverageGapShould
 		AuditQuery? capturedQuery = null;
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
 			.Invokes((AuditQuery q, CancellationToken _) => capturedQuery = q)
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+			.Returns(Task.FromResult(AuditPage.Empty));
 
 		// Act
-		var results = await sut.QueryAsync(query, CancellationToken.None);
+		var results = (await sut.QueryAsync(query, CancellationToken.None)).Records;
 
 		// Assert - intersection should be empty (no security types in the request)
 		capturedQuery.ShouldNotBeNull();
@@ -329,10 +329,10 @@ public sealed class AuditLoggingCoverageGapShould
 		var sut = new RbacAuditStore(innerStore, TestScopeFactory.For(roleProvider, A.Fake<global::Excalibur.Compliance.IAuditLogger>()), logger);
 
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>([]));
+			.Returns(Task.FromResult(AuditPage.Empty));
 
 		// Act - should not throw even without meta logger
-		var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert
 		results.ShouldNotBeNull();
@@ -434,12 +434,12 @@ public sealed class AuditLoggingCoverageGapShould
 		};
 
 		A.CallTo(() => innerStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(Task.FromResult<IReadOnlyList<AuditEvent>>(events));
+			.Returns(Task.FromResult(new AuditPage(events, null)));
 		A.CallTo(() => metaLogger.LogAsync(A<AuditEvent>._, A<CancellationToken>._))
 			.ThrowsAsync(new InvalidOperationException("Meta audit DB down"));
 
 		// Act - should not throw despite meta logger failure
-		var results = await sut.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await sut.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert - main operation succeeds
 		results.Count.ShouldBe(1);
@@ -759,7 +759,7 @@ public sealed class AuditLoggingCoverageGapShould
 		}, CancellationToken.None);
 
 		// Act - specific query matching only t-evt-1
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			ActorId = "user-1",
 			EventTypes = [AuditEventType.Authentication],
@@ -772,7 +772,7 @@ public sealed class AuditLoggingCoverageGapShould
 			StartDate = timestamp.AddHours(-1),
 			EndDate = timestamp.AddHours(1),
 			Action = "Login"
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -863,8 +863,8 @@ public sealed class AuditLoggingCoverageGapShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken = default)
 			=> Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
-			=> Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+			=> Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken = default)
 			=> Task.FromResult(0L);

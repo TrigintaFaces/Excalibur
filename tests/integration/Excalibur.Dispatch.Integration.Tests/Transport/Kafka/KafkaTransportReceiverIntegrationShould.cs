@@ -214,39 +214,62 @@ public sealed class KafkaTransportReceiverIntegrationShould
 	}
 
 	[Fact]
-	public async Task RejectMessage_WithoutRequeue_CommitsOffset()
+	public async Task RejectMessage_WithoutRequeue_AndNoDeadLetterDestination_RefusesAndKeepsTheRecordOwed()
 	{
 		EnsureKafkaAvailable();
 
-		// Arrange
-		var topic = $"test-reject-{Guid.NewGuid():N}";
-		var groupId = $"test-group-reject-{Guid.NewGuid():N}";
+		var topic = $"test-reject-refused-{Guid.NewGuid():N}";
+		await ProduceRejectCandidateAsync(topic);
+		var consumer = BuildConsumer(topic, $"test-group-reject-{Guid.NewGuid():N}");
+		await using var receiver = new KafkaTransportReceiver(consumer, topic, NullLogger<KafkaTransportReceiver>.Instance);
 
-		using (var producer = BuildProducer())
-		{
-			await producer.ProduceAsync(topic, new Message<string, byte[]>
-			{
-				Key = "reject-key",
-				Value = Encoding.UTF8.GetBytes("reject-payload"),
-				Headers = new Headers { { "message-id", Encoding.UTF8.GetBytes("reject-msg-1") } },
-			}).ConfigureAwait(false);
-			producer.Flush(TimeSpan.FromSeconds(5));
-		}
-
-		var consumer = BuildConsumer(topic, groupId);
-		await using var receiver = CreateReceiver(consumer, topic);
-
-		// Poll until we receive the message
 		var received = await ReceiveWithRetryAsync(receiver, 1, ReceiveTimeout).ConfigureAwait(false);
 		received.Count.ShouldBe(1);
 
-		// Act - reject without requeue (commits offset to skip the message)
-		await receiver.RejectAsync(received[0], "test rejection", requeue: false, CancellationToken.None)
-			.ConfigureAwait(false);
+		// With nowhere to copy it, committing past the record would lose it, so the reject is refused.
+		_ = await Should.ThrowAsync<TransportSettlementException>(
+			() => receiver.RejectAsync(received[0], "test rejection", requeue: false, CancellationToken.None));
 
-		// Assert - the message should not be redelivered
+		// LIVENESS: the record is still owed and can still be settled.
+		await receiver.AcknowledgeAsync(received[0], CancellationToken.None).ConfigureAwait(false);
+	}
+
+	[Fact]
+	public async Task RejectMessage_WithoutRequeue_WithADeadLetterDestination_CopiesItAndCommitsPastIt()
+	{
+		EnsureKafkaAvailable();
+
+		var topic = $"test-reject-{Guid.NewGuid():N}";
+		await ProduceRejectCandidateAsync(topic);
+		var deadLetter = A.Fake<IDeadLetterQueueManager>();
+		_ = A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, A<string>._, A<Exception?>._, A<CancellationToken>._))
+			.Returns(Task.FromResult("dlq-1"));
+		var consumer = BuildConsumer(topic, $"test-group-reject-{Guid.NewGuid():N}");
+		await using var receiver = new KafkaTransportReceiver(
+			consumer, topic, NullLogger<KafkaTransportReceiver>.Instance,
+			poison: new KafkaPoisonRecordRouter(deadLetter, meter: null, topic, NullLogger.Instance));
+
+		var received = await ReceiveWithRetryAsync(receiver, 1, ReceiveTimeout).ConfigureAwait(false);
+		received.Count.ShouldBe(1);
+
+		await receiver.RejectAsync(received[0], "test rejection", requeue: false, CancellationToken.None).ConfigureAwait(false);
+
+		A.CallTo(() => deadLetter.MoveToDeadLetterAsync(A<TransportMessage>._, "test rejection", A<Exception?>._, A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
 		var secondReceive = await receiver.ReceiveAsync(1, CancellationToken.None).ConfigureAwait(false);
-		secondReceive.Count.ShouldBe(0);
+		secondReceive.Count.ShouldBe(0, "a record copied to the dead-letter destination is settled and not redelivered");
+	}
+
+	private async Task ProduceRejectCandidateAsync(string topic)
+	{
+		using var producer = BuildProducer();
+		_ = await producer.ProduceAsync(topic, new Message<string, byte[]>
+		{
+			Key = "reject-key",
+			Value = Encoding.UTF8.GetBytes("reject-payload"),
+			Headers = new Headers { { "message-id", Encoding.UTF8.GetBytes("reject-msg-1") } },
+		}).ConfigureAwait(false);
+		_ = producer.Flush(TimeSpan.FromSeconds(5));
 	}
 
 	[Fact]

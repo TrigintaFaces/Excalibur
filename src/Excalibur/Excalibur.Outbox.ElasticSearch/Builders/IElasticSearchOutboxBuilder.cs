@@ -30,14 +30,18 @@ public interface IElasticSearchOutboxBuilder
 	/// <summary>Binds options from an <see cref="Microsoft.Extensions.Configuration.IConfiguration"/> section.</summary>
 	IElasticSearchOutboxBuilder BindConfiguration(string sectionPath);
 
-    /// <summary>Supplies application metadata for framework-owned clients.</summary>
-    /// <param name="resolver">Generated metadata for custom headers or other source documents.</param>
+    /// <summary>
+    /// Supplies JSON metadata for the application types placed in message headers, for a trimmed or Native AOT host.
+    /// </summary>
+    /// <param name="resolver">Generated metadata covering every application type used as a header value.</param>
     /// <returns>The builder for chaining.</returns>
     /// <remarks>
-    /// The framework always includes its persisted document metadata. There is no implicit reflection
-    /// fallback. Managed applications can explicitly supply a reflection resolver for arbitrary objects.
-    /// This setting does not replace the serializer of a borrowed <see cref="ElasticsearchClient"/>;
-    /// configure that client with <see cref="ElasticsearchOutboxSerializer"/> when constructing it.
+    /// Sets <see cref="ElasticsearchOutboxOptions.HeaderTypeInfoResolver"/>. The store serializes its own
+    /// document, so the metadata applies whichever way the <see cref="ElasticsearchClient"/> was obtained,
+    /// including one supplied through <see cref="Client"/> or <see cref="ClientFactory"/>; no client's source
+    /// serializer is replaced or used. Where reflection-based serialization is available the metadata is not
+    /// consulted. Where it is not, a header value of a type the metadata does not cover is refused with a
+    /// <see cref="NotSupportedException"/> naming the type, and nothing is stored.
     /// </remarks>
     IElasticSearchOutboxBuilder SourceSerializer(IJsonTypeInfoResolver resolver);
 

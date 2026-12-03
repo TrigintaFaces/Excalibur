@@ -14,8 +14,6 @@ public sealed class BatchProcessingMetrics : IDisposable
 {
 	private static readonly KeyValuePair<string, object?>[] EmptyTagList = [];
 
-	private readonly Meter _meter;
-
 	/// <summary>
 	/// Counters.
 	/// </summary>
@@ -32,83 +30,66 @@ public sealed class BatchProcessingMetrics : IDisposable
 	private readonly Histogram<double> _batchDurationHistogram;
 	private readonly Histogram<double> _throughputHistogram;
 
-	// Gauges — the meter internally holds references to the measurement callbacks;
-	// these fields prevent the ObservableGauge instances from being collected.
-	[SuppressMessage("CodeQuality", "IDE0052:Remove unread private members",
-		Justification = "ObservableGauge instances must be kept alive so the meter's measurement callbacks remain rooted.")]
-	private readonly ObservableGauge<int> _currentBatchSizeGauge;
+	// Synchronous gauges: the meter is the factory's and is shared by every instance with this name, so a
+	// callback-based gauge would root each instance on it for the container's lifetime.
+	private readonly Gauge<int> _currentBatchSizeGauge;
+	private readonly Gauge<double> _successRateGauge;
 
-	[SuppressMessage("CodeQuality", "IDE0052:Remove unread private members",
-		Justification = "ObservableGauge instances must be kept alive so the meter's measurement callbacks remain rooted.")]
-	private readonly ObservableGauge<double> _successRateGauge;
-
-	private int _currentBatchSize;
-	private double _currentSuccessRate;
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="BatchProcessingMetrics" /> class.
-	/// </summary>
-	/// <param name="meterName"> The name for the metrics meter. </param>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by this class and disposed in Dispose()")]
-	public BatchProcessingMetrics(string meterName)
-		: this(meterFactory: null, meterName)
-	{
-	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="BatchProcessingMetrics" /> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed meter lifecycle. If null, creates an unmanaged meter. </param>
+	/// <param name="meterFactory"> The container's meter factory, which owns and disposes the meter. </param>
 	/// <param name="meterName"> The name for the metrics meter. </param>
 	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by IMeterFactory or this class and disposed in Dispose()")]
-	public BatchProcessingMetrics(IMeterFactory? meterFactory, string meterName)
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+	public BatchProcessingMetrics(IMeterFactory meterFactory, string meterName)
 	{
-		_meter = meterFactory?.Create(meterName) ?? new Meter(meterName, "1.0.0");
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		ArgumentException.ThrowIfNullOrWhiteSpace(meterName);
+
+		var meter = meterFactory.Create(meterName, "1.0.0");
 
 		// Initialize counters
-		_messagesProcessedCounter = _meter.CreateCounter<long>(
+		_messagesProcessedCounter = meter.CreateCounter<long>(
 			"dispatch.batch.messages.processed",
 			"{messages}",
 			"Total number of messages processed in batches");
 
-		_batchesProcessedCounter = _meter.CreateCounter<long>(
+		_batchesProcessedCounter = meter.CreateCounter<long>(
 			"dispatch.batch.batches.processed",
 			"{batches}",
 			"Total number of batches processed");
 
-		_failedMessagesCounter = _meter.CreateCounter<long>(
+		_failedMessagesCounter = meter.CreateCounter<long>(
 			"dispatch.batch.messages.failed",
 			"{messages}",
 			"Total number of messages that failed processing");
 
 		// Initialize histograms
-		_batchSizeHistogram = _meter.CreateHistogram<double>(
+		_batchSizeHistogram = meter.CreateHistogram<double>(
 			"dispatch.batch.size",
 			"{messages}",
 			"Distribution of batch sizes");
 
-		_batchDurationHistogram = _meter.CreateHistogram<double>(
+		_batchDurationHistogram = meter.CreateHistogram<double>(
 			"dispatch.batch.processing.duration",
 			"s",
 			"Time taken to process batches");
 
-		_throughputHistogram = _meter.CreateHistogram<double>(
+		_throughputHistogram = meter.CreateHistogram<double>(
 			"dispatch.batch.throughput",
 			"messages/second",
 			"Messages processed per second");
 
 		// Initialize gauges
-		_currentBatchSizeGauge = _meter.CreateObservableGauge(
+		_currentBatchSizeGauge = meter.CreateGauge<int>(
 			"dispatch.batch.current_size",
-			() => _currentBatchSize,
 			"{messages}",
 			"Current batch size being used");
 
-		_successRateGauge = _meter.CreateObservableGauge(
+		_successRateGauge = meter.CreateGauge<double>(
 			"dispatch.batch.success_rate",
-			() => _currentSuccessRate,
 			"1",
 			"Current success rate for batch processing");
 	}
@@ -138,10 +119,9 @@ public sealed class BatchProcessingMetrics : IDisposable
 		_batchDurationHistogram.Record(duration.TotalSeconds, tagList);
 		_throughputHistogram.Record(throughput, tagList);
 
-		// Update current values for gauges
-		_currentBatchSize = batchSize;
-		_currentSuccessRate = successRate;
-
+		// Update gauges
+		_currentBatchSizeGauge.Record(batchSize, tagList);
+		_successRateGauge.Record(successRate, tagList);
 	}
 
 	/// <summary>
@@ -155,9 +135,15 @@ public sealed class BatchProcessingMetrics : IDisposable
 	}
 
 	/// <summary>
-	/// Disposes of the metrics resources.
+	/// Releases the metrics resources.
 	/// </summary>
-	public void Dispose() => _meter?.Dispose();
+	/// <remarks>
+	/// The meter belongs to the <see cref="IMeterFactory"/>, which hands the same meter to every instance with this
+	/// name and disposes it with the container, so it is deliberately not disposed here.
+	/// </remarks>
+	public void Dispose()
+	{
+	}
 
 	private static KeyValuePair<string, object?>[] CreateTagList(Dictionary<string, object?>? tags)
 	{

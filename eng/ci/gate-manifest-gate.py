@@ -137,6 +137,80 @@ def read_floor(path):
     return None, "empty"
 
 
+
+def ci_reachable(repo=None):
+    """Scripts a GitHub Actions workflow can actually reach, by transitive closure.
+
+    A row claiming runs_in: ci is making a REACHABILITY claim, and reachability is not the same as being
+    named in a workflow: a workflow invokes harness-gates-ci.sh, which in turn invokes the per-gate .test.sh
+    locks. Checking only direct references would therefore report every transitively-invoked lock as
+    unreachable -- a gate that is wrong about most of its population is worse than no gate.
+
+    So: seed from the scripts the workflows name, then repeatedly add any script referenced by a script
+    already in the set, until it stops growing. Matching is on BASENAME because invocations are written
+    with varying prefixes (eng/ci/x.sh, ./eng/ci/x.sh, bash eng/ci/x.sh, $REPO/eng/ci/x.sh).
+    """
+    repo_root = repo or REPO_ROOT
+    workflows = os.path.join(repo_root, ".github", "workflows")
+    basenames = {}
+    for dirpath, _dirs, files in os.walk(os.path.join(repo_root, "eng")):
+        for fn in files:
+            if fn.endswith((".sh", ".py", ".ps1")):
+                basenames.setdefault(fn, os.path.relpath(os.path.join(dirpath, fn),
+                                                         repo_root).replace(os.sep, "/"))
+
+    def names_in(path):
+        """Basenames this file INVOKES. Comment lines are stripped first.
+
+        An invocation is executable text, not prose. Shell, Python and YAML all comment with #, which is
+        why one rule covers the three kinds of file walked here.
+
+        AND THIS GATE MUST NOT NAME A SCRIPT IN ITS OWN PROSE, which is not a style preference. Measured
+        while building this check: naming an example script in a comment here put that script into the
+        reachable set, because this gate is itself wired -- so the sentence documenting the defect
+        concealed it. Docstrings are not comment lines and are not stripped, so the only safe rule is to
+        describe the class and never write a filename. Any example belongs in the bead, not here.
+        """
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            return set()
+        code = chr(10).join(ln for ln in lines if not ln.lstrip().startswith("#"))
+        return {bn for bn in basenames if bn in code}
+
+    reached = set()
+    frontier = set()
+    if os.path.isdir(workflows):
+        for dirpath, _dirs, files in os.walk(workflows):
+            for fn in files:
+                if fn.endswith((".yml", ".yaml")):
+                    frontier |= names_in(os.path.join(dirpath, fn))
+
+    # A TEST IS NOT A CALLER, and this is the distinction the whole check turns on. A tool's own
+    # self-test or harness lock names the tool in order to exercise it, so following that edge reports
+    # the tool as CI-wired on the strength of its own test -- "a wired lock on an unwired tool", which
+    # is precisely the state this check exists to detect. Measured while building it: following test
+    # edges put premise-triage.sh in the reachable set via premise-triage.test.sh, so the check would
+    # have missed the very row that prompted it. Tests may be REACHED; they do not CONFER reach.
+    def confers_reach(basename):
+        return not (basename.endswith((".test.sh", ".test.py", ".test.ps1"))
+                    or "harness-lock" in basename
+                    or "self-test" in basename)
+
+    while frontier:
+        reached |= frontier
+        nxt = set()
+        for bn in frontier:
+            if not confers_reach(bn):
+                continue
+            rel = basenames.get(bn)
+            if rel:
+                nxt |= names_in(os.path.join(repo_root, rel))
+        frontier = nxt - reached
+
+    return {basenames[bn] for bn in reached if bn in basenames}
+
 def check(manifest_path=MANIFEST, floor_path=UNREVIEWED_FLOOR, repo=None, quiet=False):
     entries, err = parse_manifest(manifest_path)
     if err:
@@ -189,6 +263,22 @@ def check(manifest_path=MANIFEST, floor_path=UNREVIEWED_FLOOR, repo=None, quiet=
 
     bad_kind = [e for e in entries if e.get("kind") not in KINDS]
     bad_runs = [e for e in entries if e.get("runs_in") not in RUNS_IN]
+
+    # THE SHAPE OF runs_in WAS CHECKED AND ITS TRUTH WAS NOT, so a row could claim ci for a script no
+    # workflow can reach while this gate printed "0 bad runs_in". The predicate a check tests is a claim
+    # in its own right, and this one was "is the value legal" when the question was "is the value true".
+    # Two rows were carrying an untrue ci claim when this was added; one of them was made to look true by
+    # its own wired self-test. No filename appears in this file by design -- see names_in.
+    reachable = ci_reachable(repo)
+    # A CHECK THAT CANNOT MEASURE MUST NOT CONCLUDE. An empty reachable set means no workflow was found
+    # at all -- which is true of the self-test's synthetic trees, and would also be true of a checkout
+    # with .github absent. Firing then would report every ci row as untrue on the strength of having
+    # looked nowhere, which is a negative result with no positive control. The non-empty set IS the
+    # control: it is only trustworthy as evidence of ABSENCE once it has demonstrated some PRESENCE.
+    lying_runs = [e for e in entries
+                  if reachable
+                  and "ci" in str(e.get("runs_in", "")).split("+")
+                  and e.get("path") not in reachable]
     unreviewed = [e for e in entries if e.get("kind") == "UNREVIEWED"]
 
     floor, ferr = read_floor(floor_path)
@@ -229,6 +319,13 @@ def check(manifest_path=MANIFEST, floor_path=UNREVIEWED_FLOOR, repo=None, quiet=
             for e in bad_runs[:20]:
                 print("  {} :: runs_in={!r}".format(e.get("path"), e.get("runs_in")),
                       file=sys.stderr)
+        if lying_runs:
+            print("runs_in: ci IS NOT TRUE for these -- no workflow reaches them, directly or through a "
+                  "script a workflow invokes. Either wire it, or declare the honest state (nowhere):",
+                  file=sys.stderr)
+            for e in lying_runs[:20]:
+                print("  {} :: claims runs_in={!r}".format(e.get("path"), e.get("runs_in")),
+                      file=sys.stderr)
         if grew:
             print("UNREVIEWED RATCHET: {} entr(ies) carry kind: UNREVIEWED, floor is {}. The "
                   "unreviewed population may shrink and may never grow. Review an entry and lower "
@@ -237,16 +334,17 @@ def check(manifest_path=MANIFEST, floor_path=UNREVIEWED_FLOOR, repo=None, quiet=
         # ASCII separators on purpose: this line lands in CI logs and in a world-visible file,
         # and a non-ASCII bullet renders as mojibake in several consoles.
         print("gate-manifest: {} entr(ies) | {} orphan | {} untracked | {} dead row(s) | "
-              "{} bad kind | {} bad runs_in | unreviewed {}/{}".format(
+              "{} bad kind | {} bad runs_in | {} unreachable ci | unreviewed {}/{}".format(
                   len(entries), len(orphans), len(untracked_rows), len(dead_rows),
-                  len(bad_kind), len(bad_runs),
+                  len(bad_kind), len(bad_runs), len(lying_runs),
                   len(unreviewed), ("NO FLOOR" if ferr else floor)))
 
     if ferr is not None:
         print("REFUSE: unreviewed floor ({}). The ratchet was NOT evaluated; this is NOT a pass."
               .format(ferr), file=sys.stderr)
         return 2
-    return 1 if (orphans or untracked_rows or dead_rows or bad_kind or bad_runs or grew) else 0
+    return 1 if (orphans or untracked_rows or dead_rows or bad_kind or bad_runs or lying_runs
+                 or grew) else 0
 
 
 def self_test():

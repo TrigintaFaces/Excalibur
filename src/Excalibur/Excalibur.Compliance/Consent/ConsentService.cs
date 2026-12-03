@@ -23,6 +23,7 @@ namespace Excalibur.Compliance.Consent;
 public sealed partial class ConsentService : IConsentService
 {
 	private readonly ConcurrentDictionary<string, ConsentRecord> _consents = new(StringComparer.OrdinalIgnoreCase);
+	private readonly TimeProvider _timeProvider;
 	private readonly IOptions<ConsentOptions> _options;
 	private readonly ILogger<ConsentService> _logger;
 
@@ -31,10 +32,13 @@ public sealed partial class ConsentService : IConsentService
 	/// </summary>
 	/// <param name="options">The consent options.</param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public ConsentService(
 		IOptions<ConsentOptions> options,
-		ILogger<ConsentService> logger)
+		ILogger<ConsentService> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
@@ -83,7 +87,7 @@ public sealed partial class ConsentService : IConsentService
 		}
 
 		// Check if consent has expired
-		if (record.ExpiresAt.HasValue && DateTimeOffset.UtcNow > record.ExpiresAt)
+		if (record.ExpiresAt.HasValue && _timeProvider.GetUtcNow() > record.ExpiresAt)
 		{
 			return Task.FromResult<ConsentRecord?>(null);
 		}
@@ -121,7 +125,7 @@ public sealed partial class ConsentService : IConsentService
 		var withdrawn = existing with
 		{
 			IsWithdrawn = true,
-			WithdrawnAt = DateTimeOffset.UtcNow
+			WithdrawnAt = _timeProvider.GetUtcNow()
 		};
 
 		_consents[key] = withdrawn;

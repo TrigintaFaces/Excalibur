@@ -51,7 +51,12 @@ public sealed class MongoDbWorkflowConformanceTests
             DatabaseName = _fixture.DatabaseName,
         });
 
-        return new MongoDbEventStore(options, NullLogger<MongoDbEventStore>.Instance, UntenantedContext.Instance);
+        return new MongoDbEventStore(options, NullLogger<MongoDbEventStore>.Instance, // SingleTenantTestContext, matching the SqlServer and Postgres derivations AND the tenant the host
+            // resolves: AddWorkflows -> AddDefaultTenantContext yields TenantDefaults.DefaultTenantId, not the
+            // untenanted sentinel. Passing UntenantedContext here gave the store a different tenant from the
+            // executor, which the stream reader's Authorize now refuses outright. It was invisible before only
+            // because this store could not replay at all, so the arms never reached the tenant check.
+            SingleTenantTestContext.Instance);
     }
 
     /// <inheritdoc/>

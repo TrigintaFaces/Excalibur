@@ -188,12 +188,13 @@ If you already have a schema of your own, adapt it to these contracts rather tha
 
 | SQL Server column | PostgreSQL column | Type | Null | Notes |
 |---|---|---|---|---|
-| `authz.ActivityGroup.TenantId` | `authz.activity_group.tenant_id` | `NVARCHAR(64)` / `VARCHAR(64)` | No | Default `__untenanted__`. SQL Server uses a binary collation (`Latin1_General_BIN2`) so tenant comparison is exact. |
+| `authz.ActivityGroup.TenantId` | `authz.activity_group.tenant_id` | `NVARCHAR(64)` / `VARCHAR(64)` | No | Default `__untenanted__`. SQL Server uses `Latin1_General_BIN2` plus explicit length/binary comparisons for exact tenant identity. |
 | `Name` | `name` | `NVARCHAR(128)` / `VARCHAR(128)` | No | The group name. Unique per tenant, not globally. |
 | `ActivityName` | `activity_name` | `NVARCHAR(256)` / `VARCHAR(256)` | No | One activity the group confers; a group is stored one row per activity. |
 
-**Primary key: `(TenantId, Name, ActivityName)`.** The widths are sized to fit SQL Server's 900-byte
-limit on a clustered key (64 + 128 + 256 characters at two bytes each is 896); keep them within that limit
+**SQL Server primary key: `(TenantId, TenantIdLength, Name, ActivityName)`.** `TenantIdLength` is a persisted
+computed `INT` containing `DATALENGTH(TenantId)`. The text widths total 896 bytes; the extra integer makes
+the maximum clustered key exactly 900 bytes. PostgreSQL retains `(tenant_id, name, activity_name)`; keep them within that limit
 if you adapt the table, or long names will be refused on insert. The stores reject a longer name with an
 `ArgumentException` before it reaches the database, so both providers accept exactly the same names. The tenant is part of the key, not merely a column.
 Two tenants may each own a group with the same name, and those are separate groups. A key without the
@@ -215,16 +216,29 @@ records every revocation. On PostgreSQL the tables are `authz."grant"` (`grant` 
 | `GrantedBy` | `granted_by` | `NVARCHAR(128)` / `VARCHAR(128)` | No | |
 | `GrantedOn` | `granted_on` | `DATETIMEOFFSET` / `TIMESTAMPTZ` | No | |
 
-**Primary key: `(UserId, TenantId, GrantType, Qualifier)`**, 896 bytes on SQL Server (128 + 64 + 64 + 192
-characters at two bytes each), inside its 900-byte key limit. Saving a grant that already exists replaces
+**SQL Server primary key: `(UserId, TenantId, TenantIdLength, GrantType, Qualifier)`**. The persisted
+`DATALENGTH(TenantId)` integer makes the maximum key 900 bytes (896 text bytes plus four). PostgreSQL
+retains `(user_id, tenant_id, grant_type, qualifier)`. Saving a grant that already exists replaces
 its details. The stores reject a longer value with an `ArgumentException` before it reaches the database.
 `authz.GrantHistory` has the same eight columns plus `RevokedBy` and `RevokedOn`, and a surrogate key: one
 grant can be revoked, granted again and revoked again, so its identity repeats in history.
 
-**Comparisons are exact.** Every grant lookup compares with a binary collation (`Latin1_General_BIN2` on
+**Case comparisons are exact.** Every grant lookup compares with a binary collation (`Latin1_General_BIN2` on
 SQL Server, `"C"` on PostgreSQL), so `Admin` and `admin` are different grants even on a table you created
 with a case-insensitive default. On PostgreSQL, keep `expires_on` and `granted_on` as `TIMESTAMPTZ`:
 expiry is compared with `now()`, and a column without a time zone is read in the session's time zone.
+
+**Tenant IDs remain ordinal throughout the authorization lifecycle.** `tenant` and `tenant ` are distinct.
+Catalogue and grant-snapshot inputs preserve their exact tenant values, as do the constructor and
+`ForTenant` factory of `GrantRevocationScope`. Tenant values must be nonblank and at most 64 characters;
+existing whitespace restrictions on user IDs, group names, activities, and other non-tenant terms remain.
+SQL tenant predicates include byte-length and binary checks because BIN2 equality alone pads trailing
+spaces. Catalogue replacement preserves every ordinal tenant and reports each previous tenant separately.
+
+The guarded creation scripts do not upgrade existing natural keys. Re-provision older prerelease tables
+from the current scripts, or explicitly adapt their keys and computed columns before using this version.
+The grant history, revision, and revocation-operation tables retain their existing keys. Explicit
+`AllTenants` operations still span the estate; selecting a tenant never does.
 
 For custom store implementations:
 
@@ -299,16 +313,14 @@ services.AddScoped<IAuthenticationToken, ClaimsPrincipalAuthenticationToken>();
 ```csharp ignore
 using Excalibur.A3;
 
-// IAccessToken provides both identity and authorization checks
+// IAccessToken identifies the caller: who they are, and which tenant they belong to.
 IAccessToken token = ...;
 
-// Authentication
 string userId = token.UserId;
 string tenantId = token.TenantId;
 
-// Authorization
-bool canCreate = token.IsAuthorized("Orders.Create");
-bool hasGrant = token.HasGrant<CreateOrderActivity>();
+// It answers no grant questions, because producing one means reading a grant store. Ask an
+// IAuthorizationPolicy instead -- see below.
 ```
 
 ## Authorization
@@ -348,8 +360,10 @@ public class DeleteOrderAction : IAmAuthorizable
 ```csharp ignore
 using Excalibur.A3.Authorization;
 
-// Check authorization against a policy
-IAuthorizationPolicy policy = ...;
+// Acquire the policy ONCE, then ask it N times: it is a snapshot at a single instant, so its
+// answers cannot disagree with each other. Requires an ambient principal and tenant, and
+// reports their absence as a faulted task -- a definitive "not authorized", not a fault.
+IAuthorizationPolicy policy = await policyProvider.GetPolicyAsync();
 
 // Is the user authorized for this activity?
 bool authorized = policy.IsAuthorized("Orders.Create");
@@ -498,7 +512,7 @@ A runnable example covering both hosting styles is in `samples/06-security/Grant
 ```csharp ignore
 using Excalibur.A3.Authorization;
 
-public class OrderHandler : IActionHandler<CreateOrderAction>
+public sealed class OrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IDispatchAuthorizationService _authService;
 
@@ -507,7 +521,7 @@ public class OrderHandler : IActionHandler<CreateOrderAction>
         _authService = authService;
     }
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Check against requirements
         var result = await _authService.AuthorizeAsync(
@@ -994,7 +1008,14 @@ services.AddExcaliburA3Core()
 `AddSeparationOfDuties()` registers:
 - `ISoDPolicyStore` -> `InMemorySoDPolicyStore` (singleton fallback, `TryAddSingleton`)
 - `ISoDEvaluator` -> `DefaultSoDEvaluator` (`TryAddSingleton`)
-- `SoDPreventiveMiddleware` as `IDispatchMiddleware` (blocks conflicting grant requests)
+- the `IGrantStore` and `IActivityGroupGrantStore` registered at that point, decorated so every `SaveGrantAsync` and `InsertActivityGroupGrantAsync` is checked before it writes
+  (throws `SoDViolationException` and writes nothing when the grant would violate a policy at or above
+  `MinimumEnforcementSeverity`), and checked again after it commits: a write that a concurrent write for the
+  same user turned into a forbidden pair revokes its own grant and throws `SoDViolationException` saying so,
+  so no pair outlives the writes that raced. The grant store must let a read that begins after a commit see
+  that commit. -- **register the grant stores before `AddSeparationOfDuties()`**
+- `SoDPreventiveMiddleware` as `IDispatchMiddleware` (rejects a conflicting grant command early, with the same decision)
+- `SoDGrantWriteEnforcementStartupCheck` as `IHostedService` (refuses to start when the resolved grant store bypasses the check, for example because it was registered afterwards)
 - `SoDDetectiveScanService` as `IHostedService` (periodic scanning)
 - `SoDPolicyPresenceStartupCheck` as `IHostedService` (see below)
 - `SoDOptions` with `ValidateDataAnnotations` + `ValidateOnStart`
@@ -1095,7 +1116,7 @@ When a campaign expires with unreviewed items, the configured `AccessReviewExpir
 | Policy | Behavior |
 |--------|----------|
 | `DoNothing` | Mark expired for audit, leave access unchanged |
-| `RevokeUnreviewed` | Automatically revoke unreviewed items (with retry + exponential backoff) |
+| `RevokeUnreviewed` | Revoke the campaign's scope when no item was decided (with retry + exponential backoff). A campaign with some items decided revokes nothing and stays open, logging a warning on each sweep: the campaign record carries counts, not per-item decisions, so revoking its scope would also revoke grants reviewers approved |
 | `NotifyAndExtend` | Notify reviewers and extend the deadline |
 
 **Configuration:**
@@ -1153,7 +1174,7 @@ var policy = new SoDPolicy(
 
 | Mode | Description | Enabled By |
 |------|-------------|------------|
-| **Preventive** | Blocks `AddGrantCommand` if granting access would create a conflict | `SoDOptions.EnablePreventiveEnforcement` (default: true) |
+| **Preventive** | Refuses any grant write through `IGrantStore` that would create a conflict at or above `MinimumEnforcementSeverity` -- a grant command, provisioning completion, or a direct call on the store. The middleware rejects a grant command earlier with the same decision; provisioning marks the request `Failed` | `SoDOptions.EnablePreventiveEnforcement` (default: true) |
 | **Detective** | Background service periodically scans all users for existing violations | `SoDOptions.EnableDetectiveScanning` (default: true) |
 
 **Severity levels:**

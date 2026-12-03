@@ -26,19 +26,25 @@ namespace Excalibur.Dispatch.Options.Delivery;
 /// </remarks>
 internal sealed class InboxProcessingCapabilityValidator : IValidateOptions<InboxOptions>
 {
-	private readonly IInboxStore _inboxStore;
+	private readonly IInboxStore? _inboxStore;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="InboxProcessingCapabilityValidator"/> class.
 	/// </summary>
 	/// <param name="inboxStore">The registered default inbox store.</param>
-	public InboxProcessingCapabilityValidator([FromKeyedServices("default")] IInboxStore inboxStore) =>
+	public InboxProcessingCapabilityValidator([FromKeyedServices("default")] IInboxStore? inboxStore = null) =>
 		_inboxStore = inboxStore;
 
 	/// <inheritdoc/>
 	public ValidateOptionsResult Validate(string? name, InboxOptions options)
 	{
 		ArgumentNullException.ThrowIfNull(options);
+
+		// Absent only where delivery was configured without a store type; the container then passes the default.
+		if (_inboxStore is null)
+		{
+			return ValidateOptionsResult.Fail(DefaultStorePrerequisite.MissingInboxStore);
+		}
 
 		// Probe the EFFECTIVE capability so a decorator that statically declares IProcessingTrackingInboxStore
 		// but wraps a non-tracking inner is rejected at startup (it would otherwise pass the bare `is` check and

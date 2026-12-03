@@ -249,7 +249,7 @@ internal sealed class ProjectionReplayFold<TProjection>
 			{
 				// UNREACHABLE FROM THE ONLY CALLER TODAY, and that is stated first because the rest of this
 				// comment reads as a description of live behaviour and is not one. FoldAsync has exactly one
-				// caller, the rebuild service, which passes StoredEvent.GlobalPosition -- a NON-NULLABLE long.
+				// caller, the rebuild service, which passes PositionedEvent.GlobalPosition -- a NON-NULLABLE long.
 				// Every TouchAsync is paired with a RecordFold carrying that value, including the
 				// OverrideProjectionId branch, so every id present in _states has an entry in _foldedTo and
 				// newPosition is never null on a rebuild. This branch therefore does not execute, and it is

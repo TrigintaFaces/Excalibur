@@ -15,8 +15,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Excalibur.Cdc;
+using Excalibur.Cdc.SqlServer;
 
-namespace Excalibur.Cdc.SqlServer;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring SQL Server CDC provider on <see cref="ICdcBuilder"/>.
@@ -245,10 +247,6 @@ public static class CdcBuilderSqlServerExtensions
 	/// <summary>
 	/// Registers options, services, and auto-mapping callbacks.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	private static void RegisterOptionsAndServices(
 		ICdcBuilder builder,
 		SqlServerCdcBuilder sqlBuilder,
@@ -368,7 +366,15 @@ public static class CdcBuilderSqlServerExtensions
 		// Route recovery options through the options pipeline so a consumer's Configure<CdcRecoveryOptions>
 		// is honored and the validator below actually runs. Options.Create() bakes a fixed instance that
 		// bypasses both.
+		//
+		// The Configure below SEEDS the instance from CdcOptions, which is what makes the two
+		// configuration surfaces coexist rather than one silently losing. CdcOptions remains the bridge
+		// for consumers who never touch CdcRecoveryOptions; a consumer delegate registered after the CDC
+		// registration runs after this one and therefore wins, which is the ordinary options ordering.
+		// Previously the pipeline was registered and then not consumed -- IDatabaseOptions was built from
+		// FromCdcOptions directly -- so a consumer's delegate was validated at startup and then discarded.
 		_ = builder.Services.AddOptions<CdcRecoveryOptions>()
+			.Configure<IOptions<CdcOptions>>(static (recovery, cdc) => recovery.SeedFrom(cdc.Value))
 			.ValidateOnStart();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<CdcRecoveryOptions>, CdcRecoveryOptionsValidator>());
@@ -432,7 +438,9 @@ public static class CdcBuilderSqlServerExtensions
 					}
 				}
 
-				var recoveryOptions = CdcRecoveryOptions.FromCdcOptions(cdcOptions);
+				// From the options pipeline, not FromCdcOptions: the pipeline is seeded from CdcOptions at
+				// registration, so this carries the derived values AND any consumer Configure delegate.
+				var recoveryOptions = sp.GetRequiredService<IOptions<CdcRecoveryOptions>>().Value;
 
 				return new DatabaseOptions(dbName, dbConnId, stateConnId)
 				{

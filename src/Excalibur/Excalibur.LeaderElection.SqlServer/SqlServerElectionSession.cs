@@ -10,6 +10,9 @@ namespace Excalibur.LeaderElection.SqlServer;
 internal interface ISqlServerElectionSession : IAsyncDisposable
 {
     Task<int> AcquireAsync(string resource, int lockTimeoutMilliseconds, int commandTimeoutSeconds, CancellationToken cancellationToken);
+    // Takes the lock and draws the fencing token in ONE batch on this session, so the draw runs while the lock is held.
+    Task<(int Result, long? Token)> AcquireAndMintAsync(string resource, int lockTimeoutMilliseconds, int commandTimeoutSeconds, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This session cannot draw a fencing token with its claim.");
     Task<SqlServerSessionProof> VerifyAsync(string resource, int commandTimeoutSeconds, CancellationToken cancellationToken);
     Task ReleaseAsync(string resource, int commandTimeoutSeconds, CancellationToken cancellationToken);
 }
@@ -35,6 +38,38 @@ internal sealed class SqlServerElectionSession(SqlConnection connection) : ISqlS
         returned.Direction = ParameterDirection.ReturnValue;
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         return returned.Value is int result ? result : throw new InvalidOperationException("sp_getapplock returned no integer status.");
+    }
+
+    private const string AcquireAndMintSql =
+        "SET NOCOUNT ON; DECLARE @result int, @token bigint; " +
+        "EXEC @result = sys.sp_getapplock @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @DbPrincipal = N'public', @LockTimeout = @LockTimeout; " +
+        "IF @result >= 0 BEGIN " + SqlServerFencingTokenProvider.CreateAndDrawSql + " END; " +
+        "SELECT @result, @token;";
+
+    public async Task<(int Result, long? Token)> AcquireAndMintAsync(string resource, int lockTimeoutMilliseconds, int commandTimeoutSeconds, CancellationToken cancellationToken)
+    {
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = AcquireAndMintSql;
+        command.CommandTimeout = commandTimeoutSeconds;
+        AddResource(command, resource);
+        _ = command.Parameters.Add("@LockTimeout", SqlDbType.Int).Value = lockTimeoutMilliseconds;
+        _ = command.Parameters.Add("@name", SqlDbType.NVarChar, 128).Value = SqlServerFencingTokenProvider.SequenceName(resource);
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || await reader.IsDBNullAsync(0, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("sp_getapplock returned no integer status.");
+            }
+            var result = reader.GetInt32(0);
+            long? token = await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt64(1);
+            return (result, token);
+        }
+        catch (SqlException ex) when (ex.Number == SqlServerFencingTokenProvider.SequenceExhaustedErrorNumber)
+        {
+            throw SqlServerFencingTokenProvider.Exhausted(resource, ex);
+        }
     }
 
     public async Task<SqlServerSessionProof> VerifyAsync(string resource, int commandTimeoutSeconds, CancellationToken cancellationToken)

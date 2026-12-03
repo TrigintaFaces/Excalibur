@@ -3,6 +3,8 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Middleware;
 using Excalibur.Dispatch.Middleware.Resilience;
 using Excalibur.Dispatch.Options.Middleware;
@@ -14,6 +16,7 @@ using Microsoft.Extensions.Options;
 
 using MsOptions = Microsoft.Extensions.Options.Options;
 
+using Excalibur.Dispatch.Resilience;
 namespace Excalibur.Dispatch.Tests.Messaging.Middleware;
 
 /// <summary>
@@ -175,7 +178,7 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 			BypassRateLimitingForTypes = [_message.GetType().Name],
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+				Algorithm = RateLimitAlgorithm.TokenBucket,
 				TokenLimit = 1,
 				TokensPerPeriod = 0, // No replenishment
 				ReplenishmentPeriod = TimeSpan.FromHours(1)
@@ -207,14 +210,14 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 			Enabled = true,
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+				Algorithm = RateLimitAlgorithm.TokenBucket,
 				TokenLimit = 100,
 				TokensPerPeriod = 100,
 				ReplenishmentPeriod = TimeSpan.FromSeconds(1)
 			},
 			GlobalLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+				Algorithm = RateLimitAlgorithm.TokenBucket,
 				TokenLimit = 1000,
 				TokensPerPeriod = 1000,
 				ReplenishmentPeriod = TimeSpan.FromSeconds(1)
@@ -238,13 +241,13 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 			Enabled = true,
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+				Algorithm = RateLimitAlgorithm.FixedWindow,
 				PermitLimit = 1,
 				Window = TimeSpan.FromHours(1) // Long window so permits won't replenish
 			},
 			GlobalLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+				Algorithm = RateLimitAlgorithm.FixedWindow,
 				PermitLimit = 1000,
 				Window = TimeSpan.FromSeconds(1)
 			}
@@ -276,31 +279,25 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 			EnablePerTenantLimiting = true,
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+				Algorithm = RateLimitAlgorithm.FixedWindow,
 				PermitLimit = 1,
 				Window = TimeSpan.FromHours(1)
 			},
 			GlobalLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.FixedWindow,
+				Algorithm = RateLimitAlgorithm.FixedWindow,
 				PermitLimit = 1000,
 				Window = TimeSpan.FromSeconds(1)
 			}
 		};
 		var middleware = CreateMiddleware(options);
 
-		// Setup tenant1 context -- GetItem<string>("TenantId") is an extension method
-		// that reads from Items dictionary, so we set up Items with TenantId values
-		var context1 = A.Fake<IMessageContext>();
-		var items1 = new Dictionary<string, object> { ["TenantId"] = "tenant1" };
-		_ = A.CallTo(() => context1.Items).Returns(items1);
-		_ = A.CallTo(() => context1.Features).Returns(new Dictionary<Type, object>());
+		// The tenant is read from the context's identity feature.
+		var context1 = new MessageContext();
+		context1.GetOrCreateIdentityFeature().TenantId = "tenant1";
 
-		// Setup tenant2 context
-		var context2 = A.Fake<IMessageContext>();
-		var items2 = new Dictionary<string, object> { ["TenantId"] = "tenant2" };
-		_ = A.CallTo(() => context2.Items).Returns(items2);
-		_ = A.CallTo(() => context2.Features).Returns(new Dictionary<Type, object>());
+		var context2 = new MessageContext();
+		context2.GetOrCreateIdentityFeature().TenantId = "tenant2";
 
 		// Act - First request for tenant1 succeeds
 		var result1 = await middleware.InvokeAsync(_message, context1, _successDelegate, CancellationToken.None);
@@ -311,6 +308,10 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 		// Assert
 		result1.Succeeded.ShouldBeTrue();
 		result2.Succeeded.ShouldBeTrue();
+
+		// Each tenant has its own budget of one: a second message from tenant1 is refused.
+		_ = await Should.ThrowAsync<RateLimitExceededException>(
+			middleware.InvokeAsync(_message, context1, _successDelegate, CancellationToken.None).AsTask());
 	}
 
 	#endregion
@@ -318,10 +319,10 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 	#region Rate Limit Algorithm Tests
 
 	[Theory]
-	[InlineData(MiddlewareRateLimitAlgorithm.TokenBucket)]
-	[InlineData(MiddlewareRateLimitAlgorithm.SlidingWindow)]
-	[InlineData(MiddlewareRateLimitAlgorithm.FixedWindow)]
-	public async Task SupportDifferentAlgorithms(MiddlewareRateLimitAlgorithm algorithm)
+	[InlineData(RateLimitAlgorithm.TokenBucket)]
+	[InlineData(RateLimitAlgorithm.SlidingWindow)]
+	[InlineData(RateLimitAlgorithm.FixedWindow)]
+	public async Task SupportDifferentAlgorithms(RateLimitAlgorithm algorithm)
 	{
 		// Arrange
 		var options = new RateLimitingOptions
@@ -370,7 +371,7 @@ public sealed class ThrottlingMiddlewareShould : IDisposable
 			Enabled = true,
 			DefaultLimit = new RateLimitOptions
 			{
-				Algorithm = MiddlewareRateLimitAlgorithm.TokenBucket,
+				Algorithm = RateLimitAlgorithm.TokenBucket,
 				TokenLimit = 100,
 				TokensPerPeriod = 100,
 				ReplenishmentPeriod = TimeSpan.FromSeconds(1)

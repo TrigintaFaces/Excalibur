@@ -46,6 +46,14 @@ public sealed class TenantShardedEventStoreFixture : ContainerFixtureBase
     /// <summary>The shard id tenant B is mapped to.</summary>
     public const string ShardBId = "shard-b";
 
+    /// <summary>The schema backing tenant A's shard in the schema-per-tenant layout, inside shard A's database.</summary>
+    public const string SchemaA = "tenant_a";
+
+    /// <summary>The schema backing tenant B's shard in the schema-per-tenant layout, inside shard A's database.</summary>
+    public const string SchemaB = "tenant_b";
+
+    private static readonly string[] TenantSchemas = [SchemaA, SchemaB];
+
     private static readonly string[] SchemaScripts =
     [
         "src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/001_CreateEventStoreSchema.sql",
@@ -80,13 +88,21 @@ public sealed class TenantShardedEventStoreFixture : ContainerFixtureBase
     ///     rows landed in</em>, and asking the routing store where it put them would let the same routing
     ///     decision answer both halves of the question.
     /// </remarks>
-    public async Task<int> RowCountInAsync(string database, string aggregateId)
+    public Task<int> RowCountInAsync(string database, string aggregateId) =>
+        RowCountInAsync(database, "dbo", aggregateId);
+
+    /// <summary>Counts the event rows physically present in one schema of one database for a given aggregate.</summary>
+    /// <param name="database">The database to read.</param>
+    /// <param name="schema">The schema whose event table is read.</param>
+    /// <param name="aggregateId">The aggregate whose rows are counted.</param>
+    /// <returns>The number of rows in that schema's event table.</returns>
+    public async Task<int> RowCountInAsync(string database, string schema, string aggregateId)
     {
         await using var connection = new SqlConnection(ConnectionStringFor(database));
         await connection.OpenAsync().ConfigureAwait(false);
 
         await using var command = new SqlCommand(
-            "SELECT COUNT(*) FROM [dbo].[EventStoreEvents] WHERE AggregateId = @aggId",
+            $"SELECT COUNT(*) FROM [{schema}].[EventStoreEvents] WHERE AggregateId = @aggId",
             connection);
         _ = command.Parameters.AddWithValue("@aggId", aggregateId);
 
@@ -103,6 +119,14 @@ public sealed class TenantShardedEventStoreFixture : ContainerFixtureBase
             await using var connection = new SqlConnection(ConnectionStringFor(database));
             await connection.OpenAsync().ConfigureAwait(false);
             await using var command = new SqlCommand("DELETE FROM [dbo].[EventStoreEvents]", connection);
+            _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
+
+        await using var schemaConnection = new SqlConnection(ConnectionStringFor(ShardADatabase));
+        await schemaConnection.OpenAsync().ConfigureAwait(false);
+        foreach (var schema in TenantSchemas)
+        {
+            await using var command = new SqlCommand($"DELETE FROM [{schema}].[EventStoreEvents]", schemaConnection);
             _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
     }
@@ -177,6 +201,27 @@ public sealed class TenantShardedEventStoreFixture : ContainerFixtureBase
                     await using var command = new SqlCommand(batch, connection);
                     _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
                 }
+            }
+        }
+
+        // Schema-per-tenant layout: two schemas in ONE database, each carrying the shipped event-store schema
+        // with its table names moved into that schema. Both shards then share a connection string, and so a
+        // connection pool, and only the schema each statement names keeps the tenants apart.
+        await using var schemaConnection = new SqlConnection(ConnectionStringFor(ShardADatabase));
+        await schemaConnection.OpenAsync().ConfigureAwait(false);
+        foreach (var schema in TenantSchemas)
+        {
+            await using (var create = new SqlCommand(
+                $"IF SCHEMA_ID('{schema}') IS NULL EXEC('CREATE SCHEMA [{schema}]');", schemaConnection))
+            {
+                _ = await create.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+
+            foreach (var batch in ShippedSchemaScript.ReadSqlCmdBatches(SchemaScripts[0]))
+            {
+                await using var command = new SqlCommand(
+                    batch.Replace("[dbo].", $"[{schema}].", StringComparison.Ordinal), schemaConnection);
+                _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
             }
         }
     }

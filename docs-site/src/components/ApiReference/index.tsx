@@ -59,7 +59,7 @@ export interface ApiReferenceProps {
  *     {
  *       name: "DispatchAsync",
  *       kind: "method",
- *       signature: "Task<IMessageResult> DispatchAsync<TMessage>(TMessage message, CancellationToken ct)",
+ *       signature: "ValueTask<IMessageResult> DispatchAsync<TMessage>(TMessage message, CancellationToken ct)",
  *       description: "Dispatches a message to its handler"
  *     }
  *   ]}

@@ -4,6 +4,7 @@
 using System.Diagnostics;
 
 using Excalibur.Dispatch;
+using Excalibur.EventSourcing;
 
 using Excalibur.EventSourcing.InMemory;
 

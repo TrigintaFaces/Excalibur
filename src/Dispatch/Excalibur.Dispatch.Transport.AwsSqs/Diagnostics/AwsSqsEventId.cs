@@ -246,7 +246,7 @@ internal static class AwsSqsEventId
 	/// <summary>SQS event source subscription started.</summary>
 	public const int SqsEventSourceSubscribed = 25331;
 
-	// Consumer logging (AwsSqsConsumerLogging)
+	// Consumer logging
 	/// <summary>Message received from SQS.</summary>
 	public const int ConsumerMessageReceived = 25320;
 
@@ -754,4 +754,7 @@ internal static class AwsSqsEventId
 
 	/// <summary>Provisioning: failed to apply the declared queue attributes.</summary>
 	public const int ProvisioningQueueAttributesFailed = 26154;
+
+	/// <summary>Transport subscriber: the visibility extension budget was spent while the handler still ran.</summary>
+	public const int TransportSubscriberVisibilityBudgetExhausted = 26155;
 }

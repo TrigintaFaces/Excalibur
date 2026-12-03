@@ -28,11 +28,10 @@ internal sealed class CosmosDbEventStoreOptionsValidator : IValidateOptions<Cosm
 				$"{nameof(CosmosDbEventStoreOptions.EventsContainerName)} is required and must not be empty or whitespace.");
 		}
 
-		if (string.IsNullOrWhiteSpace(options.PartitionKeyPath) || !options.PartitionKeyPath.StartsWith('/'))
+		var partitionValidation = ValidatePartitionKeyPath(options);
+		if (partitionValidation.Failed)
 		{
-			return ValidateOptionsResult.Fail(
-				$"{nameof(CosmosDbEventStoreOptions.PartitionKeyPath)} is required and must be a Cosmos partition-key " +
-				"path beginning with '/' (e.g. \"/streamId\").");
+			return partitionValidation;
 		}
 
 		if (options.DefaultTimeToLiveSeconds < -1)
@@ -45,8 +44,7 @@ internal sealed class CosmosDbEventStoreOptionsValidator : IValidateOptions<Cosm
 		if (options.MaxBatchSize is < 1 or > 100)
 		{
 			return ValidateOptionsResult.Fail(
-				$"{nameof(CosmosDbEventStoreOptions.MaxBatchSize)} must be between 1 and 100 (the Cosmos transactional " +
-				"batch limit).");
+				$"{nameof(CosmosDbEventStoreOptions.MaxBatchSize)} must be between 1 and 100 for change-feed page sizing.");
 		}
 
 		if (options.ChangeFeedPollIntervalMs < 1)
@@ -70,4 +68,11 @@ internal sealed class CosmosDbEventStoreOptionsValidator : IValidateOptions<Cosm
 
 		return ValidateOptionsResult.Success;
 	}
+
+	internal static ValidateOptionsResult ValidatePartitionKeyPath(CosmosDbEventStoreOptions options) =>
+		string.Equals(options.PartitionKeyPath, "/streamId", StringComparison.Ordinal)
+			? ValidateOptionsResult.Success
+			: ValidateOptionsResult.Fail(
+				$"{nameof(CosmosDbEventStoreOptions.PartitionKeyPath)} must be exactly '/streamId'; " +
+				"the event store addresses each transaction using its tenant-qualified stored streamId.");
 }

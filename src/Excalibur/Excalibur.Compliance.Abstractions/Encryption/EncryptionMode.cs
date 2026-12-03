@@ -79,8 +79,14 @@ public enum EncryptionMode
 	/// Data is read and written without any encryption or decryption.
 	/// </para>
 	/// <para>
-	/// <strong>Note:</strong> Existing encrypted data will NOT be automatically decrypted.
-	/// Use <see cref="DecryptOnlyWritePlaintext"/> first to migrate encrypted data.
+	/// <strong>Note:</strong> Existing encrypted data is not rewritten. Use
+	/// <see cref="DecryptOnlyWritePlaintext"/> first to migrate encrypted data.
+	/// </para>
+	/// <para>
+	/// Reads still decrypt a value recognised as encrypted, so data written while encryption was on comes back
+	/// as plaintext after the switch rather than as envelope bytes. This holds for the inbox, outbox and
+	/// projection store decorators and the bulk decryption service; the event store decorator returns such
+	/// data unchanged in this mode.
 	/// </para>
 	/// </remarks>
 	Disabled = 4

@@ -48,6 +48,16 @@ public abstract class SagaState
 	/// <value>The current <see cref="Completed"/> value.</value>
 	public bool Completed { get; set; }
 
+    /// <summary>
+    /// Gets or sets the UTC instant when orchestration admitted this new saga instance.
+    /// </summary>
+    /// <remarks>
+    /// Set using the orchestration time provider and persisted with state. A null value means
+    /// the start is unknown; loading existing state must not manufacture a start instant.
+    /// </remarks>
+    /// <value>The admitted start instant, or null when unknown.</value>
+    public DateTimeOffset? StartedAt { get; set; }
+
 	/// <summary>
 	/// Gets or sets the instant at which this saga reached its terminal (completed) state, or
 	/// <see langword="null"/> while the saga is still running. Set exactly once, on the terminal transition,
@@ -251,6 +261,63 @@ public abstract class SagaState
 	}
 
 	private readonly List<string> _pendingCompensations = [];
+
+	/// <summary>
+	/// Gets the names of the declared steps that have run to completion, in the order they completed.
+	/// </summary>
+	/// <value>The completed step names, oldest first.</value>
+	/// <remarks>
+	/// <para>
+	/// Written by the step runner on the saga base class after a declared step returns, and read by it
+	/// before running one: a step named here is not run again. It is part of the persisted state for the
+	/// same reason <see cref="PendingCompensations"/> is, and its initializer copies for the same reason.
+	/// </para>
+	/// <para>
+	/// A step appears here whether or not it declares a compensating action. A step that declares one
+	/// also appears in <see cref="PendingCompensations"/> until that action has succeeded.
+	/// </para>
+	/// </remarks>
+	public IList<string> DeclaredStepsCompleted
+	{
+		get => _declaredStepsCompleted;
+		init
+		{
+			ArgumentNullException.ThrowIfNull(value);
+
+			_declaredStepsCompleted.Clear();
+			_declaredStepsCompleted.AddRange(value);
+		}
+	}
+
+	private readonly List<string> _declaredStepsCompleted = [];
+
+	/// <summary>
+	/// Gets or sets a value indicating whether a compensation pass has started for this saga.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> once any compensating action has been attempted; otherwise <see langword="false"/>.
+	/// </value>
+	/// <remarks>
+	/// Set by the saga base class when it begins running owed compensating actions, and never cleared.
+	/// Once it is set the step runner never runs another forward step for this saga: every later run only
+	/// continues the actions still recorded in <see cref="PendingCompensations"/>. That holds across
+	/// processes because the value is stored with the state.
+	/// </remarks>
+	public bool CompensationStarted { get; set; }
+
+	/// <summary>
+	/// Gets or sets the name of the declared step that was about to run when the state was last saved.
+	/// </summary>
+	/// <value>
+	/// The step name, or <see langword="null"/> when no declared step was in flight at the last save.
+	/// </value>
+	/// <remarks>
+	/// The step runner stores this before it executes a step and clears it once the step has returned. A
+	/// state loaded with it set belongs to a run that stopped with that step in flight: the step may or
+	/// may not have done its work, so the runner treats it as possibly completed and compensates it with
+	/// the steps before it instead of running it again.
+	/// </remarks>
+	public string? DeclaredStepStarted { get; set; }
 
 	/// <summary>
 	/// Records that <paramref name="stepName"/> completed work that a later failure must undo.

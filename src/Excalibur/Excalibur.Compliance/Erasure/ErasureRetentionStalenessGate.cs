@@ -62,6 +62,7 @@ internal sealed partial class ErasureRetentionStalenessGate
 	private readonly IErasureRetentionRegistry _retentions;
 	private readonly IErasureRetentionDeclarationLedger? _ledger;
 	private readonly ILogger _logger;
+	private readonly bool _storeCanBeSharedAcrossProcesses;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ErasureRetentionStalenessGate"/> class.
@@ -74,11 +75,18 @@ internal sealed partial class ErasureRetentionStalenessGate
 	/// than blind.
 	/// </param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="storeCanBeSharedAcrossProcesses">
+	/// Whether the erasure store can be reached by more than one process. With no record and such a store,
+	/// "one process" is an assumption about the deployment that nothing here can check, so each erasure
+	/// that proceeds on it while a retention is declared says so in the log.
+	/// </param>
 	public ErasureRetentionStalenessGate(
 		IErasureRetentionRegistry retentions,
 		IErasureRetentionDeclarationLedger? ledger,
-		ILogger logger)
+		ILogger logger,
+		bool storeCanBeSharedAcrossProcesses = false)
 	{
+		_storeCanBeSharedAcrossProcesses = storeCanBeSharedAcrossProcesses;
 		_retentions = retentions ?? throw new ArgumentNullException(nameof(retentions));
 		_ledger = ledger;
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -117,11 +125,22 @@ internal sealed partial class ErasureRetentionStalenessGate
 	/// would terminally fail a correct withholding within a few polls.
 	/// </para>
 	/// </remarks>
-	public async Task<string?> DescribeRefusalAsync(string? tenantId, CancellationToken cancellationToken)
+	public async Task<RetentionViewVerdict> DescribeRefusalAsync(
+		string? tenantId,
+		CancellationToken cancellationToken)
 	{
 		if (_ledger is null)
 		{
-			return null;
+			// NOT a failed read, so not the fail-closed case below: there is no record to be behind. That is
+			// correct while one process performs erasures, which is a fact about the deployment nothing here
+			// can check. Over a store other processes can share, with a retention declared, it is said aloud
+			// on every erasure rather than assumed in silence.
+			if (_storeCanBeSharedAcrossProcesses && _retentions.Declared.Count > 0)
+			{
+				LogRetentionRecordAbsent(_retentions.Declared.Count);
+			}
+
+			return RetentionViewVerdict.Proceed;
 		}
 
 		var tenant = TenantKeyOf(tenantId);
@@ -142,9 +161,10 @@ internal sealed partial class ErasureRetentionStalenessGate
 		{
 			LogRetentionRecordUnreadable(tenant, ex);
 
-			return "the deployment's recorded retention declarations could not be read, so this erasure "
+			return RetentionViewVerdict.Unreadable(
+				"the deployment's recorded retention declarations could not be read, so this erasure "
 				+ "cannot establish that this instance holds every declaration the deployment has made. "
-				+ "Withholding the destruction is the only safe answer, and it is retried on a later pass.";
+					+ "Withholding the destruction is the only safe answer, and it is retried on a later pass.");
 		}
 
 		var held = _retentions.Declared
@@ -163,15 +183,17 @@ internal sealed partial class ErasureRetentionStalenessGate
 
 		if (missing.Length == 0)
 		{
-			return null;
+			return RetentionViewVerdict.Proceed;
 		}
 
 		LogRetentionViewStale(tenant, missing.Length, string.Join(", ", missing));
 
-		return $"this instance does not hold {missing.Length} retention declaration(s) the deployment has "
+		return RetentionViewVerdict.Stale(
+			missing,
+			$"this instance does not hold {missing.Length} retention declaration(s) the deployment has "
 			+ $"recorded for this tenant ({string.Join(", ", missing)}), so it cannot establish that the "
 			+ "data it is about to destroy is not legally required to be kept. A rolling deploy that adds "
-			+ "a retention declaration produces exactly this state on the instances that predate it.";
+				+ "a retention declaration produces exactly this state on the instances that predate it.");
 	}
 
 	[LoggerMessage(
@@ -179,6 +201,12 @@ internal sealed partial class ErasureRetentionStalenessGate
 		LogLevel.Warning,
 		"This instance does not hold {Count} retention declaration(s) the deployment recorded for tenant {Tenant} ({Missing}), so it withholds erasures for that tenant until it is updated")]
 	private partial void LogRetentionViewStale(string tenant, int count, string missing);
+
+	[LoggerMessage(
+		ComplianceEventId.ErasureRetentionRecordAbsent,
+		LogLevel.Warning,
+		"An erasure is proceeding with {Count} retention declaration(s) held only in this process: no deployment-wide retention record (IErasureRetentionDeclarationLedger) is registered. That is correct only while a single process performs erasures. If more than one does, an instance that lacks a declaration destroys data another instance declares retained, and nothing detects it; register a retention record for the erasure store")]
+	private partial void LogRetentionRecordAbsent(int count);
 
 	[LoggerMessage(
 		ComplianceEventId.ErasureRetentionRecordUnreadable,

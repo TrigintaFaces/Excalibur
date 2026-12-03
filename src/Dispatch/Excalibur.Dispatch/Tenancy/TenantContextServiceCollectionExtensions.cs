@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Runtime.CompilerServices;
+
 using Excalibur.Dispatch;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -21,10 +23,16 @@ public static class TenantContextServiceCollectionExtensions
 	/// </summary>
 	/// <param name="services">The service collection.</param>
 	/// <param name="configure">Optional configuration for <see cref="TenantContextOptions"/>.</param>
+	/// <param name="caller">
+	/// The member this was called from, supplied by the compiler. It is quoted when the host is refused at
+	/// start-up because the ambient context conflicts with a tenant-scoped store, so that a call made on the
+	/// application's behalf by another registration method can be found.
+	/// </param>
 	/// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
 	public static IServiceCollection AddTenantContext(
 		this IServiceCollection services,
-		Action<TenantContextOptions>? configure = null)
+		Action<TenantContextOptions>? configure = null,
+		[CallerMemberName] string caller = "")
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
@@ -41,7 +49,11 @@ public static class TenantContextServiceCollectionExtensions
 
 		// Contributed, not replaced: the ambient mode outranks the single-tenant default and is outranked by
 		// the HTTP mode, which also reads the ambient tenant, whatever order the registrations run in.
-		_ = services.AddTenantContextMode<AmbientTenantContextMode>();
+		// Top-level statements compile into a member whose name means nothing to the reader.
+		var registeredBy = string.IsNullOrEmpty(caller) || caller[0] == '<'
+			? nameof(AddTenantContext)
+			: $"{nameof(AddTenantContext)}, called from {caller}";
+		_ = services.AddTenantContextMode<AmbientTenantContextMode>(registeredBy);
 
 		return services;
 	}

@@ -145,7 +145,7 @@ public sealed class ErasureVerificationServiceReportShould
 
 		// Setup audit store to return completion event
 		A.CallTo(() => _auditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(new List<AuditEvent>
+			.Returns(new AuditPage(new List<AuditEvent>
 			{
 				new()
 				{
@@ -158,7 +158,7 @@ public sealed class ErasureVerificationServiceReportShould
 					Outcome = AuditOutcome.Success,
 					ActorId = "system"
 				}
-			});
+			}, null));
 
 		// Act
 		var result = await _sut.VerifyErasureAsync(requestId, CancellationToken.None).ConfigureAwait(false);
@@ -330,7 +330,7 @@ public sealed class ErasureVerificationServiceReportShould
 		A.CallTo(() => _erasureStore.GetStatusAsync(requestId, A<CancellationToken>._))
 			.Returns(Task.FromResult<ErasureStatus?>(status));
 		A.CallTo(() => _auditStore.QueryAsync(A<AuditQuery>._, A<CancellationToken>._))
-			.Returns(new List<AuditEvent>
+			.Returns(new AuditPage(new List<AuditEvent>
 			{
 				new()
 				{
@@ -343,7 +343,7 @@ public sealed class ErasureVerificationServiceReportShould
 					Outcome = AuditOutcome.Success,
 					ActorId = "system"
 				}
-			});
+			}, null));
 
 		// Act
 		var report = await _sut.GenerateReportAsync(requestId, CancellationToken.None).ConfigureAwait(false);

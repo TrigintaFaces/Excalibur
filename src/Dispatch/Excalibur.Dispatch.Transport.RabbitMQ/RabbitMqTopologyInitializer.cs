@@ -47,12 +47,15 @@ internal sealed partial class RabbitMqTopologyInitializer
 
 		ArgumentNullException.ThrowIfNull(channel);
 
-		await DeclareConfiguredTopologyAsync(channel, cancellationToken).ConfigureAwait(false);
+		// The builder's topology is the source of truth for every name it declares. The default pair below covers the
+		// host that configures none (CloudEvents-only), and skips any name the builder already declared: a second
+		// declaration with other settings (exchange type, x-message-ttl) is refused by the broker with PRECONDITION_FAILED.
+		var (declaredExchanges, declaredQueues) = await DeclareConfiguredTopologyAsync(channel, cancellationToken).ConfigureAwait(false);
 
 		var exchangeName = ResolveExchangeName();
 		var exchangeType = ResolveExchangeType();
 
-		if (!string.IsNullOrWhiteSpace(exchangeName))
+		if (!string.IsNullOrWhiteSpace(exchangeName) && !declaredExchanges.Contains(exchangeName))
 		{
 			await channel
 				.ExchangeDeclareAsync(
@@ -76,6 +79,13 @@ internal sealed partial class RabbitMqTopologyInitializer
 			return;
 		}
 
+		if (declaredQueues.Contains(queueName))
+		{
+			await BindDefaultPairAsync(channel, queueName, exchangeName, cancellationToken).ConfigureAwait(false);
+			await EnsureDeadLetterExchangeAsync(channel, declaredExchanges, declaredQueues, cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
 		var queueArguments = BuildQueueArguments();
 
 		_ = await channel
@@ -93,24 +103,31 @@ internal sealed partial class RabbitMqTopologyInitializer
 			LogQueueDeclared(_logger, queueName, _options.Queue.QueueDurable, _options.Queue.QueueAutoDelete);
 		}
 
-		if (!string.IsNullOrWhiteSpace(exchangeName))
-		{
-			await channel
-				.QueueBindAsync(
-					queue: queueName,
-					exchange: exchangeName,
-					routingKey: _options.RoutingKey ?? string.Empty,
-					arguments: null,
-					cancellationToken: cancellationToken)
-				.ConfigureAwait(false);
+		await BindDefaultPairAsync(channel, queueName, exchangeName, cancellationToken).ConfigureAwait(false);
+		await EnsureDeadLetterExchangeAsync(channel, declaredExchanges, declaredQueues, cancellationToken).ConfigureAwait(false);
+	}
 
-			if (_logger is not null)
-			{
-				LogBindingCreated(_logger, queueName, exchangeName, _options.RoutingKey ?? string.Empty);
-			}
+	private async Task BindDefaultPairAsync(IChannel channel, string queueName, string exchangeName, CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrWhiteSpace(exchangeName))
+		{
+			return;
 		}
 
-		await EnsureDeadLetterExchangeAsync(channel, cancellationToken).ConfigureAwait(false);
+		// A repeated binding with the same key is a no-op on the broker, so this is safe beside the builder's bindings.
+		await channel
+			.QueueBindAsync(
+				queue: queueName,
+				exchange: exchangeName,
+				routingKey: _options.RoutingKey ?? string.Empty,
+				arguments: null,
+				cancellationToken: cancellationToken)
+			.ConfigureAwait(false);
+
+		if (_logger is not null)
+		{
+			LogBindingCreated(_logger, queueName, exchangeName, _options.RoutingKey ?? string.Empty);
+		}
 	}
 
 	[LoggerMessage(RabbitMqEventId.ExchangeDeclared, LogLevel.Information,
@@ -140,16 +157,21 @@ internal sealed partial class RabbitMqTopologyInitializer
 	/// Declares every exchange, queue and binding configured through the fluent builder. The default
 	/// pair declared afterwards covers the CloudEvents-only host, which configures no explicit topology.
 	/// </summary>
-	private async Task DeclareConfiguredTopologyAsync(IChannel channel, CancellationToken cancellationToken)
+	private async Task<(HashSet<string> Exchanges, HashSet<string> Queues)> DeclareConfiguredTopologyAsync(
+		IChannel channel, CancellationToken cancellationToken)
 	{
+		var exchanges = new HashSet<string>(StringComparer.Ordinal);
+		var queues = new HashSet<string>(StringComparer.Ordinal);
 		if (_topology is null)
 		{
-			return;
+			return (exchanges, queues);
 		}
+
+		var consumedQueue = ResolveQueueName();
 
 		foreach (var exchange in _topology.Exchanges)
 		{
-			if (string.IsNullOrWhiteSpace(exchange.Name))
+			if (string.IsNullOrWhiteSpace(exchange.Name) || !exchanges.Add(exchange.Name))
 			{
 				continue;
 			}
@@ -174,9 +196,18 @@ internal sealed partial class RabbitMqTopologyInitializer
 
 		foreach (var queue in _topology.Queues)
 		{
-			if (string.IsNullOrWhiteSpace(queue.Name))
+			if (string.IsNullOrWhiteSpace(queue.Name) || !queues.Add(queue.Name))
 			{
 				continue;
+			}
+
+			var arguments = BuildConfiguredQueueArguments(queue);
+			if (string.Equals(queue.Name, consumedQueue, StringComparison.Ordinal))
+			{
+				// The queue the receiver consumes is declared here and not again below, so it carries the dead-letter
+				// and queue-type arguments the default declaration would have given it. Without the dead-letter
+				// exchange, a message rejected without requeue is dropped by the broker.
+				AddConsumedQueueArguments(arguments);
 			}
 
 			_ = await channel
@@ -185,7 +216,7 @@ internal sealed partial class RabbitMqTopologyInitializer
 					durable: queue.Durable,
 					exclusive: queue.Exclusive,
 					autoDelete: queue.AutoDelete,
-					arguments: BuildConfiguredQueueArguments(queue),
+					arguments: arguments,
 					cancellationToken: cancellationToken)
 				.ConfigureAwait(false);
 
@@ -216,6 +247,8 @@ internal sealed partial class RabbitMqTopologyInitializer
 				LogBindingCreated(_logger, binding.Queue, binding.Exchange, binding.RoutingKey ?? string.Empty);
 			}
 		}
+
+		return (exchanges, queues);
 	}
 
 	/// <summary>
@@ -270,10 +303,12 @@ internal sealed partial class RabbitMqTopologyInitializer
 	private string ResolveExchangeType() =>
 		MapExchangeType(_cloudEventOptions?.Exchange.ExchangeType ?? RabbitMQExchangeType.Topic);
 
-	private Dictionary<string, object?> BuildQueueArguments()
+	/// <summary>
+	/// Adds the queue type and dead-letter arguments the consumed queue needs, whoever declares it. A key the caller
+	/// already set is kept.
+	/// </summary>
+	private void AddConsumedQueueArguments(Dictionary<string, object?> arguments)
 	{
-		var arguments = new Dictionary<string, object?>(_options.Queue.QueueArguments, StringComparer.Ordinal);
-
 		if (_cloudEventOptions?.UseQuorumQueues == true &&
 			!arguments.ContainsKey(QueueTypeKey))
 		{
@@ -292,6 +327,12 @@ internal sealed partial class RabbitMqTopologyInitializer
 		{
 			arguments[DeadLetterRoutingKey] = _options.DeadLetter.DeadLetterRoutingKey;
 		}
+	}
+
+	private Dictionary<string, object?> BuildQueueArguments()
+	{
+		var arguments = new Dictionary<string, object?>(_options.Queue.QueueArguments, StringComparer.Ordinal);
+		AddConsumedQueueArguments(arguments);
 
 		if (_cloudEventOptions?.Exchange.MessageTtl is { } ttl &&
 			ttl > TimeSpan.Zero &&
@@ -319,7 +360,8 @@ internal sealed partial class RabbitMqTopologyInitializer
 		return null;
 	}
 
-	private async Task EnsureDeadLetterExchangeAsync(IChannel channel, CancellationToken cancellationToken)
+	private async Task EnsureDeadLetterExchangeAsync(
+		IChannel channel, HashSet<string> declaredExchanges, HashSet<string> declaredQueues, CancellationToken cancellationToken)
 	{
 		var deadLetterExchange = ResolveDeadLetterExchange();
 		if (string.IsNullOrWhiteSpace(deadLetterExchange))
@@ -327,19 +369,11 @@ internal sealed partial class RabbitMqTopologyInitializer
 			return;
 		}
 
-		await channel
-			.ExchangeDeclareAsync(
-				exchange: deadLetterExchange,
-				type: ExchangeType.Direct,
-				durable: _cloudEventOptions?.Exchange.DurableExchanges ?? true,
-				autoDelete: false,
-				arguments: null,
-				cancellationToken: cancellationToken)
-			.ConfigureAwait(false);
-
-		if (_logger is not null)
+		// A dead-letter exchange or queue the builder declared is not declared again here, for the same reason as the
+		// default pair: a second declaration with other settings is refused by the broker.
+		if (!declaredExchanges.Contains(deadLetterExchange))
 		{
-			LogExchangeDeclared(_logger, deadLetterExchange, ExchangeType.Direct);
+			await DeclareDeadLetterExchangeAsync(channel, deadLetterExchange, cancellationToken).ConfigureAwait(false);
 		}
 
 		// A dead-letter exchange with no queue bound to it silently discards everything routed to it,
@@ -354,15 +388,23 @@ internal sealed partial class RabbitMqTopologyInitializer
 			?? _deadLetter?.RoutingKey
 			?? string.Empty;
 
-		_ = await channel
-			.QueueDeclareAsync(
-				queue: deadLetterQueue,
-				durable: true,
-				exclusive: false,
-				autoDelete: false,
-				arguments: null,
-				cancellationToken: cancellationToken)
-			.ConfigureAwait(false);
+		if (!declaredQueues.Contains(deadLetterQueue))
+		{
+			_ = await channel
+				.QueueDeclareAsync(
+					queue: deadLetterQueue,
+					durable: true,
+					exclusive: false,
+					autoDelete: false,
+					arguments: null,
+					cancellationToken: cancellationToken)
+				.ConfigureAwait(false);
+
+			if (_logger is not null)
+			{
+				LogQueueDeclared(_logger, deadLetterQueue, durable: true, autoDelete: false);
+			}
+		}
 
 		await channel
 			.QueueBindAsync(
@@ -375,8 +417,25 @@ internal sealed partial class RabbitMqTopologyInitializer
 
 		if (_logger is not null)
 		{
-			LogQueueDeclared(_logger, deadLetterQueue, durable: true, autoDelete: false);
 			LogBindingCreated(_logger, deadLetterQueue, deadLetterExchange, deadLetterRoutingKey);
+		}
+	}
+
+	private async Task DeclareDeadLetterExchangeAsync(IChannel channel, string deadLetterExchange, CancellationToken cancellationToken)
+	{
+		await channel
+			.ExchangeDeclareAsync(
+				exchange: deadLetterExchange,
+				type: ExchangeType.Direct,
+				durable: _cloudEventOptions?.Exchange.DurableExchanges ?? true,
+				autoDelete: false,
+				arguments: null,
+				cancellationToken: cancellationToken)
+			.ConfigureAwait(false);
+
+		if (_logger is not null)
+		{
+			LogExchangeDeclared(_logger, deadLetterExchange, ExchangeType.Direct);
 		}
 	}
 }

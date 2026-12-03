@@ -132,6 +132,25 @@ public sealed partial class EventStoreErasureContributor : IErasureContributor
 		}
 
 		// Resolve aggregate IDs for this data subject
+		// Erasure runs from a background scheduler with no ambient tenant. Establish the data subject's
+		// tenant scope explicitly so every event-store call below (IsErased/EraseEvents) applies the tenant
+		// discriminator for the correct tenant. The event store reads this ambient tenant per query.
+		//
+		// A null tenant here does NOT widen the erase across the shard: an unresolved ambient tenant fails
+		// closed at TenantScope.FromContext, so a store call would raise TenantRequiredException rather than
+		// emit a predicate-less statement. The term is deliberately passed raw rather than folded onto the
+		// untenanted sentinel: this one is the erasure REQUEST's tenant, not a value read back off a stored
+		// row, so a missing value means "the request named no tenant" -- undecided, not untenanted -- and
+		// failing closed is the correct answer to it.
+		using var tenantScope = TenantContextHolder.BeginScope(context.TenantId);
+		// MOVED ABOVE THE MAPPING CALL, and that placement is the fix rather than a tidy-up. The mapping is
+		// a CONSUMER-IMPLEMENTED contract, and an implementation that resolves a data subject's aggregates by
+		// querying any tenant-scoped framework store needs the scope to already be open. It previously ran
+		// BEFORE this line, under the background scheduler's ambient tenant -- which this comment itself says
+		// is none -- so such an implementation either failed closed with TenantRequiredException or resolved
+		// the wrong tenant. Nothing between the mapping call and here needs to run unscoped: only a
+		// zero-result early return and a log line, both of which are correct inside the scope.
+
 		var aggregateReferences = await _mapping.GetAggregatesForDataSubjectAsync(
 			context.DataSubjectIdHash,
 			context.TenantId,
@@ -145,17 +164,6 @@ public sealed partial class EventStoreErasureContributor : IErasureContributor
 
 		LogAggregatesResolved(context.RequestId, aggregateReferences.Count);
 
-		// Erasure runs from a background scheduler with no ambient tenant. Establish the data subject's
-		// tenant scope explicitly so every event-store call below (IsErased/EraseEvents) applies the tenant
-		// discriminator for the correct tenant. The event store reads this ambient tenant per query.
-		//
-		// A null tenant here does NOT widen the erase across the shard: an unresolved ambient tenant fails
-		// closed at TenantScope.FromContext, so a store call would raise TenantRequiredException rather than
-		// emit a predicate-less statement. The term is deliberately passed raw rather than folded onto the
-		// untenanted sentinel: this one is the erasure REQUEST's tenant, not a value read back off a stored
-		// row, so a missing value means "the request named no tenant" -- undecided, not untenanted -- and
-		// failing closed is the correct answer to it.
-		using var tenantScope = TenantContextHolder.BeginScope(context.TenantId);
 
 		var totalErased = 0;
 
@@ -258,6 +266,14 @@ public sealed partial class EventStoreErasureContributor : IErasureContributor
 
 			try
 			{
+				// NOTHING IS DESTROYED WHEN A SNAPSHOT MAY EXIST THAT THIS PASS CANNOT DELETE. The order
+				// below is delete-the-snapshot, then tombstone, and it is that way round because the other
+				// order fails unsafe. With no store to delete from, tombstoning would be the unsafe order
+				// carried out on purpose, and the pass would then report the aggregate erased with its
+				// pre-erasure state still at rest. So the aggregate fails here, by name, before any step
+				// runs, and the failure blocks completion like any other.
+				RefuseWhenSnapshotsCannotBeAddressed(reference);
+
 				// Whether the events are ALREADY tombstoned is reported, never acted on. It answers
 				// "are the event rows erased", and the invariant this loop owes is "is the erasure
 				// COMPLETE" -- a different predicate over a wider state. Skipping the rest of the loop
@@ -372,7 +388,59 @@ public sealed partial class EventStoreErasureContributor : IErasureContributor
 				+ "declared erasure retention. The event store still holds the subject lawfully, so this "
 				+ "contributor discharges no registered obligation.",
 				retained)
-			: ErasureContributorResult.Succeeded(totalErased, context.DeclaredLocations, retained);
+			// AND A PASS A RETENTION BARRED FROM PART OF ITS WORK DISCHARGES NOTHING EITHER. This read
+			// `context.DeclaredLocations` unconditionally, so a mixed pass -- one aggregate erased, another
+			// held back -- named every declared pair in the covered store kinds, including the pairs backing
+			// the aggregate it was barred from touching. Naming a pair asserts the subject's data at that
+			// pair was resolved, and for those pairs it was not.
+			//
+			// There is no partial answer to give. A declared obligation is a table-and-field pair; an
+			// aggregate reference is a type and an id; nothing maps between them without querying the
+			// consumer's own schema. So the choice is all or nothing, and nothing is the honest side: the
+			// subject's data is still in the event store, lawfully, so the obligation stays outstanding and
+			// the request reports a partial erasure that names the retention rather than a completion.
+			//
+			// The erasure that DID happen is not hidden by this: `totalErased` still carries it and the
+			// retention entries still name what was kept. What is withheld is only the CLAIM that a
+			// registered obligation was discharged.
+			: ErasureContributorResult.Succeeded(
+				totalErased,
+				retained.Count == 0 ? context.DeclaredLocations : [],
+				retained);
+	}
+
+	/// <summary>
+	/// Fails an aggregate whose snapshots this contributor has no store to delete from, when the host is
+	/// able to write snapshots.
+	/// </summary>
+	/// <param name="reference">The aggregate about to be erased.</param>
+	/// <remarks>
+	/// <para>
+	/// <b>"Able to write snapshots" means a snapshot manager the host supplied itself.</b> The built-in
+	/// manager is constructed over the same store this contributor holds, so when there is none it refuses
+	/// every save and no snapshot exists. A manager of the host's own may write anywhere, and with no
+	/// registered <see cref="ISnapshotStore"/> there is nowhere this contributor can look.
+	/// </para>
+	/// <para>
+	/// A host with no snapshot manager at all, or with the built-in one and no store, is unaffected: it has
+	/// no snapshots and its erasure proceeds.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="InvalidOperationException">Snapshots may exist and no store is registered to delete them from.</exception>
+	private void RefuseWhenSnapshotsCannotBeAddressed(AggregateReference reference)
+	{
+		if (_snapshotStore is not null
+			|| _serviceProvider?.GetService(typeof(ISnapshotManager)) is not { } manager
+			|| manager is Snapshots.DefaultSnapshotManager)
+		{
+			return;
+		}
+
+		throw new InvalidOperationException(
+			$"Aggregate {reference.AggregateType}/{reference.AggregateId} was not erased: this host registers "
+			+ $"its own snapshot manager ({manager.GetType().Name}), so snapshots of the aggregate may exist, "
+			+ "and no ISnapshotStore is registered for erasure to delete them from. No event was tombstoned. "
+			+ "Register the store that manager writes to as ISnapshotStore, then retry the erasure.");
 	}
 
 	/// <summary>

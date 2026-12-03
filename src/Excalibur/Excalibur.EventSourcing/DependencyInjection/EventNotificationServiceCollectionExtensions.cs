@@ -346,8 +346,12 @@ public static class EventNotificationServiceCollectionExtensions
 					continue;
 				}
 
-				// Register: IEventNotificationHandler<TEvent> -> ConcreteHandler
+				// Register: IEventNotificationHandler<TEvent> -> ConcreteHandler, and the typed dispatcher the
+				// broker delivers that event type through.
 				builder.Services.TryAddEnumerable(ServiceDescriptor.Transient(iface, type));
+				builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton(
+					typeof(IEventNotificationDispatch),
+					typeof(EventNotificationDispatch<>).MakeGenericType(iface.GetGenericArguments()[0])));
 			}
 		}
 
@@ -355,6 +359,36 @@ public static class EventNotificationServiceCollectionExtensions
 		builder.UseEventNotification();
 
 		return builder;
+	}
+
+	/// <summary>
+	/// Registers a handler that runs in process after events of type <typeparamref name="TEvent"/> are committed.
+	/// </summary>
+	/// <typeparam name="TEvent">The event type the handler receives.</typeparam>
+	/// <typeparam name="THandler">The handler type.</typeparam>
+	/// <param name="builder">The event sourcing builder.</param>
+	/// <param name="lifetime">The handler's service lifetime. Default is <see cref="ServiceLifetime.Transient"/>.</param>
+	/// <returns>The builder for fluent chaining.</returns>
+	/// <remarks>
+	/// This is the registration that works trimmed and ahead-of-time compiled: it closes the broker's dispatch over
+	/// <typeparamref name="TEvent"/> here, so no event is delivered by reflection. A handler added to the service
+	/// collection directly is refused when the host starts, because the broker would have no way to call it.
+	/// </remarks>
+	public static IEventSourcingBuilder AddEventNotificationHandler<TEvent,
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>(
+		this IEventSourcingBuilder builder,
+		ServiceLifetime lifetime = ServiceLifetime.Transient)
+		where TEvent : Excalibur.Dispatch.IDomainEvent
+		where THandler : class, IEventNotificationHandler<TEvent>
+	{
+		ArgumentNullException.ThrowIfNull(builder);
+
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Describe(typeof(IEventNotificationHandler<TEvent>), typeof(THandler), lifetime));
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IEventNotificationDispatch, EventNotificationDispatch<TEvent>>());
+
+		return builder.UseEventNotification();
 	}
 
 	/// <summary>
@@ -413,6 +447,9 @@ public static class EventNotificationServiceCollectionExtensions
 		builder.Services.TryAddSingleton<ICursorMapStore, InMemoryCursorMapStore>();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<Options.IValidateOptions<EventNotificationOptions>, EventNotificationOptionsValidator>());
+		var handlerRegistration = new EventNotificationHandlerRegistrationValidator(builder.Services);
+		builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService>(handlerRegistration));
+		builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupPrerequisiteValidator>(handlerRegistration));
 		builder.UseProjectionRecovery();
 
 		// The read half of session consistency. Registered unconditionally and costing nothing until a
@@ -435,7 +472,11 @@ public static class EventNotificationServiceCollectionExtensions
 		builder.Services.TryAddSingleton<Excalibur.EventSourcing.Diagnostics.ProjectionObservability>();
 
 		builder.Services.TryAddSingleton<IEphemeralProjectionEngine>(sp =>
-			new EphemeralProjectionEngine(
+		{
+			// Complete deferred projection registration first, as the coordinator and recovery do: an
+			// ephemeral projection is never started by a host, so nothing else is guaranteed to have done it.
+			ConfigureProjections(sp);
+			return new EphemeralProjectionEngine(
 				sp.GetRequiredKeyedService<IEventStore>("default"),
 				sp.GetRequiredService<Excalibur.Dispatch.IEventSerializer>(),
 				sp.GetRequiredService<IProjectionRegistry>(),
@@ -445,7 +486,9 @@ public static class EventNotificationServiceCollectionExtensions
 				// lifetime.
 				sp.GetRequiredService<IServiceScopeFactory>(),
 				sp.GetService<Caching.Distributed.IDistributedCache>(),
-				sp.GetService<System.Text.Json.JsonSerializerOptions>()));
+				sp.GetService<System.Text.Json.JsonSerializerOptions>(),
+				StoredEventResolver.ReplayPipeline(sp));
+		});
 
 		return builder;
 	}

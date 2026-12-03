@@ -6,8 +6,6 @@ Excalibur.Inbox.Firestore.FirestoreInboxOptions.CredentialsJson.get -> string?
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.CredentialsJson.set -> void
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.CredentialsPath.get -> string?
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.CredentialsPath.set -> void
-Excalibur.Inbox.Firestore.FirestoreInboxOptions.DefaultTtlSeconds.get -> int
-Excalibur.Inbox.Firestore.FirestoreInboxOptions.DefaultTtlSeconds.set -> void
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.EmulatorHost.get -> string?
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.EmulatorHost.set -> void
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.FirestoreInboxOptions() -> void
@@ -20,8 +18,10 @@ Excalibur.Inbox.Firestore.FirestoreInboxOptions.TimeoutInSeconds.set -> void
 Excalibur.Inbox.Firestore.FirestoreInboxOptions.Validate() -> void
 Excalibur.Inbox.Firestore.FirestoreInboxStore
 Excalibur.Inbox.Firestore.FirestoreInboxStore.CleanupAllTenantsProcessedEntriesAsync(System.DateTimeOffset olderThan, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
+Excalibur.Inbox.Firestore.FirestoreInboxStore.CompleteAsync(string! messageId, string! handlerType, Excalibur.Dispatch.LeaseToken lease, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Inbox.Firestore.FirestoreInboxStore.CreateEntryAsync(string! messageId, string! handlerType, string! messageType, byte[]! payload, System.Collections.Generic.IDictionary<string!, object!>! metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.InboxEntry!>
 Excalibur.Inbox.Firestore.FirestoreInboxStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Excalibur.Inbox.Firestore.FirestoreInboxStore.FailAsync(string! messageId, string! handlerType, Excalibur.Dispatch.LeaseToken lease, string! errorMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Inbox.Firestore.FirestoreInboxStore.FirestoreInboxStore(Google.Cloud.Firestore.FirestoreDb! db, Microsoft.Extensions.Options.IOptions<Excalibur.Inbox.Firestore.FirestoreInboxOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Inbox.Firestore.FirestoreInboxStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.Inbox.Firestore.FirestoreInboxStore.FirestoreInboxStore(Microsoft.Extensions.Options.IOptions<Excalibur.Inbox.Firestore.FirestoreInboxOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Inbox.Firestore.FirestoreInboxStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext) -> void
 Excalibur.Inbox.Firestore.FirestoreInboxStore.GetAllTenantsEntriesAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.InboxEntry!>!>
@@ -34,6 +34,7 @@ Excalibur.Inbox.Firestore.FirestoreInboxStore.MarkFailedAsync(string! messageId,
 Excalibur.Inbox.Firestore.FirestoreInboxStore.MarkProcessedAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Inbox.Firestore.FirestoreInboxStore.MarkProcessingAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Inbox.Firestore.FirestoreInboxStore.ReleaseAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Inbox.Firestore.FirestoreInboxStore.TryAcquireLeaseAsync(string! messageId, string! handlerType, System.TimeSpan leaseDuration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.LeaseToken?>
 Excalibur.Inbox.Firestore.FirestoreInboxStore.TryClaimAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Inbox.Firestore.FirestoreInboxStore.TryMarkAsProcessedAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Inbox.Firestore.IFirestoreInboxBuilder

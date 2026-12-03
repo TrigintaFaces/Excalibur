@@ -4,7 +4,10 @@
 
 
 
-namespace Excalibur.Outbox.Oracle;
+using Excalibur.Outbox;
+using Excalibur.Outbox.Oracle;
+
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Oracle provider on <see cref="IOutboxBuilder"/>.
@@ -14,8 +17,8 @@ namespace Excalibur.Outbox.Oracle;
 /// These extensions provide fluent provider selection by adding
 /// provider-specific configuration to the core <see cref="IOutboxBuilder"/> interface.
 /// Connection is configured via the builder using
-/// <see cref="IOracleOutboxBuilder.ConnectionString"/> or
-/// <see cref="IOracleOutboxBuilder.ConnectionFactory"/>.
+/// <see cref="OracleOutboxBuilder.ConnectionString"/> or
+/// <see cref="OracleOutboxBuilder.ConnectionFactory"/>.
 /// </para>
 /// </remarks>
 public static class OutboxBuilderOracleExtensions
@@ -34,8 +37,8 @@ public static class OutboxBuilderOracleExtensions
 	/// This is the primary method for configuring Oracle as the outbox storage provider.
 	/// It registers the <see cref="OracleOutboxStore"/> and related services.
 	/// Connection can be provided via the builder using
-	/// <see cref="IOracleOutboxBuilder.ConnectionString"/> or
-	/// <see cref="IOracleOutboxBuilder.ConnectionFactory"/>.
+	/// <see cref="OracleOutboxBuilder.ConnectionString"/> or
+	/// <see cref="OracleOutboxBuilder.ConnectionFactory"/>.
 	/// </para>
 	/// </remarks>
 	/// <example>
@@ -68,7 +71,7 @@ public static class OutboxBuilderOracleExtensions
 	/// </example>
 	public static IOutboxBuilder UseOracle(
 		this IOutboxBuilder builder,
-		Action<IOracleOutboxBuilder> configure)
+		Action<OracleOutboxBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);

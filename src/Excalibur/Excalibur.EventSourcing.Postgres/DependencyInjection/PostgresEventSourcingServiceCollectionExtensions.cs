@@ -173,11 +173,18 @@ public static class PostgresEventSourcingServiceCollectionExtensions
 	/// services.AddPostgresMigrator(options =>
 	/// {
 	///     options.ConnectionString = configuration.GetConnectionString("EventStore");
-	///     options.MigrationAssembly = typeof(Program).Assembly;
-	///     options.MigrationNamespace = "MyApp.Migrations";
 	///     options.AutoMigrateOnStartup = true;
 	/// });
 	/// </code>
+	/// </para>
+	/// <para>
+	/// With <see cref="PostgresMigratorOptions.MigrationAssembly"/> and
+	/// <see cref="PostgresMigratorOptions.MigrationNamespace"/> left unset, the migrator applies this package's
+	/// own schema scripts, which are embedded in the package, together with the embedded schema of every other
+	/// Excalibur Postgres store registered in the same container (outbox, inbox, saga and saga timeouts), so a
+	/// fresh database is usable without copying any script. The embedded scripts use the default schema and
+	/// table names, and the inbox script is the single-tenant one. Name an assembly and namespace to run your
+	/// own scripts instead; the two sets are not combined.
 	/// </para>
 	/// </remarks>
 	public static IServiceCollection AddPostgresMigrator(
@@ -195,6 +202,16 @@ public static class PostgresEventSourcingServiceCollectionExtensions
 			throw new InvalidOperationException(
 				"ConnectionString must be configured for Postgres migrator. " +
 				"Set PostgresMigratorOptions.ConnectionString.");
+		}
+
+		// Neither named: apply the scripts this package embeds, plus those of the other Excalibur Postgres
+		// stores registered in this container, so a fresh database gets the framework's tables without the
+		// consumer copying DDL out of any package.
+		var frameworkSchema = options.MigrationAssembly is null && options.MigrationNamespace is null;
+		if (frameworkSchema)
+		{
+			options.MigrationAssembly = typeof(PostgresMigrator).Assembly;
+			options.MigrationNamespace = FrameworkSchemaNamespace;
 		}
 
 		if (options.MigrationAssembly == null)
@@ -216,10 +233,28 @@ public static class PostgresEventSourcingServiceCollectionExtensions
 		var migratorDataSource = NpgsqlDataSource.Create(options.ConnectionString);
 #pragma warning restore CA2000
 		services.TryAddSingleton(migratorDataSource);
-		_ = services.AddPostgresMigrator(
-			migratorDataSource,
-			options.MigrationAssembly,
-			options.MigrationNamespace);
+		if (frameworkSchema)
+		{
+			// Each Excalibur Postgres store registration contributes its assembly under this key; its scripts
+			// are embedded as "<assembly name>.Schema.<file>.sql".
+			services.TryAddSingleton<IMigrator>(sp =>
+				new PostgresMigrator(
+					migratorDataSource,
+					[
+						(typeof(PostgresMigrator).Assembly, FrameworkSchemaNamespace),
+						.. sp.GetKeyedServices<Assembly>(PostgresFrameworkSchemaKey)
+							.Distinct()
+							.Select(static assembly => (assembly, assembly.GetName().Name + ".Schema")),
+					],
+					sp.GetRequiredService<ILogger<PostgresMigrator>>()));
+		}
+		else
+		{
+			_ = services.AddPostgresMigrator(
+				migratorDataSource,
+				options.MigrationAssembly,
+				options.MigrationNamespace);
+		}
 
 		if (options.AutoMigrateOnStartup)
 		{
@@ -229,15 +264,21 @@ public static class PostgresEventSourcingServiceCollectionExtensions
 		return services;
 	}
 
+	private const string FrameworkSchemaNamespace = "Excalibur.EventSourcing.Postgres.Schema";
+
+	// The key the outbox, inbox and saga Postgres packages register their assembly under; it is a string
+	// shared by convention because those packages do not reference this one.
+	private const string PostgresFrameworkSchemaKey = "Excalibur.Postgres.Schema";
+
 	internal static void RegisterEventStoreTelemetryWrapper(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		// NOTE: the ITenantScopingCapability<IEventStore> marker is emitted by AddTenantAwareStore at the
 		// concrete store registration (RegisterEventStore), inseparably from the store wiring —
 		// not here, where it was decoupled from the store that must honor the tenant.
 		services.AddKeyedSingleton<IEventStore>("postgres", (sp, _) =>
 		{
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(EventSourcingMeters.EventStore) ?? new Meter(EventSourcingMeters.EventStore);
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(EventSourcingMeters.EventStore);
 			return new TelemetryEventStore(
 				sp.GetRequiredService<PostgresEventStore>(),
 				meter,
@@ -255,10 +296,10 @@ public static class PostgresEventSourcingServiceCollectionExtensions
 
 	internal static void RegisterSnapshotStoreTelemetryWrapper(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		services.AddKeyedSingleton<ISnapshotStore>("postgres", (sp, _) =>
 		{
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(EventSourcingMeters.SnapshotStore) ?? new Meter(EventSourcingMeters.SnapshotStore);
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(EventSourcingMeters.SnapshotStore);
 			return new TelemetrySnapshotStore(
 				sp.GetRequiredService<PostgresSnapshotStore>(),
 				meter,

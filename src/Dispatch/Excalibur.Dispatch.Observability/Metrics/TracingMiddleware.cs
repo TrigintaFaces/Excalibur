@@ -34,6 +34,16 @@ namespace Excalibur.Dispatch.Observability.Metrics;
 [AppliesTo(MessageKinds.All)]
 internal sealed class TracingMiddleware(IOptions<ObservabilityOptions> observabilityOptions, ITelemetrySanitizer sanitizer) : IDispatchMiddleware
 {
+	// OpenTelemetry messaging semantic conventions, v1.45.0 attribute names.
+	private const string MessagingSystemName = "messaging.system.name";
+	private const string MessagingOperationName = "messaging.operation.name";
+	private const string MessagingOperationType = "messaging.operation.type";
+	private const string MessagingMessageId = "messaging.message.id";
+	private const string OperationProcess = "process";
+	private const string DispatchMessagingSystem = "excalibur.dispatch";
+	private const string TraceParentItemKey = "traceparent";
+	private const string TraceStateItemKey = "tracestate";
+
 	private readonly ObservabilityOptions _observabilityOptions = observabilityOptions?.Value ?? throw new ArgumentNullException(nameof(observabilityOptions));
 	private readonly ITelemetrySanitizer _sanitizer = sanitizer ?? throw new ArgumentNullException(nameof(sanitizer));
 	/// <inheritdoc />
@@ -50,23 +60,25 @@ internal sealed class TracingMiddleware(IOptions<ObservabilityOptions> observabi
 		ArgumentNullException.ThrowIfNull(context);
 		ArgumentNullException.ThrowIfNull(nextDelegate);
 
-		var messageType = message.GetType();
-		using var activity = StartDispatchActivity(messageType, context);
-
-		if (activity is null)
+		// No listener: no name, no tags, no allocation.
+		if (!DispatchActivitySource.Instance.HasListeners())
 		{
-			// No listener registered, skip tracing overhead
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
 
-		// Set standard attributes
-		_ = activity.SetTag("message.type", messageType.Name);
-		_ = activity.SetTag("dispatch.operation", "handle");
+		var messageType = message.GetType();
+		using var activity = StartDispatchActivity(message, messageType, context);
+
+		if (activity is null)
+		{
+			// Listeners exist but none sampled this span.
+			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+		}
 
 		// Only include potentially sensitive identifiers when IncludeSensitiveData is true
 		if (_observabilityOptions.IncludeSensitiveData)
 		{
-			_ = activity.SetTag("message.id", context.MessageId ?? string.Empty);
+			_ = activity.SetTag(MessagingMessageId, context.MessageId ?? string.Empty);
 			_ = activity.SetTag("dispatch.correlation.id", context.CorrelationId ?? string.Empty);
 		}
 
@@ -75,16 +87,6 @@ internal sealed class TracingMiddleware(IOptions<ObservabilityOptions> observabi
 		{
 			_ = activity.SetTag("handler.type", handlerType.Name);
 		}
-
-		// Add message kind
-		var messageKind = message switch
-		{
-			IDispatchAction => "Action",
-			IDispatchEvent => "Event",
-			IDispatchDocument => "Document",
-			_ => "Message"
-		};
-		_ = activity.SetTag("message.kind", messageKind);
 
 		try
 		{
@@ -118,36 +120,65 @@ internal sealed class TracingMiddleware(IOptions<ObservabilityOptions> observabi
 	}
 
 	/// <summary>
-	/// Starts the dispatch span. When a W3C <c>traceparent</c> was restored from an inbound
-	/// message (e.g. an outbox-published message round-tripped through staging → publish), the span continues
-	/// that distributed trace as an <see cref="ActivityKind.Consumer"/> child — mirroring
-	/// <c>W3CTraceContextMiddleware</c> — instead of starting a new trace root. Fail-open: an
-	/// absent or malformed traceparent falls back to the default in-process <see cref="ActivityKind.Internal"/>
-	/// span. Returns <see langword="null"/> when no listener is registered (the no-overhead fast path).
+	/// Starts the dispatch span, named and tagged per the OpenTelemetry messaging conventions: the name is
+	/// <c>"{messaging.operation.name} {destination}"</c> and the sampling-relevant attributes are supplied to
+	/// <c>StartActivity</c> so a sampler can see them. The dispatcher does not know the transport entity, so the
+	/// message type name stands in for the destination; it is low-cardinality by construction.
 	/// </summary>
-	private static Activity? StartDispatchActivity(Type messageType, IMessageContext context)
+	/// <remarks>
+	/// When an inbound W3C <c>traceparent</c> is present - on the identity feature, or as the <c>traceparent</c>
+	/// header item a transport copied into the context - the span is the single <see cref="ActivityKind.Consumer"/>
+	/// span for the message and continues that trace, carrying its <c>tracestate</c>. When another span is already
+	/// ambient, it stays the parent and the inbound context becomes a link. Otherwise the span is
+	/// <see cref="ActivityKind.Internal"/> under the ambient activity. A malformed traceparent falls back to the
+	/// in-process span.
+	/// </remarks>
+	private static Activity? StartDispatchActivity(IDispatchMessage message, Type messageType, IMessageContext context)
 	{
-		var name = $"dispatch.{messageType.Name}";
-		var restoredTraceParent = context.GetTraceParent();
-
-		// No restored remote parent (or it is malformed): keep the default in-process Internal span, whose
-		// parent is the ambient Activity.Current (preserves prior behavior for in-process dispatch).
-		if (string.IsNullOrEmpty(restoredTraceParent) ||
-			!ActivityContext.TryParse(restoredTraceParent, traceState: null, out var parentContext))
+		var name = string.Concat(OperationProcess, " ", messageType.Name);
+		TagList tags = new()
 		{
-			return DispatchActivitySource.Instance.StartActivity(name, ActivityKind.Internal);
+			{ MessagingSystemName, DispatchMessagingSystem },
+			{ MessagingOperationName, OperationProcess },
+			{ MessagingOperationType, OperationProcess },
+			{ "message.type", messageType.Name },
+			{
+				"message.kind", message switch
+				{
+					IDispatchAction => "Action",
+					IDispatchEvent => "Event",
+					IDispatchDocument => "Document",
+					_ => "Message",
+				}
+			},
+		};
+
+		var traceParent = context.GetTraceParent();
+		if (string.IsNullOrEmpty(traceParent))
+		{
+			traceParent = context.GetItem<string>(TraceParentItemKey);
 		}
 
-		// A remote parent was restored → Consumer span continuing the trace. OTel: do not override a
-		// competing ambient span — when one is already in scope, keep it as the parent and attach the
-		// restored context as a link (preserves correlation without hijacking the ambient trace); otherwise
-		// (the dominant outbox-consumer case, Activity.Current == null) the restored context is the parent.
-		return Activity.Current is null
-			? DispatchActivitySource.Instance.StartActivity(name, ActivityKind.Consumer, parentContext)
+		if (string.IsNullOrEmpty(traceParent) ||
+			!ActivityContext.TryParse(traceParent, context.GetItem<string>(TraceStateItemKey), out var parentContext))
+		{
+			return DispatchActivitySource.Instance.StartActivity(ActivityKind.Internal, tags: tags, name: name);
+		}
+
+		var activity = Activity.Current is null
+			? DispatchActivitySource.Instance.StartActivity(name, ActivityKind.Consumer, parentContext, tags)
 			: DispatchActivitySource.Instance.StartActivity(
 				name,
 				ActivityKind.Consumer,
 				parentContext: default,
+				tags,
 				links: [new ActivityLink(parentContext)]);
+
+		if (activity is not null && parentContext.TraceState is { Length: > 0 } traceState)
+		{
+			activity.TraceStateString = traceState;
+		}
+
+		return activity;
 	}
 }

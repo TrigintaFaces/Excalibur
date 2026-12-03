@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// Licensed under multiple licenses - see LICENSE files in project root.
+// SPDX-License-Identifier: Apache-2.0
 
 // =============================================================================
 // Integration Event Versioning Example
@@ -16,8 +16,8 @@
 // The consuming service (e.g., Cart Service) needs to handle messages from
 // producers at any version level.
 //
-// Solution: The UpcastingMessageBusDecorator automatically transforms incoming
-// integration events to the latest version before delivery to handlers.
+// Solution: once AddMessageUpcasting registers the upcasters, the dispatcher transforms an
+// older-version message to the latest version before it reaches a handler.
 // =============================================================================
 
 using Excalibur.Dispatch;
@@ -45,8 +45,8 @@ var services = new ServiceCollection();
 services.AddMessageUpcasting(builder =>
 {
 	_ = builder.ScanAssembly(typeof(ProductPriceChangedV1ToV2Upcaster).Assembly);
-	// Note: In real scenario, also call builder.EnableMessageBusDecorator()
-	// to wrap IMessageBus with automatic upcasting on receive
+	// Registering upcasters is all a host needs: a message dispatched or received at an older
+	// version is handed to the latest version's handler.
 });
 
 var serviceProvider = services.BuildServiceProvider();
@@ -104,10 +104,10 @@ Console.WriteLine();
 // Step 3: Demonstrate Upcasting in Message Handler Context
 // =============================================================================
 Console.WriteLine("🔄 Step 3: Processing messages through the upcasting pipeline...");
-Console.WriteLine("   (This happens automatically via UpcastingMessageBusDecorator)");
+Console.WriteLine("   (The dispatcher does this automatically once upcasters are registered)");
 Console.WriteLine();
 
-// Simulate what UpcastingMessageBusDecorator does before delivering to handler
+// Simulate what the dispatcher does before delivering to a handler
 void SimulateMessageHandler(IDispatchMessage receivedMessage)
 {
 	// The decorator upcasts before delivery
@@ -153,7 +153,7 @@ Console.WriteLine();
 Console.WriteLine("   🔀 Version Mixing Scenario:");
 Console.WriteLine("      • Catalog Service (producer): May be at V1, V2, or V3");
 Console.WriteLine("      • Cart Service (consumer): Always expects V3");
-Console.WriteLine("      • UpcastingMessageBusDecorator: Bridges the gap");
+Console.WriteLine("      • Registered upcasters: Bridge the gap");
 Console.WriteLine();
 Console.WriteLine("   📊 Migration Artifacts (identifiable in V3):");
 Console.WriteLine("      • TenantId=\"default\" → Originated as V1");

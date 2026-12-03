@@ -147,7 +147,7 @@ public sealed class CompletionNeverOverwritesAMidRunHoldShould
 		// Clear at the one point the service looks. The whole defect is that this answer is taken once,
 		// before a pass during which it can stop being true.
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
 		A.CallTo(() => _keyAdmin.DeleteKeyAsync(A<string>._, A<int>._, A<CancellationToken>._))

@@ -64,10 +64,6 @@ public static class SqlServerAuditServiceCollectionExtensions
 	/// <param name="configuration">The configuration section to bind to <see cref="SqlServerAuditOptions"/>.</param>
 	/// <returns>The service collection for chaining.</returns>
 	/// <exception cref="ArgumentNullException">Thrown when services or configuration is null.</exception>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddSqlServerAuditStore(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -117,6 +113,32 @@ public static class SqlServerAuditServiceCollectionExtensions
 	}
 
 	/// <summary>
+	/// Delivers every audit event the SQL Server store records to every registered <see cref="IAuditLogExporter"/>,
+	/// durably and in the background.
+	/// </summary>
+	/// <param name="services">The service collection.</param>
+	/// <param name="configure">An optional action to configure delivery.</param>
+	/// <returns>The service collection for chaining.</returns>
+	/// <remarks>
+	/// <para>
+	/// The audit row and one export intent per registered exporter are written in one transaction, so an event is
+	/// never recorded without being queued for export, and never queued without being recorded. A hosted forwarder
+	/// then delivers each intent with exponential-backoff retry; an intent that fails
+	/// <see cref="AuditExportOptions.MaxAttempts"/> times, or names no registered exporter, is
+	/// dead-lettered and kept in the table. An exporter's failure never fails, delays or rolls back the audit write.
+	/// </para>
+	/// <para>
+	/// Delivery is at-least-once: exporters should treat <c>AuditEvent.EventId</c> as an idempotency key. Apply the
+	/// shipped script <c>002_CreateAuditExportOutbox.sql</c> first; the host refuses to start without the table.
+	/// Requires <c>AddSqlServerAuditStore</c>.
+	/// </para>
+	/// </remarks>
+	public static IServiceCollection AddSqlServerAuditExport(
+		this IServiceCollection services,
+		Action<AuditExportOptions>? configure = null) =>
+		AuditExportRegistration.AddAuditExport<SqlServerAuditExportOutbox>(services, configure);
+
+	/// <summary>
 	/// Adds SQL Server audit annotation store services to the service collection.
 	/// </summary>
 	/// <param name="services">The service collection.</param>
@@ -148,10 +170,6 @@ public static class SqlServerAuditServiceCollectionExtensions
 	/// <param name="configuration">The configuration section to bind.</param>
 	/// <returns>The service collection for chaining.</returns>
 	/// <exception cref="ArgumentNullException">Thrown when services or configuration is null.</exception>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddSqlServerAuditAnnotationStore(
 		this IServiceCollection services,
 		IConfiguration configuration)

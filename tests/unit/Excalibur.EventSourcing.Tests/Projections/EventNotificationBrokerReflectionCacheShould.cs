@@ -36,7 +36,7 @@ public sealed class EventNotificationBrokerReflectionCacheShould
 			sp.GetRequiredService<IServiceScopeFactory>(),
 			Options.Create(new EventNotificationOptions()),
 			NullLogger<EventNotificationBroker>.Instance,
-			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>());
+			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), dispatchers: TestNotificationDispatchers.All);
 	}
 
 	private static EventNotificationContext CreateContext() =>
@@ -129,7 +129,7 @@ public sealed class EventNotificationBrokerReflectionCacheShould
 			sp.GetRequiredService<IServiceScopeFactory>(),
 			Options.Create(options),
 			NullLogger<EventNotificationBroker>.Instance,
-			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>());
+			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), dispatchers: TestNotificationDispatchers.All);
 
 		// Act & Assert — ExceptionDispatchInfo.Throw preserves the original exception
 		var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
@@ -162,7 +162,7 @@ public sealed class EventNotificationBrokerReflectionCacheShould
 			sp.GetRequiredService<IServiceScopeFactory>(),
 			Options.Create(options),
 			NullLogger<EventNotificationBroker>.Instance,
-			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>());
+			Array.Empty<EventNotificationServiceCollectionExtensions.IConfigureProjection>(), dispatchers: TestNotificationDispatchers.All);
 
 		// Act — should NOT throw
 		await broker.NotifyAsync(

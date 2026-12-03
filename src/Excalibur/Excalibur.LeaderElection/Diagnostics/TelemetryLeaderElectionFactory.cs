@@ -48,7 +48,7 @@ public sealed class TelemetryLeaderElectionFactory : ILeaderElectionFactory, IDi
     /// </remarks>
     public Task InstrumentationCompleted => _instrumentation.Completion;
 
-    internal static TelemetryLeaderElectionFactory CreateOwned(ILeaderElectionFactory inner, IMeterFactory? meterFactory,
+    internal static TelemetryLeaderElectionFactory CreateOwned(ILeaderElectionFactory inner, IMeterFactory meterFactory,
         string providerName, TimeProvider? timeProvider = null)
     {
         var instruments = LeaderElectionInstrumentation.Create(meterFactory);

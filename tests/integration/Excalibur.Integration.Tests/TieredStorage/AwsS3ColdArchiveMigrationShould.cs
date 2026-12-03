@@ -46,6 +46,8 @@ public sealed class AwsS3ColdArchiveMigrationShould
 		await client.PutBucketAsync(Bucket, timeout.Token);
 		var legacy = new AwsS3ColdEventStore(client, Bucket, "runtime", NullLogger<AwsS3ColdEventStore>.Instance);
 		(await legacy.WriteAsync(Tenant, "aggregate", "Order", [Event(0), Event(2)], timeout.Token)).ShouldBe(0);
+		var legacyRange = legacy.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+		(await legacyRange.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 2, 2, timeout.Token)).Select(e => e.Version).ShouldBe([2L]);
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddExcaliburEventSourcing(es => es.UseAwsS3ColdEventStore(s3 =>
@@ -62,6 +64,11 @@ public sealed class AwsS3ColdArchiveMigrationShould
 		(await typed.WriteAsync(Tenant, "aggregate", "Order", [Event(1)], timeout.Token)).ShouldBe(2);
 		(await typed.WriteAsync(Tenant, "aggregate", "Order", [], timeout.Token)).ShouldBe(-1);
 		(await typed.ReadAsync(Tenant, "aggregate", "Order", 0, timeout.Token)).Select(e => e.Version).ShouldBe(new long[] { 1, 2 });
+		var range = typed.ShouldBeAssignableTo<IColdEventStoreRangeReader>();
+		var selected = await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, timeout.Token);
+		selected.Select(e => e.Version).ShouldBe([1L]);
+		selected[0].EventData![0] = 99;
+		(await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, timeout.Token))[0].EventData.ShouldBe(Event(1).EventData);
 		var other = Event(0) with { AggregateType = "Other", EventId = "other" };
 		(await typed.WriteAsync(Tenant, "aggregate", "Other", [other], timeout.Token)).ShouldBe(0);
 		(await typed.ReadAsync(Tenant, "aggregate", "Other", timeout.Token)).Single().EventId.ShouldBe("other");
@@ -72,6 +79,7 @@ public sealed class AwsS3ColdArchiveMigrationShould
 		(await adapter.ReadAsync(adapter.GetReceiptKey(Tenant, "fresh"), timeout.Token)).ShouldBeNull();
 		(await adapter.ReadAsync(adapter.GetLegacyKey(Tenant, "fresh"), timeout.Token)).ShouldBeNull();
 		await client.DeleteObjectAsync(Bucket, adapter.GetLegacyKey(Tenant, "aggregate"), timeout.Token);
+		await Should.ThrowAsync<InvalidOperationException>(async () => await range.ReadRangeAsync(Tenant, "aggregate", "Order", 0, 1, 1, timeout.Token));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, "aggregate", "Order", [Event(1)], timeout.Token));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.WriteAsync(Tenant, "aggregate", "Order", [], timeout.Token));
 		await Should.ThrowAsync<InvalidOperationException>(() => typed.ReadAsync(Tenant, "aggregate", "Order", 100, timeout.Token));

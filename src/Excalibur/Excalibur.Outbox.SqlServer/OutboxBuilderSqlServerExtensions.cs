@@ -13,8 +13,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Excalibur.Outbox;
+using Excalibur.Outbox.SqlServer;
 
-namespace Excalibur.Outbox.SqlServer;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring SQL Server provider on <see cref="IOutboxBuilder"/>.
@@ -89,7 +91,7 @@ public static class OutboxBuilderSqlServerExtensions
 		Justification = "DI composition root wires many provider types by design; matches the store's existing suppression.")]
 	public static IOutboxBuilder UseSqlServer(
 		this IOutboxBuilder builder,
-		Action<ISqlServerOutboxBuilder> configure)
+		Action<SqlServerOutboxBuilder> configure)
 	{
 		return ConfigureSqlServer(builder, configure, SqlServerOutboxExtensions.CreateManagedSqlServerStore);
 	}
@@ -187,7 +189,7 @@ public static class OutboxBuilderSqlServerExtensions
 	public static IOutboxBuilder UseSqlServer(
 		this IOutboxBuilder builder,
 		OutboxMetadataSerialization metadataSerialization,
-		Action<ISqlServerOutboxBuilder> configure)
+		Action<SqlServerOutboxBuilder> configure)
 	{
 		ArgumentNullException.ThrowIfNull(metadataSerialization);
 		return ConfigureSqlServer(builder, configure,
@@ -198,7 +200,7 @@ public static class OutboxBuilderSqlServerExtensions
 		Justification = "Shared provider registration preserves the same dependency composition for managed and generated metadata paths.")]
 	private static IOutboxBuilder ConfigureSqlServer(
 		IOutboxBuilder builder,
-		Action<ISqlServerOutboxBuilder> configure,
+		Action<SqlServerOutboxBuilder> configure,
 		Func<IServiceProvider, Func<SqlConnection>, SqlServerOutboxStore> storeFactory)
 
 	{

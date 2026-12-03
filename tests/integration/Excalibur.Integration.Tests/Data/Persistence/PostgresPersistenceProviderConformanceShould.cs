@@ -93,7 +93,7 @@ public sealed class PostgresPersistenceProviderConformanceShould : PersistencePr
 			ConnectionString = _fixture.ConnectionString,
 		});
 
-		return new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance);
+		return new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	/// <inheritdoc/>

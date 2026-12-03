@@ -39,10 +39,14 @@ namespace Excalibur.EventSourcing.Projections;
 /// Requires an <see cref="IGlobalStreamQuery"/> implementation (e.g., from <c>UseSqlServer()</c>).
 /// </para>
 /// </remarks>
+[SuppressMessage(
+	"Design",
+	"CA1506:AvoidExcessiveClassCoupling",
+	Justification = "The global-stream read yields PositionedEvent, which adds the envelope type to code that already sat at the coupling threshold. The envelope is what makes an unmeasured global position inexpressible, so the added type buys a correctness guarantee rather than structure.")]
 internal sealed partial class AsyncProjectionProcessingHost : BackgroundService, IProjectionProcessor
 {
 	private readonly IProjectionRegistry _registry;
-	private readonly IEventSerializer _eventSerializer;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly ISubscriptionCheckpointStore _checkpointStore;
 	private readonly IOptions<GlobalStreamProjectionOptions> _options;
 	private readonly IServiceProvider _serviceProvider;
@@ -149,7 +153,9 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
 		ProjectionMode mode = ProjectionMode.Async)
 	{
 		_registry = registry ?? throw new ArgumentNullException(nameof(registry));
-		_eventSerializer = eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer));
+		ArgumentNullException.ThrowIfNull(eventSerializer);
+		ArgumentNullException.ThrowIfNull(serviceProvider);
+		_eventResolver = StoredEventResolver.Create(eventSerializer, serviceProvider);
 		_checkpointStore = checkpointStore ?? throw new ArgumentNullException(nameof(checkpointStore));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
@@ -466,6 +472,10 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
         { Failed = failed, Progressed = progressed, Roster = bound.Roster };
     }
 
+    [SuppressMessage(
+        "Design",
+        "CA1506:AvoidExcessiveClassCoupling",
+        Justification = "The global-stream read yields PositionedEvent, which adds the envelope type to code that already sat at the coupling threshold. The envelope is what makes an unmeasured global position inexpressible, so the added type buys a correctness guarantee rather than structure.")]
     private async Task<PageResult> ProcessCursorGroupAsync(IGlobalStreamQuery query,
         IReadOnlyList<ProjectionRegistration> registrations, long?[] expectedAt, Guid[] bindings,
         IReadOnlyDictionary<Type, string?> destinations, long position, GlobalStreamProjectionOptions options,
@@ -521,70 +531,26 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
                     ProjectionHaltReason.None);
         }
 		var batch = new List<ProjectionEvent>(events.Count);
-		StoredEvent? last = null;
-		var processed = 0;
-		var poison = false;
 		var faulted = false;
 		var contested = false;
 		var checkpointFailed = false;
 		var advanced = false;
-		foreach (var stored in events)
-		{
-			cancellationToken.ThrowIfCancellationRequested();
-			if (target is { } limit && stored.GlobalPosition > limit) { break; }
-			var expectedNext = (last?.GlobalPosition ?? position) + 1;
-			if (stored.GlobalPosition < expectedNext)
-			{
-				throw new InvalidOperationException("The global stream returned an unordered or non-advancing page.");
-			}
-			if (stored.GlobalPosition > expectedNext)
-			{
-				// CONTIGUITY IS ASSERTED HERE because this is the site that WRITES the checkpoint, and
-				// the checkpoint is the claim contiguity protects: advancing the cursor to this page's
-				// last position asserts every position at or below it has been folded. A gap breaks
-				// that claim silently and unrecoverably -- the skipped event stays below the cursor
-				// forever, so nothing redelivers it and nothing downstream ever learns.
-				//
-				// ContiguousGlobalStreamQuery normally truncates a gapped page before it reaches here,
-				// so in a provider-registered composition this never fires. It is NOT redundant with
-				// that decorator: the decorator is applied with TryAdd on a public interface, so the
-				// FIRST registration wins and a consumer -- or a second UseXxx() call -- can displace
-				// it, at which point the guarantee is silently absent. Asserting it at the invariant's
-				// own site makes the bad state unreachable regardless of who registered what, and
-				// leaves the decorator as the early-truncate-and-log optimisation it should be.
-				throw new InvalidOperationException(
-					$"The global stream returned position {stored.GlobalPosition} where {expectedNext} was required. "
-					+ "A page containing a gap cannot advance a projection checkpoint: the missing positions would "
-					+ "sit below the cursor without having been folded, and would never be redelivered. An "
-					+ "IGlobalStreamQuery must return the contiguous run from the requested position, stopping at "
-					+ "the first gap rather than reading past it.");
-			}
-			if (!ErasedEventMarker.IsErased(stored.EventType))
-			{
-				try
-				{
-					batch.Add(new ProjectionEvent(DeserializeOrThrow(stored), stored.AggregateId, stored.GlobalPosition, stored.TenantId)
-                    { Envelope = stored });
-				}
-				catch (Exception ex) when (ex is not OperationCanceledException)
-				{
-					LogAsyncProjectionEventError(stored.EventId, ex);
-					RecordPoison(name, ex);
-					poison = true;
-					break;
-				}
-			}
-			last = stored;
-			processed++;
-		}
+		// The shared page loop: contiguity, the tombstone, and the poison halt. Applying here only RESOLVES
+		// into the batch; the batch is dispatched to every registration after the walk.
+		var walk = await GlobalStreamPageLoop.ResolveIntoAsync(position, events, query.GetType().Name, target, _eventResolver,
+			batch, cancellationToken).ConfigureAwait(false);
+		var last = walk.DeliveredThrough;
+		var processed = walk.Covered;
+		var poison = walk.Poisoned;
+		HaltAtGapOrRecordPoison(walk, events, name);
 		// ALL-FALSE WHEN NOTHING WAS DISPATCHED. An all-tombstone page delivers no batch, and the cursor
 		// must still advance past it -- otherwise the host re-reads the same tombstones forever. Nothing
 		// was applied, so nothing can have faulted.
 		var faults = new bool[registrations.Count];
 		if (batch.Count > 0)
 		{
-			var context = new EventNotificationContext(last!.AggregateId, last.AggregateType,
-				last.Version, last.Timestamp, IsReplay: false, GlobalPosition: last.GlobalPosition);
+			var context = new EventNotificationContext(last!.Event.AggregateId, last.Event.AggregateType,
+				last.Event.Version, last.Event.Timestamp, IsReplay: false, GlobalPosition: last.GlobalPosition);
 			faults = await DispatchToProjectionsAsync(registrations, batch, context, destinations, cancellationToken).ConfigureAwait(false);
 			cancellationToken.ThrowIfCancellationRequested();
 		}
@@ -751,7 +717,46 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
                         throw new InvalidOperationException($"Asynchronous projection '{probe.ProjectionTypeName}' requires positioned writes.");
                     }
                     var identity = probe.GetDestinationIdentity(scope.ServiceProvider);
-                    var destinationScope = await probe.GetDestinationScopeAsync(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+                    // THE DESTINATION PROBE REACHES A REMOTE STORE, SO ITS FAILURE IS OPERATIONAL AND MUST
+                    // NOT STOP THE HOST -- even on the strict startup path. Every other check in this block
+                    // is local and deterministic (no probe registered, writes not positioned, scope not
+                    // derivable), and those SHOULD refuse at startup: they are programming or composition
+                    // errors that no amount of waiting fixes.
+                    //
+                    // This one is different in kind. It opens a connection to the consumer's projection
+                    // destination and asks it a question, so it fails for reasons that have nothing to do
+                    // with whether the application is correctly built: the cluster is down, the DNS name is
+                    // wrong, a firewall rule changed, or -- measured in a real deployment -- the configured
+                    // URL points at something that is not that store at all and the client faults while
+                    // PARSING rather than connecting.
+                    //
+                    // Before this, such a fault propagated out of IHostedService.StartAsync and the entire
+                    // web application failed to start. A read model being unreachable took down the write
+                    // path, the API and every endpoint that never touched a projection. That is the
+                    // opposite of the rule this framework follows everywhere else: optional and
+                    // cross-cutting infrastructure FAILS OPEN, exactly as the BCL's own caching
+                    // abstractions skip rather than throw when their store is unavailable.
+                    //
+                    // Degrading here is not silent. It is the same three actions the non-strict path
+                    // already took -- record the projection as failed, log the fault, and mark the host
+                    // UNHEALTHY through the projection health state, which the health check surfaces. The
+                    // application starts, serves the traffic that does not depend on this read model, and
+                    // reports that projections are not running. An operator sees a degraded endpoint
+                    // instead of a process that will not boot.
+                    string? destinationScope;
+
+                    try
+                    {
+                        destinationScope = await probe.GetDestinationScopeAsync(scope.ServiceProvider, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception probeError) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        failed.Add(registration.ProjectionType);
+                        LogAsyncProjectionHostError(probeError);
+                        _healthState?.RecordHalt(options.ProjectionName);
+                        continue;
+                    }
                     if (RequireDestinationScope && string.IsNullOrWhiteSpace(destinationScope))
                     {
                         throw new InvalidOperationException($"Projection '{registration.ProjectionType.Name}' cannot identify its cluster automatically. Set GlobalStreamProjectionOptions.SubscriptionScope explicitly.");
@@ -937,19 +942,38 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
     }
 
 	/// <summary>
-	/// Resolves and deserializes a stored event to a domain event, throwing on a null result rather
-	/// than silently dropping it (a null deserialization is a poison event, not an empty batch).
+	/// Records a poison event the walk halted at, or refuses a page the walk cut at a gap.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL3050",
-		Justification = "Event deserialization is inherently dynamic; projection host requires runtime type resolution.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2026",
-		Justification = "Event deserialization requires type metadata; consumers must preserve event types.")]
-	private IDomainEvent DeserializeOrThrow(StoredEvent storedEvent)
+	/// <exception cref="InvalidOperationException">The page has a gap below its last position.</exception>
+	private void HaltAtGapOrRecordPoison(GlobalStreamPageWalk walk, IReadOnlyList<PositionedEvent> events, string name)
 	{
-		var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-		return _eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType)
-			?? throw new InvalidOperationException(
-				$"Event '{storedEvent.EventId}' (type '{storedEvent.EventType}') deserialized to null; refusing to skip it.");
+		if (walk.Poisoned)
+		{
+			LogAsyncProjectionEventError(walk.PoisonEvent!.Event.EventId, walk.PoisonError!);
+			RecordPoison(name, walk.PoisonError!);
+		}
+		else if (walk.MissingPosition is { } expectedNext)
+		{
+			// CONTIGUITY IS ASSERTED HERE because this is the site that WRITES the checkpoint, and
+			// the checkpoint is the claim contiguity protects: advancing the cursor to this page's
+			// last position asserts every position at or below it has been folded. A gap breaks
+			// that claim silently and unrecoverably -- the skipped event stays below the cursor
+			// forever, so nothing redelivers it and nothing downstream ever learns.
+			//
+			// ContiguousGlobalStreamQuery normally truncates a gapped page before it reaches here,
+			// so in a provider-registered composition this never fires. It is NOT redundant with
+			// that decorator: the decorator is applied with TryAdd on a public interface, so the
+			// FIRST registration wins and a consumer -- or a second UseXxx() call -- can displace
+			// it, at which point the guarantee is silently absent. Asserting it at the invariant's
+			// own site makes the bad state unreachable regardless of who registered what, and
+			// leaves the decorator as the early-truncate-and-log optimisation it should be.
+			throw new InvalidOperationException(
+				$"The global stream returned position {events[walk.Covered].GlobalPosition} where {expectedNext} was required. "
+				+ "A page containing a gap cannot advance a projection checkpoint: the missing positions would "
+				+ "sit below the cursor without having been folded, and would never be redelivered. An "
+				+ "IGlobalStreamQuery must return the contiguous run from the requested position, stopping at "
+				+ "the first gap rather than reading past it.");
+		}
 	}
 
 	/// <summary>

@@ -8,6 +8,7 @@ using Excalibur.Dispatch.Serialization;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Postgres.DependencyInjection;
 using Excalibur.EventSourcing.Queries;
+using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.TieredStorage;
 
 using Microsoft.Extensions.Configuration;
@@ -17,8 +18,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.Postgres;
 
-namespace Excalibur.EventSourcing.Postgres;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Postgres event sourcing on <see cref="IEventSourcingBuilder"/>.
@@ -112,10 +115,6 @@ public static class EventSourcingBuilderPostgresExtensions
 		};
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		PostgresEventSourcingBuilder pgBuilder,
@@ -132,13 +131,6 @@ public static class EventSourcingBuilderPostgresExtensions
 			opt.SnapshotStoreSchema = options.SnapshotStoreSchema;
 			opt.SnapshotStoreTable = options.SnapshotStoreTable;
 			opt.HealthChecks = options.HealthChecks;
-			// Only when the builder was actually given one. This delegate runs alongside any
-			// Configure<PostgresEventSourcingOptions> the consumer registered directly, so an
-			// unconditional assignment would overwrite their resolver with the builder's null.
-			if (options.EventTypeInfoResolver is not null)
-			{
-				opt.EventTypeInfoResolver = options.EventTypeInfoResolver;
-			}
 		});
 
 		// Register BindConfiguration if set
@@ -161,7 +153,8 @@ public static class EventSourcingBuilderPostgresExtensions
 		// Register ValidateOnStart with connection awareness
 		builder.Services.AddSingleton<IValidateOptions<PostgresEventSourcingOptions>>(
 			new PostgresEventSourcingOptionsValidator { HasBuilderConnection = hasBuilderConnection });
-		builder.Services.AddOptions<PostgresEventSourcingOptions>().ValidateOnStart();
+		builder.Services.AddOptions<PostgresEventSourcingOptions>()
+			.ValidateOnStart();
 
 		// Register DataSource as singleton for lifecycle management (shared by EventStore + SnapshotStore)
 #pragma warning disable CA2000 // Dispose objects before losing scope -- managed by DI container
@@ -173,7 +166,7 @@ public static class EventSourcingBuilderPostgresExtensions
 			var resolved = sp.GetRequiredService<IOptions<PostgresEventSourcingOptions>>().Value;
 			return new ProviderBinding(sp.GetRequiredService<NpgsqlDataSource>(),
 				resolved.EventStoreSchema, resolved.EventStoreTable, resolved.SnapshotStoreSchema,
-				resolved.SnapshotStoreTable, resolved.EventTypeInfoResolver);
+				resolved.SnapshotStoreTable);
 		});
 		RegisterEventStore(builder.Services);
 
@@ -201,7 +194,8 @@ public static class EventSourcingBuilderPostgresExtensions
 		services.TryAddSingleton<IGlobalStreamQuery>(sp =>
 		{
 			var binding = sp.GetRequiredService<ProviderBinding>();
-			var provider = new PostgresGlobalStreamQuery(binding.DataSource, Options.Create(new PostgresEventSourcingOptions
+
+			var provider = new PostgresGlobalStreamQuery(binding.DataSource, Microsoft.Extensions.Options.Options.Create(new PostgresEventSourcingOptions
 			{
 				EventStoreSchema = binding.EventStoreSchema,
 				EventStoreTable = binding.EventStoreTable,
@@ -209,11 +203,17 @@ public static class EventSourcingBuilderPostgresExtensions
 			// Positions are allocated inside the append transaction. Enforce a contiguous scan before
 			// archive hydration, which must not hide a missing committed prefix behind later events.
 			IGlobalStreamQuery global = new ContiguousGlobalStreamQuery(
-				provider, sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>());
+				provider, sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>(), sp.GetService<ProjectionHealthState>());
 			var cold = TieredStorageServiceCollectionExtensions.ResolveGlobalColdStore(sp, binding.SourceIdentity);
 			return cold is null ? global : new TieredGlobalStreamQuery(global, cold, new PostgresAuthoritativeEventReader(
 				binding.DataSource, binding.EventStoreSchema, binding.EventStoreTable, authorizedTenant: null));
 		});
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it
+		// attests. The reader above is TryAdd -- correct, since a consumer may override it -- which
+		// means a SECOND provider's registration is a silent no-op and the host then reads the wrong
+		// store with every signal reporting healthy. This declaration is AddSingleton so duplicates
+		// accumulate and a startup validator can count them.
+		_ = services.DeclareGlobalStreamReader("UsePostgres");
 	}
 
 	private static void RegisterEventStore(
@@ -232,11 +232,8 @@ public static class EventSourcingBuilderPostgresExtensions
 				binding.DataSource,
 				sp.GetRequiredService<ILogger<PostgresEventStore>>(),
 				tenantContext: tenantContext,
-				internalSerializer: sp.GetService<ISerializer>(),
-				payloadSerializer: sp.GetService<IPayloadSerializer>(),
 				schema: binding.EventStoreSchema,
 				table: binding.EventStoreTable,
-				eventTypeInfoResolver: binding.EventTypeInfoResolver,
 				capabilities: new PostgresEventStoreCapabilities(binding.DataSource, binding.EventStoreSchema,
 					binding.EventStoreTable, tenantContext, binding.SourceIdentity));
 		});
@@ -272,8 +269,7 @@ public static class EventSourcingBuilderPostgresExtensions
 		string EventStoreSchema,
 		string EventStoreTable,
 		string SnapshotStoreSchema,
-		string SnapshotStoreTable,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? EventTypeInfoResolver)
+		string SnapshotStoreTable)
 	{
 		internal EventStoreSourceIdentity SourceIdentity { get; } = new();
 	}

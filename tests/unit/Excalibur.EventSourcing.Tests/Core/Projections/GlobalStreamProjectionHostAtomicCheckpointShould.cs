@@ -54,7 +54,7 @@ public sealed class GlobalStreamProjectionHostAtomicCheckpointShould
 		var storedEvent = new StoredEvent(
 			"evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 5, DateTimeOffset.UtcNow)
 		{
-			GlobalPosition = 10,
+			GlobalPosition = 1,
 		};
 		var domainEvent = A.Fake<IDomainEvent>();
 		var cursorSaveAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -68,8 +68,8 @@ public sealed class GlobalStreamProjectionHostAtomicCheckpointShould
 			{
 				callCount++;
 				return callCount == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { storedEvent })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { storedEvent }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
@@ -127,16 +127,18 @@ public sealed class GlobalStreamProjectionHostAtomicCheckpointShould
 
 		var iteration = 0;
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.ReturnsLazily((_) =>
+			.ReturnsLazily(call =>
 			{
 				var i = Interlocked.Increment(ref iteration);
+				var from = ((GlobalStreamPosition)call.Arguments[0]!).Position;
 				// A fresh stream key per poll so a non-clearing map keeps growing.
 				var evt = new StoredEvent(
 					$"evt-{i}", $"agg-{i}", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, i, DateTimeOffset.UtcNow)
 				{
-					GlobalPosition = i,
+					// Contiguous from the requested position, as every IGlobalStreamQuery returns.
+					GlobalPosition = from + 1,
 				};
-				return new ValueTask<IReadOnlyList<StoredEvent>>(new[] { evt });
+				return new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { evt }).AtTheirPositions());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
@@ -218,8 +220,8 @@ public sealed class GlobalStreamProjectionHostAtomicCheckpointShould
 			{
 				callCount++;
 				return callCount == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { good, poison })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { good, poison }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("GoodEvent")).Returns(typeof(IDomainEvent));

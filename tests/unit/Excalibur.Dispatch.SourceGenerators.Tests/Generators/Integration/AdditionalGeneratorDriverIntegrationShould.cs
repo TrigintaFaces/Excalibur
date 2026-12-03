@@ -213,7 +213,7 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			    public class CreateOrderCommand : IDispatchAction<Guid> { }
 			    public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -253,14 +253,14 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			    public class Cmd1 : IDispatchAction<Guid> { }
 			    public class Handler1 : IActionHandler<Cmd1, Guid>
 			    {
-			        public Task<Guid> HandleAsync(Cmd1 message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(Cmd1 message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 
 			    public class Cmd2 : IDispatchAction<string> { }
 			    public class Handler2 : IActionHandler<Cmd2, string>
 			    {
-			        public Task<string> HandleAsync(Cmd2 message, CancellationToken cancellationToken)
+			        public Task<string> HandleAsync(Cmd2 message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(string.Empty);
 			    }
 			}
@@ -296,7 +296,7 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			    public class ValidateCmd : IDispatchAction<Guid> { }
 			    public class ValidateCmdHandler : IActionHandler<ValidateCmd, Guid>
 			    {
-			        public Task<Guid> HandleAsync(ValidateCmd message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(ValidateCmd message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -363,74 +363,6 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			""";
 
 		var result = RunGenerator<AotValidationGenerator>(source);
-		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-	}
-
-	#endregion
-
-	#region CacheInfoSourceGenerator
-
-	[Fact]
-	public void CacheInfo_WithCacheableMessage_GeneratesCacheInfo()
-	{
-		const string source = """
-			using Excalibur.Dispatch;
-
-			namespace TestApp
-			{
-			    public class GetOrderQuery : IDispatchMessage { }
-			}
-			""";
-
-		var result = RunGenerator<CacheInfoSourceGenerator>(source);
-		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-	}
-
-	[Fact]
-	public void CacheInfo_WithNoMessages_ProducesNoErrors()
-	{
-		const string source = """
-			namespace TestApp
-			{
-			    public class NotCacheable { }
-			}
-			""";
-
-		var result = RunGenerator<CacheInfoSourceGenerator>(source);
-		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-	}
-
-	#endregion
-
-	#region CachePolicySourceGenerator
-
-	[Fact]
-	public void CachePolicy_WithCacheableMessage_GeneratesPolicy()
-	{
-		const string source = """
-			using Excalibur.Dispatch;
-
-			namespace TestApp
-			{
-			    public class GetProductQuery : IDispatchMessage { }
-			}
-			""";
-
-		var result = RunGenerator<CachePolicySourceGenerator>(source);
-		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-	}
-
-	[Fact]
-	public void CachePolicy_WithNoMessages_ProducesNoErrors()
-	{
-		const string source = """
-			namespace TestApp
-			{
-			    public class NotCacheable { }
-			}
-			""";
-
-		var result = RunGenerator<CachePolicySourceGenerator>(source);
 		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
 	}
 
@@ -523,7 +455,7 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			    public class OrderCmd : IDispatchAction<Guid> { }
 			    public class OrderHandler : IActionHandler<OrderCmd, Guid>
 			    {
-			        public Task<Guid> HandleAsync(OrderCmd message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(OrderCmd message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -565,8 +497,6 @@ public sealed class AdditionalGeneratorDriverIntegrationShould
 			new MessageTypeSourceGenerator(),
 			new JsonSerializationSourceGenerator(),
 			new ServiceRegistrationSourceGenerator(),
-			new CacheInfoSourceGenerator(),
-			new CachePolicySourceGenerator(),
 		};
 
 		GeneratorDriver driver = CSharpGeneratorDriver.Create(generators);

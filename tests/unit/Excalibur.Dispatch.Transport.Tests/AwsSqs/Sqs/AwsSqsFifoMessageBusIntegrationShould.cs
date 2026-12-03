@@ -92,7 +92,7 @@ public sealed class AwsSqsFifoMessageBusIntegrationShould : IClassFixture<AwsSqs
 		await using var bus = CreateBus(queueUrl);
 
 		var evt = A.Fake<IDispatchEvent>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		// Pre-fix: FIFO send without MessageGroupId/MessageDeduplicationId is rejected by SQS ⇒ throws here.
 		await bus.PublishAsync(evt, context, CancellationToken.None).ConfigureAwait(false);
@@ -112,7 +112,7 @@ public sealed class AwsSqsFifoMessageBusIntegrationShould : IClassFixture<AwsSqs
 		await using var bus = CreateBus(queueUrl);
 
 		var action = A.Fake<IDispatchAction>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		await bus.PublishAsync(action, context, CancellationToken.None).ConfigureAwait(false);
 
@@ -131,7 +131,7 @@ public sealed class AwsSqsFifoMessageBusIntegrationShould : IClassFixture<AwsSqs
 		await using var bus = CreateBus(queueUrl);
 
 		var doc = A.Fake<IDispatchDocument>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		await bus.PublishAsync(doc, context, CancellationToken.None).ConfigureAwait(false);
 
@@ -150,7 +150,7 @@ public sealed class AwsSqsFifoMessageBusIntegrationShould : IClassFixture<AwsSqs
 		await using var bus = CreateBus(queueUrl);
 
 		var evt = A.Fake<IDispatchEvent>();
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 
 		// Two identical sends with a constant dedup-id selector. The configured (group, dedup) pair
 		// makes the second send a duplicate within SQS's 5-minute window — SQS suppresses it.

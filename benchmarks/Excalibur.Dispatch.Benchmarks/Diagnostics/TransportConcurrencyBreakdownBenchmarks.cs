@@ -126,10 +126,10 @@ public class TransportConcurrencyBreakdownBenchmarks
 
 	private sealed class TransportConcurrencyCommandHandler : IActionHandler<TransportConcurrencyCommand>
 	{
-		public Task HandleAsync(TransportConcurrencyCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TransportConcurrencyCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action.Payload.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

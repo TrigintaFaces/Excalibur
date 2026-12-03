@@ -1,5 +1,6 @@
 using Company.DispatchMinimalApi.Actions;
 using Company.DispatchMinimalApi.Infrastructure;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Company.DispatchMinimalApi.Handlers;
@@ -19,7 +20,7 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderAction, OrderResult
     }
 
     /// <inheritdoc />
-    public Task<OrderResult?> HandleAsync(GetOrderAction action, CancellationToken cancellationToken)
+    public ValueTask<OrderResult?> HandleAsync(GetOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Retrieving order {OrderId}", action.OrderId);
 
@@ -28,9 +29,9 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderAction, OrderResult
         if (order is null)
         {
             _logger.LogWarning("Order {OrderId} not found", action.OrderId);
-            return Task.FromResult<OrderResult?>(null);
+            return ValueTask.FromResult<OrderResult?>(null);
         }
 
-        return Task.FromResult<OrderResult?>(new OrderResult(order.Id, order.ProductId, order.Quantity, order.Status));
+        return ValueTask.FromResult<OrderResult?>(new OrderResult(order.Id, order.ProductId, order.Quantity, order.Status));
     }
 }

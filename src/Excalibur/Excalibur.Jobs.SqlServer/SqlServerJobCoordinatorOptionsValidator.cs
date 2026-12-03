@@ -28,11 +28,6 @@ internal sealed class SqlServerJobCoordinatorOptionsValidator : IValidateOptions
 			failures.Add($"{nameof(SqlServerJobCoordinatorOptions.SchemaName)} must be a non-empty schema name.");
 		}
 
-		if (options.LockTimeout <= TimeSpan.Zero)
-		{
-			failures.Add($"{nameof(SqlServerJobCoordinatorOptions.LockTimeout)} must be greater than zero.");
-		}
-
 		if (options.InstanceTtl <= TimeSpan.Zero)
 		{
 			failures.Add($"{nameof(SqlServerJobCoordinatorOptions.InstanceTtl)} must be greater than zero.");

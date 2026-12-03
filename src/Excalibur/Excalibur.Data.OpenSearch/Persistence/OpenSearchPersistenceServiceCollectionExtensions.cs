@@ -69,10 +69,6 @@ public static class OpenSearchPersistenceServiceCollectionExtensions
 	/// separately in the service collection before calling this method.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddOpenSearchPersistence(
 		this IServiceCollection services,
 		IConfiguration configuration)

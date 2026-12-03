@@ -315,17 +315,18 @@ public sealed class LedgerQuestionIsAnsweredFromTheEnvelopeShould
 			string keyGeneration,
 			CancellationToken cancellationToken) => Task.CompletedTask;
 
-		public Task RecordMintIntentAsync(
+		// This double keeps no subject seal, so the epoch is 0 and a confirmation is never refused.
+		public Task<long> RecordMintIntentAsync(
 			string keyHandle,
 			TenantId tenantId,
 			string dataSubjectIdHash,
 			CancellationToken cancellationToken)
 		{
 			_mintRows[RowKey(tenantId, dataSubjectIdHash, keyHandle)] = false;
-			return Task.CompletedTask;
+			return Task.FromResult(0L);
 		}
 
-		public Task MarkMintedAsync(string keyHandle, CancellationToken cancellationToken)
+		public Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken)
 		{
 			// REFUSES an unknown handle, as the shipped stores do. The intent row is written before the key
 			// exists, always, so its absence means that step was skipped -- and a double that inserted a row
@@ -350,7 +351,7 @@ public sealed class LedgerQuestionIsAnsweredFromTheEnvelopeShould
 			}
 
 			_mintRows[row] = true;
-			return Task.CompletedTask;
+			return Task.FromResult(true);
 		}
 
 		public Task<MintLedgerSnapshot> ListHandlesAsync(

@@ -14,28 +14,33 @@ namespace Excalibur.Cdc.MongoDB;
 /// <para>
 /// MongoDB reports stale position scenarios through specific error codes:
 /// <list type="bullet">
-/// <item><description>136 - ChangeStreamHistoryLost (resume token not in oplog)</description></item>
-/// <item><description>286 - ChangeStreamFatalError (invalid resume token)</description></item>
-/// <item><description>26 - NamespaceNotFound (collection dropped)</description></item>
-/// <item><description>73 - InvalidNamespace (collection renamed)</description></item>
-/// <item><description>133 - StaleShardVersion (shard migration)</description></item>
+/// <item><description>286 - ChangeStreamHistoryLost (resume point older than the oplog)</description></item>
+/// <item><description>280 - ChangeStreamFatalError (resume token not found, servers before 4.4)</description></item>
+/// <item><description>136 - CappedPositionLost (oplog position overwritten)</description></item>
 /// </list>
 /// </para>
 /// </remarks>
 public static class MongoDbStalePositionDetector
 {
 	/// <summary>
-	/// MongoDB error code for ChangeStreamHistoryLost (resume token not in oplog).
+	/// MongoDB error code for ChangeStreamHistoryLost: the resume point is older than the oplog's oldest entry.
 	/// </summary>
-	public const int ChangeStreamHistoryLost = 136;
+	public const int ChangeStreamHistoryLost = 286;
 
 	/// <summary>
-	/// MongoDB error code for ChangeStreamFatalError (invalid resume token).
+	/// MongoDB error code for ChangeStreamFatalError, which servers before 4.4 raise when the resume token is
+	/// no longer in the oplog.
 	/// </summary>
-	public const int ChangeStreamFatalError = 286;
+	public const int ChangeStreamFatalError = 280;
 
 	/// <summary>
-	/// MongoDB error code for NamespaceNotFound (collection dropped).
+	/// MongoDB error code for CappedPositionLost: the cursor's position in the capped oplog was overwritten.
+	/// </summary>
+	public const int CappedPositionLost = 136;
+
+	/// <summary>
+	/// MongoDB error code for NamespaceNotFound (collection dropped). Not a lost position: a dropped watched
+	/// collection is reported to a change stream as an invalidate event, which the processor handles itself.
 	/// </summary>
 	public const int NamespaceNotFound = 26;
 
@@ -45,20 +50,17 @@ public static class MongoDbStalePositionDetector
 	public const int InvalidNamespace = 73;
 
 	/// <summary>
-	/// MongoDB error code for StaleShardVersion (shard migration).
-	/// </summary>
-	public const int StaleShardVersion = 133;
-
-	/// <summary>
 	/// Gets the set of MongoDB error codes that indicate a stale CDC position.
 	/// </summary>
+	/// <remarks>
+	/// Only codes that mean "the resume point no longer exists" belong here, because a stale position is what
+	/// a recovery strategy acts on, and resuming somewhere else after a transient fault would skip changes.
+	/// </remarks>
 	public static IReadOnlySet<int> StalePositionErrorCodes { get; } = new HashSet<int>
 	{
 		ChangeStreamHistoryLost,
 		ChangeStreamFatalError,
-		NamespaceNotFound,
-		InvalidNamespace,
-		StaleShardVersion
+		CappedPositionLost,
 	};
 
 	/// <summary>

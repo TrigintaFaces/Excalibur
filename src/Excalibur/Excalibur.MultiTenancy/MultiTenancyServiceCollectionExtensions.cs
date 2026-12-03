@@ -128,7 +128,8 @@ public static class MultiTenancyServiceCollectionExtensions
 		// a store registered after this call is never seen, and a sharding host never reaches the sweep at all.
 		// Re-asserting against the completed collection at host start makes the outcome independent of both.
 		// Keep it here, not inside a branch, or each bypass it closes comes straight back.
-		services.TryAddSingleton(_ => new TenantOwnedCapabilityStartupValidator(services, options.Strategy));
+		services.TryAddSingleton(sp => new TenantOwnedCapabilityStartupValidator(
+			services, options.Strategy, sp.GetRequiredService<IServiceScopeFactory>()));
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantOwnedCapabilityStartupValidator>(
 			static sp => sp.GetRequiredService<TenantOwnedCapabilityStartupValidator>()));
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, TenantOwnedCapabilityStartupValidator>(
@@ -739,7 +740,7 @@ public static class MultiTenancyServiceCollectionExtensions
 	[UnconditionalSuppressMessage("AOT", "IL3050:MakeGenericType", Justification = "The constructed type is only a comparison key; it is never instantiated and no member is accessed. The type argument is a reference type, so the runtime reuses the shared canonical instantiation and generates no new code.")]
 	[UnconditionalSuppressMessage("AOT", "IL2055:MakeGenericType",
 		Justification = "The constructed type is only a comparison key; it is never instantiated and no member is accessed.")]
-	private static Type? ResolveTenantOwnedContract(Type serviceType)
+	internal static Type? ResolveTenantOwnedContract(Type serviceType)
 	{
 		foreach (var candidate in new[] { serviceType }.Concat(serviceType.GetInterfaces()))
 		{

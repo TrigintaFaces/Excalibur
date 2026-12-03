@@ -213,12 +213,20 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 					.ConfigureAwait(false);
 				LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
 			}
+			else if (PoisonPayloadSettlement.ShouldDeadLetter(_hasDeadLetterPolicy))
+			{
+				// A dead-letter policy only routes a message that exhausts its delivery attempts, never an
+				// acknowledged one, so the dead-letter outcome is a nack.
+				await _client.ModifyAckDeadlineAsync(Source, [ackId], 0, rejectCts.Token)
+					.ConfigureAwait(false);
+				LogMessageRejected(message.Id, Source, reason ?? "no reason", "nacked for the dead-letter policy");
+			}
 			else
 			{
-				// Acknowledge the message to remove it; DLQ routing is handled by the decorator or Pub/Sub dead letter policy
+				// No dead-letter policy: a nack would redeliver it forever, so it is discarded.
 				await _client.AcknowledgeAsync(Source, [ackId], rejectCts.Token)
 					.ConfigureAwait(false);
-				LogMessageRejected(message.Id, Source, reason ?? "no reason");
+				LogMessageRejected(message.Id, Source, reason ?? "no reason", "discarded: no dead-letter policy is configured");
 			}
 		}
 		catch (TransportSettlementException)
@@ -244,6 +252,12 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// Pub/Sub reports a delivery attempt only on a subscription with a dead-letter policy.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = _hasDeadLetterPolicy, ReportsDeliveryCount = _hasDeadLetterPolicy };
+		}
+
 		if (serviceType == typeof(ISubscriberApiClientSeam))
 		{
 			return _client;
@@ -298,9 +312,12 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 			properties[attr.Key] = attr.Value;
 		}
 
-		var messageId = !string.IsNullOrWhiteSpace(pubsubMessage.MessageId)
+		// The server-assigned id, which every redelivery of a publish keeps, else the producer's id. Only those identify
+		// the message across a redelivery; the Guid below stands in for Id alone and is never a message id.
+		var stableId = !string.IsNullOrWhiteSpace(pubsubMessage.MessageId)
 			? pubsubMessage.MessageId
-			: attributes.TryGetValue("message-id", out var mid) ? mid : Guid.NewGuid().ToString("N");
+			: attributes.TryGetValue("message-id", out var mid) && !string.IsNullOrWhiteSpace(mid) ? mid : null;
+		var messageId = stableId ?? Guid.NewGuid().ToString("N");
 
 		var contentType = attributes.TryGetValue("content-type", out var ct) ? ct : null;
 		var correlationId = attributes.TryGetValue(OutboxHeaderNames.CorrelationId, out var cid) ? cid : null;
@@ -315,6 +332,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 		return new TransportReceivedMessage
 		{
 			Id = messageId,
+			MessageId = stableId,
 			Body = body,
 			ContentType = contentType,
 			MessageType = messageType,
@@ -366,8 +384,8 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 	private partial void LogAcknowledgeError(string messageId, string source, Exception exception);
 
 	[LoggerMessage(GooglePubSubEventId.TransportReceiverMessageRejected, LogLevel.Warning,
-		"Pub/Sub transport receiver: message {MessageId} rejected from {Source}: {Reason}")]
-	private partial void LogMessageRejected(string messageId, string source, string reason);
+		"Pub/Sub transport receiver: message {MessageId} rejected from {Source}: {Reason}; {Disposition}")]
+	private partial void LogMessageRejected(string messageId, string source, string reason, string disposition);
 
 	[LoggerMessage(GooglePubSubEventId.TransportReceiverMessageRejectedRequeue, LogLevel.Debug,
 		"Pub/Sub transport receiver: message {MessageId} rejected (requeue) from {Source}: {Reason}")]

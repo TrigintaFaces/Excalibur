@@ -15,9 +15,6 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-#pragma warning disable IL2026 // JSON serialization fallback path uses reflection when consumer does not provide source-gen JsonSerializerOptions
-#pragma warning disable IL3050 // Generic JSON serialization may require dynamic code generation
-
 namespace Excalibur.Data.CosmosDb.Projections;
 
 /// <summary>
@@ -586,6 +583,87 @@ public sealed partial class CosmosDbProjectionStore<
 		return (continuation, total);
 	}
 
+	/// <inheritdoc/>
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		return await CosmosFencedClear.ReadAsync(_container!, new PartitionKey(_projectionType),
+			CreateDocumentId(CosmosFencedClear.FenceKey), MetadataKey, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// Cosmos DB has no partition truncate that spares some documents, so live documents are enumerated in
+	/// this projection type's partition and each is removed conditionally on the ETag it was listed with. A
+	/// document retired or rewritten after it was listed is left alone, so a retirement marker is never removed.
+	/// </remarks>
+	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		if (fencingToken is not { } token)
+		{
+			foreach (var (id, etag) in await ListLiveAsync(cancellationToken).ConfigureAwait(false))
+			{
+				using var deleted = await _container!.DeleteItemStreamAsync(id, new PartitionKey(_projectionType),
+					new ItemRequestOptions { IfMatchEtag = etag }, cancellationToken).ConfigureAwait(false);
+				if (deleted.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed))
+				{
+					_ = deleted.EnsureSuccessStatusCode();
+				}
+			}
+
+			return true;
+		}
+
+		var fence = new JsonObject
+		{
+			["id"] = CreateDocumentId(CosmosFencedClear.FenceKey),
+			[PartitionKeyField] = _projectionType,
+			["ttl"] = -1,
+			[MetadataKey] = new JsonObject
+			{
+				[MetaFieldId] = CosmosFencedClear.FenceKey,
+				[MetaFieldType] = _projectionType,
+				[MetaFieldPosition] = ProjectionPosition.RetiredSentinel,
+				[CosmosFencedClear.FenceField] = token,
+			},
+		};
+		return await CosmosFencedClear.ClearAsync(_container!, new PartitionKey(_projectionType),
+			CreateDocumentId(CosmosFencedClear.FenceKey), MetadataKey, System.Text.Encoding.UTF8.GetBytes(fence.ToJsonString()),
+			token, ListLiveAsync, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<List<(string Id, string? ETag)>> ListLiveAsync(CancellationToken cancellationToken)
+	{
+		var (live, parameters) = BuildWhereClause(null);
+		var query = new QueryDefinition($"SELECT c.id, c._etag FROM c WHERE c.{PartitionKeyField} = @projectionType{live}")
+			.WithParameter("@projectionType", _projectionType);
+		foreach (var (name, value) in parameters)
+		{
+			query = query.WithParameter(name, value);
+		}
+
+		var listed = new List<(string Id, string? ETag)>();
+		using (var iterator = _container!.GetItemQueryStreamIterator(query, requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(_projectionType) }))
+		{
+			while (iterator.HasMoreResults)
+			{
+				using var response = await iterator.ReadNextAsync(cancellationToken).ConfigureAwait(false);
+				foreach (var item in await ReadQueryDocumentsAsync(response, cancellationToken).ConfigureAwait(false))
+				{
+					listed.Add((item!["id"]!.GetValue<string>(), item["_etag"]?.GetValue<string>()));
+				}
+			}
+		}
+
+		return listed;
+	}
+
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	private async Task<List<TProjection>> ExecuteQueryAsync(
 		QueryDefinition queryDefinition,
 		CancellationToken cancellationToken)
@@ -878,6 +956,8 @@ public sealed partial class CosmosDbProjectionStore<
 	/// (returns <see langword="default"/>). Called from <see cref="GetByIdAsync"/> with a stream-parsed
 	/// node and from <see cref="QueryAsync"/> with a <see cref="JsonElement"/>-converted node.
 	/// </param>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	private TProjection? StripAndDeserialize(JsonNode? node)
 	{
 		if (ReadPosition(node).Kind == ProjectionPositionKind.Retired) { return null; }
@@ -1227,11 +1307,96 @@ public sealed partial class CosmosDbProjectionStore<
 		};
 	}
 
+	/// <inheritdoc />
+	/// <remarks>
+	/// The write and a replacement of the fence document on the ETag it was read with go in one transactional batch,
+	/// so the batch fails if a clear advanced the fence after it was read.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		ArgumentException.ThrowIfNullOrWhiteSpace(id);
+		ArgumentOutOfRangeException.ThrowIfNegative(newPosition);
+		ArgumentNullException.ThrowIfNull(projection);
+		if (expectedPosition is { } claimed)
+		{
+			ArgumentOutOfRangeException.ThrowIfNegative(claimed, nameof(expectedPosition));
+		}
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		var partition = new PartitionKey(_projectionType);
+		using var serialized = Serialize(BuildDocument(id, projection, ProjectionPosition.At(newPosition)));
+		var payload = serialized.ToArray();
+		for (var attempt = 0; attempt < 16; attempt++)
+		{
+			string? etag = null;
+			if (expectedPosition is not null)
+			{
+				var (_, stored, read) = await ReadWithEtagAsync(id, cancellationToken).ConfigureAwait(false);
+				if (read is null || stored.Kind == ProjectionPositionKind.Retired)
+				{
+					return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
+				}
+
+				if (stored.Kind != ProjectionPositionKind.Positioned)
+				{
+					return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Unplaceable, null);
+				}
+
+				if (stored.ExpectedPositionOrNull != expectedPosition || newPosition <= stored.ExpectedPositionOrNull)
+				{
+					return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Superseded, stored.ExpectedPositionOrNull);
+				}
+
+				etag = read;
+			}
+
+			var written = await CosmosFencedClear.WriteAsync(_container!, partition,
+				CreateDocumentId(CosmosFencedClear.FenceKey), MetadataKey, fencingToken,
+				batch => etag is null
+					? batch.CreateItemStream(new MemoryStream(payload, writable: false))
+					: batch.ReplaceItemStream(CreateDocumentId(id), new MemoryStream(payload, writable: false),
+						new TransactionalBatchItemRequestOptions { IfMatchEtag = etag }),
+				cancellationToken).ConfigureAwait(false);
+			switch (written)
+			{
+				case CosmosFencedClear.FencedWrite.Committed:
+					return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Applied, newPosition);
+				case CosmosFencedClear.FencedWrite.Fenced:
+					return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+				case CosmosFencedClear.FencedWrite.WriteRefused:
+					var (_, current, currentEtag) = await ReadWithEtagAsync(id, cancellationToken).ConfigureAwait(false);
+					if (currentEtag is null || current.Kind == ProjectionPositionKind.Retired)
+					{
+						return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Vanished, null);
+					}
+
+					return current.Kind == ProjectionPositionKind.Positioned
+						? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Superseded, current.Value)
+						: new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Unplaceable, null);
+				default:
+					continue;
+			}
+		}
+
+		throw new InvalidOperationException("The rebuild fence kept changing while a rebuild write tried to commit under it.");
+	}
+
 	/// <summary>Replaces the document only if it still carries the ETag the caller read.</summary>
 	/// <remarks>
 	/// The ETag is what makes the write atomic against a concurrent writer. The position comparison the
 	/// caller already performed is what refuses a re-delivery; neither substitutes for the other.
 	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	private async Task<ProjectionAdvanceResult> ReplaceAtEtagAsync(
 		string id,
 		Dictionary<string, object?> document,

@@ -60,10 +60,7 @@ public static class PostgresTenantShardingExtensions
 			new PostgresTenantEventStoreResolver(
 				sp.GetRequiredService<ITenantShardMap>(),
 				sp.GetRequiredService<ILoggerFactory>(),
-				sp.GetService<ISerializer>(),
-				sp.GetService<IPayloadSerializer>(),
-				sp.GetRequiredService<ITenantContext>(),
-				sp.GetService<Microsoft.Extensions.Options.IOptions<Excalibur.EventSourcing.Postgres.DependencyInjection.PostgresEventSourcingOptions>>()?.Value.EventTypeInfoResolver));
+				sp.GetRequiredService<ITenantContext>()));
 
 		return builder;
 	}

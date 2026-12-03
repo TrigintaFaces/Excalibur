@@ -8,9 +8,13 @@ using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Delivery.Handlers;
+using Excalibur.Dispatch.Options.Configuration;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using Excalibur.Dispatch.Features;
 
 namespace Excalibur.Dispatch.Tests.Messaging;
 
@@ -62,7 +66,7 @@ public sealed class LocalMessageBusShould
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_bus.SendAsync(null!, context, CancellationToken.None));
+			_bus.SendAsync(null!, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -73,7 +77,7 @@ public sealed class LocalMessageBusShould
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_bus.SendAsync(action, null!, CancellationToken.None));
+			_bus.SendAsync(action, null!, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -91,7 +95,7 @@ public sealed class LocalMessageBusShould
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<InvalidOperationException>(() =>
-			_bus.SendAsync(action, context, CancellationToken.None));
+			_bus.SendAsync(action, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -115,28 +119,26 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handlerType, context, _serviceProvider))
 			.Returns(handler);
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.SendAsync(action, context, CancellationToken.None);
 
 		// Assert
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
 	[Fact]
-	public async Task SendAsync_Should_Store_Result_When_Handler_Expects_Response()
+	public async Task SendAsync_Should_Return_The_Response_When_Handler_Expects_One()
 	{
 		// Arrange
 		var action = A.Fake<IDispatchAction>();
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.RequestServices).Returns(_serviceProvider);
-		object? capturedResult = null;
-		_ = A.CallTo(() => context.Result).ReturnsLazily(() => capturedResult);
-		A.CallToSet(() => context.Result)
-			.Invokes((object? value) => capturedResult = value);
+		var items = new Dictionary<string, object>();
+		_ = A.CallTo(() => context.Items).Returns(items);
 
 		var handlerType = typeof(TestActionHandler);
 		var entry = new HandlerRegistryEntry(typeof(IDispatchAction), handlerType, expectsResponse: true);
@@ -150,14 +152,18 @@ public sealed class LocalMessageBusShould
 			.Returns(handler);
 
 		var result = new { Success = true };
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(result));
 
 		// Act
-		await _bus.SendAsync(action, context, CancellationToken.None);
+		var response = await _bus.SendAsync(action, context, CancellationToken.None);
+		var published = await _bus.PublishAsync(action, context, CancellationToken.None);
 
-		// Assert
-		capturedResult.ShouldBe(result);
+		// Assert: the response travels on the return value; nothing is written to the context.
+		response.ShouldBe(result);
+		published.Succeeded.ShouldBeTrue();
+		published.UntypedReturnValue.ShouldBe(result);
+		items.ShouldBeEmpty();
 	}
 
 	[Fact]
@@ -168,18 +174,19 @@ public sealed class LocalMessageBusShould
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.RequestServices).Returns(_serviceProvider);
 
-		// GetItem("Dispatch:CacheHit", false) is an extension method that reads from Items dictionary
-		var items = new Dictionary<string, object> { ["Dispatch:CacheHit"] = true };
-		_ = A.CallTo(() => context.Items).Returns(items);
-		_ = A.CallTo(() => context.Result).Returns("cached-result");
+		// The cache hit is a typed feature on the context.
+		var features = new Dictionary<Type, object>();
+		_ = A.CallTo(() => context.Features).Returns(features);
+		context.SetCacheHit("cached-result");
 
 		// Act
-		await _bus.SendAsync(action, context, CancellationToken.None);
+		var response = await _bus.SendAsync(action, context, CancellationToken.None);
 
-		// Assert - Handler should not be invoked when cache hit
+		// Assert - the staged response is returned and the handler is not invoked
+		response.ShouldBe("cached-result");
 		// Note: Cannot use A<HandlerRegistryEntry>._ in out parameter position,
 		// so we verify via the invoker not being called instead
-		A.CallTo(() => _invoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		A.CallTo(() => _invoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -207,14 +214,14 @@ public sealed class LocalMessageBusShould
 		using var cts = new CancellationTokenSource();
 		var token = cts.Token;
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, token))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, token))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.SendAsync(action, context, token);
 
 		// Assert - Verify the correct token was passed
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, token))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, token))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -230,7 +237,7 @@ public sealed class LocalMessageBusShould
 	[InlineData(4)]
 	[InlineData(5)]
 	[Trait("Pattern", "Handler")]
-	public async Task PublishAsync_Should_Start_All_SourceBacked_Handlers_And_Consume_Each_Once(int count)
+	public async Task PublishAsync_Should_Start_All_SourceBacked_Handlers_And_Consume_Each_Once_When_Concurrency_Is_Opted_In(int count)
 	{
 		var evt = new TestEvent();
 		var context = A.Fake<IMessageContext>();
@@ -244,9 +251,10 @@ public sealed class LocalMessageBusShould
 		var sources = Enumerable.Range(0, count).Select(_ => new SingleConsumptionSource()).ToArray();
 		var started = 0;
 		var invoker = new SourceBackedInvoker(_ => sources[started++].Invocation);
+		OptInToConcurrentEventHandlers();
 		var bus = new LocalMessageBus(_serviceProvider, _registry, _activator, invoker, _logger);
 
-		var publishing = bus.PublishAsync(evt, context, CancellationToken.None);
+		var publishing = bus.PublishAsync(evt, context, CancellationToken.None).AsTask();
 		try
 		{
 			started.ShouldBe(count);
@@ -278,7 +286,7 @@ public sealed class LocalMessageBusShould
 	[InlineData(5, false)]
 	[InlineData(5, true)]
 	[Trait("Pattern", "Handler")]
-	public async Task PublishAsync_Should_Observe_All_Faults_And_Cancellation(int count, bool synchronousFault)
+	public async Task PublishAsync_Should_Observe_All_Faults_And_Cancellation_When_Concurrency_Is_Opted_In(int count, bool synchronousFault)
 	{
 		var evt = new TestEvent();
 		var context = A.Fake<IMessageContext>();
@@ -303,8 +311,9 @@ public sealed class LocalMessageBusShould
 
 			return sources[index].Invocation;
 		});
+		OptInToConcurrentEventHandlers();
 		var bus = new LocalMessageBus(_serviceProvider, _registry, _activator, invoker, _logger);
-		var publishing = bus.PublishAsync(evt, context, cancellation.Token);
+		var publishing = bus.PublishAsync(evt, context, cancellation.Token).AsTask();
 		started.ShouldBe(count);
 		publishing.IsCompleted.ShouldBeFalse();
 		await cancellation.CancelAsync();
@@ -334,6 +343,12 @@ public sealed class LocalMessageBusShould
 		}
 	}
 
+	// These arms pin the concurrent fan-out, which is an explicit opt-in; the sequential default is pinned
+	// through a real container by EventFanOutScopedServiceShould.
+	private void OptInToConcurrentEventHandlers() =>
+		A.CallTo(() => _serviceProvider.GetService(typeof(IOptions<DispatchOptions>)))
+			.Returns(Microsoft.Extensions.Options.Options.Create(new DispatchOptions { Features = { RunEventHandlersConcurrently = true } }));
+
 	[Fact]
 	public async Task PublishAsync_Event_Should_Throw_For_Null_Event()
 	{
@@ -343,7 +358,7 @@ public sealed class LocalMessageBusShould
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_bus.PublishAsync((IDispatchEvent)null!, context, CancellationToken.None));
+			_bus.PublishAsync((IDispatchEvent)null!, context, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -354,7 +369,7 @@ public sealed class LocalMessageBusShould
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(() =>
-			_bus.PublishAsync(evt, null!, CancellationToken.None));
+			_bus.PublishAsync(evt, null!, CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -403,16 +418,16 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handler2Type, context, _serviceProvider))
 			.Returns(handler2);
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(A<object>._, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(A<object>._, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.PublishAsync(evt, context, CancellationToken.None);
 
 		// Assert - Both handlers should be invoked
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -445,21 +460,21 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handler3Type, context, _serviceProvider)).Returns(handler3);
 
 		var boom = new InvalidOperationException("handler1 failed");
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromException<object?>(boom));
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
-			_bus.PublishAsync(evt, context, CancellationToken.None));
+			_bus.PublishAsync(evt, context, CancellationToken.None).AsTask());
 
 		// Assert - the fault surfaced as ITSELF, AND the other two handlers still ran.
 		ex.ShouldBeSameAs(boom);
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<IMessageContext>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<IMessageContext>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
 	[Fact]
@@ -491,21 +506,21 @@ public sealed class LocalMessageBusShould
 
 		var boom1 = new InvalidOperationException("handler1 failed");
 		var boom3 = new TimeoutException("handler3 failed");
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler1, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromException<object?>(boom1));
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler3, evt, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromException<object?>(boom3));
 
 		// Act
 		var ex = await Should.ThrowAsync<AggregateException>(() =>
-			_bus.PublishAsync(evt, context, CancellationToken.None));
+			_bus.PublishAsync(evt, context, CancellationToken.None).AsTask());
 
 		// Assert - EVERY fault surfaced, and the non-faulting sibling still ran.
 		ex.InnerExceptions.ShouldContain(boom1);
 		ex.InnerExceptions.ShouldContain(boom3);
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler2, evt, A<IMessageContext>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 
 	#endregion
@@ -571,14 +586,14 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handlerType, context, _serviceProvider))
 			.Returns(handler);
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.SendDocumentAsync(doc, context, CancellationToken.None);
 
 		// Assert
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -607,14 +622,14 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handlerType, context, _serviceProvider))
 			.Returns(handler);
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.PublishAsync(action, context, CancellationToken.None);
 
 		// Assert - Verify it delegates to SendAsync path
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -637,14 +652,14 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => _activator.ActivateHandler(handlerType, context, _serviceProvider))
 			.Returns(handler);
 
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
 		await _bus.PublishAsync(doc, context, CancellationToken.None);
 
 		// Assert - Verify it delegates to SendDocumentAsync path
-		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<CancellationToken>._))
+		_ = A.CallTo(() => _invoker.InvokeAsync(handler, doc, A<IMessageContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -673,19 +688,19 @@ public sealed class LocalMessageBusShould
 		bus = new LocalMessageBus(provider, registry, new HandlerActivator(), invoker, logger);
 
 		// Act
-		var invoked = bus.TryInvokeUltraLocal(action, CancellationToken.None, out var invocation);
+		var invoked = bus.TryInvokeUltraLocal(action, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None, out var invocation);
 		_ = await invocation;
 
 		// Assert
 		invoked.ShouldBeTrue();
 		var handler = provider.GetRequiredService<TypedUltraLocalHandler>();
 		handler.CallCount.ShouldBe(1);
-		A.CallTo(() => invoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<CancellationToken>._))
+		A.CallTo(() => invoker.InvokeAsync(A<object>._, A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
 	[Fact]
-	public async Task TryGetUltraLocalFastInvokers_Should_Return_NoResponse_Delegate_For_NoContext_Handler()
+	public async Task TryGetDirectLocalSlot_Should_Return_A_Command_Slot_For_NoContext_Handler()
 	{
 		// Arrange
 		var services = new ServiceCollection();
@@ -697,26 +712,24 @@ public sealed class LocalMessageBusShould
 		var bus = new LocalMessageBus(provider, registry, new HandlerActivator(), new HandlerInvoker(), A.Fake<ILogger<LocalMessageBus>>());
 
 		// Act
-		var resolved = bus.TryGetUltraLocalFastInvokers(
+		var resolved = bus.TryGetDirectLocalSlot(
 			typeof(FastInvokerNoResponseAction),
 			out var expectsResponse,
 			out var requiresContext,
-			out var noResponseInvoker,
-			out var withResponseInvoker);
+			out var slot);
 
 		// Assert
 		resolved.ShouldBeTrue();
 		expectsResponse.ShouldBeFalse();
 		requiresContext.ShouldBeFalse();
-		noResponseInvoker.ShouldNotBeNull();
-		withResponseInvoker.ShouldBeNull();
+		var command = slot.ShouldBeOfType<CommandSlot>();
 
-		await noResponseInvoker!(new FastInvokerNoResponseAction(), CancellationToken.None);
+		await command.Invoke(bus, new FastInvokerNoResponseAction(), null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		provider.GetRequiredService<FastInvokerNoResponseHandler>().CallCount.ShouldBe(1);
 	}
 
 	[Fact]
-	public async Task TryGetUltraLocalFastInvokers_Should_Return_WithResponse_Delegate_For_NoContext_Handler()
+	public async Task TryGetDirectLocalSlot_Should_Return_A_Response_Slot_For_NoContext_Handler()
 	{
 		// Arrange
 		var services = new ServiceCollection();
@@ -729,27 +742,26 @@ public sealed class LocalMessageBusShould
 		var action = new FastInvokerResponseAction { Value = 21 };
 
 		// Act
-		var resolved = bus.TryGetUltraLocalFastInvokers(
+		var resolved = bus.TryGetDirectLocalSlot(
 			typeof(FastInvokerResponseAction),
 			out var expectsResponse,
 			out var requiresContext,
-			out var noResponseInvoker,
-			out var withResponseInvoker);
+			out var slot);
 
 		// Assert
 		resolved.ShouldBeTrue();
 		expectsResponse.ShouldBeTrue();
 		requiresContext.ShouldBeFalse();
-		noResponseInvoker.ShouldBeNull();
-		withResponseInvoker.ShouldNotBeNull();
+		slot.ShouldNotBeNull();
+		slot.ShouldNotBeOfType<CommandSlot>();
 
-		var result = await withResponseInvoker!(action, CancellationToken.None);
+		var result = await slot.InvokeObject(bus, action, null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result.ShouldBe(42);
 		provider.GetRequiredService<FastInvokerResponseHandler>().CallCount.ShouldBe(1);
 	}
 
 	[Fact]
-	public void TryGetUltraLocalFastInvokers_Should_Return_Null_Delegates_When_Handler_Requires_Context()
+	public void TryGetDirectLocalSlot_Should_Return_No_Slot_When_Handler_Requires_Context()
 	{
 		// Arrange
 		var services = new ServiceCollection();
@@ -761,42 +773,38 @@ public sealed class LocalMessageBusShould
 		var bus = new LocalMessageBus(provider, registry, new HandlerActivator(), new HandlerInvoker(), A.Fake<ILogger<LocalMessageBus>>());
 
 		// Act
-		var resolved = bus.TryGetUltraLocalFastInvokers(
+		var resolved = bus.TryGetDirectLocalSlot(
 			typeof(FastInvokerContextAction),
 			out var expectsResponse,
 			out var requiresContext,
-			out var noResponseInvoker,
-			out var withResponseInvoker);
+			out var slot);
 
-		// Assert
+		// Assert: a handler that needs a context never takes the no-context slot path.
 		resolved.ShouldBeTrue();
 		expectsResponse.ShouldBeFalse();
 		requiresContext.ShouldBeTrue();
-		noResponseInvoker.ShouldBeNull();
-		withResponseInvoker.ShouldBeNull();
+		slot.ShouldBeNull();
 	}
 
 	[Fact]
-	public void TryGetUltraLocalFastInvokers_Should_Return_False_For_Unregistered_Action()
+	public void TryGetDirectLocalSlot_Should_Return_False_For_Unregistered_Action()
 	{
 		// Arrange
 		var services = new ServiceCollection().BuildServiceProvider();
 		var bus = new LocalMessageBus(services, new HandlerRegistry(), new HandlerActivator(), new HandlerInvoker(), A.Fake<ILogger<LocalMessageBus>>());
 
 		// Act
-		var resolved = bus.TryGetUltraLocalFastInvokers(
+		var resolved = bus.TryGetDirectLocalSlot(
 			typeof(UnregisteredUltraLocalAction),
 			out var expectsResponse,
 			out var requiresContext,
-			out var noResponseInvoker,
-			out var withResponseInvoker);
+			out var slot);
 
 		// Assert
 		resolved.ShouldBeFalse();
 		expectsResponse.ShouldBeFalse();
 		requiresContext.ShouldBeFalse();
-		noResponseInvoker.ShouldBeNull();
-		withResponseInvoker.ShouldBeNull();
+		slot.ShouldBeNull();
 	}
 
 	[Fact]
@@ -808,8 +816,7 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => context.RequestServices).Returns(_serviceProvider);
 		var items = new Dictionary<string, object>();
 		_ = A.CallTo(() => context.Items).Returns(items);
-		// GetItem("Dispatch:CacheHit", false) is an extension method reading from Items.
-		// An empty Items dict means no cache hit (returns default false).
+		// No cache-hit feature is set, so this is not a cache hit.
 
 		var handler = new SingletonNoContextHandler();
 		var provider = new CountingServiceProvider(typeof(SingletonNoContextHandler), handler);
@@ -824,7 +831,7 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => registry.TryGetHandler(A<Type>._, out outEntry))
 			.Returns(true)
 			.AssignsOutAndRefParameters(entry);
-		_ = A.CallTo(() => invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
@@ -845,8 +852,7 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => context.RequestServices).Returns(_serviceProvider);
 		var items = new Dictionary<string, object>();
 		_ = A.CallTo(() => context.Items).Returns(items);
-		// GetItem("Dispatch:CacheHit", false) is an extension method reading from Items.
-		// An empty Items dict means no cache hit (returns default false).
+		// No cache-hit feature is set, so this is not a cache hit.
 
 		var handler = new SingletonWithContextHandler();
 		var provider = new CountingServiceProvider(typeof(SingletonWithContextHandler), handler);
@@ -861,7 +867,7 @@ public sealed class LocalMessageBusShould
 		_ = A.CallTo(() => registry.TryGetHandler(A<Type>._, out outEntry))
 			.Returns(true)
 			.AssignsOutAndRefParameters(entry);
-		_ = A.CallTo(() => invoker.InvokeAsync(handler, action, A<CancellationToken>._))
+		_ = A.CallTo(() => invoker.InvokeAsync(handler, action, A<IMessageContext>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<object?>(null));
 
 		// Act
@@ -913,10 +919,10 @@ public sealed class LocalMessageBusShould
 	private sealed class TestDocumentHandler { }
 	private sealed class SourceBackedInvoker(Func<CancellationToken, ValueTask<object?>> invoke) : IHandlerInvoker, IValueTaskHandlerInvoker
 	{
-		public Task<object?> InvokeAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken) =>
+		public Task<object?> InvokeAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new InvalidOperationException("The ValueTask invocation path must be used.");
 
-		public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken) => invoke(cancellationToken);
+		public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken) => invoke(cancellationToken);
 	}
 
 	private sealed class SingleConsumptionSource : IValueTaskSource<object?>
@@ -972,10 +978,10 @@ public sealed class LocalMessageBusShould
 	{
 		public int CallCount { get; private set; }
 
-		public Task HandleAsync(TypedUltraLocalAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TypedUltraLocalAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			CallCount++;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -992,12 +998,12 @@ public sealed class LocalMessageBusShould
 	{
 		public int CallCount { get; private set; }
 
-		public Task HandleAsync(FastInvokerNoResponseAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FastInvokerNoResponseAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
 			CallCount++;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -1005,11 +1011,11 @@ public sealed class LocalMessageBusShould
 	{
 		public int CallCount { get; private set; }
 
-		public Task<int> HandleAsync(FastInvokerResponseAction action, CancellationToken cancellationToken)
+		public ValueTask<int> HandleAsync(FastInvokerResponseAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = cancellationToken;
 			CallCount++;
-			return Task.FromResult(action.Value * 2);
+			return ValueTask.FromResult(action.Value * 2);
 		}
 	}
 
@@ -1017,11 +1023,11 @@ public sealed class LocalMessageBusShould
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(FastInvokerContextAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FastInvokerContextAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action;
 			_ = cancellationToken;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -1078,14 +1084,14 @@ public sealed class LocalMessageBusShould
 	{
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(RequestServicesFallbackAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(RequestServicesFallbackAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			if (Context?.CorrelationId is { } correlationId)
 			{
 				captureCorrelationId(correlationId);
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

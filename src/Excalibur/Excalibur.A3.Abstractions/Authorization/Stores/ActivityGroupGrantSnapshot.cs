@@ -15,10 +15,10 @@ namespace Excalibur.A3.Authorization;
 /// lock has been taken or a row removed.
 /// </para>
 /// <list type="bullet">
-/// <item><description><b>Every required term is present and carries no leading or trailing whitespace.</b>
+/// <item><description><b>Every required term is present. Non-tenant terms carry no leading or trailing whitespace.</b>
 /// SQL Server ignores trailing spaces when it compares keys, so <c>"Support"</c> and <c>"Support "</c> are one
 /// qualifier there and two everywhere else. Refusing the whitespace makes a snapshot mean the same thing on
-/// every provider. <see cref="ActivityGroupGrantEntry.FullName"/> and
+/// every provider. Tenant IDs retain their exact ordinal value, including surrounding whitespace. <see cref="ActivityGroupGrantEntry.FullName"/> and
 /// <see cref="ActivityGroupGrantEntry.GrantedBy"/> are the two optional terms — neither is part of a grant's
 /// identity, and an authority that sends no display name is not sending a malformed
 /// row.</description></item>
@@ -43,7 +43,7 @@ public sealed class ActivityGroupGrantSnapshot
 	/// <param name="entries">The grants that are to be current after the replace. May be empty.</param>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="entries"/> is null.</exception>
 	/// <exception cref="ArgumentException">
-	/// Thrown when any entry has a missing or whitespace-padded term, or a tenant longer than
+	/// Thrown when any entry has a missing term, a whitespace-padded non-tenant term, or a tenant longer than
 	/// <see cref="TenantId.MaxLength"/>. The message names the entry and the term.
 	/// </exception>
 	public ActivityGroupGrantSnapshot(IEnumerable<ActivityGroupGrantEntry> entries)
@@ -56,7 +56,7 @@ public sealed class ActivityGroupGrantSnapshot
 		foreach (var entry in entries)
 		{
 			Require(entry.UserId, nameof(ActivityGroupGrantEntry.UserId), entry, nameof(entries));
-			Require(entry.TenantId, nameof(ActivityGroupGrantEntry.TenantId), entry, nameof(entries));
+			Require(entry.TenantId, nameof(ActivityGroupGrantEntry.TenantId), entry, nameof(entries), allowPadding: true);
 			Require(entry.GrantType, nameof(ActivityGroupGrantEntry.GrantType), entry, nameof(entries));
 			Require(entry.Qualifier, nameof(ActivityGroupGrantEntry.Qualifier), entry, nameof(entries));
 
@@ -197,14 +197,17 @@ public sealed class ActivityGroupGrantSnapshot
 		}
 	}
 
-	private static void Require(string? value, string term, ActivityGroupGrantEntry entry, string paramName)
+	private static void Require(string? value, string term, ActivityGroupGrantEntry entry, string paramName, bool allowPadding = false)
 	{
 		if (string.IsNullOrWhiteSpace(value))
 		{
 			throw new ArgumentException($"Activity-group grant ({Describe(entry)}) has no {term}.", paramName);
 		}
 
-		RequireUnpadded(value, term, entry, paramName);
+		if (!allowPadding)
+		{
+			RequireUnpadded(value, term, entry, paramName);
+		}
 	}
 
 	private static void RequireUnpadded(

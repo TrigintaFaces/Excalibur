@@ -3,6 +3,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 
+using Excalibur.A3.Authorization;
 using Excalibur.A3.Governance;
 using Excalibur.A3.Governance.SeparationOfDuties;
 using Excalibur.A3.Governance.Stores.InMemory;
@@ -69,10 +70,6 @@ public static class SoDGovernanceBuilderExtensions
 	/// <param name="builder">The governance builder.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="SoDOptions"/>.</param>
 	/// <returns>The <see cref="IGovernanceBuilder"/> for fluent chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
 	public static IGovernanceBuilder AddSeparationOfDuties(
 		this IGovernanceBuilder builder,
 		IConfiguration configuration)
@@ -105,6 +102,14 @@ public static class SoDGovernanceBuilderExtensions
 		// Default evaluator (overridable)
 		builder.Services.TryAddSingleton<ISoDEvaluator, DefaultSoDEvaluator>();
 
+		// THE ENFORCEMENT POINT: every grant written through IGrantStore is checked before it is written. The
+		// preventive middleware below is an early rejection that decides through the same evaluator and the same
+		// severity rule, so the two cannot disagree; the startup check refuses a host whose grant store was
+		// registered after this call and so would bypass the write check.
+		DecorateGrantStore(builder.Services);
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IHostedService, SoDGrantWriteEnforcementStartupCheck>());
+
 		// Preventive middleware (opt-in via EnablePreventiveEnforcement)
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IDispatchMiddleware, SoDPreventiveMiddleware>());
@@ -115,4 +120,53 @@ public static class SoDGovernanceBuilderExtensions
 
 		return builder;
 	}
+
+	private static void DecorateGrantStore(IServiceCollection services)
+	{
+		var existing = services.LastOrDefault(static d => d.ServiceType == typeof(IGrantStore) && !d.IsKeyedService);
+		if (existing is null || services.Any(static d => d.ServiceType == typeof(SoDGrantWriteEnforcementMarker)))
+		{
+			return;
+		}
+
+		_ = services.Remove(existing);
+		services.Add(ServiceDescriptor.Describe(
+			typeof(IGrantStore),
+			sp => new SoDEnforcingGrantStore(CreateInner<IGrantStore>(sp, existing), sp),
+			existing.Lifetime));
+
+		// The activity-group grant contract inserts grants too. When it resolves through the grant store (the
+		// shape UseGrantStore registers) the decorated grant store already hands it out enforced, and Wrap does
+		// not wrap twice; a separately registered store is decorated here.
+		var activityGroupGrants = services.LastOrDefault(static d => d.ServiceType == typeof(IActivityGroupGrantStore) && !d.IsKeyedService);
+		if (activityGroupGrants is not null)
+		{
+			_ = services.Remove(activityGroupGrants);
+			services.Add(ServiceDescriptor.Describe(
+				typeof(IActivityGroupGrantStore),
+				sp => SoDEnforcingActivityGroupGrantStore.Wrap(CreateInner<IActivityGroupGrantStore>(sp, activityGroupGrants), sp),
+				activityGroupGrants.Lifetime));
+		}
+
+		services.AddSingleton<SoDGrantWriteEnforcementMarker>();
+	}
+
+	private static TService CreateInner<TService>(IServiceProvider sp, ServiceDescriptor descriptor)
+		where TService : class
+	{
+		if (descriptor.GetImplementationInstance() is TService instance)
+		{
+			return instance;
+		}
+
+		if (descriptor.GetImplementationFactory() is { } factory)
+		{
+			return (TService)factory(sp);
+		}
+
+		return (TService)ActivatorUtilities.CreateInstance(sp, descriptor.GetImplementationType()!);
+	}
+
+	/// <summary>Records that the grant store has been decorated, so a second registration does not wrap it twice.</summary>
+	private sealed class SoDGrantWriteEnforcementMarker;
 }

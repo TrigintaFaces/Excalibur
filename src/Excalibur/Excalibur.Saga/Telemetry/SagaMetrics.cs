@@ -20,11 +20,11 @@ namespace Excalibur.Saga.Telemetry;
 /// <list type="bullet">
 ///   <item><c>dispatch.saga.started_total</c> - Counter of sagas started</item>
 ///   <item><c>dispatch.saga.completed_total</c> - Counter of sagas completed successfully</item>
-///   <item><c>dispatch.saga.failed_total</c> - Counter of sagas failed</item>
+///   <item><c>dispatch.saga.failed_total</c> - Counter of unsuccessful dispatches after retry policy completion</item>
 ///   <item><c>dispatch.saga.compensated_total</c> - Counter of sagas compensated</item>
 ///   <item><c>dispatch.saga.duration</c> - Histogram of saga duration in milliseconds</item>
 ///   <item><c>dispatch.saga.handler_duration</c> - Histogram of handler duration in milliseconds</item>
-///   <item><c>dispatch.saga.active</c> - Gauge of currently active sagas</item>
+///   <item><c>dispatch.saga.active</c> - Gauge of executing handlers enrolled while collection is enabled, plus manual contributions</item>
 /// </list>
 /// </para>
 /// <para>
@@ -34,6 +34,10 @@ namespace Excalibur.Saga.Telemetry;
 /// </remarks>
 public static class SagaMetrics
 {
+    internal static bool HandlerDurationEnabled => SagaHandlerDurationHistogram.Enabled;
+    internal static bool ActiveHandlersEnabled => ActiveSagaGauge.Enabled;
+    private static readonly ObservableGauge<long> ActiveSagaGauge;
+
 	/// <summary>
 	/// The meter name for saga metrics.
 	/// </summary>
@@ -78,12 +82,12 @@ public static class SagaMetrics
 		description: "Total number of sagas completed successfully");
 
 	/// <summary>
-	/// Counter for sagas failed.
+	/// Counter for unsuccessful saga dispatches after retry policy completion.
 	/// </summary>
 	private static readonly Counter<long> SagaFailedCounter = Meter.CreateCounter<long>(
 		"dispatch.saga.failed_total",
 		unit: "{sagas}",
-		description: "Total number of sagas failed");
+		description: "Unsuccessful saga dispatches after retry policy completion, excluding caller cancellation");
 
 	/// <summary>
 	/// Counter for sagas compensated.
@@ -130,7 +134,7 @@ public static class SagaMetrics
 	static SagaMetrics()
 	{
 		// Create observable gauge for active sagas
-		_ = Meter.CreateObservableGauge(
+		ActiveSagaGauge = Meter.CreateObservableGauge(
 			"dispatch.saga.active",
 			observeValues: static () =>
 			{
@@ -139,7 +143,7 @@ public static class SagaMetrics
 					new KeyValuePair<string, object?>("saga_type", kvp.Key)));
 			},
 			unit: "{sagas}",
-			description: "Number of currently active sagas");
+			description: "Concurrent executing saga handlers observed while collection is enabled, plus manual contributions");
 	}
 
 	/// <summary>
@@ -161,8 +165,9 @@ public static class SagaMetrics
 	}
 
 	/// <summary>
-	/// Records that a saga failed.
+	/// Records an unsuccessful saga dispatch after its retry policy has finished.
 	/// </summary>
+	/// <remarks>This does not assert a persisted terminal failed state. Caller cancellation is excluded.</remarks>
 	/// <param name="sagaType">The short type name of the saga (not assembly-qualified).</param>
 	public static void RecordSagaFailed(string sagaType)
 	{
@@ -200,7 +205,7 @@ public static class SagaMetrics
 
 	/// <summary>
 	/// Increments the active saga count for the specified saga type.
-	/// Call when a saga starts processing.
+	/// Use for manual contributions only; framework handler execution is already instrumented.
 	/// </summary>
 	/// <param name="sagaType">The short type name of the saga (not assembly-qualified).</param>
 	public static void IncrementActive(string sagaType)
@@ -214,7 +219,7 @@ public static class SagaMetrics
 
 	/// <summary>
 	/// Decrements the active saga count for the specified saga type.
-	/// Call when a saga completes, fails, or is compensated.
+	/// Balance a manual contribution; do not decrement framework-instrumented handlers manually.
 	/// </summary>
 	/// <param name="sagaType">The short type name of the saga (not assembly-qualified).</param>
 	public static void DecrementActive(string sagaType)

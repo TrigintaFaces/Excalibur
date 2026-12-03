@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    The AppHost pulls Aspire's own dependency graph (its gRPC, OpenTelemetry and Microsoft.Extensions
+    versions), which is newer than the versions this repository pins centrally. Central management is
+    switched off for this project only, so Aspire resolves its graph as it does in a consumer's solution.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

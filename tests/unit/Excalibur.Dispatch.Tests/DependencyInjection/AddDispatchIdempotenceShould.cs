@@ -113,7 +113,7 @@ public sealed class AddDispatchIdempotenceShould
 	}
 
 	[Fact]
-	public void SecondAddDispatchConfigure_ConfigureNotInvoked()
+	public void SecondAddDispatchConfigure_IsAcceptedRatherThanRefused()
 	{
 		var services = new ServiceCollection();
 		var firstConfigureInvoked = 0;
@@ -125,16 +125,35 @@ public sealed class AddDispatchIdempotenceShould
 			_ = dispatch;
 		});
 
-		_ = services.AddDispatch(dispatch =>
-		{
-			secondConfigureInvoked++;
-			throw new InvalidOperationException(
-				"Second AddDispatch configure lambda must not be invoked — " +
-				"the idempotence guard should fire before the builder runs.");
-		});
+		// A second AddDispatch(configure) on one collection must be ACCEPTED. Two independently-authored
+		// libraries may each configure dispatch on the same collection, and the conformance kit's
+		// idempotence gate invokes a consumer's whole registration action twice to prove that is safe --
+		// MinimalWiringConformanceTestKit<T>.ExecuteIdempotenceGate. Microsoft's equivalent accumulates
+		// rather than refusing: two calls to services.Configure<TOptions> both apply.
+		//
+		// An earlier revision of this arm asserted a throw. That contract was wrong and is quoted here so
+		// it stays recognisable: "The first call materialises the pipeline, so a second configure lambda
+		// cannot be applied. It must be REFUSED, not silently dropped." Refusing broke Gate_Idempotence
+		// for every consumer deriving the kit.
+		Should.NotThrow(() =>
+			services.AddDispatch(dispatch =>
+			{
+				secondConfigureInvoked++;
+				_ = dispatch;
+			}));
 
 		firstConfigureInvoked.ShouldBe(1);
-		secondConfigureInvoked.ShouldBe(0);
+
+		// The second lambda RUNS. This is the liveness half: an accepted call that never invoked the
+		// consumer's configure would satisfy "does not throw" while doing nothing at all.
+		secondConfigureInvoked.ShouldBe(1,
+			"the second configure lambda must be invoked, not skipped -- a call that is accepted and " +
+			"then ignored is the silent drop this contract exists to prevent");
+
+		// NOT asserted here, deliberately: that both configures' EFFECTS survive into one materialised
+		// pipeline. AddDispatch(configure) still calls Build() per call, so that does not yet hold. The
+		// accumulate-into-one-builder-state fix is tracked on bd Excalibur_Dispatch-7b881q; asserting it
+		// now would encode a guarantee the code does not keep.
 	}
 
 	[Fact]
@@ -145,7 +164,12 @@ public sealed class AddDispatchIdempotenceShould
 		_ = services.AddDispatch(static dispatch => dispatch.ConfigurePipeline("default", static _ => { }));
 		var nonBenignAfterFirst = CountNonBenignDescriptors(services);
 
-		_ = services.AddDispatch(static dispatch => dispatch.ConfigurePipeline("unused", static _ => { }));
+		// An ACCEPTED second call must leave the collection's non-benign registrations exactly as it
+		// found them. This is the descriptor-level form of the idempotence the conformance kit asserts at
+		// the container level, and with the repeat call now accepted it is a real assertion rather than a
+		// property of a method that threw before it could register anything.
+		Should.NotThrow(() =>
+			services.AddDispatch(static dispatch => dispatch.ConfigurePipeline("unused", static _ => { })));
 		var nonBenignAfterSecond = CountNonBenignDescriptors(services);
 
 		nonBenignAfterSecond.ShouldBe(nonBenignAfterFirst,
@@ -154,6 +178,32 @@ public sealed class AddDispatchIdempotenceShould
 			$"additions per the MinimalWiring benign-drift whitelist). " +
 			$"First-call non-benign count={nonBenignAfterFirst}, second-call non-benign count={nonBenignAfterSecond}.");
 	}
+
+	[Fact]
+	public void RepeatedAddDispatchPipeline_AccumulatesNoDescriptors()
+	{
+		// Microsoft's convention is that a registration extension is safe to call repeatedly, and a
+		// consumer composing from several of our own entry points reaches this path more than once
+		// without any reason to suspect accumulation. This arm measures the WHOLE descriptor list, not
+		// the non-benign subset -- options-pipeline additions are exactly where accumulation was
+		// reported, so excluding them would make the arm unable to see its own subject.
+		var services = new ServiceCollection();
+
+		_ = services.AddDispatchPipeline();
+		var afterFirst = services.Select(DescribeDescriptor).ToList();
+
+		_ = services.AddDispatchPipeline();
+		var afterSecond = services.Select(DescribeDescriptor).ToList();
+
+		var added = afterSecond.Skip(afterFirst.Count).ToList();
+
+		added.ShouldBeEmpty(
+			"A second AddDispatchPipeline() must add no descriptors. Added: "
+			+ string.Join(", ", added));
+	}
+
+	private static string DescribeDescriptor(ServiceDescriptor descriptor) =>
+		$"{descriptor.ServiceType.FullName}({descriptor.Lifetime})";
 
 	private static int CountNonBenignDescriptors(IServiceCollection services)
 	{

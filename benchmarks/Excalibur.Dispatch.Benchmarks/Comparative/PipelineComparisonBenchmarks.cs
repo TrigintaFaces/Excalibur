@@ -80,7 +80,6 @@ public class PipelineComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 			});
 		});
 		_ = dispatchServices.AddTransient<IActionHandler<PipelineTestCommand>, PipelineTestCommandHandler>();
@@ -363,10 +362,10 @@ public record PipelineTestCommand : IDispatchAction
 public sealed class PipelineTestCommandHandler : IActionHandler<PipelineTestCommand>
 {
 	/// <inheritdoc />
-	public Task HandleAsync(PipelineTestCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(PipelineTestCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 

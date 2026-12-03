@@ -12,7 +12,7 @@ public sealed partial class SqlServerEventStore
 {
     /// <inheritdoc />
     public async ValueTask<AppendResult> AppendWithProjectionsAsync(string aggregateId, string aggregateType,
-        IReadOnlyList<IDomainEvent> events, long expectedVersion,
+        IReadOnlyList<EventData> events, long expectedVersion,
         Func<ProjectionTransaction, CancellationToken, ValueTask> apply, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(apply);
@@ -30,10 +30,10 @@ public sealed partial class SqlServerEventStore
                 // Keep history stable against erasure until the model and events commit together.
 #pragma warning disable CA2100 // Table identifiers are validated by SqlTableName.Format; values are parameters.
                 command.CommandText = $"""
-                    SELECT EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp
+                    SELECT EventId, AggregateId, AggregateType, EventType, EventData, Metadata, Version, Timestamp, Position
                     FROM {table} WITH (HOLDLOCK)
-                    WHERE AggregateId = @Id AND AggregateType = @Type
-                      AND COALESCE(TenantId, @Untenanted) = @Tenant
+                    WHERE AggregateId = @Id AND DATALENGTH(AggregateId) = DATALENGTH(@Id) AND AggregateType = @Type AND DATALENGTH(AggregateType) = DATALENGTH(@Type)
+                      AND COALESCE(TenantId, @Untenanted) = @Tenant AND DATALENGTH(COALESCE(TenantId, @Untenanted)) = DATALENGTH(@Tenant) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @Untenanted)) = CONVERT(VARBINARY(128), @Tenant)
                     ORDER BY Version
                     """;
 #pragma warning restore CA2100
@@ -48,7 +48,8 @@ public sealed partial class SqlServerEventStore
                     {
                         history.Add(new StoredEvent(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
                             await reader.IsDBNullAsync(4, token).ConfigureAwait(false) ? null : (byte[])reader.GetValue(4), await reader.IsDBNullAsync(5, token).ConfigureAwait(false) ? null : (byte[])reader.GetValue(5),
-                            reader.GetInt64(6), await reader.GetFieldValueAsync<DateTimeOffset>(7, token).ConfigureAwait(false)) { TenantId = tenant });
+                            reader.GetInt64(6), await reader.GetFieldValueAsync<DateTimeOffset>(7, token).ConfigureAwait(false))
+                            { TenantId = tenant, GlobalPosition = reader.GetInt64(8) });
                     }
                 }
 

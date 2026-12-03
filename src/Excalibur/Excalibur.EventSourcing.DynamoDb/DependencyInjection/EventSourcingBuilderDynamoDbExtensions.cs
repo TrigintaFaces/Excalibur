@@ -45,10 +45,6 @@ public static class EventSourcingBuilderDynamoDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IEventSourcingBuilder UseDynamoDb(
 		this IEventSourcingBuilder builder,
 		Action<IDynamoDBEventSourcingBuilder> configure)
@@ -67,10 +63,6 @@ public static class EventSourcingBuilderDynamoDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		DynamoDBEventSourcingBuilder dynamoBuilder,
@@ -94,7 +86,8 @@ public static class EventSourcingBuilderDynamoDbExtensions
 		}
 
 		// Register ValidateOnStart
-		builder.Services.AddOptions<DynamoDbEventStoreOptions>().ValidateOnStart();
+		builder.Services.AddOptions<DynamoDbEventStoreOptions>()
+			.ValidateOnStart();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<DynamoDbEventStoreOptions>, DynamoDbEventStoreOptionsValidator>());
 
@@ -152,17 +145,9 @@ public static class EventSourcingBuilderDynamoDbExtensions
 				: new DynamoDbEventStore(client, streamsClient, options, logger, tenantContext);
 		});
 
-		// The store is also registered under ICloudNativeEventStore, which is separately [TenantOwned]. A
-		// capability is required per CONTRACT, so attesting IEventStore alone leaves a multi-tenant host
-		// refused on the document contract and this store's confinement unreachable through the supported
-		// composition. Emitted from the same seam, over the same store, so neither attestation can be
-		// present without the ambient tenant the store was built with.
-		_ = builder.Services.AddTenantAwareStore<ICloudNativeEventStore, DynamoDbEventStore>(
-			sp => sp.GetRequiredService<DynamoDbEventStore>());
 		builder.Services.AddKeyedSingleton<IEventStore>("dynamodb", (sp, _) => sp.GetRequiredService<DynamoDbEventStore>());
 		builder.Services.TryAddKeyedSingleton<IEventStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IEventStore>("dynamodb"));
-		builder.Services.TryAddSingleton<ICloudNativeEventStore>(sp => sp.GetRequiredService<DynamoDbEventStore>());
 	}
 
 	private static void RegisterSuppliedStreamsClient(

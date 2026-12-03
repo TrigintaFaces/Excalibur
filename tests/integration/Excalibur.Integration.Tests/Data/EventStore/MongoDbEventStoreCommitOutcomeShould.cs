@@ -41,6 +41,59 @@ namespace Excalibur.Integration.Tests.Data.EventStore;
 public sealed class MongoDbEventStoreCommitOutcomeShould(MongoDbEventStoreContainerFixture fixture)
 {
 	/// <summary>
+	/// Verifies this store reports NO global position, on both the committed and the already-committed
+	/// path, because an allocate-then-write counter cannot promise a gapless committed prefix.
+	/// </summary>
+	/// <returns>A task representing the asynchronous operation.</returns>
+	[Fact]
+	public async Task ReportNoGlobalPositionBecauseItsCounterCannotPromiseAGaplessPrefix()
+	{
+		// WHY NULL IS THE CORRECT ANSWER HERE, and why reporting the number would be the defect:
+		// this store reserves a contiguous block of sequence numbers with a single atomic Inc BEFORE it
+		// writes the events, so two concurrent writers can reserve [1..3] and [4..6] and commit in the
+		// opposite order. A reader at head 6 is then missing 1..3 -- a GAP. IGlobalStreamQuery's contract
+		// is a dense, gapless prefix that stops at the first gap, and the relational stores satisfy it by
+		// holding their counter row's lock until COMMIT. An allocate-then-write counter cannot.
+		//
+		// This store previously reported those numbers on append while never assigning
+		// StoredEvent.GlobalPosition on read-back, so the same event answered 42 on write and 0 on read.
+		// A consumer computing lag from the two -- which AppendResult's own documentation tells them to do
+		// -- read a head of zero forever, silently. One store, one story: no global order, said plainly.
+		fixture.DockerAvailable.ShouldBeTrue("Global-position evidence requires real MongoDB; never skip.");
+
+		var store = new MongoDbEventStore(
+			Options.Create(new MongoDbEventStoreOptions
+			{
+				ConnectionString = fixture.ConnectionString,
+				DatabaseName = fixture.DatabaseName,
+			}),
+			NullLogger<MongoDbEventStore>.Instance,
+			SingleTenantTestContext.Instance);
+
+		var aggregateId = $"agg-{Guid.NewGuid():N}";
+		TestDomainEvent[] events = [new() { AggregateId = aggregateId, Data = "global-position-probe" }];
+
+		var first = await store.AppendAsync(aggregateId, "Order", events, -1, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		first.Outcome.ShouldBe(AppendOutcome.Committed);
+		first.FirstEventPosition.ShouldBeNull(
+			"this store has no global order to report; a number here is one no reader of ours can honour");
+		first.LastEventPosition.ShouldBeNull(
+			"AppendResult documents LastEventPosition as the value a reader must wait for, and this "
+			+ "package implements no IGlobalStreamQuery for them to wait on");
+
+		// The retry path must tell the SAME story. A store that reports null on first append and a number
+		// on the idempotent retry is the two-stories defect wearing the other face.
+		var retry = await store.AppendAsync(aggregateId, "Order", events, -1, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		retry.Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
+		retry.FirstEventPosition.ShouldBeNull("the retry path must report no position, exactly as the first append did");
+		retry.LastEventPosition.ShouldBeNull("the retry path must report no position, exactly as the first append did");
+	}
+
+	/// <summary>
 	/// Verifies a lost write acknowledgement is reported as Unknown, never as Failed.
 	/// </summary>
 	/// <param name="committed">Whether the injected fault is raised after the write really landed.</param>

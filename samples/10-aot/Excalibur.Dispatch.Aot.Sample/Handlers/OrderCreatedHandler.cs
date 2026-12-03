@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Aot.Sample.Messages;
@@ -20,7 +20,7 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 	internal static OrderCreatedEvent? LastReceived { get; private set; }
 
 	/// <inheritdoc />
-	public Task HandleAsync(OrderCreatedEvent evt, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCreatedEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		LastReceived = evt;
@@ -35,7 +35,7 @@ public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 		// - Trigger downstream processes
 		// - Update analytics
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -48,7 +48,7 @@ public sealed class OrderAnalyticsHandler : IEventHandler<OrderCreatedEvent>
 	internal static OrderCreatedEvent? LastReceived { get; private set; }
 
 	/// <inheritdoc />
-	public Task HandleAsync(OrderCreatedEvent evt, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderCreatedEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		LastReceived = evt;
@@ -60,6 +60,6 @@ public sealed class OrderAnalyticsHandler : IEventHandler<OrderCreatedEvent>
 		// - Record to analytics store
 		// - Calculate running totals
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

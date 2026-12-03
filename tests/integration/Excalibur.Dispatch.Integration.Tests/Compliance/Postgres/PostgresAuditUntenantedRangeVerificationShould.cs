@@ -73,6 +73,69 @@ public sealed class PostgresAuditUntenantedRangeVerificationShould : IAsyncLifet
     /// THE ARM THIS CLASS EXISTS FOR. An untouched untenanted trail, verified over a window that starts
     /// after its first record, is clean.
     /// </summary>
+    /// <summary>
+    /// SAFETY. Code running under one tenant's scope cannot write a row into another tenant's trail by naming
+    /// that tenant on the event.
+    /// </summary>
+    [Fact]
+    public async Task RefuseAnEventNamingAnotherTenantFromATenantScope()
+    {
+        var store = CreateTenantAwareStore();
+
+        using (TenantContextHolder.BeginScope("tenant-b"))
+        {
+            _ = await Should.ThrowAsync<InvalidOperationException>(
+                () => StoreTrailAsync(store, "tenant-a", count: 1)).ConfigureAwait(false);
+        }
+
+        using (TenantContextHolder.BeginScope("tenant-a"))
+        {
+            (await store.GetByIdAsync("range-verify-1", CancellationToken.None).ConfigureAwait(false))
+                .ShouldBeNull("nothing may have been written into tenant-a's trail from tenant-b's scope");
+        }
+    }
+
+    /// <summary>
+    /// LIVENESS, and the reported defect. A background job with no ambient tenant logs events for a tenant: they
+    /// chain to THAT tenant's head, so the tenant's verification reports its trail intact rather than tampered.
+    /// </summary>
+    [Fact]
+    public async Task ChainEventsLoggedForATenantFromAnUntenantedJobIntoThatTenantsTrail()
+    {
+        _ = await StoreTrailAsync(CreateStore(), "tenant-a", count: 3).ConfigureAwait(false);
+
+        using (TenantContextHolder.BeginScope("tenant-a"))
+        {
+            var result = await CreateTenantAwareStore()
+                .VerifyChainIntegrityAsync(At(1), At(3), CancellationToken.None).ConfigureAwait(false);
+
+            result.Outcome.ShouldBe(
+                AuditIntegrityOutcome.Verified,
+                "an untouched trail must not be reported as tampered. First violation: "
+                + (result.FirstViolationEventId ?? "<none>"));
+        }
+    }
+
+    /// <summary>
+    /// LIVENESS. Written from the tenant's scope with no tenant on the event, the rows land in that tenant's
+    /// trail and its verification reports them intact.
+    /// </summary>
+    [Fact]
+    public async Task WriteAnUntenantedEventIntoTheAmbientTenantsTrail()
+    {
+        var store = CreateTenantAwareStore();
+
+        using (TenantContextHolder.BeginScope("tenant-a"))
+        {
+            _ = await StoreTrailAsync(store, tenantId: null, count: 3).ConfigureAwait(false);
+
+            (await store.GetByIdAsync("range-verify-1", CancellationToken.None).ConfigureAwait(false))!
+                .TenantId.ShouldBe("tenant-a");
+            var result = await store.VerifyChainIntegrityAsync(At(1), At(3), CancellationToken.None).ConfigureAwait(false);
+            result.Outcome.ShouldBe(AuditIntegrityOutcome.Verified);
+        }
+    }
+
     [Fact]
     public async Task ReportAnUntouchedUntenantedTrailVerified_WhenTheWindowDoesNotBeginAtGenesis()
     {
@@ -408,6 +471,7 @@ public sealed class PostgresAuditUntenantedRangeVerificationShould : IAsyncLifet
                 EnableHashChain = enableHashChain
             }),
             AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.SigningKeys(),
             tenantContext,
             EnabledTestLogger.Create<PostgresAuditStore>());
 
@@ -436,6 +500,8 @@ public sealed class PostgresAuditUntenantedRangeVerificationShould : IAsyncLifet
                 outcome                 INT          NOT NULL,
                 timestamp               TIMESTAMPTZ  NOT NULL,
                 actor_id                VARCHAR(256) NOT NULL,
+                actor_id_hash           BYTEA,
+                actor_id_hash_key_id    TEXT,
                 actor_type              VARCHAR(50),
                 resource_id             VARCHAR(256),
                 resource_type           VARCHAR(100),

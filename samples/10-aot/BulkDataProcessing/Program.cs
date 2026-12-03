@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // RuntimeFeature.IsDynamicCodeSupported is a feature SWITCH, not a probe of how this process was
 // compiled. Setting PublishAot writes it false into runtimeconfig.json, so the check below also

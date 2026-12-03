@@ -132,7 +132,7 @@ public sealed class APartialLegalHoldIsNotSilentlyIgnoredShould
 			};
 
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(holds));
 
 		// AND the hash-accepting member, which is the one the EXECUTE path calls. The raw overload above
@@ -140,7 +140,7 @@ public sealed class APartialLegalHoldIsNotSilentlyIgnoredShould
 		// only one of them makes the other read as "no holds", which is how a double-hashing call site
 		// passed its tests while never matching a real hold in production.
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(holds));
 
 		A.CallTo(() => _keyAdmin.DeleteKeyAsync(A<string>._, A<int>._, A<CancellationToken>._))

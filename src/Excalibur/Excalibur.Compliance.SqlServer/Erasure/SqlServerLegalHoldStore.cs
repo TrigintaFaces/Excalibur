@@ -8,6 +8,7 @@ using Dapper;
 using Excalibur.Data.Validation;
 using Excalibur.Dispatch;
 
+using Excalibur.Compliance.Erasure;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -35,7 +36,12 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 	private const int DuplicateUniqueIndexError = 2601;
 
 	private readonly SqlServerLegalHoldStoreOptions _options;
+
+	// The lock every hold write is taken under, and the object this store presents as its ordering
+	// capability. Null when the connection string does not name its database: no lock, and no claim.
+	private readonly SqlServerErasureHoldOrdering? _holdOrdering;
 	private readonly ILogger<SqlServerLegalHoldStore> _logger;
+	private readonly TimeProvider _timeProvider;
 	private readonly SemaphoreSlim _initLock = new(1, 1);
 	private readonly ITenantContext _tenantContext;
 	/// <summary>
@@ -162,7 +168,7 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 	/// </para>
 	/// </remarks>
 	private static string TenantMatchClause(string column, string tenantParameter = "@AmbientTenantId") =>
-		$"({column} IN ({tenantParameter}, @UntenantedTenantId) OR {column} IS NULL)";
+		$"({ExactTenantMatch(column, tenantParameter)} OR {ExactTenantMatch(column, "@UntenantedTenantId")} OR {column} IS NULL)";
 
 	/// <summary>
 	/// Builds the tenant predicate for a legal-hold MUTATION, which is strict equality rather than the
@@ -178,7 +184,13 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 	/// mutation matches only rows the tenant actually owns.
 	/// </remarks>
 	private string TenantOwnershipPredicate(string column) =>
-		_requireTenant ? $" AND {column} = @AmbientTenantId" : string.Empty;
+		_requireTenant ? $" AND {ExactTenantMatch(column, "@AmbientTenantId")}" : string.Empty;
+
+    // SQL Server pads strings for equality even under BIN2; visibility and ownership need the same
+    // ordinal comparison, with their distinct global-visibility policy applied by the callers above.
+    private static string ExactTenantMatch(string column, string parameter) =>
+        $"({column} = {parameter} AND DATALENGTH({column}) = DATALENGTH({parameter}) "
+        + $"AND CONVERT(VARBINARY(128), {column}) = CONVERT(VARBINARY(128), {parameter}))";
 
 	/// <summary>
 	/// The NOT-LAPSED half of "in force", shared by the three in-force queries so they cannot drift apart.
@@ -210,6 +222,22 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 	private const string NotLapsedClause = "(ExpiresAt IS NULL OR ExpiresAt > @AsOf)";
 
 	/// <summary>
+	/// Initializes a new instance of the <see cref="SqlServerLegalHoldStore"/> class on the system clock.
+	/// </summary>
+	/// <param name="options">See the overload that takes a <see cref="TimeProvider"/>.</param>
+	/// <param name="logger">See the overload that takes a <see cref="TimeProvider"/>.</param>
+	/// <param name="tenantContext">See the overload that takes a <see cref="TimeProvider"/>.</param>
+	/// <param name="tenantContextOptions">See the overload that takes a <see cref="TimeProvider"/>.</param>
+	public SqlServerLegalHoldStore(
+		IOptions<SqlServerLegalHoldStoreOptions> options,
+		ILogger<SqlServerLegalHoldStore> logger,
+		ITenantContext tenantContext,
+		IOptions<TenantContextOptions> tenantContextOptions)
+		: this(options, logger, tenantContext, tenantContextOptions, TimeProvider.System)
+	{
+	}
+
+	/// <summary>
 	/// Initializes a new instance of the <see cref="SqlServerLegalHoldStore"/> class.
 	/// </summary>
 	/// <param name="options">The configuration options.</param>
@@ -228,13 +256,19 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 	/// isolation. The registration extensions call <c>AddDefaultTenantContext()</c> first, so the value
 	/// always resolves; a host that reaches this constructor without one is misconfigured and says so.
 	/// </param>
+	/// <param name="timeProvider">
+	/// The clock the expiry sweep reads the current instant from.
+	/// </param>
 	public SqlServerLegalHoldStore(
 		IOptions<SqlServerLegalHoldStoreOptions> options,
 		ILogger<SqlServerLegalHoldStore> logger,
 		ITenantContext tenantContext,
-		IOptions<TenantContextOptions> tenantContextOptions)
+		IOptions<TenantContextOptions> tenantContextOptions,
+		TimeProvider timeProvider)
 	{
+		_timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+		_holdOrdering = SqlServerErasureHoldOrdering.TryCreate(_options.ConnectionString);
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
 		_requireTenant = (tenantContextOptions ?? throw new ArgumentNullException(nameof(tenantContextOptions)))
@@ -275,6 +309,18 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 		await using var connection = new SqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+		// PLACED UNDER THE ORDERING LOCK, exclusively, and committed with it. An erasure's decision to destroy a
+		// key takes the same lock in shared mode around its own read of this table, so this placement waits for
+		// any decision already in flight and every decision that starts afterwards sees the hold. Without the
+		// lock a placement could commit between a decision's hold read and the decision's commit, and the key
+		// would be destroyed under a hold that was already on file.
+		await using var transaction =
+			(SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		var waited = _holdOrdering is not null
+			&& await _holdOrdering
+				.TakeExclusiveAsync(connection, transaction, _options.CommandTimeoutSeconds, cancellationToken)
+				.ConfigureAwait(false);
+
 		try
 		{
 			_ = await connection.ExecuteAsync(new CommandDefinition(sql, new
@@ -294,7 +340,9 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 				hold.ReleasedBy,
 				hold.ReleasedAt,
 				hold.ReleaseReason
-			}, cancellationToken: cancellationToken)).ConfigureAwait(false);
+			}, transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 		}
 		catch (SqlException ex) when (ex.Number is DuplicateKeyError or DuplicateUniqueIndexError)
 		{
@@ -308,6 +356,11 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 		}
 
 		LogSavedHold(hold.HoldId, hold.CaseReference);
+
+		if (waited)
+		{
+			LogHoldWriteWaitedForOrderingLock(hold.HoldId);
+		}
 	}
 
 	/// <inheritdoc />
@@ -370,6 +423,17 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 		await using var connection = new SqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+		// UNDER THE SAME LOCK AS A PLACEMENT, because an update can do everything a placement does: it writes
+		// the active flag and the expiry, so it can put a released hold back in force or extend one that has
+		// lapsed. Either is a hold coming into force, and a key decision in flight must not miss it. A release
+		// takes the lock too; it gains nothing from it and waiting for the decisions in flight costs it nothing.
+		await using var transaction =
+			(SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+		var waited = _holdOrdering is not null
+			&& await _holdOrdering
+				.TakeExclusiveAsync(connection, transaction, _options.CommandTimeoutSeconds, cancellationToken)
+				.ConfigureAwait(false);
+
 		var affected = await connection.ExecuteAsync(new CommandDefinition(sql, new
 		{
 			hold.HoldId,
@@ -387,7 +451,14 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 			hold.ReleasedBy,
 			hold.ReleasedAt,
 			hold.ReleaseReason
-		}, cancellationToken: cancellationToken)).ConfigureAwait(false);
+		}, transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+		if (waited && hold.IsActive)
+		{
+			LogHoldWriteWaitedForOrderingLock(hold.HoldId);
+		}
 
 		if (affected > 0)
 		{
@@ -420,6 +491,13 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 		if (serviceType == typeof(ILegalHoldQueryStore))
 		{
 			return this;
+		}
+
+		// THE LOCK ITSELF is what answers. Every hold this store writes is taken under it, and it exists only
+		// for a connection that names its database, so the capability cannot be presented without the lock.
+		if (serviceType == typeof(IErasureHoldOrdering))
+		{
+			return _holdOrdering;
 		}
 
 		return null;
@@ -652,12 +730,18 @@ public sealed partial class SqlServerLegalHoldStore : ILegalHoldStore, ILegalHol
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
 		var rows = await connection.QueryAsync<LegalHoldRow>(
-			new CommandDefinition(sql, new { Now = DateTimeOffset.UtcNow },
+			new CommandDefinition(sql, new { Now = _timeProvider.GetUtcNow() },
 				cancellationToken: cancellationToken)).ConfigureAwait(false);
 
 		return rows.Select(r => r.ToLegalHold()).ToList();
 	}
 
+	[LoggerMessage(LogLevel.Warning,
+		"Legal hold {HoldId} waited for the lock that orders hold writes against key destruction decisions: a key "
+		+ "destruction decision, or another hold write, was open in this database when the hold was written. "
+		+ "A key whose destruction was decided before this hold came into force may already be destroyed or "
+		+ "scheduled for destruction; the erasure request's status names every key it acted on.")]
+	private partial void LogHoldWriteWaitedForOrderingLock(Guid holdId);
 	[LoggerMessage(LogLevel.Debug, "Saved legal hold {HoldId} for case {CaseReference}")]
 	private partial void LogSavedHold(Guid holdId, string caseReference);
 

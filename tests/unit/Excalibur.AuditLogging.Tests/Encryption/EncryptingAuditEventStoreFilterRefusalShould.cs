@@ -64,7 +64,7 @@ public sealed class EncryptingAuditEventStoreFilterRefusalShould : IDisposable
     public void Dispose() => _realStore.Dispose();
 
     private EncryptingAuditEventStore Over(IAuditStore inner, AuditEncryptionOptions options) =>
-        new(inner, _encryption, Options.Create(options));
+        new(inner, _encryption, Options.Create(options), TestTenantHosts.UntenantedAuditHost());
 
     private static AuditEvent Event(string actorId, string? ipAddress = null) =>
         new()
@@ -90,7 +90,7 @@ public sealed class EncryptingAuditEventStoreFilterRefusalShould : IDisposable
         _ = await sut.StoreAsync(wanted, CancellationToken.None);
         _ = await sut.StoreAsync(other, CancellationToken.None);
 
-        var results = await sut.QueryAsync(new AuditQuery { ActorId = "actor-1" }, CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery { ActorId = "actor-1" }, CancellationToken.None)).Records;
 
         results.ShouldContain(e => e.EventId == wanted.EventId);
         results.ShouldNotContain(e => e.EventId == other.EventId);
@@ -106,7 +106,7 @@ public sealed class EncryptingAuditEventStoreFilterRefusalShould : IDisposable
         _ = await sut.StoreAsync(wanted, CancellationToken.None);
         _ = await sut.StoreAsync(other, CancellationToken.None);
 
-        var results = await sut.QueryAsync(new AuditQuery { IpAddress = "10.0.0.1" }, CancellationToken.None);
+        var results = (await sut.QueryAsync(new AuditQuery { IpAddress = "10.0.0.1" }, CancellationToken.None)).Records;
 
         results.ShouldContain(e => e.EventId == wanted.EventId);
         results.ShouldNotContain(e => e.EventId == other.EventId);
@@ -137,9 +137,9 @@ public sealed class EncryptingAuditEventStoreFilterRefusalShould : IDisposable
         _ = await sut.StoreAsync(authentication, CancellationToken.None);
         _ = await sut.StoreAsync(Event("actor-2"), CancellationToken.None);
 
-        var results = await sut.QueryAsync(
+        var results = (await sut.QueryAsync(
             new AuditQuery { EventTypes = [AuditEventType.Authentication] },
-            CancellationToken.None);
+            CancellationToken.None)).Records;
 
         results.ShouldContain(e => e.EventId == authentication.EventId);
         results.Count.ShouldBe(1);

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Excalibur.Examples.AgentTools</RootNamespace>
+    <AssemblyName>Excalibur.Examples.AgentTools</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch/Excalibur.Dispatch.csproj" />
+    <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch.AgentTools/Excalibur.Dispatch.AgentTools.csproj" />
+    <!-- From the packages a consumer gets both generators automatically; a project reference names them. -->
+    <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch.SourceGenerators/Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch.AgentTools.SourceGenerators/Excalibur.Dispatch.AgentTools.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The function-invoking chat client: the host that calls the tools. -->
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <!-- Used only when AGENT_TOOLS_SAMPLE_CHAT_CLIENT=OpenAI. No framework package references a provider. -->
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+  </ItemGroup>
+</Project>

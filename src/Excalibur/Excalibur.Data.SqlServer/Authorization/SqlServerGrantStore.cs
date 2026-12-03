@@ -88,7 +88,7 @@ public sealed class SqlServerGrantStore
 		                   SELECT *
 		                   	FROM authz.[Grant]
 		                   	WHERE UserId = @UserId COLLATE Latin1_General_BIN2
-		                   	AND TenantId = @TenantId COLLATE Latin1_General_BIN2
+		                       AND (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId))
 		                   	AND GrantType = @GrantType COLLATE Latin1_General_BIN2
 		                   AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
 		                   """;
@@ -152,7 +152,7 @@ public sealed class SqlServerGrantStore
 		                   UPDATE authz.[Grant] WITH (UPDLOCK, SERIALIZABLE)
 		                   SET FullName = @FullName, ExpiresOn = @ExpiresOn, GrantedBy = @GrantedBy, GrantedOn = @GrantedOn
 		                   WHERE UserId = @UserId COLLATE Latin1_General_BIN2
-		                   AND TenantId = @TenantId COLLATE Latin1_General_BIN2
+		                   AND (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId))
 		                   AND GrantType = @GrantType COLLATE Latin1_General_BIN2
 		                   AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
 
@@ -213,10 +213,10 @@ public sealed class SqlServerGrantStore
 		                   	@RevokedBy AS RevokedBy,
 		                   	@RevokedOn AS RevokedOn
 		                   FROM authz.[Grant]
-		                   WHERE UserId = @UserId COLLATE Latin1_General_BIN2 AND TenantId = @TenantId COLLATE Latin1_General_BIN2 AND GrantType = @GrantType COLLATE Latin1_General_BIN2 AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
+		                   WHERE UserId = @UserId COLLATE Latin1_General_BIN2 AND (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)) AND GrantType = @GrantType COLLATE Latin1_General_BIN2 AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
 
 		                   DELETE FROM authz.[Grant]
-		                   WHERE UserId = @UserId COLLATE Latin1_General_BIN2 AND TenantId = @TenantId COLLATE Latin1_General_BIN2 AND GrantType = @GrantType COLLATE Latin1_General_BIN2 AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
+		                   WHERE UserId = @UserId COLLATE Latin1_General_BIN2 AND (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)) AND GrantType = @GrantType COLLATE Latin1_General_BIN2 AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2;
 		                   """;
 
 		return await MutateUserAsync(userId, (connection, transaction) => connection.ExecuteAsync(
@@ -246,7 +246,7 @@ public sealed class SqlServerGrantStore
 		                             SELECT 1
 		                             FROM authz.[Grant]
 		                             WHERE UserId = @UserId COLLATE Latin1_General_BIN2
-		                             AND TenantId = @TenantId COLLATE Latin1_General_BIN2
+		                             AND (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId))
 		                             AND GrantType = @GrantType COLLATE Latin1_General_BIN2
 		                             AND Qualifier = @Qualifier COLLATE Latin1_General_BIN2
 		                             AND ISNULL(ExpiresOn, '9999-12-31') > GETUTCDATE()
@@ -649,7 +649,7 @@ public sealed class SqlServerGrantStore
 			                              (UserId, FullName, TenantId, GrantType, Qualifier, ExpiresOn,
 			                               GrantedBy, GrantedOn, RevokedBy, RevokedOn)
 			                         WHERE UserId = @UserId COLLATE Latin1_General_BIN2
-			                         AND (@ScopeTenantId IS NULL OR TenantId = @ScopeTenantId COLLATE Latin1_General_BIN2);
+			                         AND (@ScopeTenantId IS NULL OR (TenantId = @ScopeTenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@ScopeTenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @ScopeTenantId)));
 			                         SELECT CONVERT(INT, @@ROWCOUNT);
 			                         """;
 			var count = await connection.QuerySingleAsync<int>(new CommandDefinition(revokeSql, parameters,
@@ -876,7 +876,7 @@ public sealed class SqlServerGrantStore
 		const string sql = """
 		                        SELECT *
 		                        FROM authz.[Grant]
-		                        WHERE (@TenantId IS NULL OR TenantId = @TenantId COLLATE Latin1_General_BIN2)
+		                        WHERE (@TenantId IS NULL OR (TenantId = @TenantId COLLATE Latin1_General_BIN2 AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)))
 		                        AND (@UserId IS NULL OR UserId = @UserId COLLATE Latin1_General_BIN2)
 		                        AND (@GrantType IS NULL OR GrantType = @GrantType COLLATE Latin1_General_BIN2)
 		                        AND (@Qualifier IS NULL OR Qualifier = @Qualifier COLLATE Latin1_General_BIN2)

@@ -8,14 +8,9 @@ using Microsoft.Extensions.Logging;
 namespace Excalibur.EventSourcing.Migration;
 
 /// <summary>
-/// Default implementation of <see cref="IMigrationRunner"/> that coordinates event batch migration.
+/// Default implementation of <see cref="IMigrationRunner"/>: executes the plans on
+/// <see cref="MigrationRunnerOptions.Plans"/> through an <see cref="IEventBatchMigrator"/>.
 /// </summary>
-/// <remarks>
-/// <para>
-/// This runner uses <see cref="IEventBatchMigrator"/> to execute individual migration plans
-/// and supports parallel stream processing via <see cref="MigrationRunnerOptions.ParallelStreams"/>.
-/// </para>
-/// </remarks>
 public sealed partial class MigrationRunner : IMigrationRunner
 {
 	private readonly IEventBatchMigrator _migrator;
@@ -41,169 +36,114 @@ public sealed partial class MigrationRunner : IMigrationRunner
 	{
 		ArgumentNullException.ThrowIfNull(options);
 
-		LogRunnerStarted(options.DryRun, options.ParallelStreams);
+		var plans = options.Plans.ToArray();
+		if (plans.Length == 0)
+		{
+			throw new InvalidOperationException(
+				$"No migration plan was supplied. Add at least one {nameof(MigrationPlan)} to " +
+				$"{nameof(MigrationRunnerOptions)}.{nameof(MigrationRunnerOptions.Plans)} before running.");
+		}
 
-		// Create migration options from runner options
+		RefuseOverlappingPlans(plans);
+
+		LogRunnerStarted(plans.Length, options.DryRun, options.ParallelStreams);
+
 		var migrationOptions = new MigrationOptions
 		{
 			BatchSize = options.BatchSize,
 			DryRun = options.DryRun,
-			ContinueOnError = options.ContinueOnError,
+			MaxEvents = options.MaxEvents,
 		};
 
-		// Create plans
-		var plans = await _migrator.CreatePlanAsync(migrationOptions, cancellationToken)
-			.ConfigureAwait(false);
+		var results = new MigrationPlanResult[plans.Length];
+		var stopped = false;
 
-		if (plans.Count == 0)
-		{
-			LogNoPlanFound();
-
-			return new EventMigrationResult(
-				EventsMigrated: 0,
-				EventsSkipped: 0,
-				StreamsMigrated: 0,
-				options.DryRun,
-				Errors: []);
-		}
-
-		LogPlansCreated(plans.Count);
-
-		var totalMigrated = 0L;
-		var totalSkipped = 0L;
-		var totalStreams = 0;
-		var allErrors = new List<string>();
-
-		if (options.ParallelStreams > 1 && plans.Count > 1)
-		{
-			// Parallel execution
-			var parallelOptions = new ParallelOptions
+		// One worker (the default) takes the plans in order, so the same loop serves both modes.
+		await Parallel.ForEachAsync(
+			Enumerable.Range(0, plans.Length),
+			new ParallelOptions { MaxDegreeOfParallelism = options.ParallelStreams, CancellationToken = cancellationToken },
+			async (index, token) =>
 			{
-				MaxDegreeOfParallelism = options.ParallelStreams,
-				CancellationToken = cancellationToken
-			};
-
-			await Parallel.ForEachAsync(plans, parallelOptions, async (plan, ct) =>
-			{
-				var result = await _migrator.MigrateAsync(plan, ct).ConfigureAwait(false);
-				Interlocked.Add(ref totalMigrated, result.EventsMigrated);
-				Interlocked.Add(ref totalSkipped, result.EventsSkipped);
-				Interlocked.Add(ref totalStreams, result.StreamsMigrated);
-
-				lock (allErrors)
+				var plan = plans[index];
+				if (Volatile.Read(ref stopped))
 				{
-					allErrors.AddRange(result.Errors);
+					results[index] = Unwritten(plan, MigrationPlanOutcome.NotRun, error: null);
+					return;
+				}
+
+				MigrationPlanResult result;
+				try
+				{
+					result = await _migrator.MigrateAsync(plan, migrationOptions, token).ConfigureAwait(false);
+				}
+				catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+				{
+					LogPlanThrew(plan.SourceAggregateId, plan.TargetAggregateId, ex);
+					result = Unwritten(plan, MigrationPlanOutcome.Failed, ex.Message);
+				}
+
+				results[index] = result;
+				// A plan that only reached its per-run limit is not an error and does not hold back the rest.
+				if (result.Outcome is MigrationPlanOutcome.Failed or MigrationPlanOutcome.Unknown && !options.ContinueOnError)
+				{
+					Volatile.Write(ref stopped, true);
 				}
 			}).ConfigureAwait(false);
-		}
-		else
-		{
-			// Sequential execution
-			foreach (var plan in plans)
-			{
-				cancellationToken.ThrowIfCancellationRequested();
 
-				var result = await _migrator.MigrateAsync(plan, cancellationToken)
-					.ConfigureAwait(false);
-
-				totalMigrated += result.EventsMigrated;
-				totalSkipped += result.EventsSkipped;
-				totalStreams += result.StreamsMigrated;
-				allErrors.AddRange(result.Errors);
-
-				if (allErrors.Count > 0 && !options.ContinueOnError)
-				{
-					break;
-				}
-			}
-		}
-
-		LogRunnerCompleted(totalMigrated, totalSkipped, totalStreams);
-
-		return new EventMigrationResult(
-			totalMigrated,
-			totalSkipped,
-			totalStreams,
-			options.DryRun,
-			allErrors);
+		var run = new EventMigrationResult(results, options.DryRun);
+		LogRunnerCompleted(run.EventsAppended, run.EventsAlreadyInTarget, run.EventsSkipped);
+		return run;
 	}
 
-	/// <inheritdoc />
-	public async Task<bool> ValidateAsync(CancellationToken cancellationToken)
+	private static MigrationPlanResult Unwritten(MigrationPlan plan, MigrationPlanOutcome outcome, string? error) =>
+		new(plan, outcome, EventsAppended: 0, EventsAlreadyInTarget: 0, EventsSkipped: 0,
+			LastSourceVersionRead: -1, TargetVersion: -1, error);
+
+	// Two plans writing one stream would each see the other's events as foreign, and a plan reading a stream
+	// another plan is still writing would migrate a moving prefix. Both are refused before anything runs.
+	private static void RefuseOverlappingPlans(MigrationPlan[] plans)
 	{
-		LogValidationStarted();
-
-		try
+		var sources = new HashSet<(string Type, string Id)>();
+		foreach (var plan in plans)
 		{
-			var options = new MigrationOptions();
-			var plans = await _migrator.CreatePlanAsync(options, cancellationToken)
-				.ConfigureAwait(false);
-
-			// Validate that plans are well-formed
-			foreach (var plan in plans)
+			if (plan is null)
 			{
-				if (string.IsNullOrEmpty(plan.SourceStream))
-				{
-					LogValidationFailed("Source stream is null or empty");
-					return false;
-				}
-
-				if (string.IsNullOrEmpty(plan.TargetStream))
-				{
-					LogValidationFailed("Target stream is null or empty");
-					return false;
-				}
-
-				if (string.Equals(plan.SourceStream, plan.TargetStream, StringComparison.Ordinal))
-				{
-					LogValidationFailed($"Source and target streams are identical: {plan.SourceStream}");
-					return false;
-				}
+				throw new InvalidOperationException(
+					$"{nameof(MigrationRunnerOptions)}.{nameof(MigrationRunnerOptions.Plans)} contains a null plan.");
 			}
 
-			LogValidationPassed(plans.Count);
-			return true;
+			_ = sources.Add((plan.AggregateType, plan.SourceAggregateId));
 		}
-		catch (Exception ex)
+
+		var targets = new HashSet<(string Type, string Id)>();
+		foreach (var plan in plans)
 		{
-			LogValidationError(ex);
-			return false;
+			var target = (Type: plan.TargetAggregateType ?? plan.AggregateType, Id: plan.TargetAggregateId);
+			if (!targets.Add(target))
+			{
+				throw new InvalidOperationException(
+					$"More than one migration plan writes to the stream '{target.Id}' of aggregate type " +
+					$"'{target.Type}'. Each target stream may be written by one plan only.");
+			}
+
+			if (sources.Contains(target))
+			{
+				throw new InvalidOperationException(
+					$"The stream '{target.Id}' of aggregate type '{target.Type}' is the target of one migration " +
+					"plan and the source of a plan in the same run. Run them separately, in order.");
+			}
 		}
 	}
-
-	#region Logging
 
 	[LoggerMessage(EventSourcingEventId.MigrationStarted, LogLevel.Information,
-		"Migration runner started: DryRun={DryRun}, ParallelStreams={ParallelStreams}")]
-	private partial void LogRunnerStarted(bool dryRun, int parallelStreams);
+		"Migration runner started: {PlanCount} plans, DryRun={DryRun}, ParallelStreams={ParallelStreams}")]
+	private partial void LogRunnerStarted(int planCount, bool dryRun, int parallelStreams);
 
 	[LoggerMessage(EventSourcingEventId.MigrationCompleted, LogLevel.Information,
-		"Migration runner completed: {EventsMigrated} events migrated, {EventsSkipped} skipped, {StreamsMigrated} streams")]
-	private partial void LogRunnerCompleted(long eventsMigrated, long eventsSkipped, int streamsMigrated);
-
-	[LoggerMessage(EventSourcingEventId.MigrationApplied, LogLevel.Information,
-		"{PlanCount} migration plans created")]
-	private partial void LogPlansCreated(int planCount);
-
-	[LoggerMessage(EventSourcingEventId.NoPendingMigrations, LogLevel.Information,
-		"No migration plans found")]
-	private partial void LogNoPlanFound();
-
-	[LoggerMessage(EventSourcingEventId.MigrationHistoryCreated, LogLevel.Information,
-		"Migration validation started")]
-	private partial void LogValidationStarted();
-
-	[LoggerMessage(EventSourcingEventId.PendingMigrationsFound, LogLevel.Information,
-		"Migration validation passed: {PlanCount} plans validated")]
-	private partial void LogValidationPassed(int planCount);
+		"Migration runner completed: {EventsAppended} events appended, {EventsAlreadyInTarget} already in target, {EventsSkipped} skipped")]
+	private partial void LogRunnerCompleted(long eventsAppended, long eventsAlreadyInTarget, long eventsSkipped);
 
 	[LoggerMessage(EventSourcingEventId.MigrationFailed, LogLevel.Error,
-		"Migration validation failed: {Reason}")]
-	private partial void LogValidationFailed(string reason);
-
-	[LoggerMessage(EventSourcingEventId.MigrationLockFailed, LogLevel.Error,
-		"Migration validation error")]
-	private partial void LogValidationError(Exception ex);
-
-	#endregion
+		"Migration plan from {SourceAggregateId} to {TargetAggregateId} threw")]
+	private partial void LogPlanThrew(string sourceAggregateId, string targetAggregateId, Exception ex);
 }

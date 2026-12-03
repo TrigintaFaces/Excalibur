@@ -47,29 +47,7 @@ public sealed class HandlerRegistrySourceGeneratorShould
 
 	#endregion
 
-	#region Generated Output Pattern Tests (5 tests)
-
-	[Fact]
-	public void ExpectedOutput_GeneratesPrecompiledHandlerRegistry()
-	{
-		// The generator should produce PrecompiledHandlerRegistry class in Excalibur.Dispatch.Generated namespace
-		// Expected pattern: internal static class PrecompiledHandlerRegistry
-
-		// The generator targets handler interfaces
-		var handlerInterfaces = new[] { "IActionHandler", "IEventHandler", "IDocumentHandler" };
-		handlerInterfaces.ShouldContain("IActionHandler");
-	}
-
-	[Fact]
-	public void ExpectedOutput_GeneratesPrecompiledHandlerMetadata()
-	{
-		// The generator should produce PrecompiledHandlerMetadata class
-		// Expected pattern: public static class PrecompiledHandlerMetadata
-
-		// Uses ImmutableDictionary for thread-safe metadata access
-		var expectedType = typeof(System.Collections.Immutable.ImmutableDictionary<,>);
-		_ = expectedType.ShouldNotBeNull();
-	}
+	#region Generated Output Pattern Tests
 
 	[Fact]
 	public void ExpectedOutput_GeneratesHandlerActivatorRegistrations()
@@ -90,17 +68,6 @@ public sealed class HandlerRegistrySourceGeneratorShould
 
 		var prefix = "global::";
 		prefix.ShouldBe("global::");
-	}
-
-	[Fact]
-	public void ExpectedOutput_GeneratesRegisterAllMethod()
-	{
-		// PrecompiledHandlerRegistry should have RegisterAll method
-		// Expected signature: public static void RegisterAll(IHandlerRegistry registry)
-
-		// This method registers all discovered handlers at once
-		var methodName = "RegisterAll";
-		methodName.ShouldBe("RegisterAll");
 	}
 
 	#endregion

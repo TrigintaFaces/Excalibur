@@ -46,7 +46,10 @@ public sealed class PostgresStaticWriteRequestBindingShould
 	public async Task BindTheSamePhysicalValuesTypesDirectionsAndSizesAsItsDeclaredCommand(string name)
 	{
 		var type = typeof(PostgresOutboxStore).Assembly.GetTypes().Single(candidate => candidate.Name == name);
-		var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single();
+		// The widest constructor: where a request has an overload that adds optional statements (the insert's
+		// notification), this binds every parameter the request can carry, not just the common subset.
+		var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+			.OrderByDescending(candidate => candidate.GetParameters().Length).First();
 		var request = constructor.Invoke(constructor.GetParameters().Select(Argument).ToArray());
 		var definition = (CommandDefinition)type.GetProperty("Command")!.GetValue(request)!;
 		using var original = new Command();

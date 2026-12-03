@@ -28,6 +28,8 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait("Component", "Performance")]
 public sealed class ResultFactoryCacheShould
 {
+	private const string ReplyKey = "Test:Reply";
+
 	private readonly FinalDispatchHandler _handler;
 	private readonly IMessageBusProvider _busProvider;
 	private readonly IMessageBus _mockBus;
@@ -36,6 +38,11 @@ public sealed class ResultFactoryCacheShould
 	{
 		_busProvider = A.Fake<IMessageBusProvider>();
 		_mockBus = A.Fake<IMessageBus>();
+
+		// The remote bus replies with the value the test staged for this message.
+		_ = A.CallTo(() => _mockBus.PublishAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
+			.ReturnsLazily((IDispatchAction _, IMessageContext ctx, CancellationToken _) =>
+				new ValueTask<IMessageResult>(MessageResult.Success<object?>(ctx.Items.TryGetValue(ReplyKey, out var reply) ? reply : null)));
 
 		IMessageBus? outBus = _mockBus;
 		_ = A.CallTo(() => _busProvider.TryGet(A<string>._, out outBus))
@@ -57,7 +64,7 @@ public sealed class ResultFactoryCacheShould
 		// Arrange
 		var action = new TestActionWithResult { ExpectedResult = "test-result" };
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = "test-result";
+		context.Items[ReplyKey] = "test-result";
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -75,7 +82,7 @@ public sealed class ResultFactoryCacheShould
 		// Arrange
 		var action = new TestActionWithIntResult();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = 42;
+		context.Items[ReplyKey] = 42;
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -94,7 +101,7 @@ public sealed class ResultFactoryCacheShould
 		var action = new TestActionWithComplexResult();
 		var expectedResult = new ComplexResultDto { Id = 123, Name = "Test", IsActive = true };
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = expectedResult;
+		context.Items[ReplyKey] = expectedResult;
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -112,7 +119,7 @@ public sealed class ResultFactoryCacheShould
 		// Arrange - An absent value-type response is represented by default(int).
 		var action = new TestActionWithIntResult();
 		var context = CreateContextWithRouting("TestBus");
-		// Not setting Dispatch:Result - will use default(int) = 0
+		// Not staging a reply - will use default(int) = 0
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -129,8 +136,8 @@ public sealed class ResultFactoryCacheShould
 		// Arrange
 		var action = new TestActionWithResult();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = "cached-value";
-		context.Items["Dispatch:CacheHit"] = true;
+		context.Items[ReplyKey] = "cached-value";
+		context.SetCacheHit(null);
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -155,8 +162,8 @@ public sealed class ResultFactoryCacheShould
 		var action2 = new TestActionWithResult();
 		var context1 = CreateContextWithRouting("TestBus");
 		var context2 = CreateContextWithRouting("TestBus");
-		context1.Items["Dispatch:Result"] = "result1";
-		context2.Items["Dispatch:Result"] = "result2";
+		context1.Items[ReplyKey] = "result1";
+		context2.Items[ReplyKey] = "result2";
 
 		// Act - Execute twice with same result type
 		var result1 = await _handler.HandleAsync(action1, context1, CancellationToken.None);
@@ -175,8 +182,8 @@ public sealed class ResultFactoryCacheShould
 		var intAction = new TestActionWithIntResult();
 		var stringContext = CreateContextWithRouting("TestBus");
 		var intContext = CreateContextWithRouting("TestBus");
-		stringContext.Items["Dispatch:Result"] = "string-result";
-		intContext.Items["Dispatch:Result"] = 999;
+		stringContext.Items[ReplyKey] = "string-result";
+		intContext.Items[ReplyKey] = 999;
 
 		// Act
 		var stringResult = await _handler.HandleAsync(stringAction, stringContext, CancellationToken.None);
@@ -205,7 +212,7 @@ public sealed class ResultFactoryCacheShould
 			{
 				var action = new TestActionWithResult();
 				var context = CreateContextWithRouting("TestBus");
-				context.Items["Dispatch:Result"] = $"result-{i}";
+				context.Items[ReplyKey] = $"result-{i}";
 
 				var result = await _handler.HandleAsync(action, context, ct);
 				results.Add(result);
@@ -227,7 +234,7 @@ public sealed class ResultFactoryCacheShould
 		var action = new TestActionWithGuidResult();
 		var expectedGuid = Guid.NewGuid();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = expectedGuid;
+		context.Items[ReplyKey] = expectedGuid;
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -245,7 +252,7 @@ public sealed class ResultFactoryCacheShould
 		// Arrange
 		var action = new TestActionWithEnumResult();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = TestResultEnum.ValueB;
+		context.Items[ReplyKey] = TestResultEnum.ValueB;
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -264,7 +271,7 @@ public sealed class ResultFactoryCacheShould
 		var action = new TestActionWithListResult();
 		var expectedList = new List<string> { "item1", "item2", "item3" };
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = expectedList;
+		context.Items[ReplyKey] = expectedList;
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
@@ -282,7 +289,7 @@ public sealed class ResultFactoryCacheShould
 		// Arrange
 		var action = new TestActionWithResult();
 		var context = CreateContextWithRouting("TestBus");
-		context.Items["Dispatch:Result"] = "test";
+		context.Items[ReplyKey] = "test";
 
 		// Act
 		var result = await _handler.HandleAsync(action, context, CancellationToken.None);

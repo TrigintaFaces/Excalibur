@@ -61,10 +61,14 @@ public sealed class AHoldArrivingBetweenKeyDestructionsStopsTheNextOneShould
 
 	/// <summary>
 	/// SAFETY. A hold that becomes active after the first key is destroyed must stop the second, and the
-	/// request must not be attested Completed.
+	/// request must not be attested Completed. A hold that retains only some categories stops it too:
+	/// destroying a subject's key cannot exclude a category, which is why the check before the pass refuses
+	/// on one.
 	/// </summary>
-	[Fact]
-	public async Task Destroy_no_further_key_once_a_hold_becomes_active_mid_pass()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Destroy_no_further_key_once_a_hold_becomes_active_mid_pass(bool holdRetainsOnlySomeCategories)
 	{
 		var store = new InMemoryErasureStore(
 			TestDataSubjectHasher.Instance, UntenantedContext.Instance, Options.Create(new TenantContextOptions()), TimeProvider.System);
@@ -94,11 +98,12 @@ public sealed class AHoldArrivingBetweenKeyDestructionsStopsTheNextOneShould
 		// would leave the guard reading an unconfigured fake, which is how this arm first passed a build where
 		// the production call site had already moved.
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.ReturnsLazily(() => Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = destroyed.Count >= 1,
 				ActiveHolds = [],
+				ExemptCategories = holdRetainsOnlySomeCategories && destroyed.Count >= 1 ? ["financial-records"] : [],
 			}));
 
 		A.CallTo(() => _keyAdmin.DeleteKeyAsync(A<string>._, A<int>._, A<CancellationToken>._))

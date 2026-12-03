@@ -10,8 +10,10 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.CosmosDb;
 
-namespace Excalibur.EventSourcing.CosmosDb;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Cosmos DB event sourcing on <see cref="IEventSourcingBuilder"/>.
@@ -41,10 +43,6 @@ public static class EventSourcingBuilderCosmosDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IEventSourcingBuilder UseCosmosDb(
 		this IEventSourcingBuilder builder,
 		Action<ICosmosDbEventSourcingBuilder> configure)
@@ -64,10 +62,6 @@ public static class EventSourcingBuilderCosmosDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IEventSourcingBuilder builder,
 		CosmosDbEventSourcingBuilder cosmosBuilder,
@@ -90,7 +84,8 @@ public static class EventSourcingBuilderCosmosDbExtensions
 		}
 
 		// Register ValidateOnStart
-		builder.Services.AddOptions<CosmosDbEventStoreOptions>().ValidateOnStart();
+		builder.Services.AddOptions<CosmosDbEventStoreOptions>()
+			.ValidateOnStart();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<CosmosDbEventStoreOptions>, CosmosDbEventStoreOptionsValidator>());
 
@@ -126,16 +121,9 @@ public static class EventSourcingBuilderCosmosDbExtensions
 		// rather than keep attesting a confinement it no longer provides.
 		_ = builder.Services.AddTenantAwareStore<IEventStore, CosmosDbEventStore>();
 
-		// The store is also registered under ICloudNativeEventStore, which is separately [TenantOwned]. A
-		// capability is required per CONTRACT, so attesting IEventStore alone leaves a multi-tenant host
-		// refused on the document contract and this store's confinement unreachable through the supported
-		// composition. Emitted from the same seam, over the same store, so neither attestation can be
-		// present without the ambient tenant the store was built with.
-		_ = builder.Services.AddTenantAwareStore<ICloudNativeEventStore, CosmosDbEventStore>();
 		builder.Services.AddKeyedSingleton<IEventStore>("cosmosdb", (sp, _) => sp.GetRequiredService<CosmosDbEventStore>());
 		builder.Services.TryAddKeyedSingleton<IEventStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IEventStore>("cosmosdb"));
-		builder.Services.TryAddSingleton<ICloudNativeEventStore>(sp => sp.GetRequiredService<CosmosDbEventStore>());
 
 		// Change-feed durability default + non-durable startup warning, shared with the Cosmos data provider.
 		// Registering here means an event-store-only consumer (no AddExcaliburCosmosDb) still gets the default

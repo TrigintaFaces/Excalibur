@@ -49,10 +49,10 @@ public sealed class TieredGlobalStreamQueryShould
         var fixture = new Fixture(page);
         var result = await fixture.Read(filtered);
         result.Select(e => e.EventId).ShouldBe(page.Select(e => e.EventId));
-        result.Select(e => e.GlobalPosition).ShouldBe(new long[] { 1, 2, 3, 4 });
+        result.Select(e => e.GlobalPosition).ShouldBe(new long?[] { 1, 2, 3, 4 });
         foreach (var row in result)
         {
-            row.EventData.ShouldBe(new[] { (byte)row.GlobalPosition });
+            row.EventData.ShouldBe(new[] { (byte)row.GlobalPosition!.Value });
             row.Metadata.ShouldBe(new byte[] { 9 });
         }
         fixture.ColdReads.Count.ShouldBe(3);
@@ -86,7 +86,7 @@ public sealed class TieredGlobalStreamQueryShould
         result[1].EventType.ShouldBe(ErasedEventMarker.EventType);
         result[1].EventData.ShouldBeNull();
         result[1].Metadata.ShouldBeNull();
-        result.Select(e => e.GlobalPosition).ShouldBe(new long[] { 1, 2 });
+        result.Select(e => e.GlobalPosition).ShouldBe(new long?[] { 1, 2 });
         fixture.ColdReads.Count.ShouldBe(1);
         fixture.Reader.Observed.Count.ShouldBe(2);
     }
@@ -131,7 +131,6 @@ public sealed class TieredGlobalStreamQueryShould
     [InlineData("empty-tenant")]
     [InlineData("space-tenant")]
     [InlineData("negative-version")]
-    [InlineData("zero-position")]
     [InlineData("duplicate-position")]
     [InlineData("unlocated-payload")]
     public async Task RejectMalformedLaterRowsBeforeAnyColdAccess(string defect)
@@ -143,7 +142,6 @@ public sealed class TieredGlobalStreamQueryShould
             "empty-tenant" => later with { TenantId = "" },
             "space-tenant" => later with { TenantId = " " },
             "negative-version" => later with { Version = -1 },
-            "zero-position" => later with { GlobalPosition = 0 },
             "duplicate-position" => later with { GlobalPosition = 1 },
             _ => later with { ArchivedAt = null },
         };
@@ -151,6 +149,17 @@ public sealed class TieredGlobalStreamQueryShould
         await Should.ThrowAsync<InvalidOperationException>(async () => await fixture.Read(false));
         fixture.ColdReads.ShouldBeEmpty();
         fixture.Reader.Observed.ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A zero position no longer reaches this read at all: the page item refuses it at construction,
+    /// so the check this decorator used to make for it is enforced by the type instead.
+    /// </summary>
+    [Fact]
+    public void RefuseAZeroPositionBeforeItCanReachTheTieredRead()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new PositionedEvent(0, Marker("A", "Order", 0, 1)));
+        new PositionedEvent(1, Marker("A", "Order", 0, 1)).GlobalPosition.ShouldBe(1);
     }
 
     [Fact]
@@ -197,8 +206,8 @@ public sealed class TieredGlobalStreamQueryShould
         public Fixture(StoredEvent[] page, bool contiguous = false)
         {
             Reader = new Reader { Observe = id => State(page.Single(e => e.EventId == id)) };
-            A.CallTo(() => Inner.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._)).Returns(page);
-            A.CallTo(() => Inner.ReadByEventTypeAsync("Created", A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._)).Returns(page);
+            A.CallTo(() => Inner.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._)).Returns(page.AtTheirPositions());
+            A.CallTo(() => Inner.ReadByEventTypeAsync("Created", A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._)).Returns(page.AtTheirPositions());
             var cold = A.Fake<IColdEventStore>();
             A.CallTo(() => cold.ReadAsync(A<KeyedTenantPartition>._, A<string>._, A<string>._, A<CancellationToken>._))
                 .ReturnsLazily(call =>
@@ -210,7 +219,7 @@ public sealed class TieredGlobalStreamQueryShould
                     BeforeCold?.Invoke(tenant);
                     return Task.FromResult<IReadOnlyList<StoredEvent>>(page
                         .Where(e => e.TenantId == tenant && e.AggregateType == type && e.AggregateId == id)
-                        .Select(e => e with { EventData = [(byte)e.GlobalPosition] }).ToArray());
+                        .Select(e => e with { EventData = [(byte)e.GlobalPosition!.Value] }).ToArray());
                 });
             Query = new TieredGlobalStreamQuery(contiguous
                 ? new ContiguousGlobalStreamQuery(Inner, NullLogger<ContiguousGlobalStreamQuery>.Instance) : Inner, cold, Reader);
@@ -221,9 +230,16 @@ public sealed class TieredGlobalStreamQueryShould
         public Reader Reader { get; }
         public List<(string Tenant, string Type, string Id)> ColdReads { get; } = [];
         public Action<string>? BeforeCold { get; set; }
-        public ValueTask<IReadOnlyList<StoredEvent>> Read(bool filtered, CancellationToken token = default) => filtered
-            ? Query.ReadByEventTypeAsync("Created", GlobalStreamPosition.Start, 100, token)
-            : Query.ReadAllAsync(GlobalStreamPosition.Start, 100, token);
+        public async ValueTask<IReadOnlyList<StoredEvent>> Read(bool filtered, CancellationToken token = default)
+        {
+            var page = filtered
+                ? await Query.ReadByEventTypeAsync("Created", GlobalStreamPosition.Start, 100, token)
+                : await Query.ReadAllAsync(GlobalStreamPosition.Start, 100, token);
+
+            // The envelope carries the position the page was read at, and revalidation must not change it.
+            page.ShouldAllBe(p => p.GlobalPosition == p.Event.GlobalPosition);
+            return [.. page.Select(p => p.Event)];
+        }
     }
 
     private sealed class Reader : IEventStoreAuthoritativeReader

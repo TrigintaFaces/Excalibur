@@ -187,7 +187,7 @@ public sealed partial class SagaAtomicCoordinatorRetryShould
     [Theory]
     [InlineData("__default__")]
     [InlineData("__untenanted__")]
-    [InlineData("tenantA ")]
+    [InlineData("Tenant-A")]
     public async Task CaptureMissingEmissionTenantFromExactStoreAuthorityWithoutMutatingInbound(string tenant)
     {
         var atomic = A.Fake<ISagaAtomicTransitionStore>();

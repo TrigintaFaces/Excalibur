@@ -213,7 +213,7 @@ public sealed class TenantScopedTieredReadThroughShould
             ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
 
         public ValueTask<AppendResult> AppendAsync(
-            string aggregateId, string aggregateType, IEnumerable<IDomainEvent> events,
+            string aggregateId, string aggregateType, IEnumerable<EventData> events,
             long expectedVersion, CancellationToken cancellationToken) =>
             ValueTask.FromResult(AppendResult.CreateSuccess(0, null, null));
     }

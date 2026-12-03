@@ -43,21 +43,22 @@ public sealed class MessagingProducerInstrumentationShould
 			activity.ShouldNotBeNull();
 			activity.Kind.ShouldBe(ActivityKind.Producer);
 			activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.System).ShouldBe("rabbitmq");
-			activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.Operation).ShouldBe("publish");
+			activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.Operation).ShouldBe("send");
 			activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.DestinationName).ShouldBe("orders.exchange");
 			activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.MessageId).ShouldBe("msg-123");
 		}
 
-		captured.ShouldContain(a => a.OperationName == "publish");
+		captured.ShouldContain(a => a.OperationName == "send orders.exchange");
+		captured.Single().GetTagItem(TransportTelemetryConstants.MessagingConventions.OperationName).ShouldBe("send");
 	}
 
 	[Theory]
 	[InlineData("rabbitmq")]
 	[InlineData("kafka")]
-	[InlineData("gcp_pubsub")]
-	[InlineData("servicebus")]
-	[InlineData("aws_sqs")]
-	[InlineData("aws_sns")]
+	[InlineData("gcp.pubsub")]
+	[InlineData("azure.servicebus")]
+	[InlineData("aws.sqs")]
+	[InlineData("aws.sns")]
 	public void StartPublishActivity_SetsMessagingSystem_PerTransport(string messagingSystem)
 	{
 		// Arrange
@@ -72,7 +73,7 @@ public sealed class MessagingProducerInstrumentationShould
 		// Assert
 		activity.ShouldNotBeNull();
 		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.System).ShouldBe(messagingSystem);
-		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.Operation).ShouldBe("publish");
+		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.Operation).ShouldBe("send");
 		// message.id is only set when available — null must NOT add an empty tag.
 		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.MessageId).ShouldBeNull();
 	}
@@ -102,6 +103,7 @@ public sealed class MessagingProducerInstrumentationShould
 		// Assert
 		activity.ShouldNotBeNull();
 		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.DestinationName).ShouldBeNull();
-		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.System).ShouldBe("aws_sqs");
+		activity.GetTagItem(TransportTelemetryConstants.MessagingConventions.System).ShouldBe("aws.sqs");
+		activity.OperationName.ShouldBe("send", "no destination: the span name is the operation name alone");
 	}
 }

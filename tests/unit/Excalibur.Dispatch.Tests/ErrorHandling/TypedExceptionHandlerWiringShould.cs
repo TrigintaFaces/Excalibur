@@ -41,12 +41,12 @@ public sealed class TypedExceptionHandlerWiringShould
 
 	private sealed class ProbeHandler : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	private sealed class ThrowingHandler : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken) =>
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken) =>
 			throw new InvalidOperationException("handler blew up");
 	}
 

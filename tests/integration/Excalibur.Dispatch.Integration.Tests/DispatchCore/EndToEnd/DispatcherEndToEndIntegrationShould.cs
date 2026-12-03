@@ -53,6 +53,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 		// Wire up the full Excalibur framework (without assembly scanning to avoid open generic handlers)
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 
 		_serviceProvider = services.BuildServiceProvider();
 		_dispatcher = _serviceProvider.GetRequiredService<IDispatcher>();
@@ -75,7 +76,6 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		var result = await _dispatcher.DispatchAsync(command, context, CancellationToken.None);
 
 		// Assert
-		_ = result.ShouldNotBeNull();
 		result.Succeeded.ShouldBeTrue();
 		TestCommandHandler.ProcessedCommands.ShouldContain(command.Id);
 	}
@@ -91,7 +91,6 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		var result = await _dispatcher.DispatchAsync<TestQuery, TestQueryResult>(query, context, CancellationToken.None);
 
 		// Assert
-		_ = result.ShouldNotBeNull();
 		result.Succeeded.ShouldBeTrue();
 		_ = result.ReturnValue.ShouldNotBeNull();
 		result.ReturnValue.UserId.ShouldBe(query.UserId);
@@ -135,7 +134,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		var tasks = commands.Select(cmd =>
 		{
 			var context = _contextFactory.CreateContext();
-			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None);
+			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None).AsTask();
 		});
 
 		var results = await Task.WhenAll(tasks);
@@ -177,7 +176,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		var tasks = commands.Select(cmd =>
 		{
 			var context = _contextFactory.CreateContext();
-			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None);
+			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None).AsTask();
 		});
 
 		_ = await Task.WhenAll(tasks);
@@ -262,7 +261,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 		// Act & Assert - Handler exceptions now propagate directly (Sprint 759)
 		await Should.ThrowAsync<InvalidOperationException>(
-			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None));
+			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None).AsTask());
 	}
 
 	// Test Messages
@@ -296,7 +295,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		public static ConcurrentBag<Guid> ProcessedCommands { get; } = [];
 		public static IMessageContext? LastContext { get; private set; }
 
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			if (action.Data == "FAIL")
 			{
@@ -305,15 +304,15 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 			ProcessedCommands.Add(action.Id);
 			LastContext = contextAccessor.MessageContext;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	public sealed class TestQueryHandler : IActionHandler<TestQuery, TestQueryResult>
 	{
-		public Task<TestQueryResult> HandleAsync(TestQuery action, CancellationToken cancellationToken)
+		public ValueTask<TestQueryResult> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult(new TestQueryResult
+			return ValueTask.FromResult(new TestQueryResult
 			{
 				UserId = action.UserId,
 				UserName = "TestUser",
@@ -323,7 +322,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 	public sealed class SlowCommandHandler : IActionHandler<SlowCommand>
 	{
-		public async Task HandleAsync(SlowCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(SlowCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			await Task.Delay(action.DelayMs, cancellationToken);
 		}
@@ -337,10 +336,10 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 		public static void ResetCounter() => Interlocked.Exchange(ref _counter, 0);
 
-		public Task HandleAsync(CountingCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(CountingCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = Interlocked.Increment(ref _counter);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

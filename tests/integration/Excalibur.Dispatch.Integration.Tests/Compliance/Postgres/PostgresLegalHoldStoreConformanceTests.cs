@@ -184,6 +184,10 @@ public sealed class PostgresLegalHoldStoreConformanceTests : LegalHoldStoreConfo
 		ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant();
 
 	[Fact]
+	public Task HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant_Test() =>
+		HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant();
+
+	[Fact]
 	public Task ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly_Test() =>
 		ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly();
 

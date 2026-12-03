@@ -103,6 +103,7 @@ public record OrderCancelled(Guid OrderId, string Reason) : DomainEvent;
 ### 2. Create an Aggregate
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -200,7 +201,7 @@ services.AddSqlServerSnapshotStore(opts => opts.ConnectionString = connectionStr
 ### 4. Use in Handlers
 
 ```csharp
-public class CreateOrderHandler : IActionHandler<CreateOrderAction, OrderResult>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, OrderResult>
 {
     private readonly IEventSourcedRepository<Order, Guid> _repository;
 
@@ -209,8 +210,9 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, OrderResult>
         _repository = repository;
     }
 
-    public async Task<OrderResult> HandleAsync(
+    public async ValueTask<OrderResult> HandleAsync(
         CreateOrderAction action,
+        IMessageContext context,
         CancellationToken ct)
     {
         var order = Order.Create(
@@ -224,11 +226,11 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction, OrderResult>
     }
 }
 
-public class ShipOrderHandler : IActionHandler<ShipOrderAction>
+public sealed class ShipOrderHandler : IActionHandler<ShipOrderAction>
 {
     private readonly IEventSourcedRepository<Order, Guid> _repository;
 
-    public async Task HandleAsync(ShipOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(ShipOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = await _repository.GetByIdAsync(action.OrderId, ct);
 
@@ -339,7 +341,7 @@ public interface IEventStore
     ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,   // already serialized; see EventDataEncoder
         long expectedVersion,
         CancellationToken cancellationToken);
 }

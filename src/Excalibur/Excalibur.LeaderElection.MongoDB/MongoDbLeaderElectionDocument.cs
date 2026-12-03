@@ -10,8 +10,8 @@ namespace Excalibur.LeaderElection.MongoDB;
 /// MongoDB document representing a leader election lock.
 /// </summary>
 /// <remarks>
-/// Uses the resource name as the document ID. The TTL index on <see cref="ExpiresAt"/>
-/// ensures automatic cleanup of stale leadership records by MongoDB.
+/// Uses the resource name as the document ID. The document is never deleted: it carries the resource's
+/// fencing counter, so releasing leadership expires it in place instead.
 /// </remarks>
 internal sealed class MongoDbLeaderElectionDocument
 {
@@ -37,9 +37,6 @@ internal sealed class MongoDbLeaderElectionDocument
 	/// <summary>
 	/// Gets or sets when the lease expires.
 	/// </summary>
-	/// <remarks>
-	/// This field has a TTL index so MongoDB automatically removes expired documents.
-	/// </remarks>
 	[BsonElement("expiresAt")]
 	[BsonRepresentation(BsonType.DateTime)]
 	public DateTime ExpiresAt { get; set; }
@@ -55,10 +52,16 @@ internal sealed class MongoDbLeaderElectionDocument
 	/// Gets or sets the store-arbitrated fencing token for this lock's current holder.
 	/// </summary>
 	/// <remarks>
-	/// Strictly increases each time leadership passes to a different candidate (computed
-	/// server-side inside the atomic takeover pipeline); unchanged when the same candidate
-	/// renews its own lease. Starts at 1 on first acquisition.
+	/// Strictly increases on every acquisition, in the same server-side document write that grants the claim;
+	/// unchanged when the holder renews its own lease. Starts at 1 on first acquisition.
 	/// </remarks>
 	[BsonElement("fencingToken")]
 	public long FencingToken { get; set; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether the last acquisition attempt was eligible but refused because the
+	/// fencing counter is at <see cref="long.MaxValue"/>.
+	/// </summary>
+	[BsonElement("exhausted")]
+	public bool Exhausted { get; set; }
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using GettingStarted.Messages;
@@ -15,7 +16,7 @@ namespace GettingStarted.Handlers;
 /// While OrderShippedHandler updates the status, this handler
 /// would send customer notifications (email, SMS, etc.).
 /// </remarks>
-public class OrderShippedNotificationHandler : IEventHandler<OrderShippedEvent>
+public sealed class OrderShippedNotificationHandler : IEventHandler<OrderShippedEvent>
 {
 	private readonly ILogger<OrderShippedNotificationHandler> _logger;
 
@@ -24,13 +25,13 @@ public class OrderShippedNotificationHandler : IEventHandler<OrderShippedEvent>
 		_logger = logger;
 	}
 
-	public Task HandleAsync(OrderShippedEvent evt, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(OrderShippedEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// In a real application, this would send an email, SMS, push notification, etc.
 		_logger.LogInformation(
 			"[NOTIFICATION] Your order {OrderId} has been shipped!",
 			evt.OrderId);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

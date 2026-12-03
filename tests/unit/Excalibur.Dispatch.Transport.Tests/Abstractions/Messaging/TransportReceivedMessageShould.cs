@@ -98,9 +98,9 @@ public sealed class TransportReceivedMessageShould
     }
 
     [Fact]
-    public void Have_Default_DeliveryCount_As_Zero()
+    public void Have_Default_DeliveryCount_As_Unknown()
     {
         var msg = new TransportReceivedMessage();
-        msg.DeliveryCount.ShouldBe(0);
+        msg.DeliveryCount.ShouldBeNull("no transport counted it");
     }
 }

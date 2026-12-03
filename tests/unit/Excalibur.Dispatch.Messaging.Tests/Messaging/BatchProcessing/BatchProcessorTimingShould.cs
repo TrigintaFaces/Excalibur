@@ -42,7 +42,7 @@ public sealed class BatchProcessorTimingShould : IAsyncDisposable
 				processedBatches.Enqueue(processedBatch);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -77,7 +77,7 @@ public sealed class BatchProcessorTimingShould : IAsyncDisposable
 				processedBatches.Enqueue(processedBatch);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);

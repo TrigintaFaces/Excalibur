@@ -21,7 +21,7 @@ Get started quickly with `dotnet new` templates for Excalibur projects.
 | Template | Short Name | Description | Key Options |
 |----------|------------|-------------|-------------|
 | Dispatch API | `dispatch-api` | ASP.NET Core API with Dispatch messaging | `--Transport`, `--IncludeDocker`, `--IncludeTests` |
-| Dispatch Minimal API | `dispatch-minimal-api` | Minimal API endpoints with Dispatch messaging | `--Transport`, `--IncludeDocker`, `--IncludeTests` |
+| Dispatch Minimal API | `dispatch-minimal-api` | Minimal API endpoints with Dispatch messaging | `--Transport`, `--IncludeGrpc`, `--IncludeDocker`, `--IncludeTests` |
 | Dispatch Worker | `dispatch-worker` | Background worker with message processing | `--Transport`, `--IncludeDocker`, `--IncludeTests` |
 | Dispatch Serverless | `dispatch-serverless` | Serverless function with Dispatch messaging | `--Platform`, `--Transport`, `--IncludeDocker` |
 | Excalibur DDD | `excalibur-ddd` | Domain-Driven Design with Event Sourcing | `--Database`, `--IncludeDocker`, `--IncludeTests` |
@@ -83,6 +83,9 @@ dotnet run
 
 **What's included:**
 - Minimal API endpoints using `app.MapPost`/`app.MapGet` (no controllers)
+- **Published as Native AOT**: `PublishAot` is set, the app uses `WebApplication.CreateSlimBuilder`, a
+  source-generated `JsonSerializerContext`, and the source-generated `AddDiscoveredHandlers()` registration,
+  so `dotnet publish -c Release -r <rid>` produces a native executable with no trim warnings
 - Dispatch registration via `AddDispatch()` unified builder
 - Sample `CreateOrderAction` / `GetOrderAction` with working handler implementations
 - `InMemoryOrderStore` as a demo-only placeholder (replace with `IDataRequest`/`IDb` or `IEventSourcedRepository` in production)
@@ -91,6 +94,9 @@ dotnet run
 ```bash
 # With Kafka transport
 dotnet new dispatch-minimal-api -n MyMinimalApi --Transport kafka
+
+# Also expose the create action as a gRPC method (Excalibur.Dispatch.Hosting.Grpc)
+dotnet new dispatch-minimal-api -n MyMinimalApi --IncludeGrpc
 
 # With Docker support
 dotnet new dispatch-minimal-api -n MyMinimalApi --Transport rabbitmq --IncludeDocker
@@ -167,7 +173,10 @@ dotnet new dispatch-serverless -n MyFunction
 
 **What's included:**
 - Platform-specific scaffolding for Azure Functions, AWS Lambda, or Google Cloud Functions
-- Dispatch registration via `AddDispatch()` unified builder
+- Dispatch registration via `AddDispatch()` with the source-generated `AddDiscoveredHandlers()`
+- Source-generated JSON (`ServerlessJsonContext`) for request and response bodies on every platform
+- The invocation's cancellation token passed to `DispatchAsync` (Lambda: derived from
+  `ILambdaContext.RemainingTime`; Azure: the function's `CancellationToken`; Google: `RequestAborted`)
 - Sample `CreateOrderHandler` with message processing
 - Transport selection via `--Transport` option (all 6 transports supported)
 
@@ -187,8 +196,23 @@ dotnet new dispatch-serverless -n MyFunction --Platform gcp --Transport googlepu
 | Platform | Entry Point | Config Files |
 |----------|-------------|-------------|
 | Azure Functions | `Program.cs` with `HostBuilder.ConfigureFunctionsWebApplication()` | `host.json`, `local.settings.json` |
-| AWS Lambda | `Function.cs` with Lambda handler, `Startup.cs` for DI | `aws-lambda-tools-defaults.json` |
+| AWS Lambda | `Program.cs` runs `LambdaBootstrapBuilder` with `SourceGeneratorLambdaJsonSerializer`; `Function.cs` handler; `Startup.cs` builds the container and calls `ValidateStartupGates()` | `aws-lambda-tools-defaults.json` (`provided.al2023`, handler `bootstrap`) |
 | Google Cloud Functions | `Function.cs` with HTTP handler, `Startup.cs` for DI | -- |
+
+**The AWS Lambda variant publishes as Native AOT.** It sets `PublishAot`, names the executable `bootstrap`
+for Lambda's custom runtime, and binds the function with the source-generated serializer, so no part of the
+request path uses reflection. Native AOT compiles for the operating system it runs on, so publish on Linux
+(or in AWS's Amazon Linux build image) for the target architecture:
+
+```bash
+dotnet publish -c Release -r linux-x64
+```
+
+The Azure Functions and Google Cloud Functions variants are not published as Native AOT. Azure's
+isolated-worker guide does not document Native AOT, and the worker's maintainers state that the worker
+package is not optimized for trimming or AOT and that ReadyToRun gives better cold starts there; Google's
+.NET runtime documentation does not document Native AOT. They still use the generated handler registration and
+source-generated JSON, so they run trimmed-safe code paths.
 
 ### Excalibur Saga
 
@@ -207,7 +231,7 @@ dotnet run
 - Messages: `StartOrderProcessing` action + domain events
 - Builder configuration: `UseSqlServer()`, `WithCoordination()`, `WithCorrelation()`, `WithInstrumentation()`
 - Transport selection via `--Transport` option (all 6 transports supported)
-- Database selection via `--Database` option (sqlserver, inmemory)
+- Database selection via `--Database` option (sqlserver, postgresql, inmemory)
 
 ```bash
 # With Kafka transport
@@ -234,17 +258,13 @@ dotnet run
 - Builder configuration: `UseSqlServer()`, `WithProcessing()`, `EnableBackgroundProcessing()`
 - Dead-letter queue registration via `AddSqlServerDeadLetterQueue()` — the processor requires an
   explicitly registered queue for messages that exhaust their retries, or it throws on its first
-  poll. Only the `sqlserver` database option registers one; with `--Database inmemory` you must
-  register an `IDeadLetterQueue` yourself before the host will process anything.
+  poll. SQL Server is the only provider that ships a durable dead-letter queue, so it is this
+  template's only `--Database` choice.
 - Transport selection via `--Transport` option (all 6 transports supported)
-- Database selection via `--Database` option (sqlserver, inmemory)
 
 ```bash
 # With RabbitMQ transport
 dotnet new excalibur-outbox -n MyOutbox --Transport rabbitmq
-
-# With in-memory for development
-dotnet new excalibur-outbox -n MyOutbox --Database inmemory
 ```
 
 ## Template Options
@@ -284,13 +304,13 @@ dotnet new dispatch-api -n MyApi --Transport kafka
 dotnet new dispatch-serverless -n MyFunction --Platform aws
 ```
 
-### Database Options (excalibur-ddd, excalibur-cqrs, excalibur-saga, excalibur-outbox)
+### Database Options
 
-| Option | Description |
-|--------|-------------|
-| `sqlserver` | SQL Server (default) |
-| `postgresql` | PostgreSQL |
-| `inmemory` | In-memory (for testing) |
+| Option | Description | Templates |
+|--------|-------------|-----------|
+| `sqlserver` | SQL Server (default) | excalibur-ddd, excalibur-cqrs, excalibur-saga, excalibur-outbox |
+| `postgresql` | PostgreSQL | excalibur-ddd, excalibur-cqrs, excalibur-saga |
+| `inmemory` | In-memory (for testing) | excalibur-ddd, excalibur-cqrs, excalibur-saga |
 
 ```bash
 dotnet new excalibur-ddd -n MyDomain --Database postgresql
@@ -366,8 +386,8 @@ MyFunction/
 │   └── CreateOrderHandler.cs
 ├── Messages/
 │   └── OrderMessages.cs
-├── Program.cs               (Azure Functions)
-├── Function.cs              (AWS Lambda / GCF)
+├── Program.cs               (Azure Functions host / AWS Lambda bootstrap)
+├── Function.cs              (all platforms)
 ├── Startup.cs               (AWS Lambda / GCF)
 ├── MyFunction.csproj
 ├── appsettings.json
@@ -468,7 +488,9 @@ All templates use the unified builder patterns:
 // Dispatch API / Worker
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
+    // Source-generated registration of every handler in the project: no assembly scanning,
+    // nothing for the trimmer to remove.
+    dispatch.AddDiscoveredHandlers();
     // Transport added based on --Transport option
 });
 

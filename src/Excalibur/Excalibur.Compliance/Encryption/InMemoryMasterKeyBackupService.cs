@@ -41,6 +41,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 		CompositeFormat.Parse(Resources.InMemoryMasterKeyBackupService_UnsupportedFormatVersion);
 
 	private readonly IKeyManagementProvider _keyManagementProvider;
+	private readonly TimeProvider _timeProvider;
 	private readonly IEncryptionProvider _encryptionProvider;
 	private readonly ILogger<InMemoryMasterKeyBackupService> _logger;
 
@@ -54,8 +55,10 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 	public InMemoryMasterKeyBackupService(
 		IKeyManagementProvider keyManagementProvider,
 		IEncryptionProvider encryptionProvider,
-		ILogger<InMemoryMasterKeyBackupService> logger)
+		ILogger<InMemoryMasterKeyBackupService> logger,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_keyManagementProvider = keyManagementProvider ?? throw new ArgumentNullException(nameof(keyManagementProvider));
 		_encryptionProvider = encryptionProvider ?? throw new ArgumentNullException(nameof(encryptionProvider));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -97,7 +100,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 			.ConfigureAwait(false);
 
 		var backupId = Guid.NewGuid().ToString("N");
-		var createdAt = DateTimeOffset.UtcNow;
+		var createdAt = _timeProvider.GetUtcNow();
 		var expiresAt = options.ExpiresIn.HasValue
 			? createdAt.Add(options.ExpiresIn.Value)
 			: (DateTimeOffset?)null;
@@ -110,6 +113,9 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 			EncryptedKeyMaterial = encryptedData.Ciphertext,
 			WrappingAlgorithm = options.WrappingAlgorithm,
 			WrappingKeyId = encryptedData.KeyId,
+			WrappingKeyVersion = encryptedData.KeyVersion,
+			WrappingKeyGeneration = encryptedData.KeyGeneration,
+			WrappedDataKey = encryptedData.WrappedKey,
 			KeyAlgorithm = keyMetadata.Algorithm,
 			Iv = encryptedData.Iv,
 			AuthTag = encryptedData.AuthTag,
@@ -170,7 +176,12 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 			AuthTag = backup.AuthTag ?? [],
 			Algorithm = backup.WrappingAlgorithm,
 			KeyId = backup.WrappingKeyId ?? string.Empty,
-			KeyVersion = 1
+
+			// The version the backup was closed under, never an assumed first version: the wrapping key
+			// may have rotated before the backup was taken and again since.
+			KeyVersion = backup.WrappingKeyVersion,
+			KeyGeneration = backup.WrappingKeyGeneration,
+			WrappedKey = backup.WrappedDataKey,
 		};
 
 		// Use KeyId from the encrypted data, or default if not set
@@ -232,7 +243,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 			KeyId = keyId,
 			KeyVersion = keyMetadata?.Version ?? backup.KeyVersion,
 			KeyMetadata = keyMetadata,
-			ImportedAt = DateTimeOffset.UtcNow,
+			ImportedAt = _timeProvider.GetUtcNow(),
 			WasOverwritten = existingKey != null
 		};
 	}
@@ -295,7 +306,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 		var shamirShares = ShamirSecretSharing.Split(keyMaterial, totalShares, threshold);
 		var keyHash = Convert.ToHexString(SHA256.HashData(keyMaterial));
 
-		var createdAt = DateTimeOffset.UtcNow;
+		var createdAt = _timeProvider.GetUtcNow();
 		var expiresAt = options.ExpiresIn.HasValue
 			? createdAt.Add(options.ExpiresIn.Value)
 			: (DateTimeOffset?)null;
@@ -443,7 +454,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 			Success = true,
 			KeyId = keyId,
 			KeyVersion = firstShare.KeyVersion,
-			ImportedAt = DateTimeOffset.UtcNow,
+			ImportedAt = _timeProvider.GetUtcNow(),
 			WasOverwritten = false
 		});
 	}
@@ -483,7 +494,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 
 		// Check for expiration warning
 		if (backup.ExpiresAt.HasValue &&
-			backup.ExpiresAt.Value <= DateTimeOffset.UtcNow.AddDays(30))
+			backup.ExpiresAt.Value <= _timeProvider.GetUtcNow().AddDays(30))
 		{
 			warnings.Add(Resources.InMemoryMasterKeyBackupService_BackupExpiresSoon);
 		}
@@ -521,7 +532,7 @@ public sealed partial class InMemoryMasterKeyBackupService : IMasterKeyBackupSer
 		var warnings = new List<string>();
 
 		// Check if backup is expiring soon
-		if (backup?.ExpiresAt != null && backup.ExpiresAt.Value <= DateTimeOffset.UtcNow.AddDays(30))
+		if (backup?.ExpiresAt != null && backup.ExpiresAt.Value <= _timeProvider.GetUtcNow().AddDays(30))
 		{
 			warnings.Add(Resources.InMemoryMasterKeyBackupService_BackupExpiresSoon);
 		}

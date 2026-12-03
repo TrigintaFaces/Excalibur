@@ -23,4 +23,10 @@ internal static partial class SnapshotCreationJobLog
 
 	[LoggerMessage(JobsEventId.SnapshotCreationJobFailed, LogLevel.Error, "Unexpected error in snapshot creation job for {AggregateType}.")]
 	public static partial void JobFailed(ILogger logger, string aggregateType, Exception exception);
+
+	[LoggerMessage(JobsEventId.SnapshotCreationAggregateFailed, LogLevel.Warning, "Snapshot creation failed for {AggregateType} aggregate {AggregateId}; the batch continued. A snapshot is derived state, so the aggregate remains loadable from its stream and the next run retries it.")]
+	public static partial void AggregateFailed(ILogger logger, string aggregateType, string aggregateId, Exception exception);
+
+	[LoggerMessage(JobsEventId.SnapshotCreationJobCompletedWithFailures, LogLevel.Warning, "Snapshot creation job completed for {AggregateType}: created {SnapshotCount} snapshots, {FailureCount} aggregates failed.")]
+	public static partial void JobCompletedWithFailures(ILogger logger, string aggregateType, int snapshotCount, int failureCount);
 }

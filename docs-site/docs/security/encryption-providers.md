@@ -106,7 +106,40 @@ services.AddAzureKeyVaultKeyManagement(azure =>
 });
 ```
 
-### Additional Azure Security
+### Azure SDK client options
+
+The provider builds its own `KeyClient` and one `CryptographyClient` per key version. To give those clients
+a transport, a proxy, a retry policy or any other Azure SDK client setting, set
+`AzureKeyVaultOptions.KeyClientOptions` and `AzureKeyVaultOptions.CryptographyClientOptions`. Both default to
+`null`, which uses the SDK defaults. A transport or proxy normally has to be set on both.
+
+```csharp
+services.AddAzureKeyVaultKeyManagement(azure =>
+{
+    azure.VaultUri(new Uri("https://my-vault.vault.azure.net/"));
+});
+
+services.Configure<AzureKeyVaultOptions>(options =>
+{
+    options.KeyClientOptions = new KeyClientOptions { Transport = new HttpClientTransport(httpClient) };
+    options.CryptographyClientOptions = new CryptographyClientOptions { Transport = new HttpClientTransport(httpClient) };
+});
+```
+
+`KeyClientOptions` is not consulted when you register your own `KeyClient`; that client already carries its
+options.
+
+### Provision keys once
+
+Azure Key Vault has no "create only if absent" request. If several callers provision the same new key at the
+same moment, each creates a key version. Nothing is lost: every version stays readable, one is reported
+`Active` and the others `DecryptOnly`. But each of those versions carries its own key generation, and an
+erasure of that key records only the current one, so data sealed under one of the others fails to decrypt
+with an error afterwards instead of reading as erased.
+
+Provision each key once, at deployment or before the first write, rather than from several instances at
+start-up. A key provisioned by a single caller is unaffected.
+
 
 ```csharp
 // Via the Dispatch builder (recommended)

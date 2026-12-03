@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Appointments.Shared;
@@ -16,7 +17,7 @@ public sealed class CancelAppointmentHandler : IActionHandler<CancelAppointmentC
 		_repository = repository;
 	}
 
-	public Task HandleAsync(CancelAppointmentCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(CancelAppointmentCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var appointment = _repository.GetById(action.AppointmentId)
 			?? throw new KeyNotFoundException($"Appointment {action.AppointmentId} not found.");
@@ -32,6 +33,6 @@ public sealed class CancelAppointmentHandler : IActionHandler<CancelAppointmentC
 		};
 
 		_repository.Update(cancelled);
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

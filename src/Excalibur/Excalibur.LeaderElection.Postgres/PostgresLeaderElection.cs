@@ -15,7 +15,7 @@ namespace Excalibur.LeaderElection.Postgres;
 
 /// <summary>Postgres session advisory-lock election with a monotonic local deadline.</summary>
 /// <remarks>Uses tenure-specific ownership proofs and joins owned operations before remote cleanup.</remarks>
-public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisposable
+public sealed partial class PostgresLeaderElection : ILeaderElection, IFencingTokenFloor, IAsyncDisposable
 {
     private readonly Lock _runGate = new();
     private readonly LeaderElectionNotifications _notifications;
@@ -30,6 +30,10 @@ public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisp
     private readonly IFencingTokenIssuer? _fencingTokenProvider;
     private const int FencingTokenMintMaxAttempts = 3;
     private StartSlot? _slot;
+    // Test seam: runs after a granted claim returns, so a test can interleave a competitor there.
+    internal Func<CancellationToken, Task>? AfterClaimForTesting { get; set; }
+    // True when the token is drawn in the claim statement (the built-in authority is selected).
+    internal bool MintsInClaimStatement => _fencingTokenProvider is PostgresFencingTokenProvider;
     private volatile bool _disposed;
     private Task? _disposal;
 
@@ -199,6 +203,11 @@ public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisp
         }
     }
 
+    /// <inheritdoc />
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+        // The raise takes the sequence's own lock, so it is safe even if this tenure has already lost the advisory lock.
+        _fencingTokenProvider?.AdvanceTokenAsync(_resource, observedHighWater, cancellationToken) ?? ValueTask.FromResult(false);
+
     /// <inheritdoc/>
     public Task StopAsync(CancellationToken cancellationToken)
     {
@@ -296,11 +305,25 @@ public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisp
                         throw new InvalidOperationException("The Postgres session factory must transfer a new closed connection.");
                     }
                     await attempt.Connection.OpenAsync(run.Stop.Token).ConfigureAwait(false);
-                    attempt.AcquisitionAttempted = true;
-                    attempt.Acquired = await ExecuteBooleanAsync(attempt.Connection,
-                        "SELECT pg_catalog.pg_try_advisory_lock(@lockKey)", run.Stop.Token).ConfigureAwait(false);
+                    if (_fencingTokenProvider is PostgresFencingTokenProvider)
+                    {
+                        // Built-in authority: the token is drawn in the claim statement on this session.
+                        attempt.Fence = await PostgresFencingTokenProvider.ClaimAndDrawOnSessionAsync(attempt.Connection,
+                            _pgOptions.LockKey, _resource, _pgOptions.CommandTimeoutSeconds,
+                            () => attempt.AcquisitionAttempted = true, run.Stop.Token).ConfigureAwait(false);
+                        attempt.Acquired = attempt.Fence is not null;
+                    }
+                    else
+                    {
+                        attempt.AcquisitionAttempted = true;
+                        attempt.Acquired = await ExecuteBooleanAsync(attempt.Connection,
+                            "SELECT pg_catalog.pg_try_advisory_lock(@lockKey)", run.Stop.Token).ConfigureAwait(false);
+                    }
                     attempt.AcquisitionAnswered = true;
-                    if (attempt.Acquired && _fencingTokenProvider is not null)
+                    if (attempt.Acquired && AfterClaimForTesting is { } afterClaim) { await afterClaim(run.Stop.Token).ConfigureAwait(false); }
+                    // An independently composed issuer is a separate authority, so its mint necessarily
+                    // follows the claim on another channel.
+                    if (attempt.Acquired && _fencingTokenProvider is not null and not PostgresFencingTokenProvider)
                     {
                         attempt.Fence = await FencingTokenMinting.MintWithRetryAsync(_fencingTokenProvider,
                             _resource, run.Stop.Token, FencingTokenMintMaxAttempts).ConfigureAwait(false);
@@ -336,12 +359,13 @@ public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisp
                 catch (Exception error)
                 {
                     run.Kernel.Retire(generation, "acquisition failed", error);
-                    if (attempt.Acquired && _fencingTokenProvider is not null)
+                    var mintFailed = (attempt.Acquired && _fencingTokenProvider is not null) || error is FencingTokenExhaustedException;
+                    if (mintFailed)
                     {
                         _notifications.EnqueueDiagnostic(LogFencingTokenIssueError, error, CandidateId, _resource);
                     }
                     run.Kernel.ReportObservation(generation, false, null,
-                        attempt.Acquired ? "fencing token mint failed" : "error during acquisition", error, _timeProvider.GetUtcNow());
+                        mintFailed ? "fencing token mint failed" : "error during acquisition", error, _timeProvider.GetUtcNow());
                     _notifications.EnqueueDiagnostic(LogLockAcquisitionError, error, CandidateId);
                 }
                 finally { run.Initial.TrySetResult(); }
@@ -392,8 +416,7 @@ public sealed partial class PostgresLeaderElection : ILeaderElection, IAsyncDisp
                     }
                 }
                 run.Kernel.Retire(generation, run.Stop.IsCancellationRequested ? "stopped" : "tenure ended");
-                await run.Kernel.RetirementTask.ConfigureAwait(false);
-                run.Kernel.CompleteRetirement(generation);
+                await run.Kernel.SettleRetirementAsync(generation, run.StopRequested || run.Stop.IsCancellationRequested).ConfigureAwait(false);
                 await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
                 await LeaderElectionDelay.WaitFromAsync(cadenceAnchor, _electionOptions.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);
             }

@@ -344,10 +344,10 @@ public sealed class AuditLoggingAdditionalCoverageShould
 		}, CancellationToken.None).ConfigureAwait(false);
 
 		// Act - descending order, no tenant
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			OrderByDescending = true
-		}, CancellationToken.None).ConfigureAwait(false);
+		}, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		// Assert - newer first
 		results.Count.ShouldBe(2);
@@ -384,10 +384,10 @@ public sealed class AuditLoggingAdditionalCoverageShould
 		}, CancellationToken.None).ConfigureAwait(false);
 
 		// Act - ascending order, no tenant
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			OrderByDescending = false
-		}, CancellationToken.None).ConfigureAwait(false);
+		}, CancellationToken.None).ConfigureAwait(false)).Records;
 
 		// Assert - older first
 		results.Count.ShouldBe(2);

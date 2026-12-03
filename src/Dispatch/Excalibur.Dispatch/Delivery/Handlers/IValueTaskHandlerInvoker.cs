@@ -14,5 +14,5 @@ internal interface IValueTaskHandlerInvoker
 	/// <summary>
 	/// Invokes a handler and returns a ValueTask for allocation-free synchronous completion.
 	/// </summary>
-	ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken);
+	ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken);
 }

@@ -33,6 +33,8 @@ BEGIN
         -- case-insensitive collation would let one tenant's identifier match another's.
         TenantId     NVARCHAR(64)  COLLATE Latin1_General_BIN2 NOT NULL
             CONSTRAINT DF_ActivityGroup_TenantId DEFAULT (N'__untenanted__'),
+        -- SQL comparisons pad spaces even under BIN2; retain the exact tenant length in the key.
+        TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
 
         -- The group's name. Unique per tenant, not globally: two tenants may each have a group with
         -- the same name, and those are distinct groups.
@@ -43,10 +45,10 @@ BEGIN
 
         -- One row is one (tenant, group, activity) triple, and the key is that triple. Its widths are
         -- sized to fit SQL Server's 900-byte limit on a clustered key: 64 + 128 + 256 characters at two
-        -- bytes each is 896. A wider declaration still creates, and then rejects any row whose key data
+        -- bytes each is 896; the integer tenant length makes 900 bytes. A wider declaration still creates, and then rejects any row whose key data
         -- runs past 900 bytes -- so the store refuses an over-length name before the database does.
         -- The tenant is part of the key rather than merely a column: leaving it out would let two
         -- tenants' groups of the same name collide, so one tenant could read a row another wrote.
-        CONSTRAINT PK_ActivityGroup PRIMARY KEY CLUSTERED (TenantId, Name, ActivityName)
+        CONSTRAINT PK_ActivityGroup PRIMARY KEY CLUSTERED (TenantId, TenantIdLength, Name, ActivityName)
     );
 END;

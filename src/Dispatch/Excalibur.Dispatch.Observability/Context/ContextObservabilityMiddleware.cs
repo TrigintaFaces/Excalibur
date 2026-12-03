@@ -59,14 +59,6 @@ public sealed partial class ContextObservabilityMiddleware(
 	/// <param name="nextDelegate"> The next middleware in the pipeline. </param>
 	/// <param name="cancellationToken"> Cancellation token for the operation. </param>
 	/// <returns> The result of processing the message. </returns>
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Context observability captures diagnostic snapshots and handles trimmed data defensively.")]
-	[UnconditionalSuppressMessage(
-		"Aot",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Context observability uses JSON serialization for diagnostics.")]
 	public async ValueTask<IMessageResult> InvokeAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -145,14 +137,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Context observability captures diagnostic snapshots and handles trimmed data defensively.")]
-	[UnconditionalSuppressMessage(
-		"Aot",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Context observability uses JSON serialization for diagnostics.")]
 	[SuppressMessage("Design", "CA1031:Do not catch general exception types",
 		Justification = "Fail-open instrumentation: a trace-enrichment failure must not prevent dispatch. Cancellation is rethrown.")]
 	private void EnrichActivitySafe(Activity? activity, IMessageContext context, string stageName)
@@ -172,14 +156,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Context observability captures diagnostic snapshots and handles trimmed data defensively.")]
-	[UnconditionalSuppressMessage(
-		"Aot",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Context observability uses JSON serialization for diagnostics.")]
 	[SuppressMessage("Design", "CA1031:Do not catch general exception types",
 		Justification = "Fail-open instrumentation: a snapshot/record failure must not prevent dispatch. Cancellation is rethrown.")]
 	private ContextSnapshot? CapturePreInstrumentationSafe(IMessageContext context, string stageName)
@@ -226,14 +202,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Context observability captures diagnostic snapshots and handles trimmed data defensively.")]
-	[UnconditionalSuppressMessage(
-		"Aot",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Context observability uses JSON serialization for diagnostics.")]
 	[SuppressMessage("Design", "CA1031:Do not catch general exception types",
 		Justification = "Fail-open instrumentation: a post-instrumentation failure must not lose or alter the real handler result. The deliberate ContextSizeExceededException policy and cancellation are rethrown.")]
 	private ContextSnapshot? ProcessSuccessPathSafe(
@@ -263,14 +231,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "Context observability captures diagnostic snapshots and handles trimmed data defensively.")]
-	[UnconditionalSuppressMessage(
-		"Aot",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification = "Context observability uses JSON serialization for diagnostics.")]
 	[SuppressMessage("Design", "CA1031:Do not catch general exception types",
 		Justification = "Fail-open instrumentation: failure-path instrumentation must not mask the original exception being propagated.")]
 	private void HandlePipelineExceptionSafe(Exception exception, IMessageContext context, string stageName, ValueStopwatch stopwatch)
@@ -319,8 +279,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		return default;
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private static object? SerializeValue(object? value)
 	{
 		if (value == null)
@@ -345,19 +303,7 @@ public sealed partial class ContextObservabilityMiddleware(
 			return dto.ToString("O");
 		}
 
-		// For complex objects, serialize to JSON string
-		try
-		{
-			return JsonSerializer.Serialize(value);
-		}
-		catch (NotSupportedException)
-		{
-			return value.ToString();
-		}
-		catch (ArgumentException)
-		{
-			return value.ToString();
-		}
+		return ContextValueText.Format(value);
 	}
 
 	private static Dictionary<string, object> GetStageMetadata() =>
@@ -391,8 +337,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private ContextSnapshot ProcessSuccessPath(
 		IMessageContext context,
 		ContextSnapshot? beforeSnapshot,
@@ -416,8 +360,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		return afterSnapshot;
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void HandlePipelineException(Exception ex, IMessageContext context, string stageName, ValueStopwatch stopwatch)
 	{
 		// Record failure metrics
@@ -456,8 +398,6 @@ public sealed partial class ContextObservabilityMiddleware(
 
 	private static long GetElapsedMilliseconds(ValueStopwatch stopwatch) => stopwatch.ElapsedTicks / TimeSpan.TicksPerMillisecond;
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private ContextSnapshot CaptureContextSnapshot(IMessageContext context, string stage)
 	{
 		var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -465,8 +405,11 @@ public sealed partial class ContextObservabilityMiddleware(
 		CaptureContextProperties(context, fields);
 		CaptureCustomItems(context, fields);
 
-		var json = JsonSerializer.Serialize(fields);
-		var sizeBytes = Encoding.UTF8.GetByteCount(json);
+		var sizeBytes = 0;
+		foreach (var field in fields)
+		{
+			sizeBytes += Encoding.UTF8.GetByteCount(field.Key) + Encoding.UTF8.GetByteCount(ContextValueText.Format(field.Value));
+		}
 
 		return new ContextSnapshot
 		{
@@ -480,8 +423,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		};
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void CaptureContextProperties(IMessageContext context, Dictionary<string, object?> fields)
 	{
 		foreach (var prop in typeof(IMessageContext).GetProperties())
@@ -512,8 +453,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void CaptureCustomItems(IMessageContext context, Dictionary<string, object?> fields)
 	{
 		if (_options.CaptureCustomItems && context.Items.Any())
@@ -529,8 +468,6 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void DetectAndRecordMutations(
 		IMessageContext context,
 		ContextSnapshot? before,
@@ -584,14 +521,12 @@ public sealed partial class ContextObservabilityMiddleware(
 		}
 	}
 
-	[RequiresUnreferencedCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
-	[RequiresDynamicCode("Calls System.Text.Json.JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)")]
 	private void DetectModifiedFields(ContextSnapshot before, ContextSnapshot after, string stage, List<ContextMutation> mutations)
 	{
 		foreach (var field in before.Fields.Keys.Intersect(after.Fields.Keys, StringComparer.Ordinal))
 		{
-			var beforeValue = JsonSerializer.Serialize(before.Fields[field]);
-			var afterValue = JsonSerializer.Serialize(after.Fields[field]);
+			var beforeValue = ContextValueText.Format(before.Fields[field]);
+			var afterValue = ContextValueText.Format(after.Fields[field]);
 
 			if (!string.Equals(beforeValue, afterValue, StringComparison.Ordinal))
 			{

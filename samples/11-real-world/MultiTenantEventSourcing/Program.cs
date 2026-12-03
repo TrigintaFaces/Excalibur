@@ -15,7 +15,7 @@
 //
 // Isolation models available:
 // * Database per tenant -- full isolation, simplest compliance story
-// * Schema per tenant -- same database, different schema (sample default)
+// * Schema per tenant -- same database, different schema
 // * Row-level (tenant id) -- single schema, tenantId column discriminator
 //
 // Tradeoffs are in the README.
@@ -30,10 +30,10 @@ using Excalibur.Dispatch.Messaging;
 using Excalibur.Domain;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.MultiTenancy;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-using MultiTenantEventSourcing;
 using MultiTenantEventSourcing.Audit;
 using MultiTenantEventSourcing.Commands;
 using MultiTenantEventSourcing.Domain;
@@ -46,29 +46,33 @@ var builder = WebApplication.CreateBuilder(args);
 // Each shard has its own connection string; ADO.NET manages connection pooling
 // per-string automatically. Schema-per-tenant can be expressed via SchemaName.
 
-var shards = new Dictionary<string, ShardInfo>(StringComparer.OrdinalIgnoreCase)
+var shards = new Dictionary<string, ShardInfo>(StringComparer.Ordinal)
 {
 	["shard-eu-1"] = new ShardInfo(
  ShardId: "shard-eu-1",
- ConnectionString: "Server=localhost,1434;Database=EventStore_EU;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True",
+ ConnectionString: builder.Configuration.GetConnectionString("TenantEu")
+     ?? throw new InvalidOperationException("Configure ConnectionStrings:TenantEu."),
  SchemaName: "dbo",
  Region: "eu-west-1"),
 	["shard-us-1"] = new ShardInfo(
  ShardId: "shard-us-1",
- ConnectionString: "Server=localhost,1434;Database=EventStore_US;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True",
+ ConnectionString: builder.Configuration.GetConnectionString("TenantUs")
+     ?? throw new InvalidOperationException("Configure ConnectionStrings:TenantUs."),
  SchemaName: "dbo",
  Region: "us-east-1")
 };
 
-var tenantToShardId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+var tenantToShardId = new Dictionary<string, string>(StringComparer.Ordinal)
 {
 	["tenant-acme"] = "shard-us-1",
 	["tenant-contoso"] = "shard-eu-1",
-	["tenant-globex"] = "shard-us-1"
+	["tenant-globex"] = "shard-us-1",
+	// These are separate tenant identities, not aliases for tenant-acme.
+	["Tenant-acme"] = "shard-eu-1",
+	["tenant-acme "] = "shard-eu-1"
 };
 
-builder.Services.AddSingleton<ITenantShardMap>(
-	new SampleTenantShardMap(shards, tenantToShardId));
+builder.Services.AddInMemoryTenantShardMap(shards, tenantToShardId);
 
 // ----------------------------------------------------------------------------
 // 1a. Dispatch pipeline + per-request tenant resolution
@@ -102,25 +106,27 @@ builder.Services.AddExcalibur(excalibur =>
 {
 	excalibur.AddEventSourcing(es =>
 	{
-		// Default event store config — this is only used when no tenant is
-		// in scope (e.g., host-level catch-up services that fan-out to shards).
-		es.UseSqlServer(sql => sql.ConnectionString(shards["shard-us-1"].ConnectionString));
+		// Database-per-tenant: every store that holds tenant rows must live in the tenant's shard. Only the
+		// event store routes by shard, so this sample registers no shared SQL Server store (no UseSqlServer)
+		// and no snapshots: a shared snapshot store would write every EU tenant's snapshots to the US shard's
+		// database, and AddMultiTenancy's sharding strategy refuses to start with one registered.
 
 		// Register the aggregate type.
 		es.AddRepository<TenantScopedOrder, Guid>(id => new TenantScopedOrder(id));
-		es.UseIntervalSnapshots(100);
 
-		// Enable tenant-aware routing. Replaces IEventStore with a scoped decorator
-		// that looks up the current tenant's shard at each operation.
+		// Both default store aliases select the same router. Unknown tenants must fail;
+		// do not configure a fallback shard for this sample.
 		es.EnableTenantSharding(opts =>
 		{
-			opts.DefaultShardId = "shard-us-1";
+			opts.DefaultShardId = null;
 		});
 
 		// SQL Server provider for tenant-aware resolution.
 		es.UseSqlServerTenantEventStore();
 	});
 });
+
+builder.Services.AddMultiTenancy(options => options.Strategy = TenantIsolationStrategy.Sharding);
 
 // Unhandled exceptions become RFC 9457 Problem Details responses, with the status code taken from
 // the exception (404 for ResourceNotFoundException, 409 for ConcurrencyException). Details of a

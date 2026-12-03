@@ -179,7 +179,7 @@ public sealed class InterceptedDispatchShould : IDisposable
 		var result = await dispatcher.DispatchAsync<TestQuery, TestQueryResult>(query, context, CancellationToken.None);
 
 		// Assert
-		result.ShouldBeSameAs(typedResult);
+		result.ShouldBe(new MessageResult<TestQueryResult>(typedResult));
 		result.Succeeded.ShouldBeTrue();
 	}
 

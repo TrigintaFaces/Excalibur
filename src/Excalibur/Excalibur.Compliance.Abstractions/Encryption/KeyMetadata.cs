@@ -16,8 +16,27 @@ public sealed record KeyMetadata
 	public required string KeyId { get; init; }
 
 	/// <summary>
-	/// Gets the version of the key (incremented on rotation).
+	/// Gets the number identifying this version among the versions of the key. A rotation produces a version
+	/// reporting a different number.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>An identity within one generation, and nothing more.</b> Within one <see cref="Generation"/>, no two
+	/// of a key's versions report the same number, or a lookup by that number throws: a provider must never
+	/// answer a lookup with a different version than the one that reported the number. The number a version
+	/// reports never changes while that version exists, and is the same from every process and instance.
+	/// Asking <see cref="IKeyManagementProvider.GetKeyVersionAsync"/> for a reported number returns that
+	/// version and no other.
+	/// </para>
+	/// <para>
+	/// <b>Not promised:</b> that numbering starts at 1, that it advances by 1, that it is dense, or that it is
+	/// ordered -- a later version may report a lower number than an earlier one. A backend that names its
+	/// versions opaquely cannot honour any of those, so nothing may depend on them: compare versions for
+	/// equality only. Nor does a number survive the key being destroyed and provisioned again at the same
+	/// handle; the new key may report numbers the destroyed one used, which is what
+	/// <see cref="Generation"/> exists to tell apart.
+	/// </para>
+	/// </remarks>
 	public required int Version { get; init; }
 
 	/// <summary>
@@ -28,8 +47,8 @@ public sealed record KeyMetadata
 	/// <para>
 	/// <b>Minted when material is provisioned, never reused, and never derived from the handle.</b> A handle is
 	/// derived from the thing it protects, so it is stable and re-occupiable: destroying a key and provisioning
-	/// another at the same handle restarts <see cref="Version"/> at 1, and handle-plus-version then designates
-	/// two different pieces of material at two different times. A generation identifier is what lets a reader
+	/// another at the same handle may report a <see cref="Version"/> the destroyed key already used, and
+	/// handle-plus-version then designates two different pieces of material at two different times. A generation identifier is what lets a reader
 	/// of an older payload establish that the material it was written under is gone.
 	/// </para>
 	/// <para>

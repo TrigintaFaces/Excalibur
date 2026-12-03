@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 
 using Dapper;
@@ -56,8 +57,8 @@ public sealed class SqlServerErasureRetentionWithdrawalAuthority : IErasureReten
 	/// who decided.
 	/// </para>
 	/// <para>
-	/// One statement decides all three outcomes, so there is no window between asking and acting. The
-	/// update reports whether it tombstoned the row; a count in the same statement reports whether the row
+	/// A serializable transaction holds update and key-range locks through classification. The
+	/// update reports whether it tombstoned the row; a count in the same transaction reports whether the row
 	/// exists at all, which is what separates "already withdrawn" from "never recorded".
 	/// </para>
 	/// </remarks>
@@ -73,17 +74,29 @@ public sealed class SqlServerErasureRetentionWithdrawalAuthority : IErasureReten
 		ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
 		var sql = $@"
-			UPDATE {_options.FullRetentionDeclarationsTableName}
+			UPDATE {_options.FullRetentionDeclarationsTableName} WITH (UPDLOCK, HOLDLOCK)
 			SET [WithdrawnAt] = @Now, [WithdrawnBy] = @Actor, [WithdrawalReason] = @Reason
-			WHERE [TenantId] = @TenantId AND [AggregateType] = @AggregateType AND [WithdrawnAt] IS NULL;
+			WHERE [TenantId] = @TenantId
+				AND DATALENGTH([TenantId]) = DATALENGTH(@TenantId)
+				AND CONVERT(VARBINARY(128), [TenantId]) = CONVERT(VARBINARY(128), @TenantId)
+				AND [AggregateType] = @AggregateType
+				AND DATALENGTH([AggregateType]) = DATALENGTH(@AggregateType)
+				AND CONVERT(VARBINARY(1024), [AggregateType]) = CONVERT(VARBINARY(1024), @AggregateType) AND [WithdrawnAt] IS NULL;
 
 			SELECT
 				CAST(@@ROWCOUNT AS BIGINT) AS withdrawn_now,
 				(SELECT COUNT_BIG(*) FROM {_options.FullRetentionDeclarationsTableName}
-					WHERE [TenantId] = @TenantId AND [AggregateType] = @AggregateType) AS recorded_rows";
+					WHERE [TenantId] = @TenantId
+				AND DATALENGTH([TenantId]) = DATALENGTH(@TenantId)
+				AND CONVERT(VARBINARY(128), [TenantId]) = CONVERT(VARBINARY(128), @TenantId)
+				AND [AggregateType] = @AggregateType
+				AND DATALENGTH([AggregateType]) = DATALENGTH(@AggregateType)
+				AND CONVERT(VARBINARY(1024), [AggregateType]) = CONVERT(VARBINARY(1024), @AggregateType)) AS recorded_rows";
 
 		await using var connection = new SqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+		await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
 
 		var result = await connection.QuerySingleAsync<WithdrawalOutcomeRow>(new CommandDefinition(
 			sql,
@@ -95,8 +108,11 @@ public sealed class SqlServerErasureRetentionWithdrawalAuthority : IErasureReten
 				Reason = reason,
 				Now = DateTimeOffset.UtcNow
 			},
+			transaction: transaction,
 			cancellationToken: cancellationToken,
 			commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
+
+		await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
 		return result.withdrawn_now > 0
 			? RetentionWithdrawalOutcome.Withdrawn

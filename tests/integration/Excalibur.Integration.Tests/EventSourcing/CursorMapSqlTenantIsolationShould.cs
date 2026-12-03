@@ -4,6 +4,7 @@
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.Postgres;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.Data.EventStore;
 using Excalibur.Integration.Tests.Data;
 using Excalibur.Integration.Tests.Data.DeadLetter;
 
@@ -142,32 +143,12 @@ public sealed class SqlServerCursorMapTenantIsolationShould(SqlServerContainerFi
 	private const string SharedProjectionName = "OrderSummaryProjection";
 	private const string StreamId = "stream-1";
 
-	private async Task<Func<SqlConnection>> CreateProvisionedFactoryAsync()
-	{
-		fixture.DockerAvailable.ShouldBeTrue(
-			fixture.InitializationError ?? "SQL Server container must be available - this lock is never skipped.");
-
-		var connectionString = fixture.ConnectionString;
-
-		await using (var connection = new SqlConnection(connectionString))
-		{
-			await connection.OpenAsync(TestContext.Current.CancellationToken);
-			await using var command = connection.CreateCommand();
-
-			// From the DDL published in the store's own XML docs, for the same reason as the Postgres arm.
-			command.CommandText =
-				"IF OBJECT_ID('ProjectionCursorMaps', 'U') IS NULL "
-				+ "CREATE TABLE ProjectionCursorMaps ("
-				+ "    TenantId NVARCHAR(256) NOT NULL,"
-				+ "    ProjectionName NVARCHAR(256) NOT NULL,"
-				+ "    StreamId NVARCHAR(256) NOT NULL,"
-				+ "    Position BIGINT NOT NULL,"
-				+ "    CONSTRAINT PK_ProjectionCursorMaps PRIMARY KEY (TenantId, ProjectionName, StreamId));";
-			_ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-		}
-
-		return () => new SqlConnection(connectionString);
-	}
+    private Task<SqlServerIdentityTestDatabase> CreateProvisionedDatabaseAsync()
+    {
+        fixture.DockerAvailable.ShouldBeTrue(
+            fixture.InitializationError ?? "SQL Server is required; never skip this control.");
+        return SqlServerIdentityTestDatabase.CreateAsync(fixture.ConnectionString);
+    }
 
 	private static SqlServerCursorMapStore StoreFor(Func<SqlConnection> factory, string tenantId) =>
 		new(factory, NullLogger<SqlServerCursorMapStore>.Instance, new FixedCursorTenantContext(tenantId));
@@ -175,7 +156,8 @@ public sealed class SqlServerCursorMapTenantIsolationShould(SqlServerContainerFi
 	[Fact]
 	public async Task NotExposeOneTenantsCursorToAnotherTenant()
 	{
-		var factory = await CreateProvisionedFactoryAsync();
+		await using var database = await CreateProvisionedDatabaseAsync();
+        Func<SqlConnection> factory = () => new SqlConnection(database.ConnectionString);
 
 		var suffix = Guid.NewGuid().ToString("N");
 		var tenantA = StoreFor(factory, "tenant-a-" + suffix);
@@ -199,7 +181,8 @@ public sealed class SqlServerCursorMapTenantIsolationShould(SqlServerContainerFi
 	[Fact]
 	public async Task StillReturnATenantsOwnSavedCursor()
 	{
-		var factory = await CreateProvisionedFactoryAsync();
+		await using var database = await CreateProvisionedDatabaseAsync();
+        Func<SqlConnection> factory = () => new SqlConnection(database.ConnectionString);
 
 		var store = StoreFor(factory, "tenant-a-" + Guid.NewGuid().ToString("N"));
 

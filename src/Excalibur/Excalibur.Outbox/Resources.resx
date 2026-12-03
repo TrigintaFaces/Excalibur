@@ -36,4 +36,7 @@
   <data name="OutboxProcessor_QueueCapacityCannotBeLessThanProducerBatchSize" xml:space="preserve">
     <value>Queue capacity cannot be less than producer batch size. How to fix: Set QueueCapacity to a value >= ProducerBatchSize in your options configuration.</value>
   </data>
+  <data name="OutboxProcessor_MeterFactoryNotRegistered" xml:space="preserve">
+    <value>No IMeterFactory is registered in the service provider, so the processor cannot create its batch-processing meter. How to fix: register the processor through AddOutbox or AddInboxHostedService, or call services.AddMetrics().</value>
+  </data>
 </root>

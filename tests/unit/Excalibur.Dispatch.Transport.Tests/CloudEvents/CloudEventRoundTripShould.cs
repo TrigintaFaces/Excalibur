@@ -4,14 +4,22 @@
 using Amazon.SQS;
 using Amazon.SQS.Model;
 
+using Azure.Messaging.EventHubs;
+using Azure.Messaging.EventHubs.Producer;
+
 using CloudNative.CloudEvents;
 
 using Excalibur.Dispatch.CloudEvents;
+using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Options.CloudEvents;
+using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport.Aws;
+using Excalibur.Dispatch.Transport.Azure;
+using Excalibur.Dispatch.Transport.AzureServiceBus.Internal;
 using Excalibur.Dispatch.Transport.Decorators;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Excalibur.Dispatch.Transport.Tests.CloudEvents;
@@ -99,6 +107,58 @@ public sealed class CloudEventRoundTripShould
     }
 
     /// <summary>
+    /// LIVENESS, for lineage. A message's cause and correlation, written onto the event the way the envelope
+    /// converter writes them, come back off the event the registered receiver decodes, and the converter
+    /// restores them. This is the whole live receive path: adapter out, registered decoder in.
+    /// </summary>
+    /// <remarks>
+    /// Without this a transport can carry the event's id, type and source faithfully and still deliver every
+    /// message as a root: the causal chain ends at the broker and nothing reports it.
+    /// </remarks>
+    [Theory]
+    [InlineData(CloudEventMode.Binary)]
+    [InlineData(CloudEventMode.Structured)]
+    public async Task Carry_the_cause_and_correlation_of_a_message_across_Sqs(CloudEventMode mode)
+    {
+        var options = EventOptions();
+        var converter = new CloudEventEnvelopeConverter(options);
+        var outbound = await converter.FromEnvelopeAsync(
+            new MessageEnvelope
+            {
+                MessageId = "message-1",
+                CorrelationId = "correlation-1",
+                CausationId = "parent-message-0",
+                MessageType = "orders.created",
+                Body = "payload",
+                ContentType = "text/plain",
+            },
+            CancellationToken.None);
+
+        var adapter = new AwsSqsCloudEventAdapter(
+            Microsoft.Extensions.Options.Options.Create(options),
+            TestCloudEventSerializers.Reflection,
+            NullLogger<AwsSqsCloudEventAdapter>.Instance);
+        var emitted = await adapter.ToTransportMessageAsync(outbound, mode, CancellationToken.None);
+
+        var services = new ServiceCollection();
+        _ = services.AddLogging();
+        _ = services.AddKeyedSingleton(TransportName, SqsClientReturning(emitted));
+        _ = services.AddAwsSqsTransport(TransportName, _ => { });
+
+        await using var provider = services.BuildServiceProvider();
+        var receiver = provider.GetRequiredKeyedService<ITransportReceiver>(TransportName);
+        var received = await receiver.ReceiveAsync(1, CancellationToken.None);
+
+        var decoded = received.ShouldHaveSingleItem()
+            .ProviderData[CloudEventDecodingTransportReceiver.CloudEventProviderDataKey]
+            .ShouldBeOfType<CloudEvent>();
+        var restored = await converter.ToEnvelopeAsync(decoded, CancellationToken.None);
+
+        restored.CorrelationId.ShouldBe("correlation-1", $"names actually emitted: {Names(emitted)}");
+        restored.CausationId.ShouldBe("parent-message-0", $"names actually emitted: {Names(emitted)}");
+    }
+
+    /// <summary>
     /// SAFETY. A message carrying none of the adapter's attributes is not reported as a CloudEvent.
     /// </summary>
     /// <remarks>
@@ -126,7 +186,179 @@ public sealed class CloudEventRoundTripShould
             CloudEventDecodingTransportReceiver.CloudEventProviderDataKey,
             "a plain message must stay plain - reporting an event here would make the liveness arm above "
             + "pass for a decoder that never read anything");
+
+        // Nor as a malformed one: a decoder that read every plain message as a broken CloudEvent attaches
+        // no event either, and the pump would dead-letter ordinary traffic.
+        received[0].ProviderData.ShouldNotContainKey(CloudEventDecodingTransportReceiver.CloudEventErrorProviderDataKey);
     }
+
+    /// <summary>
+    /// LIVENESS, for lineage, on the PUBLISH half only. What the Event Hubs adapter emits, in both content
+    /// modes, the shared AMQP 1.0 decoder reads back, and the converter restores the cause and correlation.
+    /// </summary>
+    /// <remarks>
+    /// <b>This is weaker than the SQS arm above, and deliberately says so.</b> Event Hubs registers no
+    /// receiver, so there is no registration to ask for the binding: the binding is named here, and the
+    /// event-to-received-message mapping is this test's own (body, content type, application properties -
+    /// the same three things the Service Bus receiver copies). It proves the wire format is one the shared
+    /// decoder reads; it does not prove a receive path, because there is none.
+    /// </remarks>
+    [Theory]
+    [InlineData(CloudEventMode.Binary)]
+    [InlineData(CloudEventMode.Structured)]
+    public async Task Emit_from_Event_Hubs_an_event_the_AMQP_decoder_reads_with_its_cause_and_correlation(CloudEventMode mode)
+    {
+        var options = EventOptions();
+        var converter = new CloudEventEnvelopeConverter(options);
+        var outbound = await converter.FromEnvelopeAsync(
+            new MessageEnvelope
+            {
+                MessageId = "message-1",
+                CorrelationId = "correlation-1",
+                CausationId = "parent-message-0",
+                MessageType = "orders.created",
+                Body = "payload",
+                ContentType = "text/plain",
+            },
+            CancellationToken.None);
+
+        var adapter = new AzureEventHubsCloudEventAdapter(
+            Microsoft.Extensions.Options.Options.Create(options),
+            TestCloudEventSerializers.Reflection);
+        var emitted = await adapter.ToTransportMessageAsync(outbound, mode, CancellationToken.None);
+
+        var decoded = await new TransportReceivedMessageCloudEventDecoder(CloudEventBinding.Amqp10)
+            .TryDecodeAsync(AsReceived(emitted), CancellationToken.None);
+
+        var names = string.Join(", ", emitted.Properties.Keys);
+        var restored = await converter.ToEnvelopeAsync(
+            decoded.ShouldNotBeNull($"the decoder saw no CloudEvent; names actually emitted: {names}"),
+            CancellationToken.None);
+
+        restored.MessageType.ShouldBe("orders.created", $"names actually emitted: {names}");
+        restored.CorrelationId.ShouldBe("correlation-1", $"names actually emitted: {names}");
+        restored.CausationId.ShouldBe("parent-message-0", $"names actually emitted: {names}");
+    }
+
+    /// <summary>
+    /// SAFETY. A plain Event Hubs event is not reported as a CloudEvent by the same decoder.
+    /// </summary>
+    [Fact]
+    public async Task Read_no_event_out_of_a_plain_Event_Hubs_event()
+    {
+        var plain = new EventData(BinaryData.FromString("ordinary traffic")) { ContentType = "text/plain" };
+        plain.Properties["message-type"] = "orders.created";
+
+        var decoded = await new TransportReceivedMessageCloudEventDecoder(CloudEventBinding.Amqp10)
+            .TryDecodeAsync(AsReceived(plain), CancellationToken.None);
+
+        decoded.ShouldBeNull();
+    }
+
+    /// <summary>
+    /// SAFETY. Event Hubs is publish-only: its registration contributes no receiver, and an inbound pump
+    /// pointed at it refuses to start and says why, instead of starting and receiving nothing.
+    /// </summary>
+    [Fact]
+    public async Task Refuse_to_start_an_inbound_pump_over_Event_Hubs_which_registers_no_receiver()
+    {
+        var services = new ServiceCollection();
+        _ = services.AddLogging();
+        _ = services.AddAzureEventHubsTransport(TransportName, hub => hub
+            .ConnectionString("Endpoint=sb://orders.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v")
+            .EventHubName("orders-hub"));
+        _ = services.AddTransportInboundPump(TransportName);
+
+        await using var provider = services.BuildServiceProvider();
+
+        provider.GetKeyedService<ITransportReceiver>(TransportName).ShouldBeNull();
+        provider.GetKeyedService<ITransportSubscriber>(TransportName).ShouldBeNull();
+
+        var pump = provider.GetServices<IHostedService>().OfType<TransportInboundPump>().ShouldHaveSingleItem();
+        var refusal = await Should.ThrowAsync<InvalidOperationException>(
+            () => pump.StartAsync(CancellationToken.None));
+        refusal.Message.ShouldContain("no ITransportReceiver");
+    }
+
+    /// <summary>
+    /// LIVENESS, through the registration. With CloudEvents registered for Event Hubs, the message bus the
+    /// Event Hubs registration builds publishes the full CloudEvent the adapter encodes, in the configured
+    /// content mode, and the shared AMQP 1.0 decoder reads the message's type and lineage back.
+    /// </summary>
+    /// <remarks>
+    /// The arm above hands the adapter an event directly; this one asks the REGISTRATION for the bus, so it
+    /// fails when the registration builds a bus that never receives the encoder. Its partner is
+    /// <c>DefaultCloudEventEnvelopeShould.Publish_an_Event_Hubs_event_that_decodes_under_the_AMQP_binding</c>:
+    /// with no CloudEvents registration the bus publishes the default binary envelope.
+    /// </remarks>
+    [Theory]
+    [InlineData(CloudEventMode.Binary)]
+    [InlineData(CloudEventMode.Structured)]
+    public async Task Publish_the_registered_CloudEvent_encoding_through_the_bus_Event_Hubs_registers(CloudEventMode mode)
+    {
+        var sent = new List<EventData>();
+        var producer = A.Fake<IEventHubProducer>();
+        _ = A.CallTo(() => producer.CreateBatchAsync(A<CancellationToken>._))
+            .Returns(EventHubsModelFactory.EventDataBatch(1024 * 1024, sent));
+        _ = A.CallTo(() => producer.SendAsync(A<EventDataBatch>._, A<CancellationToken>._)).Returns(Task.CompletedTask);
+
+        var serializer = A.Fake<IPayloadSerializer>();
+        _ = A.CallTo(() => serializer.SerializeObject(A<object>._, A<Type>._)).Returns("{}"u8.ToArray());
+
+        var services = new ServiceCollection();
+        _ = services.AddLogging();
+        _ = services.AddSingleton(serializer);
+        _ = services.AddSingleton(TestCloudEventSerializers.Reflection);
+        _ = services.AddKeyedSingleton(TransportName, producer);
+        _ = services.AddCloudEventsForEventHubs(configureGeneral: o =>
+        {
+            o.DefaultSource = new Uri("https://test.excalibur.io");
+            o.DefaultMode = mode;
+        });
+        _ = services.AddAzureEventHubsTransport(TransportName, hub => hub
+            .ConnectionString("Endpoint=sb://orders.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v")
+            .EventHubName("orders-hub"));
+
+        await using var provider = services.BuildServiceProvider();
+        var bus = provider.GetRequiredKeyedService<AzureEventHubMessageBus>(TransportName);
+
+        await bus.PublishAsync(
+            new Placed(),
+            new MessageContext { MessageId = "message-1", CorrelationId = "correlation-1", CausationId = "parent-message-0" },
+            CancellationToken.None);
+
+        var emitted = sent.ShouldHaveSingleItem();
+        emitted.ContentType.StartsWith("application/cloudevents", StringComparison.Ordinal).ShouldBe(
+            mode == CloudEventMode.Structured,
+            "the content type is the structured media type in structured mode only; in binary mode it is the data's own");
+
+        var decoded = await new TransportReceivedMessageCloudEventDecoder(CloudEventBinding.Amqp10)
+            .TryDecodeAsync(AsReceived(emitted), CancellationToken.None);
+        var restored = await provider.GetRequiredService<ICloudEventEnvelopeConverter>()
+            .ToEnvelopeAsync(decoded.ShouldNotBeNull(), CancellationToken.None);
+
+        // The default envelope carries neither as a CloudEvent attribute, so these two are what tell the
+        // registered encoding from the default one in binary mode, where the content type cannot.
+        restored.MessageType.ShouldBe(PlacedName);
+        restored.CorrelationId.ShouldBe("correlation-1");
+        restored.CausationId.ShouldBe(
+            "parent-message-0",
+            "CloudEvents is registered for Event Hubs and the registered bus still published its default envelope");
+    }
+
+    private const string PlacedName = "tests.roundtrip.placed";
+
+    [MessageName(PlacedName)]
+    private sealed class Placed : IDispatchEvent;
+
+    private static TransportReceivedMessage AsReceived(EventData emitted) =>
+        new()
+        {
+            Id = emitted.MessageId ?? "m-1",
+            Body = emitted.EventBody.ToMemory(),
+            ContentType = emitted.ContentType,
+            Properties = emitted.Properties.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
+        };
 
     /// <summary>
     /// A client whose receive call hands back one message carrying exactly what the adapter wrote.

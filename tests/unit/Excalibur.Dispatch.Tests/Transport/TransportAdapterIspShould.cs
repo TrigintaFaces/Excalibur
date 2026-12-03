@@ -179,6 +179,7 @@ public sealed class TransportAdapterIspShould
 		// the ctor takes its documented System-clock fallback.
 		var serviceProvider = A.Fake<IServiceProvider>();
 		_ = A.CallTo(() => serviceProvider.GetService(typeof(TimeProvider))).Returns(null);
+		_ = A.CallTo(() => serviceProvider.GetService(typeof(TransportMeter))).Returns(null);
 
 		return new(
 			NullLogger<CronTimerTransportAdapter>.Instance,

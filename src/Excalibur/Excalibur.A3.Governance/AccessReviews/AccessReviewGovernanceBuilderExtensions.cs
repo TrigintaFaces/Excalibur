@@ -67,10 +67,6 @@ public static class AccessReviewGovernanceBuilderExtensions
 	/// <param name="builder">The governance builder.</param>
 	/// <param name="configuration">The configuration section to bind to <see cref="AccessReviewOptions"/>.</param>
 	/// <returns>The <see cref="IGovernanceBuilder"/> for fluent chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated binding.")]
 	public static IGovernanceBuilder AddAccessReviews(
 		this IGovernanceBuilder builder,
 		IConfiguration configuration)

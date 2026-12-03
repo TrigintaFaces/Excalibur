@@ -82,7 +82,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 		return driver.GetRunResult();
 	}
 
-	#region HandlerRegistrySourceGenerator (8 tests)
+	#region HandlerRegistrySourceGenerator
 
 	[Fact]
 	public void HandlerRegistry_WithOpenGenericHandlerBase_EmitsNoUnresolvableTypeParameter()
@@ -102,7 +102,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public abstract class JobHandlerBase<TRequest> : IActionHandler<TRequest, JobResult>
 			        where TRequest : class
 			    {
-			        public Task<JobResult> HandleAsync(TRequest message, CancellationToken cancellationToken)
+			        public Task<JobResult> HandleAsync(TRequest message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(new JobResult());
 			    }
 			}
@@ -119,7 +119,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 	}
 
 	[Fact]
-	public void HandlerRegistry_WithActionHandler_GeneratesPrecompiledHandlerRegistry()
+	public void HandlerRegistry_EmitsNoRegistryOrMetadataClassThatNothingCalls()
 	{
 		const string source = """
 			using System;
@@ -133,7 +133,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class CreateOrderCommand : IDispatchAction<Guid> { }
 			    public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -145,76 +145,16 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 		result.GeneratedTrees.ShouldNotBeEmpty();
 
 		var generatedFiles = result.GeneratedTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).ToList();
-		generatedFiles.ShouldContain("PrecompiledHandlerRegistry.g.cs");
+		// The two outputs below had no caller anywhere; the dispatch table and the registration extension
+		// are the generated code the runtime and the consumer actually use, and they are the control.
+		generatedFiles.ShouldNotContain("PrecompiledHandlerRegistry.g.cs");
+		generatedFiles.ShouldNotContain("PrecompiledHandlerMetadata.g.cs");
+		generatedFiles.ShouldContain("PrecompiledDirectActionDispatch.g.cs");
+		generatedFiles.ShouldContain("GeneratedHandlerRegistrationExtensions.g.cs");
 	}
 
 	[Fact]
-	public void HandlerRegistry_WithActionHandler_GeneratesResolveHandlerType()
-	{
-		const string source = """
-			using System;
-			using System.Threading;
-			using System.Threading.Tasks;
-			using Excalibur.Dispatch;
-			using Excalibur.Dispatch.Delivery;
-
-			namespace TestApp
-			{
-			    public class CreateOrderCommand : IDispatchAction<Guid> { }
-			    public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
-			    {
-			        public Task<Guid> HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-			            => Task.FromResult(Guid.Empty);
-			    }
-			}
-			""";
-
-		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
-
-		var registrySource = result.GeneratedTrees
-			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledHandlerRegistry.g.cs"));
-		registrySource.ShouldNotBeNull();
-
-		var text = registrySource.GetText().ToString();
-		text.ShouldContain("ResolveHandlerType");
-		text.ShouldContain("CreateOrderCommand");
-		text.ShouldContain("CreateOrderHandler");
-	}
-
-	[Fact]
-	public void HandlerRegistry_WithActionHandler_GeneratesCreateHandler()
-	{
-		const string source = """
-			using System;
-			using System.Threading;
-			using System.Threading.Tasks;
-			using Excalibur.Dispatch;
-			using Excalibur.Dispatch.Delivery;
-
-			namespace TestApp
-			{
-			    public class CreateOrderCommand : IDispatchAction<Guid> { }
-			    public class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
-			    {
-			        public Task<Guid> HandleAsync(CreateOrderCommand message, CancellationToken cancellationToken)
-			            => Task.FromResult(Guid.Empty);
-			    }
-			}
-			""";
-
-		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
-
-		var registrySource = result.GeneratedTrees
-			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledHandlerRegistry.g.cs"));
-		registrySource.ShouldNotBeNull();
-
-		var text = registrySource.GetText().ToString();
-		text.ShouldContain("CreateHandler");
-		text.ShouldContain("IServiceProvider");
-	}
-
-	[Fact]
-	public void HandlerRegistry_WithMultipleHandlers_GeneratesSwitchExpression()
+	public void HandlerRegistry_WithMultipleHandlers_RegistersATypedInvokerForEach()
 	{
 		const string source = """
 			using System;
@@ -228,14 +168,14 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class Command1 : IDispatchAction<Guid> { }
 			    public class Handler1 : IActionHandler<Command1, Guid>
 			    {
-			        public Task<Guid> HandleAsync(Command1 message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(Command1 message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 
 			    public class Command2 : IDispatchAction<string> { }
 			    public class Handler2 : IActionHandler<Command2, string>
 			    {
-			        public Task<string> HandleAsync(Command2 message, CancellationToken cancellationToken)
+			        public Task<string> HandleAsync(Command2 message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(string.Empty);
 			    }
 			}
@@ -244,18 +184,16 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
 
 		var registrySource = result.GeneratedTrees
-			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledHandlerRegistry.g.cs"));
+			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledDirectActionDispatch.g.cs"));
 		registrySource.ShouldNotBeNull();
 
 		var text = registrySource.GetText().ToString();
-		text.ShouldContain("Command1");
-		text.ShouldContain("Handler1");
-		text.ShouldContain("Command2");
-		text.ShouldContain("Handler2");
+		text.ShouldContain("RegisterActionHandler<global::TestApp.Command1, global::TestApp.Handler1, global::System.Guid>();");
+		text.ShouldContain("RegisterActionHandler<global::TestApp.Command2, global::TestApp.Handler2, string>();");
 	}
 
 	[Fact]
-	public void HandlerRegistry_WithNoHandlers_GeneratesEmptyRegistry()
+	public void HandlerRegistry_WithNoHandlers_GeneratesAnEmptyDispatchTable()
 	{
 		const string source = """
 			namespace TestApp
@@ -266,10 +204,10 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 
 		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
 
-		// Should still generate registry file (empty registrations)
+		// Should still generate the dispatch table (no registrations)
 		result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
 		var registrySource = result.GeneratedTrees
-			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledHandlerRegistry.g.cs"));
+			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledDirectActionDispatch.g.cs"));
 		registrySource.ShouldNotBeNull();
 	}
 
@@ -288,7 +226,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -298,33 +236,6 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 
 		var generatedFiles = result.GeneratedTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).ToList();
 		generatedFiles.ShouldContain("GeneratedHandlerActivatorRegistrations.g.cs");
-	}
-
-	[Fact]
-	public void HandlerRegistry_GeneratesHandlerMetadata()
-	{
-		const string source = """
-			using System;
-			using System.Threading;
-			using System.Threading.Tasks;
-			using Excalibur.Dispatch;
-			using Excalibur.Dispatch.Delivery;
-
-			namespace TestApp
-			{
-			    public class MyCommand : IDispatchAction<Guid> { }
-			    public class MyHandler : IActionHandler<MyCommand, Guid>
-			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
-			            => Task.FromResult(Guid.Empty);
-			    }
-			}
-			""";
-
-		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
-
-		var generatedFiles = result.GeneratedTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).ToList();
-		generatedFiles.ShouldContain("PrecompiledHandlerMetadata.g.cs");
 	}
 
 	[Fact]
@@ -342,7 +253,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -356,7 +267,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 	}
 
 	[Fact]
-	public void HandlerRegistry_WithNullableMessageContextProperty_MarksDirectDispatchAsRequiresContext()
+	public void HandlerRegistry_WithNullableMessageContextProperty_RegistersAContextSetter()
 	{
 		const string source = """
 			using System.Threading;
@@ -371,21 +282,79 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    {
 			        public IMessageContext? Context { get; set; }
 
-			        public Task HandleAsync(WithContextCommand message, CancellationToken cancellationToken)
-			            => Task.CompletedTask;
+			        public ValueTask HandleAsync(WithContextCommand message, IMessageContext context, CancellationToken cancellationToken)
+			            => ValueTask.CompletedTask;
 			    }
 			}
 			""";
 
 		var result = RunGenerator<HandlerRegistrySourceGenerator>(source);
 
-		var directDispatchSource = result.GeneratedTrees
-			.FirstOrDefault(t => t.FilePath.EndsWith("PrecompiledDirectActionDispatch.g.cs"));
-		directDispatchSource.ShouldNotBeNull();
+		// The typed invoker resolves the handler through the activator, which applies this generated setter;
+		// it is what makes a property-injected handler receive its context on every runtime.
+		var setterSource = result.GeneratedTrees
+			.FirstOrDefault(t => t.FilePath.EndsWith("GeneratedHandlerActivatorRegistrations.g.cs"));
+		setterSource.ShouldNotBeNull();
 
-		var text = directDispatchSource.GetText().ToString();
-		text.ShouldContain("typeof(global::TestApp.WithContextCommand)");
-		text.ShouldContain("requiresContext = true;");
+		var text = setterSource.GetText().ToString();
+		text.ShouldContain("RegisterContextSetter<global::TestApp.WithContextHandler>");
+		text.ShouldContain("handler.Context = context");
+	}
+
+	[Fact]
+	public void HandlerRegistry_RegistersATypedInvokerPerDiscoveredPair_AndTheEmittedCallsCompileAgainstTheFramework()
+	{
+		// The local bus builds every discovered handler's plan from these registrations, on JIT and under
+		// Native AOT, so each call must name the exact (message, handler[, response]) closure and must bind
+		// to the framework's public generic registration with its constraints satisfied.
+		const string source = """
+			using System;
+			using System.Threading;
+			using System.Threading.Tasks;
+			using Excalibur.Dispatch;
+			using Excalibur.Dispatch.Delivery;
+
+			namespace TestApp
+			{
+			    public class Query : IDispatchAction<int> { }
+			    public class QueryHandler : IActionHandler<Query, int>
+			    {
+			        public Task<int> HandleAsync(Query message, IMessageContext context, CancellationToken cancellationToken) => Task.FromResult(1);
+			    }
+			    public class Command : IDispatchAction { }
+			    public class CommandHandler : IActionHandler<Command>
+			    {
+			        public Task HandleAsync(Command message, IMessageContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+			    }
+			    public class Happened : IDispatchEvent { }
+			    public class FirstReaction : IEventHandler<Happened>
+			    {
+			        public Task HandleAsync(Happened eventMessage, IMessageContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+			    }
+			    public class SecondReaction : IEventHandler<Happened>
+			    {
+			        public Task HandleAsync(Happened eventMessage, IMessageContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+			    }
+			}
+			""";
+
+		var compilation = CreateCompilation(source).AddReferences(
+			MetadataReference.CreateFromFile(typeof(Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry).Assembly.Location),
+			MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions).Assembly.Location));
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new HandlerRegistrySourceGenerator());
+		driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+
+		var tree = driver.GetRunResult().GeneratedTrees
+			.Single(t => t.FilePath.EndsWith("PrecompiledDirectActionDispatch.g.cs", StringComparison.Ordinal));
+		var text = tree.GetText().ToString();
+		text.ShouldContain("RegisterActionHandler<global::TestApp.Query, global::TestApp.QueryHandler, int>();");
+		text.ShouldContain("RegisterActionHandler<global::TestApp.Command, global::TestApp.CommandHandler>();");
+		text.ShouldContain("RegisterEventHandler<global::TestApp.Happened, global::TestApp.FirstReaction>();");
+		text.ShouldContain("RegisterEventHandler<global::TestApp.Happened, global::TestApp.SecondReaction>();");
+
+		output.GetDiagnostics()
+			.Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree == tree)
+			.ShouldBeEmpty();
 	}
 
 	#endregion
@@ -581,7 +550,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -609,7 +578,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -640,7 +609,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -672,14 +641,14 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class GuidCommand : IDispatchAction<Guid> { }
 			    public class GuidHandler : IActionHandler<GuidCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(GuidCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(GuidCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 
 			    public class StringCommand : IDispatchAction<string> { }
 			    public class StringHandler : IActionHandler<StringCommand, string>
 			    {
-			        public Task<string> HandleAsync(StringCommand message, CancellationToken cancellationToken)
+			        public Task<string> HandleAsync(StringCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(string.Empty);
 			    }
 			}
@@ -730,7 +699,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -761,7 +730,7 @@ public sealed class CSharpGeneratorDriverIntegrationShould
 			    public class MyCommand : IDispatchAction<Guid> { }
 			    public class MyHandler : IActionHandler<MyCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(MyCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(MyCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}

@@ -369,6 +369,7 @@ public sealed class PostgresSagaStoreConformanceShould : IAsyncLifetime
 		_ = loaded.ShouldNotBeNull();
 		loaded.ProcessName.ShouldBe("ComplexProcess");
 		loaded.Steps.Count.ShouldBe(2);
+		loaded.StartedAt.ShouldBe(sagaState.StartedAt);
 	}
 
 	// ============================================
@@ -475,7 +476,6 @@ public sealed class PostgresSagaStoreConformanceShould : IAsyncLifetime
 		public string ProcessName { get; set; } = string.Empty;
 		public List<ProcessStep> Steps { get; set; } = [];
 		public Dictionary<string, string> Metadata { get; set; } = new();
-		public DateTimeOffset StartedAt { get; set; }
 	}
 
 	/// <summary>

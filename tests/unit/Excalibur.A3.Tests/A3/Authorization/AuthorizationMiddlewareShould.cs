@@ -43,6 +43,9 @@ public sealed class AuthorizationMiddlewareShould : IDisposable
 
 		var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
 		_ = services.AddScoped(_ => _accessToken);
+		// The authorization middleware resolves the IDENTITY contract, which is all it reads. The same
+		// fake serves it because IAccessToken derives from IAuthenticationToken.
+		_ = services.AddScoped<Excalibur.A3.Authentication.IAuthenticationToken>(_ => _accessToken);
 		_serviceProvider = services.BuildServiceProvider();
 		_requestScope = _serviceProvider.CreateScope();
 	}
@@ -201,6 +204,31 @@ public sealed class AuthorizationMiddlewareShould : IDisposable
 		// Assert
 		result.ShouldNotBeNull();
 		result.Succeeded.ShouldBeFalse();
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task BuildAPrincipalWhoseAuthenticationMatchesTheToken(bool tokenIsAuthenticated)
+	{
+		// An identity with ANY non-empty authentication type reports IsAuthenticated == true, so an
+		// unauthenticated token must produce an identity with none. Otherwise a requirement such as
+		// RequireAuthenticatedUser passes for an anonymous caller.
+		ClaimsPrincipal? seen = null;
+		A.CallTo(() => _accessToken.Claims).Returns([]);
+		A.CallTo(() => _accessToken.IsAuthenticated()).Returns(tokenIsAuthenticated);
+		A.CallTo(() => _authorizationService.AuthorizeAsync(
+			A<ClaimsPrincipal>.Ignored,
+			A<string>.Ignored,
+			A<IAuthorizationRequirement[]>.Ignored))
+			.Invokes(call => seen = call.GetArgument<ClaimsPrincipal>(0))
+			.Returns(Excalibur.Dispatch.AuthorizationResult.Failed("stop here"));
+
+		DispatchRequestDelegate next = (_, _, _) => ValueTask.FromResult(A.Fake<IMessageResult>());
+		_ = await _sut.InvokeAsync(new TestAuthorizableMessage(), FakeContext(), next, CancellationToken.None);
+
+		seen.ShouldNotBeNull();
+		seen.Identity!.IsAuthenticated.ShouldBe(tokenIsAuthenticated);
 	}
 
 	[Fact]

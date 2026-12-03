@@ -65,7 +65,11 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 	private static readonly CompositeFormat KeyStatusNotAllowedForEncryptionFormat =
 		CompositeFormat.Parse(Resources.AesGcmEncryptionProvider_KeyStatusNotAllowedForEncryption);
 
+	private static readonly CompositeFormat KeyHandleSubstitutedFormat =
+		CompositeFormat.Parse(Resources.AesGcmEncryptionProvider_KeyHandleSubstituted);
+
 	private readonly IKeyManagementProvider _keyManagement;
+	private readonly TimeProvider _timeProvider;
 	private readonly IKeyMaterialProvider? _keyMaterial;
 	private readonly IKeyWrappingProvider? _keyWrapping;
 	private readonly ILogger<AesGcmEncryptionProvider> _logger;
@@ -82,13 +86,16 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 	/// <param name="fipsDetector">
 	/// Optional FIPS detector used to answer <see cref="ValidateFipsComplianceAsync" />. When omitted the
 	/// provider uses the default detector, which inspects the host operating system.
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	/// </param>
 	public AesGcmEncryptionProvider(
 		IKeyManagementProvider keyManagement,
 		ILogger<AesGcmEncryptionProvider> logger,
 		AesGcmEncryptionOptions? options = null,
-		IFipsDetector? fipsDetector = null)
+		IFipsDetector? fipsDetector = null,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options ?? new AesGcmEncryptionOptions();
@@ -154,7 +161,7 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 			};
 		}
 
-		if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value <= DateTimeOffset.UtcNow)
+		if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value <= _timeProvider.GetUtcNow())
 		{
 			throw new EncryptionException(Resources.AesGcmEncryptionProvider_KeyExpired) { ErrorCode = EncryptionErrorCode.KeyExpired };
 		}
@@ -198,7 +205,7 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 				Iv = nonce,
 				AuthTag = tag,
 				WrappedKey = wrappedKey,
-				EncryptedAt = DateTimeOffset.UtcNow,
+				EncryptedAt = _timeProvider.GetUtcNow(),
 				TenantId = context.TenantId,
 
 				// Recorded from the CONTEXT, which is the same source the associated data above was built
@@ -253,8 +260,20 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 			{ ErrorCode = EncryptionErrorCode.InvalidCiphertext };
 		}
 
-		// Get the specific key version used for encryption
-		var keyMetadata = await _keyManagement.GetKeyVersionAsync(
+		// Get the specific key version used for encryption. A wrapped envelope names the exact version that
+		// wrapped its data key, which is unambiguous where the integer number may not be (a provider that derives
+		// the number from an opaque version identifier can give two versions the same one), so that record is
+		// asked first; the number is the fallback for envelopes and providers that do not identify versions so.
+		KeyMetadata? wrappingVersion = null;
+		if (_keyWrapping is not null && encryptedData.WrappedKey is { WrappingKeyId: not null } wrappedKey)
+		{
+			wrappingVersion = await _keyWrapping
+				.GetWrappingKeyVersionAsync(encryptedData.KeyId, wrappedKey, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		var keyMetadata = wrappingVersion
+						  ?? await _keyManagement.GetKeyVersionAsync(
 							  encryptedData.KeyId,
 							  encryptedData.KeyVersion,
 							  cancellationToken).ConfigureAwait(false)
@@ -405,6 +424,33 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 				ErrorCode = EncryptionErrorCode.KeyNotFound
 			};
 		}
+		// THE HANDLE THAT COMES BACK MUST BE THE ONE THAT WAS ASKED FOR. IKeyManagementProvider is a
+		// consumer-implementable contract -- it ships a conformance kit -- and nothing here compared the
+		// requested handle with the returned one, so a provider that substituted a handle wrote an
+		// envelope naming a key the framework will never derive again.
+		//
+		// Why that is worse than it sounds, and why this is fail-closed: erasure derives the key to
+		// destroy from the REQUESTED handle and records the destruction against it, while a later
+		// compliance read looks up the handle the ENVELOPE recorded. If the two differ, the key is
+		// destroyed and the read answers NOT ERASED for a subject whose data is already unrecoverable --
+		// a permanently wrong answer on an auditor-facing path, with no observable at the time of the
+		// substitution. Refusing the encryption is recoverable; a wrong erasure answer is not.
+		//
+		// Only checked when a specific handle was requested. The active-key path legitimately returns
+		// whichever handle is current, so comparing there would refuse every normal encryption.
+		if (!string.IsNullOrEmpty(context.KeyId)
+			&& !string.Equals(keyMetadata.KeyId, context.KeyId, StringComparison.Ordinal))
+		{
+			throw new EncryptionException(
+				string.Format(
+					CultureInfo.InvariantCulture,
+					KeyHandleSubstitutedFormat,
+					keyMetadata.KeyId,
+					context.KeyId))
+			{
+				ErrorCode = EncryptionErrorCode.KeyNotFound
+			};
+		}
 
 		// Verify key is active for encryption
 		if (keyMetadata.Status != KeyStatus.Active)
@@ -425,7 +471,7 @@ public sealed partial class AesGcmEncryptionProvider : IEncryptionProvider, IDis
 		}
 
 		// Check expiration
-		if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value <= DateTimeOffset.UtcNow)
+		if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value <= _timeProvider.GetUtcNow())
 		{
 			throw new EncryptionException(Resources.AesGcmEncryptionProvider_KeyExpired) { ErrorCode = EncryptionErrorCode.KeyExpired };
 		}

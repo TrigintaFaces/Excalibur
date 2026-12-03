@@ -112,7 +112,8 @@ public readonly struct TenantScope : IEquatable<TenantScope>
 	/// so an internal sentinel can never collide with a caller-supplied tenant; or is longer than
 	/// <see cref="Excalibur.Dispatch.TenantId.MaxLength"/> characters, which no shipped provider can store whole — rejected here
 	/// rather than truncated later by a store, where a truncated identifier could collide with another
-	/// tenant's.
+	/// tenant's; or carries leading or trailing whitespace, which is refused rather than trimmed because
+	/// trimming would silently merge the caller's tenant with the one the trimmed form names.
 	/// </exception>
 	public static TenantScope Scoped(string? tenantId)
 	{
@@ -134,6 +135,9 @@ public readonly struct TenantScope : IEquatable<TenantScope>
 				$"Tenant identifier exceeds the maximum length of {Excalibur.Dispatch.TenantId.MaxLength} characters supported by every shipped provider.",
 				nameof(tenantId));
 		}
+
+		// One rule, one definition: a padded identifier is refused, never trimmed.
+		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
 
 		return new TenantScope(tenantId);
 	}
@@ -166,8 +170,8 @@ public readonly struct TenantScope : IEquatable<TenantScope>
 	/// <exception cref="TenantRequiredException"><paramref name="tenantId"/> is null or whitespace.</exception>
 	/// <exception cref="ArgumentException">
 	/// <paramref name="tenantId"/> is longer than <see cref="Excalibur.Dispatch.TenantId.MaxLength"/>
-	/// characters. The sentinel is answered before the conversion, so the reserved-name rejection in
-	/// <see cref="Scoped(string?)"/> is not reachable from here.
+	/// characters, or carries leading or trailing whitespace. The sentinel is answered before the
+	/// conversion, so the reserved-name rejection in <see cref="Scoped(string?)"/> is not reachable from here.
 	/// </exception>
 	internal static TenantScope FromTenantTerm(string? tenantId)
 		=> string.Equals(tenantId, UntenantedSentinel, StringComparison.Ordinal)
@@ -203,9 +207,10 @@ public readonly struct TenantScope : IEquatable<TenantScope>
 	/// </exception>
 	/// <exception cref="ArgumentException">
 	/// <paramref name="tenantContext"/> resolves a tenant longer than
-	/// <see cref="Excalibur.Dispatch.TenantId.MaxLength"/> characters. The ambient holder refuses such an
-	/// id when the scope is established, so this is reachable only from a context that obtained its id
-	/// elsewhere — a custom <see cref="ITenantContext"/> is the usual source.
+	/// <see cref="Excalibur.Dispatch.TenantId.MaxLength"/> characters, or one carrying leading or trailing
+	/// whitespace. The ambient holder refuses such an id when the scope is established, so this is
+	/// reachable only from a context that obtained its id elsewhere — a custom <see cref="ITenantContext"/>
+	/// is the usual source — or from a scope re-established off a row stored before the rule existed.
 	/// </exception>
 	public static TenantScope FromContext(ITenantContext tenantContext)
 	{

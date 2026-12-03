@@ -22,13 +22,13 @@ Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.MaxRetryAttempts.set -> 
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.RetryBaseDelay.get -> System.TimeSpan
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.RetryBaseDelay.set -> void
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.SentinelExporterOptions() -> void
-Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.SharedKey.get -> string!
+Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.SharedKey.get -> string?
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.SharedKey.set -> void
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.TimeGeneratedField.get -> string?
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.TimeGeneratedField.set -> void
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.Timeout.get -> System.TimeSpan
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.Timeout.set -> void
-Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.WorkspaceId.get -> string!
+Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.WorkspaceId.get -> string?
 Excalibur.AuditLogging.Sentinel.SentinelExporterOptions.WorkspaceId.set -> void
 Microsoft.Extensions.DependencyInjection.SentinelServiceCollectionExtensions
 static Microsoft.Extensions.DependencyInjection.SentinelServiceCollectionExtensions.AddSentinelAuditExporter(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.AuditLogging.Sentinel.IAuditLoggingSentinelBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

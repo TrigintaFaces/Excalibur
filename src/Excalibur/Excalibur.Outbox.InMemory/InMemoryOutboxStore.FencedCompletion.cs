@@ -66,6 +66,7 @@ public sealed partial class InMemoryOutboxStore
 
 		lock (_claimLock)
 		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
 			if (fencingToken < _fencingHighWaterMark)
 			{
 				return new ValueTask<OutboxCompletionOutcome>(OutboxCompletionOutcome.FenceRefused);

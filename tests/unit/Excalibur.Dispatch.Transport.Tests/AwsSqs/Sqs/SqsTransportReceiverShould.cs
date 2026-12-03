@@ -145,7 +145,7 @@ public sealed class SqsTransportReceiverShould : IAsyncDisposable
 		A.CallTo(() => _fakeSqs.ChangeMessageVisibilityAsync(
 			A<ChangeMessageVisibilityRequest>.That.Matches(r =>
 				r.ReceiptHandle == "receipt-handle-1" &&
-				r.VisibilityTimeout == 0),
+				r.VisibilityTimeout == 1),
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
 

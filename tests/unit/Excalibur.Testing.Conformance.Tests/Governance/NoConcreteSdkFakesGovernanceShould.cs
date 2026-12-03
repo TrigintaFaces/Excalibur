@@ -254,6 +254,7 @@ public sealed class NoConcreteSdkFakesGovernanceShould
 					"tests/unit/Excalibur.Dispatch.Transport.Tests/GooglePubSub/NamedPublisherCleanupShould.cs",
 			"Azure.Security.KeyVault.Keys.KeyClient" or "Azure.Security.KeyVault.Keys.DeleteKeyOperation" =>
 				file is "tests/unit/Excalibur.Compliance.Tests/Azure/AnAmbiguousAzureVersionNumberIsRefusedShould.cs" or
+					"tests/unit/Excalibur.Compliance.Tests/Azure/AnAzureVersionMintedHereHasAnInjectiveOrdinalShould.cs" or
 					"tests/unit/Excalibur.Compliance.Tests/Azure/AnUndatedAzureKeyReportsNoInstantShould.cs" or
 					"tests/unit/Excalibur.Compliance.Tests/Azure/AzureKeyVaultErasureReachesTerminalShould.cs" or
 					"tests/unit/Excalibur.Compliance.Tests/Azure/AzureKeyVaultProviderShould.cs",

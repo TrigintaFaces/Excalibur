@@ -78,7 +78,8 @@ points at.
 **CI/CD Pipeline:**
 - Multi-platform builds (Ubuntu, Windows, macOS)
 - Unit, integration, and functional tests
-- Requirements traceability validation (RTM)
+<!-- RTM is NOT produced by this pipeline. It was listed here as a pipeline check and as artifact
+     evidence; nothing validates or emits one. An SSP citing it asserts a control that does not exist. -->
 - Security scanning (SAST via CodeQL, secrets via Gitleaks, dependency vulnerabilities). No DAST and no container scanning run in this pipeline.
 - SBOM generation (CycloneDX)
 - Code coverage enforcement (44% regression floor; CI fails below it)
@@ -122,7 +123,9 @@ See [CM-8-SBOM.md](./CM-8-SBOM.md) for detailed implementation.
 - SBOM artifact (CycloneDX JSON — the pipeline generates JSON only; no XML BOM is produced)
 - NuGet packages (hash-verifiable; published with **no author signature** — do not inherit an author-signing control)
 - Docker images (**not scanned by this pipeline** — no container scanning runs here)
-- RTM reports (requirements traceability)
+- A requirements traceability matrix is **yours to produce**. The evidence collector creates an
+  `rtm/` directory and nothing writes to it, so it ships empty — PM-11 cannot be evidenced from
+  this pipeline alone.
 
 ### Evidence Generation
 
@@ -140,7 +143,7 @@ Evidence package generation includes:
 - SBOM generation (component inventory)
 - Dependency vulnerability scanning
 - Security policy enforcement (CRITICAL vulnerabilities block)
-- Requirements traceability validation
+<!-- Removed: no workflow performs requirements traceability validation. -->
 - Code coverage measurement
 
 **Pull Request Gates:**

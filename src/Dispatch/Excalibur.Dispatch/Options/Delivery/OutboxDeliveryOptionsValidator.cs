@@ -43,6 +43,11 @@ internal sealed class OutboxDeliveryOptionsValidator : IValidateOptions<OutboxDe
 			failures.Add($"{nameof(OutboxDeliveryOptions.MaxAttempts)} must be >= 1 (was {options.MaxAttempts}).");
 		}
 
+		if (options.MaxDeliveryCount < 1)
+		{
+			failures.Add($"{nameof(OutboxDeliveryOptions.MaxDeliveryCount)} must be >= 1 (was {options.MaxDeliveryCount}).");
+		}
+
 		// MaxPayloadBytes is null = opt-out (unbounded). When set it must be >= 1: a non-positive maximum
 		// makes the ingress guard reject EVERY payload (length > 0 > max), silently bricking all delivery.
 		if (options.MaxPayloadBytes is int maxPayloadBytes && maxPayloadBytes < 1)

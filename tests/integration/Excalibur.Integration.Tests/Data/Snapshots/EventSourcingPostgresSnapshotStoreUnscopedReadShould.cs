@@ -130,6 +130,42 @@ public sealed class EventSourcingPostgresSnapshotStoreUnscopedReadShould
 		Encoding.UTF8.GetString(loaded.Data.ToArray()).ShouldBe("unscoped-data");
 	}
 
+	// The metadata a snapshot was saved with comes back with it, each value as the primitive its JSON
+	// denotes. Mutant: have the read path return no metadata, drop a key, or hand back the raw JSON
+	// element instead of the primitive -> RED.
+	[Fact]
+	public async Task Read_Back_The_Metadata_A_Snapshot_Was_Saved_With()
+	{
+		await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
+		var aggregateId = Guid.NewGuid().ToString();
+
+		await using var dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+		await EnsureStoreTableAsync(dataSource).ConfigureAwait(false);
+		var store = CreateStore(dataSource, tenantScoped: false);
+
+		await store.SaveSnapshotAsync(
+			new PostgresUnscopedReadSnapshot(
+				Guid.NewGuid().ToString(), aggregateId, AggregateType, 1, DateTimeOffset.UtcNow,
+				Encoding.UTF8.GetBytes("with-metadata"),
+				new Dictionary<string, object>(StringComparer.Ordinal)
+				{
+					["source"] = "import", ["attempt"] = 3, ["sequence"] = 9_000_000_000L, ["ratio"] = 1.5d, ["final"] = true,
+				},
+				null),
+			CancellationToken.None).ConfigureAwait(false);
+
+		var loaded = await store.GetLatestSnapshotAsync(aggregateId, AggregateType, CancellationToken.None).ConfigureAwait(false);
+
+		_ = loaded.ShouldNotBeNull();
+		var metadata = loaded.Metadata.ShouldNotBeNull("a snapshot saved with metadata must read back with it");
+		metadata.Count.ShouldBe(5);
+		metadata["source"].ShouldBe("import");
+		metadata["attempt"].ShouldBe(3);
+		metadata["sequence"].ShouldBe(9_000_000_000L);
+		metadata["ratio"].ShouldBe(1.5d);
+		metadata["final"].ShouldBe(true);
+	}
+
 	/// <summary>
 	/// SAFETY, mirror direction. The empty-string tenant is a key value, not a wildcard.
 	/// </summary>

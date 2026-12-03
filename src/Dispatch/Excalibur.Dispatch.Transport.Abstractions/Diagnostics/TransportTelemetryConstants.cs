@@ -42,19 +42,20 @@ internal static class TransportTelemetryConstants
 	public static class MetricNames
 	{
 		/// <summary>
-		/// Counter: total messages sent successfully.
+		/// OpenTelemetry counter <c>{message}</c>: messages a producer attempted to send; a failed attempt carries
+		/// <c>error.type</c>.
 		/// </summary>
-		public const string MessagesSent = "dispatch.transport.messages.sent";
+		public const string ClientSentMessages = "messaging.client.sent.messages";
 
 		/// <summary>
-		/// Counter: total message send failures.
+		/// OpenTelemetry counter <c>{message}</c>: messages delivered to the consumer, once per delivery.
 		/// </summary>
-		public const string MessagesSendFailed = "dispatch.transport.messages.send_failed";
+		public const string ClientConsumedMessages = "messaging.client.consumed.messages";
 
 		/// <summary>
-		/// Counter: total messages received.
+		/// OpenTelemetry histogram <c>s</c>: duration of processing a delivered message; a failure carries <c>error.type</c>.
 		/// </summary>
-		public const string MessagesReceived = "dispatch.transport.messages.received";
+		public const string ProcessDuration = "messaging.process.duration";
 
 		/// <summary>
 		/// Counter: total messages acknowledged.
@@ -80,16 +81,6 @@ internal static class TransportTelemetryConstants
 		/// Counter: total messages requeued for redelivery.
 		/// </summary>
 		public const string MessagesRequeued = "dispatch.transport.messages.requeued";
-
-		/// <summary>
-		/// Counter: total handler errors during subscriber message processing.
-		/// </summary>
-		public const string HandlerErrors = "dispatch.transport.handler.errors";
-
-		/// <summary>
-		/// Histogram: duration of subscriber handler invocations in milliseconds.
-		/// </summary>
-		public const string HandlerDuration = "dispatch.transport.handler.duration";
 	}
 
 	/// <summary>
@@ -136,17 +127,17 @@ internal static class TransportTelemetryConstants
 
 	/// <summary>
 	/// OpenTelemetry messaging semantic-convention attribute keys and well-known values.
-	/// These keys follow the OTel <c>messaging.*</c> semantic conventions so that producer and
-	/// consumer spans are interoperable with standard tracing backends, independent of the
-	/// framework-specific <see cref="Tags"/> above.
+	/// These keys follow the OTel <c>messaging.*</c> semantic conventions (attribute names as of semantic
+	/// conventions v1.45.0) so that producer and consumer spans are interoperable with standard tracing
+	/// backends, independent of the framework-specific <see cref="Tags"/> above.
 	/// </summary>
 	[SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Logical grouping of telemetry constants")]
 	public static class MessagingConventions
 	{
 		/// <summary>
-		/// The messaging system identifier (e.g. "rabbitmq", "kafka", "gcp_pubsub", "servicebus", "aws_sqs", "aws_sns").
+		/// The messaging system identifier (e.g. "rabbitmq", "kafka", "gcp.pubsub", "azure.servicebus", "aws.sqs", "aws.sns").
 		/// </summary>
-		public const string System = "messaging.system";
+		public const string System = "messaging.system.name";
 
 		/// <summary>
 		/// The message destination name (queue, topic, exchange, or ARN).
@@ -154,9 +145,14 @@ internal static class TransportTelemetryConstants
 		public const string DestinationName = "messaging.destination.name";
 
 		/// <summary>
-		/// The messaging operation being performed (e.g. "publish", "receive", "process").
+		/// The type of messaging operation ("create", "send", "receive", "process" or "settle").
 		/// </summary>
-		public const string Operation = "messaging.operation";
+		public const string Operation = "messaging.operation.type";
+
+		/// <summary>
+		/// The system-specific name of the messaging operation; also the first word of the span name.
+		/// </summary>
+		public const string OperationName = "messaging.operation.name";
 
 		/// <summary>
 		/// The message identifier, when available.
@@ -164,9 +160,14 @@ internal static class TransportTelemetryConstants
 		public const string MessageId = "messaging.message.id";
 
 		/// <summary>
-		/// The <see cref="Operation"/> value for a producer publish.
+		/// The <see cref="Operation"/> value for a producer send.
 		/// </summary>
-		public const string OperationPublish = "publish";
+		public const string OperationSend = "send";
+
+		/// <summary>
+		/// The <see cref="Operation"/> value for a pull-based receive.
+		/// </summary>
+		public const string OperationReceive = "receive";
 
 		/// <summary>
 		/// Well-known <see cref="System"/> values for the built-in transports.
@@ -184,16 +185,22 @@ internal static class TransportTelemetryConstants
 			public const string Pulsar = "pulsar";
 
 			/// <summary>Google Cloud Pub/Sub messaging system.</summary>
-			public const string GooglePubSub = "gcp_pubsub";
+			public const string GooglePubSub = "gcp.pubsub";
 
 			/// <summary>Azure Service Bus messaging system.</summary>
-			public const string AzureServiceBus = "servicebus";
+			public const string AzureServiceBus = "azure.servicebus";
 
 			/// <summary>AWS SQS messaging system.</summary>
-			public const string AwsSqs = "aws_sqs";
+			public const string AwsSqs = "aws.sqs";
 
 			/// <summary>AWS SNS messaging system.</summary>
-			public const string AwsSns = "aws_sns";
+			public const string AwsSns = "aws.sns";
+
+			/// <summary>
+			/// Maps a transport name (e.g. <c>"Kafka"</c>, <c>"AzureServiceBus"</c>) to its <c>messaging.system.name</c>
+			/// value; a transport with no registered value reports its name in lower case.
+			/// </summary>
+			public static string For(string transportName) => Excalibur.Dispatch.Transport.TransportMeter.MessagingSystemFor(transportName);
 		}
 	}
 

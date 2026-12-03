@@ -4,12 +4,12 @@ Excalibur.Jobs.Azure.AzureLogicAppsJobProvider.DeleteJobAsync(string! jobName, S
 Excalibur.Jobs.Azure.AzureLogicAppsJobProvider.ScheduleJobAsync<TJob>(string! jobName, string! cronExpression, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Jobs.Azure.AzureLogicAppsOptions
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.AzureLogicAppsOptions() -> void
-Excalibur.Jobs.Azure.AzureLogicAppsOptions.JobExecutionEndpoint.get -> string!
+Excalibur.Jobs.Azure.AzureLogicAppsOptions.JobExecutionEndpoint.get -> string?
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.JobExecutionEndpoint.set -> void
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.Location.set -> void
-Excalibur.Jobs.Azure.AzureLogicAppsOptions.ResourceGroupName.get -> string!
+Excalibur.Jobs.Azure.AzureLogicAppsOptions.ResourceGroupName.get -> string?
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.ResourceGroupName.set -> void
-Excalibur.Jobs.Azure.AzureLogicAppsOptions.SubscriptionId.get -> string!
+Excalibur.Jobs.Azure.AzureLogicAppsOptions.SubscriptionId.get -> string?
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.SubscriptionId.set -> void
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.Tags.get -> System.Collections.Generic.Dictionary<string!, string!>!
 Excalibur.Jobs.Azure.AzureLogicAppsOptions.Tags.set -> void

@@ -101,7 +101,6 @@ public class MediatRComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -162,7 +161,6 @@ public class MediatRComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -227,7 +225,7 @@ public class MediatRComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch single command handler invocation.
 	/// </summary>
 	[Benchmark(Baseline = true, Description = "Dispatch: Single command handler")]
-	public Task<IMessageResult> Dispatch_SingleCommandHandler()
+	public ValueTask<IMessageResult> Dispatch_SingleCommandHandler()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, command);
@@ -237,7 +235,7 @@ public class MediatRComparisonBenchmarks
 	/// Excalibur.Dispatch strict direct-local profile (explicit no-middleware profile).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Single command strict direct-local")]
-	public Task<IMessageResult> Dispatch_SingleCommand_StrictDirectLocal()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_StrictDirectLocal()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(_directDispatcher, _directContextFactory, command);
@@ -248,7 +246,7 @@ public class MediatRComparisonBenchmarks
 	/// itself when no middleware is registered; there is no consumer-facing API that requests it.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Single command (context-less 2-arg)")]
-	public Task<IMessageResult> Dispatch_SingleCommand_ContextLessOverload()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_ContextLessOverload()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchContextLessAsync(_contextLessDispatcher, command);
@@ -268,7 +266,7 @@ public class MediatRComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch notification to multiple handlers (1 notification → 3 handlers).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Notification to 3 handlers")]
-	public Task<IMessageResult> Dispatch_NotificationMultipleHandlers()
+	public ValueTask<IMessageResult> Dispatch_NotificationMultipleHandlers()
 	{
 		var notification = new TestNotification { Message = "test" };
 		return DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, notification);
@@ -288,7 +286,7 @@ public class MediatRComparisonBenchmarks
 	/// Baseline: Excalibur.Dispatch query with return value.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query with return value")]
-	public Task<IMessageResult> Dispatch_QueryWithReturnValue()
+	public ValueTask<IMessageResult> Dispatch_QueryWithReturnValue()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, query);
@@ -298,7 +296,7 @@ public class MediatRComparisonBenchmarks
 	/// Excalibur.Dispatch query via strict direct-local profile (no middleware, matching command direct-local).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query strict direct-local")]
-	public Task<IMessageResult> Dispatch_QueryWithReturnValue_StrictDirectLocal()
+	public ValueTask<IMessageResult> Dispatch_QueryWithReturnValue_StrictDirectLocal()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchWithFreshContextAsync(_directDispatcher, _directContextFactory, query);
@@ -308,7 +306,7 @@ public class MediatRComparisonBenchmarks
 	/// Excalibur.Dispatch typed query API path (IDispatchAction&lt;TResponse&gt;).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query with return value (typed API)")]
-	public Task<IMessageResult<int>> Dispatch_QueryWithReturnValue_TypedApi()
+	public ValueTask<MessageResult<int>> Dispatch_QueryWithReturnValue_TypedApi()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchWithFreshContextTypedAsync<TestQuery, int>(_dispatcher, _dispatchContextFactory, query);
@@ -319,7 +317,7 @@ public class MediatRComparisonBenchmarks
 	/// itself when no middleware is registered; there is no consumer-facing API that requests it.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query (context-less 2-arg)")]
-	public Task<IMessageResult<int>> Dispatch_QueryWithReturnValue_ContextLessOverload()
+	public ValueTask<MessageResult<int>> Dispatch_QueryWithReturnValue_ContextLessOverload()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchContextLessWithResponseAsync<TestQuery, int>(_contextLessDispatcher, query);
@@ -344,7 +342,7 @@ public class MediatRComparisonBenchmarks
 	/// Stateless handlers are automatically promoted from transient to singleton lifetime.
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Singleton-promoted (context-less 2-arg)")]
-	public Task<IMessageResult> Dispatch_SingleCommand_SingletonPromoted()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_SingletonPromoted()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchContextLessAsync(_singletonContextLessDispatcher, command);
@@ -354,7 +352,7 @@ public class MediatRComparisonBenchmarks
 	/// Excalibur.Dispatch with auto-promoted singleton handlers (query with response).
 	/// </summary>
 	[Benchmark(Description = "Dispatch: Query singleton-promoted")]
-	public Task<IMessageResult<int>> Dispatch_Query_SingletonPromoted()
+	public ValueTask<MessageResult<int>> Dispatch_Query_SingletonPromoted()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchContextLessWithResponseAsync<TestQuery, int>(_singletonContextLessDispatcher, query);
@@ -374,7 +372,7 @@ public class MediatRComparisonBenchmarks
 		for (int i = 0; i < 10; i++)
 		{
 			var command = new TestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, command);
+			tasks[i] = DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -406,7 +404,7 @@ public class MediatRComparisonBenchmarks
 		for (int i = 0; i < 100; i++)
 		{
 			var command = new TestCommand { Value = i };
-			tasks[i] = DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, command);
+			tasks[i] = DispatchWithFreshContextAsync(_dispatcher, _dispatchContextFactory, command).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -458,7 +456,7 @@ public class MediatRComparisonBenchmarks
 	// ~144 B that a competitor arm returning its own library Task never paid. Returning the
 	// dispatcher's own Task preserves the fresh-context-per-invocation behaviour while keeping the
 	// harness frame count at zero for every arm, so the allocation column measures the library.
-	private static Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(
+	private static ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(
 		IDispatcher? dispatcher,
 		IMessageContextFactory? contextFactory,
 		TMessage message)
@@ -467,7 +465,7 @@ public class MediatRComparisonBenchmarks
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage>(dispatcher, contextFactory, message);
 	}
 
-	private static Task<IMessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(
+	private static ValueTask<MessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(
 		IDispatcher? dispatcher,
 		IMessageContextFactory? contextFactory,
 		TMessage message)
@@ -476,7 +474,7 @@ public class MediatRComparisonBenchmarks
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage, TResponse>(dispatcher, contextFactory, message);
 	}
 
-	private static Task<IMessageResult> DispatchContextLessAsync<TMessage>(
+	private static ValueTask<IMessageResult> DispatchContextLessAsync<TMessage>(
 		IDispatcher? dispatcher,
 		TMessage message)
 		where TMessage : IDispatchAction
@@ -485,7 +483,7 @@ public class MediatRComparisonBenchmarks
 		return dispatcher.DispatchAsync(message, CancellationToken.None);
 	}
 
-	private static Task<IMessageResult<TResponse>> DispatchContextLessWithResponseAsync<TMessage, TResponse>(
+	private static ValueTask<MessageResult<TResponse>> DispatchContextLessWithResponseAsync<TMessage, TResponse>(
 		IDispatcher? dispatcher,
 		TMessage message)
 		where TMessage : IDispatchAction<TResponse>
@@ -514,11 +512,11 @@ public record TestCommand : IDispatchAction
 /// </summary>
 public class DispatchTestCommandHandler : IActionHandler<TestCommand>
 {
-	public Task HandleAsync(TestCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TestCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -535,10 +533,10 @@ public record TestNotification : IDispatchEvent
 /// </summary>
 public class DispatchTestNotificationHandler1 : IEventHandler<TestNotification>
 {
-	public Task HandleAsync(TestNotification message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TestNotification message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -547,10 +545,10 @@ public class DispatchTestNotificationHandler1 : IEventHandler<TestNotification>
 /// </summary>
 public class DispatchTestNotificationHandler2 : IEventHandler<TestNotification>
 {
-	public Task HandleAsync(TestNotification message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TestNotification message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -559,10 +557,10 @@ public class DispatchTestNotificationHandler2 : IEventHandler<TestNotification>
 /// </summary>
 public class DispatchTestNotificationHandler3 : IEventHandler<TestNotification>
 {
-	public Task HandleAsync(TestNotification message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TestNotification message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate minimal processing
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -579,11 +577,11 @@ public record TestQuery : IDispatchAction<int>
 /// </summary>
 public class DispatchTestQueryHandler : IActionHandler<TestQuery, int>
 {
-	public Task<int> HandleAsync(TestQuery message, CancellationToken cancellationToken)
+	public ValueTask<int> HandleAsync(TestQuery message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Simulate query processing
 		var result = message.Id * 2;
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }
 

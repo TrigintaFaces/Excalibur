@@ -30,19 +30,24 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullBatchProcessor() =>
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new BatchProcessor<string>(null!, _logger));
+			new BatchProcessor<string>(null!, _logger, new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 	[Fact]
 	public void ThrowArgumentNullExceptionForNullLogger() =>
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new BatchProcessor<string>(_ => ValueTask.CompletedTask, null!));
+			new BatchProcessor<string>(_ => ValueTask.CompletedTask, null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
+
+	[Fact]
+	public void ThrowArgumentNullExceptionForNullMeterFactory() =>
+		_ = Should.Throw<ArgumentNullException>(() =>
+			new BatchProcessor<string>(_ => ValueTask.CompletedTask, _logger, null!));
 
 	[Fact]
 	public void UseDefaultOptionsWhenNotProvided()
 	{
 		var processor = new BatchProcessor<string>(
 			_ => ValueTask.CompletedTask,
-			_logger);
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_disposables.Add(processor);
 
@@ -65,7 +70,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				processedBatches.Add(batch);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -96,7 +101,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				processedBatches.Enqueue(batch.ToArray());
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -137,7 +142,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				}
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -163,7 +168,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref processedItemCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions
 			{
 				MaxBatchSize = 10,
@@ -200,7 +205,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref totalProcessed, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 8, MaxBatchDelay = TimeSpan.FromMilliseconds(100) });
 
 		_disposables.Add(processor);
@@ -220,7 +225,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 	{
 		var processor = new BatchProcessor<string>(
 			_ => ValueTask.CompletedTask,
-			_logger);
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_disposables.Add(processor);
 
@@ -236,7 +241,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 	{
 		var processor = new BatchProcessor<string>(
 			_ => ValueTask.CompletedTask,
-			_logger);
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		Should.NotThrow(() =>
 		{
@@ -262,7 +267,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref processedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -292,7 +297,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				batch.Count.ShouldBeGreaterThan(0);
 				return ValueTask.CompletedTask;
 			},
-			_logger);
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		_disposables.Add(processor);
 
@@ -318,7 +323,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref totalProcessed, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -364,7 +369,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				processedBatches.Enqueue(processedBatch);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -406,7 +411,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 					processedItems.Add(item);
 				}
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -455,7 +460,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref totalProcessed, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -491,7 +496,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref processedCount, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -538,7 +543,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 					await releaseFirstBatch.Task.ConfigureAwait(false);
 				}
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -581,7 +586,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				buffer[0] = 1; // Use the buffer to prevent optimization
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -614,7 +619,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref totalProcessed, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -658,7 +663,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 				_ = Interlocked.Add(ref totalProcessed, batch.Count);
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -714,7 +719,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -787,7 +792,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -827,7 +832,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 
 				return ValueTask.CompletedTask;
 			},
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -859,7 +864,7 @@ public sealed class BatchProcessorShould : IAsyncDisposable
 		// Arrange
 		var processor = new BatchProcessor<string>(
 			_ => ValueTask.CompletedTask,
-			_logger,
+			_logger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			new MicroBatchOptions { MaxBatchSize = 1, MaxBatchDelay = TimeSpan.FromSeconds(1) });
 
 		_disposables.Add(processor);

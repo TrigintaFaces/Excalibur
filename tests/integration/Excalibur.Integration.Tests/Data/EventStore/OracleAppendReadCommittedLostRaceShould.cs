@@ -55,7 +55,6 @@ public sealed class OracleAppendReadCommittedLostRaceShould
 			() => new OracleConnection(_fixture.ConnectionString),
 			Microsoft.Extensions.Logging.Abstractions.NullLogger<OracleEventStore>.Instance,
 			tenantContext: SingleTenantTestContext.Instance,
-			payloadSerializer: null,
 			schema: _fixture.Schema,
 			table: _fixture.TableName);
 

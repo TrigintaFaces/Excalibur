@@ -50,6 +50,13 @@ public sealed class KafkaTransportOptions
 	internal ConfluentSchemaRegistryOptions? SchemaRegistry { get; set; }
 
 	/// <summary>
+	/// Gets or sets the registration that wires the schema registry services, supplied by the annotated
+	/// schema-registry builder extensions so that only a consumer who called one is warned about its
+	/// reflection-based serialization.
+	/// </summary>
+	internal Action<Microsoft.Extensions.DependencyInjection.IServiceCollection, string, ConfluentSchemaRegistryOptions>? SchemaRegistryRegistration { get; set; }
+
+	/// <summary>
 	/// Gets or sets the producer configuration options.
 	/// </summary>
 	internal KafkaProducerOptions? ProducerOptions { get; set; }

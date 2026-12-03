@@ -1,5 +1,4 @@
 #nullable enable
-Excalibur.Saga.Postgres.DependencyInjection.SagaBuilderPostgresExtensions
 Excalibur.Saga.Postgres.IPostgresSagaBuilder
 Excalibur.Saga.Postgres.IPostgresSagaBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Saga.Postgres.IPostgresSagaBuilder!
 Excalibur.Saga.Postgres.IPostgresSagaBuilder.ConnectionString(string! connectionString) -> Excalibur.Saga.Postgres.IPostgresSagaBuilder!
@@ -21,6 +20,10 @@ Excalibur.Saga.Postgres.PostgresSagaOptions.Schema.get -> string!
 Excalibur.Saga.Postgres.PostgresSagaOptions.Schema.set -> void
 Excalibur.Saga.Postgres.PostgresSagaOptions.TableName.get -> string!
 Excalibur.Saga.Postgres.PostgresSagaOptions.TableName.set -> void
+Excalibur.Saga.Postgres.PostgresSagaOptions.TimeoutLeaseSeconds.get -> int
+Excalibur.Saga.Postgres.PostgresSagaOptions.TimeoutLeaseSeconds.set -> void
+Excalibur.Saga.Postgres.PostgresSagaOptions.TimeoutTableName.get -> string!
+Excalibur.Saga.Postgres.PostgresSagaOptions.TimeoutTableName.set -> void
 Excalibur.Saga.Postgres.PostgresSagaOptions.Validate() -> void
 Excalibur.Saga.Postgres.PostgresSagaStore
 Excalibur.Saga.Postgres.PostgresSagaStore.GetAllTenantsStatisticsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.Messaging.SagaStoreStatistics!>
@@ -36,6 +39,7 @@ Excalibur.Saga.Postgres.PostgresSagaStore.SaveAsync<TSagaState>(TSagaState! saga
 Excalibur.Saga.Postgres.SaveSagaRequest<TSagaState>
 Excalibur.Saga.Postgres.SaveSagaRequest<TSagaState>.SaveSagaRequest(TSagaState! sagaState, Excalibur.Saga.Postgres.PostgresSagaOptions! options, Excalibur.Dispatch.Serialization.DispatchJsonSerializer! serializer, Excalibur.Dispatch.TenantScope scope, System.Threading.CancellationToken cancellationToken) -> void
 Microsoft.Extensions.DependencyInjection.PostgresSagaExtensions
-static Excalibur.Saga.Postgres.DependencyInjection.SagaBuilderPostgresExtensions.UsePostgres(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.Postgres.IPostgresSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!
+Microsoft.Extensions.DependencyInjection.SagaBuilderPostgresExtensions
 static Microsoft.Extensions.DependencyInjection.PostgresSagaExtensions.AddPostgresSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Saga.Postgres.PostgresSagaOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.PostgresSagaExtensions.AddPostgresSagaStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Func<Npgsql.NpgsqlConnection!>!>! connectionFactoryProvider, System.Action<Excalibur.Saga.Postgres.PostgresSagaOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.SagaBuilderPostgresExtensions.UsePostgres(this Excalibur.Saga.DependencyInjection.ISagaBuilder! builder, System.Action<Excalibur.Saga.Postgres.IPostgresSagaBuilder!>! configure) -> Excalibur.Saga.DependencyInjection.ISagaBuilder!

@@ -25,7 +25,7 @@ public sealed class OpenSearchExporterOptions
 	/// Example: "https://my-cluster.os.example.com:9200"
 	/// </remarks>
 	[Required]
-	public required string OpenSearchUrl { get; set; }
+	public string? OpenSearchUrl { get; set; }
 
 	/// <summary>
 	/// Gets or sets the cluster node URLs for multi-node OpenSearch deployments.

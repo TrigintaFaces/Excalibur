@@ -7,6 +7,7 @@
     <PackageTags>excalibur;eventsourcing;dynamodb;aws;cqrs;ddd</PackageTags>
     <!-- AOT: NOT compatible. AWSSDK.DynamoDBv2 uses reflection for event document serialization. -->
     <IsAotCompatible>false</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />
@@ -27,6 +28,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.DynamoDb.Tests" />
     <InternalsVisibleTo Include="Excalibur.Integration.Tests" />
+    <InternalsVisibleTo Include="Excalibur.EventSourcing.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 </Project>

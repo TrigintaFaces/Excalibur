@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Excalibur.Outbox.Tests.SqlServer.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="ISqlServerOutboxBuilder"/> fluent API.
+/// Unit tests for <see cref="SqlServerOutboxBuilder"/> fluent API.
 /// </summary>
 /// <remarks>
 /// These tests validate the ADR-098 Microsoft-style fluent builder pattern implementation
@@ -45,7 +45,7 @@ public sealed class SqlServerOutboxBuilderShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() =>
 			services.AddExcaliburOutbox(builder =>
 			{
-				_ = builder.UseSqlServer((Action<ISqlServerOutboxBuilder>)null!);
+				_ = builder.UseSqlServer((Action<SqlServerOutboxBuilder>)null!);
 			}));
 	}
 

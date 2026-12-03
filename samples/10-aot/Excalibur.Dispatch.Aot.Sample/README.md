@@ -2,6 +2,10 @@
 
 This sample demonstrates **Native AOT compilation** with Dispatch source generators for handler discovery, invocation and JSON serialization, without runtime code generation.
 
+Event sourcing registers both generated JSON metadata and event-name mappings with `AddEventTypes<T>()`.
+Demo 9 resolves stored names and deserializes stored bytes before replaying the account; it does not reuse
+the original event objects. Hosts reject an empty built-in event-name registry during startup.
+
 ## Prerequisites
 
 - .NET 10 SDK or later
@@ -50,6 +54,17 @@ serializer and System.Text.Json codec with `AppJsonSerializerContext` metadata, 
 `StageMessageAsync` rows. There is no hand-written store, altered lease/retention policy, external broker,
 or reflection-based fallback. The recording adapter only observes actual decoded payloads and simulates
 an externally accepted send or an explicit send failure.
+
+A separate control resolves the public `IOutboxWriter` from `AddDispatch()` and invokes it inside
+`OutboxStagingMiddleware`. It reads the actual stored row and checks that both the type column and
+header preserve `MessageName`, then restores the exact payload using generated JSON metadata.
+This exercises deferred middleware staging; it does not establish atomicity with business data or
+certify SQL persistence. Native publish diagnostics remain part of the acceptance evidence.
+The writer calls use no AOT suppression. The control also verifies that writes remain buffered until
+downstream completion, preserves a scheduled timestamp through the real store, and excludes the future
+row from immediate delivery. An external sample writer implements the public optional
+`IScheduledOutboxWriter` capability and receives the exact message, destination, timestamp and token.
+Custom implementations remain responsible for their own AOT compatibility.
 
 A real higher-token store claim advances its in-process high-water while the original batch remains
 leased. The old completion then returns a real FenceRefused. Recreated scoped publishers and custom gate
@@ -220,19 +235,19 @@ assemblies at run time:
 services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
 ```
 
-**Generated output:** `obj/GeneratedFiles/.../PrecompiledHandlerRegistry.g.cs`,
-`PrecompiledHandlerMetadata.g.cs`, `GeneratedHandlerRegistrationExtensions.g.cs`,
+**Generated output:** `obj/GeneratedFiles/.../GeneratedHandlerRegistrationExtensions.g.cs`,
 `GeneratedHandlerActivatorRegistrations.g.cs`, `PrecompiledDirectActionDispatch.g.cs`
 
-`PrecompiledDirectActionDispatch.g.cs` is what removes reflection from handler *creation*: for each
-discovered action type it resolves the handler with a closed-generic `GetRequiredService<T>()` call,
-so those messages never go through a handler activator.
+`PrecompiledDirectActionDispatch.g.cs` registers a closed, typed invoker for every discovered
+(message, handler) pair at module load. The dispatcher builds each discovered handler's plan from that
+invoker, so under Native AOT those messages reach their handler through a typed call rather than the
+untyped `IHandlerInvoker` path, with no runtime code generation.
 
-### 2. Handler activation for anything direct dispatch does not cover
+### 2. Handler activation
 
-Messages outside the generated direct-dispatch table fall back to `IHandlerActivator`. The activator
-Dispatch registers by default compiles expressions, which Native AOT does not allow, so it throws
-rather than guessing. Register the AOT activator to close that fallback:
+The typed plan still creates the handler through `IHandlerActivator`.
+`AddDispatch` selects `AotHandlerActivator` automatically when dynamic code is unavailable.
+To select it explicitly, including when testing the same activation path under the JIT:
 
 ```csharp
 using Excalibur.Dispatch.Delivery.Handlers;
@@ -241,10 +256,11 @@ using Excalibur.Dispatch.Delivery.Handlers;
 services.AddSingleton<IHandlerActivator, AotHandlerActivator>();
 ```
 
-`AotHandlerActivator` resolves the handler from the container and applies the message context
-through `IMessageContextAware`. It reflects over no handler member, so a handler reached this way
-must implement `IMessageContextAware` to receive the context — property-injected context is not
-available under Native AOT.
+`AotHandlerActivator` resolves the handler from the container. Context binding prefers
+`IMessageContextAware`, then a generated or explicitly registered context setter, then cached
+metadata for a writable `IMessageContext` property. The property fallback works under Native AOT
+when activation metadata is preserved, including through the typed handler registration helpers.
+It requires no runtime code generation. See the context-binding example above for all three paths.
 
 ### 3. HandlerInvokerSourceGenerator
 
@@ -252,19 +268,7 @@ Emits typed invokers so a dispatched message reaches its handler without a refle
 
 **Generated output:** `obj/GeneratedFiles/.../HandlerInvokerRegistry.g.cs`
 
-### 4. StaticPipelineGenerator
-
-For supported call sites, forwards to the selected dispatcher overload while preserving its task, exceptions and cancellation. Middleware composition and execution remain runtime responsibilities:
-
-**Generated output:** `obj/GeneratedFiles/.../StaticPipelines.g.cs`
-
-### 5. MiddlewareInvokerInterceptorGenerator (C# 12 interceptors)
-
-Intercepts middleware invocation for compile-time resolution:
-
-**Generated output:** `obj/GeneratedFiles/.../MiddlewareInvokers.g.cs`
-
-### 6. MessageResultExtractorGenerator
+### 4. MessageResultExtractorGenerator
 
 Registers a factory for every discovered result type, so dispatch results are constructed without
 `MakeGenericType`:
@@ -462,3 +466,9 @@ all framework packages. Existing warning baselines remain visible in the publish
 ## Native saga correlation smoke
 
 After an official native publish, run the exact native executable with `--saga-correlation-smoke`. This bounded, infrastructure-free control requires actual NativeAOT and reflection JSON disabled, checks framed UUIDv8 golden values, literal delimiter separation and stable typed generic/array scopes. Running the managed DLL is refused; this arm does not certify all saga persistence or compensation paths.
+
+The same mode exercises the public `CorrelateBy` extension with a preceding keyed registry,
+two unkeyed declarations and distinct business keys. It verifies that the unkeyed registry
+resolves both declarations while the keyed registry remains separate. A small `ISagaBuilder`
+adapter supplies the service collection: this does not call `AddSagas`, whose hosting overload
+currently declares trimming and dynamic-code requirements, or execute a saga coordinator.

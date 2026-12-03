@@ -22,6 +22,7 @@ Excalibur uses a specific naming convention for applying events in event-sourced
 Excalibur uses the **RaiseEvent/Apply** pattern:
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }
@@ -222,6 +223,7 @@ Here's a complete aggregate showing all aspects of the pattern:
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 
+[MessageName("ShoppingCart")]
 public class ShoppingCart : AggregateRoot<Guid>
 {
     private readonly List<CartItem> _items = new();

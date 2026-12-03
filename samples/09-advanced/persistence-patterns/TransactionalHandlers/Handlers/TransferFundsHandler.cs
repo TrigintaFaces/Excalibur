@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Data;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Data.SqlClient;
@@ -34,7 +35,7 @@ public sealed class TransferFundsHandler : IActionHandler<TransferFunds>
 		_connectionFactory = connectionFactory;
 	}
 
-	public async Task HandleAsync(TransferFunds command, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(TransferFunds command, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Both operations use connections from the factory.
 		// TransactionMiddleware has already started a TransactionScope,

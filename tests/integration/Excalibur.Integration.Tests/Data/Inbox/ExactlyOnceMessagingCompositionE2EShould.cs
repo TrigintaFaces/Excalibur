@@ -94,6 +94,13 @@ public sealed class ExactlyOnceMessagingCompositionE2EShould : IAsyncLifetime
 	{
 		await using var provider = BuildComposedProvider();
 
+		// What a host runs before it starts anything: every start-up guard the composition registers, including
+		// the transactional guarantee-boundary check, must accept the SQL Server stores.
+		provider.GetRequiredService<Microsoft.Extensions.Options.IStartupValidator>().Validate();
+
+		// The outbox half of the composition must be a store the container can actually produce.
+		_ = provider.GetRequiredKeyedService<IOutboxStore>("default").ShouldBeOfType<SqlServerOutboxStore>();
+
 		// Resolve the inbox THROUGH the composed registration (keyed "default", the seam AddInbox wires).
 		var inbox = provider.GetRequiredKeyedService<IInboxStore>("default");
 
@@ -156,26 +163,85 @@ public sealed class ExactlyOnceMessagingCompositionE2EShould : IAsyncLifetime
 			"the handler effect must be applied exactly once end-to-end under duplicate submit and consumer crash");
 	}
 
-	private ServiceProvider BuildComposedProvider()
+	/// <summary>
+	/// END TO END, through the composed pipeline: a message is dispatched and handled, the process is replaced
+	/// (a new container, so nothing held in memory survives; the same SQL Server inbox), and the same message is
+	/// delivered again. The handler does not run a second time and the redelivery is reported as a suppressed
+	/// duplicate. RED input: the inbox middleware not given the durable store start-up validated, so that it
+	/// deduplicates in process memory and forgets the message with the process.
+	/// </summary>
+	[Fact]
+	public async Task RedeliveryAfterAProcessRestart_ThroughTheComposedPipeline_DoesNotRunTheHandlerAgain()
+	{
+		var counter = new RestartSurvivingCounter();
+		var messageId = $"e2e-{Guid.NewGuid():N}";
+		var dispositions = new List<string>();
+
+		for (var process = 0; process < 2; process++)
+		{
+			await using var provider = BuildComposedProvider(services =>
+			{
+				_ = services.AddSingleton(counter);
+				_ = services.AddScoped<IActionHandler<RecordPayment>, RecordPaymentHandler>();
+			});
+			provider.GetRequiredService<Microsoft.Extensions.Options.IStartupValidator>().Validate();
+
+			await using var scope = provider.CreateAsyncScope();
+			var message = new RecordPayment("p-1");
+			var context = new Excalibur.Dispatch.Messaging.MessageContext(message, scope.ServiceProvider) { MessageId = messageId };
+			var result = await scope.ServiceProvider.GetRequiredService<IDispatcher>()
+				.DispatchAsync(message, context, CancellationToken.None).ConfigureAwait(false);
+			dispositions.Add($"{(result.Succeeded ? "ok" : "failed:" + result.ErrorMessage)}/{result.Disposition}");
+		}
+
+		$"{counter.Handled} [{string.Join(", ", dispositions)}]".ShouldBe("1 [ok/Handled, ok/SuppressedAsDuplicate]");
+	}
+
+	private sealed class RestartSurvivingCounter
+	{
+		private int _handled;
+
+		public int Handled => Volatile.Read(ref _handled);
+
+		public void Record() => Interlocked.Increment(ref _handled);
+	}
+
+	private sealed record RecordPayment(string PaymentId) : IDispatchAction;
+
+	private sealed class RecordPaymentHandler(RestartSurvivingCounter counter) : IActionHandler<RecordPayment>
+	{
+		public ValueTask HandleAsync(RecordPayment action, IMessageContext context, CancellationToken cancellationToken)
+		{
+			counter.Record();
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	private ServiceProvider BuildComposedProvider(Action<IServiceCollection>? configure = null)
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		configure?.Invoke(services);
 
-		// Turnkey composition under test: AddOutbox + AddInbox + dedup behind one call.
-		_ = services.AddExactlyOnceMessaging<SqlServerOutboxStore, SqlServerInboxStore>(options =>
-			options.RequireTransactionalExactlyOnce = true);
-
-		// Provider-specific store options the composed store constructors bind (the outbox side is part of
-		// the composition; only the inbox is resolved by this E2E).
-		_ = services.Configure<SqlServerInboxOptions>(options =>
+		// The supported composition: each store is registered by its provider, and the turnkey call composes
+		// exactly-once over whatever is registered. The SQL Server outbox store has no public constructor, so
+		// it cannot be handed to the container as a type argument.
+		_ = services.AddSqlServerOutboxStore(options =>
+			options.ConnectionString = _fixture.ConnectionString);
+		_ = services.AddSqlServerInboxStore(options =>
 		{
 			// The dedicated single-tenant database; schema/table are the shipped script's own names.
 			options.ConnectionString = _inboxConnectionString;
 			options.SchemaName = "dbo";
 			options.TableName = "inbox_messages";
 		});
-		_ = services.Configure<SqlServerOutboxOptions>(options =>
-			options.ConnectionString = _fixture.ConnectionString);
+
+		// The inbox middleware is what asks the store for the transactional path; requiring the guarantee
+		// without it in the pipeline is refused at start-up.
+		_ = services.AddDispatch(static dispatch => _ = dispatch.UseInbox());
+
+		_ = services.AddExactlyOnceMessaging(options =>
+			options.RequireTransactionalExactlyOnce = true);
 
 		return services.BuildServiceProvider();
 	}

@@ -275,6 +275,25 @@ If you're looking for a sample that used to live at `09-advanced/<Something>/`, 
 | `11-aot/*` | `10-aot/*` |
 | `12-vertical-slice-api/HealthcareApi/` | `11-real-world/HealthcareApi/` |
 
+## Licence — these samples are Apache-2.0, and the framework is not
+
+**Everything in this directory is licensed under Apache-2.0** ([LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)),
+which is a different and more permissive licence than the framework itself. Every source file here
+carries `SPDX-License-Identifier: Apache-2.0`.
+
+The reason is the whole purpose of the directory: **samples are meant to be copied.** Reading one and
+pasting it into your own application is the intended use, so the code you copy has to be licensed in a
+way that lets you do it — including in a closed-source or commercial product, with no obligation to
+publish your own source.
+
+What this does **not** change: the framework packages you reference from a sample are governed by the
+repository's own licence, which is a separate and more restrictive set of terms. See
+[LICENSE](../LICENSE) at the repository root. Copying a sample file gives you Apache-2.0 rights **to
+that file**, not to the framework it calls.
+
+If you find a file in this directory that declares anything other than Apache-2.0, that is a defect —
+please report it rather than working around it.
+
 ## Related Documentation
 
 - [Framework Documentation](../docs-site/docs/) — Consumer-facing package docs

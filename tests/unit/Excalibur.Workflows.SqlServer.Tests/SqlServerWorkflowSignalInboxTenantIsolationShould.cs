@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Dapper;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
 using Excalibur.Dispatch;
 
 using Shouldly;
@@ -43,6 +48,7 @@ namespace Excalibur.Workflows.SqlServer.Tests;
 [Trait("Category", "Integration")]
 [Trait("Component", "Core")]
 [Trait("Database", "SqlServer")]
+[Trait("Pattern", "Integration")]
 public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
 {
     private const string SignalName = "OrderApproved";
@@ -57,8 +63,10 @@ public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
     /// <c>(instanceId, signalId)</c>. LIVENESS, same test: B's signal is genuinely readable afterwards, so
     /// the fix is not "return true and drop it".
     /// </summary>
-    [Fact]
-    public async Task AdmitTwoTenantsSignalsThatShareAnInstanceAndSignalId()
+    [Theory]
+    [InlineData("tenant-a", "tenant-b")]
+    [InlineData("tenant", "Tenant")]
+    public async Task AdmitTwoTenantsSignalsThatShareAnInstanceAndSignalId(string? firstTenant, string? secondTenant)
     {
         var ct = TestContext.Current.CancellationToken;
         await EnsureReadyAsync().ConfigureAwait(false);
@@ -66,8 +74,8 @@ public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
         var instanceId = $"inst-{Guid.NewGuid():N}";
         const string SignalId = "signal-shared";
 
-        var tenantA = InboxFor("tenant-a");
-        var tenantB = InboxFor("tenant-b");
+        var tenantA = InboxFor(firstTenant);
+        var tenantB = InboxFor(secondTenant);
 
         var admittedForA = await tenantA.TryEnqueueAsync(instanceId, SignalId, SignalName, "{\"n\":1}", ct)
             .ConfigureAwait(false);
@@ -84,6 +92,51 @@ public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
         var drainedByB = await tenantB.DrainAsync(instanceId, ct).ConfigureAwait(false);
         drainedByB.Count.ShouldBe(1, "tenant B must be able to drain the signal it just admitted");
         drainedByB[0].PayloadJson.ShouldBe("{\"n\":2}", "tenant B must drain its own payload, not tenant A's");
+        (await tenantA.DrainAsync(instanceId, ct)).ShouldHaveSingleItem().PayloadJson.ShouldBe("{\"n\":1}");
+        (await InboxFor(secondTenant).TryEnqueueAsync(instanceId, SignalId, SignalName, null, ct))
+            .ShouldBeFalse("fresh instances must retain deduplication for the exact tenant");
+    }
+
+    /// <summary>
+    /// SAFETY: a stored row whose tenant differs from the caller's only by trailing whitespace is another
+    /// partition. A padded identifier cannot be authored any more, so the padded row is planted with raw SQL,
+    /// in both orders. LIVENESS, same test: the unpadded tenant still admits, drains and deduplicates its own.
+    /// </summary>
+    [Theory]
+    [InlineData("tenant", "tenant ", false)]
+    [InlineData("tenant", "tenant ", true)]
+    [InlineData(null, "__untenanted__ ", false)]
+    [InlineData(null, "__untenanted__ ", true)]
+    public async Task KeepAStoredPaddedTenantsSignalApartFromTheUnpaddedTenants(
+        string? liveTenant, string storedPaddedTenant, bool storedFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await EnsureReadyAsync().ConfigureAwait(false);
+
+        var instanceId = $"inst-{Guid.NewGuid():N}";
+        const string SignalId = "signal-shared";
+        var live = InboxFor(liveTenant);
+
+        if (storedFirst)
+        {
+            await PlantStoredSignalAsync(Qualified(_fixture.TableName), storedPaddedTenant, instanceId, SignalId, "{\"n\":1}");
+        }
+
+        (await live.TryEnqueueAsync(instanceId, SignalId, SignalName, "{\"n\":2}", ct).ConfigureAwait(false))
+            .ShouldBeTrue("the stored padded row belongs to another partition and must not suppress this admission");
+
+        if (!storedFirst)
+        {
+            // The admission key itself must tell the two apart: a unique violation here is the defect.
+            await PlantStoredSignalAsync(Qualified(_fixture.TableName), storedPaddedTenant, instanceId, SignalId, "{\"n\":1}");
+        }
+
+        (await live.DrainAsync(instanceId, ct).ConfigureAwait(false))
+            .ShouldHaveSingleItem().PayloadJson.ShouldBe("{\"n\":2}", "the drain must not merge the padded partition's row");
+        (await StoredPayloadsAsync(Qualified(_fixture.TableName), storedPaddedTenant, instanceId))
+            .ShouldHaveSingleItem().ShouldBe("{\"n\":1}", "the padded row must still be there, unmodified");
+        (await InboxFor(liveTenant).TryEnqueueAsync(instanceId, SignalId, SignalName, null, ct))
+            .ShouldBeFalse("fresh instances must retain deduplication for the exact tenant");
     }
 
     /// <summary>
@@ -193,6 +246,204 @@ public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
             .ShouldBeEmpty("the untenanted partition must not be visible to a scoped tenant");
     }
 
+    [Theory]
+    [InlineData("superset")]
+    [InlineData("filtered")]
+    [InlineData("included")]
+    [InlineData("disabled")]
+    [InlineData("ignored")]
+    [InlineData("fake-length")]
+    [InlineData("old-key")]
+    public async Task RejectMalformedSchemaAtStartupAndDirectOperations(string defect)
+    {
+        await EnsureReadyAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var table = $"signal_schema_{Guid.NewGuid():N}";
+        var options = CreateOptions();
+        options.TableName = table;
+        await using var connection = _fixture.CreateConnection();
+        await connection.OpenAsync(ct);
+        var length = defect == "fake-length" ? "LEN(TenantId)" : "DATALENGTH(TenantId)";
+        var keys = defect switch
+        {
+            "superset" => "TenantId, TenantIdLength, InstanceId, SignalId, Sequence",
+            "included" or "old-key" => "TenantId, InstanceId, SignalId",
+            _ => "TenantId, TenantIdLength, InstanceId, SignalId"
+        };
+        var suffix = defect switch
+        {
+            "filtered" => "WHERE PayloadJson IS NOT NULL",
+            "included" => "INCLUDE (TenantIdLength)",
+            "ignored" => "WITH (IGNORE_DUP_KEY = ON)",
+            _ => ""
+        };
+        try
+        {
+            await connection.ExecuteAsync($"""
+                CREATE TABLE [dbo].[{table}] (
+                    Sequence BIGINT IDENTITY NOT NULL PRIMARY KEY,
+                    TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+                    TenantIdLength AS {length} PERSISTED NOT NULL,
+                    InstanceId NVARCHAR(200) NOT NULL, SignalId NVARCHAR(200) NOT NULL,
+                    SignalName NVARCHAR(200) NOT NULL, PayloadJson NVARCHAR(MAX) NULL);
+                CREATE UNIQUE INDEX AdmissionKey ON [dbo].[{table}] ({keys}) {suffix};
+                """);
+            if (defect == "disabled")
+            {
+                await connection.ExecuteAsync($"ALTER INDEX AdmissionKey ON [dbo].[{table}] DISABLE;");
+            }
+            var inbox = new SqlServerWorkflowSignalInbox(_fixture.CreateConnection, options, new FixedTenantContext("tenant"));
+            await Should.ThrowAsync<InvalidOperationException>(async () =>
+                await inbox.TryEnqueueAsync("instance", "signal", SignalName, null, ct));
+            await Should.ThrowAsync<InvalidOperationException>(async () => await inbox.DrainAsync("instance", ct));
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSqlServerWorkflowSignalInbox(config =>
+            {
+                config.ConnectionString = options.ConnectionString;
+                config.TableName = table;
+            });
+            await using var provider = services.BuildServiceProvider();
+            var guard = provider.GetServices<IHostedService>().Single();
+            await Should.ThrowAsync<InvalidOperationException>(() => guard.StartAsync(ct));
+            (await connection.ExecuteScalarAsync<int>($"SELECT COUNT(*) FROM [dbo].[{table}]")).ShouldBe(0);
+        }
+        finally
+        {
+            await connection.ExecuteAsync($"DROP TABLE IF EXISTS [dbo].[{table}];");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SurfaceUnrelatedUniqueViolationInsteadOfDiscardingAnotherTenantsSignal(bool ignoreDuplicates, bool storedPadded)
+    {
+        await EnsureReadyAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var table = $"signal_legacy_{Guid.NewGuid():N}";
+        var options = CreateOptions();
+        options.TableName = table;
+        await using var connection = _fixture.CreateConnection();
+        await connection.OpenAsync(ct);
+        try
+        {
+            await connection.ExecuteAsync($"""
+                CREATE TABLE [dbo].[{table}] (
+                    Sequence BIGINT IDENTITY NOT NULL PRIMARY KEY,
+                    TenantId NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+                    TenantIdLength AS DATALENGTH(TenantId) PERSISTED NOT NULL,
+                    InstanceId NVARCHAR(200) NOT NULL, SignalId NVARCHAR(200) NOT NULL,
+                    SignalName NVARCHAR(200) NOT NULL, PayloadJson NVARCHAR(MAX) NULL);
+                CREATE UNIQUE INDEX AdmissionKey ON [dbo].[{table}] (TenantId, TenantIdLength, InstanceId, SignalId);
+                CREATE UNIQUE INDEX LegacyKey ON [dbo].[{table}] (InstanceId, SignalId)
+                    WITH (IGNORE_DUP_KEY = {(ignoreDuplicates ? "ON" : "OFF")});
+                """);
+            var first = new SqlServerWorkflowSignalInbox(_fixture.CreateConnection, options, new FixedTenantContext("tenant"));
+            if (storedPadded)
+            {
+                // The row that owns the legacy key is a stored padded tenant's; "tenant" must not read the
+                // violation as its own redelivery merely because SQL equality ignores trailing spaces.
+                await PlantStoredSignalAsync(Qualified(table), "tenant ", "instance", "signal", null);
+                if (ignoreDuplicates)
+                {
+                    await Should.ThrowAsync<InvalidOperationException>(async () =>
+                        await first.TryEnqueueAsync("instance", "signal", SignalName, null, ct));
+                }
+                else
+                {
+                    await Should.ThrowAsync<SqlException>(async () =>
+                        await first.TryEnqueueAsync("instance", "signal", SignalName, null, ct));
+                }
+                (await first.DrainAsync("instance", ct)).ShouldBeEmpty();
+                (await StoredPayloadsAsync(Qualified(table), "tenant ", "instance")).Count.ShouldBe(1);
+                (await connection.ExecuteScalarAsync<int>($"SELECT COUNT(*) FROM [dbo].[{table}]")).ShouldBe(1);
+                return;
+            }
+            var second = new SqlServerWorkflowSignalInbox(_fixture.CreateConnection, options, new FixedTenantContext("Tenant"));
+            (await first.TryEnqueueAsync("instance", "signal", SignalName, null, ct)).ShouldBeTrue();
+            if (ignoreDuplicates)
+            {
+                await Should.ThrowAsync<InvalidOperationException>(async () =>
+                    await second.TryEnqueueAsync("instance", "signal", SignalName, null, ct));
+            }
+            else
+            {
+                await Should.ThrowAsync<SqlException>(async () =>
+                    await second.TryEnqueueAsync("instance", "signal", SignalName, null, ct));
+            }
+            (await second.DrainAsync("instance", ct)).ShouldBeEmpty();
+            if (!ignoreDuplicates)
+            {
+                (await first.TryEnqueueAsync("instance", "signal", SignalName, null, ct)).ShouldBeFalse();
+            }
+            // A previous success must not cache an attestation for a now-invalid destination.
+            await connection.ExecuteAsync($"DROP INDEX AdmissionKey ON [dbo].[{table}];");
+            await Should.ThrowAsync<InvalidOperationException>(async () => await first.DrainAsync("instance", ct));
+        }
+        finally
+        {
+            await connection.ExecuteAsync($"DROP TABLE IF EXISTS [dbo].[{table}];");
+        }
+    }
+
+    [Fact]
+    public async Task AdmitExactlyOneConcurrentDeliveryPerExactTenant()
+    {
+        await EnsureReadyAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var instance = $"concurrent-{Guid.NewGuid():N}";
+        // The padded tenant cannot be authored, so its half of the race is raw inserts of stored rows: the
+        // admission key must admit exactly one of them and exactly one of the unpadded tenant's deliveries.
+        var attempts = Enumerable.Range(0, 16).Select(async index =>
+        {
+            var tenant = index % 2 == 0 ? "concurrent" : "concurrent ";
+            if (index % 2 == 0)
+            {
+                return (Tenant: tenant, Admitted: await InboxFor(tenant).TryEnqueueAsync(instance, "signal", SignalName, tenant, ct));
+            }
+            try
+            {
+                await PlantStoredSignalAsync(Qualified(_fixture.TableName), tenant, instance, "signal", tenant);
+                return (Tenant: tenant, Admitted: true);
+            }
+            catch (SqlException ex) when (ex.Number is 2601 or 2627)
+            {
+                return (Tenant: tenant, Admitted: false);
+            }
+        });
+        var results = await Task.WhenAll(attempts);
+        foreach (var tenant in new[] { "concurrent", "concurrent " })
+        {
+            results.Count(result => result.Tenant == tenant).ShouldBe(8);
+            results.Count(result => result.Tenant == tenant && result.Admitted).ShouldBe(1);
+        }
+        (await InboxFor("concurrent").DrainAsync(instance, ct)).ShouldHaveSingleItem().PayloadJson.ShouldBe("concurrent");
+        (await StoredPayloadsAsync(Qualified(_fixture.TableName), "concurrent ", instance)).ShouldHaveSingleItem().ShouldBe("concurrent ");
+    }
+
+    private string Qualified(string table) => $"[{_fixture.SchemaName}].[{table}]";
+
+    // Writes a row as stored data, bypassing every authoring door (which refuse a padded tenant identifier).
+    private async Task PlantStoredSignalAsync(string qualifiedTable, string storedTenant, string instanceId, string signalId, string? payload)
+    {
+        await using var connection = _fixture.CreateConnection();
+        (await connection.ExecuteAsync(
+            $"INSERT INTO {qualifiedTable} (TenantId, InstanceId, SignalId, SignalName, PayloadJson) VALUES (@storedTenant, @instanceId, @signalId, @SignalName, @payload);",
+            new { storedTenant, instanceId, signalId, SignalName, payload })).ShouldBe(1);
+    }
+
+    // Exact-partition read: SQL equality ignores trailing spaces, so the byte length is part of the predicate.
+    private async Task<IReadOnlyList<string?>> StoredPayloadsAsync(string qualifiedTable, string storedTenant, string instanceId)
+    {
+        await using var connection = _fixture.CreateConnection();
+        return (await connection.QueryAsync<string?>(
+            $"SELECT PayloadJson FROM {qualifiedTable} WHERE TenantId = @storedTenant AND TenantIdLength = DATALENGTH(@storedTenant) AND InstanceId = @instanceId;",
+            new { storedTenant, instanceId })).ToList();
+    }
+
     private async Task EnsureReadyAsync()
     {
         _fixture.DockerAvailable.ShouldBeTrue(
@@ -201,8 +452,9 @@ public sealed class SqlServerWorkflowSignalInboxTenantIsolationShould
         await _fixture.EnsureInitializedAsync().ConfigureAwait(false);
     }
 
-    private SqlServerWorkflowSignalInbox InboxFor(string tenantId) =>
-        new(() => _fixture.CreateConnection(), CreateOptions(), new FixedTenantContext(tenantId));
+    private SqlServerWorkflowSignalInbox InboxFor(string? tenantId) =>
+        new(() => _fixture.CreateConnection(), CreateOptions(),
+            tenantId is null ? new UntenantedContext() : new FixedTenantContext(tenantId));
 
     private SqlServerWorkflowSignalInboxOptions CreateOptions() => new()
     {

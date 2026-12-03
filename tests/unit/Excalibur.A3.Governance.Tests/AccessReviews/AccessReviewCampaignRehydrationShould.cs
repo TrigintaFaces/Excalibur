@@ -82,7 +82,7 @@ public sealed class AccessReviewCampaignRehydrationShould
 			.Returns(new List<StoredEvent> { ToStoredEvent(serializer, otherCreated, otherCampaignId, "AccessReviewCampaign", 0) });
 
 		var repository = new EventSourcedRepository<AccessReviewCampaign>(
-			eventStore, serializer, AccessReviewCampaign.Create, Options.Create(new EventSourcedRepositoryOptions()));
+			eventStore, serializer, AccessReviewCampaign.Create, Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		var result = await repository.GetByIdAsync(campaignId, CancellationToken.None);
 

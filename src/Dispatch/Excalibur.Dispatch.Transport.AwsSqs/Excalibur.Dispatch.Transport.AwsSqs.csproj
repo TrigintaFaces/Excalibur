@@ -33,13 +33,10 @@
   </ItemGroup>
   <ItemGroup>
     <!-- AWS SDK packages -->
-    <PackageReference Include="AWSSDK.CloudWatch" />
     <PackageReference Include="AWSSDK.EventBridge" />
     <PackageReference Include="AWSSDK.Scheduler" />
     <PackageReference Include="AWSSDK.SimpleNotificationService" />
     <PackageReference Include="AWSSDK.SQS" />
-    <PackageReference Include="AWSSDK.DynamoDBv2" />
-    <PackageReference Include="AWSSDK.S3" />
     <!-- Common dependencies -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
@@ -47,11 +44,9 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="CloudNative.CloudEvents" />
-    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
     <PackageReference Include="System.Text.Json" />
     <!-- Advanced features dependencies (conditionally included) -->
     <PackageReference Include="Polly" />
-    <PackageReference Include="StackExchange.Redis" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Dispatch.Transport.AwsSqs.Tests.Unit" />

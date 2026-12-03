@@ -98,7 +98,7 @@ public sealed class ScheduledOccurrenceScopeShould
 			Provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 			var dispatcher = A.Fake<IDispatcher>();
 			A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
-				.ReturnsLazily((IDispatchAction _, IMessageContext context, CancellationToken token) => DispatchAsync(context, token));
+				.ReturnsLazily((IDispatchAction _, IMessageContext context, CancellationToken token) => new ValueTask<IMessageResult>(DispatchAsync(context, token)));
 			var cron = Microsoft.Extensions.Options.Options.Create(new CronScheduleOptions { MaxMissedExecutions = 3 });
 			Service = new ScheduledMessageService(Store, dispatcher, _serializer,
 				new CronScheduler(cron, NullLogger<CronScheduler>.Instance),

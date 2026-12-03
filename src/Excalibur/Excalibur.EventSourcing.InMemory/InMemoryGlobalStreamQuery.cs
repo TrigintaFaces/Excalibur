@@ -52,7 +52,7 @@ internal sealed class InMemoryGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 	}
 
 	/// <inheritdoc />
-	public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -60,12 +60,12 @@ internal sealed class InMemoryGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 		ArgumentNullException.ThrowIfNull(position);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		return new ValueTask<IReadOnlyList<StoredEvent>>(
+		return new ValueTask<IReadOnlyList<PositionedEvent>>(
 			_store.ReadGlobalStream(position.Position, maxCount, eventType: null));
 	}
 
 	/// <inheritdoc />
-	public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -75,7 +75,7 @@ internal sealed class InMemoryGlobalStreamQuery : IGlobalStreamQuery, IProjectio
 		ArgumentNullException.ThrowIfNull(position);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		return new ValueTask<IReadOnlyList<StoredEvent>>(
+		return new ValueTask<IReadOnlyList<PositionedEvent>>(
 			_store.ReadGlobalStream(position.Position, maxCount, eventType));
 	}
 

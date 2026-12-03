@@ -3150,6 +3150,100 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
+	/// SAFETY and LIVENESS: a handler that finishes after its lease was taken over still records the message
+	/// as processed, and the successor's later failure neither clears that mark nor lets a third delivery
+	/// run the handler again.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// The handler's side effects are already done when it returns, whoever holds the lease by then. The
+	/// processed mark records that fact, so it is monotonic and is recorded by whoever finishes; only the
+	/// failure and release paths are confined to the caller's own term. A store that fenced the completion
+	/// by term discarded the success of a holder that outlived its lease; the successor then failed and
+	/// released, the entry became re-admittable, and the next delivery ran the handler a second time.
+	/// </para>
+	/// <para>
+	/// The liveness half is the successor's own term: before the stale holder finishes, a failure presented
+	/// under the stale term must still leave the successor's live claim untouched.
+	/// </para>
+	/// </remarks>
+	public virtual async Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		if (AsLeasedStore(store) is not { } leased)
+		{
+			SkipArm(
+				nameof(LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt),
+				typeof(ILeasedInboxStore),
+				"the store does not implement the optional lease protocol, so no holder can outlive a lease. "
+				+ "Nothing here was verified about a lapsed holder's completion.");
+			AssertLeaseProtocolIsNotAdvertised(store);
+			return;
+		}
+
+		var messageId = GenerateMessageId();
+		var handlerType = GenerateHandlerType();
+		var ct = CancellationToken.None;
+
+		var first = await leased.TryAcquireLeaseAsync(messageId, handlerType, ReclaimableLease, ct).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException(
+				$"The lease path refused message '{messageId}' on a key the store had never seen, so the first delivery never held it.");
+
+		await ExpireLeaseAsync(ReclaimableLease, ct).ConfigureAwait(false);
+
+		LeaseToken? second = null;
+		var elapsed = Excalibur.Dispatch.Diagnostics.ValueStopwatch.StartNew();
+		while (second is null)
+		{
+			second = await leased.TryAcquireLeaseAsync(messageId, handlerType, LiveLease, ct).ConfigureAwait(false);
+			if (second is null)
+			{
+				if (elapsed.Elapsed >= LeaseReclaimDeadline)
+				{
+					throw new TestFixtureAssertionException(
+						$"The lease on message '{messageId}' was never reclaimed within {LeaseReclaimDeadline.TotalSeconds:F0}s, so the takeover this arm needs never happened.");
+				}
+
+				await Task.Delay(ReclaimPollInterval, ct).ConfigureAwait(false);
+			}
+		}
+
+		// Liveness of the fence: the stale holder cannot fail the successor's live claim.
+		if (await leased.FailAsync(messageId, handlerType, first, "conformance: stale holder failed", ct).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				$"A failure presented under the lapsed first term of message '{messageId}' was recorded against the successor's live claim.");
+		}
+
+		// The first delivery's handler finished: its success is recorded although its lease was taken over.
+		if (!await leased.CompleteAsync(messageId, handlerType, first, ct).ConfigureAwait(false)
+			|| !await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				$"Message '{messageId}' for handler '{handlerType}': the first delivery's handler completed after its lease was "
+				+ "taken over, and the store did not record it as processed. Its side effects have happened; a store that "
+				+ "discards the mark lets a later delivery run the handler a second time.");
+		}
+
+		// The successor fails and releases under its own term: that must not clear the processed mark.
+		_ = await leased.FailAsync(messageId, handlerType, second.Value, "conformance: successor failed", ct).ConfigureAwait(false);
+
+		if (!await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException(
+				$"Message '{messageId}' for handler '{handlerType}' was processed and the successor's failure cleared the mark.");
+		}
+
+		if (await leased.TryAcquireLeaseAsync(messageId, handlerType, LiveLease, ct).ConfigureAwait(false) is not null)
+		{
+			throw new TestFixtureAssertionException(
+				$"Message '{messageId}' for handler '{handlerType}' was processed, yet a third delivery was admitted and would run the handler again.");
+		}
+	}
+
+	/// <summary>
 	/// Verifies that a Failed entry is not re-admitted by the claim path.
 	/// </summary>
 	/// <returns>A task representing the arm.</returns>

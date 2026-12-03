@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.Orchestration;
+using Excalibur.Saga.Telemetry;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -163,6 +166,27 @@ public sealed class SagaCompensationShould : UnitTestBase
 			"the stock release must still have been attempted after the card refund threw. Abandoning the "
 			+ "remaining undos on the first failure leaves earlier committed work reversed by nothing, as "
 			+ "collateral from one unreachable downstream service.");
+
+		saga.State.PendingCompensations.ShouldBe(
+			["ChargeCard"],
+			"the state must owe exactly the undo that has not succeeded. Owing nothing abandons the refund "
+			+ "the moment this state is saved; owing both repeats the stock release on the next pass.");
+	}
+
+	[Fact]
+	public async Task KeepAnUndoOwed_WhenItHasNoRegisteredAction()
+	{
+		var saga = NewSaga();
+		await saga.ReserveStockAsync(CancellationToken.None);
+		saga.RecordObligationWithNoAction("StepNobodyRegistered");
+
+		_ = await Should.ThrowAsync<InvalidOperationException>(
+			() => saga.RunCompensationAsync(CancellationToken.None));
+
+		saga.State.PendingCompensations.ShouldBe(
+			["ReserveStock", "StepNobodyRegistered"],
+			"the pass stopped before undoing anything, so everything is still owed and in its original "
+			+ "order. A state that owed nothing here would record committed work as reversed when it was not.");
 	}
 
 
@@ -209,6 +233,107 @@ public sealed class SagaCompensationShould : UnitTestBase
 		new(new CompensatingSagaState { SagaId = Guid.NewGuid() }, _dispatcher, _logger, failUndoOf);
 
 	/// <summary>State for the test saga.</summary>
+	/// <summary>
+	/// The shipped compensated-saga counter must actually increment when compensation runs.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// THE METRIC IS SHIPPED PUBLIC API AND THE METER IS REGISTERED FOR OPENTELEMETRY, so a consumer is
+	/// told to add it to a dashboard — and until this arm existed it had ZERO production callers. A counter
+	/// that is documented, exported and never incremented is worse than an absent one: the dashboard shows
+	/// a flat line, and a flat line reads as "no compensations happened" rather than as "nothing is
+	/// reporting".
+	/// </para>
+	/// <para>
+	/// IT FILTERS ON THE saga_type TAG, and that is not fastidiousness. This assembly runs test collections
+	/// in parallel and a sibling class calls the recorder directly, so an assertion on the bare counter
+	/// total would pass or fail depending on what another test happened to be doing — a flake that
+	/// reproduces only in a full shard run and gets reported against the wrong class. Filtering on this
+	/// test's own saga type makes the measurement this test's alone.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: remove the <c>SagaMetrics.RecordSagaCompensated</c> call from
+	/// <c>SagaBase.CompensateAsync</c>. Every other arm in this class stays green — they assert the undos
+	/// ran, which they still do — and this one fails.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task IncrementTheCompensatedCounter_WhenUndosActuallyRun()
+	{
+		var recorded = new ConcurrentBag<long>();
+		using var listener = ListenForCompensations(recorded);
+
+		var saga = NewSaga();
+		await saga.ReserveStockAsync(CancellationToken.None);
+		await saga.ChargeCardAsync(CancellationToken.None);
+
+		await saga.RunCompensationAsync(CancellationToken.None);
+
+		recorded.Sum().ShouldBe(
+			1,
+			"a saga that ran its undos must increment the compensated counter exactly once. It counts SAGAS "
+			+ "compensated, not actions undone, so two reversed steps are still one compensation — and a "
+			+ "counter that never moves tells an operator no compensation happened rather than that nothing "
+			+ "is reporting.");
+	}
+
+	/// <summary>
+	/// The counter must stay silent for a saga that owed nothing.
+	/// </summary>
+	/// <remarks>
+	/// THE OVER-COUNT SIDE, and it is the half a single positive arm cannot see. Recording unconditionally
+	/// on entry to compensation would satisfy the arm above and inflate the counter for every saga that
+	/// completed cleanly and was asked to compensate anyway — which is a dashboard reporting rollbacks that
+	/// never happened, and an operator investigating an incident that does not exist.
+	/// <para>
+	/// RED-detecting mutant: move the recorder above the early return for an empty obligation set.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task LeaveTheCompensatedCounterUntouched_WhenNoStepOwedAnUndo()
+	{
+		var recorded = new ConcurrentBag<long>();
+		using var listener = ListenForCompensations(recorded);
+
+		var saga = NewSaga();
+
+		await saga.RunCompensationAsync(CancellationToken.None);
+
+		recorded.ShouldBeEmpty(
+			"a saga that committed nothing compensated nothing, so the counter must not move. It is the same "
+			+ "distinction the undo-nothing arm draws, asserted on the telemetry rather than on the state.");
+	}
+
+	// Observes ONLY this test's own saga type, for the parallel-collection reason given above.
+	private static MeterListener ListenForCompensations(ConcurrentBag<long> sink)
+	{
+		var listener = new MeterListener();
+
+		listener.InstrumentPublished = (instrument, l) =>
+		{
+			if (instrument.Meter.Name == SagaMetrics.MeterName
+				&& instrument.Name == "dispatch.saga.compensated_total")
+			{
+				l.EnableMeasurementEvents(instrument);
+			}
+		};
+
+		listener.SetMeasurementEventCallback<long>((_, measurement, tags, _) =>
+		{
+			foreach (var tag in tags)
+			{
+				if (tag.Key == "saga_type" && (tag.Value as string) == nameof(CompensatingSaga))
+				{
+					sink.Add(measurement);
+					return;
+				}
+			}
+		});
+
+		listener.Start();
+		return listener;
+	}
+
 	private sealed class CompensatingSagaState : SagaState
 	{
 	}

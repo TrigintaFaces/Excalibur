@@ -41,10 +41,14 @@ public sealed class ContextValidationOptions
 	public IDictionary<string, FieldValidationRule> FieldValidationRules { get; init; } = new Dictionary<string, FieldValidationRule>(StringComparer.Ordinal);
 
 	/// <summary>
-	/// Gets or sets a value indicating whether to enable detailed diagnostics.
+	/// Gets or sets a value indicating whether each detail of a validation failure is logged.
 	/// </summary>
-	/// <remarks> When enabled, provides detailed information about validation failures. </remarks>
-	/// <value>The current <see cref="EnableDetailedDiagnostics"/> value.</value>
+	/// <remarks>
+	/// A failed validation is always logged once, with the missing and corrupted field names. When this is on,
+	/// every detail the validators recorded is logged as well, one entry per detail. A detail can contain the
+	/// value of the offending field, so turn this off where those values must stay out of the log.
+	/// </remarks>
+	/// <value><see langword="true"/> to log each failure detail; otherwise, <see langword="false"/>. Default is <see langword="true"/>.</value>
 	public bool EnableDetailedDiagnostics { get; set; } = true;
 
 	/// <summary>

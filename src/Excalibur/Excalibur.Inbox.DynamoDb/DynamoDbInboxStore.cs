@@ -31,7 +31,7 @@ namespace Excalibur.Inbox.DynamoDb;
 /// </remarks>
 [SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 	Justification = "Coordinator store that orchestrates inbox persistence, atomic claim, TTL, and table provisioning through the AWS SDK; high coupling is inherent and cannot be reduced without fragmenting cohesive behavior.")]
-public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, IInboxStoreAdmin, IAsyncDisposable, IDisposable
+public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IAsyncDisposable, IDisposable
 {
 	private readonly DynamoDbInboxOptions _options;
 	private readonly ILogger<DynamoDbInboxStore> _logger;
@@ -522,6 +522,182 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// <para>
+	/// One conditional <c>UpdateItem</c>: it admits an absent, <see cref="InboxStatus.Received"/> or
+	/// <see cref="InboxStatus.Failed"/> item, or a <see cref="InboxStatus.Processing"/> item whose recorded
+	/// <c>lease_expires_at</c> is earlier than now. A Processing item with no recorded expiry (a claim taken
+	/// through <see cref="TryClaimAsync(string, string, CancellationToken)"/>) is never admitted.
+	/// </para>
+	/// <para>
+	/// <b>The expiry is compared on the caller's clock.</b> A DynamoDB condition expression has no server
+	/// time function, so "now" and the written expiry are both supplied by the processor issuing the request.
+	/// Two processors whose clocks differ by <c>d</c> can see a lease end up to <c>d</c> early, so keep host
+	/// clock skew well below the processing timeout. Skew moves only the instant of takeover: the term is a
+	/// random token compared for equality, so a holder whose lease was taken can never finalize the
+	/// successor's entry, whatever the clocks say.
+	/// </para>
+	/// </remarks>
+	public async ValueTask<LeaseToken?> TryAcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var now = DateTimeOffset.UtcNow;
+		var token = Guid.NewGuid().ToString("N");
+
+		var request = new UpdateItemRequest
+		{
+			TableName = _options.TableName,
+			Key = CreateKey(messageId, handlerType),
+			UpdateExpression =
+				"SET #status = :processing, lease_expires_at = :expires, lease_token = :token, "
+				+ "message_id_raw = :raw, tenant_id = :tenant, "
+				+ "message_type = if_not_exists(message_type, :empty), payload = if_not_exists(payload, :emptyPayload), "
+				+ "received_at = if_not_exists(received_at, :now), retry_count = if_not_exists(retry_count, :zero)",
+			ConditionExpression =
+				$"attribute_not_exists({_options.PartitionKeyAttribute}) OR #status = :received OR #status = :failed "
+				+ "OR (#status = :processing AND lease_expires_at < :nowMs)",
+			ExpressionAttributeNames = new Dictionary<string, string> { ["#status"] = "status" },
+			ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+			{
+				[":processing"] = new() { N = ((int)InboxStatus.Processing).ToString(CultureInfo.InvariantCulture) },
+				[":received"] = new() { N = ((int)InboxStatus.Received).ToString(CultureInfo.InvariantCulture) },
+				[":failed"] = new() { N = ((int)InboxStatus.Failed).ToString(CultureInfo.InvariantCulture) },
+				[":expires"] = new() { N = (now + leaseDuration).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) },
+				[":nowMs"] = new() { N = now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) },
+				[":token"] = new() { S = token },
+				[":raw"] = new() { S = messageId },
+				[":tenant"] = new() { S = TenantTerm },
+				[":empty"] = new() { S = string.Empty },
+				[":emptyPayload"] = new() { B = new MemoryStream([]) },
+				[":now"] = new() { S = now.ToString("O") },
+				[":zero"] = new() { N = "0" }
+			}
+		};
+
+		try
+		{
+			_ = await _client!.UpdateItemAsync(request, cancellationToken).ConfigureAwait(false);
+			LogFirstProcessor(messageId, handlerType);
+			return new LeaseToken(token);
+		}
+		catch (ConditionalCheckFailedException)
+		{
+			LogDuplicateDetected(messageId, handlerType);
+			return null;
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> CompleteAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var now = DateTimeOffset.UtcNow;
+		var setClause = "SET #status = :processed, processed_at = :processedAt";
+		var request = new UpdateItemRequest
+		{
+			TableName = _options.TableName,
+			Key = CreateKey(messageId, handlerType),
+			// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the
+			// processed mark is recorded by whoever finishes and never undone. Removing the lease token leaves a
+			// successor no term its own failure could match.
+			ConditionExpression = "attribute_exists(#status) AND #status <> :processed",
+			ExpressionAttributeNames = new Dictionary<string, string> { ["#status"] = "status" },
+			ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+			{
+				[":processed"] = new() { N = ((int)InboxStatus.Processed).ToString(CultureInfo.InvariantCulture) },
+				[":processedAt"] = new() { S = now.ToString("O") }
+			}
+		};
+
+		// Terminal now: stamp the per-item TTL so the dedup record is reaped once retention elapses.
+		if (_options.DefaultTtlSeconds > 0)
+		{
+			setClause += ", #ttl = :ttl";
+			request.ExpressionAttributeNames["#ttl"] = _options.TtlAttributeName;
+			request.ExpressionAttributeValues[":ttl"] = new()
+			{
+				N = now.AddSeconds(_options.DefaultTtlSeconds).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)
+			};
+		}
+
+		request.UpdateExpression = setClause + " REMOVE lease_expires_at, lease_token";
+
+		try
+		{
+			_ = await _client!.UpdateItemAsync(request, cancellationToken).ConfigureAwait(false);
+			LogMarkedProcessed(messageId, handlerType);
+			return true;
+		}
+		catch (ConditionalCheckFailedException)
+		{
+			// Already processed by another delivery, or no entry: report whether the mark now stands.
+			return await IsProcessedAsync(messageId, handlerType, cancellationToken).ConfigureAwait(false);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> FailAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+		ArgumentNullException.ThrowIfNull(errorMessage);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var request = new UpdateItemRequest
+		{
+			TableName = _options.TableName,
+			Key = CreateKey(messageId, handlerType),
+			UpdateExpression =
+				"SET #status = :failed, last_error = :error, last_attempt_at = :attempt, retry_count = retry_count + :inc "
+				+ "REMOVE lease_expires_at, lease_token",
+			ConditionExpression = "lease_token = :token AND #status = :processing",
+			ExpressionAttributeNames = new Dictionary<string, string> { ["#status"] = "status" },
+			ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+			{
+				[":failed"] = new() { N = ((int)InboxStatus.Failed).ToString(CultureInfo.InvariantCulture) },
+				[":processing"] = new() { N = ((int)InboxStatus.Processing).ToString(CultureInfo.InvariantCulture) },
+				[":error"] = new() { S = errorMessage },
+				[":attempt"] = new() { S = DateTimeOffset.UtcNow.ToString("O") },
+				[":inc"] = new() { N = "1" },
+				[":token"] = new() { S = lease.Value }
+			}
+		};
+
+		try
+		{
+			_ = await _client!.UpdateItemAsync(request, cancellationToken).ConfigureAwait(false);
+			LogMarkedFailed(messageId, handlerType, errorMessage);
+			return true;
+		}
+		catch (ConditionalCheckFailedException)
+		{
+			return false;
+		}
+	}
+
+	/// <inheritdoc/>
 	public async ValueTask<bool> IsProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -711,20 +887,32 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 	{
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		// DynamoDB requires a Scan for this query pattern (filtering by status across all partitions)
-		var filterExpressions = new List<string> { "#status = :failed" };
-		var expressionValues = new Dictionary<string, AttributeValue> { [":failed"] = new() { N = ((int)InboxStatus.Failed).ToString() } };
+		// DynamoDB requires a Scan for this query pattern (filtering by status across all partitions).
+		// A Processing item whose lease has run out belongs to a processor that died holding it, and this read
+		// is the only one that ever offers it again. A Processing item with no recorded expiry is a live
+		// caller-governed claim and is not selected. The lease acquisition the drain issues next decides the
+		// takeover atomically, so this read only nominates candidates.
+		// The age cut-off applies to the Failed arm only: an expired lease is already its own age criterion.
+		var failedClause = "#status = :failed";
+		var expressionValues = new Dictionary<string, AttributeValue>
+		{
+			[":failed"] = new() { N = ((int)InboxStatus.Failed).ToString() },
+			[":processing"] = new() { N = ((int)InboxStatus.Processing).ToString(CultureInfo.InvariantCulture) },
+			[":nowMs"] = new() { N = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) }
+		};
+
+		if (olderThan.HasValue)
+		{
+			failedClause += " AND last_attempt_at < :olderThan";
+			expressionValues[":olderThan"] = new() { S = olderThan.Value.ToString("O") };
+		}
+
+		var filterExpressions = new List<string> { $"(({failedClause}) OR (#status = :processing AND lease_expires_at < :nowMs))" };
 
 		if (maxRetries > 0)
 		{
 			filterExpressions.Add("retry_count < :maxRetries");
 			expressionValues[":maxRetries"] = new() { N = maxRetries.ToString() };
-		}
-
-		if (olderThan.HasValue)
-		{
-			filterExpressions.Add("last_attempt_at < :olderThan");
-			expressionValues[":olderThan"] = new() { S = olderThan.Value.ToString("O") };
 		}
 
 		var request = new ScanRequest
@@ -1079,6 +1267,16 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 				: null,
 			LastError = item.TryGetValue("last_error", out var le) && !string.IsNullOrEmpty(le.S)
 				? le.S
+				: null,
+
+			// The tenant is WRITTEN on every path (:404, :463, :1029) and was never read back, so every
+			// entry this mapper produced was unattributable. This mapper serves BOTH the scoped read
+			// (:575) and the cross-tenant sweep (:758, :782), which is why no differential check between
+			// those two paths could ever have detected it -- they were equally wrong. Absent maps to null,
+			// matching what the SQL providers answer on a schema without the column; the writer composes a
+			// real tenant or the reserved untenanted sentinel and never an empty string.
+			TenantId = item.TryGetValue("tenant_id", out var tid) && !string.IsNullOrEmpty(tid.S)
+				? tid.S
 				: null,
 			Metadata = metadata
 		};

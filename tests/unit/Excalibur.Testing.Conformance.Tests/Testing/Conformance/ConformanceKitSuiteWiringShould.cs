@@ -254,9 +254,7 @@ public sealed class ConformanceKitSuiteWiringShould
 
 	private sealed class FullyWiredEventStoreProbe : EventStoreConformanceTestKit
 	{
-		protected override void ConfigureProvider(
-			IServiceCollection services,
-			IJsonTypeInfoResolver? eventTypeInfoResolver) =>
+		protected override void ConfigureProvider(IServiceCollection services) =>
 			throw new NotSupportedException(NeverResolved);
 
 		public Task AppendAsync_ToNewStream_ShouldSucceed_Test() => AppendAsync_ToNewStream_ShouldSucceed();
@@ -273,6 +271,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task AppendAsync_EmptyEvents_ShouldNotChangeVersion_Test() => AppendAsync_EmptyEvents_ShouldNotChangeVersion();
 		public Task LoadAsync_EmptyStream_ShouldReturnEmpty_Test() => LoadAsync_EmptyStream_ShouldReturnEmpty();
 		public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() => LoadAsync_ExistingStream_ShouldReturnAllEvents();
+		public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() => LoadAsync_ShouldReportThePositionTheAppendReported();
 		public Task LoadAsync_ShouldReturnEventsInVersionOrder_Test() => LoadAsync_ShouldReturnEventsInVersionOrder();
 		public Task LoadAsync_FromVersion_ShouldReturnEventsAfterVersion_Test() => LoadAsync_FromVersion_ShouldReturnEventsAfterVersion();
 		public Task LoadAsync_FromVersionBeyondStream_ShouldReturnEmpty_Test() => LoadAsync_FromVersionBeyondStream_ShouldReturnEmpty();
@@ -289,16 +288,13 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task AppendAsync_NonExistentStream_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict_Test() => AppendAsync_NonExistentStream_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict();
 		public Task LoadAsync_FromVersionZero_ShouldReturnAllExceptTheFirst_Test() => LoadAsync_FromVersionZero_ShouldReturnAllExceptTheFirst();
 		public Task ConcurrentFirstUse_ShouldNotFault_Test() => ConcurrentFirstUse_ShouldNotFault();
-		public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() => AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 		public Task AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically_Test() => AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically();
 		public Task AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered_Test() => AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
 	}
 
 	private sealed class PartiallyWiredEventStoreProbe : EventStoreConformanceTestKit
 	{
-		protected override void ConfigureProvider(
-			IServiceCollection services,
-			IJsonTypeInfoResolver? eventTypeInfoResolver) =>
+		protected override void ConfigureProvider(IServiceCollection services) =>
 			throw new NotSupportedException(NeverResolved);
 
 		public Task AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict_Test() => AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict();
@@ -312,6 +308,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task AppendAsync_EmptyEvents_ShouldNotChangeVersion_Test() => AppendAsync_EmptyEvents_ShouldNotChangeVersion();
 		public Task LoadAsync_EmptyStream_ShouldReturnEmpty_Test() => LoadAsync_EmptyStream_ShouldReturnEmpty();
 		public Task LoadAsync_ExistingStream_ShouldReturnAllEvents_Test() => LoadAsync_ExistingStream_ShouldReturnAllEvents();
+		public Task LoadAsync_ShouldReportThePositionTheAppendReported_Test() => LoadAsync_ShouldReportThePositionTheAppendReported();
 		public Task LoadAsync_ShouldReturnEventsInVersionOrder_Test() => LoadAsync_ShouldReturnEventsInVersionOrder();
 		public Task LoadAsync_FromVersion_ShouldReturnEventsAfterVersion_Test() => LoadAsync_FromVersion_ShouldReturnEventsAfterVersion();
 		public Task LoadAsync_FromVersionBeyondStream_ShouldReturnEmpty_Test() => LoadAsync_FromVersionBeyondStream_ShouldReturnEmpty();
@@ -328,7 +325,6 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task AppendAsync_NonExistentStream_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict_Test() => AppendAsync_NonExistentStream_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict();
 		public Task LoadAsync_FromVersionZero_ShouldReturnAllExceptTheFirst_Test() => LoadAsync_FromVersionZero_ShouldReturnAllExceptTheFirst();
 		public Task ConcurrentFirstUse_ShouldNotFault_Test() => ConcurrentFirstUse_ShouldNotFault();
-		public Task AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing_Test() => AppendAsync_EventTypeTheResolverDoesNotDeclare_ShouldThrowAndWriteNothing();
 		public Task AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically_Test() => AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically();
 		public Task AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered_Test() => AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
 	}
@@ -434,6 +430,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ProcessedEntry_MustNotBeReadmittedByTheClaimPath_Test() => ProcessedEntry_MustNotBeReadmittedByTheClaimPath();
 		public Task ProcessedEntry_MustNotBeDemotedByTheProcessingMark_Test() => ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 		public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() => FailedEntry_MustBeReAdmittedByTheLeasePath();
+		public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() => LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 
 		public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() => FailedEntry_MustNotBeReadmittedByTheClaimPath();
 	}
@@ -487,6 +484,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ProcessedEntry_MustNotBeReadmittedByTheClaimPath_Test() => ProcessedEntry_MustNotBeReadmittedByTheClaimPath();
 		public Task ProcessedEntry_MustNotBeDemotedByTheProcessingMark_Test() => ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 		public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() => FailedEntry_MustBeReAdmittedByTheLeasePath();
+		public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() => LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 
 		public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() => FailedEntry_MustNotBeReadmittedByTheClaimPath();
 	}
@@ -905,6 +903,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task GenerateRecoveryTokensAsync_NullKeyId_ShouldThrowArgumentException_Test() => GenerateRecoveryTokensAsync_NullKeyId_ShouldThrowArgumentException();
 		public Task GenerateRecoveryTokensAsync_ThresholdLessThan2_ShouldThrowArgumentOutOfRangeException_Test() => GenerateRecoveryTokensAsync_ThresholdLessThan2_ShouldThrowArgumentOutOfRangeException();
 		public Task GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount_Test() => GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount();
+		public Task GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault_Test() => GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault();
 		public Task RevokeEscrowAsync_NullKeyId_ShouldThrowArgumentException_Test() => RevokeEscrowAsync_NullKeyId_ShouldThrowArgumentException();
 		public Task RevokeEscrowAsync_NonExistentKey_ShouldReturnFalse_Test() => RevokeEscrowAsync_NonExistentKey_ShouldReturnFalse();
 		public Task RevokeEscrowAsync_ExistingEscrow_ShouldReturnTrue_Test() => RevokeEscrowAsync_ExistingEscrow_ShouldReturnTrue();
@@ -929,6 +928,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task GenerateRecoveryTokensAsync_NullKeyId_ShouldThrowArgumentException_Test() => GenerateRecoveryTokensAsync_NullKeyId_ShouldThrowArgumentException();
 		public Task GenerateRecoveryTokensAsync_ThresholdLessThan2_ShouldThrowArgumentOutOfRangeException_Test() => GenerateRecoveryTokensAsync_ThresholdLessThan2_ShouldThrowArgumentOutOfRangeException();
 		public Task GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount_Test() => GenerateRecoveryTokensAsync_ValidParams_ShouldGenerateCorrectCount();
+		public Task GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault_Test() => GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault();
 		public Task RevokeEscrowAsync_NullKeyId_ShouldThrowArgumentException_Test() => RevokeEscrowAsync_NullKeyId_ShouldThrowArgumentException();
 		public Task RevokeEscrowAsync_NonExistentKey_ShouldReturnFalse_Test() => RevokeEscrowAsync_NonExistentKey_ShouldReturnFalse();
 		public Task RevokeEscrowAsync_ExistingEscrow_ShouldReturnTrue_Test() => RevokeEscrowAsync_ExistingEscrow_ShouldReturnTrue();
@@ -1128,6 +1128,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes_Test() => ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes();
 
 		public Task ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant_Test() => ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant();
+		public Task HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant_Test() => HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant();
 		public Task ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly_Test() => ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly();
 		public Task ListAllHoldsAsync_IncludesReleasedHolds_ShouldReturnAll_Test() => ListAllHoldsAsync_IncludesReleasedHolds_ShouldReturnAll();
 		public Task ListAllHoldsAsync_DateRangeFilters_ShouldFilterCorrectly_Test() => ListAllHoldsAsync_DateRangeFilters_ShouldFilterCorrectly();
@@ -1163,6 +1164,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes_Test() => ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes();
 
 		public Task ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant_Test() => ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant();
+		public Task HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant_Test() => HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant();
 		public Task ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly_Test() => ListActiveHoldsAsync_WithTenantFilter_ShouldFilterCorrectly();
 		public Task ListAllHoldsAsync_IncludesReleasedHolds_ShouldReturnAll_Test() => ListAllHoldsAsync_IncludesReleasedHolds_ShouldReturnAll();
 		public Task ListAllHoldsAsync_DateRangeFilters_ShouldFilterCorrectly_Test() => ListAllHoldsAsync_DateRangeFilters_ShouldFilterCorrectly();
@@ -1188,6 +1190,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task RecordDiscoveredLocationAsync_NullDataSubjectId_ShouldThrowArgumentException_Test() => RecordDiscoveredLocationAsync_NullDataSubjectId_ShouldThrowArgumentException();
 		public Task RecordDiscoveredLocationAsync_DuplicateLocation_ShouldDeduplicate_Test() => RecordDiscoveredLocationAsync_DuplicateLocation_ShouldDeduplicate();
 		public Task GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations_Test() => GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations();
+		public Task GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId_Test() => GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId();
 		public Task GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList_Test() => GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList();
 		public Task GetDataMapEntriesAsync_ShouldMergeRegistrationsAndDiscovered_Test() => GetDataMapEntriesAsync_ShouldMergeRegistrationsAndDiscovered();
 		public Task GetDataMapEntriesAsync_RegistrationsShouldSetIsAutoDiscoveredFalse_Test() => GetDataMapEntriesAsync_RegistrationsShouldSetIsAutoDiscoveredFalse();
@@ -1218,6 +1221,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task RecordDiscoveredLocationAsync_NullDataSubjectId_ShouldThrowArgumentException_Test() => RecordDiscoveredLocationAsync_NullDataSubjectId_ShouldThrowArgumentException();
 		public Task RecordDiscoveredLocationAsync_DuplicateLocation_ShouldDeduplicate_Test() => RecordDiscoveredLocationAsync_DuplicateLocation_ShouldDeduplicate();
 		public Task GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations_Test() => GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations();
+		public Task GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId_Test() => GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId();
 		public Task GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList_Test() => GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList();
 		public Task GetDataMapEntriesAsync_ShouldMergeRegistrationsAndDiscovered_Test() => GetDataMapEntriesAsync_ShouldMergeRegistrationsAndDiscovered();
 		public Task GetDataMapEntriesAsync_RegistrationsShouldSetIsAutoDiscoveredFalse_Test() => GetDataMapEntriesAsync_RegistrationsShouldSetIsAutoDiscoveredFalse();

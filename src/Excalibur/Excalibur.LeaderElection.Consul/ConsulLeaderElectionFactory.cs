@@ -41,6 +41,10 @@ public sealed class ConsulLeaderElectionFactory : ILeaderElectionFactory
         _fencingTokenProvider = fencingTokenProvider; _failureClassifier = failureClassifier;
     }
 
+    // The built-in counter selected as this host's fencing reader, handed to every election so each
+    // can claim and mint in one transaction.
+    internal ConsulFencingTokenProvider? NativeFencing { get; init; }
+
 	/// <inheritdoc />
 	public ILeaderElection CreateElection(string resourceName, string? candidateId)
 	{
@@ -74,7 +78,10 @@ public sealed class ConsulLeaderElectionFactory : ILeaderElectionFactory
 			optionsCopy,
 			_consulClient,
 			_loggerFactory?.CreateLogger<ConsulLeaderElection>(),
-			_fencingTokenProvider, timeProvider: null, failureClassifier: _failureClassifier);
+			_fencingTokenProvider, timeProvider: null, failureClassifier: _failureClassifier)
+		{
+			NativeFencing = this.NativeFencing ?? _fencingTokenProvider as ConsulFencingTokenProvider,
+		};
 	}
 
 	/// <inheritdoc />
@@ -112,6 +119,9 @@ public sealed class ConsulLeaderElectionFactory : ILeaderElectionFactory
 			optionsCopy,
 			_consulClient,
 			_loggerFactory?.CreateLogger<ConsulLeaderElection>(),
-			_fencingTokenProvider, timeProvider: null, failureClassifier: _failureClassifier);
+			_fencingTokenProvider, timeProvider: null, failureClassifier: _failureClassifier)
+		{
+			NativeFencing = this.NativeFencing ?? _fencingTokenProvider as ConsulFencingTokenProvider,
+		};
 	}
 }

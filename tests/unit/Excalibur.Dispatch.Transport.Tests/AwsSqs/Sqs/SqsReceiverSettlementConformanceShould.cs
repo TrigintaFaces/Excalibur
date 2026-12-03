@@ -87,7 +87,7 @@ public sealed class SqsReceiverSettlementConformanceShould
 			A.CallTo(() => client.ChangeMessageVisibilityAsync(A<ChangeMessageVisibilityRequest>._, A<CancellationToken>._)).ReturnsLazily(async (ChangeMessageVisibilityRequest request, CancellationToken token) =>
 			{
 				request.QueueUrl.ShouldBe("queue");
-				request.VisibilityTimeout.ShouldBe(0);
+				request.VisibilityTimeout.ShouldBe(1, "a requeue waits the redelivery backoff, never zero");
 				await NativeAsync(request.ReceiptHandle, MessageAction.Requeue, token).ConfigureAwait(false);
 				return new ChangeMessageVisibilityResponse();
 			});

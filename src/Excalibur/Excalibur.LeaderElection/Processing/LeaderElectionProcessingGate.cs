@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.LeaderElection;
+using Excalibur.Dispatch.LeaderElection.Fencing;
 using Excalibur.Outbox.Processing;
 
 namespace Excalibur.LeaderElection.Processing;
@@ -39,4 +40,22 @@ internal sealed class LeaderElectionProcessingGate : ILeaderProcessingGate, ILea
 
 	/// <inheritdoc/>
 	public long? FencingToken => _leaderElection.CurrentLeadership?.FencingToken;
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// Raises the election's counter to the observed high-water while this tenure still holds the lock (so no
+	/// competing acquisition mints during the raise), then stops the election, which releases the lock, and
+	/// starts it again so the next acquisition mints <c>max(counter, observed) + 1</c>. An election that cannot
+	/// raise its counter mints from its own counter.
+	/// </remarks>
+	public async ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken)
+	{
+		if (observedHighWater is { } highWater && _leaderElection is IFencingTokenFloor floor)
+		{
+			_ = await floor.AdvanceFencingTokenAsync(highWater, cancellationToken).ConfigureAwait(false);
+		}
+
+		await _leaderElection.StopAsync(cancellationToken).ConfigureAwait(false);
+		await _leaderElection.StartAsync(cancellationToken).ConfigureAwait(false);
+	}
 }

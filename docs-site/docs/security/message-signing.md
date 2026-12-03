@@ -65,7 +65,6 @@ builder.Services.AddAsymmetricSigning(opt =>
     opt.DefaultAlgorithm = SigningAlgorithm.ECDSASHA256;
     opt.DefaultKeyId = "ecdsa-signing-key";
     opt.MaxSignatureAgeMinutes = 5;
-    opt.IncludeTimestampByDefault = true;
     opt.KeyRotationIntervalDays = 30;
 });
 ```
@@ -198,17 +197,84 @@ For asymmetric algorithms (ECDSA, RSA), the `CompositeMessageSigningService` aut
 | `Enabled` | `bool` | `true` | Enable/disable signing |
 | `DefaultAlgorithm` | `SigningAlgorithm` | `HMACSHA256` | Default algorithm |
 | `DefaultKeyId` | `string?` | `null` | Default key identifier |
-| `MaxSignatureAgeMinutes` | `int` | `5` | Replay protection window |
-| `IncludeTimestampByDefault` | `bool` | `true` | Embed timestamp in signed data |
+| `MaxSignatureAgeMinutes` | `int` | `5` | Replay window: how far a received signature's signing time may be from the receiver's clock, in either direction |
+| `ReplayClockSkew` | `TimeSpan` | 1 minute | Bound on clock skew between any receiver and the replay store; the consumed mark is kept for the window plus this bound |
+| `ReplayClaimLease` | `TimeSpan` | 1 minute | How long a received message's claim lasts while its handler runs; must be positive and no longer than the replay window |
+| `RequireValidSignature` | `bool` | `true` | Refuse a received message that is unsigned or fails verification |
 | `KeyRotationIntervalDays` | `int` | `30` | Key rotation interval |
 | `TenantAlgorithms` | `Dictionary<string, SigningAlgorithm>` | empty | Per-tenant algorithm overrides |
 
 ## Pipeline Integration
 
-`MessageSigningMiddleware` runs at the `Validation` stage of the Dispatch pipeline. It:
+`MessageSigningMiddleware` runs at the `Validation` stage of the Dispatch pipeline. Which path it takes
+is decided by the pipeline, never by anything the message carries:
 
-1. **Outbound messages** — Signs message content using the configured algorithm and key
-2. **Inbound messages** — Verifies the signature and rejects tampered messages
+1. **A message routed to a transport** is signed *before* the transport sends it. The signature covers the
+   message's name, its tenant, a random nonce, its JSON and the signing time to the second. The
+   signature, signing time, nonce and tenant travel as propagated items: CloudEvents extension attributes on
+   a CloudEvents transport, otherwise message headers. Amazon SQS and SNS allow ten message attributes, so
+   there every propagated item travels in one attribute, `dispatch-items`. EventBridge without CloudEvents
+   has no attribute channel and refuses to send a signed message; enable CloudEvents for it. The algorithm
+   and key do not travel.
+2. **A received message** — one whose context a receive path marked `MessageDirection.Inbound` — is
+   verified with the receiver's own algorithm (`TenantAlgorithms`, else `DefaultAlgorithm`) and key
+   (`DefaultKeyId`). It is refused when it is unsigned, when verification fails, or when its signing time
+   is outside `MaxSignatureAgeMinutes`. Within the window, a signature this process has already handled
+   successfully completes without running the handler again. A copy that arrives while another copy is
+   still being handled is answered as in flight (a non-success result, so the transport redelivers it);
+   that claim lapses after `ReplayClaimLease` if its holder never finishes. If the handler fails, the claim
+   is released so a redelivery is handled.
+3. **A local dispatch** is neither signed nor verified, because nothing crosses a process boundary.
+
+The JSON a signature covers is produced by the registered `DispatchJsonSerializer`. A trimmed or Native AOT
+application registers one built over its own `JsonSerializerContext`, which must include every signed
+message type:
+
+```csharp
+builder.Services.AddSingleton(_ => new DispatchJsonSerializer(jsonContext: AppJsonContext.Default));
+```
+
+The framework's transport receive paths mark the context for you. If you receive messages through your
+own loop, mark the context before dispatching:
+
+```csharp
+var context = new MessageContext(message, serviceProvider);
+context.SetMessageDirection(MessageDirection.Inbound);
+await dispatcher.DispatchAsync(message, context, cancellationToken);
+```
+
+### Replay protection across instances
+
+Accepted signatures are recorded in an `ISignatureReplayStore`. The default is per process: a restarted
+process, a cold start, or another instance does not know which signatures it accepted. To refuse replays
+across instances, share a store:
+
+```csharp
+services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect("redis:6379"));
+services.AddMessageSigning(opt => opt.DefaultKeyId = "service-signing-key");
+services.AddRedisSignatureReplayStore();   // Excalibur.Security.Redis
+```
+
+:::caution Redis is best effort across a failover
+Redis replicates asynchronously, so a failover can lose a record the old primary acknowledged, and a replay
+of that message can then be accepted. For a strict guarantee use the SQL Server store below. Handlers must
+still be idempotent either way.
+:::
+
+For a strict guarantee, use SQL Server. Apply `scripts/001_CreateSignatureReplaySchema.sql` from the
+`Excalibur.Security.SqlServer` package to the database once, then:
+
+```csharp
+services.AddMessageSigning(opt => opt.DefaultKeyId = "service-signing-key");
+services.AddSqlServerSignatureReplayStore(opt => opt.ConnectionString = replayConnectionString);
+```
+
+Every claim and expiry is decided by the database server's clock, and a committed record is durable before
+it is acknowledged, so it survives a restart and, on a synchronously replicated database, a failover.
+
+Size `MaxSignatureAgeMinutes` to cover clock skew and the longest time a message can wait in a transport: a
+message older than the window when it arrives is refused. Set `ReplayClockSkew` to the largest clock
+difference between any receiver and the store.
 
 The middleware is registered automatically by both `AddMessageSigning()` and `AddAsymmetricSigning()`.
 

@@ -96,12 +96,13 @@ public sealed class AddDispatchAssembliesRegistrationParityShould
 	[Fact]
 	public void PreserveAutoPromoteStatelessHandlersToSingletonConfiguredBeforeAddDispatch_9bhptg()
 	{
-		// Same defect, the specific property that regressed the "Notification to 3 handlers" benchmark:
-		// AddDispatch(params Assembly[]) itself defaults this flag to true via a Configure<DispatchOptions>
-		// call registered BEFORE RegisterOptions() runs -- so the wholesale swap clobbered the framework's
-		// own default, not merely a consumer's.
+		// Same defect, on the property that regressed the "Notification to 3 handlers" benchmark: a
+		// Configure<DispatchOptions> registered BEFORE RegisterOptions() runs must survive it. The framework
+		// no longer turns promotion on by default, so the consumer's own opt-in is the value under test.
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		_ = services.Configure<DispatchOptions>(static options =>
+			options.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = true);
 		_ = services.AddDispatch(Array.Empty<System.Reflection.Assembly>());
 
 		var provider = services.BuildServiceProvider();

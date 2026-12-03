@@ -37,5 +37,7 @@ internal interface IColdArchiveMigrationStorage
 	string GetReceiptKey(KeyedTenantPartition tenant, string aggregateId);
 	Task<ColdArchiveMigrationObject?> ReadAsync(string key, CancellationToken cancellationToken);
 	Task<bool> TryCreateAsync(string key, ReadOnlyMemory<byte> content, CancellationToken cancellationToken);
+	/// <summary>Decodes the complete strict gzip envelope without constructing events; callers validate its JSON.</summary>
+	Task<ReadOnlyMemory<byte>> DecodeJsonAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken);
 	Task<IReadOnlyList<StoredEvent>> DecodeAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken);
 }

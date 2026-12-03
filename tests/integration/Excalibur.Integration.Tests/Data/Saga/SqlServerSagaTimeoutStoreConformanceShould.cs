@@ -87,6 +87,78 @@ public sealed class SqlServerSagaTimeoutStoreConformanceShould
 		(await Store.GetDueTimeoutsAsync(asOf, CancellationToken.None).ConfigureAwait(false)).ShouldBeEmpty();
 	}
 
+	/// <summary>
+	/// The claim runs on a pooled connection whose previous user ran a SERIALIZABLE transaction. SQL Server keeps
+	/// that isolation level on the connection through the pool and refuses a READPAST hint under it, so a host
+	/// that uses a serializable transaction on the same connection string would otherwise stop delivering saga
+	/// timeouts. RED input: the claim relying on the connection's inherited level.
+	/// </summary>
+	[Fact]
+	public async Task ClaimOnAPooledConnectionWhoseLastTransactionWasSerializable()
+	{
+		var asOf = DateTimeOffset.UtcNow;
+		var timeout = new SagaTimeout(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), "IsolationSaga", "IsolationTimeout",
+			[1], asOf.AddMinutes(-1), asOf.AddMinutes(-2));
+		await Store.ScheduleTimeoutAsync(timeout, CancellationToken.None).ConfigureAwait(false);
+
+		// Several at once, so whichever pooled connection the claim is handed has been through one.
+		var poisoned = new List<SqlConnection>();
+		for (var i = 0; i < 8; i++)
+		{
+			var connection = new SqlConnection(_fixture.ConnectionString);
+			await connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+			await using var transaction = connection.BeginTransaction(System.Data.IsolationLevel.Serializable);
+			await using var command = new SqlCommand("SELECT 1", connection, transaction);
+			_ = await command.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
+			await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+			poisoned.Add(connection);
+		}
+
+		foreach (var connection in poisoned)
+		{
+			await connection.DisposeAsync().ConfigureAwait(false);
+		}
+
+		var claims = await Store.ClaimDueTimeoutsAsync(asOf, 10, CancellationToken.None).ConfigureAwait(false);
+		claims.ShouldContain(c => c.Timeout.TimeoutId == timeout.TimeoutId, "the claim must not depend on the isolation level the pooled connection last ran at");
+	}
+
+	/// <summary>
+	/// A renewed claim's lease restarts on the server clock: once the original lease has run out, a second
+	/// processor still cannot claim the timeout, and it can once the renewed lease has run out too.
+	/// </summary>
+	[Fact]
+	public async Task RestartTheLeaseOnTheServerClock_WhenTheCurrentClaimIsRenewed()
+	{
+		var store = new SqlServerSagaTimeoutStore(
+			_fixture.ConnectionString,
+			Microsoft.Extensions.Options.Options.Create(new SqlServerSagaTimeoutStoreOptions { LeaseTimeoutSeconds = 2 }),
+			NullLogger<SqlServerSagaTimeoutStore>.Instance,
+			SingleTenantTestContext.Instance);
+		var asOf = DateTimeOffset.UtcNow;
+		await store.ScheduleTimeoutAsync(
+			new SagaTimeout(Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "LeaseSaga", "LeaseTimeout",
+				null, asOf.AddMinutes(-1), asOf.AddMinutes(-2)),
+			CancellationToken.None).ConfigureAwait(false);
+		var claim = (await store.ClaimDueTimeoutsAsync(asOf, 1, CancellationToken.None).ConfigureAwait(false)).ShouldHaveSingleItem();
+		var renewal = (ISagaTimeoutClaimRenewal)store;
+
+		await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(false);
+		(await renewal.TryRenewClaimAsync(claim, CancellationToken.None).ConfigureAwait(false)).ShouldBeTrue();
+		await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(false);
+
+		(await store.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, 1, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeEmpty("three seconds after the claim, the renewed lease (restarted at 1.5s) has not run out");
+
+		await Task.Delay(TimeSpan.FromMilliseconds(2500)).ConfigureAwait(false);
+		var reclaimed = (await store.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, 1, CancellationToken.None).ConfigureAwait(false))
+			.ShouldHaveSingleItem("liveness: a renewed lease still expires, so a stalled processor's timeout is recovered");
+		(await renewal.TryRenewClaimAsync(claim, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBeFalse("the original claim was superseded by the re-claim and must not be renewable");
+		(await store.MarkDeliveredAsync(reclaimed, CancellationToken.None).ConfigureAwait(false))
+			.ShouldBe(SagaTimeoutRetirementOutcome.Retired);
+	}
+
 	[Theory]
 	[InlineData("dbo")]
 	[InlineData("other")]

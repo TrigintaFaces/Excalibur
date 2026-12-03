@@ -121,9 +121,10 @@ public sealed class CertificateNamesTheMethodThatRanShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
 		// Completed is the ONLY destruction state that may be attested as erased; NotFound collects no id,

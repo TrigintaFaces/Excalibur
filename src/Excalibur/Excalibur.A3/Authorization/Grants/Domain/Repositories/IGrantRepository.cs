@@ -35,4 +35,13 @@ public interface IGrantRepository : IEventSourcedRepository<Grant>
 	/// <returns> An <see cref="IEnumerable{T}" /> of <see cref="Grant" /> for the user. </returns>
 	/// <exception cref="ArgumentException"> Thrown if <paramref name="userId" /> is null or empty. </exception>
 	Task<IEnumerable<Grant>> ReadAllAsync(string userId, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Deletes a grant that has been revoked or has expired.
+	/// </summary>
+	/// <param name="aggregate"> The grant to delete. </param>
+	/// <param name="cancellationToken"> A token to cancel the asynchronous operation. </param>
+	/// <returns> A task that completes when the grant has been deleted. </returns>
+	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="aggregate" /> is null. </exception>
+	Task DeleteAsync(Grant aggregate, CancellationToken cancellationToken);
 }

@@ -155,7 +155,7 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       - name: Setup .NET for project classification
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Validate preflight structure and policy
@@ -213,7 +213,7 @@ jobs:
           df -h
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: repro-a/global.json
       # Each checkout starts without outputs and uses its own NuGet/HTTP/scratch caches.
@@ -920,34 +920,71 @@ jobs:
           # Legs are balanced on measured test-seconds, not test counts.
           - name: excalibur-eventsourcing
             leg: eventsourcing
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: excalibur-outbox
             leg: outbox
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: excalibur-inbox
             leg: inbox
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: excalibur-eventstore
             leg: eventstore
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: excalibur-leaderelection
             leg: leaderelection
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: excalibur-rest
             leg: rest
+            suite: excalibur
             filter: eng/ci/shards/IntegrationTests-Excalibur.slnf
             probe: tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj
           - name: embedded
             leg: ''
             filter: eng/ci/shards/IntegrationTests-Embedded.slnf
             probe: tests/unit/Excalibur.EventSourcing.Tests/Excalibur.EventSourcing.Tests.csproj
-          - name: dispatch
-            leg: ''
+          - name: dispatch-compliance-sqlserver
+            leg: compliance-sqlserver
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-compliance-postgres
+            leg: compliance-postgres
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-dispatchcore
+            leg: dispatchcore
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-observability
+            leg: observability
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-transport
+            leg: transport
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-keymanagement
+            leg: keymanagement
+            suite: dispatch
+            filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
+            probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
+          - name: dispatch-rest
+            leg: rest
+            suite: dispatch
             filter: eng/ci/shards/IntegrationTests-Dispatch.slnf
             probe: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
     # Gated on smoke rather than on the unit shards, which is what put this job -- the longest in the
@@ -1053,7 +1090,7 @@ jobs:
           # Infrastructure trait set is verified identical to the census's behaviour set — the classes
           # that actually construct a Cosmos fixture.
           ./eng/ci/get-integration-test-filter.test.ps1
-          $filterInfo = ./eng/ci/get-integration-test-filter.ps1 -Leg '${{ matrix.shard.leg }}' `
+          $filterInfo = ./eng/ci/get-integration-test-filter.ps1 -Leg '${{ matrix.shard.leg }}' -Suite '${{ matrix.shard.suite }}' `
             -ReleaseVersion $env:RELEASE_VALIDATION_VERSION -SolutionFilter $env:RELEASE_VALIDATION_SOURCE `
             -IncludeDeferredCloudChecks:($env:INCLUDE_KEYVAULT_CLOUD_CHECKS -eq 'true') | ConvertFrom-Json
           New-Item -ItemType Directory -Force TestResults | Out-Null
@@ -1159,6 +1196,27 @@ jobs:
           # UNREACHABLE on any non-zero exit -- the step dies first and the adjudication below
           # never runs. +e/-e around the measured region is the form that keeps it reachable.
           set +e
+          # TestSessionTimeout IS 90 MINUTES, NOT 30, AND THE DIFFERENCE IS WHICH BOUND REPORTS A CAUSE.
+          # A session timeout kills the run and prints `Total tests: Unknown` with no failing arm and no
+          # named test -- byte-identical to a cancellation. So the symptom reads as 'somebody cancelled
+          # this' while the real state, a leg that outgrew its budget, is invisible.
+          #
+          # Measured 2026-12-02 at 756c79aa2e, developer box: the `dispatch` leg (2824 arms, ONE unsplit
+          # leg) aborted at exactly 30.0024 minutes with 0 failing arms, on both of two runs; and the
+          # excalibur `rest` leg used 25.9 of the 30 minutes, 86% of cap. Contention was ruled out as the
+          # explanation: six same-box legs measured against their recorded isolated durations gave ratios
+          # 0.82-1.50, median ~1.1, and two ran FASTER than their recorded figures.
+          #
+          # --blame-hang-timeout 10m below is the INFORMATIVE bound and it stays: a real hang still fails
+          # with the hung test's NAME and a dump, inside the job, artifacts intact. The session timeout is
+          # only a backstop, and at 30 minutes it was four times tighter than the timeout-minutes: 120 job
+          # containing it, so it fired on healthy long runs while the job had 90 minutes to spare. 90
+          # minutes leaves ~30 minutes of job headroom for restore, build and artifact upload.
+          #
+          # NOT licence to raise it again when a leg grows into it. The structural fix is the one the
+          # excalibur suite already took: split the leg across jobs, balanced on DISTINCT CONTAINER
+          # FIXTURES rather than arm count (eng/ci/integration-excalibur-legs.txt records why). The
+          # `dispatch` leg has no such split and is the next one to need it.
           dotnet test ${{ matrix.shard.filter }} \
             --filter "${{ env.INTEGRATION_TEST_FILTER }}" \
             -m:1 \
@@ -1169,7 +1227,7 @@ jobs:
             --logger "console;verbosity=minimal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./TestResults \
-            -- RunConfiguration.TestSessionTimeout=1800000 DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+            -- RunConfiguration.TestSessionTimeout=5400000 DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
           TEST_EXIT=$?
           set -e
           # Exit with the runner's own code, so a real test failure fails this step. The
@@ -1741,7 +1799,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -1815,7 +1873,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ github.token }}
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Validate Serializer Policy
@@ -1852,7 +1910,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ github.token }}
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Run trim/AOT audit (report-only)
@@ -1884,7 +1942,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ github.token }}
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Strict publish SQL Elasticsearch Inline native probe
@@ -1919,20 +1977,50 @@ jobs:
             throw 'A prior native executable would invalidate this publication attempt.'
           }
           $nativeLockRun = [guid]::NewGuid().ToString('N')
+          # The pinned SQL Server driver is not trim-clean and we cannot make it so, so ITS codes are
+          # non-fatal here. Analysis stays fully on and detailed (SuppressTrimAnalysisWarnings=false,
+          # TrimmerSingleWarn=false) and the verdict pins those, so this does not hide anything: the
+          # diagnostics are still emitted, still captured, and still counted in the verdict.
+          # Our OWN assemblies are covered at a lower rung that cannot drift -- every src project sets
+          # IsAotCompatible, which defaults IsTrimmable and turns the trim and AOT analyzers on, and
+          # TreatWarningsAsErrors makes them build errors. Measured: planting a RequiresUnreferencedCode
+          # call in framework code fails the ordinary build. Re-deriving that here from log text is not
+          # possible anyway, because ILC names the offending TYPE and never its owning assembly.
+          # Making the vendor's warnings fatal is what prevented this job from ever linking a binary.
+          $vendorCodes = 'IL2026%3BIL2057%3BIL2067%3BIL2070%3BIL2072%3BIL2075%3BIL2111%3BIL3050'
           dotnet publish tests/harnesses/SqlElasticInlineAotProbe/SqlElasticInlineAotProbe.csproj `
             -c Release -r win-x64 -o artifacts/inline-native-aot/publish `
             "-p:NuGetLockFilePath=obj/native-inline/$nativeLockRun/packages.lock.json" -p:RestorePackagesWithLockFile=true `
             -p:BuildExamplesAndTests=true -warnaserror `
             -p:TreatWarningsAsErrors=true -p:ILLinkTreatWarningsAsErrors=true `
             -p:SuppressTrimAnalysisWarnings=false -p:TrimmerSingleWarn=false `
+            "-p:WarningsNotAsErrors=$vendorCodes" `
             2>&1 | Tee-Object artifacts/inline-native-aot/publish.log
           $publishExit = $LASTEXITCODE
-          python eng/ci/inline-native-aot-verdict.py --minimum-executed-tests 2 --exit-code $publishExit `
-            --log artifacts/inline-native-aot/publish.log `
-            --assets tests/harnesses/SqlElasticInlineAotProbe/obj/project.assets.json `
+          # EXECUTE the native binary. This is the assertion the analyzers cannot make, and until now
+          # no workflow has ever run this probe -- it was only ever published. The run is deliberately
+          # given no INLINE_SQL: reaching our own 'INLINE_SQL required' means the native image loaded,
+          # initialised, and executed framework registration code, which is what trimming breaks. The
+          # probe also refuses to continue when dynamic code is available, so a managed build cannot
+          # satisfy this and neither can an entry point that does no work.
+          $runLog = 'artifacts/inline-native-aot/native-run.log'
+          $probe = 'artifacts/inline-native-aot/publish/SqlElasticInlineAotProbe.exe'
+          if (Test-Path -LiteralPath $probe) {
+            $env:INLINE_SQL = $null; $env:INLINE_ELASTIC_URI = $null; $env:INLINE_INDEX = $null
+            & $probe *>&1 | Tee-Object $runLog
+            $runExit = $LASTEXITCODE
+          } else {
+            Set-Content -LiteralPath $runLog -Value 'no native executable was produced'
+            $runExit = -1
+          }
+          python eng/ci/inline-native-aot-verdict.py --minimum-executed-tests 2 `
+            --publish-exit-code $publishExit --run-exit-code $runExit `
+            --publish-log artifacts/inline-native-aot/publish.log `
             --properties artifacts/inline-native-aot/properties.json `
             --results artifacts/inline-native-aot `
-            --executable artifacts/inline-native-aot/publish/SqlElasticInlineAotProbe.exe `
+            --executable $probe `
+            --run-log $runLog `
+            --expect-in-run 'INLINE_SQL required' `
             --output artifacts/inline-native-aot/verdict.json
           $verdictExit = $LASTEXITCODE
           Get-Content artifacts/inline-native-aot/verdict.json | Add-Content $env:GITHUB_STEP_SUMMARY
@@ -1944,6 +2032,7 @@ jobs:
           name: inline-native-aot-windows
           path: |
             artifacts/inline-native-aot/publish.log
+            artifacts/inline-native-aot/native-run.log
             artifacts/inline-native-aot/*.trx
             artifacts/inline-native-aot/*.json
           if-no-files-found: error
@@ -2282,7 +2371,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ github.token }}
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Generate pack quality report
@@ -2309,7 +2398,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -2442,7 +2531,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -2494,7 +2583,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages

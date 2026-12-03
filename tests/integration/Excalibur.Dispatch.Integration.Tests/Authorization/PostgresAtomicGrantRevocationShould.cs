@@ -207,6 +207,28 @@ public sealed class PostgresAtomicGrantRevocationShould(PostgresFixture fixture)
 		(await store.RevokeAllAsync(request, ct)).ShouldBe(first);
 	}
 
+    [Theory]
+    [InlineData("tenant", "tenant ")]
+    [InlineData("tenant ", "tenant")]
+    [InlineData("__untenanted__", "__untenanted__ ")]
+    [InlineData("__untenanted__ ", "__untenanted__")]
+    public async Task PreserveExactTenantIdentityThroughSnapshotReplacementAndRevocation(string selected, string neighbor)
+    {
+        using var db = CreateDb();
+        var store = new PostgresGrantStore(db);
+        var ct = TestContext.Current.CancellationToken;
+        var snapshot = new ActivityGroupGrantSnapshot([
+            new(_user, null, selected, "ActivityGroup", "SameGroup", null, "operator"),
+            new(_user, null, neighbor, "ActivityGroup", "SameGroup", null, "operator")]);
+        await store.ReplaceActivityGroupGrantsForUserAsync(_user, "ActivityGroup", snapshot, ct);
+        (await store.ReadUserSnapshotAsync(_user, true, ct)).Grants.Count.ShouldBe(2);
+        var request = Request(GrantRevocationScope.ForTenant(selected));
+        var result = await store.RevokeAllAsync(request, ct);
+        result.RevokedCount.ShouldBe(1);
+        (await store.ReadUserSnapshotAsync(_user, true, ct)).Grants.ShouldHaveSingleItem().TenantId.ShouldBe(neighbor);
+        (await store.RevokeAllAsync(request, ct)).ShouldBe(result);
+    }
+
 	private DomainDb CreateDb() => new(new NpgsqlConnection(fixture.ConnectionString));
 
 	private GrantRevocationRequest Request(GrantRevocationScope scope) => new(Guid.NewGuid(), _user, scope, "operator");

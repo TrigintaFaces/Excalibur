@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
@@ -16,9 +16,9 @@ public sealed class Address
 	public required string Country { get; init; }
 }
 
+[MessageName("Customer")]
 public sealed class CustomerAggregate : AggregateRoot<Guid>
 {
-	public override string AggregateType => "Customer";
 
 	public string Name { get; private set; } = string.Empty;
 	public string Email { get; private set; } = string.Empty;

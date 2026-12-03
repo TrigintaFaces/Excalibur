@@ -14,6 +14,8 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 {
 	[Theory]
 	[InlineData("tenant-1")]
+	[InlineData(" tenant-1")]
+	[InlineData("tenant-1 ")]
 	[InlineData(null)]
 	public void Preserve_operation_and_explicit_scope_across_command_serialization(string? tenant)
 	{
@@ -26,7 +28,6 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 	}
 	[Theory]
 	[InlineData("{\"TenantId\":\"\"}")]
-	[InlineData("{\"TenantId\":\" tenant-1\"}")]
 	[InlineData("{}")]
 	[InlineData("{\"TenantId\":null}")]
 	public void Reject_malformed_scope_serialization(string encoded) =>
@@ -50,7 +51,7 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 		await Add("tenant-1", "activity");
 		await Add("tenant-1", GrantType.ActivityGroup);
 		await Add("tenant-2", "activity");
-		var result = await new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(), CancellationToken.None);
+		var result = await new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result.Result.ShouldBeTrue();
 		var remaining = await _store.GetAllGrantsAsync("target", true, CancellationToken.None);
 		remaining.Count.ShouldBe(1);
@@ -61,7 +62,7 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 	{
 		await Add("tenant-1", GrantType.ActivityGroup);
 		await Add("tenant-2", "activity");
-		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(null), CancellationToken.None));
+		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(null), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 		(await _store.GetAllGrantsAsync("target", true, CancellationToken.None)).Count.ShouldBe(2);
 	}
 	[Theory]
@@ -74,7 +75,7 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 		var command = Command();
 		command.RevocationScope = GrantRevocationScope.ForTenant(scopeTenant);
 		A.CallTo(() => _tenant.TenantId).Returns(ambientTenant);
-		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, CancellationToken.None));
+		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 		(await _store.GetAllGrantsAsync("target", true, CancellationToken.None)).Count.ShouldBe(2);
 	}
 	[Fact]
@@ -82,7 +83,7 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 	{
 		var store = A.Fake<IGrantStore>();
 		A.CallTo(() => store.GetService(typeof(IAtomicGrantRevocationStore))).Returns(null);
-		await Should.ThrowAsync<NotSupportedException>(() => new RevokeAllGrantsCommandHandler(store, _tenant).HandleAsync(Command(), CancellationToken.None));
+		await Should.ThrowAsync<NotSupportedException>(() => new RevokeAllGrantsCommandHandler(store, _tenant).HandleAsync(Command(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 		A.CallTo(() => store.DeleteGrantAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<string?>._, A<DateTimeOffset?>._, A<CancellationToken>._)).MustNotHaveHappened();
 	}
 	/// <summary>
@@ -106,12 +107,12 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 		var command = Command();
 		var handler = new RevokeAllGrantsCommandHandler(_store, _tenant);
 
-		(await handler.HandleAsync(command, CancellationToken.None)).Result.ShouldBeTrue();
+		(await handler.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None)).Result.ShouldBeTrue();
 		(await _store.GetAllGrantsAsync("target", true, CancellationToken.None)).ShouldBeEmpty();
 
 		await Add("tenant-1", GrantType.ActivityGroup);
 
-		(await handler.HandleAsync(command, CancellationToken.None)).Result.ShouldBeTrue();
+		(await handler.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None)).Result.ShouldBeTrue();
 		(await _store.GetAllGrantsAsync("target", true, CancellationToken.None)).Count.ShouldBe(
 			1,
 			"the replay returns the recorded commit and cannot reach a grant added after it");
@@ -122,7 +123,7 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 		await Add("tenant-1", "activity");
 		using var cancellation = new CancellationTokenSource();
 		await cancellation.CancelAsync();
-		await Should.ThrowAsync<OperationCanceledException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(), cancellation.Token));
+		await Should.ThrowAsync<OperationCanceledException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(Command(), new Excalibur.Dispatch.Messaging.MessageContext(), cancellation.Token).AsTask());
 		(await _store.GetAllGrantsAsync("target", true, CancellationToken.None)).Count.ShouldBe(1);
 	}
 	[Fact]
@@ -130,14 +131,14 @@ public sealed class RevokeAllGrantsCommandHandlerShould
 	{
 		var command = Command();
 		command.UserId = "admin";
-		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, CancellationToken.None));
+		await Should.ThrowAsync<NotAuthorizedException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 	[Fact]
 	public async Task Require_access_token()
 	{
 		var command = Command();
 		command.AccessToken = null;
-		await Should.ThrowAsync<InvalidOperationException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, CancellationToken.None));
+		await Should.ThrowAsync<InvalidOperationException>(() => new RevokeAllGrantsCommandHandler(_store, _tenant).HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 }
 

@@ -5,8 +5,10 @@ using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Oracle.DependencyInjection;
 
 using Microsoft.Extensions.DependencyInjection;
+using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.Oracle;
 
-namespace Excalibur.EventSourcing.Oracle;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Oracle event sourcing on <see cref="IEventSourcingBuilder"/>.

@@ -5,11 +5,12 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.LeaderElection;
+using Excalibur.Dispatch.LeaderElection.Fencing;
 
 namespace Excalibur.LeaderElection.Diagnostics;
 
 /// <summary>Decorates leader election with metrics and tracing without owning consumer callbacks.</summary>
-public sealed class TelemetryLeaderElection : ILeaderElection, IAsyncDisposable
+public sealed class TelemetryLeaderElection : ILeaderElection, IFencingTokenFloor, IAsyncDisposable
 {
     private readonly ILeaderElection _inner;
     private readonly Counter<long> _acquisitionsCounter;
@@ -77,7 +78,7 @@ public sealed class TelemetryLeaderElection : ILeaderElection, IAsyncDisposable
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The lease transfers to the decorator on success and to RetainFailedCreationCleanup on failure, retaining instruments until actual inner cleanup and delivery finish.")]
-    internal static TelemetryLeaderElection CreateOwned(ILeaderElection inner, IMeterFactory? meterFactory,
+    internal static TelemetryLeaderElection CreateOwned(ILeaderElection inner, IMeterFactory meterFactory,
         string providerName, TimeProvider? timeProvider = null)
     {
         var owner = LeaderElectionInstrumentation.Create(meterFactory);
@@ -116,6 +117,12 @@ public sealed class TelemetryLeaderElection : ILeaderElection, IAsyncDisposable
         LeaderElectionNotifications.ThrowIfNotificationReentrant(NotificationsCompleted);
         await RunInstrumentedAsync(start: true, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+        _inner is IFencingTokenFloor floor
+            ? floor.AdvanceFencingTokenAsync(observedHighWater, cancellationToken)
+            : ValueTask.FromResult(false);
 
     /// <inheritdoc/>
     public async Task StopAsync(CancellationToken cancellationToken)

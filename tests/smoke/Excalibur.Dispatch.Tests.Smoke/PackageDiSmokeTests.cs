@@ -463,8 +463,6 @@ public sealed class PackageDiSmokeTests
 		yield return Reg("Excalibur.Dispatch [Routing]", s => s.AddDispatchRouting());
 		yield return Reg("Excalibur.Dispatch [MessageMapping]", s => s.AddMessageMapping());
 		yield return Reg("Excalibur.Dispatch [Telemetry]", s => s.AddDispatchTelemetry());
-		yield return Reg("Excalibur.Dispatch [TelemetryProduction]", s => s.AddDispatchTelemetryForProduction());
-		yield return Reg("Excalibur.Dispatch [TelemetryDev]", s => s.AddDispatchTelemetryForDevelopment());
 		yield return Reg("Excalibur.Dispatch [TelemetryThroughput]", s => s.AddDispatchTelemetryForThroughput());
 		yield return Reg("Excalibur.Dispatch [Validation]", s => s.AddDispatchValidation());
 		yield return Reg("Excalibur.Dispatch [Upcasting]", s => s.AddMessageUpcasting());
@@ -911,8 +909,6 @@ public sealed class PackageDiSmokeTests
 			s.AddHealthChecks().AddOutboxStoreHealthCheck());
 		yield return Reg("Excalibur.Dispatch [Diagnostics]", s => s.AddDispatch().UseDiagnostics());
 		yield return Reg("Excalibur.Dispatch [ThreadingBuilder]", s => s.AddDispatch().UseThreading());
-		yield return Reg("Excalibur.Dispatch [ThreadingOptions]", s =>
-			s.AddDispatch().UseThreading().WithThreadingOptions(_ => { }));
 		yield return Reg("Excalibur.Dispatch.Transport.AwsSqs [SqsHealthCheck]", s =>
 			s.AddHealthChecks().AddAwsSqsHealthCheck());
 		yield return Reg("Excalibur.Dispatch.Transport.AwsSqs [SnsHealthCheck]", s =>

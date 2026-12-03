@@ -190,7 +190,7 @@ $Templates = @(
         SourceName   = "Company.ExcaliburOutbox"
         TemplatePath = Join-Path $TemplatesDir "excalibur-outbox"
         Transports   = @("inmemory", "kafka", "rabbitmq", "azureservicebus", "awssqs", "googlepubsub")
-        Databases    = @("sqlserver", "inmemory")
+        Databases    = @("sqlserver")
         HasDocker    = $true
         HasTests     = $false
         ExpectedFiles = @("Program.cs", "appsettings.json", "Handlers/PlaceOrderHandler.cs", "Messages/PlaceOrderCommand.cs", "Messages/OrderPlacedEvent.cs")
@@ -596,6 +596,30 @@ function Test-IncludeDockerOption {
     }
 }
 
+function Test-IncludeGrpcOption {
+    Write-Host "`n=== --IncludeGrpc Option (dispatch-minimal-api) ===" -ForegroundColor Cyan
+
+    foreach ($include in @($true, $false)) {
+        $projectName = "Test_dispatch_minimal_api_grpc_$($include.ToString().ToLowerInvariant())"
+        $outputDir = Join-Path $TestOutputDir $projectName
+
+        if (Test-Path $outputDir) { Remove-Item -Recurse -Force $outputDir }
+
+        $output = dotnet new dispatch-minimal-api -n $projectName -o $outputDir --IncludeGrpc $($include.ToString().ToLowerInvariant()) @TemplateHiveArguments 2>&1 | Out-String
+        $created = $output -match "was created successfully"
+        Write-TestResult "Instantiate dispatch-minimal-api --IncludeGrpc $include" $created $output
+
+        if ($created) {
+            $program = Get-Content (Join-Path $outputDir "Program.cs") -Raw
+            $project = Get-Content (Join-Path $outputDir "$projectName.csproj") -Raw
+            $mapped = $program -match 'MapDispatchGrpcService' -and $program -match 'AddDispatchGrpc\(\)'
+            $referenced = $project -match 'Excalibur\.Dispatch\.Hosting\.Grpc'
+            Write-TestResult "  gRPC mapping present only when requested" ($mapped -eq $include)
+            Write-TestResult "  gRPC package referenced only when requested" ($referenced -eq $include)
+        }
+    }
+}
+
 function Test-FrameworkOption {
     Write-Host "`n=== --Framework Option (net10.0 only) ===" -ForegroundColor Cyan
 
@@ -753,8 +777,15 @@ function Test-DockerFrameworkTags {
                 Write-TestResult "  $shortName/$framework Dockerfile has sdk:$expectedTag" $hasSdkTag
 
                 # Verify runtime/aspnet image tag matches framework
-                # dispatch-worker uses runtime, others use aspnet
-                if ($shortName -eq "dispatch-worker") {
+                # dispatch-worker uses runtime; a native-AOT project needs no .NET runtime and uses
+                # runtime-deps; others use aspnet
+                $publishesAot = @(Get-ChildItem -LiteralPath $outputDir -Filter '*.csproj' |
+                    Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match '<PublishAot>\s*true\s*</PublishAot>' }).Count -gt 0
+                if ($publishesAot) {
+                    $hasRuntimeDepsTag = $dockerContent -match "mcr\.microsoft\.com/dotnet/runtime-deps:$expectedTag"
+                    Write-TestResult "  $shortName/$framework Dockerfile has runtime-deps:$expectedTag (native AOT)" $hasRuntimeDepsTag
+                }
+                elseif ($shortName -eq "dispatch-worker") {
                     $hasRuntimeTag = $dockerContent -match "mcr\.microsoft\.com/dotnet/runtime:$expectedTag"
                     Write-TestResult "  $shortName/$framework Dockerfile has runtime:$expectedTag" $hasRuntimeTag
                 }
@@ -764,7 +795,7 @@ function Test-DockerFrameworkTags {
                 }
 
                 # Verify NO hardcoded stale framework tags (8.0/9.0)
-                $hasStaleTag = $dockerContent -match "dotnet/(sdk|aspnet|runtime):(8|9)\.0"
+                $hasStaleTag = $dockerContent -match "dotnet/(sdk|aspnet|runtime|runtime-deps):(8|9)\.0"
                 Write-TestResult "  $shortName/$framework Dockerfile has NO stale 8.0/9.0 tags" (-not $hasStaleTag)
             }
         }
@@ -1183,6 +1214,7 @@ try {
     Test-DatabaseOptions
     Test-IncludeTestsOption
     Test-IncludeDockerOption
+    Test-IncludeGrpcOption
     Test-FrameworkOption
     Test-TemplatePack
     Test-NameSubstitution

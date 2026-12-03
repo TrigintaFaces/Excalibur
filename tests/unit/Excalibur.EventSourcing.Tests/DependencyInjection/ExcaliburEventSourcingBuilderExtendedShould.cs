@@ -31,6 +31,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 {
 	#region Test Aggregates
 
+	[MessageName("OrderAggregate")]
 	internal sealed class OrderAggregate : AggregateRoot
 	{
 		public OrderAggregate() { }
@@ -38,6 +39,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
+	[MessageName("CustomerAggregate")]
 	internal sealed class CustomerAggregate : AggregateRoot<Guid>
 	{
 		public CustomerAggregate() { }
@@ -45,6 +47,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
+	[MessageName("ProductAggregate")]
 	internal sealed class ProductAggregate : AggregateRoot<Guid>, IAggregateRoot<ProductAggregate, Guid>
 	{
 		public ProductAggregate() { }
@@ -72,7 +75,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		public Task SaveSnapshotAsync(string streamId, ISnapshot snapshot, CancellationToken cancellationToken = default)
 			=> Task.CompletedTask;
 
-		public Task<ISnapshot?> GetLatestSnapshotAsync(string streamId, CancellationToken cancellationToken = default)
+		public Task<ISnapshot?> GetLatestSnapshotAsync(string streamId, string aggregateType, CancellationToken cancellationToken = default)
 			=> Task.FromResult<ISnapshot?>(null);
 
 		public Task<TAggregate> RestoreFromSnapshotAsync<TAggregate>(ISnapshot snapshot, CancellationToken cancellationToken = default)
@@ -113,13 +116,13 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 	}
 
 	[Fact]
-	public void UseSnapshotManager_ShouldNotReplaceExistingRegistration()
+	public void UseSnapshotManager_ShouldLeaveOneRegistrationWhenCalledTwice()
 	{
 		// Arrange
 		var services = new ServiceCollection();
 		var builder = new ExcaliburEventSourcingBuilder(services);
 
-		// Act - Register twice, first wins (TryAddSingleton)
+		// Act - Register twice; the later call replaces the earlier one
 		_ = builder.UseSnapshotManager<FakeSnapshotManager>();
 		_ = builder.UseSnapshotManager<FakeSnapshotManager>();
 		var provider = services.BuildServiceProvider();
@@ -127,6 +130,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		// Assert
 		var manager = provider.GetRequiredService<ISnapshotManager>();
 		manager.ShouldBeOfType<FakeSnapshotManager>();
+		services.Count(d => d.ServiceType == typeof(ISnapshotManager)).ShouldBe(1);
 	}
 
 	#endregion
@@ -329,24 +333,30 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		throw new InvalidOperationException($"Field '{fieldName}' not found on {instance.GetType()} or its base types.");
 	}
 
-	[Fact]
-	public void AddRepository_StringKey_ShouldWireEnableAutoUpcast_FromPerAggregateOptions()
+	// One switch for every reader: the repository receives the upcasting pipeline exactly when the host enabled
+	// upcasting on replay, which is the same switch the projection and subscription readers honour.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void AddRepository_ShouldUpcastExactlyWhenUpcastingOnReplayIsEnabled(bool enabled)
 	{
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddDefaultTenantContext();
 		services.AddKeyedSingleton<IEventStore, InMemoryEventStore>("default");
 		services.AddSingleton<IEventSerializer, FakeEventSerializer>();
+		_ = services.AddMessageUpcasting(u => u.EnableAutoUpcastOnReplay(enabled));
 		var builder = new ExcaliburEventSourcingBuilder(services);
 
-		// Act -- no UpcastingOptions registered, so only the dedicated EventSourcedRepositoryOptions
-		// setting can be the source of this value.
-		_ = builder.AddRepository(id => new OrderAggregate(id), o => o.EnableAutoUpcast = true);
+		// Act
+		_ = builder.AddRepository(id => new OrderAggregate(id));
 		var provider = services.BuildServiceProvider();
 		var repo = provider.GetRequiredService<IEventSourcedRepository<OrderAggregate>>();
 
 		// Assert
-		GetPrivateField<bool>(repo, "_enableAutoUpcast").ShouldBeTrue();
+		var resolver = GetPrivateField<object>(repo, "_eventResolver");
+		var upcaster = GetPrivateField<IUpcastingPipeline?>(resolver, "_upcaster");
+		(upcaster is not null).ShouldBe(enabled);
 	}
 
 	[Fact]
@@ -405,7 +415,6 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		// Act
 		_ = builder.AddRepository<CustomerAggregate, Guid>(id => new CustomerAggregate(id), o =>
 		{
-			o.EnableAutoUpcast = true;
 			o.EnableAutoSnapshotUpgrade = true;
 			o.TargetSnapshotVersion = 9;
 		});
@@ -414,31 +423,8 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 
 		// Assert -- the TKey ctor overload is a distinct DI factory from the string-key one; this proves
 		// the fix reaches both, not just the overload exercised above.
-		GetPrivateField<bool>(repo, "_enableAutoUpcast").ShouldBeTrue();
 		GetPrivateField<bool>(repo, "_enableAutoSnapshotUpgrade").ShouldBeTrue();
 		GetPrivateField<int>(repo, "_targetSnapshotVersion").ShouldBe(9);
-	}
-
-	[Fact]
-	public void AddRepository_ShouldNotLetDedicatedOption_SilentlyDisable_WhatUpcastingOptionsEnabled()
-	{
-		// Arrange -- the framework-wide UpcastingOptions enables replay upcasting; the dedicated
-		// EventSourcedRepositoryOptions is left at its default (false). Folding the dedicated option in
-		// must combine rather than overwrite, or registering it would silently turn upcasting back off.
-		var services = new ServiceCollection();
-		_ = services.AddDefaultTenantContext();
-		services.AddKeyedSingleton<IEventStore, InMemoryEventStore>("default");
-		services.AddSingleton<IEventSerializer, FakeEventSerializer>();
-		_ = services.Configure<UpcastingOptions>(o => o.EnableAutoUpcastOnReplay = true);
-		var builder = new ExcaliburEventSourcingBuilder(services);
-
-		// Act
-		_ = builder.AddRepository(id => new OrderAggregate(id));
-		var provider = services.BuildServiceProvider();
-		var repo = provider.GetRequiredService<IEventSourcedRepository<OrderAggregate>>();
-
-		// Assert
-		GetPrivateField<bool>(repo, "_enableAutoUpcast").ShouldBeTrue();
 	}
 
 	#endregion

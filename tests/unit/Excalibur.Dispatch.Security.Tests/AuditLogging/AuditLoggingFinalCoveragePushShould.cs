@@ -253,9 +253,9 @@ public sealed class AuditLoggingFinalCoveragePushShould
 	public async Task InMemoryAuditStore_QueryAsync_ReturnsEmptyForNonExistentTenant()
 	{
 		var store = AuditStoreTenantScope.Untenanted();
-		var result = await store.QueryAsync(
+		var result = (await store.QueryAsync(
 			new AuditQuery(),
-			CancellationToken.None).ConfigureAwait(false);
+			CancellationToken.None).ConfigureAwait(false)).Records;
 		result.ShouldBeEmpty();
 	}
 
@@ -769,8 +769,8 @@ public sealed class AuditLoggingFinalCoveragePushShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken = default)
 			=> Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
-			=> Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+			=> Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken = default)
 			=> Task.FromResult(0L);

@@ -6,6 +6,7 @@ using System.Data.Common;
 using Excalibur.LeaderElection.Postgres;
 using Excalibur.LeaderElection.Postgres.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
+using Tests.Shared.Infrastructure;
 
 namespace Excalibur.Data.Tests.Postgres;
 
@@ -64,6 +65,14 @@ public sealed class PostgresStopDuringAcquisitionShould
         var sut = PostgresTenureProtocolShould.Create(sessions.First, new FakeTimeProvider(), factory: sessions.Next, logger: logger);
 
         await sut.StartAsync(CancellationToken.None).WaitAsync(Backstop);
+        // StartAsync returns before the attempt is CLASSIFIED: the not-acquired branch runs on the
+        // acquisition actor, and the diagnostic is then dispatched by the notification worker. Disposing
+        // first lets the stop win that race, and a stop legitimately suppresses this diagnostic TWICE over
+        // -- the provider now prefers "stopped" over "lost", and LeaderElectionNotifications.EnqueueDiagnostic
+        // drops anything offered after Seal(). So wait on the CONDITION: sampling the counter after dispose
+        // measures the scheduler, not the contention loss, and it passed on Windows while failing on Linux.
+        (await WaitHelpers.WaitUntilAsync(() => logger.Count(LeaderElectionPostgresEventId.LockAcquisitionFailed) > 0, Backstop))
+            .ShouldBeTrue("the contention diagnostic never reached the logger inside the backstop");
         await sut.DisposeAsync().AsTask().WaitAsync(Backstop);
         await sut.NotificationsCompleted.WaitAsync(Backstop);
 

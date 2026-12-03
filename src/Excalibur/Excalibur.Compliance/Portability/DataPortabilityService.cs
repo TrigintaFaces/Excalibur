@@ -6,7 +6,6 @@ using System.Collections.Concurrent;
 using Excalibur.Compliance.Diagnostics;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Excalibur.Compliance.Portability;
 
@@ -27,15 +26,12 @@ public sealed partial class DataPortabilityService : IDataPortabilityService
 	/// <summary>
 	/// Initializes a new instance of the <see cref="DataPortabilityService"/> class.
 	/// </summary>
-	/// <param name="options">The data portability options.</param>
 	/// <param name="logger">The logger.</param>
 	/// <param name="dataInventoryService">Optional data inventory service for discovering data locations.</param>
 	public DataPortabilityService(
-		IOptions<DataPortabilityOptions> options,
 		ILogger<DataPortabilityService> logger,
 		IDataInventoryService? dataInventoryService = null)
 	{
-		ArgumentNullException.ThrowIfNull(options);
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
 

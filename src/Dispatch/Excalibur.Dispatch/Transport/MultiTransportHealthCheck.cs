@@ -77,84 +77,57 @@ internal sealed class MultiTransportHealthCheck : IHealthCheck
 				data: data);
 		}
 
+		// Each transport is probed by its own task, bounded by TransportCheckTimeout. They are started together
+		// when ParallelChecks is on and one after another when it is off; the report is assembled in registry
+		// order either way.
+		var probes = new Task<TransportProbe?>[transportCount];
+		for (var i = 0; i < transportCount; i++)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			probes[i] = ProbeAsync(transportNames[i], defaultName, cancellationToken);
+			if (!_options.ParallelChecks)
+			{
+				_ = await probes[i].ConfigureAwait(false);
+			}
+		}
+
+		var results = await Task.WhenAll(probes).ConfigureAwait(false);
+
 		var healthyCount = 0;
 		var degradedCount = 0;
 		var unhealthyCount = 0;
+		var defaultTransportHealthy = defaultName is null;
 		var transportStatuses = new Dictionary<string, object>(StringComparer.Ordinal);
 
-		foreach (var name in transportNames)
+		foreach (var probe in results)
 		{
-			cancellationToken.ThrowIfCancellationRequested();
-
-			var adapter = _registry.GetTransportAdapter(name);
-			if (adapter is null)
+			if (probe is not { } result)
 			{
 				continue;
 			}
 
-			var transportData = new Dictionary<string, object>(StringComparer.Ordinal)
+			switch (result.Status)
 			{
-				["TransportType"] = adapter.TransportType,
-				["IsRunning"] = adapter.IsRunning,
-				["IsDefault"] = name == defaultName
-			};
-
-			// Check if adapter implements detailed health checking
-			if (adapter is ITransportHealthChecker healthChecker)
-			{
-				try
-				{
-					var healthResult = await healthChecker.CheckQuickHealthAsync(cancellationToken)
-						.ConfigureAwait(false);
-
-					transportData["Status"] = healthResult.Status.ToString();
-					transportData["Description"] = healthResult.Description;
-
-					// Merge health check data
-					foreach (var (key, value) in healthResult.Data)
-					{
-						transportData[$"Health_{key}"] = value;
-					}
-
-					switch (healthResult.Status)
-					{
-						case TransportHealthStatus.Healthy:
-							healthyCount++;
-							break;
-						case TransportHealthStatus.Degraded:
-							degradedCount++;
-							break;
-						case TransportHealthStatus.Unhealthy:
-							unhealthyCount++;
-							break;
-						default:
-							unhealthyCount++;
-							break;
-					}
-				}
-				catch (Exception ex)
-				{
-					transportData["Status"] = "Error";
-					transportData["Error"] = ex.Message;
-					unhealthyCount++;
-				}
-			}
-			else
-			{
-				// Fall back to IsRunning check
-				if (adapter.IsRunning)
-				{
-					transportData["Status"] = "Running";
+				case TransportHealthStatus.Healthy:
 					healthyCount++;
-				}
-				else
-				{
-					transportData["Status"] = "NotRunning";
+					break;
+				case TransportHealthStatus.Degraded:
+					degradedCount++;
+					break;
+				default:
 					unhealthyCount++;
-				}
+					break;
 			}
 
-			transportStatuses[name] = transportData;
+			if (string.Equals(result.Name, defaultName, StringComparison.Ordinal))
+			{
+				// Enumerated positively, not as "anything but Unhealthy": a status that has not
+				// been established yet must not read as healthy enough to route to.
+				defaultTransportHealthy = result.IsRunning
+					&& result.Status is TransportHealthStatus.Healthy or TransportHealthStatus.Degraded;
+			}
+
+			transportStatuses[result.Name] = result.Data;
 		}
 
 		data["Transports"] = transportStatuses;
@@ -162,9 +135,6 @@ internal sealed class MultiTransportHealthCheck : IHealthCheck
 		data["DegradedCount"] = degradedCount;
 		data["UnhealthyCount"] = unhealthyCount;
 		data["Duration"] = stopwatch.Elapsed.TotalMilliseconds;
-
-		// Determine overall status
-		var defaultTransportHealthy = await IsDefaultTransportHealthyAsync(defaultName, cancellationToken).ConfigureAwait(false);
 
 		// All unhealthy
 		if (unhealthyCount == transportCount)
@@ -196,44 +166,69 @@ internal sealed class MultiTransportHealthCheck : IHealthCheck
 			data: data);
 	}
 
-	private async Task<bool> IsDefaultTransportHealthyAsync(
-		string? defaultTransportName,
-		CancellationToken cancellationToken)
+	private async Task<TransportProbe?> ProbeAsync(string name, string? defaultName, CancellationToken cancellationToken)
 	{
-		if (defaultTransportName is null)
+		var adapter = _registry.GetTransportAdapter(name);
+		if (adapter is null)
 		{
-			return true; // No default means nothing to check
+			return null;
 		}
 
-		var defaultAdapter = _registry.GetTransportAdapter(defaultTransportName);
-		if (defaultAdapter is null)
+		var isRunning = adapter.IsRunning;
+		var transportData = new Dictionary<string, object>(StringComparer.Ordinal)
 		{
-			return false; // Default transport not found
+			["TransportType"] = adapter.TransportType,
+			["IsRunning"] = isRunning,
+			["IsDefault"] = name == defaultName
+		};
+
+		// Fall back to IsRunning when the adapter has no detailed health check.
+		if (adapter is not ITransportHealthChecker healthChecker)
+		{
+			transportData["Status"] = isRunning ? "Running" : "NotRunning";
+			return new TransportProbe(
+				name, isRunning ? TransportHealthStatus.Healthy : TransportHealthStatus.Unhealthy, isRunning, transportData);
 		}
 
-		// Check if running at minimum
-		if (!defaultAdapter.IsRunning)
-		{
-			return false;
-		}
+		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeout.CancelAfter(_options.TransportCheckTimeout);
 
-		// If it has a health checker, use that
-		if (defaultAdapter is ITransportHealthChecker healthChecker)
+		try
 		{
-			try
+			// WaitAsync as well as the token: a checker that ignores its token must not hold the report open.
+			var healthResult = await healthChecker.CheckQuickHealthAsync(timeout.Token)
+				.WaitAsync(_options.TransportCheckTimeout, cancellationToken)
+				.ConfigureAwait(false);
+
+			transportData["Status"] = healthResult.Status.ToString();
+			transportData["Description"] = healthResult.Description;
+
+			// Merge health check data
+			foreach (var (key, value) in healthResult.Data)
 			{
-				var result = await healthChecker.CheckQuickHealthAsync(cancellationToken).ConfigureAwait(false);
+				transportData[$"Health_{key}"] = value;
+			}
 
-				// Enumerated positively, not as "anything but Unhealthy": a status that has not
-				// been established yet must not read as healthy enough to route to.
-				return result.Status is TransportHealthStatus.Healthy or TransportHealthStatus.Degraded;
-			}
-			catch
-			{
-				return false;
-			}
+			return new TransportProbe(name, healthResult.Status, isRunning, transportData);
 		}
-
-		return true;
+		catch (Exception ex) when (ex is TimeoutException
+			|| (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+		{
+			transportData["Status"] = "Timeout";
+			transportData["Error"] = $"The health check did not complete within {_options.TransportCheckTimeout}.";
+			return new TransportProbe(name, TransportHealthStatus.Unhealthy, isRunning, transportData);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			transportData["Status"] = "Error";
+			transportData["Error"] = ex.Message;
+			return new TransportProbe(name, TransportHealthStatus.Unhealthy, isRunning, transportData);
+		}
 	}
+
+	private readonly record struct TransportProbe(
+		string Name,
+		TransportHealthStatus Status,
+		bool IsRunning,
+		Dictionary<string, object> Data);
 }

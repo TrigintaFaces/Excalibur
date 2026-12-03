@@ -41,11 +41,11 @@ public sealed class DistributedTestQueryHandler : IActionHandler<DistributedTest
 		set => Interlocked.Exchange(ref _callCount, value);
 	}
 
-	public Task<DistributedTestResult> HandleAsync(DistributedTestQuery message, CancellationToken cancellationToken = default)
+	public ValueTask<DistributedTestResult> HandleAsync(DistributedTestQuery message, IMessageContext context, CancellationToken cancellationToken = default)
 	{
 		_ = Interlocked.Increment(ref _callCount);
 		var result = new DistributedTestResult { Value = message.Value * 2 };
-		return Task.FromResult(result);
+		return ValueTask.FromResult(result);
 	}
 }
 

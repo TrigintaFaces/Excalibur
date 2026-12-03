@@ -2,23 +2,20 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-using System.Text.Json.Serialization;
-
 namespace Excalibur.Dispatch.Caching;
 
 /// <summary>
-/// Cached value wrapper that preserves type information for proper deserialization.
-/// Must be public for System.Text.Json serialization when using distributed caching.
+/// The entry the caching middleware stores in <see cref="Microsoft.Extensions.Caching.Hybrid.HybridCache"/> for one cached result.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The <see cref="Value"/> property is typed as <c>object?</c> to support polymorphic caching.
-/// The <see cref="CachedValueJsonConverter"/> handles serialization by writing the runtime type
-/// and deserialization by reading <see cref="TypeName"/> to reconstruct the correct type.
-/// This is critical for HybridCache L2 (distributed) serialization round-trips.
+/// The caching registration serializes this type through its own HybridCache serializer, not through reflection-based
+/// System.Text.Json. <see cref="Value"/> is written with the metadata <see cref="CacheOptions.SerializerOptions"/> supplies
+/// for its runtime type and is read back as a <see cref="System.Text.Json.JsonElement"/>; the middleware then reads it as
+/// the response type the requesting message declares. <see cref="TypeName"/> is recorded but never used to select a type
+/// unless <see cref="CacheOptions.AllowCachedTypeAssemblyScan"/> is enabled.
 /// </para>
 /// </remarks>
-[JsonConverter(typeof(CachedValueJsonConverter))]
 public sealed class CachedValue
 {
 	/// <summary>

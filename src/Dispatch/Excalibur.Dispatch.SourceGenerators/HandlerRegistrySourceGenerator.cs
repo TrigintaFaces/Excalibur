@@ -25,96 +25,145 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 	/// <param name="context">The generator initialization context providing access to syntax providers and source output registration.</param>
 	public void Initialize(IncrementalGeneratorInitializationContext context)
 	{
-		var handlerCandidates = context.SyntaxProvider
+		// Only equatable value models leave the transform, and the output reads nothing else, so an edit that
+		// changes no handler leaves every step cached and the generator does no work.
+		var handlers = context.SyntaxProvider
 			.CreateSyntaxProvider(
 				predicate: static (s, _) => s is ClassDeclarationSyntax { BaseList: not null },
-				transform: static (ctx, _) =>
-					ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node) as INamedTypeSymbol)
-			.Where(static symbol => symbol is not null)
-			.Collect();
+				transform: static (ctx, ct) => CollectHandlers(
+					ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node, ct) as INamedTypeSymbol))
+			.SelectMany(static (models, _) => models)
+			.WithTrackingName("HandlerModels")
+			.Collect()
+			.WithTrackingName("CollectedHandlerModels");
 
-		context.RegisterSourceOutput(handlerCandidates.Combine(context.CompilationProvider),
-			(productionContext, input) => GenerateHandlerCode(productionContext, input.Left, input.Right));
+		// UseSourceGeneration names JsonSerializerContext and AddAotEventSerializer, so it is emitted only where the
+		// compilation can see both; a bool keeps the pipeline's equality cheap.
+		var canUseSourceGeneration = context.CompilationProvider
+			.Select(static (compilation, _) =>
+				compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonSerializerContext") is not null
+				&& compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.AotEventSerializerServiceCollectionExtensions") is not null);
+
+		context.RegisterSourceOutput(
+			handlers.Combine(canUseSourceGeneration),
+			static (productionContext, input) => GenerateHandlerCode(productionContext, input.Left, input.Right));
 	}
 
-	private void GenerateHandlerCode(SourceProductionContext context, ImmutableArray<INamedTypeSymbol?> symbols, Compilation compilation)
+	private static void GenerateHandlerCode(SourceProductionContext context, ImmutableArray<HandlerInfo> models, bool emitUseSourceGeneration)
 	{
-		var handlers = CollectHandlers(symbols);
-		var contextAwareInterface = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IMessageContextAware");
-
-		// Generate registry class
-		GenerateRegistryClass(context, handlers);
-
-		// Generate handler metadata
-		GenerateHandlerMetadata(context, handlers);
-
-		// Generate handler activator
-		GenerateHandlerActivator(context, handlers, contextAwareInterface);
-
-		// Generate direct action dispatch table
-		GenerateDirectActionDispatch(context, handlers, contextAwareInterface);
-
-		// Generate AOT-safe IDispatchBuilder extension (consumer calls this directly)
-		GenerateDiscoveredHandlersExtension(context, handlers);
-	}
-
-	private List<HandlerInfo> CollectHandlers(ImmutableArray<INamedTypeSymbol?> symbols)
-	{
+		// A partial class contributes one model set per declaration; keep the first of each.
+		var seen = new HashSet<HandlerInfo>();
 		var handlers = new List<HandlerInfo>();
-
-		foreach (var symbol in symbols.Distinct(SymbolEqualityComparer.Default).Where(static s => s is not null))
+		foreach (var model in models)
 		{
-			if (symbol is not INamedTypeSymbol classSymbol)
+			if (seen.Add(model))
 			{
-				continue;
-			}
-
-			// Every generated form names these types in a typeof(...) or a cast, so an open generic
-			// or an abstract base emits either a type parameter that does not exist at the generated
-			// call site (CS0246) or an instantiation that cannot be constructed. A generic handler
-			// base is resolved by the runtime path, not the precompiled one.
-			if (classSymbol.IsAbstract || classSymbol.IsStatic || ContainsTypeParameter(classSymbol))
-			{
-				continue;
-			}
-
-			foreach (var iface in classSymbol.AllInterfaces)
-			{
-				if (!iface.IsGenericType)
-				{
-					continue;
-				}
-
-				var isHandler = iface.ContainingNamespace.ToDisplayString() == "Excalibur.Dispatch.Delivery"
-								&& (((string?)iface.Name == "IActionHandler" && iface.TypeArguments.Length is 1 or 2)
-									|| ((string?)iface.Name == "IEventHandler" && iface.TypeArguments.Length == 1)
-									|| ((string?)iface.Name == "IDocumentHandler" && iface.TypeArguments.Length == 1));
-
-				if (!isHandler)
-				{
-					continue;
-				}
-
-				var messageType = iface.TypeArguments[0];
-				var responseType = iface.TypeArguments.Length > 1 ? iface.TypeArguments[1] : null;
-
-				if (ContainsTypeParameter(messageType) || (responseType is not null && ContainsTypeParameter(responseType)))
-				{
-					continue;
-				}
-
-				handlers.Add(new HandlerInfo
-				{
-					HandlerType = classSymbol,
-					InterfaceType = iface,
-					MessageType = messageType,
-					ResponseType = responseType,
-					HandlerKind = iface.Name
-				});
+				handlers.Add(model);
 			}
 		}
 
-		return handlers;
+		context.ReportDiagnostic(Diagnostic.Create(
+			new DiagnosticDescriptor(
+				"HND001",
+				"Handler Discovery Complete",
+				$"Discovered {handlers.Count} handler(s) for registration",
+				"Excalibur.Dispatch.Messaging.Generators",
+				DiagnosticSeverity.Info,
+				isEnabledByDefault: true),
+			Location.None));
+
+		// Generate handler activator
+		GenerateHandlerActivator(context, handlers);
+
+		// Generate direct action dispatch table
+		GenerateDirectActionDispatch(context, handlers);
+
+		// Generate AOT-safe IDispatchBuilder extension (consumer calls this directly)
+		GenerateDiscoveredHandlersExtension(context, handlers, emitUseSourceGeneration);
+	}
+
+	/// <summary>
+	///     The handler interfaces the generated registration covers, by name and arity. It is the same set the
+	///     assembly-scanning registration recognises, so replacing one with the other drops no handler.
+	/// </summary>
+	private static bool IsHandlerInterface(string name, int arity) => name switch
+	{
+		"IActionHandler" => arity is 1 or 2,
+		"IEventHandler" or "IDocumentHandler" or "IStreamConsumerHandler" or "IProgressDocumentHandler" => arity == 1,
+		"IStreamingDocumentHandler" or "IStreamTransformHandler" => arity == 2,
+		_ => false,
+	};
+
+	private static ImmutableArray<HandlerInfo> CollectHandlers(INamedTypeSymbol? classSymbol)
+	{
+		// Every generated form names these types in a typeof(...) or a cast, so an open generic
+		// or an abstract base emits either a type parameter that does not exist at the generated
+		// call site (CS0246) or an instantiation that cannot be constructed. A generic handler
+		// base is resolved by the runtime path, not the precompiled one.
+		if (classSymbol is null || classSymbol.IsAbstract || classSymbol.IsStatic || ContainsTypeParameter(classSymbol))
+		{
+			return ImmutableArray<HandlerInfo>.Empty;
+		}
+
+		var builder = ImmutableArray.CreateBuilder<HandlerInfo>();
+		string? contextProperty = null;
+		bool? usesInterface = null;
+
+		foreach (var iface in classSymbol.AllInterfaces)
+		{
+			if (!iface.IsGenericType
+				|| iface.ContainingNamespace.ToDisplayString() != "Excalibur.Dispatch"
+				|| !IsHandlerInterface(iface.Name, iface.TypeArguments.Length))
+			{
+				continue;
+			}
+
+			var messageType = iface.TypeArguments[0];
+			var responseType = iface.TypeArguments.Length > 1 ? iface.TypeArguments[1] : null;
+
+			if (ContainsTypeParameter(messageType) || (responseType is not null && ContainsTypeParameter(responseType)))
+			{
+				continue;
+			}
+
+			if (usesInterface is null)
+			{
+				usesInterface = ImplementsContextAware(classSymbol);
+				contextProperty = usesInterface.Value ? null : FindMessageContextProperty(classSymbol)?.Name;
+			}
+
+			builder.Add(new HandlerInfo(
+				HandlerType: classSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+				InterfaceType: iface.ToDisplayString(GeneratorDisplayFormats.TypeReference),
+				MessageTypeKey: messageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+				MessageType: messageType.ToDisplayString(GeneratorDisplayFormats.TypeReference),
+				ResponseType: responseType?.ToDisplayString(GeneratorDisplayFormats.TypeReference),
+				HandlerKind: iface.Name,
+				UsesContextInterface: usesInterface.Value,
+				ContextPropertyName: contextProperty,
+				PropertyRoots: PropertyRoots(messageType)));
+		}
+
+		return builder.ToImmutable();
+	}
+
+	/// <summary>
+	///     Names, one per line, the message type and each of its base types that declares a public property, so
+	///     the generated registration can root exactly those. Rooting a type that declares none is reported by the
+	///     trimmer as a dependency that resolved nothing.
+	/// </summary>
+	private static string PropertyRoots(ITypeSymbol messageType)
+	{
+		var roots = new StringBuilder();
+		for (var type = messageType as INamedTypeSymbol; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+		{
+			if (type.GetMembers().Any(static m => m is IPropertySymbol { DeclaredAccessibility: Accessibility.Public }))
+			{
+				_ = roots.Append(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).Append('\n');
+			}
+		}
+
+		return roots.ToString();
 	}
 
 	/// <summary>
@@ -148,255 +197,18 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		}
 	}
 
-	private void GenerateRegistryClass(SourceProductionContext context, List<HandlerInfo> handlers)
-	{
-		var sb = new StringBuilder();
-
-		// File header
-		_ = sb.AppendLine("// <auto-generated/>");
-		_ = sb.AppendLine("#nullable enable");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("using System;");
-		_ = sb.AppendLine("using System.Diagnostics.CodeAnalysis;");
-		_ = sb.AppendLine("using Excalibur.Dispatch.Delivery.Handlers;");
-		_ = sb.AppendLine("using Microsoft.Extensions.DependencyInjection;");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("namespace Excalibur.Dispatch.Generated;");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("/// <summary>");
-		_ = sb.AppendLine("/// AOT-friendly handler registry that registers all discovered handlers at compile time.");
-		_ = sb.AppendLine("/// </summary>");
-		_ = sb.AppendLine(
-			"[UnconditionalSuppressMessage(\"Trimming\", \"IL2026:Members annotated with RequiresUnreferencedCode may break with trimming\",");
-		_ = sb.AppendLine(" Justification = \"All handler types are preserved by this source generator\")]");
-		_ = sb.AppendLine("internal static class PrecompiledHandlerRegistry");
-		_ = sb.AppendLine("{");
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Registers all discovered handlers with the provided registry.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static void RegisterAll(IHandlerRegistry registry)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" ArgumentNullException.ThrowIfNull(registry);");
-		_ = sb.AppendLine();
-
-		foreach (var handler in handlers)
-		{
-			var messageType = handler.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var expectsResponse = handler.ResponseType != null;
-			var responseTypeArg = expectsResponse
-				? $"typeof({handler.ResponseType!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)})"
-				: "null";
-
-			_ = sb.AppendLine($" registry.Register(typeof({messageType}),");
-			_ = sb.AppendLine($" typeof({handlerType}),");
-			_ = sb.AppendLine($" {(expectsResponse ? "true" : "false")},");
-			_ = sb.AppendLine($" {responseTypeArg});");
-		}
-
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-
-		// Generate ResolveHandlerType method - AOT-safe message-to-handler type resolution
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Resolves the handler type for a given message type using a compile-time switch expression (AOT-safe).");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" /// <param name=\"messageType\">The message type to resolve a handler for.</param>");
-		_ = sb.AppendLine(" /// <returns>The handler type, or <c>null</c> if no handler is registered for the message type.</returns>");
-		_ = sb.AppendLine(" public static Type? ResolveHandlerType(Type messageType)");
-		_ = sb.AppendLine(" {");
-
-		if (handlers.Count > 0)
-		{
-			_ = sb.AppendLine(" return messageType switch");
-			_ = sb.AppendLine(" {");
-
-			foreach (var handler in handlers)
-			{
-				var messageType = handler.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-				var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-				_ = sb.AppendLine($" Type t when t == typeof({messageType}) => typeof({handlerType}),");
-			}
-
-			_ = sb.AppendLine(" _ => null");
-			_ = sb.AppendLine(" };");
-		}
-		else
-		{
-			_ = sb.AppendLine(" return null;");
-		}
-
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-
-		// Generate CreateHandler method - AOT-safe handler creation via DI
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Creates a handler instance for a given message type using the service provider (AOT-safe).");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" /// <param name=\"messageType\">The message type to create a handler for.</param>");
-		_ = sb.AppendLine(" /// <param name=\"provider\">The service provider to resolve the handler from.</param>");
-		_ = sb.AppendLine(" /// <returns>The handler instance, or <c>null</c> if no handler is registered for the message type.</returns>");
-		_ = sb.AppendLine(" public static object? CreateHandler(Type messageType, IServiceProvider provider)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" ArgumentNullException.ThrowIfNull(provider);");
-
-		if (handlers.Count > 0)
-		{
-			_ = sb.AppendLine(" var handlerType = ResolveHandlerType(messageType);");
-			_ = sb.AppendLine(" return handlerType is not null ? provider.GetRequiredService(handlerType) : null;");
-		}
-		else
-		{
-			_ = sb.AppendLine(" return null;");
-		}
-
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine($" /// Gets the total number of handlers registered ({handlers.Count} handlers discovered at compile time).");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine($" public static int HandlerCount => {handlers.Count};");
-		_ = sb.AppendLine("}");
-
-		// Report diagnostic about handler discovery
-		context.ReportDiagnostic(Diagnostic.Create(
-			new DiagnosticDescriptor(
-				"HND001",
-				"Handler Discovery Complete",
-				$"Discovered {handlers.Count} handler(s) for registration",
-				"Excalibur.Dispatch.Messaging.Generators",
-				DiagnosticSeverity.Info,
-				isEnabledByDefault: true),
-			Location.None));
-
-		context.AddSource("PrecompiledHandlerRegistry.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
-	}
-
-	private void GenerateHandlerMetadata(SourceProductionContext context, List<HandlerInfo> handlers)
-	{
-		var sb = new StringBuilder();
-
-		// File header
-		_ = sb.AppendLine("// <auto-generated/>");
-		_ = sb.AppendLine("#nullable enable");
-		_ = sb.AppendLine("// Possible null reference assignment");
-#pragma warning disable CS8601
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("using System;");
-		_ = sb.AppendLine("using System.Collections.Generic;");
-		_ = sb.AppendLine("using System.Collections.Immutable;");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("namespace Excalibur.Dispatch.Generated;");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine("/// <summary>");
-		_ = sb.AppendLine("/// Provides compile-time metadata about discovered handlers.");
-		_ = sb.AppendLine("/// </summary>");
-		_ = sb.AppendLine("internal static class PrecompiledHandlerMetadata");
-		_ = sb.AppendLine("{");
-		_ = sb.AppendLine(" private static readonly ImmutableDictionary<Type, HandlerMetadata> _handlersByMessageType;");
-		_ = sb.AppendLine(" private static readonly ImmutableDictionary<Type, ImmutableArray<Type>> _messageTypesByHandler;");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" static PrecompiledHandlerMetadata()");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" var handlersByMessage = new Dictionary<Type, HandlerMetadata>();");
-		_ = sb.AppendLine(" var messagesByHandler = new Dictionary<Type, List<Type>>();");
-		_ = sb.AppendLine();
-
-		// Generate initialization code
-		foreach (var handler in handlers)
-		{
-			var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var messageType = handler.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var hasResponse = handler.ResponseType != null;
-
-			_ = sb.AppendLine($" handlersByMessage[typeof({messageType})] = new HandlerMetadata");
-			_ = sb.AppendLine(" {");
-			_ = sb.AppendLine($" HandlerType = typeof({handlerType}),");
-			_ = sb.AppendLine($" MessageType = typeof({messageType}),");
-			_ = sb.AppendLine($" HasResponse = {(hasResponse ? "true" : "false")},");
-			if (hasResponse)
-			{
-				var responseType = handler.ResponseType!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-				_ = sb.AppendLine($" ResponseType = typeof({responseType})");
-			}
-			else
-			{
-				_ = sb.AppendLine(" ResponseType = null");
-			}
-
-			_ = sb.AppendLine(" };");
-			_ = sb.AppendLine();
-
-			_ = sb.AppendLine($" if (!messagesByHandler.ContainsKey(typeof({handlerType})))");
-			_ = sb.AppendLine($" messagesByHandler[typeof({handlerType})] = new List<Type>();");
-			_ = sb.AppendLine($" messagesByHandler[typeof({handlerType})].Add(typeof({messageType}));");
-			_ = sb.AppendLine();
-		}
-
-		_ = sb.AppendLine(" _handlersByMessageType = handlersByMessage.ToImmutableDictionary();");
-		_ = sb.AppendLine(" _messageTypesByHandler = messagesByHandler.ToImmutableDictionary(");
-		_ = sb.AppendLine(" kvp => kvp.Key,");
-		_ = sb.AppendLine(" kvp => kvp.Value.ToImmutableArray());");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets handler metadata for a specific message type.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static bool TryGetHandlerForMessage(Type messageType, out HandlerMetadata? metadata)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" return _handlersByMessageType.TryGetValue(messageType, out metadata);");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets all message types handled by a specific handler.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static ImmutableArray<Type> GetMessageTypesForHandler(Type handlerType)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" return _messageTypesByHandler.TryGetValue(handlerType, out var types)");
-		_ = sb.AppendLine(" ? types");
-		_ = sb.AppendLine(" : ImmutableArray<Type>.Empty;");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Metadata about a handler.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public sealed class HandlerMetadata");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets the type of the handler.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public required Type HandlerType { get; init; }");
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets the type of the message handled by this handler.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public required Type MessageType { get; init; }");
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets a value indicating whether this handler produces a response.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public required bool HasResponse { get; init; }");
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets the type of the response produced by this handler, or null if no response is produced.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public Type? ResponseType { get; init; }");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine("}");
-
-		context.AddSource("PrecompiledHandlerMetadata.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
-	}
-
-	private void GenerateHandlerActivator(SourceProductionContext context, List<HandlerInfo> handlers, INamedTypeSymbol? contextAwareInterface)
+	private static void GenerateHandlerActivator(SourceProductionContext context, List<HandlerInfo> handlers)
 	{
 		// Prefer the actual interface symbol over the legacy property convention.
 		var handlersWithContext = new List<(HandlerInfo handler, string? propertyName, bool usesInterface)>();
 
-		foreach (var handler in handlers.Distinct(new HandlerTypeComparer()))
+		var seenHandlers = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var handler in handlers)
 		{
-			var usesInterface = ImplementsContextAware(handler.HandlerType, contextAwareInterface);
-			var contextProperty = usesInterface ? null : FindMessageContextProperty(handler.HandlerType);
-			if (usesInterface || contextProperty != null)
+			if (seenHandlers.Add(handler.HandlerType)
+				&& (handler.UsesContextInterface || handler.ContextPropertyName is not null))
 			{
-				handlersWithContext.Add((handler, contextProperty?.Name, usesInterface));
+				handlersWithContext.Add((handler, handler.ContextPropertyName, handler.UsesContextInterface));
 			}
 		}
 
@@ -427,12 +239,27 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("    [ModuleInitializer]");
 		_ = sb.AppendLine("    [SuppressMessage(\"Usage\", \"CA2255:The 'ModuleInitializer' attribute should not be used in libraries\",");
 		_ = sb.AppendLine("        Justification = \"Required for AOT handler context setter registration\")]");
+
+		// Root every dispatched message type's public properties. Attribute validation reads them by reflection,
+		// and under trimming a property nothing else reads would otherwise be removed together with its
+		// validation attribute, so a message that should be refused would pass.
+		var rootedMessageTypes = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var handler in handlers)
+		{
+			foreach (var root in handler.PropertyRoots.Split(['\n'], StringSplitOptions.RemoveEmptyEntries))
+			{
+				if (rootedMessageTypes.Add(root))
+				{
+					_ = sb.AppendLine($"    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof({root}))]");
+				}
+			}
+		}
 		_ = sb.AppendLine("    public static void Initialize()");
 		_ = sb.AppendLine("    {");
 
 		foreach (var (handler, propertyName, usesInterface) in handlersWithContext)
 		{
-			var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+			var handlerType = handler.HandlerType;
 			_ = sb.AppendLine($"        HandlerActivatorRegistry.RegisterContextSetter<{handlerType}>(");
 			_ = sb.AppendLine(usesInterface
 				? "            static (handler, context) => ((global::Excalibur.Dispatch.IMessageContextAware)handler).SetContext(context));"
@@ -445,23 +272,8 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		context.AddSource("GeneratedHandlerActivatorRegistrations.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
 	}
 
-	private void GenerateDirectActionDispatch(SourceProductionContext context, List<HandlerInfo> handlers, INamedTypeSymbol? contextAwareInterface)
+	private static void GenerateDirectActionDispatch(SourceProductionContext context, List<HandlerInfo> handlers)
 	{
-		var actionHandlers = new List<HandlerInfo>();
-		var seenMessageTypes = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-		foreach (var handler in handlers)
-		{
-			if (handler.HandlerKind != "IActionHandler")
-			{
-				continue;
-			}
-
-			if (seenMessageTypes.Add(handler.MessageType))
-			{
-				actionHandlers.Add(handler);
-			}
-		}
-
 		var sb = new StringBuilder();
 
 		_ = sb.AppendLine("// <auto-generated/>");
@@ -479,158 +291,12 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("namespace Excalibur.Dispatch.Generated;");
 		_ = sb.AppendLine();
 		_ = sb.AppendLine("/// <summary>");
-		_ = sb.AppendLine("/// Compile-time generated direct dispatch table for IActionHandler paths.");
+		_ = sb.AppendLine("/// Compile-time generated registrations of the typed invoker for every discovered handler.");
 		_ = sb.AppendLine("/// </summary>");
 		_ = sb.AppendLine("internal static class PrecompiledDirectActionDispatch");
 		_ = sb.AppendLine("{");
-		_ = sb.AppendLine(" private static readonly ValueTask<object?> NoResult = new(result: null);");
-		_ = sb.AppendLine();
 		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Determines whether this table can dispatch the provided action type.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static bool CanHandle(Type actionType)");
-		_ = sb.AppendLine(" {");
-
-		if (actionHandlers.Count == 0)
-		{
-			_ = sb.AppendLine(" return false;");
-		}
-		else
-		{
-			_ = sb.AppendLine(" return actionType switch");
-			_ = sb.AppendLine(" {");
-			foreach (var handler in actionHandlers)
-			{
-				var messageType = handler.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-				_ = sb.AppendLine($" Type t when t == typeof({messageType}) => true,");
-			}
-
-			_ = sb.AppendLine(" _ => false");
-			_ = sb.AppendLine(" };");
-		}
-
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Gets metadata for a generated direct action dispatch entry.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static bool TryGetMetadata(Type actionType, out bool expectsResponse, out bool requiresContext)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" switch (actionType)");
-		_ = sb.AppendLine(" {");
-
-		foreach (var handler in actionHandlers)
-		{
-			var messageType = handler.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var requiresContext = ImplementsContextAware(handler.HandlerType, contextAwareInterface)
-				|| FindMessageContextProperty(handler.HandlerType) is not null;
-			var expectsResponse = handler.ResponseType is not null;
-			_ = sb.AppendLine($" case Type t when t == typeof({messageType}):");
-			_ = sb.AppendLine($" expectsResponse = {(expectsResponse ? "true" : "false")};");
-			_ = sb.AppendLine($" requiresContext = {(requiresContext ? "true" : "false")};");
-			_ = sb.AppendLine(" return true;");
-		}
-
-		_ = sb.AppendLine(" default:");
-		_ = sb.AppendLine(" expectsResponse = false;");
-		_ = sb.AppendLine(" requiresContext = false;");
-		_ = sb.AppendLine(" return false;");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Invokes a precompiled direct action dispatch entry.");
-		_ = sb.AppendLine(" /// </summary>");
-		_ = sb.AppendLine(" public static ValueTask<object?> InvokeAsync(");
-		_ = sb.AppendLine(" IDispatchAction action,");
-		_ = sb.AppendLine(" IServiceProvider provider,");
-		_ = sb.AppendLine(" IMessageContext? context,");
-		_ = sb.AppendLine(" CancellationToken cancellationToken)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" ArgumentNullException.ThrowIfNull(action);");
-		_ = sb.AppendLine(" ArgumentNullException.ThrowIfNull(provider);");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" return action switch");
-		_ = sb.AppendLine(" {");
-
-		foreach (var handler in actionHandlers)
-		{
-			var messageType = handler.MessageType.ToDisplayString(GeneratorDisplayFormats.TypeReference);
-			_ = sb.AppendLine($" {messageType} typedAction => Invoke_{SanitizeIdentifier(messageType)}(typedAction, provider, context, cancellationToken),");
-		}
-
-		_ = sb.AppendLine(" _ => throw new InvalidOperationException($\"No precompiled direct action dispatch entry found for {action.GetType().FullName}.\")");
-		_ = sb.AppendLine(" };");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-
-		foreach (var handler in actionHandlers)
-		{
-			var messageType = handler.MessageType.ToDisplayString(GeneratorDisplayFormats.TypeReference);
-			var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var interfaceType = handler.InterfaceType.ToDisplayString(GeneratorDisplayFormats.TypeReference);
-			var responseType = handler.ResponseType?.ToDisplayString(GeneratorDisplayFormats.TypeReference);
-			var usesInterface = ImplementsContextAware(handler.HandlerType, contextAwareInterface);
-			var contextProperty = usesInterface ? null : FindMessageContextProperty(handler.HandlerType);
-			var helperName = SanitizeIdentifier(messageType);
-
-			_ = sb.AppendLine($" private static ValueTask<object?> Invoke_{helperName}(");
-			_ = sb.AppendLine($" {messageType} action,");
-			_ = sb.AppendLine(" IServiceProvider provider,");
-			_ = sb.AppendLine(" IMessageContext? context,");
-			_ = sb.AppendLine(" CancellationToken cancellationToken)");
-			_ = sb.AppendLine(" {");
-
-			if (usesInterface || contextProperty is not null)
-			{
-				_ = sb.AppendLine(" if (context is null)");
-				_ = sb.AppendLine(" {");
-				_ = sb.AppendLine($" throw new InvalidOperationException(\"Direct dispatch for {messageType} requires a non-null IMessageContext.\");");
-				_ = sb.AppendLine(" }");
-				_ = sb.AppendLine(usesInterface
-					? $" var handler = provider.GetRequiredService<{interfaceType}>();"
-					: $" var handler = provider.GetRequiredService<{handlerType}>();");
-				_ = sb.AppendLine(usesInterface
-					? " ((global::Excalibur.Dispatch.IMessageContextAware)handler).SetContext(context);"
-					: $" handler.{contextProperty!.Name} = context;");
-			}
-			else
-			{
-				_ = sb.AppendLine($" var handler = provider.GetRequiredService<{interfaceType}>();");
-			}
-
-			if (responseType is null)
-			{
-				_ = sb.AppendLine(" var task = handler.HandleAsync(action, cancellationToken);");
-				_ = sb.AppendLine(" return task.IsCompletedSuccessfully");
-				_ = sb.AppendLine(" ? NoResult");
-				_ = sb.AppendLine(" : AwaitNoResultAsync(task);");
-			}
-			else
-			{
-				_ = sb.AppendLine(" var task = handler.HandleAsync(action, cancellationToken);");
-				_ = sb.AppendLine(" return task.IsCompletedSuccessfully");
-				_ = sb.AppendLine(" ? PrecompiledDirectDispatchRegistry.FromCompletedResult(task)");
-				_ = sb.AppendLine(" : AwaitResultAsync(task);");
-			}
-
-			_ = sb.AppendLine(" }");
-			_ = sb.AppendLine();
-		}
-
-		_ = sb.AppendLine(" private static async ValueTask<object?> AwaitNoResultAsync(Task task)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" await task.ConfigureAwait(false);");
-		_ = sb.AppendLine(" return null;");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" private static async ValueTask<object?> AwaitResultAsync<TResult>(Task<TResult> task)");
-		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" return await task.ConfigureAwait(false);");
-		_ = sb.AppendLine(" }");
-		_ = sb.AppendLine();
-		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Self-registers this dispatch table into the framework's PrecompiledDirectDispatchRegistry");
+		_ = sb.AppendLine(" /// Registers each discovered handler's typed invoker with the framework's PrecompiledDirectDispatchRegistry");
 		_ = sb.AppendLine(" /// at module load, so LocalMessageBus can discover it without reflecting over loaded assemblies.");
 		_ = sb.AppendLine(" /// </summary>");
 		_ = sb.AppendLine(" [ModuleInitializer]");
@@ -638,7 +304,39 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("     Justification = \"Required for AOT-safe precompiled direct-action dispatch discovery\")]");
 		_ = sb.AppendLine(" public static void Initialize()");
 		_ = sb.AppendLine(" {");
-		_ = sb.AppendLine(" PrecompiledDirectDispatchRegistry.Register(CanHandle, TryGetMetadata, InvokeAsync);");
+
+		// One typed invoker per discovered (message, handler) pair. The local bus builds its dispatch plan
+		// from these on every runtime, so a discovered handler never needs runtime code generation.
+		var seenPairs = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var handler in handlers)
+		{
+			// Only actions and events reach the local bus; document and streaming handlers are resolved from
+			// the container by the dispatcher's own entry points.
+			if (handler.HandlerKind is not ("IActionHandler" or "IEventHandler"))
+			{
+				continue;
+			}
+
+			var messageType = handler.MessageType;
+			var handlerType = handler.HandlerType;
+			if (!seenPairs.Add(messageType + "|" + handlerType))
+			{
+				continue;
+			}
+
+			if (handler.HandlerKind == "IEventHandler")
+			{
+				_ = sb.AppendLine($" PrecompiledDirectDispatchRegistry.RegisterEventHandler<{messageType}, {handlerType}>();");
+			}
+			else if (handler.ResponseType is null)
+			{
+				_ = sb.AppendLine($" PrecompiledDirectDispatchRegistry.RegisterActionHandler<{messageType}, {handlerType}>();");
+			}
+			else
+			{
+				_ = sb.AppendLine($" PrecompiledDirectDispatchRegistry.RegisterActionHandler<{messageType}, {handlerType}, {handler.ResponseType}>();");
+			}
+		}
 		_ = sb.AppendLine(" }");
 		_ = sb.AppendLine("}");
 
@@ -650,7 +348,7 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 	/// explicit, AOT-safe DI registration of all discovered handlers. No reflection, no assembly scanning.
 	/// The consumer calls this directly: dispatch.AddDiscoveredHandlers()
 	/// </summary>
-	private void GenerateDiscoveredHandlersExtension(SourceProductionContext context, List<HandlerInfo> handlers)
+	private static void GenerateDiscoveredHandlersExtension(SourceProductionContext context, List<HandlerInfo> handlers, bool emitUseSourceGeneration)
 	{
 		if (handlers.Count == 0)
 		{
@@ -695,8 +393,8 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 
 		foreach (var handler in handlers)
 		{
-			var handlerType = handler.HandlerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-			var interfaceType = handler.InterfaceType.ToDisplayString(GeneratorDisplayFormats.TypeReference);
+			var handlerType = handler.HandlerType;
+			var interfaceType = handler.InterfaceType;
 
 			// Register concrete type once
 			if (seenHandlerTypes.Add(handlerType))
@@ -711,6 +409,34 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine();
 		_ = sb.AppendLine("        return builder;");
 		_ = sb.AppendLine("    }");
+
+		if (emitUseSourceGeneration)
+		{
+			_ = sb.AppendLine();
+			_ = sb.AppendLine("    /// <summary>");
+			_ = sb.AppendLine("    /// Declares this application's source-generation relationship in one call: registers its");
+			_ = sb.AppendLine("    /// compile-time discovered handlers, selects the source-generated event serializer over");
+			_ = sb.AppendLine("    /// <paramref name=\"jsonContext\"/>, registers every domain event type the context declares,");
+			_ = sb.AppendLine("    /// and gives event stores whose own resolver is unset the same context.");
+			_ = sb.AppendLine("    /// </summary>");
+			_ = sb.AppendLine("    /// <typeparam name=\"TContext\">The source-generated JSON context type.</typeparam>");
+			_ = sb.AppendLine("    /// <param name=\"builder\">The dispatch builder.</param>");
+			_ = sb.AppendLine("    /// <param name=\"jsonContext\">The source-generated JSON context; pass its <c>Default</c> instance.</param>");
+			_ = sb.AppendLine("    /// <param name=\"lifetime\">Service lifetime for registered handlers. Default is <see cref=\"ServiceLifetime.Transient\"/>.</param>");
+			_ = sb.AppendLine("    /// <returns>The dispatch builder for chaining.</returns>");
+			_ = sb.AppendLine("    public static IDispatchBuilder UseSourceGeneration<[global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties)] TContext>(");
+			_ = sb.AppendLine("        this IDispatchBuilder builder,");
+			_ = sb.AppendLine("        TContext jsonContext,");
+			_ = sb.AppendLine("        ServiceLifetime lifetime = ServiceLifetime.Transient)");
+			_ = sb.AppendLine("        where TContext : global::System.Text.Json.Serialization.JsonSerializerContext");
+			_ = sb.AppendLine("    {");
+			_ = sb.AppendLine("        ArgumentNullException.ThrowIfNull(builder);");
+			_ = sb.AppendLine("        _ = builder.AddDiscoveredHandlers(lifetime);");
+			_ = sb.AppendLine("        _ = builder.Services.AddAotEventSerializer(jsonContext);");
+			_ = sb.AppendLine("        return builder;");
+			_ = sb.AppendLine("    }");
+		}
+
 		_ = sb.AppendLine("}");
 
 		context.AddSource("GeneratedHandlerRegistrationExtensions.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
@@ -740,11 +466,11 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		return sb.ToString();
 	}
 
-	private static bool ImplementsContextAware(INamedTypeSymbol handlerType, INamedTypeSymbol? contextAwareInterface) =>
-		contextAwareInterface is not null && handlerType.AllInterfaces.Any(
-			implemented => SymbolEqualityComparer.Default.Equals(implemented, contextAwareInterface));
+	private static bool ImplementsContextAware(INamedTypeSymbol handlerType) =>
+		handlerType.AllInterfaces.Any(
+			static implemented => implemented.ToDisplayString() == "Excalibur.Dispatch.IMessageContextAware");
 
-	private IPropertySymbol? FindMessageContextProperty(INamedTypeSymbol handlerType)
+	private static IPropertySymbol? FindMessageContextProperty(INamedTypeSymbol handlerType)
 	{
 		var contextType = "Excalibur.Dispatch.IMessageContext";
 		var nullableContextType = $"{contextType}?";
@@ -781,19 +507,17 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		return null;
 	}
 
-	private sealed class HandlerInfo
-	{
-		public INamedTypeSymbol HandlerType { get; set; } = null!;
-		public INamedTypeSymbol InterfaceType { get; set; } = null!;
-		public ITypeSymbol MessageType { get; set; } = null!;
-		public ITypeSymbol? ResponseType { get; set; }
-		public string HandlerKind { get; set; } = null!;
-	}
-
-	private sealed class HandlerTypeComparer : IEqualityComparer<HandlerInfo>
-	{
-		public bool Equals(HandlerInfo x, HandlerInfo y) => SymbolEqualityComparer.Default.Equals(x.HandlerType, y.HandlerType);
-
-		public int GetHashCode(HandlerInfo obj) => SymbolEqualityComparer.Default.GetHashCode(obj.HandlerType);
-	}
+	/// <summary>
+	///     One (handler, handler interface) pair, held as display strings so the pipeline can compare it by value.
+	/// </summary>
+	private sealed record HandlerInfo(
+		string HandlerType,
+		string InterfaceType,
+		string MessageTypeKey,
+		string MessageType,
+		string? ResponseType,
+		string HandlerKind,
+		bool UsesContextInterface,
+		string? ContextPropertyName,
+		string PropertyRoots);
 }

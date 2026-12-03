@@ -3,7 +3,9 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -61,7 +63,8 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		CompositeFormat.Parse(ErrorConstants.AttemptedToRunWithoutCallingInit);
 
 	private readonly InboxOptions _options;
-	private readonly Channel<InboxWorkItem> _inboxMessages;
+	// One queue per run: the producer completes it when it stops, which is what ends that run's consumer.
+	private Channel<InboxWorkItem> _inboxMessages;
 	private readonly int _queueCapacity;
 
 	// Constant metric tag set — hoisted to avoid allocating a new dictionary on every batch completion.
@@ -195,14 +198,11 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		_envelopeDeserializer = envelopeDeserializer;
 		_logger = logger;
 		_queueCapacity = _options.Capacity.QueueCapacity;
-		_inboxMessages = Channel.CreateBounded<InboxWorkItem>(new BoundedChannelOptions(_options.Capacity.QueueCapacity)
-		{
-			FullMode = BoundedChannelFullMode.Wait,
-			SingleReader = false,
-			SingleWriter = false,
-			AllowSynchronousContinuations = false,
-		});
-		_batchMetrics = new BatchProcessingMetrics($"InboxProcessor.{nameof(BatchProcessingMetrics)}");
+		_inboxMessages = CreateQueue();
+		_batchMetrics = new BatchProcessingMetrics(
+			serviceProvider.GetService(typeof(IMeterFactory)) as IMeterFactory
+				?? throw new InvalidOperationException(Excalibur.Outbox.Resources.OutboxProcessor_MeterFactoryNotRegistered),
+			$"InboxProcessor.{nameof(BatchProcessingMetrics)}");
 
 		// Initialize deduplication (opt-in)
 		_deduplicationStore = deduplicationStore;
@@ -268,6 +268,15 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				nameof(DispatchPendingMessagesAsync), nameof(Init)));
 		}
 
+		// A processor is run again after a run that ended, including one whose read failed. The run that ended
+		// completed its queue, and a completed queue accepts nothing, so a later run that reused it would read
+		// entries from the store and fail to hand any of them to its consumer.
+		if (_producerStopped)
+		{
+			_inboxMessages = CreateQueue();
+			_producerStopped = false;
+		}
+
 		_producerTask = Task.Factory
 			.StartNew(
 				() => ProducerLoopAsync(cancellationToken),
@@ -283,7 +292,18 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				TaskScheduler.Default)
 			.Unwrap();
 
-		await _producerTask.ConfigureAwait(false);
+		try
+		{
+			await _producerTask.ConfigureAwait(false);
+		}
+		catch
+		{
+			// The producer's failure is what the caller is told. Its consumer still ends, because the producer
+			// completed the queue; wait for it here so that a later run never overlaps this run's consumer.
+			await ((Task)_consumerTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+			throw;
+		}
+
 		var consumerResult = await _consumerTask.ConfigureAwait(false);
 
 		return consumerResult;
@@ -303,6 +323,15 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		await DisposeCoreAsync().ConfigureAwait(false);
 		GC.SuppressFinalize(this);
 	}
+
+	private Channel<InboxWorkItem> CreateQueue() =>
+		Channel.CreateBounded<InboxWorkItem>(new BoundedChannelOptions(_queueCapacity)
+		{
+			FullMode = BoundedChannelFullMode.Wait,
+			SingleReader = false,
+			SingleWriter = false,
+			AllowSynchronousContinuations = false,
+		});
 
 	/// <summary>
 	/// Checks if the payload data is in binary envelope format.
@@ -776,7 +805,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				// under and the partition a mark addressed drift apart, and the drain is precisely where
 				// that can happen: the read that produced this batch spans every tenant.
 				var entryPartition = KeyedTenantPartition.FromStoredValue(message.TenantId);
-				using var tenantScope = TenantContextHolder.BeginScope(entryPartition.TenantId);
+				using var tenantScope = TenantContextHolder.BeginStoredScope(entryPartition.TenantId);
 
 				// THE DRAIN'S CROSS-INSTANCE FENCE.
 				//
@@ -829,17 +858,47 @@ public sealed partial class InboxProcessor : IInboxProcessor
 					return;
 				}
 
+				// THE DISPATCH IS WHAT THIS try/catch COVERS, AND NOTHING ELSE. Finalization sits after it,
+				// outside, because a fault while RECORDING an outcome is not a delivery failure. Caught here it
+				// was attributed to the handler, so a store blip on the processed-mark charged an attempt against
+				// a message whose handler had SUCCEEDED, or dead-lettered it at the ceiling.
+				//
+				// The disposition is carried EXPLICITLY rather than inferred from the absence of an exception: a
+				// Declined dispatch and a handler fault are different outcomes and must not be able to land in
+				// one branch.
+				InboxLeaseDisposition? disposition = null;
+				ExceptionDispatchInfo? dispatchFault = null;
+
 				try
 				{
 					// The breaker records the outcome -- success or failure -- inside ExecuteAsync. Recording
 					// it again here would count every delivery failure twice, opening the circuit at half
 					// the configured threshold and overriding the breaker's own decision about which
 					// exceptions count.
-					var disposition = await circuitBreaker.ExecuteAsync(
+					disposition = await circuitBreaker.ExecuteAsync(
 						async token => await DispatchSingleMessageAsync(message, storeMessageId, handlerType, lease, token)
 							.ConfigureAwait(false),
 						ct).ConfigureAwait(false);
+				}
+				catch (CircuitBreakerOpenException)
+				{
+					// Circuit opened mid-dispatch: transient, same as the pre-check above.
+					LogCircuitBreakerOpen(message.MessageType, message.ExternalMessageId);
+					await LeaveForRetryWithoutConsumingAnAttemptAsync(
+						entryPartition, storeMessageId, handlerType, message.Attempts, ct).ConfigureAwait(false);
 
+					return;
+				}
+				catch (Exception ex)
+				{
+					// Captured, not handled here. The failure is recorded below -- outside this try -- and then
+					// rethrown with its original stack intact, because Batching tracks a failed item by CATCHING
+					// the exception, not by it escaping the batch.
+					dispatchFault = ExceptionDispatchInfo.Capture(ex);
+				}
+
+				if (dispatchFault is null)
+				{
 					if (disposition == InboxLeaseDisposition.Declined)
 					{
 						// The inbox stage refused this dispatch -- a live lease on the entry is held elsewhere -- so
@@ -852,40 +911,43 @@ public sealed partial class InboxProcessor : IInboxProcessor
 						return;
 					}
 
+					// ORDER MATTERS AND IS NOT ARBITRARY: every PREFIX of this sequence must leave the entry in a
+					// state the drain will RE-SELECT, and only the FINAL write may make it terminal. The dedup
+					// record is an ASSERTION -- "this external id was handled" -- so a stop between the two leaves
+					// the next drain's duplicate check true and it finalizes WITHOUT re-invoking the handler.
+					// Reversed, a stop would leave the entry Processed, which matches NEITHER arm of the drain's
+					// read, with the dedup record never written and no later pass able to write it.
 					await MarkDeduplicatedAsync(message.ExternalMessageId, ct).ConfigureAwait(false);
 					await FinalizeProcessedAsync(storeMessageId, handlerType, lease, ct).ConfigureAwait(false);
-				}
-				catch (CircuitBreakerOpenException)
-				{
-					// Circuit opened mid-dispatch: transient, same as the pre-check above.
-					LogCircuitBreakerOpen(message.MessageType, message.ExternalMessageId);
-					await LeaveForRetryWithoutConsumingAnAttemptAsync(
-						entryPartition, storeMessageId, handlerType, message.Attempts, ct).ConfigureAwait(false);
-				}
-				catch (Exception ex)
-				{
-					LogDispatchError(message.ExternalMessageId, _dispatcherId!, ex);
 
-					if (attempt >= _options.MaxAttempts)
-					{
-						await RouteToDeadLetterQueueAsync(
-							storeMessageId, handlerType, message, DeadLetterReason.MaxRetriesExceeded, ex, ct)
-							.ConfigureAwait(false);
-					}
-					else
-					{
-						if (_deliveryGuaranteeOptions.EnableAutomaticRetry)
-						{
-							var backoffDelay = _backoffCalculator.CalculateDelay(attempt);
-							LogRetryWithBackoff(message.ExternalMessageId, attempt, backoffDelay.TotalMilliseconds);
-						}
+					return;
+				}
 
-						await FinalizeFailedAsync(storeMessageId, handlerType, attempt, ex.Message, ct)
-							.ConfigureAwait(false);
+				LogDispatchError(message.ExternalMessageId, _dispatcherId!, dispatchFault.SourceException);
+
+				if (attempt >= _options.MaxAttempts)
+				{
+					await RouteToDeadLetterQueueAsync(
+						storeMessageId, handlerType, message, DeadLetterReason.MaxRetriesExceeded,
+						dispatchFault.SourceException, ct).ConfigureAwait(false);
+				}
+				else
+				{
+					if (_deliveryGuaranteeOptions.EnableAutomaticRetry)
+					{
+						var backoffDelay = _backoffCalculator.CalculateDelay(attempt);
+						LogRetryWithBackoff(message.ExternalMessageId, attempt, backoffDelay.TotalMilliseconds);
 					}
 
-					throw; // Re-throw for Batching to track
+					await FinalizeFailedAsync(
+						storeMessageId, handlerType, attempt, dispatchFault.SourceException.Message, ct)
+						.ConfigureAwait(false);
 				}
+
+				// Keeps the item out of `successful`. Batching tracks a failed item by CATCHING this in its own
+				// consumer loop, so nothing escapes the batch; going through ExceptionDispatchInfo preserves the
+				// handler's original stack instead of restarting it from here.
+				dispatchFault.Throw();
 			},
 			_options.Capacity.ParallelProcessingDegree,
 			_options.BatchTuning.BatchProcessingTimeout,
@@ -915,10 +977,26 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// With a term in hand this goes through the fenced finalize, which the store applies only while that
-	/// term is still current. A caller whose lease lapsed presents a term matching no row and is refused;
-	/// it must NOT then retry the write unfenced, because a lapsed term means another processor legitimately
-	/// reclaimed the entry and an unfenced write would overwrite that processor's record.
+	/// <b>The processed mark is deliberately NOT fenced by the term, and that is what makes it correct.</b>
+	/// <see cref="ILeasedInboxStore.CompleteAsync"/> states it: the handler's effects happened whoever holds
+	/// the lease now, so the mark is recorded by whoever finishes -- including a caller whose lease lapsed and
+	/// was reclaimed -- and it is never undone. The write clears the lease term, so a successor's later
+	/// <see cref="ILeasedInboxStore.FailAsync"/> matches nothing and cannot take the mark back.
+	/// </para>
+	/// <para>
+	/// The distinction that governs every write on this path: a <i>claim</i> states who may act next -- a
+	/// failure, a release, a dead-letter mark -- and two claimants must not both win, so the store enforces
+	/// the term. An <i>assertion</i> states what already happened, is monotone, and is true forever once the
+	/// handler committed; two writers write the same value, so a term there could only LOSE the record.
+	/// Fence claims; never fence assertions.
+	/// </para>
+	/// <para>
+	/// <i>Superseded wording, recorded so a reader who absorbed it recognises it: "With a term in hand this
+	/// goes through the fenced finalize, which the store applies only while that term is still current. A
+	/// caller whose lease lapsed presents a term matching no row and is refused." That was false against the
+	/// interface it describes, and it argued for the opposite of the correct repair -- fencing this write
+	/// would lose the processed mark in exactly the case the mark exists for: handler committed, lease lapsed,
+	/// finalize late.</i>
 	/// </para>
 	/// <para>
 	/// Without a term -- a store that does not declare the lease protocol -- this is an unfenced write, safe
@@ -936,10 +1014,9 @@ public sealed partial class InboxProcessor : IInboxProcessor
 
 			if (!finalized)
 			{
-				// The term lapsed and the entry was reclaimed. The handler has already run, so the effect
-				// stands; what this drain has lost is the right to record it. Falling back to the unfenced
-				// mark here would clobber the reclaiming processor's record, so the loss is logged instead.
-				LogDrainFinalizeLostTerm(messageId, handlerType);
+				// CompleteAsync records Processed whoever holds the term, and reports true when the entry is
+				// Processed now or already was; false means no entry exists for the key any more.
+				LogDrainFinalizeNotRecorded(messageId, handlerType);
 			}
 
 			return;
@@ -1107,7 +1184,24 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		// Seed the context directly from the strongly-typed metadata — no per-message dictionary alloc.
 		var context = DispatchContextInitializer.CreateFromMetadata(meta);
 		context.MessageId = storedMessage.ExternalMessageId;
-		context.GetOrCreateIdentityFeature().ExternalId = storedMessage.ExternalMessageId;
+
+		// ExternalId IS DELIBERATELY NOT SET HERE, AND NULL IS THE HONEST ANSWER.
+		//
+		// This line used to assign storedMessage.ExternalMessageId -- the same per-message value as MessageId
+		// above -- into IMessageIdentityFeature.ExternalId, which the contract documents as 'an external
+		// identifier for correlation with external systems'. Every neighbour in that feature is the same class
+		// of thing: TenantId, SessionId 'for message grouping and ordering', WorkflowId 'for saga
+		// orchestration'. So the member meant a conversation handle on every other write path in the framework
+		// and a unique message id on this one, carrying no provenance for a reader to tell which.
+		//
+		// That ambiguity already cost something: an independent review recommended keying inbox deduplication
+		// on this member, which would have deduplicated two unrelated messages that happened to share an order
+		// number -- silently dropping one.
+		//
+		// The per-message identity's home is MessageId, on the line above. The consumer's own correlation key
+		// cannot be supplied here because the relay metadata this drain reads does not carry one -- a real gap,
+		// filed separately rather than claimed fixed. Leaving it unset says 'not known on this path' instead of
+		// asserting a value of the wrong class, which is the only honest option available today.
 
 		// Present the claim this drain already holds on the entry. Without it the inbox stage asks the store
 		// for a lease this caller is already holding, is refused, treats the holder as a competitor, and skips
@@ -1119,6 +1213,14 @@ public sealed partial class InboxProcessor : IInboxProcessor
 
 		var dispatcher = scope.ServiceProvider.GetRequiredService<IDispatcher>();
 		var result = await dispatcher.DispatchAsync(dispatchMessage, context, cancellationToken).ConfigureAwait(false);
+
+		// A refusal is read BEFORE the outcome. The inbox stage reports an entry held by another processor as a
+		// failed result so that a transport does not acknowledge it, but no handler ran on this dispatch, so it
+		// must not be charged as a delivery failure here: the holder owns the entry and its attempt accounting.
+		if (claim.Disposition == InboxLeaseDisposition.Declined)
+		{
+			return InboxLeaseDisposition.Declined;
+		}
 
 		// Check if the dispatch was successful
 		if (result is { Succeeded: false })
@@ -1290,9 +1392,9 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		"Retry drain skipped inbox entry {MessageId}/{HandlerType}: another processor holds the ownership term")]
 	private partial void LogDrainEntryHeldElsewhere(string messageId, string handlerType);
 
-	[LoggerMessage(OutboxEventId.InboxDrainFinalizeLostTerm, LogLevel.Warning,
-		"Retry drain could not record the outcome for inbox entry {MessageId}/{HandlerType}: its ownership term lapsed and the entry was reclaimed. The handler already ran, so its effect stands; the entry will be retried by whichever processor now holds it.")]
-	private partial void LogDrainFinalizeLostTerm(string messageId, string handlerType);
+	[LoggerMessage(OutboxEventId.InboxDrainFinalizeLostTerm, LogLevel.Debug,
+		"Retry drain did not record the outcome for inbox entry {MessageId}/{HandlerType}: no entry exists for the key any more. The handler already ran and its effect stands.")]
+	private partial void LogDrainFinalizeNotRecorded(string messageId, string handlerType);
 
 	[LoggerMessage(OutboxEventId.InboxMarkFailedForRetryNotApplied, LogLevel.Warning,
 		"Could not record a failed attempt for inbox entry {MessageId}/{HandlerType}: the store reported {Outcome}. The attempt was NOT counted, so this entry will not back off as scheduled -- it is either already finalized by another worker or absent from the tenant partition the entry named.")]

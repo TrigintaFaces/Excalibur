@@ -386,11 +386,11 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			StartDate = new DateTimeOffset(2025, 1, 12, 0, 0, 0, TimeSpan.Zero),
 			EndDate = new DateTimeOffset(2025, 1, 18, 0, 0, 0, TimeSpan.Zero)
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -414,10 +414,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			StartDate = new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero)
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -441,10 +441,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			EndDate = new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero)
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -464,10 +464,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			EventTypes = [AuditEventType.DataAccess]
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -485,7 +485,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { ActorId = "user-1" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { ActorId = "user-1" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -508,7 +508,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 
 		// Act — the query names NO tenant. Under the old seam that meant "every tenant"; it now means
 		// "whatever the ambient scope is", which is the whole point of the change.
-		var results = await store.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(
@@ -531,8 +531,14 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		}
 
 		// Act
-		var page1 = await _store.QueryAsync(new AuditQuery { MaxResults = 3, Skip = 0, OrderByDescending = false }, CancellationToken.None);
-		var page2 = await _store.QueryAsync(new AuditQuery { MaxResults = 3, Skip = 3, OrderByDescending = false }, CancellationToken.None);
+		// The second page comes from the first page's token. An offset over a mutating set returns a
+		// record twice or never; a token names a position nothing else can move.
+		var query = new AuditQuery { MaxResults = 3, OrderByDescending = false };
+		var first = await _store.QueryAsync(query, CancellationToken.None);
+		var page1 = first.Records;
+		var page2 = (await _store.QueryAsync(
+			query with { PageToken = first.NextPageToken },
+			CancellationToken.None)).Records;
 
 		// Assert
 		page1.Count.ShouldBe(3);
@@ -553,10 +559,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			Outcomes = [AuditOutcome.Failure]
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -574,7 +580,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { ResourceId = "res-1" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { ResourceId = "res-1" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -592,7 +598,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { ResourceType = "Customer" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { ResourceType = "Customer" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -612,10 +618,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			MinimumClassification = DataClassification.Confidential
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -633,7 +639,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { CorrelationId = "corr-1" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { CorrelationId = "corr-1" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -651,7 +657,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { Action = "Create" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { Action = "Create" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -669,7 +675,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { IpAddress = "10.0.0.1" }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { IpAddress = "10.0.0.1" }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -698,7 +704,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act - default is OrderByDescending = true
-		var results = await _store.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert
 		results[0].EventId.ShouldBe("event-2"); // newest first
@@ -723,7 +729,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event2, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { OrderByDescending = false }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { OrderByDescending = false }, CancellationToken.None)).Records;
 
 		// Assert
 		results[0].EventId.ShouldBe("event-1"); // oldest first
@@ -737,7 +743,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-1") with { TenantId = "tenant-a" }, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(0);
@@ -790,11 +796,11 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(event3, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			ActorId = "user-1",
 			EventTypes = [AuditEventType.DataAccess]
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -809,7 +815,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-2") with { EventType = AuditEventType.Authentication }, CancellationToken.None);
 
 		// Act - empty list should not filter
-		var results = await _store.QueryAsync(new AuditQuery { EventTypes = [] }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { EventTypes = [] }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -823,7 +829,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-2") with { Outcome = AuditOutcome.Failure }, CancellationToken.None);
 
 		// Act - empty list should not filter
-		var results = await _store.QueryAsync(new AuditQuery { Outcomes = [] }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { Outcomes = [] }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -854,7 +860,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-3"), CancellationToken.None); // null tenant
 
 		// Act — _store has NO ambient tenant, so it resolves to the untenanted partition.
-		var results = await _store.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert — LIVENESS: the untenanted caller still sees its OWN partition, so a store that simply
 		// returned nothing to everybody would not satisfy this.
@@ -895,7 +901,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(noiseEvent, CancellationToken.None);
 
 		// Act - apply all filters to match only the target event
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			ActorId = "actor-x",
 			ResourceId = "res-x",
@@ -908,25 +914,37 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 			MinimumClassification = DataClassification.Confidential,
 			StartDate = new DateTimeOffset(2025, 6, 1, 0, 0, 0, TimeSpan.Zero),
 			EndDate = new DateTimeOffset(2025, 6, 30, 0, 0, 0, TimeSpan.Zero)
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
 		results[0].EventId.ShouldBe("target");
 	}
 
+	/// <summary>
+	/// An enumeration that has returned everything issues NO token, which is the only way a caller can
+	/// know it is done.
+	/// </summary>
+	/// <remarks>
+	/// This replaced a test asserting that an offset past the end returned nothing. That subject no longer
+	/// exists -- there is no offset to overshoot -- and the property that took its place is the one a
+	/// caller actually depends on: termination is signalled by an absent token, never by a short page. A
+	/// loop that stops on a short page truncates its own export silently.
+	/// </remarks>
 	[Fact]
-	public async Task QueryAsync_SkipBeyondTotalReturnsEmpty()
+	public async Task QueryAsync_ExhaustedEnumerationIssuesNoToken()
 	{
 		// Arrange
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-1"), CancellationToken.None);
 		_ = await _store.StoreAsync(CreateTestAuditEvent("event-2"), CancellationToken.None);
 
-		// Act
-		var results = await _store.QueryAsync(new AuditQuery { Skip = 100 }, CancellationToken.None);
+		// Act -- a page larger than the set, so one read exhausts it.
+		var page = await _store.QueryAsync(new AuditQuery { MaxResults = 100 }, CancellationToken.None);
 
 		// Assert
-		results.Count.ShouldBe(0);
+		page.Records.Count.ShouldBe(2);
+		page.NextPageToken.ShouldBeNull("an exhausted enumeration must not offer a continuation");
+		page.HasMore.ShouldBeFalse();
 	}
 
 	[Fact]
@@ -939,7 +957,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		}
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery { MaxResults = 2 }, CancellationToken.None);
+		var results = (await _store.QueryAsync(new AuditQuery { MaxResults = 2 }, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -976,7 +994,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await store.StoreAsync(nonMatchingEvent, CancellationToken.None);
 
 		// Act
-		var results = await store.QueryAsync(new AuditQuery
+		var results = (await store.QueryAsync(new AuditQuery
 		{
 			ActorId = "actor-1",
 			ResourceId = "res-1",
@@ -989,7 +1007,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 			MinimumClassification = DataClassification.Confidential,
 			StartDate = new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero),
 			EndDate = new DateTimeOffset(2025, 3, 31, 0, 0, 0, TimeSpan.Zero)
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -1006,10 +1024,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("evt-4") with { EventType = AuditEventType.System }, CancellationToken.None);
 
 		// Act - filter by multiple event types
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			EventTypes = [AuditEventType.Authentication, AuditEventType.Security]
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -1026,10 +1044,10 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("evt-3") with { Outcome = AuditOutcome.Denied }, CancellationToken.None);
 
 		// Act
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			Outcomes = [AuditOutcome.Success, AuditOutcome.Denied]
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(2);
@@ -1045,7 +1063,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_ = await _store.StoreAsync(CreateTestAuditEvent("evt-3"), CancellationToken.None);
 
 		// Act - all filters null (default AuditQuery)
-		var results = await _store.QueryAsync(new AuditQuery
+		var results = (await _store.QueryAsync(new AuditQuery
 		{
 			EventTypes = null,
 			Outcomes = null,
@@ -1058,7 +1076,7 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 			MinimumClassification = null,
 			StartDate = null,
 			EndDate = null
-		}, CancellationToken.None);
+		}, CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(3);
@@ -1651,8 +1669,8 @@ public sealed class InMemoryAuditStoreShould : IDisposable
 		_store.Clear();
 
 		// Assert - queries should return empty for all tenants
-		var resultsA = await _store.QueryAsync(new AuditQuery(), CancellationToken.None);
-		var resultsB = await _store.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var resultsA = (await _store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
+		var resultsB = (await _store.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 		var lastEventA = await _store.GetLastEventAsync(CancellationToken.None);
 		var lastEventB = await _store.GetLastEventAsync(CancellationToken.None);
 

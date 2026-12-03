@@ -14,7 +14,7 @@ namespace Excalibur.EventSourcing.Snapshots;
 /// <list type="bullet">
 /// <item><c>excalibur.eventsourcing.auto_snapshot.created</c> -- Counter of successfully created auto-snapshots</item>
 /// <item><c>excalibur.eventsourcing.auto_snapshot.failed</c> -- Counter of failed auto-snapshot attempts</item>
-/// <item><c>excalibur.eventsourcing.auto_snapshot.skipped</c> -- Counter of evaluations that did not trigger a snapshot</item>
+/// <item><c>excalibur.eventsourcing.auto_snapshot.evaluated</c> -- Counter of attempted policy evaluations</item>
 /// </list>
 /// </para>
 /// </remarks>
@@ -33,4 +33,23 @@ internal static class AutoSnapshotMetrics
 	internal static readonly Counter<long> Evaluated = Meter.CreateCounter<long>(
 		"excalibur.eventsourcing.auto_snapshot.evaluated",
 		description: "Number of auto-snapshot policy evaluations");
+
+    internal static void RecordCreated() => Record(Created);
+
+    internal static void RecordFailed() => Record(Failed);
+
+    internal static void RecordEvaluated() => Record(Evaluated);
+
+    private static void Record(Counter<long> counter)
+    {
+        try
+        {
+            counter.Add(1);
+        }
+        catch (Exception)
+        {
+            // Listener callbacks are consumer code. Diagnostics must neither change snapshot work
+            // nor turn a successful snapshot into a failure. Do not recurse into another sink here.
+        }
+    }
 }

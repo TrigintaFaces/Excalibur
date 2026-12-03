@@ -32,7 +32,7 @@ public sealed class AtomicSagaTenantWrapperShould
     [InlineData(true, 5)]
     public async Task ForwardExactInputsAndOutcomeThroughTheSelectedOuterAuthority(bool routed, int operation)
     {
-        var tenant = new FlowTenant { Current = "tenantA " };
+        var tenant = new FlowTenant { Current = "tenantA" };
         var leaf = new AtomicLeaf();
         var wrapper = Wrap(routed, tenant, leaf);
         var facade = wrapper.GetService(typeof(ISagaAtomicTransitionStore)).ShouldBeAssignableTo<ISagaAtomicTransitionStore>().ShouldNotBeNull();

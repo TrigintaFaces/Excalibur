@@ -103,6 +103,74 @@ public sealed class ElasticsearchActivitySource(string name = "Excalibur.Data.El
 			return;
 		}
 
+		EnrichWithResponseOutcome(activity, response);
+
+		// Record response body if requested and response is small enough
+		if (recordResponseBody && response.IsValidResponse)
+		{
+			try
+			{
+				SetBody(activity, "elasticsearch.response.body", JsonSerializer.Serialize(response));
+			}
+			catch
+			{
+				// Ignore serialization errors
+			}
+		}
+	}
+
+	/// <summary>
+	/// Enriches an activity with the request's type and, when one is given, its body. Uses no reflection.
+	/// </summary>
+	/// <param name="activity"> The activity to enrich. </param>
+	/// <param name="requestType"> The name of the request type. </param>
+	/// <param name="requestBody"> The request body as it is sent, or <see langword="null"/> to record none. </param>
+	internal static void EnrichWithRequest(Activity? activity, string requestType, string? requestBody)
+	{
+		if (activity == null)
+		{
+			return;
+		}
+
+		_ = activity.SetTag("elasticsearch.request.type", requestType);
+		SetBody(activity, "elasticsearch.request.body", requestBody);
+	}
+
+	/// <summary>
+	/// Enriches an activity with the response's outcome and, when asked and the client captured it, the body
+	/// Elasticsearch sent. Uses no reflection: a body the client did not capture is not recorded.
+	/// </summary>
+	/// <param name="activity"> The activity to enrich. </param>
+	/// <param name="response"> The Elasticsearch response. </param>
+	/// <param name="recordResponseBody"> Whether to record the response body. </param>
+	internal static void EnrichWithResponse(Activity? activity, ElasticsearchResponse response, bool recordResponseBody)
+	{
+		if (activity == null)
+		{
+			return;
+		}
+
+		EnrichWithResponseOutcome(activity, response);
+
+		if (recordResponseBody && response.IsValidResponse && response.ApiCallDetails?.ResponseBodyInBytes is { Length: > 0 } body)
+		{
+			SetBody(activity, "elasticsearch.response.body", System.Text.Encoding.UTF8.GetString(body));
+		}
+	}
+
+	// A body of up to 1024 characters is recorded; a longer one is recorded as its size only.
+	private static void SetBody(Activity activity, string tag, string? body)
+	{
+		if (body is null)
+		{
+			return;
+		}
+
+		_ = body.Length <= 1024 ? activity.SetTag(tag, body) : activity.SetTag(tag + "_size", body.Length);
+	}
+
+	private static void EnrichWithResponseOutcome(Activity activity, ElasticsearchResponse response)
+	{
 		// Record response status
 		_ = activity.SetTag("elasticsearch.response.success", response.IsValidResponse);
 
@@ -145,27 +213,6 @@ public sealed class ElasticsearchActivitySource(string name = "Excalibur.Data.El
 				break;
 			default:
 				break;
-		}
-
-		// Record response body if requested and response is small enough
-		if (recordResponseBody && response.IsValidResponse)
-		{
-			try
-			{
-				var responseBody = JsonSerializer.Serialize(response);
-				if (responseBody.Length <= 1024) // Limit body size
-				{
-					_ = activity.SetTag("elasticsearch.response.body", responseBody);
-				}
-				else
-				{
-					_ = activity.SetTag("elasticsearch.response.body_size", responseBody.Length);
-				}
-			}
-			catch
-			{
-				// Ignore serialization errors
-			}
 		}
 	}
 

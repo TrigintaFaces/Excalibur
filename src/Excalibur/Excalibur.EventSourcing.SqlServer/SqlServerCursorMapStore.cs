@@ -17,29 +17,20 @@ namespace Excalibur.EventSourcing.SqlServer;
 /// <remarks>
 /// <para>
 /// Uses a <c>ProjectionCursorMaps</c> table with columns
-/// <c>(ProjectionName, StreamId, Position)</c>. Saves are atomic via MERGE.
+/// <c>(TenantId, ProjectionName, StreamId, Position)</c>. Saves are atomic via MERGE.
 /// </para>
 /// <para>
 /// This store issues no DDL at run time. Provision the table from the
-/// <c>008_CreateCursorMapSchema.sql</c> script shipped in this package's <c>scripts</c> folder
+/// <c>003_CreateCursorMapSchema.sql</c> script shipped in this package's <c>scripts</c> folder
 /// before the first checkpoint; without it every save fails with
 /// <c>Msg 208, Invalid object name 'ProjectionCursorMaps'</c>.
 /// </para>
 /// <para>
-/// Table DDL, abridged — run the script rather than transcribing this. The script carries the
-/// binary collation on the three key columns and the non-clustered primary key, both of which are
-/// load-bearing and neither of which is visible here: the natural key is 1152 bytes, over SQL
-/// Server's 900-byte clustered limit, so a plain <c>PRIMARY KEY</c> creates a table that accepts
-/// the definition and then refuses long rows at run time.
-/// <code>
-/// CREATE TABLE ProjectionCursorMaps (
-///     TenantId NVARCHAR(64) NOT NULL,
-///     ProjectionName NVARCHAR(256) NOT NULL,
-///     StreamId NVARCHAR(256) NOT NULL,
-///     Position BIGINT NOT NULL,
-///     CONSTRAINT PK_ProjectionCursorMaps PRIMARY KEY NONCLUSTERED (TenantId, ProjectionName, StreamId)
-/// );
-/// </code>
+/// Tenant, projection, and stream names are ordinal identities, including trailing spaces.
+/// The shipped schema uses binary collations and persisted byte lengths in its nonclustered
+/// natural key. SQL equality pads strings even under binary collation, so retain the length
+/// columns and comparisons when provisioning custom deployments. The full key is 1164 bytes,
+/// above SQL Server's 900-byte clustered limit and below its 1700-byte nonclustered limit.
 /// </para>
 /// </remarks>
 public sealed class SqlServerCursorMapStore : ICursorMapStore
@@ -114,7 +105,7 @@ public sealed class SqlServerCursorMapStore : ICursorMapStore
         var parameters = Parameters(ResolveTenantKey(), projectionName);
         using var command = parameters.CreateCommand(connection, new CommandDefinition(
             "SELECT StreamId, Position FROM ProjectionCursorMaps "
-            + "WHERE TenantId = @TenantId AND ProjectionName = @ProjectionName",
+            + "WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ProjectionName = @ProjectionName AND DATALENGTH(ProjectionName) = DATALENGTH(@ProjectionName)",
             parameters, cancellationToken: cancellationToken));
         await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var result = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -156,9 +147,9 @@ public sealed class SqlServerCursorMapStore : ICursorMapStore
 				"""
 				MERGE ProjectionCursorMaps WITH (UPDLOCK, HOLDLOCK) AS target
 				USING (SELECT @TenantId AS TenantId, @ProjectionName AS ProjectionName, @StreamId AS StreamId) AS source
-				ON target.TenantId = source.TenantId
-					AND target.ProjectionName = source.ProjectionName
-					AND target.StreamId = source.StreamId
+				ON target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)
+					AND target.ProjectionName = source.ProjectionName AND DATALENGTH(target.ProjectionName) = DATALENGTH(source.ProjectionName)
+					AND target.StreamId = source.StreamId AND DATALENGTH(target.StreamId) = DATALENGTH(source.StreamId)
 				WHEN MATCHED THEN UPDATE SET Position = @Position
 				WHEN NOT MATCHED THEN INSERT (TenantId, ProjectionName, StreamId, Position)
 					VALUES (@TenantId, @ProjectionName, @StreamId, @Position);
@@ -184,7 +175,7 @@ public sealed class SqlServerCursorMapStore : ICursorMapStore
 			// the projection, and the next run reprojects the whole stream for all of them -- or loses
 			// their positions outright if the source has since been truncated.
 			"DELETE FROM ProjectionCursorMaps "
-			+ "WHERE TenantId = @TenantId AND ProjectionName = @ProjectionName",
+			+ "WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ProjectionName = @ProjectionName AND DATALENGTH(ProjectionName) = DATALENGTH(@ProjectionName)",
 			Parameters(ResolveTenantKey(), projectionName), cancellationToken: cancellationToken)).ConfigureAwait(false);
 	}
 

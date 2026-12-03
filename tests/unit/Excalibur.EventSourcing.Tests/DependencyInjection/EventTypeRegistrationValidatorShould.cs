@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.DependencyInjection;
+using System.Text.Json.Serialization;
 
 using FakeItEasy;
 
@@ -19,6 +20,7 @@ namespace Excalibur.EventSourcing.Tests.DependencyInjection;
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "EventSourcing")]
+[Trait("Pattern", "Validation")]
 public sealed class EventTypeRegistrationValidatorShould
 {
 	private static EventTypeRegistrationValidator ResolveValidator(IServiceProvider provider) =>
@@ -42,6 +44,25 @@ public sealed class EventTypeRegistrationValidatorShould
 			() => validator.StartAsync(CancellationToken.None));
 		ex.Message.ShouldContain("event type", Case.Insensitive);
 		ex.Message.ShouldContain("RegisterEventTypesFromAssembly", Case.Sensitive);
+	}
+
+	[Fact]
+	public async Task Fail_AtStartup_WhenTheRegisteredEventSerializerRefusesToResolve()
+	{
+		// A Native AOT application gets no default event serializer: its registration throws, naming the fix,
+		// when resolved. Event sourcing is what needs one, so it is event sourcing's startup check that must
+		// surface that refusal before the first append, not the first append itself.
+		const string refusal = "No event serializer is registered.";
+		var services = new ServiceCollection();
+		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.RegisterEventTypes<TestEvent>()));
+		services.AddKeyedSingleton<IEventStore>("default", (_, _) => A.Fake<IEventStore>());
+		_ = services.AddSingleton<IEventSerializer>(static _ => throw new InvalidOperationException(refusal));
+
+		using var provider = services.BuildServiceProvider(validateScopes: false);
+		var validator = ResolveValidator(provider);
+
+		var ex = await Should.ThrowAsync<InvalidOperationException>(() => validator.StartAsync(CancellationToken.None));
+		ex.Message.ShouldBe(refusal);
 	}
 
 	[Fact]
@@ -91,9 +112,87 @@ public sealed class EventTypeRegistrationValidatorShould
 		await validator.StartAsync(CancellationToken.None);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RejectAnEmptyAotSerializerEvenWhenAnUnrelatedDiRegistryIsPopulated(bool unrelatedRegistry)
+	{
+		var services = CreateServices();
+		if (unrelatedRegistry)
+		{
+			services.AddEventTypes<TestEvent>();
+			services.AddSingleton<IEventSerializer>(new AotJsonEventSerializer(ValidatorJsonContext.Default));
+		}
+		else { services.AddAotEventSerializer(ValidatorJsonContext.Default); }
+		using var provider = services.BuildServiceProvider();
+		var exception = await Should.ThrowAsync<InvalidOperationException>(() => ResolveValidator(provider).StartAsync(CancellationToken.None));
+		exception.Message.ShouldContain("AddEventTypes", Case.Sensitive);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task AcceptAotSerializersUsingTheirOwnRegisteredTypes(bool manualComposition)
+	{
+		var services = CreateServices();
+		if (manualComposition)
+		{
+			services.AddSingleton<IEventSerializer>(new AotJsonEventSerializer(ValidatorJsonContext.Default, typeof(TestEvent)));
+		}
+		else
+		{
+			services.AddAotEventSerializer(ValidatorJsonContext.Default);
+			services.AddEventTypes<TestEvent>();
+		}
+		using var provider = services.BuildServiceProvider();
+		await ResolveValidator(provider).StartAsync(CancellationToken.None);
+		provider.GetRequiredService<IEventSerializer>().ResolveType("Test.Es.ValidatorTestEvent").ShouldBe(typeof(TestEvent));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task AcceptCustomRegistryOwnedByTheActualSerializer(bool aot)
+	{
+		var services = CreateServices();
+		var registry = A.Fake<IEventTypeRegistry>();
+		A.CallTo(() => registry.ResolveType("Test.Es.ValidatorTestEvent")).Returns(typeof(TestEvent));
+		if (aot)
+		{
+			services.AddSingleton(registry);
+			services.AddAotEventSerializer(ValidatorJsonContext.Default);
+		}
+		else { services.AddSingleton<IEventSerializer>(new JsonEventSerializer(registry)); }
+		using var provider = services.BuildServiceProvider();
+		await ResolveValidator(provider).StartAsync(CancellationToken.None);
+		provider.GetRequiredService<IEventSerializer>().ResolveType("Test.Es.ValidatorTestEvent").ShouldBe(typeof(TestEvent));
+	}
+
+	[Fact]
+	public async Task AcceptExplicitAssemblyScanConfiguration()
+	{
+		var services = CreateServices();
+		services.AddSingleton<IEventSerializer>(new JsonEventSerializer(allowAssemblyScan: true));
+		using var provider = services.BuildServiceProvider();
+		await ResolveValidator(provider).StartAsync(CancellationToken.None);
+	}
+
+	private static ServiceCollection CreateServices()
+	{
+		var services = new ServiceCollection();
+		services.AddExcalibur(x => x.AddEventSourcing());
+		services.AddKeyedSingleton<IEventStore>("default", (_, _) => A.Fake<IEventStore>());
+		return services;
+	}
+
 	[MessageName("Test.Es.ValidatorTestEvent")]
-	private sealed record TestEvent;
+	internal sealed record TestEvent;
 
 	[MessageName("Test.Es.ValidatorOtherTestEvent")]
 	private sealed record OtherTestEvent;
 }
+
+[JsonSerializable(typeof(EventTypeRegistrationValidatorShould.TestEvent))]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UseStringEnumConverter = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+internal sealed partial class ValidatorJsonContext : JsonSerializerContext;

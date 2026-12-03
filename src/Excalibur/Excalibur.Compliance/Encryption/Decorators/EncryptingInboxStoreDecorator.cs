@@ -20,8 +20,11 @@ namespace Excalibur.Compliance.Encryption.Decorators;
 /// of both plaintext and encrypted messages.
 /// </para>
 /// </remarks>
-internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, IInboxStoreCapabilities, ITransactionalInboxStore, IScopedTransactionalInboxStore
+internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, IInboxStoreCapabilities, ITransactionalInboxStore, IScopedTransactionalInboxStore, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => _inner;
+
 	private readonly IInboxStore _inner;
 	private readonly IEncryptionProviderRegistry _registry;
 	private readonly IOptions<EncryptionOptions> _options;
@@ -492,7 +495,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
 		return JsonSerializer.Deserialize(
 			envelopeData,
 			EncryptionJsonContext.Default.EncryptedData)
@@ -516,13 +519,8 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 
 	private async ValueTask<InboxEntry> DecryptEntryAsync(InboxEntry entry, string? tenantId, CancellationToken cancellationToken)
 	{
-		var mode = _options.Value.Mode;
-
-		if (mode == EncryptionMode.Disabled)
-		{
-			return entry;
-		}
-
+		// Every mode decrypts what it recognises as encrypted, Disabled included: Disabled stops encrypting
+		// writes, and an entry written encrypted before the switch must still reach its handler as plaintext.
 		if (!EncryptedData.IsFieldEncrypted(entry.Payload))
 		{
 			return entry;

@@ -58,7 +58,6 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 	/// <summary>
 	/// Meter for metrics collection (instance-scoped to enable test listener registration).
 	/// </summary>
-	private readonly Meter _meter;
 
 	/// <summary>
 	/// Counter for total items processed across all batches.
@@ -98,25 +97,11 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 	}
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="BatchProcessor{T}" /> class.
-	/// </summary>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by this class and disposed in Dispose()")]
-	public BatchProcessor(
-		Func<IReadOnlyList<T>, ValueTask> batchProcessor,
-		ILogger<BatchProcessor<T>> logger,
-		MicroBatchOptions? options = null,
-		Func<BatchProcessingErrorContext<T>, ValueTask>? onBatchError = null)
-		: this(batchProcessor, logger, meterFactory: null, options, onBatchError)
-	{
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="BatchProcessor{T}" /> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
 	/// <param name="batchProcessor"> The delegate that processes a batch of items. </param>
 	/// <param name="logger"> The logger instance. </param>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed meter lifecycle. If null, creates an unmanaged meter. </param>
+	/// <param name="meterFactory"> The container's meter factory, which owns and disposes the processor's meter. </param>
 	/// <param name="options"> Optional micro-batch configuration options. </param>
 	/// <param name="onBatchError">
 	/// Optional callback invoked (fail-open) when a batch-processing delegate throws, surfacing the failed
@@ -125,16 +110,17 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 	/// <see langword="null"/>, faults are logged, traced, and counted only.
 	/// </param>
 	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by IMeterFactory or this class and disposed in Dispose()")]
+		Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
 	public BatchProcessor(
 		Func<IReadOnlyList<T>, ValueTask> batchProcessor,
 		ILogger<BatchProcessor<T>> logger,
-		IMeterFactory? meterFactory,
+		IMeterFactory meterFactory,
 		MicroBatchOptions? options = null,
 		Func<BatchProcessingErrorContext<T>, ValueTask>? onBatchError = null)
 	{
 		_batchProcessor = batchProcessor ?? throw new ArgumentNullException(nameof(batchProcessor));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		ArgumentNullException.ThrowIfNull(meterFactory);
 		_options = options ?? new MicroBatchOptions();
 		_onBatchError = onBatchError;
 
@@ -163,14 +149,15 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 
 		// Initialize OpenTelemetry instrumentation (instance-scoped for test listener compatibility)
 		_activitySource = new ActivitySource(DispatchTelemetryConstants.ActivitySources.BatchProcessor, "1.0.0");
-		_meter = meterFactory?.Create(DispatchTelemetryConstants.Meters.BatchProcessor)
-				 ?? new Meter(DispatchTelemetryConstants.Meters.BatchProcessor, "1.0.0");
-		_itemsProcessedCounter = _meter.CreateCounter<long>("dispatch.microbatch.items.processed",
+		// The factory owns the meter and disposes it with the container. It returns one shared meter per
+		// name, so a processor must never dispose it: that would silence every other processor's instruments.
+		var meter = meterFactory.Create(DispatchTelemetryConstants.Meters.BatchProcessor, "1.0.0");
+		_itemsProcessedCounter = meter.CreateCounter<long>("dispatch.microbatch.items.processed",
 			description: "Total number of items processed in batches");
-		_batchErrorCounter = _meter.CreateCounter<long>("dispatch.microbatch.batch.errors",
+		_batchErrorCounter = meter.CreateCounter<long>("dispatch.microbatch.batch.errors",
 			description: "Total number of batches whose processing delegate threw");
-		_batchSizeHistogram = _meter.CreateHistogram<int>("dispatch.microbatch.batch.size", description: "Size of batches processed");
-		_processingDurationHistogram = _meter.CreateHistogram<double>("dispatch.microbatch.processing.duration", unit: "ms",
+		_batchSizeHistogram = meter.CreateHistogram<int>("dispatch.microbatch.batch.size", description: "Size of batches processed");
+		_processingDurationHistogram = meter.CreateHistogram<double>("dispatch.microbatch.processing.duration", unit: "ms",
 			description: "Duration of batch processing in milliseconds");
 
 		// Create bounded input channel for backpressure -- producers block when full (Wait mode)
@@ -330,7 +317,6 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 		{
 			// Always dispose resources in finally block
 			cts?.Dispose();
-			_meter?.Dispose();
 			_activitySource?.Dispose();
 		}
 
@@ -392,7 +378,6 @@ internal sealed partial class BatchProcessor<T> : IDisposable, IAsyncDisposable
 			// Already disposed - ignore
 		}
 
-		_meter?.Dispose();
 		_activitySource?.Dispose();
 
 		GC.SuppressFinalize(this);

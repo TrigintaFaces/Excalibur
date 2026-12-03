@@ -23,6 +23,15 @@ namespace Excalibur.Dispatch.Tests.Inbox;
 [Trait("Component", "Dispatch.Core")]
 public sealed class InMemoryInboxStoreConformanceShould : InboxStoreConformanceTestBase
 {
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The in-memory store records the resolved tenant on every entry it writes, so a read that answers
+	/// null here is a dropped value and not an untenanted schema. Declaring it arms the absolute half of
+	/// the sweep arm, which is the only half that can see a provider whose scoped read and cross-tenant
+	/// sweep share one mapper.
+	/// </remarks>
+	protected override bool StoreRecordsATenantTerm => true;
 	/// <inheritdoc/>
 	/// <remarks>The same context <see cref="CreateStoreAsync"/> hands the store.</remarks>
 	protected override ITenantContext StoreTenantContext => UntenantedContext.Instance;

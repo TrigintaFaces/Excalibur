@@ -576,4 +576,51 @@ public sealed class ARetainedAggregateSurvivesErasureShould
 			IDictionary<string, object>? filters, CancellationToken cancellationToken) =>
 			Task.FromResult<long>(_rows.Count);
 	}
+
+
+	/// <summary>
+	/// SAFETY. The MIXED pass -- one aggregate erased, another barred by a retention -- discharges NO
+	/// registered obligation, because it cannot say which declared pair backed which aggregate.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The sibling arm above covers the all-retained pass, where nothing was erased and the contributor
+	/// already fails closed. This is the case it cannot see: one aggregate IS erased, so the result
+	/// reports success, and reporting success named every declared pair in the covered store kinds --
+	/// including the pairs backing the aggregate a retention barred the pass from touching. That is a
+	/// claim the pass did not establish, on the one document an auditor reads.
+	/// </para>
+	/// <para>
+	/// There is no partial answer available. A declared obligation is a table-and-field pair and an
+	/// aggregate reference is a type and an id; nothing maps between them without querying the
+	/// consumer's own schema, so the contributor cannot discharge the erased subset and withhold the
+	/// retained one. All or nothing, and the honest side is nothing: the subject's data is still in the
+	/// event store, lawfully, so the obligation stays outstanding and the request reports a partial
+	/// erasure naming the retention.
+	/// </para>
+	/// <para>
+	/// <c>DeclaredLocations</c> is populated DELIBERATELY. The fixture helpers leave it empty, and
+	/// against an empty set this assertion passes however the contributor behaves -- the fixture state,
+	/// not the code, would be carrying the arm.
+	/// </para>
+	/// <para>RED input: restore the unconditional <c>context.DeclaredLocations</c> on the success return.</para>
+	/// </remarks>
+	[Fact]
+	public async Task Discharge_nothing_when_a_retention_barred_part_of_the_pass()
+	{
+		var context = ResolveBoth() with
+		{
+			DeclaredLocations = [new DataLocationKey("EventStoreEvents", "Data")]
+		};
+
+		var result = await CreateSut(RetainingSalesRecords()).EraseAsync(
+			context, TestContext.Current.CancellationToken);
+
+		result.Success.ShouldBeTrue("the Customer aggregate really was erased, so the pass did do work");
+		_ = result.RetainedData.ShouldHaveSingleItem();
+
+		result.DischargedLocations.ShouldBeEmpty(
+			"a pass that a retention barred from part of its work cannot name the declared pairs as "
+			+ "resolved: it cannot tell which pair backed the aggregate it never touched");
+	}
 }

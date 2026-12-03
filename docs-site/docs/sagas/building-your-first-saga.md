@@ -292,7 +292,6 @@ For SQL Server, use this **alternative** registration instead of `AddOrderSaga`.
 
 ```csharp
 using Excalibur.Saga.Orchestration;
-using Excalibur.Saga.SqlServer.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
 
 public static class SqlOrderSagaConfiguration
@@ -357,7 +356,72 @@ Result: Saga ended gracefully instead of hanging indefinitely.
 
 ## Compensation in Event-Driven Sagas
 
-In the event-driven model, compensation is handled explicitly in your event handlers rather than automatically by the framework. When a failure event arrives, your saga can:
+You choose what each undo *does*; the framework owns running them, in the right order, and reporting it. There are two approaches and they compose — register undo actions and let the framework run them, or publish compensation commands yourself from an event handler.
+
+### Register the undo, let the framework run it
+
+`SagaBase<T>` tracks which steps owe an undo and runs them for you. Three members, and the ordering is the part worth having:
+
+| Member | What it does |
+|---|---|
+| `RegisterCompensation(stepName, action)` | Declares how to undo a step. Call it in the constructor. |
+| `RecordPendingCompensation(stepName)` | Records that a step has committed work needing undoing. |
+| `CompensateAsync(cancellationToken)` | Runs every owed action, **most recent step first**, and clears each obligation whose action succeeded. |
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed partial class OrderFulfillmentSaga
+{
+    public OrderFulfillmentSaga()
+    {
+        RegisterCompensation("ReserveInventory", async ct =>
+        {
+            if (State.ReservationId is not null)
+            {
+                await SendCommandAsync(
+                    new ReleaseInventoryCommand(State.OrderId, State.ReservationId), ct)
+                    .ConfigureAwait(false);
+            }
+        });
+    }
+
+    private async Task OnInventoryReservedAsync(InventoryReserved e, CancellationToken ct)
+    {
+        State.ReservationId = e.ReservationId;
+
+        // Inventory is now held, so this step owes an undo if a later step fails.
+        RecordPendingCompensation("ReserveInventory");
+
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private async Task OnPaymentFailedAsync(PaymentFailed failed, CancellationToken ct)
+    {
+        State.FailureReason = failed.Reason;
+
+        // Runs every owed undo, newest first. Nothing else needs to know what was owed.
+        await CompensateAsync(ct).ConfigureAwait(false);
+        await MarkCompletedAsync(ct).ConfigureAwait(false);
+    }
+}
+```
+
+**Reverse order is not a detail.** A later step's work routinely depends on an earlier step's, so undoing forwards either fails on a dependency still in place or succeeds and orphans the earlier work. `CompensateAsync` goes newest-first for that reason.
+
+**Three behaviours to design against, because they decide what your actions must tolerate:**
+
+- **A step that owes an undo you never registered throws** rather than being skipped. Skipping would clear the obligation, leave the committed work in place, and be indistinguishable from a clean compensation.
+- **One failing action does not strand the others.** Every owed action is attempted, failures are collected, and an `AggregateException` is thrown at the end.
+- **A failed action stays owed, and an action can run more than once.** After a pass, the saga state owes exactly the actions that have not yet succeeded, and that state is saved even when the pass throws. If the failure propagates, the redelivered message runs only what is still owed; if your handler catches it, the actions stay owed until a later handler calls `CompensateAsync` again. An action that already succeeded is repeated if the process dies before that state is saved. **Write idempotent compensating actions** — this is the obligation most easily missed.
+
+Compensation also emits a metric, so a dashboard can show it happening rather than inferring it.
+
+### Or publish compensation commands yourself
+
+When a failure event arrives, your saga can:
 
 1. **Buffer compensation commands** through `SendCommandAsync`, which the coordinator flushes after the state save. The base dispatcher is private. For example, replace the `PaymentFailed` branch with a call to the application method below:
 
@@ -388,7 +452,9 @@ public sealed partial class OrderFulfillmentSaga
 
 2. **Track compensation state** in the saga state so you know what needs undoing.
 
-Implement an idempotent handler for the application-owned `ReleaseInventoryCommand`; the snippet does not claim an external inventory service exists. Ordinary buffered commands can be stranded by a crash after state commit. Use the separately documented atomic profile when durable command intent is required. Compensation ordering remains application-owned.
+Implement an idempotent handler for the application-owned `ReleaseInventoryCommand`; the snippet does not claim an external inventory service exists. Ordinary buffered commands can be stranded by a crash after state commit. Use the separately documented atomic profile when durable command intent is required.
+
+With this approach you own the ordering, because you are writing the calls. If you want the framework to order the undos for you, register them instead — see above.
 
 ## Idempotent Event Replay
 

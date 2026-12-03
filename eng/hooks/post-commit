@@ -33,7 +33,19 @@ if command -v graphify >/dev/null 2>&1 && [ -d graphify-out ]; then
 		echo "graphify: the previous graph update FAILED ($(cat graphify-out/.graphify_hook.failed 2>/dev/null | tr -d '\n'))"
 		echo "graphify: its output is preserved at graphify-out/.graphify_hook.failed.log"
 		echo "graphify: until it succeeds the graph is STALE -- do not cite it as fact."
-		rm -f graphify-out/.graphify_hook.failed 2>/dev/null
+		# THE MARKER IS STATE, NOT A NOTIFICATION, AND CLEARING IT HERE MADE IT THE OPPOSITE.
+		# This line used to be `rm -f graphify-out/.graphify_hook.failed`, so the marker was
+		# consumed by whoever happened to commit next. The project instructions tell every agent
+		# "if .graphify_hook.failed exists the last refresh FAILED and the graph is stale" -- a
+		# PERSISTENT-FLAG reading -- while the hook implemented a one-shot console notice. So the
+		# flag existed only between a failure and the next commit, and every other agent checking
+		# it found nothing and concluded the graph was healthy. Absence read as health, which is
+		# the exact defect the comment at the top of this block says the marker exists to prevent.
+		# Measured: .graphify_hook.failed.log present (exit=139) while .graphify_hook.failed was
+		# absent, one commit after the failure was reported.
+		# It is now cleared ONLY by a successful run, below, so the condition and the flag agree.
+		# The message repeating on every commit until graphify succeeds is intended: a staleness
+		# condition that stops announcing itself is how the graph went stale unnoticed before.
 	fi
 
 	# This repository indexes ~17,400 source files into a graph larger than the tool ships as its

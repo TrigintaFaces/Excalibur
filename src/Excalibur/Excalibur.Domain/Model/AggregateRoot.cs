@@ -204,19 +204,29 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>, IAggregateSnap
 	public TKey Id { get; protected set; } = default!;
 
 	/// <summary>
-	/// Gets the string representation of the aggregate identifier.
+	/// Gets the stream key: the aggregate identifier formatted with the invariant culture.
 	/// </summary>
 	/// <remarks>
-	/// This explicit interface implementation ensures compatibility with <see cref="IAggregateRoot"/>
-	/// while allowing derived classes to use strongly-typed <see cref="Id"/>.
+	/// A <see cref="string"/> key is used as is; any other key must implement <see cref="IFormattable"/>
+	/// and is formatted with <see cref="System.Globalization.CultureInfo.InvariantCulture"/>. A key's default
+	/// <see cref="object.ToString"/> is never used, because for a record it prints the type name, so renaming
+	/// the key type would orphan every stored stream.
 	/// </remarks>
-	string IAggregateRoot.Id => Id?.ToString() ?? string.Empty;
+	/// <exception cref="InvalidOperationException">The key type is neither a string nor <see cref="IFormattable"/>.</exception>
+	string IAggregateRoot.Id => StreamKey.Format(Id);
 
 	/// <inheritdoc/>
 	public long Version { get; protected set; }
 
 	/// <inheritdoc/>
-	public virtual string AggregateType => GetType().Name;
+	/// <remarks>
+	/// The name declared with <c>[MessageName]</c> on the aggregate type. It is the stream's identity in the
+	/// event store, so it is declared rather than derived from the CLR name, which changes when the class is
+	/// renamed or moved. Override this property to supply the name another way.
+	/// </remarks>
+	/// <exception cref="InvalidOperationException">The aggregate type declares no name and does not override this property.</exception>
+	public virtual string AggregateType => MessageNameHelper.GetDeclaredName(GetType())
+		?? throw new InvalidOperationException(StreamKey.MissingNameMessage(GetType()));
 
 	/// <inheritdoc/>
 	public string? ETag { get; set; }
@@ -289,9 +299,14 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>, IAggregateSnap
 			"Also override ApplySnapshot() to rehydrate from the snapshot.");
 	}
 
-	/// <inheritdoc/>
+	/// <summary>
+	/// Applies an event to this aggregate's state without recording it as uncommitted. Protected: a caller
+	/// outside the aggregate changes state only by invoking behaviour that raises an event.
+	/// </summary>
+	/// <param name="eventData">The event to apply.</param>
+	/// <exception cref="UnhandledDomainEventException">No arm of <see cref="ApplyEventInternal"/> handles the event.</exception>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public void ApplyEvent(IDomainEvent eventData)
+	protected void ApplyEvent(IDomainEvent eventData)
 	{
 		ArgumentNullException.ThrowIfNull(eventData);
 		if (!ApplyEventInternal(eventData))

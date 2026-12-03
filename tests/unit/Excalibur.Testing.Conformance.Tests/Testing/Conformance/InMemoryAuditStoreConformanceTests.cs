@@ -39,6 +39,21 @@ namespace Excalibur.Tests.Testing.Conformance;
 [Trait("Pattern", "STORE")]
 public sealed class InMemoryAuditStoreConformanceTests : AuditStoreConformanceTestKit
 {
+	/// <summary>A second instance over the same records: the records live in the instance, so no second instance can exist over them.</summary>
+	protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => store;
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations_Test() =>
+		VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified_Test() =>
+		VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified();
+
+	[Fact]
+	public Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange_Test() =>
+		VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange();
+
 	/// <inheritdoc />
 	/// <remarks>
 	/// Deliberately ambient-less, as the kit intends: these arms assert the partition a caller with no
@@ -230,8 +245,12 @@ public sealed class InMemoryAuditStoreConformanceTests : AuditStoreConformanceTe
 		QueryAsync_ByActorId_ShouldFilter();
 
 	[Fact]
-	public Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults_Test() =>
-		QueryAsync_Pagination_ShouldRespectSkipAndMaxResults();
+	public Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce_Test() =>
+		QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce();
+
+	[Fact]
+	public Task QueryAsync_TiedTimestamps_ShouldOrderTotally_Test() =>
+		QueryAsync_TiedTimestamps_ShouldOrderTotally();
 
 	#endregion Query Tests
 

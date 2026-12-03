@@ -4,6 +4,7 @@
 using Excalibur.Dispatch.LeaderElection.Fencing;
 using Excalibur.LeaderElection.MongoDB;
 
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 using Excalibur.Testing.Conformance;
@@ -15,10 +16,20 @@ namespace Excalibur.Integration.Tests.LeaderElection;
 /// Runs the fencing-contract conformance arms against the MongoDB provider on a real server.
 /// </summary>
 /// <remarks>
-/// The counter is a document and the mint is a server-side <c>findAndModify</c> upsert, neither of which a
-/// mocked collection executes -- a mocked driver has already been observed in this repository to certify a
-/// provider that threw on every real write. Each test-class instance gets its own database so that
-/// concurrently executing arms cannot share a counter collection.
+/// <para>
+/// THIS PROVIDER DOES NOT MINT. It reads the fencing counter carried on the election's lock document, which
+/// the election advances inside the same atomic <c>findOneAndUpdate</c> that grants a claim. So the marks
+/// these arms need are established by writing the lock document directly, and the value returned is the
+/// value WRITTEN, never the provider's own read -- otherwise the read-back arm would compare a read with
+/// itself. That the election advances the counter correctly on a real handover, including under
+/// concurrent contention, is covered by <see cref="MongoDbLeaderElectionFencingShould"/> against the same
+/// fixture, which is the concurrency arm the base's read-native gate says this suite owes.
+/// </para>
+/// <para>
+/// The lock document can exist while carrying no counter: earlier versions' documents, a document written
+/// by another tool, or one created by the upgrade seed before any acquisition. So this suite declares the
+/// unadvanced-mark state and constructs it. Each test-class instance gets its own database.
+/// </para>
 /// </remarks>
 [Trait("Category", "Conformance")]
 [Trait("Category", "Integration")]
@@ -92,6 +103,34 @@ public sealed class MongoDbFencingTokenProviderConformanceShould
 
 		return Task.FromResult(_services.GetRequiredService<IFencingTokenProvider>());
 	}
+
+	/// <inheritdoc/>
+	protected override bool ProviderMintsItsOwnTokens => false;
+
+	/// <inheritdoc/>
+	protected override bool StoreCanHoldAnUnadvancedMark => true;
+
+	/// <inheritdoc/>
+	protected override async Task<long> EstablishTokenAsync(string resourceId)
+	{
+		// The same increment the acquisition pipeline performs on a takeover, written to the real document.
+		var written = await Locks().FindOneAndUpdateAsync(
+				Builders<BsonDocument>.Filter.Eq("_id", resourceId),
+				Builders<BsonDocument>.Update.Inc("fencingToken", 1L).Set("candidateId", "conformance-" + Guid.NewGuid().ToString("N")),
+				new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After },
+				TestCancellationToken)
+			.ConfigureAwait(false);
+		return written["fencingToken"].ToInt64();
+	}
+
+	/// <inheritdoc/>
+	protected override Task CreateUnadvancedMarkAsync(string resourceId) =>
+		Locks().InsertOneAsync(
+			new BsonDocument { { "_id", resourceId }, { "candidateId", "someone" }, { "expiresAt", DateTime.UtcNow.AddMinutes(5) } },
+			cancellationToken: TestCancellationToken);
+
+	private IMongoCollection<BsonDocument> Locks() =>
+		new MongoClient(_fixture.ConnectionString).GetDatabase(_databaseName).GetCollection<BsonDocument>("leader_elections");
 
 	/// <inheritdoc/>
 	protected override async Task CleanupAsync()

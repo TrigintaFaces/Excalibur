@@ -102,6 +102,29 @@ public sealed class SecurityAlert
 	}
 
 	/// <summary>
+	/// Gets or initializes where this alert is in its processing.
+	/// </summary>
+	/// <value>
+	/// <see cref="SecurityAlertStatus.Pending"/> for a generated alert, <see cref="SecurityAlertStatus.Claimed"/>
+	/// while a host processes it, <see cref="SecurityAlertStatus.Processed"/> once its processing finished. The
+	/// monitor's processing read selects stored alerts on this value.
+	/// </value>
+	public SecurityAlertStatus Status { get; init; }
+
+	/// <summary>
+	/// Gets or initializes the identifier of the monitor instance that last claimed this alert for processing.
+	/// </summary>
+	/// <value> The claiming instance, or <see langword="null"/> for an alert that was never claimed. </value>
+	public string? ClaimedBy { get; init; }
+
+	/// <summary>
+	/// Gets or initializes when this alert was last claimed for processing, by the clock of the Elasticsearch
+	/// node that accepted the claim.
+	/// </summary>
+	/// <value> The instant of the last claim, or <see langword="null"/> for an alert that was never claimed. </value>
+	public DateTimeOffset? ClaimedAt { get; init; }
+
+	/// <summary>
 	/// Gets or initializes the source entity or IP address that triggered this alert.
 	/// </summary>
 	/// <value>

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // ============================================================================
 // DispatchMinimal - Pure Dispatch Sample Application
@@ -12,7 +12,7 @@
 // - IDispatchAction (commands)
 // - IDispatchEvent (events with multiple handlers)
 // - IDispatchDocument (queries)
-// - IDispatchHandler<T> (message handlers)
+// - IActionHandler<T> / IEventHandler<T> (message handlers)
 // - IDispatchMiddleware (custom pipeline middleware)
 // - IDispatcher (message dispatching)
 // ============================================================================

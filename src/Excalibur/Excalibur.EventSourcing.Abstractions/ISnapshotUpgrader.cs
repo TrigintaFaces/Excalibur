@@ -13,7 +13,7 @@ namespace Excalibur.EventSourcing;
 /// formats to the current version during aggregate hydration from snapshots.
 /// </para>
 /// <para>
-/// This is the snapshot counterpart to <see cref="IEventUpgrader"/>, following the same
+/// This is the snapshot counterpart to an event upcaster, following the same
 /// versioning pattern. Register upgraders in DI to enable automatic snapshot migration.
 /// </para>
 /// </remarks>

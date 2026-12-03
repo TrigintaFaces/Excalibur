@@ -97,6 +97,14 @@ internal sealed class PostgresOutboxStoreOptionsValidator(
 					$"Fence table name '{options.FenceTableName}' contains invalid characters. Only alphanumeric characters and underscores are allowed.");
 		}
 
+		// LISTEN takes the channel as an identifier, not a parameter, so it is held to the same allowlist and to
+		// PostgreSQL's 63-byte identifier limit (a longer name is truncated server-side and would never match).
+		if (options.NotificationChannel is { } channel && (!IsValidIdentifier(channel) || channel.Length > 63))
+		{
+			return ValidateOptionsResult.Fail(
+					$"Notification channel '{channel}' must be at most 63 characters of letters, digits and underscores, starting with a letter or underscore.");
+		}
+
 		// Validate reservation timeout
 		if (options.ReservationTimeout <= 0)
 		{

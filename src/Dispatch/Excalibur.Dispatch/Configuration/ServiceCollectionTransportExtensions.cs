@@ -157,6 +157,9 @@ public static class ServiceCollectionTransportExtensions
 		configure?.Invoke(options);
 
 		services.TryAddSingleton(options);
+
+		// The validator reads the registry, so make sure there is one, as the sibling registrations do.
+		_ = GetOrCreateTransportRegistry(services);
 		_ = services.AddHostedService<TransportStartupValidator>();
 
 		return services;

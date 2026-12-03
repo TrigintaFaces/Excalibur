@@ -274,6 +274,9 @@ internal sealed class PinnedLeadershipGate(long fencingToken) : ILeaderProcessin
 
     /// <inheritdoc/>
     public long? FencingToken => fencingToken;
+
+    /// <inheritdoc/>
+    public ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>

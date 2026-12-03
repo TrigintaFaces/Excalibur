@@ -153,8 +153,7 @@ public static class OutboxServiceCollectionExtensions
 		// If background processing is enabled, register the hosted service
 		if (options.EnableBackgroundProcessing)
 		{
-			_ = services.AddHostedService<OutboxBackgroundService>(OutboxBackgroundService.Create);
-			services.TryAddSingleton<OutboxDrainMarker>();
+			services.AddOutboxWorker();
 		}
 
 		return services;
@@ -251,7 +250,9 @@ public static class OutboxServiceCollectionExtensions
 		// container honest without re-introducing the dangling IOutboxStore alias (see
 		// RegisterOutboxStoreAliasesIfBacked). Resolution order is unchanged: the store is still
 		// resolved from the provider, so a consumer who registers one AFTER AddOutbox(...) still works.
-		services.TryAddTransient<Excalibur.Dispatch.IOutboxProcessor>(static sp =>
+		// The processor takes its batch-processing meter from the container's IMeterFactory.
+		_ = services.AddMetrics();
+		var defaultProcessor = ServiceDescriptor.Transient<Excalibur.Dispatch.IOutboxProcessor>(static sp =>
 		{
 			var store = sp.GetService<Excalibur.Dispatch.IOutboxStore>()
 				?? throw new InvalidOperationException(OutboxStorePrerequisite.MissingStoreMessage);
@@ -261,6 +262,11 @@ public static class OutboxServiceCollectionExtensions
 				?? new FixedBackoffCalculator(sp.GetRequiredService<OutboxOptions>().Retry.RetryDelay);
 			return ActivatorUtilities.CreateInstance<Excalibur.Dispatch.Delivery.OutboxProcessor>(sp, store, backoff, deadLetterQueue);
 		});
+		services.TryAdd(defaultProcessor);
+
+		// Lets the worker's start-up check tell whether THIS descriptor is the processor the container will hand
+		// out, without constructing it. A consumer's own registration, before or after, makes it not so.
+		services.TryAddSingleton(new DefaultOutboxProcessorRegistration(services, defaultProcessor));
 
 		// MessageOutbox (Singleton) must win even when A3 audit registered its fail-fast
 		// DefaultOutboxDispatcher stub FIRST — TryAdd is order-sensitive, so the stub could otherwise
@@ -404,15 +410,34 @@ public static class OutboxServiceCollectionExtensions
 	/// messages and publishes them. Use in conjunction with AddExcaliburOutbox() and
 	/// an outbox store provider.
 	/// </para>
+	/// <para>
+	/// Precondition: something the worker can drive must be registered, either an
+	/// <see cref="Excalibur.Dispatch.IOutboxProcessor"/> (which <c>AddOutbox</c> on the Excalibur builder registers) or,
+	/// when the worker is not partitioned, an <see cref="Excalibur.Dispatch.IOutboxPublisher"/>. A host that has
+	/// neither fails at start with an <see cref="InvalidOperationException"/>. Enabling the worker through the
+	/// builder with <c>EnableBackgroundProcessing()</c> satisfies this without a separate call to this method.
+	/// </para>
 	/// </remarks>
 	public static IServiceCollection AddOutboxHostedService(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
-		_ = services.AddHostedService<OutboxBackgroundService>(OutboxBackgroundService.Create);
-		services.TryAddSingleton<OutboxDrainMarker>();
+		services.AddOutboxWorker();
 
 		return services;
+	}
+
+	/// <summary>
+	/// Registers the polling worker together with the start-up check on what it would drive. Every path that
+	/// seats the worker goes through here, so none can seat it without the check.
+	/// </summary>
+	internal static void AddOutboxWorker(this IServiceCollection services)
+	{
+		// Registered ahead of the worker so the refusal is the first thing host start reports.
+		services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, OutboxDrainPrerequisiteValidator>());
+		services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, OutboxDrainPrerequisiteValidator>());
+		_ = services.AddHostedService<OutboxBackgroundService>(OutboxBackgroundService.Create);
+		services.TryAddSingleton<OutboxDrainMarker>();
 	}
 
 	/// <summary>
@@ -459,6 +484,9 @@ public static class OutboxServiceCollectionExtensions
 		_ = services.AddDispatchPipeline();
 
 		services.TryAddSingleton<Excalibur.Dispatch.Serialization.DispatchJsonSerializer>();
+
+		// The processor takes its batch-processing meter from the container's IMeterFactory.
+		_ = services.AddMetrics();
 		services.TryAddTransient<Excalibur.Dispatch.IInboxProcessor>(static sp =>
 		{
 			var deadLetterQueue = sp.GetService<Excalibur.Dispatch.ErrorHandling.IDeadLetterQueue>()

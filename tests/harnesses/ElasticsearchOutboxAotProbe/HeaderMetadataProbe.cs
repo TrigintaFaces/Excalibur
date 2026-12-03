@@ -1,24 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using Elastic.Transport.Extensions;
 using System.Text.Json;
 using Excalibur.Dispatch;
-using Microsoft.Extensions.DependencyInjection;
 
 internal static class HeaderMetadataProbe
 {
-    internal static async Task RunAsync(IServiceProvider provider, IOutboxStore store, OutboundMessage message, byte[] payload, string run, string connection, CancellationToken token)
+    internal static async Task RunAsync(IOutboxStore store, OutboundMessage message, byte[] payload, string run, string connection, CancellationToken token)
     {
         await GeneratedAsync(store, message, payload, run, token);
         var missingId = run + "-missing";
-        await MissingMetadataAsync(provider, store, message, payload, run, missingId, token);
+        await MissingMetadataAsync(store, message, payload, run, missingId, token);
         await AssertAbsentAsync(connection, run, missingId, token);
     }
 
     private static async Task GeneratedAsync(IOutboxStore store, OutboundMessage message, byte[] payload, string run, CancellationToken token)
     {
-        // The original prepared-byte primitive workload above is preserved. This is an additional owned-client metadata control.
+        // The original prepared-byte primitive workload above is preserved. This is an additional supplied-metadata control.
         var generatedId = run + "-generated";
         var generatedValue = "generated-東京-" + run;
         var generated = NewHeaderMessage(message, payload, run, generatedId, new GeneratedHeader { Value = generatedValue });
@@ -41,19 +39,10 @@ internal static class HeaderMetadataProbe
 
     }
 
-    private static async Task MissingMetadataAsync(IServiceProvider provider, IOutboxStore store, OutboundMessage message, byte[] payload, string run, string missingId, CancellationToken token)
+    private static async Task MissingMetadataAsync(IOutboxStore store, OutboundMessage message, byte[] payload, string run, string missingId, CancellationToken token)
     {
-        // Read the exact SDK client created by the public NodeUri builder, without replacing its source serializer.
-        var ownedClient = provider.GetRequiredService<Elastic.Clients.Elasticsearch.ElasticsearchClient>();
-        try
-        {
-            _ = ownedClient.SourceSerializer.SerializeToString(new MissingHeader { Value = "not-generated" });
-            throw new InvalidOperationException("Owned source serializer silently accepted a type with absent metadata.");
-        }
-        catch (NotSupportedException) { }
-
-        Console.WriteLine("PROBE-PASS source-missing-metadata");
-
+        // The store serializes its own document, so the refusal is the store's and not the client's: the client the
+        // builder creates has default settings and its source serializer takes no part in staging.
         var missing = NewHeaderMessage(message, payload, run, missingId, new MissingHeader { Value = "not-generated" });
         Exception? metadataError = null;
         try

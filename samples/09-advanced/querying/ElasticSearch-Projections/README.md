@@ -32,12 +32,18 @@ builder.Services.AddElasticsearchServices(builder.Configuration, registry: null)
 // Register projection infrastructure
 builder.Services.AddElasticSearchProjectionManagement(builder.Configuration);
 
-// Register per-type projection stores with named options
-builder.Services.AddElasticSearchProjectionStore<OrderSummary>(options =>
+// Register per-type projection stores with named options, each on the client registered above.
+// A store registered without a client needs its own NodeUri or NodeUris and is refused at start-up
+// when it has neither.
+builder.Services.AddElasticSearchProjectionStore<OrderSummary>(
+    sp => sp.GetRequiredService<ElasticsearchClient>(),
+    options =>
 {
     options.Index.IndexName = "order-summaries";
 });
-builder.Services.AddElasticSearchProjectionStore<CustomerDashboard>(options =>
+builder.Services.AddElasticSearchProjectionStore<CustomerDashboard>(
+    sp => sp.GetRequiredService<ElasticsearchClient>(),
+    options =>
 {
     options.Index.IndexName = "customer-dashboards";
 });

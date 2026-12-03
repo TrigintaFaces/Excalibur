@@ -51,6 +51,12 @@ internal static class OutboxPostgresEventId
 	/// <summary>Get statistics basic.</summary>
 	public const int OutboxGetStatisticsBasic = 101912;
 
+	/// <summary>Notification listener subscribed.</summary>
+	public const int OutboxNotificationListening = 101950;
+
+	/// <summary>Notification listener lost its connection.</summary>
+	public const int OutboxNotificationListenerFailed = 101951;
+
 	// ========================================
 	// 102000-102099: Dead Letter Store
 	// ========================================

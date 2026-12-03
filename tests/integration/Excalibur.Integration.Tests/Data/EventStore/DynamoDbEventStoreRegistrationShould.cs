@@ -122,8 +122,7 @@ public sealed class DynamoDbEventStoreRegistrationShould : IClassFixture<DynamoD
 		var store = provider.GetRequiredService<IEventStore>();
 		await ShouldRoundTripAsync(store);
 
-		var cloudStore = store.ShouldBeAssignableTo<ICloudNativeEventStore>()!;
-		var changeFeed = cloudStore.GetService(typeof(ICloudNativeEventStoreChangeFeed))
+		var changeFeed = store.GetService(typeof(ICloudNativeEventStoreChangeFeed))
 			.ShouldBeAssignableTo<ICloudNativeEventStoreChangeFeed>()!;
 
 		await using var subscription = await changeFeed.SubscribeToChangesAsync(null, CancellationToken.None);
@@ -171,8 +170,7 @@ public sealed class DynamoDbEventStoreRegistrationShould : IClassFixture<DynamoD
 
 		// A consumer probing for the capability is told it is absent, rather than handed an instance that
 		// throws on first use.
-		store.ShouldBeAssignableTo<ICloudNativeEventStore>()!
-			.GetService(typeof(ICloudNativeEventStoreChangeFeed))
+		store.GetService(typeof(ICloudNativeEventStoreChangeFeed))
 			.ShouldBeNull("the change feed cannot be served without a Streams client, so it must not be advertised");
 
 		// Reached directly rather than through the probe, it refuses with an explanation naming the fix.

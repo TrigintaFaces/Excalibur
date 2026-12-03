@@ -33,6 +33,7 @@ What are you building?
 │   ├── Azure Service Bus         → 02-messaging-transports/AzureServiceBus
 │   ├── AWS SQS                   → 02-messaging-transports/AwsSqs
 │   └── Multiple brokers          → 02-messaging-transports/MultiBusSample
+├── Native AOT / edge function  → 10-aot/HelloAot
 ├── Serverless
 │   ├── Azure Functions           → 05-serverless/AzureFunctions
 │   ├── AWS Lambda                → 05-serverless/AwsLambda

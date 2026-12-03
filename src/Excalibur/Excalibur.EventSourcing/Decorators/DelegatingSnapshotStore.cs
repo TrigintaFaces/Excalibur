@@ -15,8 +15,11 @@ namespace Excalibur.EventSourcing.Decorators;
 /// Subclasses override only the methods they need to intercept.
 /// </para>
 /// </remarks>
-public abstract class DelegatingSnapshotStore : ISnapshotStore
+public abstract class DelegatingSnapshotStore : ISnapshotStore, Excalibur.Dispatch.IStoreDecorator
 {
+	/// <inheritdoc />
+	object Excalibur.Dispatch.IStoreDecorator.InnerStore => Inner;
+
 	/// <summary>
 	/// Gets the inner snapshot store being decorated.
 	/// </summary>

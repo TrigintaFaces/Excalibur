@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [AllowEmptyString()][string]$Leg = '',
+    [AllowEmptyString()][string]$Suite = 'excalibur',
     [AllowEmptyString()][string]$ReleaseVersion = '',
     [AllowEmptyString()][string]$SolutionFilter = '',
     [switch]$IncludeDeferredCloudChecks
@@ -38,24 +39,36 @@ $baseFilter = '(Category=Integration|Category=EndToEnd)&Infrastructure!=CosmosEm
 # An unknown leg name THROWS rather than falling through to the unnarrowed filter, because
 # falling through would silently run the whole suite on four jobs and still look green.
 
+# SUITE SELECTION. The root namespace and the leg table MUST move together, so they are one
+# record per suite and are never chosen separately. Pairing them wrongly -- a dispatch leg
+# narrowed with the excalibur root -- matches nothing, and `dotnet test` reports a run of zero
+# tests as a SUCCESS. That failure is invisible: no error, no failing arm, exit 0.
+$suites = [ordered]@{
+  excalibur = @{ Root = 'Excalibur.Integration.Tests.';          Legs = 'eng/ci/integration-excalibur-legs.txt' }
+  dispatch  = @{ Root = 'Excalibur.Dispatch.Integration.Tests.'; Legs = 'eng/ci/integration-dispatch-legs.txt'  }
+}
+
 if ($leg) {
-  $root = 'Excalibur.Integration.Tests.'
+  if (-not $Suite) { throw "leg '$leg' was given with no -Suite -- known suites: $($suites.Keys -join ', ')" }
+  if (-not $suites.Contains($Suite)) { throw "unknown suite '$Suite' -- known: $($suites.Keys -join ', ')" }
+  $root = $suites[$Suite].Root
+  $legsFile = $suites[$Suite].Legs
   $prefixes = [ordered]@{}
-  foreach ($line in Get-Content eng/ci/integration-excalibur-legs.txt) {
+  foreach ($line in Get-Content $legsFile) {
     $t = $line.Trim()
     if (-not $t -or $t.StartsWith('#') -or $t -notmatch '=') { continue }
     $kv = $t.Split('=', 2)
     $prefixes[$kv[0].Trim()] = $kv[1].Trim()
   }
-  if ($prefixes.Count -eq 0) { throw 'no leg prefixes parsed from eng/ci/integration-excalibur-legs.txt' }
+  if ($prefixes.Count -eq 0) { throw "no leg prefixes parsed from $legsFile" }
   if ($leg -eq 'rest') {
     foreach ($v in $prefixes.Values) { $baseFilter += "&FullyQualifiedName!~$root$v" }
   } elseif ($prefixes.Contains($leg)) {
     $baseFilter += "&FullyQualifiedName~$root$($prefixes[$leg])"
   } else {
-    throw "unknown leg '$leg' -- not in eng/ci/integration-excalibur-legs.txt (known: $($prefixes.Keys -join ', '), rest)"
+    throw "unknown leg '$leg' -- not in $legsFile (known: $($prefixes.Keys -join ', '), rest)"
   }
-  Write-Host "Leg '$leg' narrows the filter to: $baseFilter"
+  Write-Host "Suite '$Suite' leg '$leg' narrows the filter to: $baseFilter"
 }
 
 $metadata = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha22-keyvault-unverified.json') -Raw | ConvertFrom-Json

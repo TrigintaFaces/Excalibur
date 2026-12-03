@@ -22,8 +22,6 @@ namespace Excalibur.Dispatch.Serialization.MemoryPack;
 /// <b>Serializer ID:</b> <see cref="SerializerIds.MemoryPack"/> (1)
 /// </para>
 /// </remarks>
-[RequiresUnreferencedCode("MemoryPack serialization may require unreferenced code for type-specific handling.")]
-[RequiresDynamicCode("MemoryPack serialization may require dynamic code generation for type-specific handling.")]
 public sealed class MemoryPackSerializer : ISerializer
 {
 	/// <inheritdoc />
@@ -56,14 +54,17 @@ public sealed class MemoryPackSerializer : ISerializer
 		}
 	}
 
-#pragma warning disable IL2091 // MemoryPack uses source generators for AOT compatibility
 	/// <inheritdoc cref="ISerializer.Deserialize{T}"/>
+	[SuppressMessage("Usage", "CA2263:Prefer generic overload when type is known",
+		Justification = "The generic overload requires DynamicallyAccessedMembers.All on T, which the interface method cannot declare; the type-keyed overload resolves the same registered formatter.")]
 	public T Deserialize<T>(ReadOnlySpan<byte> data)
 	{
 		try
 		{
-			return Mp.Deserialize<T>(data)
-				?? throw SerializationException.NullResult<T>();
+			// The type-keyed overload resolves the source-generated formatter registered for T. The generic
+			// overload demands DynamicallyAccessedMembers.All on T, which this interface method cannot declare.
+			return (T)(Mp.Deserialize(typeof(T), data)
+				?? throw SerializationException.NullResult<T>());
 		}
 		catch (SerializationException)
 		{
@@ -74,7 +75,6 @@ public sealed class MemoryPackSerializer : ISerializer
 			throw SerializationException.Wrap<T>("deserialize", ex);
 		}
 	}
-#pragma warning restore IL2091
 
 	/// <inheritdoc />
 	public byte[] SerializeObject(object value, Type type)

@@ -11,8 +11,8 @@ dotnet publish tests/harnesses/AotJsonContractProbe/AotJsonContractProbe.csproj 
 
 The project treats compiler and linker warnings as errors. The executable refuses
 managed execution and checks that dynamic code is unavailable. Success reports
-the migrated original 35 checks plus four owned-policy/registry checks (39 predicted until the current
-executable is measured). The old byte-array/span, writer parity, full-input, relaxed parsing,
+39 checks: the migrated original 35 checks plus four owned-policy/registry checks.
+The byte-array/span, writer parity, full-input, relaxed parsing,
 null-result, depth and converter work remains; exception assertions now check the codec's actual
 SerializationException contract and original inner errors rather than silently unwrapping them.
 The original M07 six-check LF/CRLF, tab/width-one formatting block remains unchanged.
@@ -22,7 +22,7 @@ bytes, and refuses a missing runtime child without reflection. Its marker prints
 checks. The focused managed suite covers broader boundaries. Old 35-check native artifacts remain
 historical evidence; they do not verify this changed source.
 
-The codec consumes complete JSON documents and honor selected context
+The codec consumes complete JSON documents and honors selected context
 reader options. This deliberately corrects the earlier first-value/default-reader
 behavior. Converters use standard System.Text.Json span semantics; malformed
 later input can fail after user conversion code has run. This is a functional

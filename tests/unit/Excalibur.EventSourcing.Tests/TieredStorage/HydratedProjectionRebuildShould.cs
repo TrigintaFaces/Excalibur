@@ -48,7 +48,7 @@ public sealed class HydratedProjectionRebuildShould
         _ = services.AllowUnpositionedProjectionRebuild();
         using var provider = services.BuildServiceProvider();
         var rebuild = new ProjectionRebuildService(provider, fixture.Serializer,
-            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true,  BatchSize = 10, BatchDelay = TimeSpan.Zero }),
+            Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true,  BatchSize = 10, BatchDelay = TimeSpan.Zero }),
             NullLogger<ProjectionRebuildService>.Instance);
 
         if (corruptLaterArchive)

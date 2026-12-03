@@ -3,9 +3,7 @@
 
 
 using System.Data;
-using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using System.Runtime.CompilerServices;
 
 using Dapper;
 
@@ -25,6 +23,13 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 	/// <summary>
 	/// Initializes a new instance of the <see cref="SaveSnapshotRequest"/> class.
 	/// </summary>
+	/// <remarks>
+	/// Where reflection-based serialization is unavailable (a trimmed or Native AOT host), the snapshot's
+	/// metadata is written through generated JSON metadata, which covers values of type
+	/// <c>string</c>, <c>bool</c>, <c>byte</c>, <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
+	/// <c>decimal</c>, <c>Guid</c>, <c>DateTime</c>, <c>DateTimeOffset</c>, <c>JsonElement</c> and <c>null</c>.
+	/// A value of any other type throws <see cref="NotSupportedException"/> naming the type.
+	/// </remarks>
 	/// <param name="snapshot">The snapshot to save.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <param name="scope">
@@ -41,7 +46,8 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 		string schema = "dbo",
         string table = "EventStoreSnapshots")
         : this(snapshot, scope, schema, table,
-            static request => connection => connection.ExecuteAsync(request.Command), SerializeMetadata, cancellationToken)
+            static request => connection => connection.ExecuteAsync(request.Command),
+            static metadata => SerializeMetadata(metadata, null), cancellationToken)
     {
     }
 
@@ -49,7 +55,7 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
         string schema = "dbo", string table = "EventStoreSnapshots", IJsonTypeInfoResolver? metadataResolver = null) =>
         new(snapshot, scope, schema, table,
             static request => connection => SqlServerParameterSet.ExecuteNonQueryAsync(connection, request.Command),
-            metadata => SerializeTypedMetadata(metadata, metadataResolver), cancellationToken);
+            metadata => SerializeMetadata(metadata, metadataResolver), cancellationToken);
 
     private SaveSnapshotRequest(ISnapshot snapshot, TenantScope scope, string schema, string table,
         Func<SaveSnapshotRequest, Func<IDbConnection, Task<int>>> execute,
@@ -74,7 +80,7 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 		// a table holding tenant rows for the same aggregate would MATCH a tenant's row and overwrite it.
 		// Single-tenant is not "no tenant" here -- it is the '' sentinel the DDL defaults to, so every
 		// statement keys on the full triple and the unscoped path stops being a second statement.
-		const string tenantUpdatePredicate = " AND TenantId = @TenantId";
+		const string tenantUpdatePredicate = " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)";
 		const string tenantInsertColumn = ", TenantId";
 		const string tenantInsertParameter = ", @TenantId";
 
@@ -102,14 +108,14 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 			           Data = @Data,
 			           CreatedAt = @CreatedAt,
 			           Metadata = @Metadata
-			     WHERE AggregateId = @AggregateId
-			       AND AggregateType = @AggregateType{tenantUpdatePredicate}
+			     WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			       AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType){tenantUpdatePredicate}
 			       AND [Version] < @Version;
 
 			    IF @@ROWCOUNT = 0 AND NOT EXISTS (
 			        SELECT 1 FROM {qualifiedTable}
-			         WHERE AggregateId = @AggregateId
-			           AND AggregateType = @AggregateType{tenantUpdatePredicate})
+			         WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			           AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType){tenantUpdatePredicate})
 			        INSERT INTO {qualifiedTable}
 			            (SnapshotId, AggregateId, AggregateType, Version, Data, CreatedAt, Metadata{tenantInsertColumn})
 			        VALUES (@SnapshotId, @AggregateId, @AggregateType,
@@ -123,8 +129,8 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 			               Data = @Data,
 			               CreatedAt = @CreatedAt,
 			               Metadata = @Metadata
-			         WHERE AggregateId = @AggregateId
-			           AND AggregateType = @AggregateType{tenantUpdatePredicate}
+			         WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			           AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType){tenantUpdatePredicate}
 			           AND [Version] < @Version;
 			    ELSE
 			        THROW;
@@ -147,38 +153,7 @@ public sealed class SaveSnapshotRequest : DataRequestBase<IDbConnection, int>
 		ResolveAsync = execute(this);
 	}
 
-	/// <summary>
-	/// Serializes the snapshot metadata dictionary to a binary payload for storage so that the
-	/// schema-version entry consumed by snapshot upgrading round-trips. Null metadata is stored as
-	/// SQL NULL; an empty dictionary is preserved as empty.
-	/// </summary>
-    private static byte[]? SerializeTypedMetadata(IDictionary<string, object>? metadata, IJsonTypeInfoResolver? resolver)
-    {
-        if (metadata is null) { return null; }
-        // Preserve the legacy JIT contract, including user metadata types. Native and reflection-disabled
-        // applications use the configured generated resolver plus the framework's envelope metadata.
-        if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)
-        {
-            return SerializeMetadata(metadata);
-        }
-        var options = new JsonSerializerOptions
-        {
-            TypeInfoResolver = resolver is null ? SqlServerSnapshotJsonContext.Default
-                : JsonTypeInfoResolver.Combine(resolver, SqlServerSnapshotJsonContext.Default),
-        };
-        var typeInfo = (JsonTypeInfo<IDictionary<string, object>>)options.GetTypeInfo(typeof(IDictionary<string, object>));
-        return JsonSerializer.SerializeToUtf8Bytes(metadata, typeInfo);
-    }
-
-	private static byte[]? SerializeMetadata(IDictionary<string, object>? metadata)
-	{
-		if (metadata is null)
-		{
-			return null;
-		}
-
-#pragma warning disable IL2026, IL3050 // Metadata serialization inherently uses reflection (matches SqlServerEventStore precedent)
-		return JsonSerializer.SerializeToUtf8Bytes(metadata);
-#pragma warning restore IL2026, IL3050
-	}
+	// Null metadata is stored as SQL NULL; an empty dictionary is preserved as empty.
+	private static byte[]? SerializeMetadata(IDictionary<string, object>? metadata, IJsonTypeInfoResolver? resolver) =>
+		metadata is null ? null : SqlServerSnapshotMetadataJson.Serialize(metadata, resolver);
 }

@@ -39,9 +39,12 @@ namespace Excalibur.EventSourcing.Decorators;
 /// <see cref="GetService"/> is sealed so that a derived decorator cannot reopen unconditional forwarding.
 /// </para>
 /// </remarks>
-public abstract class IsolatingProjectionStoreDecorator<TProjection> : IProjectionStore<TProjection>
+public abstract class IsolatingProjectionStoreDecorator<TProjection> : IProjectionStore<TProjection>, Excalibur.Dispatch.IStoreDecorator
 	where TProjection : class
 {
+	/// <inheritdoc />
+	object Excalibur.Dispatch.IStoreDecorator.InnerStore => Inner;
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="IsolatingProjectionStoreDecorator{TProjection}"/> class.
 	/// </summary>

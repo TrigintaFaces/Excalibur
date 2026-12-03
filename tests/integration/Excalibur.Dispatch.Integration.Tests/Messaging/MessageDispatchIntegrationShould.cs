@@ -130,7 +130,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Act & Assert - Cancellation exceptions now propagate directly (Sprint 759)
 		var command = new SlowCommand(TimeSpan.FromSeconds(5));
 		await Should.ThrowAsync<OperationCanceledException>(
-			() => dispatcher.DispatchAsync(command, context, cts.Token));
+			() => dispatcher.DispatchAsync(command, context, cts.Token).AsTask());
 	}
 
 	#endregion
@@ -199,7 +199,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Act & Assert - Missing handler now throws directly (Sprint 759)
 		var command = new UnhandledCommand();
 		await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(command, context, TestCancellationToken));
+			() => dispatcher.DispatchAsync(command, context, TestCancellationToken).AsTask());
 	}
 
 	[Fact]
@@ -217,7 +217,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Act & Assert - Handler exceptions now propagate directly (Sprint 759)
 		var command = new ThrowingCommand();
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(command, context, TestCancellationToken));
+			() => dispatcher.DispatchAsync(command, context, TestCancellationToken).AsTask());
 		ex.Message.ShouldNotBeNullOrEmpty();
 	}
 
@@ -239,32 +239,32 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 
 	private sealed class TestCommandHandler : IActionHandler<TestCommand>
 	{
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class TestQueryHandler : IActionHandler<TestQuery, string>
 	{
-		public Task<string> HandleAsync(TestQuery action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			return Task.FromResult($"Response for: {action.Input}");
+			return ValueTask.FromResult($"Response for: {action.Input}");
 		}
 	}
 
 	private sealed class TestEventHandler1(List<string> executedHandlers) : IActionHandler<TestEvent>
 	{
-		public Task HandleAsync(TestEvent action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestEvent action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			executedHandlers.Add("Handler1");
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	private sealed class SlowCommandHandler : IActionHandler<SlowCommand>
 	{
-		public async Task HandleAsync(SlowCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(SlowCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			await Task.Delay(action.Delay, cancellationToken).ConfigureAwait(false);
 		}
@@ -272,7 +272,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 
 	private sealed class ThrowingCommandHandler : IActionHandler<ThrowingCommand>
 	{
-		public Task HandleAsync(ThrowingCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ThrowingCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			throw new InvalidOperationException("Handler intentionally failed");
 		}
@@ -285,14 +285,14 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		/// </summary>
 		public IMessageContext? Context { get; set; }
 
-		public Task HandleAsync(TestCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			if (Context?.CorrelationId is { } correlationId)
 			{
 				captureCorrelationId(correlationId);
 			}
 
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

@@ -129,8 +129,6 @@ public static class JsonSchemaGenerator
 		return schemaNode.ToJsonString();
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode", Justification = "JSON Schema annotation transform uses reflection for property metadata")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode", Justification = "JSON Schema annotation transform uses reflection for property metadata")]
 	private static JsonSchemaExporterOptions CreateExporterOptions(JsonSchemaOptions options)
 	{
 		return new JsonSchemaExporterOptions
@@ -142,8 +140,6 @@ public static class JsonSchemaGenerator
 		};
 	}
 
-	[RequiresDynamicCode("Calls System.Text.Json.Nodes.JsonArray.Add<T>(T)")]
-	[RequiresUnreferencedCode("Calls System.Text.Json.Nodes.JsonArray.Add<T>(T)")]
 	private static JsonNode TransformWithAnnotations(
 		JsonSchemaExporterContext ctx,
 		JsonNode node)
@@ -182,11 +178,28 @@ public static class JsonSchemaGenerator
 			var examples = new JsonArray();
 			foreach (var exampleAttr in exampleAttrs)
 			{
-				examples.Add(JsonValue.Create(exampleAttr.Example));
+				examples.Add(ToJsonNode(exampleAttr.Example));
 			}
 			schemaObject["examples"] = examples;
 		}
 
 		return node;
 	}
+
+	/// <summary>
+	/// Converts an attribute argument to a JSON node without reflection. Attribute arguments are limited to
+	/// primitives, strings, enums and types, so the typed overloads cover them; anything else is its string form.
+	/// </summary>
+	private static JsonNode? ToJsonNode(object? value) => value switch
+	{
+		null => null,
+		string s => JsonValue.Create(s),
+		bool b => JsonValue.Create(b),
+		int i => JsonValue.Create(i),
+		long l => JsonValue.Create(l),
+		double d => JsonValue.Create(d),
+		float f => JsonValue.Create(f),
+		decimal m => JsonValue.Create(m),
+		_ => JsonValue.Create(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)),
+	};
 }

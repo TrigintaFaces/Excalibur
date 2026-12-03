@@ -215,10 +215,6 @@ public sealed class MessageEnvelope : IMessageContext, IDisposable
 	[JsonIgnore]
 	public IMessageMetadata? Metadata { get; set; }
 
-	/// <inheritdoc />
-	[JsonIgnore]
-	public object? Result { get; set; }
-
 	// ===== Grouped facade views (zero-allocation read-only views over the flat backing fields) =====
 	// These compose the envelope's flat fields into focused (<=10 property) value-type views without
 	// changing the pooled storage layout; Reset()/Clone() continue to operate on the flat fields.

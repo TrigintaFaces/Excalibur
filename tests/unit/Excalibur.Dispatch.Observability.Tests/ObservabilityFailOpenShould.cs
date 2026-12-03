@@ -7,7 +7,6 @@ using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Observability.Context;
 using Excalibur.Dispatch.Observability.Metrics;
-using Excalibur.Dispatch.Observability.Sampling;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -26,9 +25,8 @@ namespace Excalibur.Dispatch.Observability.Tests;
 /// This is an author≠implementer lock. The fail-open seam under test lives in
 /// <see cref="ContextObservabilityMiddleware"/> (the instrumentation try/catch swallows
 /// <c>EnrichActivity</c> / <c>RecordContextState</c> / metric failures, while the handler call sits
-/// OUTSIDE every swallow), in <see cref="MetricsMiddleware"/> (metric recording fails open, handler
-/// outcome preserved), and in <see cref="TraceSamplerMiddleware"/> (a sampler failure leaves tracing at
-/// its default and dispatch continues). The two deliberate opt-in fail-closed policies are
+/// OUTSIDE every swallow), and in <see cref="MetricsMiddleware"/> (metric recording fails open, handler
+/// outcome preserved). The two deliberate opt-in fail-closed policies are
 /// <c>ContextObservabilityOptions.FailOnIntegrityViolation</c> → <see cref="ContextIntegrityException"/>
 /// and <c>ContextObservabilityOptions.Limits.FailOnSizeThresholdExceeded</c> →
 /// <see cref="ContextSizeExceededException"/> — a deliberate consumer halt is NOT an instrumentation
@@ -129,24 +127,6 @@ public sealed class ObservabilityFailOpenShould
 		var middleware = new MetricsMiddleware(metrics, NullLogger<MetricsMiddleware>.Instance);
 		var expected = A.Fake<IMessageResult>();
 		A.CallTo(() => expected.Succeeded).Returns(true);
-
-		// Act
-		var actual = await middleware.InvokeAsync(A.Fake<IDispatchMessage>(), CreateFakeContext(), HandlerReturning(expected), CancellationToken.None);
-
-		// Assert
-		actual.ShouldBeSameAs(expected);
-	}
-
-	[Fact]
-	public async Task TraceSampler_FailOpen_WhenSamplerThrows()
-	{
-		// Arrange — the trace sampler (instrumentation) throws; dispatch continues unsuppressed.
-		var sampler = A.Fake<ITraceSampler>();
-		A.CallTo(() => sampler.ShouldSample(A<ActivityContext>._, A<string>._))
-			.Throws(new InvalidOperationException("instrumentation boom"));
-
-		var middleware = new TraceSamplerMiddleware(sampler, NullLogger<TraceSamplerMiddleware>.Instance);
-		var expected = A.Fake<IMessageResult>();
 
 		// Act
 		var actual = await middleware.InvokeAsync(A.Fake<IDispatchMessage>(), CreateFakeContext(), HandlerReturning(expected), CancellationToken.None);

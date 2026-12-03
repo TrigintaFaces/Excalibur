@@ -20,9 +20,13 @@ After selecting the event-store provider, register the repository and event type
 `AddEventSourcing`:
 
 ```csharp
-es.AddRepository<Order>(_ => new Order());
+es.AddRepository<Order>(id => new Order(id));
 es.RegisterEventTypesFromAssembly(typeof(Order).Assembly);
 ```
+
+The factory must construct the aggregate with the identifier it is given. The repository loads the
+stream named by the aggregate's own `Id`, so a factory that ignores its argument (`_ => new Order()`)
+builds an aggregate with no identifier and `GetByIdAsync` throws `InvalidOperationException`.
 
 Register your application service with `services.AddScoped<OrderApplicationService>()`.
 Resolve it within a request scope. The console sample uses a fresh async scope for each simulated

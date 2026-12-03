@@ -94,7 +94,6 @@ public class MassTransitMediatorComparisonBenchmarks
 			_ = builder.WithOptions(options =>
 			{
 				options.UseLightMode = true;
-				options.EnablePipelineSynthesis = false;
 				options.Features.EnableMetrics = false;
 				options.Features.EnableAuthorization = false;
 				options.Features.ValidateMessageSchemas = false;
@@ -173,7 +172,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Baseline = true, Description = "Dispatch (local): Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand()
 	{
 		var command = new MassTransitMediatorDispatchCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(command);
@@ -220,7 +219,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	/// wrong, but it was undeclared and not comparable across pairings.
 	/// </remarks>
 	[Benchmark(Description = "Dispatch (tuned direct-local): Single command")]
-	public Task<IMessageResult> Dispatch_SingleCommand_DirectLocal()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand_DirectLocal()
 	{
 		var command = new MassTransitMediatorDispatchCommand { Value = 42 };
 		return _contextLessDispatcher!.DispatchAsync(command, CancellationToken.None);
@@ -231,7 +230,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Description = "Dispatch (local): Notification to 2 handlers")]
-	public Task<IMessageResult> Dispatch_NotificationTwoHandlers()
+	public ValueTask<IMessageResult> Dispatch_NotificationTwoHandlers()
 	{
 		var evt = new MassTransitMediatorDispatchEvent { Message = "test" };
 		return DispatchWithFreshContextAsync(evt);
@@ -253,7 +252,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	// ============================================================================
 
 	[Benchmark(Description = "Dispatch (local): Query with return")]
-	public Task<IMessageResult<int>> Dispatch_QueryWithReturn()
+	public ValueTask<MessageResult<int>> Dispatch_QueryWithReturn()
 	{
 		var query = new MassTransitMediatorDispatchQuery { Id = 123 };
 		return DispatchWithFreshContextTypedAsync<MassTransitMediatorDispatchQuery, int>(query);
@@ -281,7 +280,7 @@ public class MassTransitMediatorComparisonBenchmarks
 		for (int i = 0; i < 10; i++)
 		{
 			tasks[i] = DispatchWithFreshContextAsync(
-				new MassTransitMediatorDispatchCommand { Value = i });
+				new MassTransitMediatorDispatchCommand { Value = i }).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -308,7 +307,7 @@ public class MassTransitMediatorComparisonBenchmarks
 		for (int i = 0; i < 100; i++)
 		{
 			tasks[i] = DispatchWithFreshContextAsync(
-				new MassTransitMediatorDispatchCommand { Value = i });
+				new MassTransitMediatorDispatchCommand { Value = i }).AsTask();
 		}
 
 		return Task.WhenAll(tasks);
@@ -351,7 +350,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
+	private ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(TMessage message)
 		where TMessage : IDispatchMessage
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage>(_dispatcher, _dispatchContextFactory, message);
@@ -363,7 +362,7 @@ public class MassTransitMediatorComparisonBenchmarks
 	// Dispatch arm ~144 B that a competitor arm returning its own library Task never paid. Returning
 	// the dispatcher's own Task preserves fresh-context-per-invocation while keeping the harness frame
 	// count at zero for every arm, so the allocation column measures the library, not the harness.
-	private Task<IMessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
+	private ValueTask<MessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(TMessage message)
 		where TMessage : IDispatchAction<TResponse>
 	{
 		return FreshContextBenchmarkDispatch.DispatchAsync<TMessage, TResponse>(_dispatcher, _dispatchContextFactory, message);
@@ -380,10 +379,10 @@ public record MassTransitMediatorDispatchCommand : IDispatchAction
 
 public class MassTransitMediatorDispatchCommandHandler : IActionHandler<MassTransitMediatorDispatchCommand>
 {
-	public Task HandleAsync(MassTransitMediatorDispatchCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(MassTransitMediatorDispatchCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -394,12 +393,12 @@ public record MassTransitMediatorDispatchEvent : IDispatchEvent
 
 public class MassTransitMediatorDispatchEventHandler1 : IEventHandler<MassTransitMediatorDispatchEvent>
 {
-	public Task HandleAsync(MassTransitMediatorDispatchEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(MassTransitMediatorDispatchEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 public class MassTransitMediatorDispatchEventHandler2 : IEventHandler<MassTransitMediatorDispatchEvent>
 {
-	public Task HandleAsync(MassTransitMediatorDispatchEvent message, CancellationToken cancellationToken) => Task.CompletedTask;
+	public ValueTask HandleAsync(MassTransitMediatorDispatchEvent message, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 public record MassTransitMediatorDispatchQuery : IDispatchAction<int>
@@ -409,8 +408,8 @@ public record MassTransitMediatorDispatchQuery : IDispatchAction<int>
 
 public class MassTransitMediatorDispatchQueryHandler : IActionHandler<MassTransitMediatorDispatchQuery, int>
 {
-	public Task<int> HandleAsync(MassTransitMediatorDispatchQuery message, CancellationToken cancellationToken)
-		=> Task.FromResult(message.Id * 2);
+	public ValueTask<int> HandleAsync(MassTransitMediatorDispatchQuery message, IMessageContext context, CancellationToken cancellationToken)
+		=> ValueTask.FromResult(message.Id * 2);
 }
 
 public record MassTransitMediatorCommandMessage

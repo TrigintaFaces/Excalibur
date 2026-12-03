@@ -16,7 +16,6 @@ public sealed class ElasticsearchInboxOptionsShould
 		var sut = new ElasticsearchInboxOptions();
 		sut.IndexName.ShouldBe("excalibur-inbox");
 		sut.RefreshPolicy.ShouldBe(ElasticsearchRefreshPolicy.WaitFor);
-		sut.RetentionDays.ShouldBe(7);
 	}
 
 	[Fact]
@@ -26,11 +25,9 @@ public sealed class ElasticsearchInboxOptionsShould
 		{
 			IndexName = "custom-inbox",
 			RefreshPolicy = ElasticsearchRefreshPolicy.None,
-			RetentionDays = 30,
 		};
 
 		sut.IndexName.ShouldBe("custom-inbox");
 		sut.RefreshPolicy.ShouldBe(ElasticsearchRefreshPolicy.None);
-		sut.RetentionDays.ShouldBe(30);
 	}
 }

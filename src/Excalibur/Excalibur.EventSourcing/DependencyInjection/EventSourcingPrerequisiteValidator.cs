@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -40,6 +41,38 @@ internal sealed class EventSourcingPrerequisiteValidator : IHostedService, IStar
 
 	public void Validate()
 	{
+		// TWO PROVIDERS MEANS THE RESOLVED GLOBAL READER BELONGS TO ONLY ONE OF THEM, and this is checked
+		// HERE rather than in a projection validator on purpose -- the same reasoning the reverse-projection
+		// check is registered on. The defect is a provider-COUNT problem and is independent of projection
+		// mode, so a check living in the inline path would miss every host using async projections. This
+		// validator is always registered by AddExcaliburEventSourcing, which is the only placement that
+		// reaches every host.
+		//
+		// Every provider registers IGlobalStreamQuery with TryAdd -- correct, since a consumer may override
+		// it -- so the FIRST registration wins and every later one is a silent no-op. A host that configures
+		// two providers resolves a reader against the WRONG store, and if the survivor is the in-memory one
+		// it reads an empty stream: nothing is processed, the lag read model computes head zero with no
+		// checkpoints and truthfully reports a measured lag of nothing, and a dashboard renders that as
+		// all-clear. Silence, not severity, is what makes it the catastrophic class.
+		//
+		// Asking whether an IGlobalStreamQuery is REGISTERED cannot see this -- a displacement satisfies it,
+		// because there IS one and it is simply the wrong one. The provenance declarations are AddSingleton
+		// rather than TryAdd precisely so they accumulate and the second provider is countable.
+		var provenance = _services.GetServices<Queries.GlobalStreamReaderProvenance>().ToArray();
+		if (provenance.Length > 1)
+		{
+			var names = string.Join(
+				", ", provenance.Select(static p => p.ProviderName).Distinct(StringComparer.Ordinal));
+			throw new InvalidOperationException(
+				"More than one event-store provider is registered in this container (" + names + "), so the "
+				+ "global-stream reader belongs to whichever registration ran FIRST and the others are silent "
+				+ "no-ops. Projections would then read a different store from the one your events are written "
+				+ "to -- and if the surviving reader is the in-memory one it reads an empty stream, so the host "
+				+ "would process nothing while reporting a measured lag of zero and no checkpoints. Register "
+				+ "exactly one event-store provider. To run two stores deliberately, use separate containers or "
+				+ "separate hosts: one container has one global stream.");
+		}
+
 		// All providers register IEventStore as a keyed singleton (key = "default").
 		// A non-keyed forwarding alias is also registered by AddExcaliburEventSourcing(),
 		// but it depends on the keyed "default" — so we check keyed first.

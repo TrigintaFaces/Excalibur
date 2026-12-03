@@ -22,8 +22,8 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 {
 	private static readonly HashSet<string> HandlerInterfaces =
 	[
-		"Excalibur.Dispatch.Delivery.IActionHandler`1", "Excalibur.Dispatch.Delivery.IActionHandler`2",
-		"Excalibur.Dispatch.Delivery.IEventHandler`1", "Excalibur.Dispatch.Delivery.IDocumentHandler`1"
+		"Excalibur.Dispatch.IActionHandler`1", "Excalibur.Dispatch.IActionHandler`2",
+		"Excalibur.Dispatch.IEventHandler`1", "Excalibur.Dispatch.IDocumentHandler`1"
 	];
 
 	/// <summary>
@@ -177,12 +177,12 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 				{
 					var resultTypeName = @interface.ResultType!.ToDisplayString(GeneratorDisplayFormats.TypeReference);
 					_ = sb.AppendLine($"        HandlerInvokerRegistry.RegisterInvoker<{handler.FullName}, {messageTypeName}, {resultTypeName}>(");
-					_ = sb.AppendLine($"            static (handler, message, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, ct));");
+					_ = sb.AppendLine($"            static (handler, message, context, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, context, ct));");
 				}
 				else
 				{
 					_ = sb.AppendLine($"        HandlerInvokerRegistry.RegisterInvoker<{handler.FullName}, {messageTypeName}>(");
-					_ = sb.AppendLine($"            static (handler, message, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, ct));");
+					_ = sb.AppendLine($"            static (handler, message, context, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, context, ct));");
 				}
 			}
 		}

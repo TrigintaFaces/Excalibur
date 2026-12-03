@@ -29,12 +29,15 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 	private const int StateRotating = 1;
 
 	private readonly IKeyManagementProvider _keyProvider;
+	private readonly TimeProvider _timeProvider;
 	private readonly IKeyManagementAdmin _keyAdmin;
 	private readonly IKeyCache? _keyCache;
 	private readonly IOptions<KeyRotationOptions> _options;
 	private readonly ILogger<KeyRotationService> _logger;
 	private readonly SemaphoreSlim _rotationSemaphore;
-	private readonly ConcurrentDictionary<string, DateTimeOffset> _failedRotations = new(StringComparer.Ordinal);
+	private readonly ConcurrentDictionary<string, FailedRotation> _failedRotations = new(StringComparer.Ordinal);
+	private readonly IComplianceMetrics? _metrics;
+	private readonly string _providerName;
 	private volatile int _rotationState;
 
 	/// <summary>
@@ -45,18 +48,25 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 	/// <param name="options">The rotation options.</param>
 	/// <param name="logger">The logger.</param>
 	/// <param name="keyCache">Optional key cache to invalidate after rotation.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
+	/// <param name="metrics">Optional compliance meter that rotation outcomes are recorded on.</param>
 	public KeyRotationService(
 		IKeyManagementProvider keyProvider,
 		IKeyManagementAdmin keyAdmin,
 		IOptions<KeyRotationOptions> options,
 		ILogger<KeyRotationService> logger,
-		IKeyCache? keyCache = null)
+		IKeyCache? keyCache = null,
+		TimeProvider? timeProvider = null,
+		IComplianceMetrics? metrics = null)
 	{
+		_metrics = metrics;
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
 		_keyAdmin = keyAdmin ?? throw new ArgumentNullException(nameof(keyAdmin));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_keyCache = keyCache;
+		_providerName = keyProvider.GetType().Name;
 		_rotationSemaphore = new SemaphoreSlim(options.Value.MaxConcurrentRotations);
 	}
 
@@ -83,7 +93,7 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 	private async Task<KeyRotationBatchResult> CheckAndRotateCoreAsync(CancellationToken cancellationToken)
 	{
 		var config = _options.Value;
-		var startedAt = DateTimeOffset.UtcNow;
+		var startedAt = _timeProvider.GetUtcNow();
 		var results = new List<KeyRotationResult>();
 		var errors = new List<KeyRotationError>();
 		var keysDueForRotation = 0;
@@ -115,13 +125,27 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 			keysDueForRotation++;
 
 			// Check if this key recently failed and should be retried
-			if (_failedRotations.TryGetValue(key.KeyId, out var lastFailure))
+			if (_failedRotations.TryGetValue(key.KeyId, out var failure))
 			{
-				if (DateTimeOffset.UtcNow - lastFailure < config.Retry.RetryDelay)
+				// The first attempt is not a retry, so a key that has failed N times has used N - 1 retries.
+				if (!config.Retry.RetryFailedRotations || failure.Attempts > config.Retry.MaxRetryAttempts)
+				{
+					// The key is still overdue. Report it on every check instead of going quiet about it.
+					errors.Add(new KeyRotationError
+					{
+						KeyId = key.KeyId,
+						Message = "Automatic rotation is not retrying this key: its rotation failed and the "
+							+ "configured retries are used up or disabled. Rotate it with ForceRotateAsync.",
+					});
+					LogKeyRotationRetriesExhausted(key.KeyId, failure.Attempts);
+					continue;
+				}
+
+				if (_timeProvider.GetUtcNow() - failure.LastFailure < config.Retry.RetryDelay)
 				{
 					LogKeyRotationRetryDelayed(
 						key.KeyId,
-						lastFailure.Add(config.Retry.RetryDelay));
+						failure.LastFailure.Add(config.Retry.RetryDelay));
 					continue;
 				}
 			}
@@ -153,10 +177,15 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 					_ = _failedRotations.TryRemove(key.KeyId, out _);
 					_keyCache?.Invalidate(key.KeyId);
 					LogKeyRotationSucceeded(key.KeyId, result.NewKey?.Version);
+
+					if (config.EnableMetrics)
+					{
+						_metrics?.RecordKeyRotation(key.KeyId, _providerName);
+					}
 				}
 				else
 				{
-					_failedRotations[key.KeyId] = DateTimeOffset.UtcNow;
+					RecordFailure(config, key.KeyId, "RotationFailed");
 					errors.Add(new KeyRotationError { KeyId = key.KeyId, Message = result.ErrorMessage ?? "Unknown error" });
 
 					LogKeyRotationFailed(key.KeyId, result.ErrorMessage);
@@ -169,7 +198,7 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 			}
 			catch (Exception ex)
 			{
-				_failedRotations[key.KeyId] = DateTimeOffset.UtcNow;
+				RecordFailure(config, key.KeyId, ex.GetType().Name);
 				errors.Add(new KeyRotationError { KeyId = key.KeyId, Message = ex.Message, Exception = ex });
 
 				LogKeyRotationException(key.KeyId, ex);
@@ -194,8 +223,23 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 			Results = results,
 			Errors = errors,
 			StartedAt = startedAt,
-			CompletedAt = DateTimeOffset.UtcNow
+			CompletedAt = _timeProvider.GetUtcNow()
 		};
+	}
+
+	private void RecordFailure(KeyRotationOptions config, string keyId, string errorType)
+	{
+		var now = _timeProvider.GetUtcNow();
+		_ = _failedRotations.AddOrUpdate(
+			keyId,
+			static (_, at) => new FailedRotation(at, 1),
+			static (_, previous, at) => new FailedRotation(at, previous.Attempts + 1),
+			now);
+
+		if (config.EnableMetrics)
+		{
+			_metrics?.RecordKeyRotationFailure(keyId, _providerName, errorType);
+		}
 	}
 
 	/// <inheritdoc />
@@ -436,6 +480,15 @@ internal sealed partial class KeyRotationService : BackgroundService, IKeyRotati
 		LogLevel.Error,
 		"Force rotation of key {KeyId} failed: {Error}")]
 	private partial void LogKeyRotationForceFailed(string keyId, string? error);
+
+	[LoggerMessage(
+		ComplianceEventId.KeyRotationRetriesExhausted,
+		LogLevel.Error,
+		"Key {KeyId} is overdue for rotation and is not being retried after {Attempts} failed attempt(s). Rotate it manually")]
+	private partial void LogKeyRotationRetriesExhausted(string keyId, int attempts);
+
+	/// <summary>The most recent failed rotation of a key and how many attempts have failed in a row.</summary>
+	private readonly record struct FailedRotation(DateTimeOffset LastFailure, int Attempts);
 
 	[LoggerMessage(
 		ComplianceEventId.KeyRotationAlreadyInProgress,

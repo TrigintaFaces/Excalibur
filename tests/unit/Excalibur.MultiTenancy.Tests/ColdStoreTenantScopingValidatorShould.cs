@@ -170,13 +170,15 @@ public sealed class ColdStoreTenantScopingValidatorShould
 	{
 		// Two registrations, and both are needed for different reasons. AddTenantAwareStore registers the
 		// CONCRETE store plus the capability marker; it does not register the IEventStore interface, which is
-		// what the row-discriminator precondition scans the descriptor list for. The AddSingleton supplies that
-		// interface. Registering only the seam leaves the precondition unsatisfied ("no tenant-owned store is
-		// registered") and every arm fails for a reason that has nothing to do with the cold tier.
-		services.AddSingleton(A.Fake<IEventStore>());
-
+		// what the row-discriminator precondition scans the descriptor list for. The forward supplies that
+		// interface, resolving to the attested store: an unrelated store under the interface would itself be
+		// refused at start, because the gate checks the store each registration resolves to. Registering only
+		// the seam leaves the precondition unsatisfied ("no tenant-owned store is registered") and every arm
+		// fails for a reason that has nothing to do with the cold tier.
 		_ = services.AddTenantAwareStore<IEventStore, TestDoubles.NoopEventStore>(
 			sp => new TestDoubles.NoopEventStore(sp.GetRequiredService<ITenantContext>()));
+
+		services.AddSingleton<IEventStore>(static sp => sp.GetRequiredService<TestDoubles.NoopEventStore>());
 	}
 
 	/// <summary>

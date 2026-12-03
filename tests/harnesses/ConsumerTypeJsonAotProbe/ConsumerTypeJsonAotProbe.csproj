@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot><IsAotCompatible>true</IsAotCompatible>
+    <!-- Vendor drivers raise their own trim diagnostics, so warnings are not errors here. The driver script reads the
+         publish log and fails on any trim or AOT diagnostic attributed to a framework assembly. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <DefineConstants Condition="'$(ProbeWithoutOutboxRegistration)' == 'true'">$(DefineConstants);PROBE_WITHOUT_OUTBOX_REGISTRATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Outbox.SqlServer/Excalibur.Outbox.SqlServer.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.ElasticSearch/Excalibur.Data.ElasticSearch.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Inbox.ElasticSearch/Excalibur.Inbox.ElasticSearch.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Outbox.ElasticSearch/Excalibur.Outbox.ElasticSearch.csproj" />
+  </ItemGroup>
+</Project>

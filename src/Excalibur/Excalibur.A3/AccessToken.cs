@@ -5,37 +5,50 @@
 using System.Security.Claims;
 
 using Excalibur.A3.Authentication;
-using Excalibur.A3.Authorization;
-using Excalibur.Domain.Exceptions;
+using Excalibur.Dispatch;
 
 namespace Excalibur.A3;
 
 /// <summary>
-/// Simple implementation of <see cref="IAccessToken" /> used for message context population.
+/// Identity of the caller a message is being handled for: who they are, and which tenant they belong to.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>This type holds no authorization policy, and constructing it performs no I/O.</b> It previously
+/// required a fully-resolved <c>IAuthorizationPolicy</c>, which could only be produced by reading a grant
+/// store — so building an identity object on the dispatch path blocked a thread-pool thread. Asking what
+/// a caller MAY DO belongs to the authorization policy provider; this answers only who they ARE.
+/// </para>
+/// </remarks>
 public sealed class AccessToken : IAccessToken
 {
 	private readonly IAuthenticationToken _authenticationToken;
-	private readonly IAuthorizationPolicy _authorizationPolicy;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="AccessToken" /> class with the specified authentication and authorization policies.
+	/// Initializes a new instance of the <see cref="AccessToken" /> class for the caller identified by
+	/// <paramref name="authenticationToken" />, in the ambient tenant.
 	/// </summary>
 	/// <param name="authenticationToken"> The authentication token for the user. </param>
-	/// <param name="authorizationPolicy"> The authorization policy for the user. </param>
-	/// <exception cref="InvalidOperationException">
-	/// Thrown if the user identifiers in the authentication token and authorization policy do not match.
-	/// </exception>
-	public AccessToken(IAuthenticationToken authenticationToken, IAuthorizationPolicy authorizationPolicy)
+	/// <param name="tenantContext"> Supplies the ambient tenant the caller belongs to. </param>
+	/// <remarks>
+	/// <b>The tenant is read ONCE, here, from the same ambient source the authorization policy provider
+	/// reads.</b> One source means the token's tenant and the policy's tenant cannot disagree; two sources
+	/// would need something to fold between them, and the fold is where the defect lives. Capturing it
+	/// also means two reads of one token always agree, even if an enclosing tenant scope changes.
+	/// </remarks>
+	public AccessToken(IAuthenticationToken authenticationToken, ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(authenticationToken);
-		ArgumentNullException.ThrowIfNull(authorizationPolicy);
-
-		DomainException.ThrowIf(!string.Equals(authenticationToken.UserId, authorizationPolicy.UserId, StringComparison.Ordinal),
-			"The IAuthenticationToken and IAuthorizationPolicy users do not match.");
+		ArgumentNullException.ThrowIfNull(tenantContext);
 
 		_authenticationToken = authenticationToken;
-		_authorizationPolicy = authorizationPolicy;
+		TenantId = tenantContext.TenantId ?? string.Empty;
+	}
+
+	private AccessToken(IAuthenticationToken authenticationToken, string tenantId)
+	{
+		_authenticationToken = authenticationToken;
+		TenantId = tenantId;
 	}
 
 	/// <inheritdoc />
@@ -60,7 +73,7 @@ public sealed class AccessToken : IAccessToken
 	public string? Login => _authenticationToken.Login;
 
 	/// <inheritdoc />
-	public string TenantId => _authorizationPolicy.TenantId;
+	public string TenantId { get; }
 
 	/// <inheritdoc />
 	string IAccessToken.UserId => _authenticationToken.UserId ?? string.Empty;
@@ -68,37 +81,33 @@ public sealed class AccessToken : IAccessToken
 	/// <inheritdoc />
 	string? IAuthenticationToken.UserId => _authenticationToken.UserId;
 
-	/// <inheritdoc />
-	string? IAuthorizationPolicy.UserId => _authorizationPolicy.UserId;
-
 	/// <summary>
-	/// Creates a <see cref="AccessToken" /> from the provided user and tenant identifiers.
+	/// Creates an <see cref="AccessToken" /> from the provided user and tenant identifiers.
 	/// </summary>
-	/// <param name="userId"> The user identifier. </param>
+	/// <remarks>
+	/// <para>
+	/// <b>The tenant is ASSERTED by the caller here, not read from ambient context</b>, which is the one
+	/// honest difference from the constructor: a caller supplying identifiers is stating who the caller
+	/// is, rather than observing who they are. Use this where you hold the identity already and no
+	/// request scope carries it.
+	/// </para>
+	/// <para>
+	/// <b>A null or whitespace <paramref name="userId" /> yields an ANONYMOUS token</b> rather than an
+	/// error — an absent identity is a state this type models, not a failure. The null is preserved
+	/// rather than normalised, so an empty user id stays distinguishable from an absent one.
+	/// </para>
+	/// <para>
+	/// This token answers no grant questions, because no access token does: ask an authorization policy
+	/// provider. It previously carried grant members that denied unconditionally on this path, which was
+	/// indistinguishable from a real denial — removing them removes the false answer rather than hiding
+	/// it.
+	/// </para>
+	/// </remarks>
+	/// <param name="userId"> The user identifier, or <see langword="null" /> for an anonymous caller. </param>
 	/// <param name="tenantId"> The tenant identifier. </param>
-	/// <returns> A <see cref="AccessToken" /> instance. </returns>
-	public static AccessToken FromValues(string? userId, string tenantId)
-	{
-		var authToken = new BasicAuthenticationToken(userId);
-		var policy = new BasicAuthorizationPolicy(tenantId, userId ?? string.Empty);
-
-		return new AccessToken(authToken, policy);
-	}
-
-	/// <inheritdoc />
-	public bool IsAuthorized(string activityName, string? resourceId) => _authorizationPolicy.IsAuthorized(activityName, resourceId);
-
-	/// <inheritdoc />
-	public bool HasGrant(string activityName) => _authorizationPolicy.HasGrant(activityName);
-
-	/// <inheritdoc />
-	public bool HasGrant<TActivity>() => _authorizationPolicy.HasGrant<TActivity>();
-
-	/// <inheritdoc />
-	public bool HasGrant(string resourceType, string resourceId) => _authorizationPolicy.HasGrant(resourceType, resourceId);
-
-	/// <inheritdoc />
-	public bool HasGrant<TResourceType>(string resourceId) => _authorizationPolicy.HasGrant<TResourceType>(resourceId);
+	/// <returns> An <see cref="AccessToken" /> carrying the supplied identity. </returns>
+	public static AccessToken FromValues(string? userId, string tenantId) =>
+		new(new BasicAuthenticationToken(userId), tenantId);
 
 	/// <inheritdoc />
 	public bool IsAnonymous() => !IsAuthenticated();
@@ -131,20 +140,4 @@ public sealed class AccessToken : IAccessToken
 		public bool IsAuthenticated() => AuthenticationState == AuthenticationState.Authenticated;
 	}
 
-	private sealed class BasicAuthorizationPolicy(string tenantId, string uid) : IAuthorizationPolicy
-	{
-		public string TenantId { get; } = tenantId;
-
-		public string? UserId { get; } = uid;
-
-		public bool IsAuthorized(string activityName, string? resourceId) => false;
-
-		public bool HasGrant(string activityName) => false;
-
-		public bool HasGrant<TActivity>() => false;
-
-		public bool HasGrant(string resourceType, string resourceId) => false;
-
-		public bool HasGrant<TResourceType>(string resourceId) => false;
-	}
 }

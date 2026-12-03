@@ -30,10 +30,13 @@ namespace Excalibur.EventSourcing.Sharding;
 /// fail-closed boundary it would otherwise lack.
 /// </para>
 /// <para>
-/// <b>What it does not guarantee.</b> It resolves the ambient tenant once; the store it wraps resolves it
+/// <b>Ordinary ambient operations.</b> This decorator resolves the ambient tenant once; the store it wraps resolves it
 /// again. Those reads agree because <see cref="ITenantContext"/> requires the resolved tenant of an execution
 /// flow to be stable — the history constraint stated on that contract — not because this decorator pins
 /// anything. An implementation that violates that constraint is not made safe by this decorator.
+/// The explicit <see cref="IEventStoreStreamReader"/> capability instead checks the requested partition
+/// against the governing context on every call and passes that exact partition unchanged. Later ambient
+/// changes may cause provider authorization to refuse the read, but cannot redirect its explicit address.
 /// </para>
 /// <para>
 /// Registered only when multi-tenancy uses the row-discriminator strategy. Non-multi-tenant deployments use
@@ -92,7 +95,7 @@ public sealed class TenantScopedEventStore : IsolatingEventStoreDecorator
 	public override ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -155,6 +158,12 @@ public sealed class TenantScopedEventStore : IsolatingEventStoreDecorator
 			return Inner.GetService(serviceType);
 		}
 
+		if (serviceType == typeof(IEventStoreStreamReader)
+			&& Inner.GetService(serviceType) is IEventStoreStreamReader reader)
+		{
+			return new TenantScopedStreamReader(this, reader);
+		}
+
 		if (serviceType == typeof(ITransactionalEventStore)
 			&& Inner.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore transactional)
 		{
@@ -170,6 +179,37 @@ public sealed class TenantScopedEventStore : IsolatingEventStoreDecorator
 		return null;
 	}
 
+	private void RequirePartition(KeyedTenantPartition tenant, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(tenant);
+		cancellationToken.ThrowIfCancellationRequested();
+		var authorized = KeyedTenantPartition.FromContext(_tenantContext);
+		if (!authorized.Equals(tenant))
+		{
+			throw new InvalidOperationException("The requested stream is outside the reader's authorized tenant.");
+		}
+		// A tenant accessor is consumer code and can cancel the operation during authorization.
+		cancellationToken.ThrowIfCancellationRequested();
+	}
+
+	private sealed class TenantScopedStreamReader(TenantScopedEventStore outer, IEventStoreStreamReader inner)
+		: IEventStoreStreamReader
+	{
+		public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+			CancellationToken cancellationToken)
+		{
+			outer.RequirePartition(tenant, cancellationToken);
+			return inner.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken);
+		}
+
+		public ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			outer.RequirePartition(tenant, cancellationToken);
+			return inner.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount, cancellationToken);
+		}
+	}
+
 	private sealed class TenantScopedTransactionalView(
 		TenantScopedEventStore outer,
 		ITransactionalEventStore capability)
@@ -178,7 +218,7 @@ public sealed class TenantScopedEventStore : IsolatingEventStoreDecorator
 		public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)

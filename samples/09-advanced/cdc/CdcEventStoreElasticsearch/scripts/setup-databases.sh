@@ -111,7 +111,7 @@ echo "Applying Section 2 (EventStore database and tables)..."
 # its Scripts/ folder and executes none of it at runtime, so if this step is skipped the
 # application starts and then fails on its first append with "Invalid object name".
 awk "/$SECTION2_BANNER/ { f = 1 } f { print }" "$SQL_FILE" \
-    | docker exec -i excalibur-sqlserver-eventstore /opt/mssql-tools18/bin/sqlcmd \
+    | docker exec -i -w /canonical excalibur-sqlserver-eventstore /opt/mssql-tools18/bin/sqlcmd \
         -S localhost -U sa -P "$SA_PASSWORD" -C -b -i /dev/stdin
 
 echo "SQL Server #2 setup complete."

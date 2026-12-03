@@ -44,6 +44,7 @@ public static class PostgresProjectionStoreExtensions
 		// context threw on every operation) AND emits the projection-family capability marker inseparably
 		// from the tenant wiring it attests.
 		_ = services.AddDefaultTenantContext();
+		_ = services.AddProjectionSchemaValidation<TProjection>();
 		services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, PostgresProjectionStore<TProjection>, IProjectionStore<object>>(sp =>
 		{
 			var options = sp.GetRequiredService<IOptionsMonitor<PostgresProjectionStoreOptions>>().Get(optionsName);
@@ -98,6 +99,7 @@ public static class PostgresProjectionStoreExtensions
 		// Dep-gated seam: threads the ambient ITenantContext into the store (fixing the DOA) AND emits the
 		// projection-family capability marker inseparably.
 		_ = services.AddDefaultTenantContext();
+		_ = services.AddProjectionSchemaValidation<TProjection>();
 		services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, PostgresProjectionStore<TProjection>, IProjectionStore<object>>(sp =>
 		{
 			var dataSource = dataSourceFactory(sp);

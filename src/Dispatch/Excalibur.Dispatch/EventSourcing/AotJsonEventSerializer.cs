@@ -56,6 +56,9 @@ public sealed class AotJsonEventSerializer : IEventSerializer
 	private readonly IEventTypeRegistry _typeRegistry;
 	private readonly JsonSerializerContext _jsonContext;
 
+	// Inspect this instance's registry: manual composition need not use the registry registered in DI.
+	internal bool RequiresEventTypeRegistration => _typeRegistry is EventTypeRegistry { IsEmpty: true };
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="AotJsonEventSerializer"/> class over an explicit set of
 	/// event types.

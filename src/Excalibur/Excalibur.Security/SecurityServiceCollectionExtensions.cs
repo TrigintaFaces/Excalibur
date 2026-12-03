@@ -138,10 +138,6 @@ public static class SecurityServiceCollectionExtensions
 		"Configuration binding may reference types not preserved during trimming. Ensure options types are annotated with DynamicallyAccessedMembers.")]
 	[RequiresDynamicCode(
 		"Configuration binding for input validation settings requires dynamic code generation for property reflection and value conversion.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddInputValidation(
 	this IServiceCollection services,
 	IConfiguration configuration)
@@ -278,7 +274,6 @@ public static class SecurityServiceCollectionExtensions
 
 		var added = 0;
 		added += builder.UseWhenComposed<JwtAuthenticationMiddleware>();
-		added += builder.UseWhenComposed<RateLimitingMiddleware>();
 		added += builder.UseWhenComposed<MessageEncryptionMiddleware>();
 		added += builder.UseWhenComposed<MessageSigningMiddleware>();
 		added += builder.UseWhenComposed<InputValidationMiddleware>();
@@ -293,7 +288,7 @@ public static class SecurityServiceCollectionExtensions
 				"UseSecurityMiddleware() was called but no security feature has been composed, so it " +
 				"would add nothing to the pipeline and the host would start with no security " +
 				"middleware running. Compose the features first -- AddDispatchSecurityMiddleware(...), " +
-				"or the individual AddJwtAuthentication/AddRateLimiting/AddMessageEncryption/" +
+				"or the individual AddJwtAuthentication/AddMessageEncryption/" +
 				"AddMessageSigning/AddInputValidation calls -- and note that they must be called " +
 				"BEFORE AddDispatch(builder => builder.UseSecurityMiddleware()), because the pipeline " +
 				"is built when that AddDispatch call returns.");

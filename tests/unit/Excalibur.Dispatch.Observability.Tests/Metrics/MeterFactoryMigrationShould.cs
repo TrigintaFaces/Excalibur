@@ -29,7 +29,7 @@ public sealed class MeterFactoryMigrationShould : IDisposable
 	[Fact]
 	public void DispatchMetrics_IMeterFactory_CreatesMeterFromFactory()
 	{
-		using var metrics = new DispatchMetrics(_meterFactory);
+		var metrics = new DispatchMetrics(_meterFactory);
 
 		metrics.Meter.ShouldNotBeNull();
 		metrics.Meter.Name.ShouldBe(DispatchMetrics.MeterName);
@@ -44,7 +44,7 @@ public sealed class MeterFactoryMigrationShould : IDisposable
 	[Fact]
 	public void DispatchMetrics_IMeterFactory_InstrumentsAreCreated()
 	{
-		using var metrics = new DispatchMetrics(_meterFactory);
+		var metrics = new DispatchMetrics(_meterFactory);
 		var instrumentNames = new List<string>();
 
 		using var listener = new MeterListener();
@@ -75,7 +75,7 @@ public sealed class MeterFactoryMigrationShould : IDisposable
 	[Fact]
 	public void DispatchMetrics_IMeterFactory_MeterRecordsAreObservable()
 	{
-		using var metrics = new DispatchMetrics(_meterFactory);
+		var metrics = new DispatchMetrics(_meterFactory);
 		var recordedCount = 0L;
 
 		using var listener = new MeterListener();
@@ -99,32 +99,6 @@ public sealed class MeterFactoryMigrationShould : IDisposable
 		listener.RecordObservableInstruments();
 
 		recordedCount.ShouldBe(2);
-	}
-
-	[Fact]
-	public void DispatchMetrics_DefaultConstructor_StillWorks()
-	{
-		using var metrics = new DispatchMetrics();
-
-		metrics.Meter.ShouldNotBeNull();
-		metrics.Meter.Name.ShouldBe(DispatchMetrics.MeterName);
-
-		// Should not throw
-		metrics.RecordMessageProcessed("TestMsg", "TestHandler");
-	}
-
-	[Fact]
-	public void DispatchMetrics_FactoryMeter_NotDisposedByMetricsDispose()
-	{
-		var metrics = new DispatchMetrics(_meterFactory);
-		var meter = metrics.Meter;
-
-		metrics.Dispose();
-
-		// Factory-created meters should NOT be disposed by DispatchMetrics.Dispose()
-		// The factory manages the lifecycle. We verify by checking the meter is still
-		// registered in the factory.
-		_meterFactory.CreatedMeters.ShouldContain(m => m.Name == DispatchMetrics.MeterName);
 	}
 
 	#endregion

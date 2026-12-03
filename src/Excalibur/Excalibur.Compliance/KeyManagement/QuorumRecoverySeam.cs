@@ -51,6 +51,39 @@ internal static class QuorumRecoverySeam
 	private const int GcmNonceLength = 12;
 	private const int GcmTagLength = 16;
 
+	/// <summary>The most shares the secret-sharing scheme can produce: one per non-zero element of GF(256).</summary>
+	public const int MaxShares = 255;
+
+	/// <summary>
+	/// Refuses a quorum the scheme cannot produce, before any state is read or changed. Every escrow
+	/// provider validates through here so the same arguments are refused the same way by each of them.
+	/// </summary>
+	/// <param name="custodianCount">Total number of shares, after defaults are applied.</param>
+	/// <param name="threshold">Shares required to recover, after defaults are applied.</param>
+	/// <exception cref="ArgumentOutOfRangeException">
+	/// Thrown when either value is below 2, the count exceeds <see cref="MaxShares"/>, or the threshold
+	/// exceeds the count.
+	/// </exception>
+	public static void ValidateQuorum(int custodianCount, int threshold)
+	{
+		if (threshold < 2)
+		{
+			throw new ArgumentOutOfRangeException(nameof(threshold), threshold, "Threshold must be at least 2.");
+		}
+
+		if (custodianCount is < 2 or > MaxShares)
+		{
+			throw new ArgumentOutOfRangeException(
+				nameof(custodianCount), custodianCount, "Custodian count must be between 2 and 255.");
+		}
+
+		if (threshold > custodianCount)
+		{
+			throw new ArgumentOutOfRangeException(
+				nameof(threshold), threshold, $"Threshold cannot exceed the custodian count ({custodianCount}).");
+		}
+	}
+
 	private static readonly CompositeFormat InsufficientSharesFormat = CompositeFormat.Parse(
 		"At least {0} valid share(s) are required to recover the escrowed key, " +
 		"but the presented quorum ({1}) is insufficient, tampered, or does not match the escrow's commitment.");

@@ -12,8 +12,11 @@ namespace Excalibur.Inbox.Diagnostics;
 /// Telemetry decorator for <see cref="IInboxStore"/> that instruments operations
 /// with counters and histograms.
 /// </summary>
-internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IBackoffSchedulableInboxStore, IInboxStoreCapabilities, IInboxStoreAdmin, ITransactionalInboxStore, IScopedTransactionalInboxStore, IDisposable
+internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IBackoffSchedulableInboxStore, IInboxStoreCapabilities, IInboxStoreAdmin, ITransactionalInboxStore, IScopedTransactionalInboxStore, IDisposable, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => _inner;
+
 	/// <summary>
 	/// The meter name for inbox store telemetry.
 	/// </summary>
@@ -29,10 +32,11 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// </summary>
 	/// <param name="inner">The inner inbox store to decorate.</param>
 	/// <param name="meterFactory">The meter factory for creating instruments.</param>
-	public TelemetryInboxStoreDecorator(IInboxStore inner, IMeterFactory? meterFactory = null)
+	public TelemetryInboxStoreDecorator(IInboxStore inner, IMeterFactory meterFactory)
 	{
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
-		_meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		_meter = meterFactory.Create(MeterName);
 
 		_operationsCounter = _meter.CreateCounter<long>(
 			"excalibur.inbox.operations",

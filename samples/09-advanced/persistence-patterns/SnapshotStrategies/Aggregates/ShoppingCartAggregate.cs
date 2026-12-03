@@ -11,6 +11,7 @@ namespace SnapshotStrategies.Aggregates;
 /// Shopping cart aggregate demonstrating high-velocity event generation.
 /// Ideal for interval-based snapshotting (every N events).
 /// </summary>
+[MessageName("ShoppingCartAggregate")]
 public class ShoppingCartAggregate : AggregateRoot<Guid>
 {
 	private readonly List<CartItem> _items = [];

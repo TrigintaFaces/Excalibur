@@ -53,6 +53,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 
 	}
 
+	[MessageName("EdgeCaseAggregate")]
 	private sealed class EdgeCaseAggregate : AggregateRoot
 	{
 		public EdgeCaseAggregate() { }
@@ -134,7 +135,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 		_ = A.CallTo(() => eventStore.LoadAsync(aggregateId, "EdgeCaseAggregate", A<long>._, A<CancellationToken>._))
 			.Returns(new List<StoredEvent>());
@@ -146,7 +147,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			serializer,
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			snapshotManager: snapshotManager);
+			snapshotManager: snapshotManager, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -154,7 +155,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		// Assert
 		_ = result.ShouldNotBeNull();
 		// Verify snapshot was loaded
-		A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 		// Events are loaded starting from snapshot version
 		A.CallTo(() => eventStore.LoadAsync(aggregateId, "EdgeCaseAggregate", 4, A<CancellationToken>._))
@@ -175,7 +176,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		var serializer = CreateMockSerializer();
 
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 		_ = A.CallTo(() => snapshotStrategy.ShouldCreateSnapshot(A<IAggregateRoot>._))
 			.Returns(true);
@@ -197,7 +198,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			snapshotStrategy: snapshotStrategy);
+			snapshotStrategy: snapshotStrategy, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -224,7 +225,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		var serializer = CreateMockSerializer();
 
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 		_ = A.CallTo(() => snapshotStrategy.ShouldCreateSnapshot(A<IAggregateRoot>._))
 			.Returns(false);
@@ -235,7 +236,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			snapshotStrategy: snapshotStrategy);
+			snapshotStrategy: snapshotStrategy, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -261,14 +262,14 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		var serializer = CreateMockSerializer();
 
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -314,7 +315,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert — bd-ze6pty / ADR-336 fail-only: rehydration must FAIL LOUD on a deserialization
 		// failure. Silently skipping the event would replay an incomplete history into a corrupt,
@@ -351,7 +352,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert — bd-ze6pty / ADR-336 fail-only: an unresolvable event type is a deserialization
 		// failure; rehydration must FAIL LOUD rather than skip the event and return a corrupt aggregate.
@@ -389,7 +390,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert — bd-ze6pty / ADR-336 fail-only: rehydration must FAIL LOUD on a deserialization
 		// failure rather than skip the event and return a corrupt, partially-applied aggregate.
@@ -402,7 +403,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 	#region Upcast Fallback Tests
 
 	[Fact]
-	public async Task GetByIdAsync_ShouldFallbackToOriginalEvent_WhenUpcastReturnsNonDomainEvent()
+	public async Task GetByIdAsync_ShouldRefuse_WhenUpcastReturnsNonDomainEvent()
 	{
 		// Arrange
 		var aggregateId = "agg-upcast-fallback";
@@ -433,22 +434,20 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		_ = A.CallTo(() => upcastingPipeline.Upcast(A<IDispatchMessage>._))
 			.Returns(A.Fake<IDispatchMessage>()); // Not an IDomainEvent
 
-		var repositoryOptions = Microsoft.Extensions.Options.Options.Create(
-			new EventSourcedRepositoryOptions { EnableAutoUpcast = true });
+		var repositoryOptions = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions());
 
 		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
 			repositoryOptions,
-			upcastingPipeline: upcastingPipeline);
+			upcastingPipeline: upcastingPipeline, tenantContext: TestTenantContext.SingleTenantDefault);
 
-		// Act
-		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
-
-		// Assert
-		_ = result.ShouldNotBeNull();
-		result.Data.ShouldBe("original"); // Original event should be applied
+		// Act + Assert -- folding the old shape in place of the upcast one would silently diverge from every
+		// other reader, so the load fails and names the cause.
+		var thrown = await Should.ThrowAsync<InvalidOperationException>(
+			() => repository.GetByIdAsync(aggregateId, CancellationToken.None));
+		(thrown.InnerException?.Message ?? thrown.Message).ShouldContain("not an IDomainEvent");
 	}
 
 	#endregion
@@ -467,7 +466,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			eventStore,
 			serializer,
 			id => new GuidAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Assert
 		_ = repository.ShouldNotBeNull();
@@ -490,7 +489,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			eventStore,
 			serializer,
 			id => new GuidAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -501,6 +500,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			.MustHaveHappenedOnceExactly();
 	}
 
+	[MessageName("GuidAggregate")]
 	private sealed class GuidAggregate : AggregateRoot<Guid>
 	{
 		public GuidAggregate() : base(Guid.Empty) { }
@@ -525,21 +525,21 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 		var serializer = CreateMockSerializer();
 
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
 			eventStore,
 			serializer,
 			id => new EdgeCaseAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, "expected-etag", CancellationToken.None);
 
 		// Assert
 		A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -569,7 +569,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 
 		// Return events starting at version 10, creating a gap (versions 6-9 missing)
@@ -596,7 +596,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert - a version hole (snapshot v5, first event v10, versions 5-9 missing) must be
 		// refused rather than rehydrated into a corrupt aggregate.
@@ -635,7 +635,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 
 		// The EMPTY TAIL: no events at or above the snapshot's version.
@@ -648,7 +648,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { VerifyStreamReachesSnapshot = true }),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
@@ -689,7 +689,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 
 		// The EMPTY TAIL: no events at or above the snapshot's version.
@@ -702,7 +702,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { VerifyStreamReachesSnapshot = true }),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -735,7 +735,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 
 		// The EMPTY TAIL: no events at or above the snapshot's version.
@@ -748,7 +748,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { VerifyStreamReachesSnapshot = true }),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -787,7 +787,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 		_ = A.CallTo(() => eventStore.LoadAsync(aggregateId, "EdgeCaseAggregate", A<long>._, A<CancellationToken>._))
 			.Returns(new List<StoredEvent>());
@@ -798,7 +798,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -829,7 +829,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			CreatedAt = DateTime.UtcNow,
 		};
 
-		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<CancellationToken>._))
+		_ = A.CallTo(() => snapshotManager.GetLatestSnapshotAsync(aggregateId, A<string>._, A<CancellationToken>._))
 			.Returns(snapshot);
 
 		// Return events starting at version 5 -- no gap
@@ -856,7 +856,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			id => new EdgeCaseAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshotManager,
-			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance);
+			logger: NullLogger<EventSourcedRepository<EdgeCaseAggregate, string>>.Instance, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);

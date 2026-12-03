@@ -4,9 +4,7 @@
 using System.Reflection;
 
 using Excalibur.Saga.CosmosDb;
-using Excalibur.Saga.Oracle.DependencyInjection;
 using Excalibur.Saga.SqlServer;
-using Excalibur.Saga.SqlServer.DependencyInjection;
 
 namespace Excalibur.MultiTenancy.Tests;
 

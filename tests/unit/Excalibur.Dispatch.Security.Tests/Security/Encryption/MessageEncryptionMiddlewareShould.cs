@@ -146,7 +146,7 @@ public sealed class MessageEncryptionMiddlewareShould
     }
 
     [Fact]
-    public async Task EncryptSensitiveMessages()
+    public async Task HandleSensitiveMessagesDispatchedLocally()
     {
         // Arrange
         // Fake must implement both IDispatchMessage and ISensitiveMessage
@@ -154,7 +154,7 @@ public sealed class MessageEncryptionMiddlewareShould
         var options = new EncryptionOptions { Enabled = true };
         var sut = new MessageEncryptionMiddleware(_encryptionService, Microsoft.Extensions.Options.Options.Create(options), _logger);
 
-        // No DisableEncryption, no MessageDirection (defaults to outgoing)
+        // Not received and not routed to a transport: a local dispatch, which never leaves the process
         A.CallTo(() => _nextDelegate(sensitiveMessage, _context, A<CancellationToken>._))
             .Returns(new ValueTask<IMessageResult>(_successResult));
 

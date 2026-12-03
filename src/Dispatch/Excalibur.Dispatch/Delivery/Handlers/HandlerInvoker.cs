@@ -37,7 +37,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 	/// <summary>
 	/// Delegate type for the invoker function.
 	/// </summary>
-	private delegate ValueTask<object?> InvokerFunc(object handler, IDispatchMessage message, CancellationToken cancellationToken);
+	private delegate ValueTask<object?> InvokerFunc(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Warmup cache for thread-safe population during startup (PERF-13/PERF-14).
@@ -76,19 +76,26 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 	/// Invokes a handler using runtime-compiled delegates.
 	/// </summary>
 	/// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
-	public Task<object?> InvokeAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken)
+	public Task<object?> InvokeAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return InvokeValueTaskAsync(handler, message, cancellationToken).AsTask();
+		return InvokeValueTaskAsync(handler, message, context, cancellationToken).AsTask();
 	}
 
 	/// <summary>
 	/// Invokes a handler using runtime-compiled delegates and returns a ValueTask.
 	/// </summary>
 	/// <returns>A <see cref="ValueTask"/> representing the asynchronous operation.</returns>
-	public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken)
+	public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(handler);
 		ArgumentNullException.ThrowIfNull(message);
+
+        // The capability belongs to this resolved instance, never to a process-wide DI capture.
+        // Keep this precedence ahead of all caches, matching the AOT and prewarming paths.
+        if (handler is IInvocableHandler invocable)
+        {
+            return invocable.InvokeAsync(message, context, cancellationToken);
+        }
 
 		var handlerType = handler.GetType();
 		var messageType = message.GetType();
@@ -98,7 +105,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			ReferenceEquals(s_cachedMessageType, messageType) &&
 			s_cachedInvoker is { } fastInvoker)
 		{
-			return fastInvoker(handler, message, cancellationToken);
+			return fastInvoker(handler, message, context, cancellationToken);
 		}
 
 		var cacheKey = (handlerType, messageType);
@@ -109,11 +116,11 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			s_cachedHandlerType = handlerType;
 			s_cachedMessageType = messageType;
 			s_cachedInvoker = knownInvoker;
-			return knownInvoker(handler, message, cancellationToken);
+			return knownInvoker(handler, message, context, cancellationToken);
 		}
 
 		// Source-generated invokers via HandlerInvokerRegistry are the default fast path when available.
-		if (TryUseRegisteredInvoker(handlerType, handler, message, cancellationToken, out var registeredResult))
+		if (TryUseRegisteredInvoker(handlerType, handler, message, context, cancellationToken, out var registeredResult))
 		{
 			return registeredResult;
 		}
@@ -126,12 +133,12 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 		{
 			if (_frozenCache!.TryGetValue(cacheKey, out var frozenInvoker))
 			{
-				return frozenInvoker(handler, message, cancellationToken);
+				return frozenInvoker(handler, message, context, cancellationToken);
 			}
 
 			// Cache miss after freeze - build and invoke but don't cache (rare case)
 			var lateInvoker = BuildInvoker(cacheKey.handlerType, cacheKey.messageType);
-			return lateInvoker(handler, message, cancellationToken);
+			return lateInvoker(handler, message, context, cancellationToken);
 		}
 
 		// Phase 1 (warmup): Thread-safe population using ConcurrentDictionary.
@@ -142,7 +149,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 		if (warmup is not null)
 		{
 			var invoker = warmup.GetOrAdd(cacheKey, static key => BuildInvoker(key.HandlerType, key.MessageType));
-			return invoker(handler, message, cancellationToken);
+			return invoker(handler, message, context, cancellationToken);
 		}
 
 		// Lost the race with FreezeCache between the _isFrozen check and here: the warmup dictionary was
@@ -150,12 +157,12 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 		// the volatile _warmupCache), so consult it before falling back to an uncached build.
 		if (_frozenCache is { } frozen && frozen.TryGetValue(cacheKey, out var racedInvoker))
 		{
-			return racedInvoker(handler, message, cancellationToken);
+			return racedInvoker(handler, message, context, cancellationToken);
 		}
 
 		// Frozen but this pair was never warmed: build and invoke without caching (rare cold path).
 		var fallbackInvoker = BuildInvoker(cacheKey.handlerType, cacheKey.messageType);
-		return fallbackInvoker(handler, message, cancellationToken);
+		return fallbackInvoker(handler, message, context, cancellationToken);
 	}
 
 	/// <summary>
@@ -172,6 +179,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 		Type handlerType,
 		object handler,
 		IDispatchMessage message,
+		IMessageContext context,
 		CancellationToken cancellationToken,
 		out ValueTask<object?> result)
 	{
@@ -181,7 +189,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			return false;
 		}
 
-		result = new ValueTask<object?>(registryInvoker(handler, message, cancellationToken));
+		result = new ValueTask<object?>(registryInvoker(handler, message, context, cancellationToken));
 		return true;
 	}
 
@@ -197,12 +205,16 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 
 		var handlerParam = Expression.Parameter(typeof(object), "handler");
 		var messageParam = Expression.Parameter(typeof(IDispatchMessage), "message");
+		var contextParam = Expression.Parameter(typeof(IMessageContext), "context");
 		var cancellationTokenParameter = Expression.Parameter(typeof(CancellationToken), "cancellationToken");
 
 		var castHandler = Expression.Convert(handlerParam, callTarget);
 		var castMessage = Expression.Convert(messageParam, method.GetParameters()[0].ParameterType);
 
-		var call = Expression.Call(castHandler, method, castMessage, cancellationTokenParameter);
+		// A handler interface method takes the context; a duck-typed HandleAsync(message, token) does not.
+		var call = method.GetParameters().Length == 3
+			? Expression.Call(castHandler, method, castMessage, contextParam, cancellationTokenParameter)
+			: Expression.Call(castHandler, method, castMessage, cancellationTokenParameter);
 
 		// Check the return type and handle appropriately
 		if (method.ReturnType == typeof(Task))
@@ -214,7 +226,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			var convertCall = Expression.Call(convertMethod, call);
 
 			return Expression
-				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, cancellationTokenParameter)
+				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, contextParam, cancellationTokenParameter)
 				.Compile();
 		}
 
@@ -227,7 +239,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			var convertCall = Expression.Call(convertMethod, call);
 
 			return Expression
-				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, cancellationTokenParameter)
+				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, contextParam, cancellationTokenParameter)
 				.Compile();
 		}
 
@@ -242,7 +254,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			var convertCall = Expression.Call(convertMethod, call);
 
 			return Expression
-				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, cancellationTokenParameter)
+				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, contextParam, cancellationTokenParameter)
 				.Compile();
 		}
 
@@ -257,7 +269,7 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			var convertCall = Expression.Call(convertMethod, call);
 
 			return Expression
-				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, cancellationTokenParameter)
+				.Lambda<InvokerFunc>(convertCall, handlerParam, messageParam, contextParam, cancellationTokenParameter)
 				.Compile();
 		}
 
@@ -304,8 +316,12 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 			foreach (var method in handlerType.GetMethods(BindingFlags.Instance | BindingFlags.Public))
 			{
 				var parameters = method.GetParameters();
-				if (method.Name == "HandleAsync" && !method.ContainsGenericParameters && parameters.Length == 2 &&
-					parameters[1].ParameterType == typeof(CancellationToken) &&
+				// (message, token), or (message, context, token): the shape of the handler interfaces, which is
+				// also what this sees when the registered handler type is itself one of those interfaces.
+				if (method.Name == "HandleAsync" && !method.ContainsGenericParameters &&
+					((parameters.Length == 2 && parameters[1].ParameterType == typeof(CancellationToken)) ||
+					 (parameters.Length == 3 && parameters[1].ParameterType == typeof(IMessageContext) &&
+					  parameters[2].ParameterType == typeof(CancellationToken))) &&
 					parameters[0].ParameterType.IsAssignableFrom(messageType))
 				{
 					candidates.Add((handlerType, method, method));
@@ -491,12 +507,18 @@ public sealed class HandlerInvoker : IHandlerInvoker, IValueTaskHandlerInvoker
 				cacheKey,
 				static key =>
 				{
+                    if (typeof(IInvocableHandler).IsAssignableFrom(key.HandlerType))
+                    {
+                        return static (handler, message, context, ct) =>
+                            ((IInvocableHandler)handler).InvokeAsync(message, context, ct);
+                    }
+
 					// Try source-generated invoker first (explicitly registered, AOT-safe)
 					if (HandlerInvokerRegistry.TryGetRegisteredInvoker(key.HandlerType, key.MessageType, out var registryInvoker))
 					{
 						var captured = registryInvoker;
-						return (handler, message, ct) =>
-							new ValueTask<object?>(captured(handler, message, ct));
+						return (handler, message, context, ct) =>
+							new ValueTask<object?>(captured(handler, message, context, ct));
 					}
 
 					// Fall back to expression-compiled invoker (handles ValueTask, proper exception propagation)

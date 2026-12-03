@@ -61,6 +61,15 @@ public static class CosmosDbSnapshotStoreExtensions
 		// The store holds no per-scope state: it reads the ambient tenant per call via ITenantContext.
 		services.TryAddSingleton<ISnapshotStore>(sp => sp.GetRequiredService<CosmosDbSnapshotStore>());
 
+		// The contract is also published under the provider key and as the keyed "default" store. The
+		// event sourcing core reads the keyed "default" store and not the plain registration above: its
+		// snapshot manager writes through it and its erasure contributor deletes through it. A store
+		// published only as the plain contract is one neither of them can see, so the built-in manager
+		// writes no snapshot and an erasure leaves a snapshot written by any other route at rest.
+		services.TryAddKeyedSingleton<ISnapshotStore>("cosmosdb", (sp, _) => sp.GetRequiredService<CosmosDbSnapshotStore>());
+		services.TryAddKeyedSingleton<ISnapshotStore>("default", (sp, _) =>
+			sp.GetRequiredKeyedService<ISnapshotStore>("cosmosdb"));
+
 		return services;
 	}
 

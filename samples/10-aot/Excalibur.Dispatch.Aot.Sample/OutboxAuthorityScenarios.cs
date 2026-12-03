@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
+
+using Excalibur.Dispatch.Outbox;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -7,6 +9,80 @@ namespace Excalibur.Dispatch.Aot.Sample;
 
 internal static class OutboxAuthorityScenarios
 {
+    internal static async Task MiddlewareIdentityAsync(CancellationToken token)
+    {
+        await using var composition = await OutboxAuthorityComposition.CreateAsync().ConfigureAwait(false);
+        using var serializer = new Excalibur.Dispatch.Serialization.DispatchJsonSerializer(
+            jsonContext: Serialization.AppJsonSerializerContext.Default);
+        var middleware = new Excalibur.Dispatch.Middleware.Outbox.OutboxStagingMiddleware(
+            Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.Options.Middleware.OutboxStagingOptions()),
+            composition.Store, serializer,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Excalibur.Dispatch.Middleware.Outbox.OutboxStagingMiddleware>.Instance);
+        var original = new Messages.OutboxAuthorityMessage { Label = "middleware-persisted", Sequence = 42 };
+        var scheduledAt = DateTimeOffset.UtcNow.AddHours(1);
+        var admin = (IOutboxStoreAdmin)composition.Store.GetService(typeof(IOutboxStoreAdmin))!;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDispatch(static dispatch => dispatch.UseOutbox());
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var writer = scope.ServiceProvider.GetRequiredService<Excalibur.Dispatch.Outbox.IOutboxWriter>();
+        DispatchRequestDelegate next = async (_, context, cancellationToken) =>
+        {
+            await writer.WriteAsync(original, "recording-only", context, cancellationToken).ConfigureAwait(false);
+            await writer.WriteScheduledAsync(original, "scheduled-only", scheduledAt, context, cancellationToken).ConfigureAwait(false);
+            var bufferedState = await admin.GetAllTenantsStatisticsAsync(cancellationToken).ConfigureAwait(false);
+            OutboxAuthoritySmoke.Require(bufferedState.TotalMessageCount == 0,
+                "successful writer calls must buffer until middleware stages after downstream completion");
+            return MessageResult.Success();
+        };
+        var result = await middleware.InvokeAsync(original, new Excalibur.Dispatch.Messaging.MessageContext(), next, token)
+            .ConfigureAwait(false);
+        OutboxAuthoritySmoke.Require(result.Succeeded, "middleware must complete successfully");
+        // Ask for more than the population: a batch-size limit must not hide an incorrectly eligible future row.
+        var rows = (await composition.Store.GetUnsentMessagesAsync(10, token).ConfigureAwait(false)).ToArray();
+        OutboxAuthoritySmoke.Require(rows.Length == 1 && rows[0].MessageType == "native-outbox-authority"
+            && Equals(rows[0].Headers["MessageType"], rows[0].MessageType), "persisted column and header must use the declared identity");
+        var restored = System.Text.Json.JsonSerializer.Deserialize(rows[0].Payload,
+            Serialization.AppJsonSerializerContext.Default.OutboxAuthorityMessage);
+        OutboxAuthoritySmoke.Require(restored is not null && restored.Label == original.Label && restored.Sequence == original.Sequence,
+            "actual middleware payload must deserialize through generated metadata with reflection disabled");
+        var early = await admin.GetAllTenantsScheduledMessagesAsync(DateTimeOffset.UtcNow, 10, token).ConfigureAwait(false);
+        OutboxAuthoritySmoke.Require(!early.Any(), "a future scheduled row must not be eligible now");
+        var scheduled = (await admin.GetAllTenantsScheduledMessagesAsync(scheduledAt.AddTicks(1), 10, token)
+            .ConfigureAwait(false)).Single();
+        OutboxAuthoritySmoke.Require(scheduled.ScheduledAt == scheduledAt && scheduled.Destination == "scheduled-only"
+            && scheduled.MessageType == "native-outbox-authority", "staging must retain the exact scheduled timestamp and routing");
+
+        var custom = new NativeScheduledWriter();
+        IOutboxWriter customWriter = custom;
+        await customWriter.WriteScheduledAsync(original, "external", scheduledAt, new Excalibur.Dispatch.Messaging.MessageContext(), token).ConfigureAwait(false);
+        OutboxAuthoritySmoke.Require(custom.ScheduledAt == scheduledAt && ReferenceEquals(custom.Message, original)
+            && custom.Destination == "external" && custom.Token == token,
+            "an external custom writer must receive scheduling through the public optional capability");
+    }
+
+    private sealed class NativeScheduledWriter : IOutboxWriter, IScheduledOutboxWriter
+    {
+        internal IDispatchMessage? Message { get; private set; }
+        internal DateTimeOffset? ScheduledAt { get; private set; }
+        internal string? Destination { get; private set; }
+        internal CancellationToken Token { get; private set; }
+
+        public ValueTask WriteAsync(IDispatchMessage message, string? destination, IMessageContext context, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A scheduled call must never fall back to immediate writing.");
+
+        ValueTask IScheduledOutboxWriter.WriteScheduledAsync(IDispatchMessage message, string? destination,
+            DateTimeOffset scheduledAt, IMessageContext context, CancellationToken cancellationToken)
+        {
+            Message = message;
+            Destination = destination;
+            ScheduledAt = scheduledAt;
+            Token = cancellationToken;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     internal static async Task SharedScopesAndNewerTenureAsync(OutboxAuthorityComposition composition, CancellationToken token)
     {
         var first = await composition.StageAsync("first-refused", priority: 0, token).ConfigureAwait(false);

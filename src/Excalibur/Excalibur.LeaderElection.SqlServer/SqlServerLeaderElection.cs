@@ -12,7 +12,7 @@ namespace Excalibur.LeaderElection.SqlServer;
 
 /// <summary>SQL Server election with a dedicated application-lock session and monotonic local tenure deadline.</summary>
 /// <remarks>Verification checks Exclusive ownership on the original session; retirement joins owned operations before closing that session.</remarks>
-public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDisposable
+public sealed partial class SqlServerLeaderElection : ILeaderElection, IFencingTokenFloor, IAsyncDisposable
 {
     private readonly Lock _runGate = new();
     private readonly LeaderElectionNotifications _notifications;
@@ -24,6 +24,7 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
     private readonly IMessageFailureClassifier? _failureClassifier;
     private readonly IFencingTokenIssuer? _fencingTokenProvider;
     private const int FencingTokenMintMaxAttempts = 3;
+    private readonly bool _nativeFencing;
     private StartSlot? _slot;
     private volatile bool _disposed;
     private Task? _disposal;
@@ -57,6 +58,7 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
         _timeProvider = timeProvider ?? TimeProvider.System;
         _failureClassifier = failureClassifier;
         _fencingTokenProvider = fencingTokenProvider;
+        _nativeFencing = fencingTokenProvider is SqlServerFencingTokenProvider;
         var validation = new LeaderElectionOptionsValidator().Validate(null, _options);
         if (validation.Failed) { throw new OptionsValidationException(nameof(LeaderElectionOptions), typeof(LeaderElectionOptions), validation.Failures); }
         CandidateId = LeaderCandidateIdentity.Resolve(_options.InstanceId);
@@ -88,6 +90,9 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
     // window (rounded up to SQL seconds), while the independent monotonic kernel deadline
     // still retires truth at R+G even if the command or its cancellation has not settled.
     private int VerificationCommandTimeoutSeconds => (int)Math.Clamp(Math.Ceiling(_options.GracePeriod.TotalSeconds), 1, int.MaxValue);
+
+    // Test seam: runs after the claim statement returns and before leadership is published.
+    internal Func<CancellationToken, Task>? AfterClaimForTesting { get; set; }
 
     /// <inheritdoc/>
     public string CandidateId { get; }
@@ -186,6 +191,11 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
         }
     }
 
+    /// <inheritdoc />
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken) =>
+        // Raised while this tenure still holds the lock, so no competing acquisition mints meanwhile.
+        _fencingTokenProvider?.AdvanceTokenAsync(_lockResource, observedHighWater, cancellationToken) ?? ValueTask.FromResult(false);
+
     /// <inheritdoc/>
     public Task StopAsync(CancellationToken cancellationToken)
     {
@@ -273,13 +283,33 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
                     // Creation is inside the already-registered owned operation. A stop that wins
                     // the latch seal cannot be followed by a late connection allocation/open.
                     attempt.Session = _sessionFactory() ?? throw new InvalidOperationException("The SQL session factory returned null.");
-                    attempt.Result = await attempt.Session.AcquireAsync(_lockResource, LockTimeoutMilliseconds,
-                        AcquisitionCommandTimeoutSeconds, run.Stop.Token).ConfigureAwait(false);
+                    if (_nativeFencing)
+                    {
+                        // The token is drawn in the claim's own batch: a session that loses the lock
+                        // before the draw gets no token, so token order is tenure order.
+                        try
+                        {
+                            (attempt.Result, attempt.Fence) = await attempt.Session.AcquireAndMintAsync(_lockResource,
+                                LockTimeoutMilliseconds, AcquisitionCommandTimeoutSeconds, run.Stop.Token).ConfigureAwait(false);
+                        }
+                        catch (FencingTokenExhaustedException) { attempt.Acquired = true; throw; }
+                    }
+                    else
+                    {
+                        attempt.Result = await attempt.Session.AcquireAsync(_lockResource, LockTimeoutMilliseconds,
+                            AcquisitionCommandTimeoutSeconds, run.Stop.Token).ConfigureAwait(false);
+                    }
                     if (attempt.Result is 0 or 1)
                     {
                         attempt.Acquired = true;
-                        if (_fencingTokenProvider is not null)
+                        if (AfterClaimForTesting is { } afterClaim) { await afterClaim(run.Stop.Token).ConfigureAwait(false); }
+                        if (_nativeFencing)
                         {
+                            _ = attempt.Fence ?? throw new InvalidOperationException("The application lock was granted without a fencing token.");
+                        }
+                        else if (_fencingTokenProvider is not null)
+                        {
+                            // An independently composed issuer mints on its own channel after the claim.
                             attempt.Fence = await FencingTokenMinting.MintWithRetryAsync(_fencingTokenProvider,
                                 _lockResource, run.Stop.Token, FencingTokenMintMaxAttempts).ConfigureAwait(false);
                         }
@@ -366,8 +396,7 @@ public sealed partial class SqlServerLeaderElection : ILeaderElection, IAsyncDis
                     }
                 }
                 run.Kernel.Retire(generation, run.Stop.IsCancellationRequested ? "stopped" : "tenure ended");
-                await run.Kernel.RetirementTask.ConfigureAwait(false);
-                run.Kernel.CompleteRetirement(generation);
+                await run.Kernel.SettleRetirementAsync(generation, run.StopRequested || run.Stop.IsCancellationRequested).ConfigureAwait(false);
                 await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
                 // Serial overdue intervals cause one immediate attempt, never a catch-up burst.
                 await LeaderElectionDelay.WaitFromAsync(acquisitionStart, _options.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);

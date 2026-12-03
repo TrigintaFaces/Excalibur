@@ -70,9 +70,14 @@ public sealed class ExcaliburSqlServerOptions
 	public bool UseAuditLogging { get; set; } = true;
 
 	/// <summary>
-	/// Gets or sets a value indicating whether to register compliance (GDPR/erasure) services (default: <see langword="true"/>).
+	/// Gets or sets a value indicating whether to register compliance (GDPR/erasure) services (default: <see langword="false"/>).
 	/// </summary>
-	public bool UseCompliance { get; set; } = true;
+	/// <remarks>
+	/// Off by default because compliance needs secrets this package cannot supply: an encryption provider, registered with <c>AddComplianceEncryption(...)</c>, and a hashing pepper in
+	/// <c>DataSubjectHashingOptions.Pepper</c>.
+	/// A host that turns this on without them is refused at start-up.
+	/// </remarks>
+	public bool UseCompliance { get; set; }
 
 	/// <summary>
 	/// Configures the framework's own composition seam, for anything this preset does not expose.

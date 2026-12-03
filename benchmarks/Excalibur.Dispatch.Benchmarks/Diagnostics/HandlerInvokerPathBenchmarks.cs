@@ -34,7 +34,7 @@ public class HandlerInvokerPathBenchmarks
 		_runtimeMessage = new RuntimePathMessage(11);
 
 		// Warm runtime fallback delegate compilation so benchmark reflects steady-state path cost.
-		_ = await _invoker.InvokeAsync(_runtimeHandler, _runtimeMessage, CancellationToken.None).ConfigureAwait(false);
+		_ = await _invoker.InvokeAsync(_runtimeHandler, _runtimeMessage, SharedHandlerContext.Instance, CancellationToken.None).ConfigureAwait(false);
 		EnsureMutableCaches();
 	}
 
@@ -58,13 +58,13 @@ public class HandlerInvokerPathBenchmarks
 	[Benchmark(Baseline = true, Description = "HandlerInvoker: precompiled cache-hit")]
 	public Task<object?> Invoke_PrecompiledCacheHit()
 	{
-		return _invoker.InvokeAsync(_precompiledHandler, _precompiledMessage, CancellationToken.None);
+		return _invoker.InvokeAsync(_precompiledHandler, _precompiledMessage, SharedHandlerContext.Instance, CancellationToken.None);
 	}
 
 	[Benchmark(Description = "HandlerInvoker: runtime fallback (cached)")]
 	public Task<object?> Invoke_RuntimeFallbackCached()
 	{
-		return _invoker.InvokeAsync(_runtimeHandler, _runtimeMessage, CancellationToken.None);
+		return _invoker.InvokeAsync(_runtimeHandler, _runtimeMessage, SharedHandlerContext.Instance, CancellationToken.None);
 	}
 
 	internal static (Type Handler, Type Message) RegisteredPair => (typeof(PrecompiledPathHandler), typeof(PrecompiledPathMessage));
@@ -83,10 +83,11 @@ public class HandlerInvokerPathBenchmarks
 		}
 	}
 
-	private static Task<object?> SyntheticInvoke(PrecompiledPathHandler handler, PrecompiledPathMessage message, CancellationToken cancellationToken)
+	private static Task<object?> SyntheticInvoke(PrecompiledPathHandler handler, PrecompiledPathMessage message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = handler;
 		_ = message;
+		_ = context;
 		_ = cancellationToken;
 		return Task.FromResult<object?>(1);
 	}

@@ -16,7 +16,7 @@ namespace Excalibur.LeaderElection.Redis;
 /// <remarks>
 /// <para>
 /// Uses Redis <c>INCR</c> as the atomic monotonic mint: each issuance increments a
-/// per-resource counter (<c>fencing:{resourceId}</c>). <c>INCR</c> on a missing key
+/// per-resource counter. <c>INCR</c> on a missing key
 /// initializes to <c>1</c>, so the first leader receives <c>1</c> and every subsequent
 /// leadership acquisition is strictly greater — the monotonic invariant holds without a
 /// separate initialization step, and without any read-modify-write race that could mint two
@@ -27,6 +27,12 @@ namespace Excalibur.LeaderElection.Redis;
 /// when it is at or above the stored counter, so a stale leader whose lease has been taken
 /// over by a new leader (which advanced the counter) is rejected. This is the distributed
 /// systems fencing-token pattern described by Martin Kleppmann.
+/// </para>
+/// <para>
+/// The counter key always hashes to the same Redis Cluster slot as the resource id, so the election can claim
+/// the lock and mint in one script on a cluster: an id carrying a hash tag keeps <c>fencing:</c> + id, and an
+/// id without one is wrapped as <c>fencing:{</c>id<c>}</c>. A wrapped counter is first seeded from the value the
+/// unwrapped key still holds, so a token issued before the key moved never outranks one issued after.
 /// </para>
 /// </remarks>
 internal sealed class RedisFencingTokenProvider : IFencingTokenIssuer
@@ -62,7 +68,8 @@ internal sealed class RedisFencingTokenProvider : IFencingTokenIssuer
 		long token;
 		try
 		{
-			token = await db.StringIncrementAsync(KeyPrefix + resourceId).ConfigureAwait(false);
+			await SeedFromUnwrappedKeyAsync(db, resourceId).ConfigureAwait(false);
+			token = await db.StringIncrementAsync(CounterKey(resourceId)).ConfigureAwait(false);
 		}
 		catch (RedisServerException ex) when (ex.Message.Contains("overflow", StringComparison.OrdinalIgnoreCase))
 		{
@@ -94,6 +101,108 @@ internal sealed class RedisFencingTokenProvider : IFencingTokenIssuer
 		return token;
 	}
 
+	// The claim and the mint as one atomic step: INCR runs only when SET NX succeeded, so a candidate
+	// whose claim was superseded can never advance the counter past the current holder's token.
+	// An INCR failure deletes the key just set, so a candidate that cannot mint never holds the lock.
+	// The two keys share a hash slot by construction (CounterKey), so Redis Cluster runs the script.
+	private const string ClaimAndIssueScript = """
+		if not redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 0 end
+		local t = redis.pcall('incr', KEYS[2])
+		if type(t) == 'table' then redis.call('del', KEYS[1]) return t end
+		if t <= 0 then redis.call('del', KEYS[1]) return redis.error_reply('non-positive fencing token') end
+		return t
+		""";
+
+	// Raises the counter to the floor in one atomic step; a counter already at or above it is left alone.
+	private const string AdvanceScript = """
+		local c = tonumber(redis.call('get', KEYS[1]) or '0')
+		if c < tonumber(ARGV[1]) then redis.call('set', KEYS[1], ARGV[1]) end
+		return 1
+		""";
+
+	/// <inheritdoc />
+	public async ValueTask<bool> AdvanceTokenAsync(string resourceId, long floor, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+		cancellationToken.ThrowIfCancellationRequested();
+
+		var db = _redis.GetDatabase();
+		await SeedFromUnwrappedKeyAsync(db, resourceId).ConfigureAwait(false);
+		_ = await db.ScriptEvaluateAsync(AdvanceScript, [CounterKey(resourceId)], [floor]).ConfigureAwait(false);
+		return true;
+	}
+
+	internal IConnectionMultiplexer Multiplexer => _redis;
+
+	/// <summary>
+	/// The counter key for <paramref name="resourceId"/>, which hashes to the same cluster slot as the id itself.
+	/// </summary>
+	/// <remarks>
+	/// Redis hashes only the text between the first <c>{</c> and the next <c>}</c> when that text is non-empty.
+	/// An id with such a tag keeps it under the prefix. An id with none is hashed whole, so wrapping it makes the
+	/// whole id the tag; that is impossible only for an id containing <c>}</c>, which keeps the plain prefix.
+	/// </remarks>
+	internal static string CounterKey(string resourceId) =>
+		HasHashTag(resourceId) || resourceId.Contains('}', StringComparison.Ordinal)
+			? KeyPrefix + resourceId
+			: KeyPrefix + "{" + resourceId + "}";
+
+	private static bool HasHashTag(string key)
+	{
+		var open = key.IndexOf('{', StringComparison.Ordinal);
+		return open >= 0 && key.IndexOf('}', open + 1) > open + 1;
+	}
+
+	// Reads the value a counter written before the key carried a hash tag still holds (0 when none).
+	private static async Task<long> UnwrappedValueAsync(IDatabase database, string resourceId)
+	{
+		var unwrapped = KeyPrefix + resourceId;
+		if (string.Equals(CounterKey(resourceId), unwrapped, StringComparison.Ordinal))
+		{
+			return 0;
+		}
+
+		var value = await database.StringGetAsync(unwrapped, CommandFlags.DemandMaster).ConfigureAwait(false);
+		return value.HasValue && value.TryParse(out long held) && held > 0 ? held : 0;
+	}
+
+	// Seeds a wrapped counter that does not exist yet from the unwrapped key (SET NX, so a counter that already
+	// exists is never lowered and concurrent seeds agree), so the next INCR is above every earlier token.
+	private static async Task SeedFromUnwrappedKeyAsync(IDatabase database, string resourceId)
+	{
+		var held = await UnwrappedValueAsync(database, resourceId).ConfigureAwait(false);
+		if (held > 0)
+		{
+			_ = await database.StringSetAsync(CounterKey(resourceId), held, when: When.NotExists).ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>Claims <paramref name="lockKey"/> and mints its token in one script.</summary>
+	/// <returns>The minted token, or <see langword="null"/> when another owner holds the key.</returns>
+	internal async Task<long?> ClaimAndIssueTokenAsync(IDatabase database, string lockKey, string owner, TimeSpan lease)
+	{
+		RedisResult result;
+		try
+		{
+			await SeedFromUnwrappedKeyAsync(database, lockKey).ConfigureAwait(false);
+			result = await database.ScriptEvaluateAsync(ClaimAndIssueScript, [lockKey, CounterKey(lockKey)],
+				[owner, (long)lease.TotalMilliseconds]).ConfigureAwait(false);
+		}
+		catch (RedisServerException ex) when (ex.Message.Contains("overflow", StringComparison.OrdinalIgnoreCase) ||
+			ex.Message.Contains("non-positive fencing token", StringComparison.Ordinal))
+		{
+			throw new FencingTokenExhaustedException(
+				string.Format(CultureInfo.InvariantCulture, "Redis fencing token domain is exhausted for resource '{0}'.", lockKey),
+				ex)
+			{
+				ResourceId = lockKey,
+			};
+		}
+
+		var token = (long)result;
+		return token == 0 ? null : token;
+	}
+
 	/// <inheritdoc />
 	public async ValueTask<long?> GetTokenAsync(string resourceId, CancellationToken cancellationToken)
 	{
@@ -112,8 +221,15 @@ internal sealed class RedisFencingTokenProvider : IFencingTokenIssuer
 		// store, or a counter written by an older build -- and the comparison below is what makes it
 		// inexpressible as a mark rather than merely unlikely.
 		var db = _redis.GetDatabase();
-		var value = await db.StringGetAsync(KeyPrefix + resourceId, CommandFlags.DemandMaster).ConfigureAwait(false);
-		return value.HasValue && (long)value > 0L ? (long)value : null;
+		var value = await db.StringGetAsync(CounterKey(resourceId), CommandFlags.DemandMaster).ConfigureAwait(false);
+		if (!value.HasValue)
+		{
+			// Nothing minted under the wrapped key yet: the mark is whatever the unwrapped key still holds.
+			var held = await UnwrappedValueAsync(db, resourceId).ConfigureAwait(false);
+			return held > 0L ? held : null;
+		}
+
+		return (long)value > 0L ? (long)value : null;
 	}
 
 	/// <inheritdoc />

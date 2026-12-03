@@ -90,6 +90,61 @@ public sealed partial class OutboxProcessorTenureShould
 		fixture.Marked.ShouldContain(("B", 6L));
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RelinquishTheTenure_WhenTheFenceRefusesATokenTheGateStillReportsAsCurrent(bool thrown)
+	{
+		await using var fixture = new Harness();
+		fixture.Enqueue("A", "B");
+		fixture.Mark = (_, _) => Refusal(thrown);
+		await using var processor = fixture.Create();
+
+		_ = await processor.DispatchPendingMessagesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+		fixture.Gate.Relinquished.ShouldBe(1, "a refused leader that keeps its token is refused forever; only a new acquisition mints a higher one");
+
+		// The next run is not admitted at all under the refused token, and must still ask for a new tenure.
+		_ = await processor.DispatchPendingMessagesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+		fixture.Gate.Relinquished.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task PassTheStoresRecordedHighWaterToTheGate_WhenRelinquishing()
+	{
+		await using var fixture = new Harness();
+		A.CallTo(() => ((IFencedOutboxStoreDiagnostics)fixture.Store).GetFencingHighWaterAsync(A<CancellationToken>._))
+			.Returns(Task.FromResult<long?>(900));
+		fixture.Enqueue("A");
+		fixture.Mark = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.FenceRefused);
+		await using var processor = fixture.Create();
+
+		_ = await processor.DispatchPendingMessagesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+		fixture.Gate.Relinquished.ShouldBe(1);
+		fixture.Gate.ObservedHighWater.ShouldBe(900, "the election must mint above the fence, not from its own counter");
+	}
+
+	[Fact]
+	public async Task NotRelinquish_OnARowScopedRefusal_OrOnceTheGateHasMovedOn()
+	{
+		await using var fixture = new Harness();
+		fixture.Enqueue("A");
+		fixture.Mark = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.ClaimLost);
+		await using var processor = fixture.Create();
+		_ = await processor.DispatchPendingMessagesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+		fixture.Gate.Relinquished.ShouldBe(0, "a row-scoped refusal says nothing about the tenure");
+
+		fixture.Enqueue("B");
+		fixture.Mark = (_, _) => ValueTask.FromResult(OutboxCompletionOutcome.FenceRefused);
+		fixture.Dispatch = (_, _) =>
+		{
+			fixture.Gate.SetToken(6); // a newer tenure arrived while this one was publishing
+			return Task.FromResult<IMessageResult>(MessageResult.Success());
+		};
+		_ = await processor.DispatchPendingMessagesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+		fixture.Gate.Relinquished.ShouldBe(0, "the gate no longer reports the refused token, so there is nothing to give up");
+	}
+
 	[Fact]
 	public async Task KeepEqualNumericTokensInDifferentAuthorityDomainsIndependent()
 	{
@@ -465,6 +520,15 @@ public sealed partial class OutboxProcessorTenureShould
 		public bool ShouldProcess => true;
 		public long? FencingToken => Interlocked.Read(ref _token) is var value && value >= 0 ? value : null;
 		internal void SetToken(long? value) => Interlocked.Exchange(ref _token, value ?? -1);
+		private int _relinquished;
+		internal int Relinquished => Volatile.Read(ref _relinquished);
+		internal long? ObservedHighWater { get; private set; }
+		public ValueTask RelinquishAsync(long? observedHighWater, CancellationToken cancellationToken)
+		{
+			ObservedHighWater = observedHighWater;
+			_ = Interlocked.Increment(ref _relinquished);
+			return ValueTask.CompletedTask;
+		}
 		public override bool Equals(object? obj) => obj is TestGate;
 		public override int GetHashCode() => 0;
 	}
@@ -554,7 +618,7 @@ public sealed partial class OutboxProcessorTenureShould
 			MessageTypeRegistry.RegisterType<TenureEvent>();
 			Store = CapabilityHonouringFakes.OutboxStore(fake => fake.Implements<IFencedOutboxStore>()
 				.Implements<IFencedClaimScopedOutboxStore>().Implements<IFencedDeadLetterableOutboxStore>()
-				.Implements<IDeadLetterableOutboxStore>());
+				.Implements<IDeadLetterableOutboxStore>().Implements<IFencedOutboxStoreDiagnostics>());
 			A.CallTo(() => ((IFencedOutboxStore)Store).GetUnsentMessagesAsync(A<int>._, A<long>._, A<CancellationToken>._))
 				.ReturnsLazily(call => new ValueTask<IEnumerable<OutboundMessage>>(ReadAsync(call.GetArgument<int>(0), call.GetArgument<CancellationToken>(2))));
 			A.CallTo(() => ((IFencedClaimScopedOutboxStore)Store).MarkSentAsync(A<string>._, A<OutboxWriteAuthority>._, A<CancellationToken>._))
@@ -573,7 +637,7 @@ public sealed partial class OutboxProcessorTenureShould
 					var context = call.GetArgument<IMessageContext>(1)!;
 					context.MessageId.ShouldBe(message.Value, "real payload decoding and persisted identity are positive preconditions");
 					Delivered.Enqueue(message.Value);
-					return Dispatch(message.Value, call.GetArgument<CancellationToken>(2));
+					return new ValueTask<IMessageResult>(Dispatch(message.Value, call.GetArgument<CancellationToken>(2)));
 				});
 			_services = new ServiceCollection().AddSingleton(dispatcher).BuildServiceProvider();
 		}
@@ -596,7 +660,7 @@ public sealed partial class OutboxProcessorTenureShould
 				DeliveryGuarantee = minimized ? OutboxDeliveryGuarantee.MinimizedWindow : OutboxDeliveryGuarantee.AtLeastOnce,
 				BatchProcessing = { ParallelProcessingDegree = degree, EnableDynamicBatchSizing = false },
 			};
-			var processor = new OutboxProcessor(Options.Create(options), Store, new DispatchJsonSerializer(), _services,
+			var processor = new OutboxProcessor(Options.Create(options), Store, new DispatchJsonSerializer(), MeteredServiceProvider.With(_services),
 				Logger, PassThroughCircuitBreakerRegistry.Instance,
 				deadLetterQueue: deadLetterQueue ?? NullDeadLetterQueue.Instance, leaderGate: Gate);
 			processor.Init("tenure-controls");

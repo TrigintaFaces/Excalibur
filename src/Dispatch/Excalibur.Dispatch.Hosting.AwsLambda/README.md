@@ -41,12 +41,15 @@ public class Function
 | registered | purpose |
 |---|---|
 | `IServerlessHostProvider` → `AwsLambdaHostProvider` | the host integration for this platform |
-| `IColdStartOptimizer` → `AwsLambdaColdStartOptimizer` | cold-start optimisation for this platform |
-| `DefaultLambdaJsonSerializer` | the Lambda JSON serializer, registered as itself |
+| `IColdStartOptimizer` → `AwsLambdaColdStartOptimizer` | warmup that composes the dispatcher and its pipelines before the first invocation |
 | `ServerlessHostOptions` | defaults registered; the action overload configures them and the configuration overload binds them |
 | `IValidateOptions<ServerlessHostOptions>` | the shared validator enforces `MemoryLimitMB >= 1` when a value is supplied; options creation and Generic Host startup run this validation |
 
-The provider and cold-start optimizer defaults (and the AWS serializer fallback) use `TryAdd`, preserving consumer registrations. The shared validator uses `TryAddEnumerable`; options configuration delegates compose in registration order. This is not a promise that every repeated registration leaves all descriptor counts unchanged.
+No Lambda JSON serializer is registered: the Lambda runtime takes its serializer from the function's `LambdaSerializer` attribute or `LambdaBootstrapBuilder`, never from the container. Use `SourceGeneratorLambdaJsonSerializer<TContext>` there for Native AOT.
+
+A container built without a host never starts hosted services, so call `provider.ValidateStartupGates()` after building it to run the framework's fail-fast startup checks.
+
+The provider and cold-start optimizer defaults use `TryAdd`, preserving consumer registrations. The shared validator uses `TryAddEnumerable`; options configuration delegates compose in registration order. This is not a promise that every repeated registration leaves all descriptor counts unchanged.
 
 A Generic Host validates these options during `StartAsync`. A manually built service provider validates when the options value is resolved. These facades do not add `IServerlessHostProviderFactory`; factory composition remains the separate `AddServerlessHosting` profile.
 

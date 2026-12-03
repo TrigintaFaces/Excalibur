@@ -39,10 +39,8 @@ public static class AvroSerializationExtensions
 	/// optimized for streaming and Kafka scenarios.
 	/// </para>
 	/// </remarks>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Apache.Avro compiles schemas at run time and AvroSerializer uses Activator.CreateInstance for ISpecificRecord deserialization. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Apache.Avro compiles schemas at run time and AvroSerializer uses Activator.CreateInstance for ISpecificRecord deserialization. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
+	[RequiresUnreferencedCode("Apache.Avro compiles schemas at run time and creates ISpecificRecord instances by reflection, so this serializer does not run trimmed or under Native AOT.")]
+	[RequiresDynamicCode("Apache.Avro compiles schemas at run time, so this serializer does not run under Native AOT.")]
 	public static IServiceCollection AddAvroSerializer(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -58,10 +56,8 @@ public static class AvroSerializationExtensions
 	/// <param name="services"> The service collection. </param>
 	/// <param name="configure"> Configuration delegate for Avro serialization options. </param>
 	/// <returns> The service collection for method chaining. </returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Apache.Avro compiles schemas at run time and AvroSerializer uses Activator.CreateInstance for ISpecificRecord deserialization. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Apache.Avro compiles schemas at run time and AvroSerializer uses Activator.CreateInstance for ISpecificRecord deserialization. No configuration or options binding is involved. AOT consumers should supply a source-generated serializer instead.")]
+	[RequiresUnreferencedCode("Apache.Avro compiles schemas at run time and creates ISpecificRecord instances by reflection, so this serializer does not run trimmed or under Native AOT.")]
+	[RequiresDynamicCode("Apache.Avro compiles schemas at run time, so this serializer does not run under Native AOT.")]
 	public static IServiceCollection AddAvroSerializer(
 		this IServiceCollection services,
 		Action<AvroSerializationOptions> configure)

@@ -199,10 +199,29 @@ public static class HttpContextExtensions
 	/// </summary>
 	/// <param name="httpContext"> The current HTTP context. </param>
 	/// <returns> The tenant ID if resolved; otherwise, <see langword="null"/>. </returns>
+	/// <exception cref="UnauthorizedAccessException">
+	/// The request supplies a tenant identifier with leading or trailing whitespace. It is refused rather
+	/// than trimmed — trimming would resolve the request to another tenant — and the lookup does not fall
+	/// through to a later source or to a default tenant. This is the refusal the tenant identity middleware
+	/// gives an identifier of an unacceptable format.
+	/// </exception>
 	public static string? TenantId(this HttpContext httpContext)
 	{
 		ArgumentNullException.ThrowIfNull(httpContext);
 
+		var resolved = ResolveTenantId(httpContext);
+		if (Excalibur.Dispatch.TenantId.HasSurroundingWhitespace(resolved))
+		{
+			throw new UnauthorizedAccessException(
+				"The tenant identifier supplied with the request has leading or trailing whitespace. It is refused "
+				+ "rather than trimmed, because trimming would resolve the request to a different tenant.");
+		}
+
+		return resolved;
+	}
+
+	private static string? ResolveTenantId(HttpContext httpContext)
+	{
 		if (httpContext.Request.Headers.TryGetValue(WellKnownHeaderNames.TenantId, out var tenantId))
 		{
 			return tenantId.ToString();

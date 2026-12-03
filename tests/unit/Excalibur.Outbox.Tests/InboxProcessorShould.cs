@@ -78,7 +78,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() => new InboxProcessor(
 			null!,
 			inboxStore,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
@@ -97,7 +97,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() => new InboxProcessor(
 			options,
 			null!,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
@@ -116,7 +116,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() => new InboxProcessor(
 			options,
 			inboxStore,
-			null!,
+			MeteredServiceProvider.With(null!),
 			serializer,
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
@@ -135,7 +135,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		_ = Should.Throw<ArgumentNullException>(() => new InboxProcessor(
 			options,
 			inboxStore,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			null!,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
@@ -167,7 +167,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		_ = Should.Throw<InvalidOperationException>(() => new InboxProcessor(
 			customOptions,
 			inboxStore,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance));
@@ -187,7 +187,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		await using var processor = new InboxProcessor(
 			options,
 			inboxStore,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			logger,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);
@@ -210,7 +210,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		await using var processor = new InboxProcessor(
 			options,
 			inboxStore,
-			serviceProvider,
+			MeteredServiceProvider.With(serviceProvider),
 			serializer,
 			logger,
 
@@ -906,7 +906,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 		return new InboxProcessor(
 			options ?? CreateValidOptions(),
 			inboxStore ?? A.Fake<IInboxStore>(),
-			serviceProvider ?? A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(serviceProvider ?? A.Fake<IServiceProvider>()),
 			serializer ?? new DispatchJsonSerializer(),
 			logger ?? NullLogger<InboxProcessor>.Instance,
 
@@ -1210,7 +1210,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 				A<IDispatchMessage>._,
 				A<IMessageContext>._,
 				A<CancellationToken>._))
-			.Returns(Task.FromResult(dispatchResult));
+			.Returns(new ValueTask<IMessageResult>(dispatchResult));
 		return dispatcher;
 	}
 

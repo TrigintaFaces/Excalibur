@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Aot.Sample.Messages;
@@ -19,7 +19,7 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDto>
 	private static readonly object _lock = new();
 
 	/// <inheritdoc />
-	public Task<OrderDto> HandleAsync(GetOrderQuery action, CancellationToken cancellationToken)
+	public ValueTask<OrderDto> HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -30,7 +30,7 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderQuery, OrderDto>
 			if (_orders.TryGetValue(action.OrderId, out var order))
 			{
 				Console.WriteLine($"[GetOrderHandler] Found order for customer {order.CustomerId}");
-				return Task.FromResult(order);
+				return ValueTask.FromResult(order);
 			}
 
 			Console.WriteLine("[GetOrderHandler] Order not found");

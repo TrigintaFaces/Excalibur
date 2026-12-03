@@ -4,16 +4,20 @@
 using System.ComponentModel.DataAnnotations;
 
 using Azure.Identity;
+using Azure.Messaging.EventHubs;
 using Azure.Messaging.EventHubs.Producer;
 
+using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport.Azure;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Excalibur.Dispatch.Transport.AzureServiceBus.Internal;
+using Excalibur.Dispatch.Transport;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -28,15 +32,17 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Use <see cref="AddAzureEventHubsTransport(IServiceCollection, string, Action{IAzureEventHubsTransportBuilder})"/>
 /// to register a named Azure Event Hubs transport with full fluent configuration support.
 /// </para>
+/// <para>
+/// Azure Event Hubs is publish-only in this framework today: it produces conformant CloudEvents and has no
+/// receive path. The registration contributes no receiver and no subscriber.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// services.AddAzureEventHubsTransport("telemetry", eh =>
 /// {
 ///     eh.ConnectionString("Endpoint=sb://...")
-///       .EventHubName("telemetry-hub")
-///       .ConsumerGroup("$Default")
-///       .MaxBatchSize(100);
+///       .EventHubName("telemetry-hub");
 /// });
 /// </code>
 /// </example>
@@ -76,8 +82,7 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 	/// services.AddAzureEventHubsTransport("telemetry", eh =>
 	/// {
 	///     eh.ConnectionString("Endpoint=sb://...")
-	///       .EventHubName("telemetry-hub")
-	///       .ConsumerGroup("$Default");
+	///       .EventHubName("telemetry-hub");
 	/// });
 	///
 	/// services.AddAzureEventHubsTransport("analytics", eh =>
@@ -144,6 +149,29 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 	}
 
 	/// <summary>
+	/// Resolves the Event Hubs connection string, preferring a connection NAME when one is configured.
+	/// </summary>
+	/// <remarks>
+	/// The name wins over an explicitly set connection string: setting both is contradictory, and the name is
+	/// the more specific instruction. A name that resolves to nothing is refused here rather than falling
+	/// through to the managed-identity branch, which would turn a missing connection name into a confusing
+	/// credential failure far from its cause.
+	/// </remarks>
+	private static string? ResolveEventHubsConnectionString(
+		IServiceProvider serviceProvider,
+		AzureEventHubsTransportOptions transportOptions)
+	{
+		if (string.IsNullOrWhiteSpace(transportOptions.ConnectionStringName))
+		{
+			return transportOptions.ConnectionString;
+		}
+
+		var configuration = serviceProvider.GetRequiredService<IConfiguration>();
+		return TransportConnectionString.Require(
+			configuration, transportOptions.ConnectionStringName, "Azure Event Hubs");
+	}
+
+	/// <summary>
 	/// Registers the core Azure Event Hubs services with the service collection.
 	/// </summary>
 	private static void RegisterAzureEventHubsServices(
@@ -154,11 +182,16 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 		// Keyed by transport name: TryAddSingleton-by-type de-duplicates, so a second named Event
 		// Hubs transport contributed no registration and both names resolved the first transport's
 		// producer/bus, silently sending every named transport to the first transport's Event Hub.
-		services.TryAddKeyedSingleton<EventHubProducerClient>(name, (_, _) =>
+		// Takes the provider rather than discarding it, because a connection NAME can only be resolved once
+		// IConfiguration exists. The resolved value is a LOCAL: transportOptions is captured and shared by
+		// every factory below, so writing the resolved string back into it would be a shared mutation.
+		services.TryAddKeyedSingleton<EventHubProducerClient>(name, (serviceProvider, _) =>
 		{
-			if (!string.IsNullOrEmpty(transportOptions.ConnectionString))
+			var connectionString = ResolveEventHubsConnectionString(serviceProvider, transportOptions);
+
+			if (!string.IsNullOrEmpty(connectionString))
 			{
-				return new EventHubProducerClient(transportOptions.ConnectionString, transportOptions.EventHubName);
+				return new EventHubProducerClient(connectionString, transportOptions.EventHubName);
 			}
 
 			if (!string.IsNullOrEmpty(transportOptions.FullyQualifiedNamespace) && transportOptions.UseManagedIdentity)
@@ -170,7 +203,8 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 			}
 
 			throw new InvalidOperationException(
-				"Azure Event Hubs requires either a ConnectionString or FullyQualifiedNamespace with managed identity, and an EventHubName.");
+				"Azure Event Hubs requires a ConnectionString, a ConnectionStringName naming one in configuration, "
+				+ "or a FullyQualifiedNamespace with managed identity, and an EventHubName.");
 		});
 
 		// The bus depends on the framework-owned send seam, never on the SDK class. The adapter is a
@@ -186,7 +220,12 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 			var serializer = sp.GetRequiredService<IPayloadSerializer>();
 			var logger = sp.GetRequiredService<ILogger<AzureEventHubMessageBus>>();
 
-			return new AzureEventHubMessageBus(producer, serializer, logger);
+			// Both are present only when CloudEvents was registered for Event Hubs; the bus then publishes
+			// the encoder's CloudEvent in place of its default envelope.
+			return new AzureEventHubMessageBus(
+				producer, serializer, logger, transportOptions.EventHubName ?? string.Empty, transportOptions.PublishCloudEventAttributes,
+				sp.GetService<IEnvelopeCloudEventBridge>(),
+				sp.GetService<ICloudEventEncoder<EventData>>());
 		});
 
 		// Unkeyed convenience registrations for the single-transport host. TryAdd*, so the
@@ -207,6 +246,9 @@ public static class AzureEventHubsTransportServiceCollectionExtensions
 	{
 		// Create adapter options
 		var adapterOptions = new AzureEventHubsTransportAdapterOptions { Name = name };
+
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
 
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
@@ -351,6 +393,23 @@ public sealed class AzureEventHubsTransportOptions
 	public string? ConnectionString { get; set; }
 
 	/// <summary>
+	/// Gets or sets the name of a connection string to take <see cref="ConnectionString"/> from, instead of
+	/// setting that property directly.
+	/// </summary>
+	/// <value>
+	/// The connection name to resolve from the <c>ConnectionStrings</c> configuration section, or
+	/// <see langword="null"/> to use <see cref="ConnectionString"/> as given.
+	/// </value>
+	/// <remarks>
+	/// Set this when the namespace is provisioned by a host that injects its connection string under a
+	/// name -- a .NET Aspire app host that adds an Azure Event Hubs resource and references this project
+	/// writes <c>ConnectionStrings__{name}</c> into it. Without this, that injected value is never read.
+	/// The name wins over <see cref="ConnectionString"/>, and a name that resolves to nothing is refused
+	/// rather than falling through to managed identity.
+	/// </remarks>
+	public string? ConnectionStringName { get; set; }
+
+	/// <summary>
 	/// Gets or sets the fully qualified namespace for managed identity authentication.
 	/// </summary>
 	public string? FullyQualifiedNamespace { get; set; }
@@ -364,4 +423,19 @@ public sealed class AzureEventHubsTransportOptions
 	/// Gets or sets the Event Hub name.
 	/// </summary>
 	public string? EventHubName { get; set; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether a published message is also a binary-mode CloudEvent.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default. Set <see langword="false"/> to publish the plain message, which carries
+	/// no CloudEvents attributes.
+	/// </value>
+	/// <remarks>
+	/// By default every message is a CloudEvent under the AMQP 1.0 binding (cloudEvents_ properties): <c>specversion</c> (<c>1.0</c>), <c>id</c> (the
+	/// message id), <c>type</c> (the declared <c>[MessageName]</c>, or the CLR type's full name when none is
+	/// declared), <c>source</c> (the destination) and <c>time</c>, with the serialized payload as the body and
+	/// its media type as the data content type. Any consumer of that binding can type and deduplicate it.
+	/// </remarks>
+	public bool PublishCloudEventAttributes { get; set; } = true;
 }

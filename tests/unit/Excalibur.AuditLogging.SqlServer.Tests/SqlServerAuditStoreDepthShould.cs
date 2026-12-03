@@ -99,7 +99,7 @@ public sealed class SqlServerAuditStoreDepthShould
 		});
 
 		// Act
-		var store = new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+		var store = new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		// Assert
 		store.ShouldNotBeNull();

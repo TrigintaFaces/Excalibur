@@ -823,7 +823,7 @@ public sealed class AuditLoggingServiceCollectionExtensionsShould
 		}, CancellationToken.None);
 
 		// Act
-		var results = await rbacStore.QueryAsync(new AuditQuery(), CancellationToken.None);
+		var results = (await rbacStore.QueryAsync(new AuditQuery(), CancellationToken.None)).Records;
 
 		// Assert
 		results.Count.ShouldBe(1);
@@ -1185,8 +1185,8 @@ public sealed class AuditLoggingServiceCollectionExtensionsShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken = default)
 			=> Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
-			=> Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+		public Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+			=> Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken = default)
 			=> Task.FromResult(0L);

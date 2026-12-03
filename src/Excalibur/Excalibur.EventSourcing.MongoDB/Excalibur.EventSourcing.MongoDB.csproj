@@ -6,6 +6,7 @@
     <Description>MongoDB event store implementation for Excalibur.</Description>
     <PackageTags>excalibur;event-sourcing;event-store;mongodb</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Excalibur.Data.MongoDB.Tests" />

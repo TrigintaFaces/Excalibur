@@ -19,11 +19,10 @@ namespace Excalibur.Dispatch.Transport.Tests.CloudEvents;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>This transport is STRUCTURED-ONLY, and that is a contract rather than a gap.</b> Its registration
-/// binds structured-only decoding and its sender applies the shared encoding decorator, which publishes
-/// structured JSON — encode and decode agreeing. Declaring the narrower set here is therefore honest, and
-/// it is not free: the kit requires a declined mode to actually fail to decode, so a declaration made to
-/// dodge a red arm produces a different red instead.
+/// <b>This transport speaks both modes.</b> Its message bus publishes a binary-mode CloudEvent by default
+/// (<c>ce-</c> properties), its sender applies the shared encoding decorator, which publishes structured
+/// JSON, and its registration decodes both. The binary arm encodes through the real message bus, so what the
+/// bus writes is what the registered receiver is shown.
 /// </para>
 /// <para>
 /// <b>This transport has no bespoke adapter.</b> Where SQS and Kafka each own an encoder, Pulsar carries
@@ -41,11 +40,7 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 	private readonly List<IMessage<byte[]>> _inbound = [];
 
 	/// <inheritdoc />
-	/// <remarks>
-	/// Structured only. See the class remarks: this is the transport's registered contract, and the
-	/// declined-mode arm holds the declaration to it.
-	/// </remarks>
-	protected override IReadOnlyCollection<CloudEventMode> SupportedModes => [CloudEventMode.Structured];
+	protected override IReadOnlyCollection<CloudEventMode> SupportedModes => [CloudEventMode.Binary, CloudEventMode.Structured];
 
 	/// <inheritdoc />
 	protected override Task<ITransportReceiver> CreateReceiverAsync()
@@ -120,12 +115,9 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 	protected override async Task<TransportReceivedMessage> EncodeAsync(
 		CloudEvent cloudEvent, CloudEventMode mode)
 	{
-		if (mode != CloudEventMode.Structured)
+		if (mode == CloudEventMode.Binary)
 		{
-			// This transport has no encoder for any other mode - it carries the shared structured
-			// decorator and nothing else - so it cannot emit one, which is why its structured-only
-			// receiver is not an emit-without-decode gap.
-			throw new NotSupportedException($"Pulsar encodes structured mode only; asked for {mode}.");
+			return await EncodeThroughMessageBusAsync(cloudEvent);
 		}
 
 		TransportMessage? captured = null;
@@ -166,6 +158,13 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 	}
 
 	/// <summary>
+	/// LIVENESS. Binary-mode round trip from Pulsar's message bus to its registered receiver.
+	/// </summary>
+	[Fact]
+	public Task Round_trip_a_binary_mode_event() =>
+		VerifyBinaryModeRoundTripsThroughItsOwnReceiver();
+
+	/// <summary>
 	/// LIVENESS. Structured-mode round trip through Pulsar's own send and receive paths.
 	/// </summary>
 	[Fact]
@@ -179,10 +178,47 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 	public Task Leave_ordinary_traffic_alone() =>
 		VerifyOrdinaryTrafficIsNotReportedAsCloudEvent();
 
-	/// <summary>
-	/// SAFETY. Binary is declined by this transport, so it must not decode one.
-	/// </summary>
-	[Fact]
-	public Task Decline_no_mode_it_cannot_decode() =>
-		VerifyDeclinedModesDoNotDecode();
+	// The default envelope: the message bus publishes the event's payload with its id and type taken from the
+	// context, which is how a dispatched message reaches it.
+	private async Task<TransportReceivedMessage> EncodeThroughMessageBusAsync(CloudEvent cloudEvent)
+	{
+		MessageMetadata? metadata = null;
+		byte[]? body = null;
+		var producer = A.Fake<IProducer<byte[]>>();
+		_ = A.CallTo(() => producer.Send(A<MessageMetadata>._, A<byte[]>._, A<CancellationToken>._))
+			.Invokes((MessageMetadata m, byte[] b, CancellationToken _) =>
+			{
+				metadata = m;
+				body = b;
+			})
+			.Returns(new ValueTask<MessageId>(MessageId.Earliest));
+		var serializer = A.Fake<Excalibur.Dispatch.Serialization.IPayloadSerializer>();
+		_ = A.CallTo(() => serializer.SerializeObject(A<object>._, A<Type>._)).Returns(Payload.ToArray());
+		await using var bus = new Excalibur.Dispatch.Transport.Pulsar.PulsarMessageBus(
+			producer,
+			serializer,
+			cloudEvent.Source!.ToString(),
+			Microsoft.Extensions.Logging.Abstractions.NullLogger<Excalibur.Dispatch.Transport.Pulsar.PulsarMessageBus>.Instance);
+
+		var context = new Excalibur.Dispatch.Messaging.MessageContext { MessageId = cloudEvent.Id };
+		context.SetMessageType(cloudEvent.Type);
+		_ = await bus.PublishAsync(A.Fake<IDispatchEvent>(), context, CancellationToken.None);
+
+		var properties = new Dictionary<string, object>(StringComparer.Ordinal);
+		foreach (var key in new[] { "ce-specversion", "ce-id", "ce-type", "ce-source", "ce-time", "content-type", "message-type", "message-id" })
+		{
+			if (metadata![key] is { } value)
+			{
+				properties[key] = value;
+			}
+		}
+
+		return new TransportReceivedMessage
+		{
+			Id = "pulsar-wire-binary",
+			Body = body,
+			EnqueuedAt = DateTimeOffset.UtcNow,
+			Properties = properties,
+		};
+	}
 }

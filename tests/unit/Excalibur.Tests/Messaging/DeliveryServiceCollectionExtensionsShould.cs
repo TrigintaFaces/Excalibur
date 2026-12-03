@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Microsoft.Extensions.Options;
+
 namespace Excalibur.Tests.Messaging;
 
 /// <summary>
@@ -44,7 +46,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 		options.Value.ProducerBatchSize.ShouldBe(100);
 		options.Value.ConsumerBatchSize.ShouldBe(10);
 		options.Value.MaxAttempts.ShouldBe(5);
-		options.Value.DefaultMessageTimeToLive.ShouldBeNull();
 	}
 
 	[Fact]
@@ -58,7 +59,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 			options.ProducerBatchSize = 50;
 			options.ConsumerBatchSize = 5;
 			options.MaxAttempts = 3;
-			options.DefaultMessageTimeToLive = TimeSpan.FromHours(24);
 		});
 
 		// Assert
@@ -70,7 +70,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 		options.Value.ProducerBatchSize.ShouldBe(50);
 		options.Value.ConsumerBatchSize.ShouldBe(5);
 		options.Value.MaxAttempts.ShouldBe(3);
-		options.Value.DefaultMessageTimeToLive.ShouldBe(TimeSpan.FromHours(24));
 	}
 
 	[Fact]
@@ -232,7 +231,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 			options.ProducerBatchSize = 200;
 			options.ConsumerBatchSize = 20;
 			options.MaxAttempts = 10;
-			options.DefaultMessageTimeToLive = TimeSpan.FromDays(7);
 		});
 
 		// Assert
@@ -246,7 +244,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 		value.ProducerBatchSize.ShouldBe(200);
 		value.ConsumerBatchSize.ShouldBe(20);
 		value.MaxAttempts.ShouldBe(10);
-		value.DefaultMessageTimeToLive.ShouldBe(TimeSpan.FromDays(7));
 	}
 
 	[Fact]
@@ -258,25 +255,6 @@ public sealed class DeliveryServiceCollectionExtensionsShould
 			_ = _services.AddOutbox<AnotherTestOutboxStore>();
 		});
 
-	[Fact]
-	public void AddOutboxShouldSupportFluentConfiguration()
-	{
-		// Act
-		var result = _services
-			.AddOutbox<TestOutboxStore>(static options => options.PerRunTotal = 1500)
-			.AddSingleton<ITestService, TestService>();
-
-		// Assert
-		result.ShouldBeSameAs(_services);
-		var serviceProvider = _services.BuildServiceProvider();
-
-		// IOutboxStore is registered as a keyed service - verify via descriptor
-		var outboxDescriptor = _services.FirstOrDefault(sd => sd.ServiceType == typeof(IOutboxStore) && sd.IsKeyedService);
-		_ = outboxDescriptor.ShouldNotBeNull();
-		_ = serviceProvider.GetService<ITestService>().ShouldNotBeNull();
-	}
-
-	// Test helper classes
 	private sealed class TestOutboxStore : IOutboxStore, IDeadLetterableOutboxStore
 	{
 		// bd-stlcgg (S841): shipped stores implement IDeadLetterableOutboxStore; the AddOutbox presence guard

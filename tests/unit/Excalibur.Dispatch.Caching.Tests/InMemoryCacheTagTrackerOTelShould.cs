@@ -258,12 +258,10 @@ public sealed class InMemoryCacheTagTrackerOTelShould
 	// ---- constructors ----
 
 	[Fact]
-	public async Task ParameterlessConstructor_ShouldProduceAWorkingTracker()
+	public async Task FactoryConstructor_ShouldProduceAWorkingTracker()
 	{
-		// This overload owns a Meter it creates itself rather than one from a factory, so a
-		// factory-scoped collector cannot observe it. What matters here is that the instrument setup
-		// does not throw and the tracker still honours its contract.
-		var tracker = new InMemoryCacheTagTracker();
+		using var factory = new global::Tests.Shared.Helpers.TestMeterFactory();
+		var tracker = new InMemoryCacheTagTracker(factory);
 
 		var before = await tracker.GetOrCreateStampAsync("orders", Ct);
 		await tracker.BumpStampAsync("orders", Ct);

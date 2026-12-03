@@ -146,7 +146,7 @@ public sealed class PoisonMessageMiddlewareMetricsShould
 		var handler = A.Fake<IPoisonMessageHandler>(); // HandlePoisonMessageAsync defaults to a completed Task.
 
 		var options = Microsoft.Extensions.Options.Options.Create(new PoisonMessageOptions { Enabled = true });
-		return new PoisonMessageMiddleware(detector, handler, options, NullLogger<PoisonMessageMiddleware>.Instance);
+		return new PoisonMessageMiddleware(detector, handler, options, NullLogger<PoisonMessageMiddleware>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static IMessageContext CreateContext()

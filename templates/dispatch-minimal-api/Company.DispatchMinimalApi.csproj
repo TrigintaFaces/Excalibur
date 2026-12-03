@@ -4,6 +4,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Native AOT: a self-contained native executable with no JIT at startup. Publish with
+         dotnet publish -c Release -r <rid>, on the OS you target. -->
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Floats to the newest 10.0.0 PRERELEASE, which is what is published today. A bare
          10.* asks for >= 10.0.0 STABLE, which does not exist yet, so a fresh scaffold fails
          restore with NU1102 before the consumer has written a line of code. Change this to
@@ -16,6 +20,9 @@
     <PackageReference Include="Excalibur.Dispatch" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Dispatch.Hosting.AspNetCore" Version="$(ExcaliburDispatchVersion)" />
     <PackageReference Include="Excalibur.Dispatch.Observability" Version="$(ExcaliburDispatchVersion)" />
+    <!--#if (IncludeGrpc) -->
+    <PackageReference Include="Excalibur.Dispatch.Hosting.Grpc" Version="$(ExcaliburDispatchVersion)" />
+    <!--#endif -->
     <!--#if (UseKafka) -->
     <PackageReference Include="Excalibur.Dispatch.Transport.Kafka" Version="$(ExcaliburDispatchVersion)" />
     <!--#endif -->

@@ -27,13 +27,7 @@ public static class MetricsDispatchBuilderExtensions
 	public static IDispatchBuilder UseMetricsInstrumentation(this IDispatchBuilder builder)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
-		_ = builder.Services.AddSingleton<DispatchMetrics>();
-		_ = builder.Services.AddOptions<ObservabilityOptions>()
-			.Configure(static _ => { })
-			.ValidateOnStart();
-
-		builder.Services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<ObservabilityOptions>, ObservabilityOptionsValidator>());
+		_ = builder.Services.AddDispatchMetricsInstrumentation();
 
 		return builder;
 	}

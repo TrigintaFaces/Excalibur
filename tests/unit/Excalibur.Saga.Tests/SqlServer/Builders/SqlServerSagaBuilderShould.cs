@@ -3,7 +3,6 @@
 
 using Excalibur.Saga.DependencyInjection;
 using Excalibur.Saga.SqlServer;
-using Excalibur.Saga.SqlServer.DependencyInjection;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;

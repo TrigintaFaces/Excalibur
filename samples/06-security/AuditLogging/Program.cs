@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // Compliance Audit Logging Sample
 // ================================
@@ -15,8 +15,12 @@
 #pragma warning disable CA1303 // Sample code uses literal strings
 #pragma warning disable CA1506 // Sample has high coupling by design
 
+using AuditLoggingSample;
 using AuditLoggingSample.Messages;
 using AuditLoggingSample.Middleware;
+
+using Excalibur.AuditLogging;
+using Excalibur.Compliance;
 
 using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
@@ -66,6 +70,10 @@ builder.Services.AddDispatch(dispatch =>
 // AddInMemoryOutboxStore() is the in-memory provider's own entry point. The generic
 // AddOutbox<TStore>() cannot be used with it: the store's constructor is internal, so container
 // activation has nothing public to call and the host fails to start.
+// The audit trail itself: a hash-chained store, and the key its records are signed with.
+builder.Services.AddSingleton<IAuditSigningKeyProvider, ProcessLifetimeSigningKeyProvider>();
+builder.Services.AddAuditLogging();
+
 builder.Services.AddInMemoryOutboxStore();
 builder.Services.AddInMemoryInboxStore();
 // The inbox/outbox processors require an EXPLICIT dead-letter decision. There is no default, so
@@ -214,6 +222,64 @@ await securityEventLogger.LogSecurityEventAsync(
 logger.LogInformation("Logged: RateLimitExceeded (Medium severity)");
 
 await Task.Delay(500).ConfigureAwait(false);
+
+// ============================================================
+// Verifying the audit trail, and reading what the verification covered
+// ============================================================
+logger.LogInformation("");
+logger.LogInformation("=== Audit Trail Integrity Verification Demo ===");
+
+var auditStore = host.Services.GetRequiredService<IAuditStore>();
+
+// Records are read back under the tenant in force, so they are written under it too.
+var auditTenant = host.Services.GetRequiredService<ITenantContext>().TenantId;
+
+foreach (var action in new[] { "Order.Create", "Customer.Update", "Order.Delete" })
+{
+	_ = await auditStore.StoreAsync(
+		new AuditEvent
+		{
+			EventId = Guid.NewGuid().ToString("N"),
+			EventType = AuditEventType.DataModification,
+			Action = action,
+			Outcome = AuditOutcome.Success,
+			Timestamp = DateTimeOffset.UtcNow,
+			ActorId = "user12345",
+			TenantId = auditTenant,
+		},
+		CancellationToken.None).ConfigureAwait(false);
+}
+
+// The window ends at the present instant, which is the ordinary request. On a system that is writing
+// audit records, that is not where the examined records end: the result says where they do.
+var now = DateTimeOffset.UtcNow;
+var verification = await auditStore
+	.VerifyChainIntegrityAsync(now.AddDays(-1), now, CancellationToken.None).ConfigureAwait(false);
+
+switch (verification.Outcome)
+{
+	case AuditIntegrityOutcome.Verified:
+		logger.LogInformation(
+			"Verified {Count} records: positions {First} to {Last}, as committed before {AsOf:O}.",
+			verification.EventsVerified,
+			verification.FirstSequenceNumber,
+			verification.LastSequenceNumber,
+			verification.CoveredAsOf);
+		logger.LogInformation("  Records written after that instant belong to the next verification.");
+		break;
+
+	case AuditIntegrityOutcome.ViolationsDetected:
+		logger.LogCritical(
+			"Audit trail altered at record {EventId}: {Description}",
+			verification.FirstViolationEventId,
+			verification.ViolationDescription);
+		break;
+
+	case AuditIntegrityOutcome.NoEventsInScope:
+		// Not a pass: nothing was examined, so nothing is attested.
+		logger.LogWarning("No audit records in the window; this run is no evidence of integrity.");
+		break;
+}
 
 // ============================================================
 // Summary of compliance patterns

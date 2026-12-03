@@ -29,7 +29,7 @@ public sealed class ContextFlowMetricsFunctionalShould : IDisposable
 
 	public ContextFlowMetricsFunctionalShould()
 	{
-		_metrics = new ContextFlowMetrics(MsOptions.Create(new ContextObservabilityOptions()));
+		_metrics = new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), MsOptions.Create(new ContextObservabilityOptions()));
 		_metricsMeterIdentity = GetMetricsMeterIdentity(_metrics);
 
 		_listener = new MeterListener();
@@ -60,7 +60,7 @@ public sealed class ContextFlowMetricsFunctionalShould : IDisposable
 	[Fact]
 	public void ThrowOnNullOptions()
 	{
-		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics((IOptions<ContextObservabilityOptions>)null!));
+		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), (IOptions<ContextObservabilityOptions>)null!));
 	}
 
 	[Fact]

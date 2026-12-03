@@ -33,7 +33,7 @@ public sealed class FreshContextBenchmarkDispatchShould
         }
 
         var result = await harness.ReadResultAsync(task);
-        result.ShouldBeSameAs(harness.ExpectedResult);
+        result.ShouldBe(harness.ExpectedResult);
         if (harness.Typed)
         {
             ((IMessageResult<object>)result).ReturnValue.ShouldBeSameAs(harness.Response);
@@ -125,7 +125,7 @@ public sealed class FreshContextBenchmarkDispatchShould
     {
         var harness = new Harness(mode);
         var untyped = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var typed = new TaskCompletionSource<IMessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var typed = new TaskCompletionSource<MessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.UntypedTask = untyped.Task;
         harness.TypedTask = typed.Task;
         var failure = new InvalidOperationException("pending dispatch failed");
@@ -152,7 +152,7 @@ public sealed class FreshContextBenchmarkDispatchShould
         if (outcome == 0)
         {
             observed.ShouldBeNull();
-            (await harness.ReadResultAsync(task)).ShouldBeSameAs(harness.ExpectedResult);
+            (await harness.ReadResultAsync(task)).ShouldBe(harness.ExpectedResult);
         }
         else if (outcome == 1)
         {
@@ -182,8 +182,8 @@ public sealed class FreshContextBenchmarkDispatchShould
         var token = new CancellationToken(canceled: true);
         harness.UntypedTask = canceled ? Task.FromCanceled<IMessageResult>(token) : Task.FromException<IMessageResult>(failure);
         harness.TypedTask = canceled
-            ? Task.FromCanceled<IMessageResult<object>>(token)
-            : Task.FromException<IMessageResult<object>>(failure);
+            ? Task.FromCanceled<MessageResult<object>>(token)
+            : Task.FromException<MessageResult<object>>(failure);
 
         var task = harness.Invoke();
         var observed = await Record.ExceptionAsync(() => task.WaitAsync(CompletionTimeout));
@@ -211,7 +211,7 @@ public sealed class FreshContextBenchmarkDispatchShould
     {
         var harness = new Harness(mode);
         var untyped = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var typed = new TaskCompletionSource<IMessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var typed = new TaskCompletionSource<MessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.UntypedTask = untyped.Task;
         harness.TypedTask = typed.Task;
         var failure = new InvalidOperationException("pending cleanup failed");
@@ -242,7 +242,7 @@ public sealed class FreshContextBenchmarkDispatchShould
         var issuingFactory = harness.Factory;
         var replacement = A.Fake<IMessageContextFactory>();
         var untyped = new TaskCompletionSource<IMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var typed = new TaskCompletionSource<IMessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var typed = new TaskCompletionSource<MessageResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (pending)
         {
             harness.UntypedTask = untyped.Task;
@@ -314,14 +314,14 @@ public sealed class FreshContextBenchmarkDispatchShould
         {
             Typed = (mode & 1) != 0;
             Awaited = (mode & 2) != 0;
-            TypedResult = MessageResult.Success(Response);
+            TypedResult = new MessageResult<object>(MessageResult.Success(Response));
             UntypedTask = Task.FromResult(UntypedResult);
             TypedTask = Task.FromResult(TypedResult);
             A.CallTo(() => Factory.CreateContext()).Returns(Context);
             A.CallTo(() => Dispatcher.DispatchAsync(A<Command>._, Context, CancellationToken.None))
-                .ReturnsLazily(() => { DuringDispatch?.Invoke(); return UntypedTask; });
+                .ReturnsLazily(() => { DuringDispatch?.Invoke(); return new ValueTask<IMessageResult>(UntypedTask); });
             A.CallTo(() => Dispatcher.DispatchAsync<Query, object>(A<Query>._, Context, CancellationToken.None))
-                .ReturnsLazily(() => { DuringDispatch?.Invoke(); return TypedTask; });
+                .ReturnsLazily(() => { DuringDispatch?.Invoke(); return new ValueTask<MessageResult<object>>(TypedTask); });
         }
 
         public bool Typed { get; }
@@ -331,23 +331,23 @@ public sealed class FreshContextBenchmarkDispatchShould
         public IDispatcher Dispatcher { get; set; } = A.Fake<IDispatcher>();
         public object Response { get; } = new();
         public IMessageResult UntypedResult { get; } = MessageResult.Success();
-        public IMessageResult<object> TypedResult { get; }
+        public MessageResult<object> TypedResult { get; }
         public Task<IMessageResult> UntypedTask { get; set; }
-        public Task<IMessageResult<object>> TypedTask { get; set; }
+        public Task<MessageResult<object>> TypedTask { get; set; }
         public Task DispatchTask => Typed ? TypedTask : UntypedTask;
-        public IMessageResult ExpectedResult => Typed ? TypedResult : UntypedResult;
+        public IMessageResult ExpectedResult => Typed ? (IMessageResult)TypedResult : UntypedResult;
         public Action? DuringDispatch { get; set; }
 
         public Task Invoke() => Typed
             ? Awaited
-                ? FreshContextBenchmarkDispatch.DispatchAwaitedAsync<Query, object>(Dispatcher, Factory, new Query())
-                : FreshContextBenchmarkDispatch.DispatchAsync<Query, object>(Dispatcher, Factory, new Query())
+                ? FreshContextBenchmarkDispatch.DispatchAwaitedAsync<Query, object>(Dispatcher, Factory, new Query()).AsTask()
+                : FreshContextBenchmarkDispatch.DispatchAsync<Query, object>(Dispatcher, Factory, new Query()).AsTask()
             : Awaited
-                ? FreshContextBenchmarkDispatch.DispatchAwaitedAsync(Dispatcher, Factory, new Command())
-                : FreshContextBenchmarkDispatch.DispatchAsync(Dispatcher, Factory, new Command());
+                ? FreshContextBenchmarkDispatch.DispatchAwaitedAsync(Dispatcher, Factory, new Command()).AsTask()
+                : FreshContextBenchmarkDispatch.DispatchAsync(Dispatcher, Factory, new Command()).AsTask();
 
         public async Task<IMessageResult> ReadResultAsync(Task task) => Typed
-            ? await (Task<IMessageResult<object>>)task
+            ? await (Task<MessageResult<object>>)task
             : await (Task<IMessageResult>)task;
 
         public void AssertReturnedOnce()

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch.LeaderElection.Fencing;
+using Excalibur.LeaderElection.Redis;
 
 using StackExchange.Redis;
 
@@ -118,7 +119,7 @@ public sealed class RedisFencingTokenProviderConformanceShould
 		_connection.ShouldNotBeNull("the provider is created before this runs, so the connection exists");
 
 		var database = _connection.GetDatabase();
-		var key = "fencing:" + resourceId;
+		var key = RedisFencingTokenProvider.CounterKey(resourceId);
 
 		// Prove this is the key the provider READS before writing the state under test. A positive value
 		// is the only observation that discriminates: the provider reports a real mark for it, and
@@ -134,7 +135,7 @@ public sealed class RedisFencingTokenProviderConformanceShould
 			"this override must write the SAME key the provider reads, or the arm it feeds exercises the "
 			+ "absent state instead of the unadvanced one -- and in the absent state the fixed code and "
 			+ "the broken code agree, so the arm would pass while testing nothing. The source of this "
-			+ "literal is RedisFencingTokenProvider's KeyPrefix constant.");
+			+ "key is RedisFencingTokenProvider.CounterKey.");
 
 		// Now the state under test: a key that EXISTS and holds zero.
 		_ = await database.StringSetAsync(key, 0L).ConfigureAwait(false);

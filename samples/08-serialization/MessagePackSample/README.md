@@ -48,10 +48,12 @@ public interface IOrderEvent : IDispatchEvent
 // Configuration via DI -- pass the MessagePack options the serializer should use.
 builder.Services.AddMessagePackSerializer(
     MessagePackSerializerOptions.Standard
+        .WithSecurity(MessagePackSecurity.UntrustedData)
         .WithCompression(MessagePackCompression.Lz4BlockArray));
 
 // Direct usage
 var lz4Options = MessagePackSerializerOptions.Standard
+    .WithSecurity(MessagePackSecurity.UntrustedData)
     .WithCompression(MessagePackCompression.Lz4BlockArray);
 var compressed = MessagePackSerializer.Serialize(data, lz4Options);
 ```
@@ -154,13 +156,15 @@ including LZ4 compression — and there is no `appsettings.json` section to bind
 
 ```csharp
 var lz4Options = MessagePackSerializerOptions.Standard
+    .WithSecurity(MessagePackSecurity.UntrustedData)
     .WithCompression(MessagePackCompression.Lz4BlockArray);
 
 builder.Services.AddMessagePackSerializer(lz4Options);
 ```
 
-Calling `AddMessagePackSerializer()` with no argument uses `MessagePackSerializerOptions.Standard`,
-which applies no compression. Options come from the MessagePack library rather than from this
+Calling `AddMessagePackSerializer()` with no argument uses `Standard` with
+`MessagePackSecurity.UntrustedData` and no compression. Explicit options replace
+that default, so retain `UntrustedData` when adding compression. Options come from the MessagePack library rather than from this
 framework, so consult its documentation for the full set; `WithCompression` is the one this sample uses.
 
 ## Related Samples

@@ -714,6 +714,7 @@ public static class SqlServerEventSourcingServiceCollectionExtensions
 
 	internal static void RegisterEventStoreTelemetryWrapper(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		// Self-sufficient rather than order-dependent: this method resolves ITenantContext as a REQUIRED
 		// service, so it wires the default itself instead of relying on a sibling registration having run
 		// first. TryAdd makes it idempotent, and a consumer's own context still wins.
@@ -724,8 +725,7 @@ public static class SqlServerEventSourcingServiceCollectionExtensions
 		// here, where it was decoupled from the store that must honor the tenant.
 		services.AddKeyedSingleton<IEventStore>("sqlserver", (sp, _) =>
 		{
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(EventSourcingMeters.EventStore) ?? new Meter(EventSourcingMeters.EventStore);
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(EventSourcingMeters.EventStore);
 			return new TelemetryEventStore(
 				sp.GetRequiredService<SqlServerEventStore>(),
 				meter,
@@ -743,10 +743,10 @@ public static class SqlServerEventSourcingServiceCollectionExtensions
 
 	internal static void RegisterSnapshotStoreTelemetryWrapper(IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		services.AddKeyedSingleton<ISnapshotStore>("sqlserver", (sp, _) =>
 		{
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(EventSourcingMeters.SnapshotStore) ?? new Meter(EventSourcingMeters.SnapshotStore);
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(EventSourcingMeters.SnapshotStore);
 			return new TelemetrySnapshotStore(
 				sp.GetRequiredService<SqlServerSnapshotStore>(),
 				meter,

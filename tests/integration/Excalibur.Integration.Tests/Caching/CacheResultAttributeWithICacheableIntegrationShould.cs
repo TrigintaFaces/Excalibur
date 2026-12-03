@@ -47,10 +47,10 @@ public sealed class CacheTestQueryHandler : IActionHandler<CacheTestQuery, Cache
 {
 	public static int CallCount { get; set; }
 
-	public Task<CacheTestResult> HandleAsync(CacheTestQuery message, CancellationToken cancellationToken = default)
+	public ValueTask<CacheTestResult> HandleAsync(CacheTestQuery message, IMessageContext context, CancellationToken cancellationToken = default)
 	{
 		CallCount++;
-		return Task.FromResult(new CacheTestResult { Value = message.Id * 2 });
+		return ValueTask.FromResult(new CacheTestResult { Value = message.Id * 2 });
 	}
 }
 

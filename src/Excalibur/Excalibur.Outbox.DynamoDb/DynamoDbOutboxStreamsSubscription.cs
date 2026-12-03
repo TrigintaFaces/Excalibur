@@ -18,12 +18,22 @@ namespace Excalibur.Outbox.DynamoDb;
 
 /// <summary>
 /// DynamoDB Streams subscription specialized for outbox messages.
-/// Only emits unpublished messages (new inserts that are not yet published).
 /// </summary>
 /// <remarks>
-/// This subscription filters stream events to only emit unpublished outbox messages,
-/// making it suitable for push-based outbox processing. Published messages and updates
-/// are filtered out.
+/// <para>
+/// Delivers each unpublished message when it is inserted, and again whenever its item is modified while
+/// still unpublished (for example when a failed send is recorded with <c>IncrementRetryCountAsync</c>).
+/// A published message is not delivered.
+/// </para>
+/// <para>
+/// This is a notification feed, not a delivery guarantee. On the default options each shard is read from
+/// its latest record, so a message stored before the subscription started is not delivered;
+/// <see cref="ChangeFeedStartPosition.Beginning"/> reads what the stream still retains, which DynamoDB
+/// Streams limits to 24 hours. Starting from a continuation token is not supported and fails on the first
+/// read. The subscription holds no lease, so two subscriptions over one table each deliver every message.
+/// A message whose send fails and whose item is not modified afterwards is not delivered again;
+/// <c>GetPendingAsync</c> finds it.
+/// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
 	"Maintainability",
@@ -126,42 +136,35 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 		using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
 		var linkedToken = linkedCts.Token;
 
-		// Get shards using the Streams client
-		var describeStreamRequest = new DescribeStreamRequest { StreamArn = _streamArn };
+		var shardIterators = new Dictionary<string, string>(StringComparer.Ordinal);
+		var retiredShards = new HashSet<string>(StringComparer.Ordinal);
 
-		DescribeStreamResponse? streamDescription = null;
-		try
-		{
-			streamDescription = await _streamsClient.DescribeStreamAsync(describeStreamRequest, linkedToken)
-				.ConfigureAwait(false);
-		}
-		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-		{
-			yield break;
-		}
-
-		var shards = streamDescription.StreamDescription.Shards;
-		var shardIterators = new Dictionary<string, string>();
-
-		// Get shard iterators for each shard
-		foreach (var shard in shards)
-		{
-			var iteratorRequest = new GetShardIteratorRequest
-			{
-				StreamArn = _streamArn,
-				ShardId = shard.ShardId,
-				ShardIteratorType = GetShardIteratorType()
-			};
-
-			var iteratorResponse = await _streamsClient.GetShardIteratorAsync(iteratorRequest, linkedToken)
-				.ConfigureAwait(false);
-			shardIterators[shard.ShardId] = iteratorResponse.ShardIterator;
-		}
+		// Per shard: the sequence number of the last record read, and the position it was first opened at.
+		// Together they are where to reopen the shard when its iterator expires.
+		var lastRead = new Dictionary<string, string>(StringComparer.Ordinal);
+		var openedAt = new Dictionary<string, ShardIteratorType>(StringComparer.Ordinal);
+		var firstDiscovery = true;
 
 		long sequenceNumber = 0;
 
-		while (_isActive && !linkedToken.IsCancellationRequested && shardIterators.Count > 0)
+		// NOT bounded by the shards that existed when it began. Shards close, that is how DynamoDB retires a
+		// shard and opens its successors, so a set read once drains to empty in the ordinary course of
+		// events. Ending there completes the consumer's await-foreach normally: no exception, no log, and a
+		// push path that has silently stopped.
+		while (_isActive && !linkedToken.IsCancellationRequested)
 		{
+			try
+			{
+				await DiscoverShardsAsync(shardIterators, retiredShards, lastRead, openedAt, firstDiscovery, linkedToken)
+					.ConfigureAwait(false);
+			}
+			catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+			{
+				yield break;
+			}
+
+			firstDiscovery = false;
+
 			foreach (var shardId in shardIterators.Keys.ToList())
 			{
 				var iterator = shardIterators[shardId];
@@ -185,7 +188,9 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 				}
 				catch (ExpiredIteratorException)
 				{
-					// Shard iterator expired, remove and continue
+					// An iterator lapses after fifteen minutes unused; the shard is still open. Dropping it
+					// here dropped the shard for good. The next discovery reopens it after the last record
+					// read, or where it was first opened when nothing has been read from it.
 					_ = shardIterators.Remove(shardId);
 					continue;
 				}
@@ -197,7 +202,10 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 				}
 				else
 				{
+					// A null next-iterator is how DynamoDB reports a shard CLOSED and fully read. Remembered,
+					// so discovery does not reopen it every poll and redeliver it; its successors carry on.
 					_ = shardIterators.Remove(shardId);
+					_ = retiredShards.Add(shardId);
 				}
 
 				if (recordsResponse.Records.Count == 0)
@@ -205,9 +213,14 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 					continue;
 				}
 
+				if (recordsResponse.Records[^1].Dynamodb?.SequenceNumber is { Length: > 0 } last)
+				{
+					lastRead[shardId] = last;
+				}
+
 				// Filter for unpublished messages only
 				var unpublishedRecords = recordsResponse.Records
-					.Where(IsUnpublishedInsert)
+					.Where(IsUnpublishedWrite)
 					.ToList();
 
 				LogReceivedBatch(SubscriptionId, recordsResponse.Records.Count, unpublishedRecords.Count);
@@ -230,7 +243,7 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 					var documentId = message.MessageId;
 
 					yield return new DynamoDbOutboxStreamEvent(
-						ChangeFeedEventType.Created,
+						record.EventName.Value == "INSERT" ? ChangeFeedEventType.Created : ChangeFeedEventType.Updated,
 						message,
 						documentId,
 						partitionKey,
@@ -241,7 +254,7 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 			}
 
 			// Wait before polling again
-			if (_isActive && !linkedToken.IsCancellationRequested && shardIterators.Count > 0)
+			if (_isActive && !linkedToken.IsCancellationRequested)
 			{
 				try
 				{
@@ -251,6 +264,97 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 				{
 					yield break;
 				}
+			}
+		}
+	}
+
+	// Opens every shard the stream reports that is neither open nor read to its end. Run before every poll.
+	private async Task DiscoverShardsAsync(
+		Dictionary<string, string> shardIterators,
+		HashSet<string> retiredShards,
+		Dictionary<string, string> lastRead,
+		Dictionary<string, ShardIteratorType> openedAt,
+		bool first,
+		CancellationToken cancellationToken)
+	{
+		var shards = new List<Shard>();
+		string? startAfter = null;
+		try
+		{
+			// DescribeStream pages; reading only the first page would never see the later shards.
+			do
+			{
+				var response = await _streamsClient.DescribeStreamAsync(
+					new DescribeStreamRequest { StreamArn = _streamArn, ExclusiveStartShardId = startAfter },
+					cancellationToken).ConfigureAwait(false);
+
+				// DISABLED is terminal: no shard will produce another record. Completing quietly would read
+				// to the consumer exactly like an idle outbox.
+				if (response.StreamDescription.StreamStatus == StreamStatus.DISABLED)
+				{
+					throw new InvalidOperationException(
+						$"The DynamoDB stream for table '{_storeOptions.TableName}' is DISABLED; this subscription "
+						+ "cannot deliver further messages. Re-enable streams on the table and start a new subscription.");
+				}
+
+				if (response.StreamDescription.Shards is { } page)
+				{
+					shards.AddRange(page);
+				}
+
+				var next = response.StreamDescription.LastEvaluatedShardId;
+				startAfter = string.Equals(next, startAfter, StringComparison.Ordinal) ? null : next;
+			}
+			while (!string.IsNullOrEmpty(startAfter));
+		}
+		catch (AmazonDynamoDBStreamsException ex) when (!first)
+		{
+			// A refresh that fails keeps the shards already open and is retried on the next poll.
+			LogShardRefreshFailed(SubscriptionId, shardIterators.Count, ex);
+			return;
+		}
+
+		// A shard that has aged out of the description cannot come back; forgetting it keeps these bounded.
+		var live = shards.Select(static shard => shard.ShardId).ToHashSet(StringComparer.Ordinal);
+		retiredShards.IntersectWith(live);
+		foreach (var gone in lastRead.Keys.Where(id => !live.Contains(id)).ToList())
+		{
+			_ = lastRead.Remove(gone);
+			_ = openedAt.Remove(gone);
+		}
+
+		foreach (var shard in shards)
+		{
+			if (retiredShards.Contains(shard.ShardId) || shardIterators.ContainsKey(shard.ShardId))
+			{
+				continue;
+			}
+
+			var request = new GetShardIteratorRequest { StreamArn = _streamArn, ShardId = shard.ShardId };
+			if (lastRead.TryGetValue(shard.ShardId, out var position))
+			{
+				request.ShardIteratorType = ShardIteratorType.AFTER_SEQUENCE_NUMBER;
+				request.SequenceNumber = position;
+			}
+			else if (openedAt.TryGetValue(shard.ShardId, out var original))
+			{
+				// Expired before anything was read from it. Reopened where it was first opened; for LATEST
+				// that can miss inserts made in between. Nothing delivers those on a host that delivers by push:
+				// the claim-based drain cannot be registered alongside this subscription.
+				request.ShardIteratorType = original;
+			}
+			else
+			{
+				// A shard that appears after the subscription began is a successor and carries every write
+				// since its parent closed, so it is read from its start whatever the configured position.
+				request.ShardIteratorType = first ? GetShardIteratorType() : ShardIteratorType.TRIM_HORIZON;
+				openedAt[shard.ShardId] = request.ShardIteratorType;
+			}
+
+			var iterator = await _streamsClient.GetShardIteratorAsync(request, cancellationToken).ConfigureAwait(false);
+			if (!string.IsNullOrEmpty(iterator.ShardIterator))
+			{
+				shardIterators[shard.ShardId] = iterator.ShardIterator;
 			}
 		}
 	}
@@ -269,10 +373,12 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 		_cts.Dispose();
 	}
 
-	private static bool IsUnpublishedInsert(Record record)
+	private static bool IsUnpublishedWrite(Record record)
 	{
-		// Only process INSERT events (new messages)
-		if (record.EventName.Value != "INSERT")
+		// INSERT is a new message. MODIFY is a write to an existing one, which is how a failed send recorded
+		// with IncrementRetryCountAsync comes back; the published check below drops the MODIFY written by
+		// MarkAsPublishedAsync. REMOVE carries no new image.
+		if (record.EventName.Value is not ("INSERT" or "MODIFY"))
 		{
 			return false;
 		}

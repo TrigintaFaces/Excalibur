@@ -64,18 +64,22 @@ public sealed class PerformanceOptions
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// When enabled, Dispatch inspects handler constructor dependencies at registration time.
-	/// Handlers whose dependencies are all singletons (or that have no dependencies) are automatically
-	/// promoted from transient to singleton registration, eliminating per-dispatch DI resolution
-	/// and handler allocation.
+	/// When enabled, a handler registered <c>Transient</c> is shared as one instance when Dispatch can prove it
+	/// holds no per-message state: it does not receive the message context per dispatch, every constructor
+	/// dependency is registered <c>Singleton</c>, and every instance field in its class hierarchy, base classes
+	/// included, is <c>readonly</c> and holds an immutable scalar, a <see cref="string"/>, or a service registered
+	/// <c>Singleton</c>. Anything else keeps the lifetime it was registered with. <c>Scoped</c> and
+	/// <c>Singleton</c> registrations are never changed.
 	/// </para>
 	/// <para>
-	/// This follows the ASP.NET Core minimal API pattern where stateless delegates are effectively singleton.
-	/// Handlers with scoped or transient dependencies (e.g., DbContext) are NOT promoted.
+	/// Under Native AOT nothing is promoted, because the field metadata the proof reads can be incomplete there.
+	/// In an application published trimmed but not ahead-of-time compiled the proof runs and is sound: the
+	/// trimmer removes only fields that no code reads or writes, and such a field cannot hold state.
 	/// </para>
 	/// </remarks>
 	/// <value>
-	/// <see langword="false"/> by default for safety. Set to <see langword="true"/> to enable auto-promotion.
+	/// <see langword="false"/> by default: a handler gets the lifetime it was registered with. Set to
+	/// <see langword="true"/> to opt in.
 	/// </value>
 	public bool AutoPromoteStatelessHandlersToSingleton { get; set; }
 }

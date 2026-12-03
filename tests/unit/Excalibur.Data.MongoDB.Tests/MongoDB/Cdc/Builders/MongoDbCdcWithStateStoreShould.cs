@@ -7,8 +7,8 @@ using Excalibur.Cdc.MongoDB;
 namespace Excalibur.Data.Tests.MongoDB.Cdc.Builders;
 
 /// <summary>
-/// Unit tests for <see cref="IMongoDbCdcBuilder.WithStateStore"/> and
-/// <see cref="IMongoDbCdcBuilder.BindConfiguration"/> methods.
+/// Unit tests for <see cref="MongoDbCdcBuilder.WithStateStore"/> and
+/// <see cref="MongoDbCdcBuilder.BindConfiguration"/> methods.
 /// Validates the unified WithStateStore(Action&lt;ICdcStateStoreBuilder&gt;) pattern.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]

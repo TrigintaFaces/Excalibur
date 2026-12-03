@@ -23,9 +23,11 @@ Demonstrates tenant-aware event sourcing using Excalibur's sharding primitives:
 
 - `ITenantShardMap` -- resolves `tenantId -> ShardInfo`
 - `ShardInfo` -- per-shard connection string, schema, region
-- `.EnableTenantSharding(opts => ...)` -- scoped decorator for `IEventStore`
+- `AddInMemoryTenantShardMap(...)` -- immutable ordinal tenant and shard mappings
+- `.EnableTenantSharding(opts => ...)` -- singleton router with scoped and keyed default aliases
 - `.UseSqlServerTenantEventStore()` -- SQL Server resolver that materializes
   a shard-specific event store per tenant
+- `AddMultiTenancy(options => options.Strategy = TenantIsolationStrategy.Sharding)` -- enables required-tenant validation after the stores are registered, and refuses to start if any store holding tenant rows does not route by shard
 - `AddTenantContext()` + `TenantContextHolder.BeginScope(...)` middleware --
   establishes the per-request ambient tenant (read via `ITenantContext`) from the
   `X-Tenant-Id` HTTP header (plug in a JWT claim / subdomain / gRPC metadata
@@ -42,7 +44,7 @@ curl -X POST http://localhost:5000/orders \
   -d '{"total": 125.50}'
 ```
 
-Logs show `shard-per-operation: tenant-acme -> shard-us-1 (us-east-1)`.
+The handler logs the order, tenant and selected shard before saving; a log line alone does not prove the append committed.
 
 ## Isolation models (and when to pick each)
 
@@ -52,8 +54,14 @@ Logs show `shard-per-operation: tenant-acme -> shard-us-1 (us-east-1)`.
 | **Schema per tenant** | Same DB, different schema names | Single DB to run, still gives per-tenant tables | Mixing tenants in one DB breaks regulatory boundaries in EU-resident scenarios |
 | **Row-level (shared schema)** | Single schema, `TenantId` discriminator column | Lowest infra cost, easy analytics across tenants | Weakest isolation; every query must filter on `TenantId`; noisy-neighbor risk |
 
-The sample uses **database per tenant** via the shard map: `shard-eu-1` and
-`shard-us-1` map to separate SQL Server databases.
+The sample uses **database per shard**: `shard-eu-1` and `shard-us-1` map to separate SQL Server databases. `tenant-acme` and `tenant-globex` share the US database and remain separate tenant partitions. `tenant-contoso`, `Tenant-acme`, and `tenant-acme ` (with a trailing space) map to the EU shard. Case and trailing spaces are significant; these names are not aliases.
+
+**Every store that holds tenant rows must live in the tenant's shard.** Today only the event store routes by
+shard, so this sample registers no shared SQL Server provider and no snapshots, outbox or inbox. A shared
+snapshot store, for example, would write every EU tenant's snapshots into the US shard's database. With the
+sharding strategy, `AddMultiTenancy` refuses to start while such a store is registered and names it. To use
+schema-per-tenant instead, point both shards at one connection string and give each its own `SchemaName`;
+see [Tenant Data Sharding](../../../docs-site/docs/event-sourcing/tenant-sharding.md#database-per-tenant-and-schema-per-tenant).
 
 ## Architecture
 
@@ -64,7 +72,7 @@ The sample uses **database per tenant** via the shard map: `shard-eu-1` and
   ITenantContext (established per request from JWT / header / subdomain via BeginScope)
       |
       v
-  TenantRoutingEventStore (scoped IEventStore decorator)
+  TenantRoutingEventStore (shared router through scoped/keyed aliases)
       |
       v
   ITenantShardMap.GetShardInfo(tenantId) --> ShardInfo
@@ -81,30 +89,33 @@ The sample uses **database per tenant** via the shard map: `shard-eu-1` and
 Shards and tenant mappings are declared at startup in `Program.cs`:
 
 ```csharp
-var shards = new Dictionary<string, ShardInfo>
+var shards = new Dictionary<string, ShardInfo>(StringComparer.Ordinal)
 {
     ["shard-eu-1"] = new(ShardId: "shard-eu-1",
         ConnectionString: "Server=...;Database=EventStore_EU;...",
-        Region: "eu-west-1"),
+        SchemaName: "dbo", Region: "eu-west-1"),
     ["shard-us-1"] = new(ShardId: "shard-us-1",
         ConnectionString: "Server=...;Database=EventStore_US;...",
-        Region: "us-east-1")
+        SchemaName: "dbo", Region: "us-east-1")
 };
 
-var tenantToShardId = new Dictionary<string, string>
+var tenantToShardId = new Dictionary<string, string>(StringComparer.Ordinal)
 {
     ["tenant-acme"]    = "shard-us-1",
     ["tenant-contoso"] = "shard-eu-1",
 };
 ```
 
-Production deployments typically bind this from `appsettings.json` or fetch it
-from a control-plane service. See `appsettings.json` for the shape.
+Register these inputs with `builder.Services.AddInMemoryTenantShardMap(shards, tenantToShardId)`. The public map copies both dictionaries at registration. The sample intentionally configures no default shard: unmapped tenants fail, including differently cased names that are not explicitly registered.
+
+Only the two connection strings are read from configuration: `ConnectionStrings:TenantEu` and `ConnectionStrings:TenantUs`. Override them with environment variables `ConnectionStrings__TenantEu` and `ConnectionStrings__TenantUs`. Tenant mappings remain explicit in `Program.cs`; changing configuration does not add tenant mappings. Each shard declares `SchemaName`, including `dbo`.
 
 ## Run the sample
 
+Provision both databases using the SQL Server provider script `001_CreateEventStoreSchema.sql` before sending commands. The sample does not provision databases at runtime. Configure the two connection strings, then run from this sample directory:
+
 ```bash
-dotnet run
+dotnet run --no-launch-profile --urls http://localhost:5000
 
 # List all shards
 curl http://localhost:5000/shards
@@ -113,6 +124,16 @@ curl http://localhost:5000/shards
 curl http://localhost:5000/shards/tenant-acme
 curl http://localhost:5000/shards/tenant-contoso
 ```
+
+## Verification and scope
+
+The integration test `MultiTenantSampleShould` builds and starts this actual web application against two isolated SQL Server databases. It sends orders for the configured tenants, independently inspects both physical event tables, verifies audit tenant identity, and checks unknown and missing-tenant requests cannot add rows. Run it from the repository root:
+
+```bash
+dotnet test tests/integration/Excalibur.Integration.Tests/Excalibur.Integration.Tests.csproj -c Release -p:BuildExamplesAndTests=true --filter FullyQualifiedName~MultiTenantSampleShould
+```
+
+The `X-Tenant-Id` header is demonstration input, not authentication. The sample audit endpoint shows a combined in-memory audit trail and is not an authorized production audit API. HTTP may normalize header whitespace; `/shards/tenant-acme%20` demonstrates the padded map identity without claiming that an HTTP header preserves trailing spaces. This managed web sample does not certify SQL Server NativeAOT deployment; validate the actual native application and provider dependencies separately.
 
 ## Per-tenant projections
 

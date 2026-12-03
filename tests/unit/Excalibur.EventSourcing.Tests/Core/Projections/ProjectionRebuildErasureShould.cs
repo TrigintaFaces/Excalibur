@@ -56,8 +56,8 @@ public sealed class ProjectionRebuildErasureShould
 			{
 				var call = Interlocked.Increment(ref readCount);
 				return call == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { erasedSubjectEvent, survivingSubjectEvent })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { erasedSubjectEvent, survivingSubjectEvent }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		var eventSerializer = A.Fake<IEventSerializer>();
@@ -87,7 +87,7 @@ public sealed class ProjectionRebuildErasureShould
 		var service = new ProjectionRebuildService(
 			serviceProvider,
 			eventSerializer,
-			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true,
+			Microsoft.Extensions.Options.Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true,
 				BatchSize = 500,
 				BatchDelay = TimeSpan.Zero,
 			}),

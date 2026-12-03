@@ -5,24 +5,15 @@
 namespace Excalibur.Compliance.KeyRotation;
 
 /// <summary>
-/// Distributed lock configuration for key rotation operations.
+/// Time bounds for key rotation operations.
 /// </summary>
+/// <remarks>
+/// Automatic rotation is serialised within one process only. It takes no lock that another instance
+/// can see, so a deployment that runs the rotation service on more than one instance must arrange for
+/// a single instance to run it, for example by leader election or by enabling it on one instance.
+/// </remarks>
 public sealed class KeyRotationLockOptions
 {
-	/// <summary>
-	/// Gets or sets a value indicating whether to skip keys that are already being rotated by another instance.
-	/// </summary>
-	/// <remarks>
-	/// This is important for distributed deployments where multiple instances
-	/// may be running the rotation service.
-	/// </remarks>
-	public bool SkipLockedKeys { get; set; } = true;
-
-	/// <summary>
-	/// Gets or sets the duration to hold a rotation lock on a key.
-	/// </summary>
-	public TimeSpan LockDuration { get; set; } = TimeSpan.FromMinutes(10);
-
 	/// <summary>
 	/// Gets or sets the timeout for individual rotation operations.
 	/// </summary>

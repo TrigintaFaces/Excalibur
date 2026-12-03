@@ -38,22 +38,25 @@ services.AddExcalibur(excalibur =>
     excalibur
         .AddEventSourcing(es =>
         {
-            es.UseSqlServer(sql =>
-            {
-                sql.ConnectionString(builder.Configuration.GetConnectionString("EventStore")!);
-                sql.BindConfiguration("EventSourcing:Sql");
-            });
+            es.UseSqlServer(sql => sql.BindConfiguration("EventSourcing:Sql"));
         })
         .AddOutbox(outbox =>
         {
-            outbox.UseSqlServer(sql =>
-            {
-                sql.ConnectionString(builder.Configuration.GetConnectionString("EventStore")!);
-                sql.BindConfiguration("Outbox:Sql");
-            });
+            outbox.UseSqlServer(sql => sql.BindConfiguration("Outbox:Sql"));
         });
 });
+
+var connectionString = builder.Configuration.GetConnectionString("EventStore")!;
+services.Configure<SqlServerEventSourcingOptions>(options => options.ConnectionString = connectionString);
+services.Configure<SqlServerOutboxOptions>(options => options.ConnectionString = connectionString);
 ```
+
+`ConnectionString()`, `ConnectionStringName()`, `ConnectionFactory()` and `BindConfiguration()` each select
+where the connection comes from, and the last one called wins. `BindConfiguration` reads the connection
+string from the bound section, so calling `ConnectionString()` beside it leaves one of the two without
+effect: the host is refused at start-up with "No connection configured" when the section has no
+`ConnectionString` key. Either put `ConnectionString` in the bound section, or set it on the options as
+above.
 
 ## Configuration precedence (.NET default)
 

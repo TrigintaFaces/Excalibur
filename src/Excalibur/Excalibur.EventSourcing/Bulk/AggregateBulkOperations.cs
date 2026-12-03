@@ -52,8 +52,17 @@ public sealed class AggregateBulkOperations<TAggregate, TKey> : IAggregateBulkOp
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 
-			var aggregate = await _repository.GetByIdAsync(id, cancellationToken)
-				.ConfigureAwait(false);
+			TAggregate? aggregate;
+			try
+			{
+				aggregate = await _repository.GetByIdAsync(id, cancellationToken).ConfigureAwait(false);
+			}
+			catch (ErasedStreamException)
+			{
+				// Omitted like an identifier with no stream. Propagating would abort the whole load with an
+				// exception that, by design, cannot say which identifier it was.
+				continue;
+			}
 
 			if (aggregate is not null)
 			{

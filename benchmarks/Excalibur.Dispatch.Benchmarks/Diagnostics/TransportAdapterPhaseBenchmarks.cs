@@ -196,10 +196,10 @@ public class TransportAdapterPhaseBenchmarks
 
 	private sealed class TransportBenchmarkCommandHandler : IActionHandler<TransportBenchmarkCommand>
 	{
-		public Task HandleAsync(TransportBenchmarkCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(TransportBenchmarkCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = action.Payload.Length;
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

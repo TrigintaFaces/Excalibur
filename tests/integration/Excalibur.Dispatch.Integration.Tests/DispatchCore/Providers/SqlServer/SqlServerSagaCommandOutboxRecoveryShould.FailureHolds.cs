@@ -245,12 +245,23 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould
             var claim = (await store.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, 1, token)).Single();
             RequireHeld(await facet.TryHoldFailureAsync(FailureObservation(claim), claim, Guid.NewGuid(), token));
         }
+        // A held row owned by the trailing-space sibling of this tenant, in the SAME saga partition, is the case the
+        // page must exclude (SQL Server pads on '=' unless the length term holds). That tenant is refused at every
+        // door now, so its row is held under a staging tenant and then planted with the raw client.
         var otherTenant = TenantDefaults.DefaultTenantId + " ";
-        var foreign = new SqlServerSagaTimeoutStore(harness.Connection, NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant(otherTenant));
+        var staging = "staging-" + Guid.NewGuid().ToString("N");
+        await Should.ThrowAsync<ArgumentException>(async () => await new SqlServerSagaTimeoutStore(harness.Connection,
+            NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant(otherTenant)).ScheduleTimeoutAsync(FailureTimeout("refused"), token));
+        var foreign = new SqlServerSagaTimeoutStore(harness.Connection, NullLogger<SqlServerSagaTimeoutStore>.Instance, new ReceiverTenant(staging));
         await foreign.ScheduleTimeoutAsync(FailureTimeout("foreign-page"), token);
         var foreignClaim = (await foreign.ClaimDueTimeoutsAsync(DateTimeOffset.UtcNow, 1, token)).Single();
         RequireHeld(await FailureFacet(foreign).TryHoldFailureAsync(FailureObservation(foreignClaim), foreignClaim, Guid.NewGuid(), token));
         (await facet.TryHoldFailureAsync(FailureObservation(foreignClaim), foreignClaim, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
+        // Asserted before the plant, so the owner itself is the caller and only the altered saga id can reject it.
+        var alteredOriginal = foreignClaim with { Timeout = foreignClaim.Timeout with { SagaId = "different-original-saga" } };
+        (await FailureFacet(foreign).TryHoldFailureAsync(FailureObservation(alteredOriginal), alteredOriginal, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
+        (await PlantTenantAsync(harness, staging, otherTenant, token)).ShouldBeGreaterThanOrEqualTo(1);
+        (await CountExactTenantAsync(harness, "dbo.SagaTimeouts", otherTenant, "foreign-page", token)).ShouldBe(1);
         var page = await facet.GetHeldFailuresAsync(TenantDefaults.DefaultTenantId, "ordinary-failure", 2, null, token);
         page.Items.Select(row => row.Timeout.TimeoutId).ShouldBe(new[] { "page-a", "page-b" });
         page.NextCursor.ShouldNotBeNull();
@@ -258,8 +269,6 @@ public sealed partial class SqlServerSagaCommandOutboxRecoveryShould
         last.Items.Single().Timeout.TimeoutId.ShouldBe("page-c"); last.NextCursor.ShouldBeNull();
         await Should.ThrowAsync<ArgumentException>(async () => await facet.GetHeldFailuresAsync(TenantDefaults.DefaultTenantId, null, 2, page.NextCursor, token));
         await Should.ThrowAsync<InvalidOperationException>(async () => await facet.GetHeldFailuresAsync(otherTenant, null, 2, null, token));
-        var alteredOriginal = foreignClaim with { Timeout = foreignClaim.Timeout with { SagaId = "different-original-saga" } };
-        (await FailureFacet(foreign).TryHoldFailureAsync(FailureObservation(alteredOriginal), alteredOriginal, Guid.NewGuid(), token)).Outcome.ShouldBe(SagaTimeoutHoldOutcome.Rejected);
     });
 
     [Fact]

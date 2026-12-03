@@ -38,6 +38,11 @@ internal sealed class InMemoryOutboxOptionsValidator(
 			return ValidateOptionsResult.Fail("InMemoryOutboxOptions cannot be null.");
 		}
 
+        if (options.MaxPreparedSubmissions < 1)
+        {
+            return ValidateOptionsResult.Fail("InMemoryOutboxOptions.MaxPreparedSubmissions must be positive.");
+        }
+
 		if (options.MaxMessages < 0)
 		{
 			return ValidateOptionsResult.Fail(

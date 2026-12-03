@@ -80,6 +80,31 @@ await securityEventLogger.LogSecurityEventAsync(
     context);
 ```
 
+### Verifying the Audit Trail
+
+The sample registers the hash-chained audit store, writes three records, and verifies them. The window
+it asks for ends at the present instant; the result states which records were actually examined, and
+that is what belongs in a report:
+
+```csharp
+var now = DateTimeOffset.UtcNow;
+var verification = await auditStore.VerifyChainIntegrityAsync(now.AddDays(-1), now, CancellationToken.None);
+
+if (verification.Outcome == AuditIntegrityOutcome.Verified)
+{
+    logger.LogInformation(
+        "Verified {Count} records: positions {First} to {Last}, as committed before {AsOf:O}.",
+        verification.EventsVerified,
+        verification.FirstSequenceNumber,
+        verification.LastSequenceNumber,
+        verification.CoveredAsOf);
+}
+```
+
+`NoEventsInScope` is not a pass, and `ViolationsDetected` names the record. Records written after
+`CoveredAsOf` belong to the next verification. The signing key comes from an `IAuditSigningKeyProvider`;
+the sample's lives only as long as the process, and a real one reads a secret manager.
+
 ### User Identity Capture
 
 Track user context for all operations:

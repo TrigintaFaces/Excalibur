@@ -90,14 +90,14 @@ public sealed class PostgresGlobalStreamPositionShould
 		var all = await query.ReadAllAsync(GlobalStreamPosition.Start, 3, CancellationToken.None);
 		all.Count.ShouldBe(3);
 		all.Select(row => row.GlobalPosition).ShouldBe([first, second, third]);
-		all.ShouldAllBe(row => row.Timestamp == timestamp && row.Timestamp.Offset == TimeSpan.Zero);
-		all[0].EventData.ShouldNotBeNull();
-		all[0].Metadata.ShouldBe(new byte[] { 1, 2 });
-		all[1].EventData.ShouldBeNull();
-		all[1].ArchivedAt.ShouldBe(timestamp);
-		all[1].Metadata.ShouldBeNull();
-		all[2].EventData.ShouldBeNull();
-		all[2].ArchivedAt.ShouldBeNull();
+		all.ShouldAllBe(row => row.Event.Timestamp == timestamp && row.Event.Timestamp.Offset == TimeSpan.Zero);
+		all[0].Event.EventData.ShouldNotBeNull();
+		all[0].Event.Metadata.ShouldBe(new byte[] { 1, 2 });
+		all[1].Event.EventData.ShouldBeNull();
+		all[1].Event.ArchivedAt.ShouldBe(timestamp);
+		all[1].Event.Metadata.ShouldBeNull();
+		all[2].Event.EventData.ShouldBeNull();
+		all[2].Event.ArchivedAt.ShouldBeNull();
 		var page = await query.ReadAllAsync(new GlobalStreamPosition(first, timestamp), 1, CancellationToken.None);
 		page.Single().GlobalPosition.ShouldBe(second);
 		var filtered = await query.ReadByEventTypeAsync("LiveOrErased", new GlobalStreamPosition(first, timestamp), 1, CancellationToken.None);
@@ -145,11 +145,11 @@ public sealed class PostgresGlobalStreamPositionShould
 		await using var dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
 		var query = Query(dataSource);
 		var all = await query.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None);
-		all.Select(e => e.TenantId).ShouldBe(tenants);
-		all.Select(e => e.AggregateId).Distinct().ShouldBe([sharedId]);
-		var filtered = await query.ReadByEventTypeAsync(all[0].EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
-		filtered.Select(e => e.TenantId).ShouldBe(tenants);
-		filtered.Select(e => e.EventId).ShouldBe(all.Select(e => e.EventId));
+		all.Select(e => e.Event.TenantId).ShouldBe(tenants);
+		all.Select(e => e.Event.AggregateId).Distinct().ShouldBe([sharedId]);
+		var filtered = await query.ReadByEventTypeAsync(all[0].Event.EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
+		filtered.Select(e => e.Event.TenantId).ShouldBe(tenants);
+		filtered.Select(e => e.Event.EventId).ShouldBe(all.Select(e => e.Event.EventId));
 
 		// A separate legacy projection exercises nullable provenance without weakening shipped DDL.
 		await using var legacy = new NpgsqlCommand("""
@@ -168,9 +168,9 @@ public sealed class PostgresGlobalStreamPositionShould
 				EventStoreTable = "legacy_tenant_events",
 			}));
 			var legacyAll = await legacyQuery.ReadAllAsync(GlobalStreamPosition.Start, 100, CancellationToken.None);
-			legacyAll.Select(e => e.TenantId).ShouldBe(tenants);
-			var legacyFiltered = await legacyQuery.ReadByEventTypeAsync(all[0].EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
-			legacyFiltered.Select(e => e.TenantId).ShouldBe(tenants);
+			legacyAll.Select(e => e.Event.TenantId).ShouldBe(tenants);
+			var legacyFiltered = await legacyQuery.ReadByEventTypeAsync(all[0].Event.EventType, GlobalStreamPosition.Start, 100, CancellationToken.None);
+			legacyFiltered.Select(e => e.Event.TenantId).ShouldBe(tenants);
 		}
 		finally
 		{
@@ -240,8 +240,8 @@ public sealed class PostgresGlobalStreamPositionShould
 
 		// The row mapping is aliased rather than conventional, so assert a non-position column actually
 		// arrived: a mis-aliased SELECT would still produce the right count and order.
-		events[0].AggregateType.ShouldBe(AggregateType, "the aliased columns must map onto StoredEvent");
-		events[0].EventData.ShouldNotBeNull();
+		events[0].Event.AggregateType.ShouldBe(AggregateType, "the aliased columns must map onto StoredEvent");
+		events[0].Event.EventData.ShouldNotBeNull();
 
 		var head = await Query(dataSource).GetHeadPositionAsync(CancellationToken.None).ConfigureAwait(false);
 		head.ShouldBe(p3, "the head is the highest committed position");

@@ -42,10 +42,6 @@ public static class InboxBuilderFirestoreExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IInboxBuilder UseFirestore(
 		this IInboxBuilder builder,
 		Action<IFirestoreInboxBuilder> configure)
@@ -65,10 +61,6 @@ public static class InboxBuilderFirestoreExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IInboxBuilder builder,
 		FirestoreInboxBuilder firestoreBuilder,

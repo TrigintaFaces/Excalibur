@@ -6,6 +6,7 @@
 using System.Text;
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Serialization;
 
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing.Implementation;
@@ -24,19 +25,11 @@ using AppendResult = Excalibur.EventSourcing.AppendResult;
 namespace Excalibur.EventSourcing.Tests.Implementation;
 
 /// <summary>
-/// Author≠impl regression lock for <c>jv85yi</c> (§2): the outbox payload MUST be produced through the
-/// injected <see cref="IEventSerializer"/> (the single serialization seam), NOT a raw
-/// <c>JsonSerializer</c> call with default PascalCase — which produced a third, divergent wire variant.
+/// Outbox messages use the framed messaging codec independently of persistence encoding.
 /// </summary>
-/// <remarks>
-/// Seam: <c>EventSourcedRepository.CreateOutboundMessage</c> sets
-/// <c>Payload = _eventSerializer.SerializeEvent(@event)</c>. This lock injects a serializer that returns a
-/// distinctive SENTINEL byte sequence and asserts the staged <see cref="OutboundMessage.Payload"/> equals
-/// it byte-for-byte — proving the injected serializer produced the payload. NON-VACUOUS: the pre-fix raw
-/// <c>JsonSerializer.SerializeToUtf8Bytes(@event)</c> would emit JSON bytes (never the sentinel) → RED.
-/// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "EventSourcing")]
+[Trait("Pattern", "Serialization")]
 public sealed class EventSourcedRepositoryOutboxSerializerShould
 {
 	[MessageName("Test.Es.OutboxSerializerIntegrationEvent")]
@@ -45,6 +38,7 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
+	[MessageName("OutboxSerializerAggregate")]
 	internal sealed class OutboxSerializerAggregate : AggregateRoot
 	{
 		public OutboxSerializerAggregate() { }
@@ -61,16 +55,18 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 	}
 
 	[Fact]
-	public async Task StageOutboxPayloadViaInjectedEventSerializerNotRawJson()
+	public async Task StageOutboxPayloadViaConcreteMessagingCodec()
 	{
 		// Arrange
 		var aggregate = new OutboxSerializerAggregate("agg-jv85yi");
 		aggregate.DoWork("order-placed");
 
 		// A distinctive payload only the INJECTED serializer could have produced (never valid JSON of the event).
-		var sentinel = Encoding.UTF8.GetBytes("INJECTED-EVENT-SERIALIZER-SENTINEL");
+		var sentinel = Encoding.UTF8.GetBytes("FRAMED-MESSAGING-SENTINEL");
 		var serializer = A.Fake<IEventSerializer>();
-		_ = A.CallTo(() => serializer.SerializeEvent(A<IDomainEvent>._)).Returns(sentinel);
+		var payloadSerializer = A.Fake<IPayloadSerializer>();
+		_ = A.CallTo(() => serializer.SerializeEvent(A<IDomainEvent>._)).Returns([99]);
+		_ = A.CallTo(() => payloadSerializer.SerializeObject(A<object>._, typeof(OutboxIntegrationEvent))).Returns(sentinel);
 
 		OutboundMessage? staged = null;
 		var outboxStore = A.Fake<IOutboxStore>();
@@ -79,7 +75,7 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 
 		var eventStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repository = new EventSourcedRepository<OutboxSerializerAggregate>(
@@ -87,7 +83,7 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 			serializer,
 			id => new OutboxSerializerAggregate(id),
 			Options.Create(new EventSourcedRepositoryOptions { OutboxStagingStrategy = OutboxStagingStrategy.EventuallyConsistent }),
-			outboxStore: outboxStore);
+			outboxStore: PreparedOutboxTestBoundary.Wrap(outboxStore), outboxPayloadSerializer: payloadSerializer, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None).ConfigureAwait(false);
@@ -95,7 +91,9 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 		// Assert — the staged outbox payload was produced by the injected serializer (RED on raw JsonSerializer).
 		staged.ShouldNotBeNull("the integration event must be staged to the outbox");
 		staged!.Payload.ShouldBe(sentinel,
-			"outbox payload must be produced via the injected IEventSerializer, not a raw JsonSerializer default variant");
-		_ = A.CallTo(() => serializer.SerializeEvent(A<IDomainEvent>._)).MustHaveHappened();
+			"outbox payload must use the concrete framed messaging codec, independently of persistence");
+		_ = A.CallTo(() => payloadSerializer.SerializeObject(A<object>._, typeof(OutboxIntegrationEvent))).MustHaveHappenedOnceExactly();
+		// Exactly once: for the event-store payload the repository encodes, and never for the outbox payload.
+		A.CallTo(() => serializer.SerializeEvent(A<IDomainEvent>._)).MustHaveHappenedOnceExactly();
 	}
 }

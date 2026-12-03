@@ -13,27 +13,27 @@ public sealed class ElasticsearchMetricsShould : IDisposable
 
 	public ElasticsearchMetricsShould()
 	{
-		_sut = new ElasticsearchMetrics();
+		_sut = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	[Fact]
 	public void CreateWithDefaultParameters()
 	{
-		using var metrics = new ElasticsearchMetrics();
+		using var metrics = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 		metrics.ShouldNotBeNull();
 	}
 
 	[Fact]
 	public void CreateWithCustomMeterName()
 	{
-		using var metrics = new ElasticsearchMetrics("custom.meter", "1.0.0");
+		using var metrics = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), "custom.meter", "1.0.0");
 		metrics.ShouldNotBeNull();
 	}
 
 	[Fact]
 	public void CreateWithCustomHistogramBuckets()
 	{
-		using var metrics = new ElasticsearchMetrics(durationHistogramBuckets: [1, 5, 10, 50, 100, 500]);
+		using var metrics = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), durationHistogramBuckets: [1, 5, 10, 50, 100, 500]);
 		metrics.ShouldNotBeNull();
 	}
 

@@ -90,6 +90,9 @@
   <data name="AesGcmEncryptionProvider_KeyStatusNotAllowedForDecryption" xml:space="preserve">
     <value>Key status '{0}' does not allow decryption.</value>
   </data>
+  <data name="AesGcmEncryptionProvider_KeyHandleSubstituted" xml:space="preserve">
+    <value>The key-management provider returned key handle '{0}' for a request for '{1}'. The handle an envelope records must be the one that was requested, because erasure derives the key to destroy from the requested handle while a later read looks up the recorded one; if they differ, the key is destroyed and the read reports the data as not erased, permanently. Return metadata for the requested handle, or fail the request.</value>
+  </data>
   <data name="AesGcmEncryptionProvider_KeyStatusNotAllowedForEncryption" xml:space="preserve">
     <value>Key status '{0}' does not allow encryption.</value>
   </data>
@@ -299,12 +302,6 @@
   </data>
   <data name="ErasureService_RequestedByRequired" xml:space="preserve">
     <value>RequestedBy is required</value>
-  </data>
-  <data name="ErasureService_TenantIdRequiredForScope" xml:space="preserve">
-    <value>TenantId is required for Tenant scope</value>
-  </data>
-  <data name="ErasureService_DataCategoriesRequired" xml:space="preserve">
-    <value>DataCategories must be specified for Selective scope</value>
   </data>
   <data name="MultiRegionKeyProvider_AlreadyInFailoverMode" xml:space="preserve">
     <value>Already in failover mode. Use FailbackToPrimaryAsync to return to primary.</value>

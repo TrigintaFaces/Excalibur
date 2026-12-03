@@ -4,6 +4,7 @@
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Delivery.Pipeline;
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Options.Configuration;
 
 namespace Excalibur.Dispatch.Tests.Delivery;
 
@@ -55,8 +56,8 @@ public sealed class StreamingPipelineBypassGuardShould
 		var guard = new StreamingPipelineBypassGuard(provider);
 
 		// Multiple streaming entry points call WarnIfBypassed; the warning must fire once per dispatcher.
-		guard.WarnIfBypassed("DispatchStreamAsync");
-		guard.WarnIfBypassed("DispatchWithProgressAsync");
+		guard.CheckBypass("DispatchStreamAsync");
+		guard.CheckBypass("DispatchWithProgressAsync");
 
 		loggerFactory.CountOf(DeliveryEventId.StreamingPipelineMiddlewareBypassed).ShouldBe(1);
 	}
@@ -72,7 +73,7 @@ public sealed class StreamingPipelineBypassGuardShould
 		var guard = new StreamingPipelineBypassGuard(provider);
 
 		guard.BypassedMiddleware.ShouldBeEmpty();
-		guard.WarnIfBypassed("DispatchStreamAsync");
+		guard.CheckBypass("DispatchStreamAsync");
 		loggerFactory.CountOf(DeliveryEventId.StreamingPipelineMiddlewareBypassed).ShouldBe(0);
 	}
 
@@ -103,6 +104,48 @@ public sealed class StreamingPipelineBypassGuardShould
 		guard.BypassedMiddleware.ShouldNotContain(nameof(ThrowingMiddleware));
 	}
 
+	[Theory]
+	[InlineData(DispatchMiddlewareStage.Authentication)]
+	[InlineData(DispatchMiddlewareStage.Authorization)]
+	public void RefuseStreaming_WhenSecurityMiddlewareWouldBeBypassed(DispatchMiddlewareStage stage)
+	{
+		// SAFETY. Streaming invokes the handler directly, so an authentication or authorization middleware
+		// registered for documents never runs. Logging that and proceeding is failing open.
+		using var provider = BuildProvider(
+			CreateStrategy(), new RecordingLoggerFactory(), new StagedMiddleware(stage));
+
+		var guard = new StreamingPipelineBypassGuard(provider);
+
+		var error = Should.Throw<InvalidOperationException>(() => guard.CheckBypass("DispatchStreamAsync"));
+		error.Message.ShouldContain(nameof(StagedMiddleware));
+		error.Message.ShouldContain(nameof(DispatchFeatureOptions.AllowStreamingWithoutPipelineSecurity));
+	}
+
+	[Fact]
+	public void AllowStreaming_WhenTheConsumerOptsOutOfPipelineSecurity()
+	{
+		// LIVENESS. A consumer who authorizes inside the streaming handler, as the docs describe, opts out.
+		using var provider = BuildProvider(
+			CreateStrategy(), new RecordingLoggerFactory(), allowWithoutSecurity: true,
+			new StagedMiddleware(DispatchMiddlewareStage.Authorization));
+
+		var guard = new StreamingPipelineBypassGuard(provider);
+
+		Should.NotThrow(() => guard.CheckBypass("DispatchStreamAsync"));
+	}
+
+	[Fact]
+	public void AllowStreaming_WhenOnlyNonSecurityMiddlewareIsBypassed()
+	{
+		// LIVENESS. Bypassed logging or metrics is reported, not refused.
+		using var provider = BuildProvider(
+			CreateStrategy(), new RecordingLoggerFactory(), new StagedMiddleware(DispatchMiddlewareStage.Logging));
+
+		var guard = new StreamingPipelineBypassGuard(provider);
+
+		Should.NotThrow(() => guard.CheckBypass("DispatchStreamAsync"));
+	}
+
 	// ── Helpers ──
 
 	// The real strategy — applicability resolves from each middleware's ApplicableMessageKinds property,
@@ -112,9 +155,17 @@ public sealed class StreamingPipelineBypassGuardShould
 	private static ServiceProvider BuildProvider(
 		IMiddlewareApplicabilityStrategy? strategy,
 		ILoggerFactory loggerFactory,
+		params IDispatchMiddleware[] middlewares) =>
+		BuildProvider(strategy, loggerFactory, allowWithoutSecurity: false, middlewares);
+
+	private static ServiceProvider BuildProvider(
+		IMiddlewareApplicabilityStrategy? strategy,
+		ILoggerFactory loggerFactory,
+		bool allowWithoutSecurity,
 		params IDispatchMiddleware[] middlewares)
 	{
 		var services = new ServiceCollection();
+		_ = services.Configure<DispatchOptions>(o => o.Features.AllowStreamingWithoutPipelineSecurity = allowWithoutSecurity);
 		services.AddSingleton(loggerFactory);
 		if (strategy is not null)
 		{
@@ -147,9 +198,14 @@ public sealed class StreamingPipelineBypassGuardShould
 			throw new InvalidOperationException("applicability boom");
 	}
 
+	private sealed class StagedMiddleware(DispatchMiddlewareStage stage) : TestMiddlewareBase
+	{
+		public override DispatchMiddlewareStage? Stage => stage;
+	}
+
 	private abstract class TestMiddlewareBase : IDispatchMiddleware
 	{
-		public DispatchMiddlewareStage? Stage => null;
+		public virtual DispatchMiddlewareStage? Stage => null;
 
 		public virtual MessageKinds ApplicableMessageKinds => MessageKinds.All;
 

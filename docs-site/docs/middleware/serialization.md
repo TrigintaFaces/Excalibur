@@ -185,7 +185,10 @@ services.AddDispatch(dispatch =>
 
 ### Transport Encryption
 
-Encryption is handled by the `Excalibur.Security` package, not the serializer:
+The serializer does not encrypt message bodies, and neither does `MessageEncryptionMiddleware`: it refuses
+to send a message that must be encrypted rather than send it in clear. See
+[Message-level encryption](../security/encryption-architecture.md#messageencryptionmiddleware) for what
+it guarantees. Registration:
 
 ```csharp
 services.AddDispatch(dispatch =>
@@ -361,8 +364,11 @@ try
     // 4. Serialize to rented buffer
     var written = serializer.SerializeEvent(domainEvent, buffer);
 
-    // 5. Use the serialized data
-    await eventStore.AppendAsync(buffer.AsSpan(0, written), ct);
+    // 5. Use the serialized data -- an event store takes it as EventData; the buffer must stay
+    //    rented until the append completes
+    var eventData = new EventData(domainEvent.EventId, MessageNameHelper.GetName(domainEvent.GetType()),
+        domainEvent.OccurredAt, buffer.AsMemory(0, written), metadata: null);
+    await eventStore.AppendAsync(aggregateId, aggregateType, [eventData], expectedVersion, ct);
 }
 finally
 {

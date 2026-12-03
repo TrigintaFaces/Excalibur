@@ -29,8 +29,8 @@ namespace Excalibur.EventSourcing.CosmosDb;
 		+ "The type is unavoidable -- every append-failure path in this class must now supply it, there is no "
 		+ "discretionary usage to remove. Refactoring the coupling itself is a separate concern from reporting "
 		+ "the classification a failed append already has to report.")]
-public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudNativeProviderInfo,
-	ICloudNativeEventStoreChangeFeed, ICloudNativeEventStoreInfo, IEventStore, IAsyncDisposable
+public sealed partial class CosmosDbEventStore : IEventStore, ICloudNativeProviderInfo,
+	ICloudNativeEventStoreChangeFeed, IAsyncDisposable
 {
 	/// <summary>
 	/// The leading segment every stream identifier this store writes carries, ahead of the owning tenant.
@@ -60,11 +60,6 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	private readonly CosmosClient _cosmosClient;
 	private readonly IOptions<CosmosDbEventStoreOptions> _options;
 
-	/// <summary>
-	/// Writes event payloads and metadata under the canonical wire contract, through the host's
-	/// source-generated type-info resolver when one was configured.
-	/// </summary>
-	private readonly CosmosDbEventPayloadWriter _payloadWriter;
 	private readonly ILogger<CosmosDbEventStore> _logger;
 	private readonly ITenantContext _tenantContext;
 	private readonly IChangeFeedCheckpointStore? _checkpointStore;
@@ -109,7 +104,11 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
 		_checkpointStore = checkpointStore;
-		_payloadWriter = new CosmosDbEventPayloadWriter(_options.Value.EventTypeInfoResolver);
+		var partitionValidation = CosmosDbEventStoreOptionsValidator.ValidatePartitionKeyPath(_options.Value);
+		if (partitionValidation.Failed)
+		{
+			throw new OptionsValidationException(Options.DefaultName, typeof(CosmosDbEventStoreOptions), partitionValidation.Failures);
+		}
 	}
 
 	/// <summary>
@@ -145,7 +144,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	}
 
 	/// <inheritdoc/>
-	public async Task<CloudEventLoadResult> LoadAsync(
+	internal async Task<CloudEventLoadResult> LoadAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -163,7 +162,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		try
 		{
 			var streamId = BuildStreamId(aggregateType, aggregateId);
-			var query = new QueryDefinition("SELECT * FROM c WHERE c.streamId = @streamId ORDER BY c.version")
+			var query = new QueryDefinition("SELECT * FROM c WHERE c.streamId = @streamId AND c.id != '__excalibur_stream_head_v1__' AND c.id != '__excalibur_store_protocol_v1__' ORDER BY c.version")
 				.WithParameter("@streamId", streamId);
 
 			var events = new List<CloudStoredEvent>();
@@ -219,7 +218,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	}
 
 	/// <inheritdoc/>
-	public async Task<CloudEventLoadResult> LoadFromVersionAsync(
+	internal async Task<CloudEventLoadResult> LoadFromVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -240,7 +239,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		{
 			var streamId = BuildStreamId(aggregateType, aggregateId);
 			var query = new QueryDefinition(
-					"SELECT * FROM c WHERE c.streamId = @streamId AND c.version > @fromVersion ORDER BY c.version")
+					"SELECT * FROM c WHERE c.streamId = @streamId AND c.id != '__excalibur_stream_head_v1__' AND c.id != '__excalibur_store_protocol_v1__' AND c.version > @fromVersion ORDER BY c.version")
 				.WithParameter("@streamId", streamId)
 				.WithParameter("@fromVersion", fromVersion);
 
@@ -294,17 +293,17 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	/// <remarks>
 	/// When transactional batching is enabled, an append commits as a single atomic Cosmos DB
 	/// transactional batch within the stream's partition. Cosmos DB caps a transactional batch at 100
-	/// operations and offers no larger atomic primitive, so an append of <b>more than 100 events</b> is
+	/// operations. One operation updates the stream head, so an append of <b>more than 99 events</b> is
 	/// rejected with <see cref="EventBatchTooLargeException"/> before anything is written, rather than
 	/// committed as a sequence of batches that could leave a torn prefix behind. Callers split the append
-	/// into batches of at most 100 events. There is no opt-out that accepts a larger append: one existed
+	/// into batches of at most 99 events. There is no opt-out that accepts a larger append: one existed
 	/// and was removed, because its only effect was to permit a torn prefix by configuration.
 	/// </remarks>
-	public async Task<CloudAppendResult> AppendAsync(
+	internal async Task<CloudAppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -314,11 +313,18 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		ArgumentNullException.ThrowIfNull(events);
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-
-		var eventList = events.ToList();
-		var correlationId = ExtractCorrelationId(eventList);
-		var messageId = ExtractEventId(eventList);
+		var streamId = BuildStreamId(aggregateType, aggregateId);
+        var eventList = events.ToList();
+        var eventIds = new string[eventList.Count];
+        for (var i = 0; i < eventList.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(eventList[i]);
+            eventIds[i] = eventList[i].EventId;
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(checked(expectedVersion + eventList.Count), MaximumExactVersion);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+		var messageId = ExtractEventId(eventIds);
 		if (eventList.Count == 0)
 		{
 			WriteStoreTelemetry.RecordOperation(
@@ -330,88 +336,35 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 			return CloudAppendResult.CreateSuccess(expectedVersion, 0);
 		}
 
-		// Cosmos DB hard-caps a TransactionalBatch at 100 operations and offers no larger atomic
-		// primitive, so an all-or-nothing append beyond 100 events is impossible on this provider.
+		// This provider's TransactionalBatch path supports at most 99 events per atomic append.
 		// It is REFUSED here, before any write.
 		//
-		// There is deliberately no opt-out. A configuration flag that permits a >100 append by writing
+		// There is deliberately no opt-out. A configuration flag that permits a >99 append by writing
 		// the events one at a time buys throughput with silent, permanent corruption: a failure partway
 		// leaves a prefix with no suffix, and no later read can distinguish that from a stream that was
-		// simply never written further. The caller splits into appends of at most 100 events instead,
+		// simply never written further. The caller splits into appends of at most 99 events instead,
 		// and the exception below carries both numbers so that split is mechanical rather than guesswork.
-		if (eventList.Count > MaxTransactionalBatchOperations)
+		if (eventList.Count > MaximumAppendEvents)
 		{
 			throw new EventBatchTooLargeException(
 				nameof(events),
 				eventList.Count,
-				MaxTransactionalBatchOperations,
-				$"Cosmos DB atomic append is limited to {MaxTransactionalBatchOperations} events per call; split the batch into appends of at most {MaxTransactionalBatchOperations} events.");
+				MaximumAppendEvents,
+				$"Cosmos DB atomic append is limited to {MaximumAppendEvents} events per call; split the batch into appends of at most {MaximumAppendEvents} events.");
 		}
 
 		using var activity = EventSourcingActivitySource.StartAppendActivity(
 			aggregateId, aggregateType, eventList.Count, expectedVersion);
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
 		LogAppendingEvents(streamId, aggregateType);
 
 		var pk = new Microsoft.Azure.Cosmos.PartitionKey(streamId);
 
 
-		// Declared outside the try because the terminal handler needs it, and a catch cannot see a
-		// variable scoped to the try.
-		var dispatched = false;
 		try
 		{
-			// Contiguity + concurrency pre-check — match the SQL/InMemory contract (currentVersion must equal
-			// expectedVersion). The id-uniqueness guard ('{streamId}:{version}' → 409) rejects a STALE
-			// expectedVersion (collision on an existing version) but NOT a GAP: an expectedVersion beyond the
-			// stream tail targets an unused id, so the write would silently succeed and leave a hole in the
-			// stream. Re-read the tail (MAX(c.version), -1 for an empty stream) and reject a non-contiguous
-			// expectedVersion before writing. The concurrent-writer race is still caught by the 409 catch below.
-			var precheckVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-				.ConfigureAwait(false);
-			if (precheckVersion != expectedVersion)
-			{
-				// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
-				// acknowledgement was lost arrives here FIRST: our own committed write is what moved the version.
-				var precheckCommitted = await ReadCommittedAppendOutcomeAsync(
-					streamId, pk, expectedVersion, eventList, cancellationToken).ConfigureAwait(false);
-
-				if (precheckCommitted is { } precheckLanded)
-				{
-					activity.SetOperationResult(EventSourcingTagValues.Success);
-
-					// RECOGNISED, not written by this call. Reporting plain success here would be true about
-					// the append and silently false about the call: these items are durable, but they are a
-					// prior attempt's, and anything may have happened to them since — an erasure included.
-					return CloudAppendResult.CreateAlreadyCommitted(precheckLanded, 0);
-				}
-
-				LogConcurrencyConflict(streamId, expectedVersion);
-				result = WriteStoreTelemetry.Results.Conflict;
-				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-				return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, precheckVersion, 0);
-			}
-
-			// DISPATCHED THE MOMENT A WRITE IS HANDED TO THE DRIVER. From here on no fault can
-			// establish non-commit: the request may have reached the service and been applied while
-			// its response was lost. The flag is local rather than taken from the commit boundary
-			// because this method is public on ICloudNativeEventStore and cannot carry one.
-			dispatched = true;
-			// A single event is one item write, which is atomic on its own and needs no batch.
-			async Task<CloudAppendResult> PerformAppendWriteAsync(CancellationToken token) =>
-				eventList.Count > 1
-					? await AppendWithTransactionAsync(
-							streamId, aggregateId, aggregateType, partitionKey, eventList, expectedVersion, pk, token)
-						.ConfigureAwait(false)
-					: await AppendSequentiallyAsync(
-							streamId, aggregateId, aggregateType, eventList, expectedVersion, pk, token)
-						.ConfigureAwait(false);
-
-			// Routed through the interceptor so a test can place a fault on either side of a REAL write.
-			var appendResult = AppendWriteInterceptor is { } intercept
-				? await intercept(PerformAppendWriteAsync, cancellationToken).ConfigureAwait(false)
-				: await PerformAppendWriteAsync(cancellationToken).ConfigureAwait(false);
+            var appendResult = await AppendAuthoritativelyAsync(streamId, aggregateId, aggregateType,
+                eventList, eventIds, expectedVersion, pk, cancellationToken).ConfigureAwait(false);
 
 			if (appendResult.Success)
 			{
@@ -420,20 +373,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 			}
 			else if (appendResult.IsConcurrencyConflict)
 			{
-				// A batch reports a lost race by returning, so the same question has to be asked here too.
-				var batchCommitted = await ReadCommittedAppendOutcomeAsync(
-					streamId, pk, expectedVersion, eventList, cancellationToken).ConfigureAwait(false);
 
-				if (batchCommitted is { } batchLanded)
-				{
-					activity.SetOperationResult(EventSourcingTagValues.Success);
-
-					// RECOGNISED, not written by this call — see the pre-check branch above.
-					return CloudAppendResult.CreateAlreadyCommitted(batchLanded, 0);
-				}
-
-				// A batch reports its outcome by returning, not by throwing, so a lost race arrives here
-				// rather than at the conflict handler below. It is the same outcome and is recorded as one.
 				LogConcurrencyConflict(streamId, expectedVersion);
 				result = WriteStoreTelemetry.Results.Conflict;
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
@@ -448,24 +388,19 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		}
 		catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
 		{
-			// Same question as the pre-check, asked after the write attempt instead of before it.
+			// An escaped conflict can follow a committed write whose response was lost.
 			var committed = await ReadCommittedAppendOutcomeAsync(
-				streamId, pk, expectedVersion, eventList, cancellationToken).ConfigureAwait(false);
+				streamId, aggregateId, aggregateType, pk, expectedVersion, eventIds, cancellationToken).ConfigureAwait(false);
 
 			if (committed is { } landed)
 			{
-				activity.SetOperationResult(EventSourcingTagValues.Success);
+				activity.SetOperationResult(landed.Success ? EventSourcingTagValues.Success : EventSourcingTagValues.Failure);
 
 				// RECOGNISED, not written by this call — see the pre-check branch above.
-				return CloudAppendResult.CreateAlreadyCommitted(landed, ex.RequestCharge);
+				return landed;
 			}
 
-			var currentVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-				.ConfigureAwait(false);
-			LogConcurrencyConflict(streamId, expectedVersion);
-			result = WriteStoreTelemetry.Results.Conflict;
-			activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
-			return CloudAppendResult.CreateConcurrencyConflict(expectedVersion, currentVersion, ex.RequestCharge);
+            return CloudAppendResult.CreateUnknown("The rejected append could not be reconciled.", ex.RequestCharge, ClassifyAppendFailure(ex.StatusCode));
 		}
 		// Only a provider fault normalizes to a failure result. Cancellation, and any programming error
 		// (a null reference, a bad argument), propagates untouched: the caller asked to stop, or the code is
@@ -479,23 +414,15 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 				WriteStoreTelemetry.Providers.CosmosDb,
 				"append",
 				messageId,
-				correlationId);
+				correlationId: null);
 			_logger.LogError(ex, "Failed to append events to {AggregateType}/{AggregateId}", aggregateType, aggregateId);
 			activity.RecordException(ex);
 			activity.SetOperationResult(EventSourcingTagValues.Failure);
 
-			// Liskov (MS-01): a transient store fault is REPORTED as a failed result, never propagated as a
-			// raw provider exception — a leaked CosmosException is the substitutability violation. Version
-			// conflicts are already returned above; every other fault returns a failure the caller handles
-			// uniformly across providers.
-			var requestCharge = ex is CosmosException cosmosEx ? cosmosEx.RequestCharge : 0d;
-			// Failed states that nothing was written, and only the un-dispatched case can support that.
-			// This REPLACES the mapping that keyed on our retry classification at the IEventStore
-			// adapter: that was a proxy for a property of the client library which nothing here reads,
-			// and it left a post-commit PERMANENT fault still reporting Failed.
-			return dispatched
-				? CloudAppendResult.CreateUnknown(ex.Message, requestCharge, ClassifyAppendFailure(ex.StatusCode))
-				: CloudAppendResult.CreateFailure(ex.Message, requestCharge, ClassifyAppendFailure(ex.StatusCode));
+            // Admission may already have issued metadata or event writes. An escaped
+            // provider exception cannot prove rollback; explicit rejected-batch outcomes
+            // are returned by admission itself. Cancellation/programming errors propagate.
+            return CloudAppendResult.CreateUnknown(ex.Message, ex.RequestCharge, ClassifyAppendFailure(ex.StatusCode));
 		}
 		finally
 		{
@@ -523,88 +450,68 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 
 		return subscription;
 	}
-	/// <summary>
-	/// Asks whether the items carrying THIS call's event identifiers are already durably present.
-	/// </summary>
-	/// <param name="streamId">The stream being appended to.</param>
-	/// <param name="pk">The stream's partition key.</param>
-	/// <param name="expectedVersion">The version this call expected the stream to be at.</param>
-	/// <param name="eventList">The events this call attempted to write.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The version the batch reached if our own events are present; otherwise <see langword="null"/>.</returns>
-	/// <remarks>
-	/// <para>
-	/// A taken slot, a 409 and a moved version all say the same thing -- somebody wrote here -- and none of
-	/// them says WHO. The two causes need opposite answers: another writer took our version, or we took it
-	/// ourselves and lost the acknowledgement. Both move the stream identically, so classifying from the
-	/// version reports a durably committed append as a concurrency conflict, whose documented remedy is
-	/// reload-and-retry -- which writes the same business event again at the NEXT version, where no
-	/// uniqueness guard can catch it, and every replay then applies it twice.
-	/// </para>
-	/// <para>
-	/// ONE point read settles it. Item ids are deterministic, so the slot after the expected version names
-	/// itself; and a transactional batch commits all-or-nothing, so if our first event is there then all of
-	/// them are and the version reached is arithmetic. THAT ATOMICITY IS LOAD-BEARING FOR CORRECTNESS on
-	/// the batch path. The probe witnesses the LAST event of the batch rather than the first, so it does
-	/// not depend on that atomicity holding: items are written in version order, so the last one present
-	/// implies every earlier one is too.
-	/// </para>
-	/// </remarks>
-	private async Task<long?> ReadCommittedAppendOutcomeAsync(
-		string streamId,
-		Microsoft.Azure.Cosmos.PartitionKey pk,
-		long expectedVersion,
-		IReadOnlyList<IDomainEvent> eventList,
-		CancellationToken cancellationToken)
-	{
-		if (eventList.Count == 0)
-		{
-			return null;
-		}
-
-		// WITNESS THE LAST EVENT, NOT THE FIRST.
-		//
-		// A probe that finds the FIRST event and then reports expectedVersion + count would claim the whole
-		// batch from whatever prefix happened to be present -- success over
-		// a torn stream, which no later read can distinguish from a shorter history.
-		//
-		// Items are written in version order, so the LAST one present implies every earlier one is too.
-		// That witness is sound on the atomic path and on the opt-out path alike, and it needs no knowledge
-		// of which one is configured.
-		var ourLastEventId = eventList[^1].EventId;
-
-		// A blank event id is representable, so the probe is not always available. When it is not, fall back
-		// to reporting the conflict rather than claim a totality we do not have.
-		if (string.IsNullOrWhiteSpace(ourLastEventId))
-		{
-			return null;
-		}
-
-		try
-		{
-			var response = await _container!.ReadItemAsync<EventDocument>(
-				$"{streamId}:{expectedVersion + eventList.Count}",
-				pk,
-				cancellationToken: cancellationToken).ConfigureAwait(false);
-
-			var occupant = response.Resource;
-
-			return occupant is not null
-				&& string.Equals(occupant.EventId, ourLastEventId, StringComparison.Ordinal)
-				? expectedVersion + eventList.Count
-				: null;
-		}
-		catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-		{
-			// Nothing occupies the slot, so nothing of ours landed there.
-			return null;
-		}
-	}
+    /// <summary>Checks every original item; missing or unreadable evidence remains uncertain.</summary>
+    private async Task<CloudAppendResult?> ReadCommittedAppendOutcomeAsync(
+        string streamId, string aggregateId, string aggregateType, Microsoft.Azure.Cosmos.PartitionKey pk,
+        long expectedVersion, string[] eventIds, CancellationToken cancellationToken, double admissionCharge = 0)
+    {
+        if (eventIds.Length == 0 || eventIds.Any(string.IsNullOrWhiteSpace)) { return null; }
+        var items = new (string id, Microsoft.Azure.Cosmos.PartitionKey partitionKey)[eventIds.Length];
+        for (var i = 0; i < items.Length; i++) { items[i] = ($"{streamId}:{expectedVersion + i + 1}", pk); }
+        try
+        {
+            var response = await _container!.ReadManyItemsAsync<EventDocument>(items,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            var rows = response.OrderBy(static row => row.Version).ToArray();
+            if (rows.Length != eventIds.Length)
+            {
+                return CloudAppendResult.CreateUnknown("The complete original append is not visible; reconcile before retrying.",
+                    admissionCharge + response.RequestCharge, ClassifyAppendFailure(HttpStatusCode.NotFound));
+            }
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                if (!string.Equals(row.Id, items[i].id, StringComparison.Ordinal)
+                    || !string.Equals(row.StreamId, streamId, StringComparison.Ordinal)
+                    || !string.Equals(row.AggregateId, aggregateId, StringComparison.Ordinal)
+                    || !string.Equals(row.AggregateType, aggregateType, StringComparison.Ordinal)
+                    || !string.Equals(row.EventId, eventIds[i], StringComparison.Ordinal)
+                    || row.Version != expectedVersion + i + 1
+                    || row.BatchExpectedVersion != expectedVersion || row.BatchEventCount != eventIds.Length)
+                {
+                    return null;
+                }
+            }
+            // ReadMany aggregates responses and may omit a session header. Obtain a token from
+            // a validated point read of the final member before advertising read-your-writes.
+            var last = await _container.ReadItemAsync<EventDocument>(items[^1].id, pk,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            var final = last.Resource;
+            if (final is null || !string.Equals(final.Id, items[^1].id, StringComparison.Ordinal)
+                || !string.Equals(final.StreamId, streamId, StringComparison.Ordinal)
+                || !string.Equals(final.AggregateId, aggregateId, StringComparison.Ordinal)
+                || !string.Equals(final.AggregateType, aggregateType, StringComparison.Ordinal)
+                || !string.Equals(final.EventId, eventIds[^1], StringComparison.Ordinal)
+                || final.Version != expectedVersion + eventIds.Length
+                || final.BatchExpectedVersion != expectedVersion || final.BatchEventCount != eventIds.Length)
+            {
+                return CloudAppendResult.CreateUnknown("The final append witness changed during reconciliation.",
+                    admissionCharge + response.RequestCharge + last.RequestCharge, ClassifyAppendFailure(HttpStatusCode.Conflict));
+            }
+            return CloudAppendResult.CreateAlreadyCommitted(expectedVersion + eventIds.Length,
+                admissionCharge + response.RequestCharge + last.RequestCharge, last.Headers.Session);
+        }
+        catch (CosmosException ex)
+        {
+            return CloudAppendResult.CreateUnknown("The original append witness could not be read: " + ex.Message,
+                admissionCharge + ex.RequestCharge, ClassifyAppendFailure(ex.StatusCode));
+        }
+    }
 
 
 	/// <inheritdoc/>
 
-	public async Task<long> GetCurrentVersionAsync(
+	internal async Task<long> GetCurrentVersionAsync(
 		string aggregateId,
 		string aggregateType,
 		IPartitionKey partitionKey,
@@ -612,36 +519,27 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
-		ArgumentNullException.ThrowIfNull(partitionKey);
-		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(partitionKey);
+        var streamId = BuildStreamId(aggregateType, aggregateId);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        return await GetCurrentVersionForStreamAsync(streamId, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+    }
 
-		var streamId = BuildStreamId(aggregateType, aggregateId);
-		var query = new QueryDefinition(
-				"SELECT VALUE MAX(c.version) FROM c WHERE c.streamId = @streamId")
-			.WithParameter("@streamId", streamId);
-
-		var queryOptions = new QueryRequestOptions { PartitionKey = new Microsoft.Azure.Cosmos.PartitionKey(streamId) };
-
-		using var iterator = _container!.GetItemQueryIterator<long?>(query, requestOptions: queryOptions);
-
-		if (iterator.HasMoreResults)
-		{
-			var response = await iterator.ReadNextAsync(cancellationToken).ConfigureAwait(false);
-			var version = response.FirstOrDefault();
-
-			if (version is null)
-			{
-				// AppendAsync prechecks through here, so guarding this answer also guards the write that
-				// would otherwise start a second, disjoint history at version 0.
-				await EnsureEmptyReadIsTrustworthyAsync(cancellationToken).ConfigureAwait(false);
-			}
-
-			return version ?? -1;
-		}
-
-		await EnsureEmptyReadIsTrustworthyAsync(cancellationToken).ConfigureAwait(false);
-		return -1;
-	}
+    private async Task<long> GetCurrentVersionForStreamAsync(string streamId, string aggregateId, string aggregateType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await _container!.ReadItemAsync<EventDocument>(HeadDocumentId,
+                new Microsoft.Azure.Cosmos.PartitionKey(streamId), cancellationToken: cancellationToken).ConfigureAwait(false);
+            ValidateHead(response.Resource, streamId, aggregateId, aggregateType);
+            return response.Resource.Version;
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            await EnsureEmptyReadIsTrustworthyAsync(cancellationToken).ConfigureAwait(false);
+            return -1;
+        }
+    }
 
 	// IEventStore implementation
 	/// <inheritdoc/>
@@ -677,7 +575,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 	async ValueTask<AppendResult> IEventStore.AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -764,25 +662,23 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		string streamId,
 		string aggregateId,
 		string aggregateType,
-		NamedEvent named,
-		long version)
+		EventData evt,
+		long version, string eventId, long batchExpectedVersion, int batchEventCount)
 	{
-		var (evt, eventTypeName) = named;
-
 		return new EventDocument
 		{
 			Id = $"{streamId}:{version}",
 			StreamId = streamId,
-			EventId = evt.EventId.ToString(),
+			EventId = eventId,
+            BatchExpectedVersion = batchExpectedVersion,
+            BatchEventCount = batchEventCount,
 			AggregateId = aggregateId,
 			AggregateType = aggregateType,
-			EventType = eventTypeName,
+			EventType = evt.EventType,
 			Version = version,
 			Timestamp = evt.OccurredAt,
-#pragma warning disable IL2026, IL3050 // When JSON reflection is disabled, construction requires a consumer resolver; event and metadata serialization use its type information. Reflection fallback supports reflection-enabled hosts.
-			EventData = _payloadWriter.SerializeEvent(evt, aggregateId, aggregateType),
-			Metadata = evt.Metadata != null ? _payloadWriter.SerializeMetadata(evt.Metadata) : null
-#pragma warning restore IL2026, IL3050
+			EventData = EventDataBytes.Of(evt.Data),
+			Metadata = EventDataBytes.Of(evt.Metadata),
 		};
 	}
 
@@ -807,29 +703,13 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		TenantScopedKey.Compose(
 			TenantScope.FromContext(_tenantContext).TenantId, aggregateType, aggregateId);
 
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
+	private static string? ExtractEventId(IEnumerable<string> eventIds)
 	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
+		foreach (var eventId in eventIds)
 		{
-			if (@event.CorrelationId is { } correlationId)
+			if (!string.IsNullOrWhiteSpace(eventId))
 			{
-				return correlationId;
-			}
-		}
-
-		return null;
-	}
-
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
-	{
-		foreach (var @event in events)
-		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
-			{
-				return @event.EventId;
+				return eventId;
 			}
 		}
 
@@ -992,6 +872,7 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 				return;
 			}
 			var database = _cosmosClient.GetDatabase(_options.Value.DatabaseName);
+            var created = false;
 
 			if (_options.Value.CreateContainerIfNotExists)
 			{
@@ -1010,12 +891,14 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 					cancellationToken: cancellationToken).ConfigureAwait(false);
 
 				_container = response.Container;
+                created = response.StatusCode == HttpStatusCode.Created;
 			}
 			else
 			{
 				_container = database.GetContainer(_options.Value.EventsContainerName);
 			}
 
+            await InitializeAdmissionProtocolAsync(created, cancellationToken).ConfigureAwait(false);
 			_initialized = true;
 		}
 		finally
@@ -1024,204 +907,6 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 		}
 	}
 
-	/// <summary>
-	/// Maximum number of operations Cosmos DB permits in a single transactional batch.
-	/// </summary>
-	/// <remarks>
-	/// Cosmos DB hard-caps a <c>TransactionalBatch</c> at 100 operations. An atomic append larger than
-	/// this is refused at the boundary rather than split, because splitting cannot be all-or-nothing.
-	/// </remarks>
-	private const int MaxTransactionalBatchOperations = 100;
-
-	/// <summary>
-	/// Appends events using one or more Cosmos DB transactional batches.
-	/// </summary>
-	/// <remarks>
-	/// The caller guarantees at most <see cref="MaxTransactionalBatchOperations"/> events reach here: the
-	/// append boundary rejects a larger atomic batch, so one <c>TransactionalBatch</c> always covers the
-	/// whole append and it is genuinely all-or-nothing. Each event's deterministic id makes a duplicate
-	/// version a conflict.
-	/// </remarks>
-	private async Task<CloudAppendResult> AppendWithTransactionAsync(
-		string streamId,
-		string aggregateId,
-		string aggregateType,
-		IPartitionKey partitionKey,
-		List<IDomainEvent> events,
-		long expectedVersion,
-		Microsoft.Azure.Cosmos.PartitionKey pk,
-		CancellationToken cancellationToken)
-	{
-		// The version the stream must still be at for this append to be appendable, kept for the failure
-		// classifier below.
-		var requiredVersion = expectedVersion;
-		var version = expectedVersion;
-		var batch = _container!.CreateTransactionalBatch(pk);
-
-		foreach (var named in events.AsNamedEvents())
-		{
-			var evt = named.Event;
-			version++;
-			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, named, version);
-			_ = batch.CreateItem(doc);
-		}
-
-		using var response = await batch.ExecuteAsync(cancellationToken).ConfigureAwait(false);
-		var totalRu = response.RequestCharge;
-
-		if (!response.IsSuccessStatusCode)
-		{
-			return await ClassifyFailedBatchAsync(
-					response, aggregateId, aggregateType, partitionKey, requiredVersion, totalRu, cancellationToken)
-				.ConfigureAwait(false);
-		}
-
-		LogEventsAppended(streamId, events.Count, totalRu);
-		return CloudAppendResult.CreateSuccess(version, totalRu, response.Headers.Session);
-	}
-
-	/// <summary>
-	/// Classifies a transactional batch that did not succeed, as either a lost optimistic-concurrency race
-	/// or a failure on the append's own account.
-	/// </summary>
-	/// <param name="response"> The unsuccessful batch response. </param>
-	/// <param name="aggregateId"> The aggregate whose append failed. </param>
-	/// <param name="aggregateType"> The aggregate type whose append failed. </param>
-	/// <param name="partitionKey"> The partition holding the stream. </param>
-	/// <param name="requiredVersion"> The version the stream had to be at for this batch to be appendable. </param>
-	/// <param name="requestCharge"> The request units consumed by the append so far. </param>
-	/// <param name="cancellationToken"> Cancellation token. </param>
-	/// <returns> A concurrency-conflict result when the race was lost; otherwise a failure result. </returns>
-	/// <remarks>
-	/// <para>
-	/// A batch REPORTS its outcome rather than throwing it. Executing a batch returns a response whose
-	/// status carries the failure, so the conflict handler on the append -- which catches a thrown
-	/// conflict, and is what the single-item path relies on -- never sees a batched one. Every loser of a
-	/// race on this path was therefore reported as an opaque failure whose text happened to name the
-	/// conflict, while the flag a caller's retry policy keys on stayed false: the caller surfaced an error
-	/// instead of reloading and retrying an ordinary, expected outcome.
-	/// </para>
-	/// <para>
-	/// A conflict status is a proof of conflict from the response alone, because every event id in the
-	/// batch is derived from the stream and the version it claims, so the only document that can already
-	/// exist under one is another writer's event at that version. It is read from the batch status and
-	/// from each operation's status, because a failed batch reports the offending operation's status on
-	/// that operation while its siblings report a failed dependency, and which of the two surfaces at the
-	/// batch level is the SDK's business rather than a guarantee to rely on.
-	/// </para>
-	/// <para>
-	/// The structural test stands behind it, for the same reason as elsewhere: a batch is atomic, so a
-	/// failed one wrote nothing, and if the stream is no longer at the version this batch required, the
-	/// precondition was lost to another writer whatever status surfaced. It cannot over-report -- a
-	/// stream still sitting at the required version proves nothing else claimed it.
-	/// </para>
-	/// </remarks>
-	private async Task<CloudAppendResult> ClassifyFailedBatchAsync(
-		TransactionalBatchResponse response,
-		string aggregateId,
-		string aggregateType,
-		IPartitionKey partitionKey,
-		long requiredVersion,
-		double requestCharge,
-		CancellationToken cancellationToken)
-	{
-		var currentVersion = await ReadCurrentVersionAfterFailedAppendAsync(
-			aggregateId, aggregateType, partitionKey, cancellationToken).ConfigureAwait(false);
-
-		if (HasConflictStatus(response) || (currentVersion is { } version && version != requiredVersion))
-		{
-			return CloudAppendResult.CreateConcurrencyConflict(
-				requiredVersion, currentVersion, requestCharge);
-		}
-
-		return CloudAppendResult.CreateFailure(
-			$"Transactional batch failed with status {response.StatusCode}",
-			requestCharge,
-			ClassifyAppendFailure(response.StatusCode));
-	}
-
-	/// <summary>Reports whether a batch response carries a conflict, at the batch or at any operation.</summary>
-	/// <param name="response"> The batch response to inspect. </param>
-	/// <returns> <see langword="true"/> when a conflict status is present. </returns>
-	private static bool HasConflictStatus(TransactionalBatchResponse response)
-	{
-		if (response.StatusCode == HttpStatusCode.Conflict)
-		{
-			return true;
-		}
-
-		foreach (var operation in response)
-		{
-			if (operation.StatusCode == HttpStatusCode.Conflict)
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/// <summary>Re-reads the stream's committed version after an append failed, or reports that it could not be read.</summary>
-	/// <param name="aggregateId"> The aggregate whose append failed. </param>
-	/// <param name="aggregateType"> The aggregate type whose append failed. </param>
-	/// <param name="partitionKey"> The partition holding the stream. </param>
-	/// <param name="cancellationToken"> Cancellation token. </param>
-	/// <returns> The current persisted version, or <see langword="null"/> if it cannot be read. </returns>
-	/// <remarks>
-	/// Returns <see langword="null"/> rather than a substitute when the read fails, because the caller uses
-	/// this value to decide whether the stream moved: supplying the required version there would read as
-	/// "the stream did not move" and conclude "no conflict" from a measurement that never happened. The
-	/// re-read's own fault is never allowed to replace the append's diagnosis, so it is swallowed to a
-	/// no-value rather than propagated; cancellation still propagates.
-	/// </remarks>
-	private async Task<long?> ReadCurrentVersionAfterFailedAppendAsync(
-		string aggregateId,
-		string aggregateType,
-		IPartitionKey partitionKey,
-		CancellationToken cancellationToken)
-	{
-		try
-		{
-			return await GetCurrentVersionAsync(aggregateId, aggregateType, partitionKey, cancellationToken)
-				.ConfigureAwait(false);
-		}
-		catch (CosmosException)
-		{
-			return null;
-		}
-	}
-
-	private async Task<CloudAppendResult> AppendSequentiallyAsync(
-		string streamId,
-		string aggregateId,
-		string aggregateType,
-		List<IDomainEvent> events,
-		long expectedVersion,
-		Microsoft.Azure.Cosmos.PartitionKey pk,
-		CancellationToken cancellationToken)
-	{
-		var version = expectedVersion;
-		double totalRu = 0;
-		string? sessionToken = null;
-
-		foreach (var named in events.AsNamedEvents())
-		{
-			var evt = named.Event;
-			version++;
-			var doc = CreateEventDocument(streamId, aggregateId, aggregateType, named, version);
-
-			var response = await _container!.CreateItemAsync(
-				doc,
-				pk,
-				cancellationToken: cancellationToken).ConfigureAwait(false);
-
-			totalRu += response.RequestCharge;
-			sessionToken = response.Headers.Session;
-		}
-
-		LogEventsAppended(streamId, events.Count, totalRu);
-		return CloudAppendResult.CreateSuccess(version, totalRu, sessionToken);
-	}
 }
 
 /// <summary>
@@ -1229,6 +914,23 @@ public sealed partial class CosmosDbEventStore : ICloudNativeEventStore, ICloudN
 /// </summary>
 internal sealed class EventDocument
 {
+    [System.Text.Json.Serialization.JsonPropertyName("documentKind")]
+    [Newtonsoft.Json.JsonProperty("documentKind")]
+    public string? DocumentKind { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("ttl")]
+    [Newtonsoft.Json.JsonProperty("ttl", NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TimeToLive { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("batchExpectedVersion")]
+    [Newtonsoft.Json.JsonProperty("batchExpectedVersion")]
+    public long? BatchExpectedVersion { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("batchEventCount")]
+    [Newtonsoft.Json.JsonProperty("batchEventCount")]
+    public int? BatchEventCount { get; set; }
+
 	/// <summary>
 	/// Gets or sets the document ID.
 	/// </summary>

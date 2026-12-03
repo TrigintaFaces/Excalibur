@@ -62,6 +62,7 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
 	/// <param name="outboxTableName">The (qualified) name of the outbox table.</param>
 	/// <param name="fenceTableName">The (qualified) name of the fence control table.</param>
 	/// <param name="sqlTimeOutSeconds">The SQL command timeout in seconds.</param>
+	/// <param name="partitionOrdered">Whether a row is held back while an earlier undelivered row of its partition key exists.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	public FencedReserveOutboxMessages(
 		string dispatcherId,
@@ -71,6 +72,7 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
 		string outboxTableName,
 		string fenceTableName,
 		int sqlTimeOutSeconds,
+		bool partitionOrdered,
 		CancellationToken cancellationToken)
 	{
 		// Fence CAS + SKIP-LOCKED claim folded into ONE wCTE (Shape 1). The fence CTE takes the per-scope
@@ -89,11 +91,11 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
 		                   ),
 		                   cte_outbox AS (
 		                   SELECT message_id
-		                   FROM {outboxTableName}
+		                   FROM {outboxTableName} o
 		                   WHERE (dispatcher_id IS NULL OR NOW() > dispatcher_timeout)
 		                     AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
 		                     AND (scheduled_at IS NULL OR scheduled_at <= NOW())
-		                     AND (SELECT high_water_token FROM fence) = @Token
+		                     AND (SELECT high_water_token FROM fence) = @Token{(partitionOrdered ? ReserveOutboxMessages.HeadOfLinePredicate(outboxTableName) : string.Empty)}
 		                   ORDER BY partition_key, sequence_number, occurred_on
 		                   LIMIT {batchSize}
 		                   FOR UPDATE SKIP LOCKED
@@ -101,7 +103,9 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
 		                   claimed AS (
 		                   UPDATE {outboxTableName}
 		                   SET dispatcher_id = @DispatcherId,
-		                   dispatcher_timeout = NOW() + (@ReservationTimeout || ' seconds')::interval
+		                   dispatcher_timeout = NOW() + (@ReservationTimeout || ' seconds')::interval,
+		                   -- Every claim is a delivery, counted in the claim itself so an abandoned claim still counts.
+		                   delivery_count = delivery_count + 1
 		                   WHERE message_id IN (SELECT message_id FROM cte_outbox)
 		                   RETURNING message_id AS MessageId,
 		                   message_type AS MessageType,
@@ -122,7 +126,8 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
 		                   attempts AS Attempts,
 		                   error_message AS LastError,
 		                   dispatcher_id AS DispatcherId,
-		                   dispatcher_timeout AS DispatcherTimeout
+		                   dispatcher_timeout AS DispatcherTimeout,
+		                   delivery_count AS DeliveryCount
 		                   )
 		                   -- The inner ORDER BY chooses WHICH rows are claimed; it does not decide the
 		                   -- order they come back in, because UPDATE ... RETURNING emits rows in whatever
@@ -162,7 +167,7 @@ internal sealed class FencedReserveOutboxMessages : DataRequest<FencedOutboxClai
                 StaticDbCommand.AddParameter(command, "DispatcherId", StaticDbCommand.Input<string>(Parameters, "DispatcherId"), DbType.String);
                 StaticDbCommand.AddParameter(command, "ReservationTimeout", StaticDbCommand.Input<int>(Parameters, "ReservationTimeout"), DbType.Int32);
             }, static reader => (
-                HighWater: StaticDbValue.Int64(reader, 20),
+                HighWater: StaticDbValue.Int64(reader, 21),
                 Message: StaticDbValue.String(reader, 0) is null ? null : (IOutboxMessage)PostgresOutboxRowReader.Read(reader))).ConfigureAwait(false);
             long? highWater = null;
             var messages = new List<IOutboxMessage>();

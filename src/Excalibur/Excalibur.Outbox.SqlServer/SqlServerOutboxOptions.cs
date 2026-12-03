@@ -86,6 +86,13 @@ public sealed class SqlServerOutboxTableOptions
 	/// </value>
 	public string FenceTableName { get; set; } = "OutboxFence";
 
+	/// <summary>Gets or sets the immutable prepared-submission receipt table name.</summary>
+	/// <value>Defaults to OutboxSubmissions. Receipt retention is independent of delivery-row cleanup.</value>
+	public string SubmissionReceiptsTableName { get; set; } = "OutboxSubmissions";
+
+	/// <summary>Gets the fully qualified prepared-submission receipt table name.</summary>
+	public string QualifiedSubmissionReceiptsTableName => $"[{SchemaName}].[{SubmissionReceiptsTableName}]";
+
 	/// <summary>
 	/// Gets the fully qualified outbox table name.
 	/// </summary>
@@ -150,6 +157,20 @@ public sealed class SqlServerOutboxProcessingOptions
 	/// <value>The lease timeout in seconds. Defaults to 120 (2 minutes).</value>
 	[Range(10, 3600)]
 	public int LeaseTimeoutSeconds { get; set; } = 120;
+
+	/// <summary>
+	/// Gets or sets a value indicating whether delivery is held to strict order within a partition key.
+	/// </summary>
+	/// <remarks>
+	/// Off by default. When on, a message carrying a partition key is not claimed while an earlier undelivered
+	/// message of the same tenant and key (by sequence number, then creation time) is still in the outbox, so
+	/// sequence 2 is never published before sequence 1 even when sequence 1 is leased, backing off or scheduled.
+	/// The cost is head-of-line blocking: one message in flight per key, and a key whose head keeps failing
+	/// delivers nothing else until that head is sent or dead-lettered. Messages without a partition key are
+	/// unaffected.
+	/// </remarks>
+	/// <value><see langword="true"/> to deliver each partition key strictly in order; defaults to <see langword="false"/>.</value>
+	public bool EnforcePartitionOrder { get; set; }
 
 	/// <summary>
 	/// Gets or sets the failure-backoff floor F, in seconds: after <c>MarkFailedAsync</c> records a

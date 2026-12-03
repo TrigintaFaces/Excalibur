@@ -76,7 +76,7 @@ internal sealed partial class GrpcDeadLetterQueueManager : IDeadLetterQueueManag
 
 		_messages.Enqueue(dlqMessage);
 
-		var messageId = message.Id ?? Guid.NewGuid().ToString("N");
+		var messageId = message.Id;
 		LogMessageDeadLettered(_logger, messageId, reason);
 
 		return Task.FromResult(messageId);

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // AWS SQS Transport Sample
 // ========================
@@ -28,7 +28,6 @@ using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Messaging;
-using Excalibur.Dispatch.Options.Routing;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Routing;
 using Excalibur.Dispatch.ErrorHandling;
@@ -83,10 +82,6 @@ builder.Services.AddInMemoryInboxStore();
 builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 
 builder.Services.AddInboxHostedService();
-
-// Set default remote bus for outbox processing
-builder.Services.Configure<RoutingOptions>(static opts =>
-	opts.DefaultRemoteBusName = "sqs");
 
 // ============================================================
 // Configure AWS SQS transport

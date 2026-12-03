@@ -273,7 +273,13 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 
 		var transportMessage = new TransportMessage
 		{
-			Id = result.Message.Key,
+			// The partition key was used here as the Id, and the very next line labels that same value a
+			// PARTITION KEY -- which is what it is. It is the entity id by Kafka convention, so every
+			// dead-lettered message for one entity carried the same identifier, while this property is
+			// documented as the unique identifier of the message. The topic/partition/offset triple is
+			// distinct per record, so it is the honest identifier for a record read off a DLQ topic.
+			// The partition key itself stays where it belongs, in Properties.
+			Id = $"{result.Topic}:{result.Partition.Value}:{result.Offset.Value}",
 			Body = result.Message.Value,
 			Properties = { [TransportTelemetryConstants.PropertyKeys.PartitionKey] = result.Message.Key, },
 		};

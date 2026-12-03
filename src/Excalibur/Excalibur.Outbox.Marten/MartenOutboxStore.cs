@@ -47,8 +47,11 @@ namespace Excalibur.Outbox.Marten;
 /// </remarks>
 [RequiresUnreferencedCode("Marten outbox document mapping and queries depend on runtime metadata. This provider is not compatible with trimming.")]
 [RequiresDynamicCode("Marten outbox document mapping uses runtime type metadata and may require native generic instantiations unavailable under NativeAOT. The current internal document path has not been validated for NativeAOT.")]
-public sealed partial class MartenOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IOutboxStoreAdmin, ITenantPartitionedStore, IClaimScopedOutboxStore, IDisposable
+public sealed partial class MartenOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IOutboxStoreAdmin, ITenantPartitionedStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IDisposable, IOutboxClaimLease
 {
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => _options.ClaimTimeout;
+
 	private readonly IDocumentStore _store;
 	private readonly MartenOutboxStoreOptions _options;
 	private readonly ILogger<MartenOutboxStore> _logger;

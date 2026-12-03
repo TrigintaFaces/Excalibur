@@ -328,6 +328,7 @@ public sealed class OutboxOrderingPersistenceIntegrationShould : IAsyncLifetime
 				SentAt DATETIMEOFFSET NULL,
 				Status INT NOT NULL DEFAULT 0,
 				RetryCount INT NOT NULL DEFAULT 0,
+				DeliveryCount INT NOT NULL DEFAULT 0,
 				LastError NVARCHAR(MAX) NULL,
 				LastAttemptAt DATETIMEOFFSET NULL,
 				CorrelationId NVARCHAR(255) NULL,

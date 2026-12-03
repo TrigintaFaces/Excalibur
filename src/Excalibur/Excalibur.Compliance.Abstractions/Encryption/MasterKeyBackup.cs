@@ -60,6 +60,26 @@ public sealed record MasterKeyBackup
 	public string? WrappingKeyId { get; init; }
 
 	/// <summary>
+	/// Gets the version of the wrapping key this backup was encrypted under.
+	/// </summary>
+	/// <remarks>
+	/// Required, because a backup can only be opened under the version that closed it: the wrapping key may
+	/// have rotated any number of times between the backup and the restore.
+	/// </remarks>
+	public required int WrappingKeyVersion { get; init; }
+
+	/// <summary>
+	/// Gets the generation of the wrapping key this backup was encrypted under, when the provider reports one.
+	/// </summary>
+	public string? WrappingKeyGeneration { get; init; }
+
+	/// <summary>
+	/// Gets the wrapped data key, when the wrapping provider encrypted the key material under a data key that
+	/// it wrapped; <see langword="null"/> when the material was encrypted under the wrapping key directly.
+	/// </summary>
+	public WrappedDataKey? WrappedDataKey { get; init; }
+
+	/// <summary>
 	/// Gets the algorithm of the backed-up master key.
 	/// </summary>
 	public required EncryptionAlgorithm KeyAlgorithm { get; init; }

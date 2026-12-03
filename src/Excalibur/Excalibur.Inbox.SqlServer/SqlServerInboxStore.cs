@@ -3,7 +3,6 @@
 
 using System.Data;
 using System.Globalization;
-using System.Text.Json;
 
 using Dapper;
 
@@ -61,7 +60,6 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 	private readonly Func<SqlConnection> _connectionFactory;
 	private readonly SqlServerInboxOptions _options;
 	private readonly ILogger<SqlServerInboxStore> _logger;
-	private readonly JsonSerializerOptions _jsonOptions;
 
 	/// <summary>
 	/// Gets the tenant term bound to every inbox row, for both the write and the match.
@@ -159,9 +157,6 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// registers a single-tenant default). Drives the startup handshake's leak-check.
 		ArgumentNullException.ThrowIfNull(tenantContextOptions);
 		_schema = new SqlServerInboxSchema(_options.QualifiedTableName, _options.CommandTimeoutSeconds, tenantContextOptions.Value.RequireTenant);
-		// Canonical event-serialization contract (camelCase + enum-as-string + omit-null), shared with every
-		// store and the default serializer, so persisted inbox metadata round-trips byte-for-byte.
-		_jsonOptions = EventSerializationDefaults.Canonical;
 	}
 
 	private readonly SqlServerInboxSchema _schema;
@@ -276,7 +271,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		using var activity = InboxActivitySource.StartMarkProcessedActivity(messageId, handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET Status = @ProcessedStatus, ProcessedAt = @ProcessedAt, LastAttemptAt = @ProcessedAt, LastError = NULL
@@ -334,9 +329,9 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// → CurrentTenantScope=None: no tenant predicate/fragments emitted and the MERGE keys on the pair. An
 		// MT-active-but-unresolved context fails closed rather than reaching a predicate-less query.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var mergeSourceTenant = hasTenantColumn ? ", @TenantId AS TenantId" : string.Empty;
-		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId" : string.Empty;
+		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)" : string.Empty;
 		var mergeInsertTenantCol = hasTenantColumn ? ", TenantId" : string.Empty;
 		var mergeInsertTenantVal = hasTenantColumn ? ", source.TenantId" : string.Empty;
 
@@ -429,7 +424,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// GetEntryAsync and is skipped by the at-most-once guard. Keyed by (MessageId, HandlerType); the
 		// middleware only calls this for an entry it just found in a non-Processed state.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		// Processed is absorbing: refuse rather than demote a finalized entry back to Processing, which
 		// would re-admit the message and run the handler again. The guard sits in SET rather than in
 		// WHERE (where MarkFailedAsync carries it) because this method reports a missing row by throwing
@@ -486,7 +481,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// Returns 1 if this is a new insert (first processor), 0 if already exists
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var mergeSourceTenant = hasTenantColumn ? ", @TenantId AS TenantId" : string.Empty;
-		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId" : string.Empty;
+		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)" : string.Empty;
 		var mergeInsertTenantCol = hasTenantColumn ? ", TenantId" : string.Empty;
 		var mergeInsertTenantVal = hasTenantColumn ? ", source.TenantId" : string.Empty;
 		var sql = $$"""
@@ -544,7 +539,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// MarkProcessedAsync, removed via ReleaseAsync.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var mergeSourceTenant = hasTenantColumn ? ", @TenantId AS TenantId" : string.Empty;
-		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId" : string.Empty;
+		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)" : string.Empty;
 		var mergeInsertTenantCol = hasTenantColumn ? ", TenantId" : string.Empty;
 		var mergeInsertTenantVal = hasTenantColumn ? ", source.TenantId" : string.Empty;
 		var sql = $$"""
@@ -611,7 +606,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// this method computed app-side.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var mergeSourceTenant = hasTenantColumn ? ", @TenantId AS TenantId" : string.Empty;
-		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId" : string.Empty;
+		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)" : string.Empty;
 		var mergeInsertTenantCol = hasTenantColumn ? ", TenantId" : string.Empty;
 		var mergeInsertTenantVal = hasTenantColumn ? ", source.TenantId" : string.Empty;
 		var sql = $$"""
@@ -680,15 +675,16 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		using var activity = InboxActivitySource.StartMarkProcessedActivity(messageId, handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
-		// The lease term is an ADDITIONAL predicate alongside the existing tenant/status guards. A
-		// stale term (one lost to a reclaim) matches no row -> 0 rows affected -> false: the caller
-		// MUST NOT treat the message as finalized by it.
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
+		// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed
+		// mark is recorded by whoever finishes and never undone. Clearing the lease leaves a successor no term
+		// its own failure could match; an already-processed row keeps its first ProcessedAt.
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET Status = @ProcessedStatus, ProcessedAt = @ProcessedAt, LastAttemptAt = @ProcessedAt, LastError = NULL
-		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType AND LeaseExpiresAtUtc = @Lease
-		           	AND Status != @ProcessedStatus{tenantPredicate}
+		           SET ProcessedAt = CASE WHEN Status = @ProcessedStatus THEN ProcessedAt ELSE @ProcessedAt END,
+		           	LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @ProcessedAt END,
+		           	Status = @ProcessedStatus, LastError = NULL, LeaseExpiresAtUtc = NULL
+		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -701,7 +697,6 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 				HandlerType = handlerType,
 				ProcessedStatus = (int)InboxStatus.Processed,
 				ProcessedAt = DateTimeOffset.UtcNow,
-				Lease = FromLeaseToken(lease),
 				TenantId = TenantTerm
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
@@ -716,7 +711,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		}
 		else
 		{
-			_logger.LogDebug("Lease-complete denied (stale term) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			_logger.LogDebug("Lease-complete found no entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
 		}
 
 		return completed;
@@ -737,7 +732,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		using var activity = InboxActivitySource.StartMarkFailedActivity(messageId, handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		// Clears the lease term on success: a failed entry has no holder, so it must not continue to
 		// carry a term a later comparison could match. The lease term is an ADDITIONAL predicate
 		// alongside the existing tenant/status guards; a stale term matches no row -> false.
@@ -807,7 +802,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// Remove the non-terminal claim so a redelivery can re-admit. Restricted to non-Processed rows so a
 		// concurrently-finalized entry is never deleted. No-op if already removed or never claimed.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var sql = $"""
 		           DELETE FROM {_options.QualifiedTableName}
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType AND Status != @ProcessedStatus{tenantPredicate}
@@ -836,7 +831,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		using var activity = InboxActivitySource.StartExistsActivity(messageId, handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var sql = $"""
 		           SELECT CASE WHEN EXISTS (
 		           	SELECT 1 FROM {_options.QualifiedTableName}
@@ -862,7 +857,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
@@ -893,7 +888,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		using var activity = InboxActivitySource.StartMarkFailedActivity(messageId, handlerType);
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 
 		// THE GUARD SITS IN SET, NOT IN WHERE, AND THAT PLACEMENT IS THE WHOLE POINT.
 		//
@@ -981,7 +976,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// either signature to say so. KeyedTenantPartition has no "ambient" inhabitant, so this statement
 		// cannot be reached without a partition having been named.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 
 		// THE GUARD SITS IN SET, NOT IN WHERE, AND THAT PLACEMENT IS THE WHOLE POINT.
 		//
@@ -1066,7 +1061,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		// excludes this entry until nextAttemptAt has elapsed -- the inbox half of the retry-backoff contract,
 		// mirroring SqlServerOutboxStore.MarkFailedWithBackoffAsync.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId" : string.Empty;
+		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		// Processed is absorbing, as on the two MarkFailedAsync overloads above, and the guard sits in SET for
 		// the same reason: a WHERE-side refusal is indistinguishable from an absent entry, and the two have
 		// opposite diagnoses. On the refused branch every column is rewritten with its own value -- including
@@ -1240,12 +1235,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 
 	#region Private Methods
 
-#pragma warning disable IL2026, IL3050 // JSON serialization for inbox metadata
-	private string SerializeMetadata(IDictionary<string, object> metadata)
-	{
-		return JsonSerializer.Serialize(metadata, _jsonOptions);
-	}
-#pragma warning restore IL2026, IL3050
+	private static string SerializeMetadata(IDictionary<string, object> metadata) => SqlServerInboxMetadataJson.Serialize(metadata);
 
 	private InboxEntry MapRowToEntry(InboxEntryRow row)
 	{

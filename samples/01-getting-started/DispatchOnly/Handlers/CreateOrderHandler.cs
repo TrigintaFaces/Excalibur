@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using DispatchMinimal.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace DispatchMinimal.Handlers;
@@ -12,7 +13,7 @@ namespace DispatchMinimal.Handlers;
 /// </summary>
 public sealed class CreateOrderHandler(OrderStore store) : IActionHandler<CreateOrderCommand, Guid>
 {
-	public Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var orderId = Guid.NewGuid();
 		store.Orders[orderId] = new OrderDto(orderId, action.ProductId, action.Quantity, "Created");
@@ -21,6 +22,6 @@ public sealed class CreateOrderHandler(OrderStore store) : IActionHandler<Create
 		Console.WriteLine($"  Product: {action.ProductId}");
 		Console.WriteLine($"  Quantity: {action.Quantity}");
 
-		return Task.FromResult(orderId);
+		return ValueTask.FromResult(orderId);
 	}
 }

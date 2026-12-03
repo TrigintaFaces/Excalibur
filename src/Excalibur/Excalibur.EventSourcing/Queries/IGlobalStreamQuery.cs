@@ -59,7 +59,7 @@ public interface IGlobalStreamQuery
 	/// returning past a gap converts a transient hole into a permanently skipped event.
 	/// </para>
 	/// </remarks>
-	ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken);
@@ -78,7 +78,7 @@ public interface IGlobalStreamQuery
 	/// no payload or metadata, retaining its identity and position. Consumers must handle such markers
 	/// even when requesting a different event type. A page is not an atomic snapshot across hydration.
 	/// </remarks>
-	ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,

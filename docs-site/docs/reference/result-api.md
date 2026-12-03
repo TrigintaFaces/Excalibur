@@ -170,7 +170,7 @@ public async Task<IMessageResult<OrderConfirmation>> ProcessOrderAsync(
 | `GetValueOrDefault<T>` | `IMessageResult<T>` | `T?` | Value or default |
 | `GetValueOrThrow<T>` | `IMessageResult<T>` | `T` | Value or throw |
 
-All methods also have overloads that work on `Task<IMessageResult<T>>` for seamless async chaining.
+All methods also have overloads that work on `Task<IMessageResult<T>>` and on the dispatcher's `ValueTask<MessageResult<T>>` for seamless async chaining; on the dispatcher's awaitable, `Map`, `Bind` and `Tap` return `ValueTask<MessageResult<T>>` so the chain stays on it.
 
 ## Exception Hierarchy
 

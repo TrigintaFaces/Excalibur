@@ -66,6 +66,14 @@ public interface IMessageContextFactory
 	/// }
 	/// </code>
 	/// </para>
+	/// <para>
+	/// Return a context only after everything that was dispatched on it has finished, and do not use it again
+	/// afterwards. The framework hands the instance to another message; a context returned while a dispatch is
+	/// still running on it is given to a second message at the same time, and neither is told.
+	/// </para>
+	/// <para>
+	/// Returning the same instance a second time, before it has been handed out again, does nothing.
+	/// </para>
 	/// </remarks>
 	void Return(IMessageContext context);
 }

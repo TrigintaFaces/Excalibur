@@ -71,7 +71,7 @@ public enum CloudBatchOperationType
 /// Provides cloud provider identity metadata for cloud-native persistence providers and event stores.
 /// Obtain via <see cref="Excalibur.Data.Persistence.IPersistenceProvider.GetService"/> on an
 /// <see cref="ICloudNativePersistenceProvider"/> instance, or via
-/// <see cref="ICloudNativeEventStore.GetService"/> on an event store instance.
+/// <see cref="System.IServiceProvider.GetService"/> on an event store instance.
 /// </summary>
 public interface ICloudNativeProviderInfo
 {

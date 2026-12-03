@@ -44,6 +44,7 @@ public sealed class ErasureServiceShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 	}
 
 	[Fact]
@@ -79,7 +80,7 @@ public sealed class ErasureServiceShould
 		};
 
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				request.DataSubjectId, request.IdType, request.TenantId, A<CancellationToken>._))
+				request.DataSubjectId, request.IdType, request.TenantId, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = true,
@@ -306,6 +307,7 @@ public sealed class ErasureServiceShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 
 		var inventory = new DataInventory
 		{
@@ -393,7 +395,7 @@ public sealed class ErasureServiceShould
 			.Returns(ErasureClaimResult.Granted("test-claim-identity"));
 
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, DataSubjectIdType.Hash, A<string?>._, A<CancellationToken>._))
+				A<string>._, DataSubjectIdType.Hash, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = true,
@@ -414,7 +416,7 @@ public sealed class ErasureServiceShould
 		// only one of them makes the other read as "no holds", which is how a double-hashing call site
 		// passed its tests while never matching a real hold in production.
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = true,
@@ -893,7 +895,7 @@ public sealed class ErasureServiceShould
 	private void SetupNoLegalHolds()
 	{
 		A.CallTo(() => _legalHoldService.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = false,
@@ -905,7 +907,7 @@ public sealed class ErasureServiceShould
 		// only one of them makes the other read as "no holds", which is how a double-hashing call site
 		// passed its tests while never matching a real hold in production.
 		A.CallTo(() => _legalHoldService.CheckHoldsByHashAsync(
-				A<string>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult
 			{
 				HasActiveHolds = false,

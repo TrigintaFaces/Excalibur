@@ -8,7 +8,6 @@ using Microsoft.Extensions.Logging;
 
 using System.Diagnostics.Metrics;
 
-using Excalibur.Dispatch.Diagnostics;
 
 namespace Excalibur.Dispatch.Resilience;
 
@@ -52,12 +51,17 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 	/// Clock used for the open-duration deadline. Defaults to <see cref="TimeProvider.System"/>; supply a
 	/// controllable provider to exercise recovery without sleeping.
 	/// </param>
+	/// <param name="transitions">
+	/// The state-transition counter, created from the container's meter factory by the registry that owns the
+	/// policy. When null, transitions are not counted.
+	/// </param>
 	public CircuitBreakerPolicy(
 		CircuitBreakerOptions options,
 		string name = "default",
 		ILogger? logger = null,
 		Func<Exception, bool>? shouldHandle = null,
-		TimeProvider? timeProvider = null)
+		TimeProvider? timeProvider = null,
+		Counter<long>? transitions = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		_consecutiveFailureThreshold = options.ConsecutiveFailureThreshold;
@@ -65,6 +69,7 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 		_name = name ?? throw new ArgumentNullException(nameof(name));
 		_logger = logger;
 		_shouldHandle = shouldHandle;
+		_transitions = transitions;
 
 		// The open-duration deadline is the only thing gating the half-open probe, so with a
 		// hard-coded clock the one transition worth testing is reachable only by sleeping. That is
@@ -128,13 +133,7 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 	// The object that transitions is the only one that knows it transitioned. Emitting from here
 	// covers every caller of the policy, not just the middleware, and removes the before/after
 	// diffing a caller would otherwise have to do around each recorded outcome.
-	private static readonly Meter TransitionMeter =
-		new(DispatchTelemetryConstants.Meters.CircuitBreakerMiddleware, "1.0.0");
-
-	private static readonly Counter<long> TransitionsCounter = TransitionMeter.CreateCounter<long>(
-		"dispatch.circuit_breaker.transitions",
-		unit: "{transitions}",
-		description: "Number of circuit breaker state transitions, tagged with circuit.key, from_state and to_state.");
+	private readonly Counter<long>? _transitions;
 
 	/// <summary>
 	/// Event raised when the circuit state changes.
@@ -146,18 +145,25 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 		Func<CancellationToken, Task<TResult>> action,
 		CancellationToken cancellationToken)
 	{
-		EnsureCircuitAllowsExecution();
+		var isProbe = EnsureCircuitAllowsExecution();
+		var recorded = false;
 
 		try
 		{
 			var result = await action(cancellationToken).ConfigureAwait(false);
+			recorded = true;
 			RecordSuccess();
 			return result;
 		}
 		catch (Exception ex) when (ShouldHandleException(ex))
 		{
+			recorded = true;
 			RecordFailure(ex);
 			throw;
+		}
+		finally
+		{
+			ReleaseProbeWithoutVerdict(isProbe, recorded);
 		}
 	}
 
@@ -170,13 +176,16 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 	{
 		ArgumentNullException.ThrowIfNull(isFailure);
 
-		EnsureCircuitAllowsExecution();
+		var isProbe = EnsureCircuitAllowsExecution();
+		var recorded = false;
 
 		try
 		{
 			var result = await action(cancellationToken).ConfigureAwait(false);
+			var failed = isFailure(result);
+			recorded = true;
 
-			if (isFailure(result))
+			if (failed)
 			{
 				RecordFailure();
 			}
@@ -189,8 +198,28 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 		}
 		catch (Exception ex) when (ShouldHandleException(ex))
 		{
+			recorded = true;
 			RecordFailure(ex);
 			throw;
+		}
+		finally
+		{
+			ReleaseProbeWithoutVerdict(isProbe, recorded);
+		}
+	}
+
+	/// <summary>
+	/// Frees the half-open probe slot when the probe ended with neither a success nor a failure.
+	/// </summary>
+	/// <remarks>
+	/// An exception the policy does not handle (cancellation, by default) reaches no recording path.
+	/// Without this the slot stays taken and every later call is rejected until a reset.
+	/// </remarks>
+	private void ReleaseProbeWithoutVerdict(bool isProbe, bool recorded)
+	{
+		if (isProbe && !recorded)
+		{
+			_ = Interlocked.Exchange(ref _halfOpenProbeInFlight, 0);
 		}
 	}
 
@@ -266,16 +295,21 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 		return Task.CompletedTask;
 	}
 
-	private void EnsureCircuitAllowsExecution()
+	/// <returns><see langword="true"/> when this call holds the single half-open probe slot.</returns>
+	private bool EnsureCircuitAllowsExecution()
 	{
 		var currentState = State; // This checks and potentially transitions Open -> HalfOpen
 
-		if (currentState == CircuitState.HalfOpen
-			&& Interlocked.CompareExchange(ref _halfOpenProbeInFlight, 1, 0) != 0)
+		if (currentState == CircuitState.HalfOpen)
 		{
-			// A probe is already running. Everyone else waits rather than piling onto a dependency
-			// that has not yet shown it recovered.
-			throw new CircuitBreakerOpenException(_name, _breakDuration);
+			if (Interlocked.CompareExchange(ref _halfOpenProbeInFlight, 1, 0) != 0)
+			{
+				// A probe is already running. Everyone else waits rather than piling onto a dependency
+				// that has not yet shown it recovered.
+				throw new CircuitBreakerOpenException(_name, _breakDuration);
+			}
+
+			return true;
 		}
 
 		if (currentState == CircuitState.Open)
@@ -291,6 +325,8 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 
 			throw new CircuitBreakerOpenException(_name, retryAfter);
 		}
+
+		return false;
 	}
 
 	private bool ShouldAttemptReset()
@@ -334,7 +370,7 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 			return;
 		}
 
-		TransitionsCounter.Add(
+		_transitions?.Add(
 			1,
 			new KeyValuePair<string, object?>("circuit.key", _name),
 			new KeyValuePair<string, object?>("from_state", ToTag(previousState)),

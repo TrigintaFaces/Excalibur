@@ -315,14 +315,14 @@ public sealed class ProjectionRebuildKeyingShould
 		// One batch, then empty. The head matches the last position so the empty read is read as
 		// exhausted rather than as a withheld gap.
 		A.CallTo(() => globalQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.ReturnsNextFromSequence(events.ToList(), []);
+			.ReturnsNextFromSequence(events.AtTheirPositions(), []);
 		A.CallTo(() => globalQuery.GetHeadPositionAsync(A<CancellationToken>._))
-			.Returns(events.Length == 0 ? 0 : events[^1].GlobalPosition);
+			.Returns(events.Length == 0 ? 0 : events[^1].GlobalPosition!.Value);
 
 		return new ProjectionRebuildService(
 			serviceProvider,
 			serializer,
-			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true,  BatchSize = 100 }),
+			Options.Create(new ProjectionRebuildOptions { OfflineRebuildAcknowledged = true, SingleHost = true,  BatchSize = 100 }),
 			NullLogger<ProjectionRebuildService>.Instance);
 	}
 
@@ -347,6 +347,9 @@ public sealed class ProjectionRebuildKeyingShould
 	/// </remarks>
 	private sealed class RecordingProjectionStore : IPositionedProjectionStore<CountProjection>
 	{
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) { _rows.Clear(); return Task.FromResult(true); }
 		private readonly Dictionary<string, (CountProjection State, long? Position)> _rows =
 			new(StringComparer.Ordinal);
 
@@ -384,6 +387,9 @@ public sealed class ProjectionRebuildKeyingShould
 			Task.FromResult(_rows.TryGetValue(projectionId, out var row)
 				? (row.State, ProjectionPosition.FromStored(row.Position))
 				: ((CountProjection?)null, ProjectionPosition.Unnumbered));
+
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(string projectionId, CountProjection projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+		    UpsertAtPositionAsync(projectionId, projection, expectedPosition, newPosition, cancellationToken);
 
 		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 			string projectionId,

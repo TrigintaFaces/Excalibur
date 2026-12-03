@@ -291,10 +291,8 @@ public sealed class ComplianceMonitoringServiceShould
 		options.Monitoring.MonitoringInterval.ShouldBe(TimeSpan.FromHours(1));
 		options.Monitoring.EnableAlerts.ShouldBeTrue();
 		options.Monitoring.AlertThreshold.ShouldBe(GapSeverity.Medium);
-		options.EvidenceRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 7));
 		options.DefaultTestSampleSize.ShouldBe(25);
 		options.MinimumTypeIIPeriodDays.ShouldBe(90);
-		options.IncludeSubServiceOrganizations.ShouldBeFalse();
 		options.EnabledCategories.ShouldHaveSingleItem();
 		options.EnabledCategories[0].ShouldBe(TrustServicesCategory.Security);
 	}

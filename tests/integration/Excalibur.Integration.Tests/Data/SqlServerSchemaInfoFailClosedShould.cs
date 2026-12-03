@@ -92,7 +92,7 @@ public sealed class SqlServerSchemaInfoFailClosedShould
 			wrapped,
 			NullLogger<SqlServerPersistenceProvider>.Instance,
 			NullLoggerFactory.Instance,
-			new SqlServerPersistenceMetrics(wrapped),
+			new SqlServerPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), wrapped),
 			new NoRetryPolicy());
 	}
 

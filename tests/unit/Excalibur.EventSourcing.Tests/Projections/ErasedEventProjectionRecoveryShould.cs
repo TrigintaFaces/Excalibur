@@ -79,8 +79,8 @@ public sealed class ErasedEventProjectionRecoveryShould
 		RegisterProjection();
 		ReturnStream(
 		[
-			new("e1", "order-1", "Order", ErasedEventMarker.EventType, [], null, 1, DateTimeOffset.UtcNow),
-			new("e2", "order-1", "Order", ErasedEventMarker.EventType, [], null, 2, DateTimeOffset.UtcNow),
+			new("e1", "order-1", "Order", ErasedEventMarker.EventType, [], null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
+			new("e2", "order-1", "Order", ErasedEventMarker.EventType, [], null, 2, DateTimeOffset.UtcNow) { GlobalPosition = 2 },
 		]);
 
 		// The tombstone must be recognized before any deserialization attempt.
@@ -110,7 +110,7 @@ public sealed class ErasedEventProjectionRecoveryShould
 		RegisterProjection();
 		ReturnStream(
 		[
-			new("e1", "order-1", "Order", "UnregisteredEvent", "data"u8.ToArray(), null, 1, DateTimeOffset.UtcNow),
+			new("e1", "order-1", "Order", "UnregisteredEvent", "data"u8.ToArray(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
 		]);
 
 		_ = A.CallTo(() => _eventSerializer.ResolveType("UnregisteredEvent"))

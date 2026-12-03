@@ -218,7 +218,7 @@ public class AggregateLoadBenchmarks
 		{
 			var value = stored[i];
 			if (value.Version != i || value.AggregateId != aggregateId || value.AggregateType != "TestAggregate"
-				|| value.TenantId != BenchmarkTenantContext.SingleTenant.TenantId || value.GlobalPosition <= 0
+				|| value.TenantId != BenchmarkTenantContext.SingleTenant.TenantId || value.GlobalPosition is not > 0
 				|| value.EventData is not { Length: > 0 } || value.Metadata is not { Length: > 0 } || value.ArchivedAt != null)
 			{
 				throw new InvalidOperationException("Benchmark seed durable event identity differs");

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 
 using Elastic.Clients.Elasticsearch;
 
@@ -19,7 +20,8 @@ namespace Excalibur.Data.ElasticSearch.Sharding;
 /// for Elasticsearch, using index-per-tenant routing via <see cref="ShardInfo.IndexPrefix"/>.
 /// </summary>
 /// <typeparam name="TProjection">The projection type.</typeparam>
-internal sealed class ElasticSearchTenantProjectionStoreResolver<TProjection>
+internal sealed class ElasticSearchTenantProjectionStoreResolver<
+	[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)] TProjection>
 	: ITenantStoreResolver<IProjectionStore<TProjection>>
 	where TProjection : class
 {
@@ -66,29 +68,26 @@ internal sealed class ElasticSearchTenantProjectionStoreResolver<TProjection>
 			.Get(ElasticSearchProjectionIndexConvention.GetOptionsName<TProjection>())
 			.CloneForShard(nodeUri, indexPrefix);
 
-		var optionsMonitor = new StaticOptionsMonitor<ElasticSearchProjectionStoreOptions>(perShardOptions);
+		var optionsMonitor = new StaticOptionsMonitor(perShardOptions);
 
 		var settings = new ElasticsearchClientSettings(new Uri(nodeUri));
 		var client = new ElasticsearchClient(settings);
 
-#pragma warning disable IL2091 // Serialization/reflection inherently not AOT-safe
 		return new ElasticSearchProjectionStore<TProjection>(
 			client,
 			optionsMonitor,
 			_loggerFactory.CreateLogger<ElasticSearchProjectionStore<TProjection>>());
-#pragma warning restore IL2091
 	}
 
-#pragma warning disable IL2091 // StaticOptionsMonitor generic type not statically analyzable
 	/// <summary>
 	/// Simple IOptionsMonitor implementation for per-shard static options.
 	/// </summary>
-	private sealed class StaticOptionsMonitor<T> : IOptionsMonitor<T>
+	private sealed class StaticOptionsMonitor(ElasticSearchProjectionStoreOptions value) : IOptionsMonitor<ElasticSearchProjectionStoreOptions>
 	{
-		public StaticOptionsMonitor(T value) => CurrentValue = value;
-		public T CurrentValue { get; }
-		public T Get(string? name) => CurrentValue;
-		public IDisposable? OnChange(Action<T, string?> listener) => null;
+		public ElasticSearchProjectionStoreOptions CurrentValue { get; } = value;
+
+		public ElasticSearchProjectionStoreOptions Get(string? name) => CurrentValue;
+
+		public IDisposable? OnChange(Action<ElasticSearchProjectionStoreOptions, string?> listener) => null;
 	}
-#pragma warning restore IL2091
 }

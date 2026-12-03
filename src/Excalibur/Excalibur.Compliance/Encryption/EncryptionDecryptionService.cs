@@ -72,17 +72,8 @@ public sealed partial class EncryptionDecryptionService : IEncryptionDecryptionS
 		ArgumentNullException.ThrowIfNull(source);
 		ArgumentNullException.ThrowIfNull(options);
 
-		var mode = _options.Value.Mode;
-		if (mode == EncryptionMode.Disabled)
-		{
-			await foreach (var item in source.WithCancellation(cancellationToken).ConfigureAwait(false))
-			{
-				yield return item;
-			}
-
-			yield break;
-		}
-
+		// Every mode decrypts what it recognises as encrypted, Disabled included: Disabled stops encrypting
+		// writes, and data written encrypted before the switch must still come out as plaintext.
 		var batch = new List<T>(options.BatchSize);
 		var processedCount = 0;
 		var errorCount = 0;
@@ -129,12 +120,7 @@ public sealed partial class EncryptionDecryptionService : IEncryptionDecryptionS
 		ArgumentNullException.ThrowIfNull(entity);
 		ArgumentNullException.ThrowIfNull(options);
 
-		var mode = _options.Value.Mode;
-		if (mode == EncryptionMode.Disabled)
-		{
-			return entity;
-		}
-
+		// Every mode decrypts what it recognises as encrypted; see DecryptAllAsync.
 		var context = options.Context ?? CreateDefaultContext();
 		var encryptedProperties = GetDecryptableProperties<T>(out _);
 
@@ -255,7 +241,7 @@ public sealed partial class EncryptionDecryptionService : IEncryptionDecryptionS
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		var envelopeData = data.AsSpan(EncryptedData.MagicBytes.Length);
+		var envelopeData = EncryptedData.UnwrapEnvelope(data);
 		return JsonSerializer.Deserialize(
 				   envelopeData,
 				   EncryptionJsonContext.Default.EncryptedData)

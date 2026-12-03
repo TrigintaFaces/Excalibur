@@ -358,7 +358,7 @@ public sealed class TenantRangeOpPredicateConformanceShould
 		new("e1", AggregateId, AggregateType, "Created", [1], null, 0, DateTimeOffset.UnixEpoch);
 
 	private static string SqlServerInsertNone() =>
-		new EsSql.InsertEventsBatchRequest([SqlRow()], null, TenantScope.Untenanted, default).Command.CommandText;
+		new EsSql.InsertEventsBatchRequest([SqlRow()], 1, 1, 0, null, TenantScope.Untenanted, default).Command.CommandText;
 	private static string PostgresInsertNone() =>
 		new EsPg.InsertEventsBatchRequest([PgRow()], null, TenantScope.Untenanted, default).Command.CommandText;
 	private static string OracleInsertNone() =>

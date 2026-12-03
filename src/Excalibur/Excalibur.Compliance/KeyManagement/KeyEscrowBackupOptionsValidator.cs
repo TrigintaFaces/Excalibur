@@ -15,11 +15,6 @@ internal sealed class KeyEscrowBackupOptionsValidator : IValidateOptions<KeyEscr
 
 		var failures = new List<string>();
 
-		if (string.IsNullOrWhiteSpace(options.EscrowProvider))
-		{
-			failures.Add($"{nameof(KeyEscrowBackupOptions.EscrowProvider)} must be a non-empty provider name.");
-		}
-
 		if (options.SplitThreshold < 2)
 		{
 			failures.Add(
@@ -33,6 +28,13 @@ internal sealed class KeyEscrowBackupOptionsValidator : IValidateOptions<KeyEscr
 			failures.Add(
 				$"{nameof(KeyEscrowBackupOptions.TotalShares)} ({options.TotalShares}) must be greater than or equal to " +
 				$"{nameof(KeyEscrowBackupOptions.SplitThreshold)} ({options.SplitThreshold}) for a valid M-of-N secret-sharing scheme.");
+		}
+
+		if (options.TotalShares > QuorumRecoverySeam.MaxShares)
+		{
+			failures.Add(
+				$"{nameof(KeyEscrowBackupOptions.TotalShares)} ({options.TotalShares}) must not exceed "
+				+ $"{QuorumRecoverySeam.MaxShares}, the most shares the secret-sharing scheme can produce.");
 		}
 
 		return failures.Count > 0 ? ValidateOptionsResult.Fail(failures) : ValidateOptionsResult.Success;

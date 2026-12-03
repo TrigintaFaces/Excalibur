@@ -3,7 +3,7 @@
 
 using Excalibur.A3;
 using Excalibur.A3.Authentication;
-using Excalibur.A3.Authorization;
+using Excalibur.Dispatch;
 
 using FakeItEasy;
 
@@ -31,16 +31,61 @@ public sealed class AccessTokenShould : UnitTestBase
 		token.TenantId.ShouldBe(tenantId);
 	}
 
+	/// <summary>
+	/// A null user id means "no identity", which is the anonymous state the token already models -- not
+	/// an error.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This arm replaces one that asserted the defect as the requirement.</b> It read
+	/// <c>ThrowDomainException_WhenNullUserIdPassedToFromValues</c>, and its own comment called the
+	/// behaviour a bug: the factory kept the null for the authentication token and substituted
+	/// <c>string.Empty</c> for the policy, so the constructor's consistency guard compared the two and
+	/// threw. The parameter is declared <c>string?</c>, so every null call violated a signature that
+	/// promised to accept it.
+	/// </para>
+	/// <para>
+	/// <b>What decided the fix is that the destination state already existed.</b>
+	/// <c>FromValues("", tenantId)</c> has always returned a working anonymous token and a sibling arm
+	/// already asserts it, so routing null to that same state adds no new behaviour -- it stops a second
+	/// spelling of an absent identity from being the only one that throws. Three spellings reached here
+	/// (null, "", "   ") and only one failed, with nothing in the signature predicting the split.
+	/// </para>
+	/// <para>
+	/// <b>The null is PRESERVED rather than normalised</b>, which is the part worth protecting: an empty
+	/// user id and an absent one stay distinguishable through both interfaces. Substituting
+	/// <c>string.Empty</c> would make the two indistinguishable and fabricate a definite value for an
+	/// unknown one.
+	/// </para>
+	/// </remarks>
 	[Fact]
-	public void ThrowDomainException_WhenNullUserIdPassedToFromValues()
+	public void ReturnAnonymousToken_WhenUserIdIsNull()
 	{
-		// Arrange
-		var tenantId = "tenant-456";
+		// Act -- must not throw.
+		var token = AccessToken.FromValues(null, "tenant-456");
 
-		// Act & Assert - FromValues has a bug where null userId causes mismatch
-		// BasicAuthenticationToken gets null, BasicAuthorizationPolicy gets ""
-		Should.Throw<Excalibur.Domain.Exceptions.DomainException>(
-			() => AccessToken.FromValues(null, tenantId));
+		// The anonymous state, which is what "no identity" means here.
+		token.IsAnonymous().ShouldBeTrue(
+			"a caller with no user id is anonymous, which this token already models for an empty id");
+		token.IsAuthenticated().ShouldBeFalse(
+			"an absent identity cannot be authenticated; reporting otherwise would authenticate nobody");
+
+		// ABSENCE IS PRESERVED, not coerced to a definite value. This used to assert the same thing
+		// through TWO interfaces, because the token carried an authorization policy whose own UserId had
+		// to agree with the authentication token's -- a constructor guard compared them and the factory
+		// used to disagree with itself. The policy is gone from this type, so there is one source and
+		// nothing to disagree; what the arm protects is unchanged and is asserted here.
+		((IAuthenticationToken)token).UserId.ShouldBeNull(
+			"normalising the null would make an empty user id and an absent one indistinguishable");
+
+		// And the non-nullable facade still coerces, which is a SEPARATE and deliberate contract: a
+		// caller asking IAccessToken for a user id gets a string, not a null.
+		((IAccessToken)token).UserId.ShouldBe(
+			string.Empty,
+			"the IAccessToken facade narrows UserId to non-nullable, so an absent id reads as empty "
+			+ "THROUGH THAT INTERFACE while staying null through the authentication contract");
+
+		token.TenantId.ShouldBe("tenant-456");
 	}
 
 	[Fact]
@@ -57,7 +102,10 @@ public sealed class AccessTokenShould : UnitTestBase
 	[Fact]
 	public void BeAnonymous_WhenUserIdIsEmptyString()
 	{
-		// Arrange - use empty string since null throws DomainException
+		// An EMPTY user id, which is a different input from an absent one and is why both are covered.
+		// This comment used to read "use empty string since null throws DomainException" -- null no
+		// longer throws, and the null case has its own arm. Empty is still worth its own arm because
+		// the two must stay distinguishable: UserId is "" here and null there.
 		var token = AccessToken.FromValues("", "tenant-456");
 
 		// Act & Assert
@@ -98,7 +146,10 @@ public sealed class AccessTokenShould : UnitTestBase
 	[Fact]
 	public void HaveCorrectAuthenticationState_WhenAnonymous()
 	{
-		// Arrange - use empty string since null throws DomainException
+		// An EMPTY user id, which is a different input from an absent one and is why both are covered.
+		// This comment used to read "use empty string since null throws DomainException" -- null no
+		// longer throws, and the null case has its own arm. Empty is still worth its own arm because
+		// the two must stay distinguishable: UserId is "" here and null there.
 		var token = AccessToken.FromValues("", "tenant-456");
 
 		// Act & Assert
@@ -106,60 +157,13 @@ public sealed class AccessTokenShould : UnitTestBase
 	}
 
 	[Fact]
-	public void ReturnFalse_ForHasGrant_WithBasicPolicy()
-	{
-		// Arrange
-		var token = AccessToken.FromValues("user-123", "tenant-456");
-
-		// Act & Assert - BasicAuthorizationPolicy always returns false
-		token.HasGrant("SomeActivity").ShouldBeFalse();
-	}
-
-	[Fact]
-	public void ReturnFalse_ForIsAuthorized_WithBasicPolicy()
-	{
-		// Arrange
-		var token = AccessToken.FromValues("user-123", "tenant-456");
-
-		// Act & Assert - BasicAuthorizationPolicy always returns false
-		token.IsAuthorized("SomeActivity").ShouldBeFalse();
-	}
-
-	[Fact]
 	public void ThrowArgumentNullException_WhenAuthenticationTokenIsNull()
 	{
 		// Arrange
-		var authPolicy = A.Fake<IAuthorizationPolicy>();
+		var tenantContext = A.Fake<ITenantContext>();
 
 		// Act & Assert
-		Should.Throw<ArgumentNullException>(() => new AccessToken(null!, authPolicy));
-	}
-
-	[Fact]
-	public void ThrowArgumentNullException_WhenAuthorizationPolicyIsNull()
-	{
-		// Arrange
-		var authToken = A.Fake<IAuthenticationToken>();
-
-		// Act & Assert
-		Should.Throw<ArgumentNullException>(() => new AccessToken(authToken, null!));
-	}
-
-	[Fact]
-	public void Create_WhenUserIdsMatch()
-	{
-		// Arrange
-		var authToken = A.Fake<IAuthenticationToken>();
-		var authPolicy = A.Fake<IAuthorizationPolicy>();
-		A.CallTo(() => authToken.UserId).Returns("user-123");
-		A.CallTo(() => authPolicy.UserId).Returns("user-123");
-		A.CallTo(() => authPolicy.TenantId).Returns("tenant-456");
-
-		// Act
-		var token = new AccessToken(authToken, authPolicy);
-
-		// Assert
-		token.ShouldNotBeNull();
+		Should.Throw<ArgumentNullException>(() => new AccessToken(null!, tenantContext));
 	}
 
 	[Fact]

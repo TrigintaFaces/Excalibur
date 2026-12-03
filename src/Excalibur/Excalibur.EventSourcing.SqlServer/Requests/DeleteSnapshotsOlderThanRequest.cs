@@ -26,7 +26,7 @@ public sealed class DeleteSnapshotsOlderThanRequest : DataRequestBase<IDbConnect
 	/// <param name="scope">
 	/// The tenant scope. The tenant predicate is emitted unconditionally — an untenanted scope binds the
 	/// reserved sentinel rather than omitting the term — so the prune is restricted to one partition's rows
-	/// (<c>AND TenantId = @TenantId</c>), so one tenant's retention policy cannot prune another tenant's
+	/// (<c>AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)</c>), so one tenant's retention policy cannot prune another tenant's
 	/// snapshots of the same aggregate identifier.
 	/// </param>
 	/// <param name="schema">The schema name for the snapshot store table. Default: "dbo".</param>
@@ -70,13 +70,13 @@ public sealed class DeleteSnapshotsOlderThanRequest : DataRequestBase<IDbConnect
 		// This is the higher-consequence half of the pair: an empty tenant term on an age-predicated
 		// DELETE is precisely how one tenant's retention sweep would reach every tenant's snapshots.
 		// The partition type makes that statement unconstructable rather than merely discouraged.
-		const string tenantPredicate = " AND TenantId = @TenantId";
+		const string tenantPredicate = " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)";
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		var sql = $"""
 			DELETE FROM {qualifiedTable}
-			WHERE AggregateId = @AggregateId
-			  AND AggregateType = @AggregateType
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			  AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType)
 			  AND Version < @Version{tenantPredicate}
 			""";
 #pragma warning restore CA2100

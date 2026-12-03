@@ -8,8 +8,6 @@ using Excalibur.Data.MongoDB.Diagnostics;
 using Excalibur.Data.Observability;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Diagnostics;
-using Excalibur.Dispatch.Serialization;
-using Excalibur.Dispatch.Serialization.MemoryPack;
 using Excalibur.EventSourcing.Observability;
 
 using Microsoft.Extensions.Logging;
@@ -29,15 +27,15 @@ namespace Excalibur.EventSourcing.MongoDB;
 /// A UNIQUE compound index on (streamId, aggregateType, version) enforces version uniqueness.
 /// </para>
 /// <para>
-/// When a version conflict occurs, MongoDB returns error code 11000 (duplicate key),
-/// which is caught and translated to a concurrency conflict result.
+/// Duplicate-key errors first trigger a complete append-witness check. A proven version conflict
+/// reports concurrency conflict; errors carrying commit uncertainty retain an unknown outcome.
 /// </para>
 /// <para>
 /// Global ordering is provided via an atomic counter document using FindOneAndUpdate.
 /// </para>
 /// <para>
-/// Supports pluggable serialization via <see cref="IPayloadSerializer"/> for event payloads,
-/// with backward compatibility for existing JSON-serialized events.
+/// Events arrive already serialized as <see cref="EventData"/>, and their payload and metadata bytes are
+/// stored exactly as given.
 /// </para>
 /// </remarks>
 [SuppressMessage(
@@ -53,8 +51,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 	private const string GlobalSequenceCounterId = "global_sequence";
 
 	// Format markers for envelope detection
-	private const byte EnvelopeFormatMarker = 0x01;
-
 	/// <summary>
 	/// The leading segment every stream identifier this store writes carries, ahead of the owning tenant.
 	/// </summary>
@@ -83,15 +79,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 	private readonly MongoDbEventStoreOptions _options;
 	private readonly ILogger<MongoDbEventStore> _logger;
 	private readonly ITenantContext _tenantContext;
-	private readonly JsonSerializerOptions _jsonOptions;
-
-	/// <summary>
-	/// Whether the host supplied an event type-info resolver, selecting the reflection-free serialization
-	/// path. Decided once at construction because the resolver cannot change for a constructed store.
-	/// </summary>
-	private readonly bool _hasEventTypeInfoResolver;
-	private readonly ISerializer? _internalSerializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly bool _ownsClient;
 	private IMongoClient? _client;
 	private IMongoDatabase? _database;
@@ -122,28 +109,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		IOptions<MongoDbEventStoreOptions> options,
 		ILogger<MongoDbEventStore> logger,
 		ITenantContext tenantContext)
-		: this(options, logger, tenantContext, null, null)
-	{
-	}
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="MongoDbEventStore"/> class with optional serializers.
-	/// </summary>
-	/// <param name="options">The event store options.</param>
-	/// <param name="logger">The logger instance.</param>
-	/// <param name="tenantContext">
-	/// The ambient tenant context. Required: this store partitions events by tenant, and it resolves that
-	/// partition from here, so there is no state in which the partition is undecided. A single-tenant host
-	/// receives the framework default context and operates as the one canonical tenant.
-	/// </param>
-	/// <param name="internalSerializer">Optional internal serializer for envelope support.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	public MongoDbEventStore(
-		IOptions<MongoDbEventStoreOptions> options,
-		ILogger<MongoDbEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer,
-		IPayloadSerializer? payloadSerializer)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(logger);
@@ -153,10 +118,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		_options = options.Value;
 		_options.Validate();
 		_logger = logger;
-		_jsonOptions = Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions();
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
-		_internalSerializer = internalSerializer;
-		_payloadSerializer = payloadSerializer;
 		_ownsClient = true;
 	}
 
@@ -171,9 +132,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 	/// partition from here, so there is no state in which the partition is undecided. A single-tenant host
 	/// receives the framework default context and operates as the one canonical tenant.
 	/// </param>
-	/// <param name="internalSerializer">Optional internal serializer for envelope support.</param>
-	/// <param name="payloadSerializer">Optional pluggable serializer for event payloads.</param>
-	// Three public constructors accept an ITenantContext, so DI construction would otherwise depend on which
+	// Both public constructors accept an ITenantContext, so DI construction would otherwise depend on which
 	// of the OTHER parameters happen to be registered. This one is the injection constructor: the shipped
 	// registration always registers an IMongoClient.
 	[Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
@@ -181,9 +140,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		IMongoClient client,
 		IOptions<MongoDbEventStoreOptions> options,
 		ILogger<MongoDbEventStore> logger,
-		ITenantContext tenantContext,
-		ISerializer? internalSerializer = null,
-		IPayloadSerializer? payloadSerializer = null)
+		ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(client);
 		ArgumentNullException.ThrowIfNull(options);
@@ -195,10 +152,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		_options = options.Value;
 		_options.Validate();
 		_logger = logger;
-		_jsonOptions = Excalibur.Dispatch.EventSerializationDefaults.CreateCanonicalOptions();
-		_hasEventTypeInfoResolver = EventSerializationDefaults.TryApplyTypeInfoResolver(_jsonOptions, _options.EventTypeInfoResolver);
-		_internalSerializer = internalSerializer;
-		_payloadSerializer = payloadSerializer;
 		_database = client.GetDatabase(_options.DatabaseName);
 		_eventsCollection = _database.GetCollection<MongoDbEventDocument>(_options.CollectionName);
 		_countersCollection = _database.GetCollection<MongoDbCounterDocument>(_options.CounterCollectionName);
@@ -297,7 +250,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 	public async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -308,9 +261,18 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var eventList = events.ToList();
-		var correlationId = ExtractCorrelationId(eventList);
-		var messageId = ExtractEventId(eventList);
+		// Capture partition before enumerating consumer-owned data.
+        var streamId = BuildStreamId(aggregateId);
+        var eventList = events.ToList();
+        var eventIds = new string[eventList.Count];
+        for (var i = 0; i < eventList.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(eventList[i]);
+            eventIds[i] = eventList[i].EventId;
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
+        _ = checked(expectedVersion + eventList.Count);
+        var messageId = eventIds.FirstOrDefault(static id => !string.IsNullOrWhiteSpace(id));
 		if (eventList.Count == 0)
 		{
 			WriteStoreTelemetry.RecordOperation(
@@ -326,7 +288,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		// a fault that ESCAPES, and what lets a post-dispatch fault escape is the !state.Dispatched filter.
 		return await AppendCommitBoundary.ExecuteAsync(
 				state => AppendCoreAsync(
-					state, aggregateId, aggregateType, eventList, expectedVersion, correlationId, messageId,
+					state, aggregateId, aggregateType, streamId, eventList, eventIds, expectedVersion, messageId,
 					stopwatch, cancellationToken))
 			.ConfigureAwait(false);
 	}
@@ -336,9 +298,10 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		AppendCommitBoundary state,
 		string aggregateId,
 		string aggregateType,
-		List<IDomainEvent> eventList,
+        string streamId,
+		List<EventData> eventList,
+        string[] eventIds,
 		long expectedVersion,
-		string? correlationId,
 		string? messageId,
 		ValueStopwatch stopwatch,
 		CancellationToken cancellationToken)
@@ -348,25 +311,21 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		using var activity = EventSourcingActivitySource.StartAppendActivity(
 			aggregateId, aggregateType, eventList.Count, expectedVersion);
 
-		// Declared outside the try because the duplicate-key handlers need them: answering "did OUR OWN
-		// events land" requires the identifiers this call attempted to write, and a catch cannot see a
-		// variable scoped to the try.
-		var documents = new List<MongoDbEventDocument>(eventList.Count);
-		var firstPosition = 0L;
+		
 
 		try
 		{
 			await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 			// Check current version first for optimistic concurrency
-			var currentVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+			var currentVersion = await GetCurrentVersionAsync(streamId, aggregateType, cancellationToken).ConfigureAwait(false);
 			if (currentVersion != expectedVersion)
 			{
 				// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING. A retry of an append whose
 				// acknowledgement was lost arrives HERE: its own committed write is what moved the version, so the
 				// duplicate-key handlers below are never reached on this path.
 				var committedOnRetry = await ReadCommittedAppendOutcomeAsync(
-					aggregateId, aggregateType, eventList, expectedVersion, cancellationToken).ConfigureAwait(false);
+					streamId, aggregateType, eventIds, expectedVersion, cancellationToken).ConfigureAwait(false);
 
 				if (committedOnRetry is { } retryVersion)
 				{
@@ -376,7 +335,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 					// RECOGNISED, not written by this call. Reporting plain success here would be true about
 					// the append and silently false about the call: these documents are durable, but they are
 					// a prior attempt's, and anything may have happened to them since — an erasure included.
-					return AppendResult.CreateAlreadyCommitted(retryVersion, firstPosition, lastEventPosition: null);
+					return retryVersion;
 				}
 
 				activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
@@ -387,32 +346,29 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 			// Reserve a contiguous block of global-sequence numbers with a SINGLE atomic Inc, rather than
 			// one FindOneAndUpdate round-trip per event. The block is [firstGlobalSequence ..
 			// firstGlobalSequence + count - 1], assigned to events in order.
-			documents = new List<MongoDbEventDocument>(eventList.Count);
+			var documents = new List<MongoDbEventDocument>(eventList.Count);
 			var version = currentVersion;
 			var firstGlobalSequence = await ReserveGlobalSequenceBlockAsync(eventList.Count, cancellationToken)
 				.ConfigureAwait(false);
-			firstPosition = firstGlobalSequence;
 			var globalSequence = firstGlobalSequence;
 
-			foreach (var named in eventList.AsNamedEvents())
+			foreach (var @event in eventList)
 			{
-				var (@event, eventTypeName) = named;
 				version++;
-
-				var eventData = SerializeEventWithEnvelopeSupport(named, aggregateId, aggregateType, version);
-				var metadata = @event.Metadata != null ? SerializeMetadata(@event.Metadata) : null;
 
 				documents.Add(new MongoDbEventDocument
 				{
-					EventId = @event.EventId,
-					StreamId = BuildStreamId(aggregateId),
+					EventId = eventIds[documents.Count],
+					StreamId = streamId,
 					AggregateType = aggregateType,
-					EventType = eventTypeName,
-					Payload = eventData,
-					Metadata = metadata,
+					EventType = @event.EventType,
+					Payload = EventDataBytes.Of(@event.Data),
+					Metadata = EventDataBytes.Of(@event.Metadata),
 					Version = version,
 					OccurredAt = @event.OccurredAt,
-					GlobalSequence = globalSequence
+					GlobalSequence = globalSequence,
+                    BatchFirstGlobalSequence = firstGlobalSequence,
+                    BatchEventCount = eventList.Count,
 				});
 
 				globalSequence++;
@@ -475,9 +431,11 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 
 			_ = (activity?.SetTag(EventSourcingTags.Version, version));
 			activity.SetOperationResult(EventSourcingTagValues.Success);
-			// The Inc above reserved [firstGlobalSequence .. firstGlobalSequence + count - 1] -- see the
-			// comment at the reservation -- so the last event sits at firstPosition + eventList.Count - 1.
-			var appended = AppendResult.CreateSuccess(version, firstPosition, firstPosition + eventList.Count - 1);
+			// No position is reported. The block is reserved before the write, so two appends can commit
+			// in the opposite order and the numbers are not a commit-ordered prefix; this store offers no
+			// global stream, and read-back reports no position either. The sequence only anchors the
+			// batch identity the idempotent-retry check compares.
+			var appended = AppendResult.CreateSuccess(version, firstEventPosition: null, lastEventPosition: null);
 			state.MarkAcknowledged(appended);
 			return appended;
 		}
@@ -485,23 +443,35 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 			when (ex.WriteErrors.Any(e => e.Code == DuplicateKeyErrorCode))
 		{
 			// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING.
-			var committedVersion = await ReadCommittedAppendOutcomeAsync(documents, cancellationToken)
+			var committedVersion = await ReadCommittedAppendOutcomeAsync(streamId, aggregateType, eventIds, expectedVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (committedVersion is { } landedVersion)
 			{
-				LogEventsAppended(eventList.Count, aggregateType, aggregateId, landedVersion);
+				LogEventsAppended(eventList.Count, aggregateType, aggregateId, landedVersion.NextExpectedVersion!.Value);
 				activity.SetOperationResult(EventSourcingTagValues.Success);
 				result = WriteStoreTelemetry.Results.Success;
 
 				// RECOGNISED, not written by this call — see the pre-check branch above.
-				return AppendResult.CreateAlreadyCommitted(landedVersion, firstPosition, lastEventPosition: null);
+				return landedVersion;
 			}
+
+            if (ex.WriteConcernError is not null || ex.HasErrorLabel("UnknownTransactionCommitResult")
+                || ex.HasErrorLabel("TransientTransactionError"))
+            {
+                throw;
+            }
 
 			LogConcurrencyConflict(aggregateType, aggregateId, expectedVersion);
 
 			// Re-read current version to report accurate conflict
-			var actualVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+			var actualVersion = await GetCurrentVersionAsync(streamId, aggregateType, cancellationToken).ConfigureAwait(false);
+            // An unrelated duplicate index with an unchanged head is not a version conflict.
+            // Without a complete witness, preserve the post-dispatch uncertain outcome.
+            if (actualVersion == expectedVersion)
+            {
+                throw;
+            }
 			activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
 			result = WriteStoreTelemetry.Results.Conflict;
 			return AppendResult.CreateConcurrencyConflict(expectedVersion, actualVersion);
@@ -509,22 +479,34 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		catch (MongoWriteException ex) when (ex.WriteError?.Code == DuplicateKeyErrorCode)
 		{
 			// ASK WHETHER OUR OWN EVENTS LANDED, BEFORE CLASSIFYING ANYTHING.
-			var committedSingle = await ReadCommittedAppendOutcomeAsync(documents, cancellationToken)
+			var committedSingle = await ReadCommittedAppendOutcomeAsync(streamId, aggregateType, eventIds, expectedVersion, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (committedSingle is { } landedSingleVersion)
 			{
-				LogEventsAppended(eventList.Count, aggregateType, aggregateId, landedSingleVersion);
+				LogEventsAppended(eventList.Count, aggregateType, aggregateId, landedSingleVersion.NextExpectedVersion!.Value);
 				activity.SetOperationResult(EventSourcingTagValues.Success);
 				result = WriteStoreTelemetry.Results.Success;
 
 				// RECOGNISED, not written by this call — see the pre-check branch above.
-				return AppendResult.CreateAlreadyCommitted(landedSingleVersion, firstPosition, lastEventPosition: null);
+				return landedSingleVersion;
 			}
+
+            if (ex.WriteConcernError is not null || ex.HasErrorLabel("UnknownTransactionCommitResult")
+                || ex.HasErrorLabel("TransientTransactionError"))
+            {
+                throw;
+            }
 
 			LogConcurrencyConflict(aggregateType, aggregateId, expectedVersion);
 
-			var actualVersion = await GetCurrentVersionAsync(aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+			var actualVersion = await GetCurrentVersionAsync(streamId, aggregateType, cancellationToken).ConfigureAwait(false);
+            // An unrelated duplicate index with an unchanged head is not a version conflict.
+            // Without a complete witness, preserve the post-dispatch uncertain outcome.
+            if (actualVersion == expectedVersion)
+            {
+                throw;
+            }
 			activity.SetOperationResult(EventSourcingTagValues.ConcurrencyConflict);
 			result = WriteStoreTelemetry.Results.Conflict;
 			return AppendResult.CreateConcurrencyConflict(expectedVersion, actualVersion);
@@ -550,7 +532,7 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 				WriteStoreTelemetry.Providers.MongoDb,
 				"append",
 				messageId,
-				correlationId);
+				correlationId: null);
 			LogAppendError(aggregateType, aggregateId, ex);
 			activity.RecordException(ex);
 			activity.SetOperationResult(EventSourcingTagValues.Failure);
@@ -596,35 +578,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		}
 
 		return ValueTask.CompletedTask;
-	}
-
-	private static string? ExtractCorrelationId(IEnumerable<IDomainEvent> events)
-	{
-		// Delegates to IDomainEvent.CorrelationId (checks OutboxHeaderNames.CorrelationId, the
-		// framework declared key, then the legacy PascalCase/camelCase spellings) rather than
-		// re-implementing the key-priority chain here.
-		foreach (var @event in events)
-		{
-			if (@event.CorrelationId is { } correlationId)
-			{
-				return correlationId;
-			}
-		}
-
-		return null;
-	}
-
-	private static string? ExtractEventId(IEnumerable<IDomainEvent> events)
-	{
-		foreach (var @event in events)
-		{
-			if (!string.IsNullOrWhiteSpace(@event.EventId))
-			{
-				return @event.EventId;
-			}
-		}
-
-		return null;
 	}
 
 	private static string GetFullExceptionMessage(Exception ex)
@@ -753,119 +706,57 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		await RefuseLegacyUntenantedDocumentsAsync(cancellationToken).ConfigureAwait(false);
 		_legacyDocumentsProbed = true;
 	}
-	/// <summary>
-	/// Asks whether the documents carrying THIS call's event identifiers are already present, before the
-	/// documents themselves have been built.
-	/// </summary>
-	/// <param name="aggregateId">The aggregate whose stream is being appended to.</param>
-	/// <param name="aggregateType">The aggregate type.</param>
-	/// <param name="eventList">The events this call is attempting to write.</param>
-	/// <param name="expectedVersion">The version this call expected the stream to be at.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The version the batch reached if our own events are present; otherwise <see langword="null"/>.</returns>
-	/// <remarks>
-	/// Keyed on IDENTITY rather than on a version slot. A slot-keyed probe asks "is our event at the
-	/// version we expected", which is blind to an append that committed at some other version and reads it
-	/// as absent -- returning a conflict, and reopening the duplicate hole this exists to close.
-	/// </remarks>
-	private async Task<long?> ReadCommittedAppendOutcomeAsync(
-		string aggregateId,
-		string aggregateType,
-		IReadOnlyCollection<IDomainEvent> eventList,
-		long expectedVersion,
-		CancellationToken cancellationToken)
-	{
-		var eventIds = eventList
-			.Select(static e => e.EventId)
-			.Where(static id => !string.IsNullOrWhiteSpace(id))
-			.ToList();
+    /// <summary>Recognizes only a complete original append and returns its persisted positions.</summary>
+    private async Task<AppendResult?> ReadCommittedAppendOutcomeAsync(
+        string streamId,
+        string aggregateType,
+        string[] eventIds,
+        long expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (eventIds.Length == 0 || eventIds.Any(string.IsNullOrWhiteSpace))
+        {
+            return null;
+        }
 
-		if (eventIds.Count == 0)
-		{
-			return null;
-		}
+        var lastVersion = checked(expectedVersion + eventIds.Length);
+        var f = Builders<MongoDbEventDocument>.Filter;
+        var filter = f.And(f.Eq(d => d.StreamId, streamId), f.Eq(d => d.AggregateType, aggregateType),
+            f.Gt(d => d.Version, expectedVersion), f.Lte(d => d.Version, lastVersion));
+        // The unique stream/version index bounds this interval to exactly the attempted count.
+        var landed = await _eventsCollection!.Find(filter).SortBy(d => d.Version)
+            .Limit(eventIds.Length).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (landed.Count != eventIds.Length || landed[0].BatchFirstGlobalSequence is not { } anchor
+            || anchor < 1 || anchor > long.MaxValue - (eventIds.Length - 1))
+        {
+            return null;
+        }
 
-		var filter = Builders<MongoDbEventDocument>.Filter.And(
-			Builders<MongoDbEventDocument>.Filter.Eq(d => d.StreamId, BuildStreamId(aggregateId)),
-			Builders<MongoDbEventDocument>.Filter.Eq(d => d.AggregateType, aggregateType),
-			Builders<MongoDbEventDocument>.Filter.In(d => d.EventId, eventIds));
+        for (var i = 0; i < landed.Count; i++)
+        {
+            var row = landed[i];
+            if (!string.Equals(row.StreamId, streamId, StringComparison.Ordinal)
+                || !string.Equals(row.AggregateType, aggregateType, StringComparison.Ordinal)
+                || row.BatchFirstGlobalSequence != anchor || row.BatchEventCount != eventIds.Length
+                || row.Version != expectedVersion + i + 1 || row.GlobalSequence != anchor + i
+                || !string.Equals(row.EventId, eventIds[i], StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
 
-		var landed = await _eventsCollection!.Find(filter)
-			.SortByDescending(d => d.Version)
-			.FirstOrDefaultAsync(cancellationToken)
-			.ConfigureAwait(false);
-
-		// Report the version OUR batch reached, which is what an uninterrupted success would have returned.
-		return landed is null ? null : expectedVersion + eventList.Count;
-	}
-
-
-	/// <summary>
-	/// Asks whether the documents carrying THIS call's event identifiers are already durably present.
-	/// </summary>
-	/// <param name="documents">The documents this call attempted to insert.</param>
-	/// <param name="cancellationToken">A cancellation token.</param>
-	/// <returns>The version the batch reached if our own events are present; otherwise <see langword="null"/>.</returns>
-	/// <remarks>
-	/// <para>
-	/// A duplicate key on the stream/version index means the slot is TAKEN. It does not say by whom, and
-	/// the two causes need opposite answers: another writer took our version, or we took it ourselves and
-	/// lost the acknowledgement. Both move the stream identically, so a classifier reading the version
-	/// reports a durably committed append as a concurrency conflict -- and the documented remedy for a
-	/// conflict is reload-and-retry, which writes the same business event again at the NEXT version. The
-	/// unique index cannot stop that, because the version differs, and every replay then applies it twice.
-	/// </para>
-	/// <para>
-	/// The retry is not hypothetical here: a multi-event append runs inside
-	/// <c>WithTransactionAsync</c>, which re-runs its callback on a transient or unknown-commit-result
-	/// error -- the shape where the commit landed and the response did not return.
-	/// </para>
-	/// <para>
-	/// ONE identifier settles the batch. A single-event append is one atomic document write and a
-	/// multi-event append commits inside a transaction, so if the first event is present then all of them
-	/// are, and the version reached is the last document's. THAT ATOMICITY IS LOAD-BEARING FOR
-	/// CORRECTNESS: a future non-atomic write path would break this probe without touching it.
-	/// </para>
-	/// </remarks>
-
-	private async Task<long?> ReadCommittedAppendOutcomeAsync(
-		IReadOnlyList<MongoDbEventDocument> documents,
-		CancellationToken cancellationToken)
-	{
-		if (documents.Count == 0)
-		{
-			return null;
-		}
-
-		var first = documents[0];
-
-		// A blank event id is representable, so the probe is not always available. When it is not, fall
-		// back to reporting the conflict rather than claim a totality we do not have.
-		if (string.IsNullOrWhiteSpace(first.EventId))
-		{
-			return null;
-		}
-
-		var filter = Builders<MongoDbEventDocument>.Filter.And(
-			Builders<MongoDbEventDocument>.Filter.Eq(d => d.StreamId, first.StreamId),
-			Builders<MongoDbEventDocument>.Filter.Eq(d => d.AggregateType, first.AggregateType),
-			Builders<MongoDbEventDocument>.Filter.Eq(d => d.EventId, first.EventId));
-
-		var landed = await _eventsCollection!.Find(filter)
-			.FirstOrDefaultAsync(cancellationToken)
-			.ConfigureAwait(false);
-
-		return landed is null ? null : documents[^1].Version;
-	}
+        // The anchor proved this is the original batch; it is not a global position (see the append).
+        return AppendResult.CreateAlreadyCommitted(lastVersion, firstEventPosition: null, lastEventPosition: null);
+    }
 
 	private async Task<long> GetCurrentVersionAsync(
-		string aggregateId,
+		string streamId,
 		string aggregateType,
 		CancellationToken cancellationToken)
 	{
 		var filterBuilder = Builders<MongoDbEventDocument>.Filter;
 		var filter = filterBuilder.And(
-			filterBuilder.Eq(d => d.StreamId, BuildStreamId(aggregateId)),
+			filterBuilder.Eq(d => d.StreamId, streamId),
 			filterBuilder.Eq(d => d.AggregateType, aggregateType));
 
 		var sort = Builders<MongoDbEventDocument>.Sort.Descending(d => d.Version);
@@ -979,69 +870,6 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		}
 	}
 
-	private byte[] SerializeEvent(IDomainEvent @event, string? aggregateId, string? aggregateType)
-	{
-		if (_payloadSerializer != null)
-		{
-			return _payloadSerializer.Serialize(@event);
-		}
-
-#pragma warning disable IL2026, IL3050 // AOT: MongoDB provider uses reflection-based JSON serialization
-		// Fallback to System.Text.Json for backward compatibility
-		return _hasEventTypeInfoResolver
-			? ResolvedEventPayload.Serialize(@event, _jsonOptions, aggregateId, aggregateType)
-			: JsonSerializer.SerializeToUtf8Bytes(@event, @event.GetType(), _jsonOptions);
-#pragma warning restore IL2026, IL3050
-	}
-
-#pragma warning disable IL2026, IL3050 // AOT: MongoDB provider uses reflection-based JSON serialization
-	private byte[] SerializeMetadata(IDictionary<string, object> metadata) =>
-		_hasEventTypeInfoResolver
-			? EventSerializationDefaults.SerializeMetadataWithResolver(metadata, _jsonOptions)
-			: JsonSerializer.SerializeToUtf8Bytes(metadata, _jsonOptions);
-#pragma warning restore IL2026, IL3050
-
-	private byte[] SerializeEventWithEnvelopeSupport(
-		NamedEvent named,
-		string aggregateId,
-		string aggregateType,
-		long version)
-	{
-		var (@event, eventTypeName) = named;
-
-		if (_internalSerializer is null)
-		{
-			return SerializeEvent(@event, aggregateId, aggregateType);
-		}
-
-		// Create envelope with event data
-		var eventBytes = SerializeEvent(@event, aggregateId, aggregateType);
-
-		var envelope = new EventEnvelope
-		{
-			EventId = Guid.TryParse(@event.EventId, out var guid) ? guid : Guid.NewGuid(),
-			AggregateId = Guid.TryParse(aggregateId, out var aggGuid) ? aggGuid : Guid.NewGuid(),
-			AggregateType = aggregateType,
-			EventType = eventTypeName,
-			Version = version,
-			Payload = eventBytes,
-			OccurredAt = @event.OccurredAt,
-			Metadata = @event.Metadata?.ToDictionary(
-				kvp => kvp.Key,
-				kvp => kvp.Value?.ToString() ?? string.Empty,
-				StringComparer.OrdinalIgnoreCase),
-			SchemaVersion = 1,
-		};
-
-		var envelopeData = _internalSerializer.SerializeToBytes(envelope);
-
-		// Prepend format marker
-		var result = new byte[envelopeData.Length + 1];
-		result[0] = EnvelopeFormatMarker;
-		envelopeData.CopyTo(result, 1);
-		return result;
-	}
-
 	[LoggerMessage(DataMongoDbEventId.EventsAppended, LogLevel.Debug,
 		"Appended {Count} events to {AggregateType}/{AggregateId} at version {Version}")]
 	private partial void LogEventsAppended(int count, string aggregateType, string aggregateId, long version);
@@ -1070,12 +898,33 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
 		var update = Builders<MongoDbEventDocument>.Update
 			.Set(e => e.Payload, null!)
 			.Set(e => e.EventType, ErasedEventMarker.EventType)
-			.Set(e => e.Metadata, null);
+			// ATTRIBUTION. The three relational stores each stamp the tombstone with the id of the request
+			// that erased it; this store used to set the metadata to null, so a MongoDB tombstone could not
+			// be traced to its erasure request at all. Byte-identical shape to those stores -- UTF-8 JSON
+			// into a binary column -- so a tombstone reads the same whichever provider wrote it.
+			.Set(e => e.Metadata, System.Text.Encoding.UTF8.GetBytes(
+				FormattableString.Invariant(
+					$"{{\"erased\":true,\"erasureRequestId\":\"{erasureRequestId}\"}}")));
 
-		var result = await _eventsCollection!.UpdateManyAsync(filter, update, cancellationToken: cancellationToken)
+		// ALL OR NOTHING. UpdateManyAsync is multi-document and applies per document, so an erase
+		// interrupted part-way would leave some events tombstoned and others carrying payloads --
+		// and IsErasedAsync answers EXISTENTIALLY, so that stream would report itself FULLY ERASED
+		// while the survivors still held personal data. The session makes the partial state
+		// unreachable. This is the same shape the multi-event append above uses, so it imposes no
+		// deployment requirement this store did not already have.
+		using var session = await _client!.StartSessionAsync(cancellationToken: cancellationToken)
 			.ConfigureAwait(false);
 
-		return (int)result.ModifiedCount;
+		var modified = await session.WithTransactionAsync(
+			async (s, ct) =>
+			{
+				var result = await _eventsCollection!.UpdateManyAsync(s, filter, update, cancellationToken: ct)
+					.ConfigureAwait(false);
+				return result.ModifiedCount;
+			},
+			cancellationToken: cancellationToken).ConfigureAwait(false);
+
+		return (int)modified;
 	}
 
 	/// <inheritdoc/>

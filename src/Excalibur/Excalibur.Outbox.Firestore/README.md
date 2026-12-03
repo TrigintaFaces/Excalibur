@@ -1,6 +1,6 @@
 # Excalibur.Outbox.Firestore
 
-Google Cloud Firestore implementation of the cloud-native outbox pattern for reliable message delivery.
+Google Cloud Firestore outbox store. It stores outbox messages and gives you a subscription over them; sending them is your code, and the subscription alone does not guarantee delivery (see Processing Messages below).
 
 ## Features
 
@@ -95,25 +95,71 @@ public class MyService
 
 ### Processing Messages with Real-time Listener
 
+**The subscription is a notification feed, not a delivery guarantee.** It reads; your loop sends and marks
+published. Nothing in the framework sends from it, retries a failed send, or sweeps for a message it did not
+deliver, so a loop built on the subscription alone is at-most-once:
+
+| Case | What happens |
+|---|---|
+| Stored while no subscription was running | Delivered when a subscription starts |
+| Feed retention | None. A listener is a live query with no stored position, and the subscription ignores the options passed to it ([listeners](https://firebase.google.com/docs/firestore/query-data/listen)) |
+| Listener stops after an error, or a document cannot be read | `ReadChangesAsync` throws. Start a new subscription |
+| Send failed and you recorded it with `IncrementRetryCountAsync` | Delivered again, immediately, with no backoff. Read `RetryCount` and stop at your own limit |
+| Send failed and nothing was recorded | Not delivered again by a running subscription |
+| Two subscriptions on one outbox | Both deliver every message. There is no lease |
+
 ```csharp
-// Subscribe to new outbox messages
-var subscription = await _outbox.SubscribeToNewMessagesAsync(ct);
+// Every unpublished message is delivered when the subscription starts, then each new one.
+var subscription = await _outbox.SubscribeToNewMessagesAsync(null, ct);
 
 await foreach (var change in subscription.ReadChangesAsync(ct))
 {
-    if (change.Document != null)
+    if (change.Document is null)
     {
-        // Publish to message broker
-        await _messageBroker.PublishAsync(change.Document);
+        continue;
+    }
 
-        // Mark as published
-        await _outbox.MarkAsPublishedAsync(
-            change.DocumentId,
-            change.PartitionKey,
-            ct);
+    try
+    {
+        await _messageBroker.PublishAsync(change.Document);
+        await _outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
+    }
+    catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
+    {
+        // Recording the failure rewrites the message, which puts it back on this feed.
+        await _outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
+    }
+    catch (Exception ex)
+    {
+        // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
+        _logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
     }
 }
 ```
+
+Run a sweep on a schedule as well, from one process. It is the only thing that finds a message the
+subscription did not deliver:
+
+```csharp
+var pending = await _outbox.GetPendingAsync(partitionKey, batchSize: 100, ct);
+
+foreach (var message in pending.Documents)
+{
+    await _messageBroker.PublishAsync(message);
+    await _outbox.MarkAsPublishedAsync(message.MessageId, partitionKey, ct);
+}
+```
+
+To see every stored-but-unpublished message across partitions:
+
+```csharp
+var unpublished = await db.Collection("outbox")
+    .WhereEqualTo("isPublished", false)
+    .OrderBy("createdAt")
+    .GetSnapshotAsync(ct);
+```
+
+Receivers must be idempotent on `MessageId`: the subscription and the sweep can both deliver a message.
 
 ### Using with Cloud Functions
 

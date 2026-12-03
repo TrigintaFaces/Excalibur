@@ -13,7 +13,7 @@ namespace Excalibur.EventSourcing.Sharding;
 /// to the correct tenant's shard based on the current <see cref="ITenantContext"/>.
 /// </summary>
 /// <typeparam name="TProjection">The projection type.</typeparam>
-internal sealed partial class TenantRoutingProjectionStore<TProjection> : IProjectionStore<TProjection>
+internal sealed partial class TenantRoutingProjectionStore<TProjection> : IProjectionStore<TProjection>, ITenantShardRoutedStore
 	where TProjection : class
 {
 	private readonly ITenantStoreResolver<IProjectionStore<TProjection>> _resolver;
@@ -234,6 +234,13 @@ internal sealed partial class TenantRoutingProjectionStore<TProjection> : IProje
 			CancellationToken cancellationToken) =>
 			Resolve().UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken);
 
+		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+		public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+			string id, TProjection projection, long? expectedPosition, long newPosition, long fencingToken,
+			CancellationToken cancellationToken) =>
+			Resolve().UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
 		/// <inheritdoc />
 		/// <remarks>
 		/// Routed to the tenant's own shard, like every other operation here. A re-fold that reached a
@@ -256,6 +263,10 @@ internal sealed partial class TenantRoutingProjectionStore<TProjection> : IProje
 		public Task<ProjectionRebuildResult> RebuildAtPositionAsync(
 			string id, TProjection projection, long newPosition, CancellationToken cancellationToken) =>
 			Resolve().RebuildAtPositionAsync(id, projection, newPosition, cancellationToken);
+
+		public Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken) => Resolve().ClearAsync(fencingToken, cancellationToken);
+
+		public Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken) => Resolve().GetRebuildFenceAsync(cancellationToken);
 
 		[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 		[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]

@@ -24,8 +24,8 @@ public static class ThrottlingPipelineExtensions
 	/// (token bucket, sliding window, fixed window, concurrency).
 	/// </para>
 	/// <para>
-	/// For identity-based abuse prevention (per-user, per-API-key, per-IP), see
-	/// <c>Excalibur.Security.RateLimitingMiddleware</c> and its <c>UseSecurityRateLimiting()</c> extension.
+	/// To rate-limit per user, API key or client IP, set <c>RateLimitingOptions.PartitionKeySelector</c> to one of
+	/// the keys in <c>RateLimitPartitionKeys</c>.
 	/// </para>
 	/// <para>
 	/// Throttling options must be configured separately via

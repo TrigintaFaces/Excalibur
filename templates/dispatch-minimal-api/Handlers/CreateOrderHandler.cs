@@ -1,5 +1,6 @@
 using Company.DispatchMinimalApi.Actions;
 using Company.DispatchMinimalApi.Infrastructure;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Company.DispatchMinimalApi.Handlers;
@@ -19,7 +20,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Creat
     }
 
     /// <inheritdoc />
-    public Task<CreateOrderResult> HandleAsync(CreateOrderAction action, CancellationToken cancellationToken)
+    public ValueTask<CreateOrderResult> HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken cancellationToken)
     {
         var orderId = Guid.NewGuid();
 
@@ -28,6 +29,6 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Creat
         _logger.LogInformation("Order {OrderId} created for product {ProductId}, quantity {Quantity}",
             orderId, action.ProductId, action.Quantity);
 
-        return Task.FromResult(new CreateOrderResult(orderId));
+        return ValueTask.FromResult(new CreateOrderResult(orderId));
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // ============================================================================
 // Transport Bindings API Demo
@@ -129,11 +129,11 @@ namespace TransportBindings
 			_logger = logger;
 		}
 
-		public Task HandleAsync(OrderReceived action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OrderReceived action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(action);
 			_logger.LogInformation("Order received from queue: {OrderId}", action.OrderId);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -151,8 +151,9 @@ namespace TransportBindings
 			_logger = logger;
 		}
 
-		public Task HandleAsync(
+		public ValueTask HandleAsync(
 			CronTimerTriggerMessage<OrderArrivalTimer> eventMessage,
+			IMessageContext context,
 			CancellationToken cancellationToken)
 		{
 			ArgumentNullException.ThrowIfNull(eventMessage);
@@ -162,7 +163,7 @@ namespace TransportBindings
 				eventMessage.TriggerTimeUtc,
 				eventMessage.CronExpression,
 				eventMessage.TimeZone);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

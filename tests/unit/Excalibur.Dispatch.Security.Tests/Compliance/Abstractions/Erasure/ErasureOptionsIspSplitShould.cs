@@ -37,7 +37,6 @@ public sealed class ErasureOptionsIspSplitShould
 		var options = new ErasureOptions();
 
 		options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 7));
-		options.Retention.SigningKeyId.ShouldBeNull();
 	}
 
 	[Fact]
@@ -76,12 +75,10 @@ public sealed class ErasureOptionsIspSplitShould
 			Retention =
 			{
 				CertificateRetentionPeriod = TimeSpan.FromDays(365 * 10),
-				SigningKeyId = "key-2026"
 			}
 		};
 
 		options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 10));
-		options.Retention.SigningKeyId.ShouldBe("key-2026");
 	}
 
 	[Fact]
@@ -112,7 +109,6 @@ public sealed class ErasureOptionsIspSplitShould
 			Retention =
 			{
 				CertificateRetentionPeriod = TimeSpan.FromDays(365 * 5),
-				SigningKeyId = "prod-key"
 			},
 			Execution =
 			{
@@ -124,7 +120,6 @@ public sealed class ErasureOptionsIspSplitShould
 		options.DefaultGracePeriod.ShouldBe(TimeSpan.FromHours(24));
 		options.EnableAutoDiscovery.ShouldBeFalse();
 		options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 5));
-		options.Retention.SigningKeyId.ShouldBe("prod-key");
 		options.Execution.BatchSize.ShouldBe(50);
 		options.Execution.MaxRetryAttempts.ShouldBe(10);
 	}

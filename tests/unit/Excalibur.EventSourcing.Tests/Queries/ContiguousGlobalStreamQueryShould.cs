@@ -193,18 +193,18 @@ public sealed class ContiguousGlobalStreamQueryShould
 	/// </summary>
 	private sealed class FakeProviderQuery(long[] positions) : IGlobalStreamQuery
 	{
-		private readonly IReadOnlyList<StoredEvent> _events =
+		private readonly IReadOnlyList<PositionedEvent> _events =
 			[.. positions.Select(static p => new StoredEvent(
 				$"evt-{p}", "agg", "Agg", "Test", [], null, 1, DateTimeOffset.UnixEpoch)
 			{
 				GlobalPosition = p,
-			})];
+			}.AtItsPosition())];
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 			GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
 			ValueTask.FromResult(_events);
 
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 			string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken) =>
 			ValueTask.FromResult(_events);
 

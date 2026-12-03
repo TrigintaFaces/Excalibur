@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Queries;
+using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.Sqlite;
 using Excalibur.EventSourcing.Subscriptions;
 using Excalibur.EventSourcing.Sqlite.DependencyInjection;
@@ -134,6 +135,17 @@ public static class SqliteEventSourcingServiceCollectionExtensions
 				"Set SqliteEventSourcingOptions.ConnectionString (e.g., \"Data Source=events.db\").");
 		}
 
+		// Published through IOptions so the store and any consumer Configure<> read one options instance.
+		_ = builder.Services.AddOptions<SqliteEventSourcingOptions>()
+			.Configure(opt =>
+			{
+				opt.ConnectionString = options.ConnectionString;
+				opt.EventStoreTable = options.EventStoreTable;
+				opt.SnapshotStoreTable = options.SnapshotStoreTable;
+			})
+			.Validate(static o => !string.IsNullOrWhiteSpace(o.ConnectionString), "SqliteEventSourcingOptions.ConnectionString must be configured.")
+			.ValidateOnStart();
+
 		_ = builder.Services.AddDefaultTenantContext();
 
 		// AddTenantAwareStore builds the store (injecting ITenantContext for the row-level tenant
@@ -143,13 +155,15 @@ public static class SqliteEventSourcingServiceCollectionExtensions
 		// tenant, and AddMultiTenancy(RowDiscriminator)'s fail-closed capability check now finds a
 		// truthful marker for SQLite instead of refusing to start.
 		builder.Services.AddTenantAwareStore<IEventStore, SqliteEventStore>(sp =>
-			new SqliteEventStore(
-				options.ConnectionString,
+		{
+			var resolved = sp.GetRequiredService<IOptions<SqliteEventSourcingOptions>>().Value;
+			return new SqliteEventStore(
+				resolved.ConnectionString,
 				sp.GetRequiredService<ILogger<SqliteEventStore>>(),
 				tenantContext: sp.GetRequiredService<ITenantContext>(),
-				table: options.EventStoreTable,
-				tenantContextOptions: sp.GetRequiredService<IOptions<TenantContextOptions>>(),
-				eventTypeInfoResolver: options.EventTypeInfoResolver));
+				table: resolved.EventStoreTable,
+				tenantContextOptions: sp.GetRequiredService<IOptions<TenantContextOptions>>());
+		});
 
 		// Mirror the event store registration immediately above: AddTenantAwareStore injects ITenantContext
 		// AND emits the ITenantScopingCapability<ISnapshotStore> marker inseparably, matching how Postgres
@@ -192,7 +206,12 @@ public static class SqliteEventSourcingServiceCollectionExtensions
 				options.ConnectionString,
 				options.EventStoreTable,
 				sp.GetRequiredService<IOptions<TenantContextOptions>>().Value.RequireTenant),
-			sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>()));
+			sp.GetRequiredService<ILogger<ContiguousGlobalStreamQuery>>(), sp.GetService<ProjectionHealthState>()));
+		// Declared at the SAME seam that registers the reader, so it cannot drift from what it attests.
+		// The reader above is TryAdd -- correct, since a consumer may override it -- which means a SECOND
+		// provider's registration is a silent no-op and the host then reads the wrong store with every
+		// signal reporting healthy. This is AddSingleton so duplicates accumulate and can be counted.
+		_ = builder.Services.DeclareGlobalStreamReader("UseSqlite");
 
 		return builder;
 	}

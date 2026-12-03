@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.Data;
 using Excalibur.Integration.Tests.Data.Outbox;
 
 using Microsoft.Data.SqlClient;
@@ -53,6 +54,56 @@ public sealed class SqlServerMaterializedViewTenantIsolationShould : IClassFixtu
 	public SqlServerMaterializedViewTenantIsolationShould(SqlServerOutboxStoreContainerFixture fixture) => _fixture = fixture;
 
 	private sealed record CounterView(int Count);
+
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task KeepTrailingSpaceTenantViewsAndPositionsIndependent()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue();
+		var tenant = "tenant-" + Guid.NewGuid().ToString("N");
+		var store = StoreFor(tenant);
+		await store.EnsureSchemaAsync(CancellationToken.None).ConfigureAwait(false);
+		var view = Guid.NewGuid().ToString("N");
+		var padded = tenant + " ";
+
+		// The padded sibling is planted by raw SQL, because no door admits a padded identifier any more: a store
+		// can no longer be addressed at one, so it can no longer write one. Such rows are still reachable in a
+		// database (an earlier version wrote them, a migration, a foreign writer), and SQL Server pads the
+		// shorter operand of '=', so TenantId = N'T' is TRUE for a stored N'T '. The length-aware predicates at
+		// SqlServerMaterializedViewStore.cs:185/259/291 are what keep the two apart -- for the view row AND its
+		// position row, which are separate tables and were the pair this regression originally conflated.
+		await store.SaveViewAndPositionAsync(view, "same-id", new CounterView(1), 500, CancellationToken.None).ConfigureAwait(false);
+		(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "dbo.MaterializedViews", tenant, padded, "ViewName = @v", view).ConfigureAwait(false))
+			.ShouldBe(1, "the view row to be re-tagged as the padded tenant's must exist, or the arm proves nothing");
+		(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "dbo.MaterializedViewPositions", tenant, padded, "ViewName = @v", view).ConfigureAwait(false))
+			.ShouldBe(1, "the position row to be re-tagged as the padded tenant's must exist, or the arm proves nothing");
+
+		// SAFETY: neither the padded view nor its padded position is this tenant's, though '=' alone would match.
+		(await store.GetAsync<CounterView>(view, "same-id", CancellationToken.None).ConfigureAwait(false)).ShouldBeNull();
+		(await store.GetPositionAsync(view, CancellationToken.None).ConfigureAwait(false)).ShouldBeNull();
+
+		// LIVENESS: this tenant still writes and reads its own view and position at the same keys, and the padded
+		// rows are untouched by the write.
+		await store.SaveViewAndPositionAsync(view, "same-id", new CounterView(2), 7, CancellationToken.None).ConfigureAwait(false);
+		(await store.GetAsync<CounterView>(view, "same-id", CancellationToken.None).ConfigureAwait(false)).ShouldNotBeNull().Count.ShouldBe(2);
+		(await store.GetPositionAsync(view, CancellationToken.None).ConfigureAwait(false)).ShouldBe(7);
+		(await PaddedViewRows().ConfigureAwait(false)).ShouldBe(1);
+		(await PaddedPositionRows().ConfigureAwait(false)).ShouldBe(1);
+
+		// A delete scoped to this tenant must not reach the padded sibling either.
+		await store.DeleteAsync(view, "same-id", CancellationToken.None).ConfigureAwait(false);
+		(await store.GetAsync<CounterView>(view, "same-id", CancellationToken.None).ConfigureAwait(false)).ShouldBeNull();
+		(await PaddedViewRows().ConfigureAwait(false)).ShouldBe(1);
+
+		// And the padded identifier is refused at the door, so the state above cannot be produced through the API.
+		_ = await Should.ThrowAsync<ArgumentException>(() => StoreFor(padded)
+			.SaveViewAndPositionAsync(view, "same-id", new CounterView(3), 9, CancellationToken.None).AsTask()).ConfigureAwait(false);
+
+		Task<int> PaddedViewRows() => RawPaddedTenant.CountAsync(
+			_fixture.ConnectionString, "dbo.MaterializedViews", padded, "ViewName = @v", view);
+		Task<int> PaddedPositionRows() => RawPaddedTenant.CountAsync(
+			_fixture.ConnectionString, "dbo.MaterializedViewPositions", padded, "ViewName = @v", view);
+	}
 
 	private SqlServerMaterializedViewStore StoreFor(string tenantId) =>
 		new(

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // SQL Server Event Store Sample
 // ==============================
@@ -26,12 +26,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using SqlServerEventStore;
 using SqlServerEventStore.Domain;
 
 // Build configuration
 var builder = new HostApplicationBuilder(args);
 
-builder.Configuration.AddJsonFile("appsettings.json", optional: true, reloadOnChange: true);
+// Host defaults load appsettings before environment/CLI overrides; do not re-add it afterward.
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
 // Configure logging for visibility
 builder.Services.AddLogging(logging =>
@@ -57,7 +59,7 @@ var connectionString = builder.Configuration.GetConnectionString("EventStore")
 
 builder.Services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 {
-	// SQL Server event store, snapshot store, outbox store + health checks
+	// SQL Server event store and snapshot/projection infrastructure plus health checks
 	es.UseSqlServer(sql =>
 	{
 		sql.ConnectionString(connectionString);
@@ -81,7 +83,7 @@ logger.LogInformation("  SQL Server Event Store Sample");
 logger.LogInformation("=================================================");
 logger.LogInformation("");
 
-await host.StartAsync().ConfigureAwait(false);
+await host.StartAsync(deadline.Token).ConfigureAwait(false);
 
 // ============================================================
 // Demo 1: Create and Save an Aggregate
@@ -109,7 +111,11 @@ logger.LogInformation("Withdrew: {Amount:C} (Groceries)", 200.00m);
 // Save to SQL Server
 logger.LogInformation("");
 logger.LogInformation("Saving aggregate to SQL Server event store...");
-await repository.SaveAsync(account, CancellationToken.None).ConfigureAwait(false);
+var firstSave = await repository.SaveAsync(account, deadline.Token).ConfigureAwait(false);
+if (firstSave.CommittedVersion != 4 || firstSave.SessionToken is null)
+{
+	throw new InvalidOperationException("Initial save did not return the expected committed version/session token.");
+}
 logger.LogInformation("Saved {EventCount} events for aggregate {AccountId}", account.Version, accountId);
 
 logger.LogInformation("");
@@ -129,7 +135,12 @@ logger.LogInformation("=== Demo 2: Load Aggregate from Event Store ===");
 logger.LogInformation("");
 
 logger.LogInformation("Loading aggregate {AccountId} from SQL Server...", accountId);
-var loadedAccount = await repository.GetByIdAsync(accountId, CancellationToken.None).ConfigureAwait(false);
+var loadedAccount = await repository.GetByIdAsync(accountId, deadline.Token).ConfigureAwait(false)
+	?? throw new InvalidOperationException("The committed account could not be rehydrated.");
+if (loadedAccount.Balance != 1550m || loadedAccount.Version != firstSave.CommittedVersion)
+{
+	throw new InvalidOperationException("Rehydrated state differs from the saved account.");
+}
 
 if (loadedAccount != null)
 {
@@ -163,7 +174,11 @@ if (loadedAccount != null)
 
 	logger.LogInformation("");
 	logger.LogInformation("Saving updated aggregate...");
-	await repository.SaveAsync(loadedAccount, CancellationToken.None).ConfigureAwait(false);
+	var secondSave = await repository.SaveAsync(loadedAccount, deadline.Token).ConfigureAwait(false);
+	if (secondSave.CommittedVersion != 6 || secondSave.SessionToken is null)
+	{
+		throw new InvalidOperationException("Second save did not return the expected committed version/session token.");
+	}
 	logger.LogInformation("Saved. New version: {Version}", loadedAccount.Version);
 
 	logger.LogInformation("");
@@ -182,7 +197,12 @@ logger.LogInformation("");
 logger.LogInformation("Reading events directly from event store...");
 var streamId = accountId.ToString();
 var aggregateType = nameof(BankAccountAggregate);
-var storedEvents = await eventStore.LoadAsync(streamId, aggregateType, CancellationToken.None).ConfigureAwait(false);
+var storedEvents = await eventStore.LoadAsync(streamId, aggregateType, deadline.Token).ConfigureAwait(false);
+
+if (storedEvents.Count != 6 || !storedEvents.Select(e => e.Version).SequenceEqual(Enumerable.Range(0, 6).Select(i => (long)i)))
+{
+	throw new InvalidOperationException("The saved stream did not contain six contiguous events.");
+}
 
 logger.LogInformation("Found {EventCount} events in stream {StreamId}:", storedEvents.Count, streamId);
 foreach (var evt in storedEvents)
@@ -201,7 +221,8 @@ logger.LogInformation("=== Demo 5: Close Account (Business Rule) ===");
 logger.LogInformation("");
 
 // Reload to get fresh state
-var accountToClose = await repository.GetByIdAsync(accountId, CancellationToken.None).ConfigureAwait(false);
+var accountToClose = await repository.GetByIdAsync(accountId, deadline.Token).ConfigureAwait(false)
+	?? throw new InvalidOperationException("Account disappeared before closure.");
 if (accountToClose != null)
 {
 	// Withdraw remaining balance
@@ -215,7 +236,13 @@ if (accountToClose != null)
 	logger.LogInformation("Closing account...");
 	accountToClose.Close("Customer request - sample demonstration");
 
-	await repository.SaveAsync(accountToClose, CancellationToken.None).ConfigureAwait(false);
+	var closure = await repository.SaveAsync(accountToClose, deadline.Token).ConfigureAwait(false);
+	var closedAccount = await repository.GetByIdAsync(accountId, deadline.Token).ConfigureAwait(false);
+	if (closure.CommittedVersion != 8 || closure.SessionToken is null
+		|| closedAccount is null || closedAccount.IsActive || closedAccount.Balance != 0m || closedAccount.Version != 8)
+	{
+		throw new InvalidOperationException("Closed account state was not persisted correctly.");
+	}
 	logger.LogInformation("Account closed successfully.");
 	logger.LogInformation("  Is Active: {IsActive}", accountToClose.IsActive);
 	logger.LogInformation("  Final Version: {Version}", accountToClose.Version);
@@ -245,9 +272,9 @@ logger.LogInformation("  | dbo.EventStoreSnapshots         | Aggregate snapshots
 logger.LogInformation("  | dbo.OutboxMessages              | Unified outbox (separate pkg)  |");
 
 logger.LogInformation("");
-logger.LogInformation("Sample completed. Press Ctrl+C to exit...");
-
-await host.WaitForShutdownAsync().ConfigureAwait(false);
+await AppendRetryDemo.RunAsync(eventStore, host.Services.GetRequiredService<EventDataEncoder>(), deadline.Token).ConfigureAwait(false);
+logger.LogInformation("PASS aggregate lifecycle, contiguous replay and ordered-batch retry controls.");
+await host.StopAsync(deadline.Token).ConfigureAwait(false);
 
 #pragma warning restore CA1506
 #pragma warning restore CA1303

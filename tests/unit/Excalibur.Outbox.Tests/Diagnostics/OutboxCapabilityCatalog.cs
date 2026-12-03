@@ -4,6 +4,8 @@
 using System.Reflection;
 using Excalibur.Dispatch;
 
+using Excalibur.Dispatch.Outbox;
+
 namespace Excalibur.Outbox.Tests.Diagnostics;
 
 internal sealed record OutboxCapabilityPolicy(string Reason, bool IsCapability = false,
@@ -23,10 +25,23 @@ internal static class OutboxCapabilityCatalog
             [typeof(IMultiTransportOutboxStoreAdmin)] = new("Payload-bearing fanout admin capability; explicit mediation required.", true, true),
             [typeof(IFencedOutboxStore)] = new("Fenced claim/read capability; telemetry mediates and mirrors.", true, true),
             [typeof(IFencedOutboxStoreDiagnostics)] = new("Payload-free fencing diagnostics; presence mirrors inner.", true, true),
+            [typeof(IOutboxClaimLease)] = new("Payload-free claim-lease report read by both drains to bound a batch; presence mirrors inner.", true, true),
             [typeof(IOutboxStoreBatch)] = new("Retain existing legacy-degradation classification and dedicated mirror control.", true, LegacyUnconditional: true),
             [typeof(IDeadLetterableOutboxStore)] = new("Retain existing documented fail-loud legacy classification.", true, LegacyUnconditional: true),
             [typeof(IBackoffSchedulableOutboxStore)] = new("Retain existing legacy backoff classification and dedicated mirror control.", true, LegacyUnconditional: true),
             [typeof(ICloudNativeOutboxStoreBatch)] = new("Existing probed batch capability: telemetry forwards; encryption deliberately denies raw payload.", true, DeniedByIsolation: true),
+            // NOT A STORE CAPABILITY, which is why it needs an entry rather than a mirror control. It is a
+            // DI-registration ATTESTATION -- it declares that some outbox store is registered and able to
+            // stage, for a host whose store does not implement IOutboxStore -- and it is consumed by
+            // OutboxStagingWiringValidator at startup. No store implements it and no decorator can forward
+            // it, so there is nothing for a decorator to mirror and nothing to document as dropped: it is
+            // outside this probe's population by construction. Recorded here because an UNCLASSIFIED type
+            // is indistinguishable from a capability somebody forgot to mirror, and that ambiguity is
+            // exactly what this catalog exists to remove.
+            [typeof(IOutboxStagingCapability)] = new(
+                "Container-level staging attestation consumed by a startup validator; no store exposes it, "
+                + "so no decorator mirrors it.",
+                IsCapability: false),
             [typeof(IClaimScopedOutboxStore)] = new("Claim-scoped completion; presence mirrors inner.", true, true),
             [typeof(IClaimScopedDeadLetterableOutboxStore)] = new("Claim-scoped terminal reporting; presence mirrors inner.", true, true),
             [typeof(IFencedClaimScopedOutboxStore)] = new("Combined tenure and claim authority; presence mirrors inner.", true, true),
@@ -42,6 +57,10 @@ internal static class OutboxCapabilityCatalog
             [typeof(IOutboxProcessor)] = new("Processing service lifecycle, not a store capability."),
             [typeof(IOutboxPublisher)] = new("Publishing service contract, not a store capability."),
             [typeof(Excalibur.Dispatch.Outbox.IOutboxWriter)] = new("Producer writer service, not a polling store capability."),
+            [typeof(IScheduledOutboxWriter)] = new("Optional producer buffering capability probed on IOutboxWriter, not on an outbox store. Writer decorators must preserve it; store decorators do not expose it."),
+            [typeof(IOutboxPreparer)] = new("Ordinary immutable preparation; telemetry mediates returned handles. Encryption withholds this facet until it can mediate payload preparation.", true, true),
+            [typeof(IPreparedOutboxWrite)] = new("Returned immutable submission description, not a store capability."),
+            [typeof(IPreparedOutboxStage)] = new("Returned ordinary submission handle, not a store capability; selected preparer mediates staging."),
             [typeof(ITransactionalOutboxPreparer)] = new("Selected owning preparation facet; telemetry mediates returned staging handles and encryption mediates encoded payload preparation.", true, true),
             [typeof(ITransactionalOutboxPayloadTransformPreparer)] = new("Selected payload-transform preparation facet; telemetry mediates it, while an encryption boundary withholds raw transforms.", true, true),
             [typeof(IPreparedTransactionalOutboxWrite)] = new("Returned immutable process-local transaction handle, not a capability discovered on an outbox store; staging is mediated by the selected preparer."),

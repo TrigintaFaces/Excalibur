@@ -1,0 +1,7 @@
+#nullable enable
+Excalibur.Security.Redis.RedisSignatureReplayStoreOptions
+Excalibur.Security.Redis.RedisSignatureReplayStoreOptions.KeyPrefix.get -> string!
+Excalibur.Security.Redis.RedisSignatureReplayStoreOptions.KeyPrefix.set -> void
+Excalibur.Security.Redis.RedisSignatureReplayStoreOptions.RedisSignatureReplayStoreOptions() -> void
+Microsoft.Extensions.DependencyInjection.RedisSignatureReplayStoreServiceCollectionExtensions
+static Microsoft.Extensions.DependencyInjection.RedisSignatureReplayStoreServiceCollectionExtensions.AddRedisSignatureReplayStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Security.Redis.RedisSignatureReplayStoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

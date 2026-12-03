@@ -66,7 +66,7 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		_ownsClient = ownsClient;
 	}
 
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -77,11 +77,13 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogPublishedAction, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(action, action.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		RefuseUntravellableItems(context);
 		var body = CreateNativeDetail(payload);
 
 		var entry = new PutEventsRequestEntry
@@ -96,9 +98,11 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		await PublishEntryAsync(entry, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedAction(action.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -109,11 +113,13 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(evt, evt.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		RefuseUntravellableItems(context);
 		var body = CreateNativeDetail(payload);
 
 		var entry = new PutEventsRequestEntry
@@ -128,9 +134,11 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		await PublishEntryAsync(entry, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedEvent(evt.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -141,11 +149,13 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(doc, doc.GetType());
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		RefuseUntravellableItems(context);
 		var body = CreateNativeDetail(payload);
 
 		var entry = new PutEventsRequestEntry
@@ -160,6 +170,8 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		await PublishEntryAsync(entry, cancellationToken).ConfigureAwait(false);
 
 		LogSentDocument(doc.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
 	public ValueTask DisposeAsync()
@@ -239,8 +251,8 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		var envelope = CreateEnvelope(message, context);
 		try
 		{
-			var entry = await cloudEventBridge!
-				.ToTransportAsync<PutEventsRequestEntry>(envelope, cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			var entry = await CloudEventPayloadProtection.ToTransportAsync<PutEventsRequestEntry>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			// The bridge fills the entry from the CloudEvents options, whose EventBusName defaults to the
@@ -259,6 +271,20 @@ internal sealed partial class AwsEventBridgeMessageBus(
 		if (logger.IsEnabled(LogLevel.Information))
 		{
 			logAction(message.GetType().Name);
+		}
+	}
+
+	// An EventBridge entry has no per-message attribute channel on this path, so a propagated item -- a signature,
+	// for one -- has nowhere to travel. Sending without it would deliver a signed message unsigned and say nothing;
+	// refusing says so at the send. The CloudEvents path carries the items as extension attributes.
+	private static void RefuseUntravellableItems(IMessageContext context)
+	{
+		if (context.GetPropagatedItems().Count > 0)
+		{
+			throw new InvalidOperationException(
+				"The message carries propagated items (a message signature, for one), and an EventBridge entry sent "
+				+ "without CloudEvents has no attribute that can carry them. Enable CloudEvents for EventBridge so they "
+				+ "travel as extension attributes; the message was not sent.");
 		}
 	}
 

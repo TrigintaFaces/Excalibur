@@ -95,7 +95,7 @@ public sealed class TenantScopedEventStoreShould
         _ = await Should.ThrowAsync<TenantRequiredException>(
             () => sut.AppendAsync("agg-1", "Order", [], 0L, CancellationToken.None).AsTask());
         A.CallTo(() => _inner.AppendAsync(
-            A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+            A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -104,14 +104,14 @@ public sealed class TenantScopedEventStoreShould
     {
         WithTenant("tenant-a");
         var expected = AppendResult.CreateSuccess(5, null, null);
-        A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<IDomainEvent>>._, 0L, A<CancellationToken>._))
+        A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<EventData>>._, 0L, A<CancellationToken>._))
             .Returns(new ValueTask<AppendResult>(expected));
         var sut = CreateSut();
 
         var result = await sut.AppendAsync("agg-1", "Order", [], 0L, CancellationToken.None);
 
         result.ShouldBe(expected);
-        A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<IDomainEvent>>._, 0L, A<CancellationToken>._))
+        A.CallTo(() => _inner.AppendAsync("agg-1", "Order", A<IEnumerable<EventData>>._, 0L, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 

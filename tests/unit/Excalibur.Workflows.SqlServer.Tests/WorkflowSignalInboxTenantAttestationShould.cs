@@ -19,7 +19,7 @@ namespace Excalibur.Workflows.SqlServer.Tests;
 /// <para>
 /// The mailbox contract is tenant-owned: a signal belongs to the tenant whose instance it addresses, and
 /// both implementations compose the tenant into the key they admit on — the in-process one into its mailbox
-/// key, the SQL Server one into <c>UNIQUE (TenantId, InstanceId, SignalId)</c>. Neither registration said
+/// key, the SQL Server one into <c>UNIQUE (TenantId, TenantIdLength, InstanceId, SignalId)</c>. Neither registration said
 /// so. A multi-tenant host refuses any registered tenant-owned store that attests no mechanism, so the
 /// framework's own default inbox was the thing that failed the gate.
 /// </para>

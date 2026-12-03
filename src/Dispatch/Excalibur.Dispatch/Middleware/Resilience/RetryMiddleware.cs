@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 
@@ -43,21 +44,21 @@ namespace Excalibur.Dispatch.Middleware.Resilience;
 /// Optional shared failure classifier used to decide whether an unfiltered exception is retryable.
 /// If null, defaults to <see cref="DefaultMessageFailureClassifier"/>.
 /// </param>
+/// <param name="meterFactory">
+/// The container's meter factory. The retry instruments are created from it; when null, no retry metrics are
+/// recorded.
+/// </param>
 [AppliesTo(MessageKinds.All)]
-public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITelemetrySanitizer sanitizer, ILogger<RetryMiddleware> logger, IMessageFailureClassifier? classifier = null) : IDispatchMiddleware
+public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITelemetrySanitizer sanitizer, ILogger<RetryMiddleware> logger, IMessageFailureClassifier? classifier = null, IMeterFactory? meterFactory = null) : IDispatchMiddleware
 {
 	private static readonly ActivitySource ActivitySource = new(DispatchTelemetryConstants.ActivitySources.RetryMiddleware, "1.0.0");
 
-	// L5: retry metrics. Static library Meter mirroring the ActivitySource name.
-	private static readonly Meter RetryMeter = new(DispatchTelemetryConstants.Meters.RetryMiddleware, "1.0.0");
-	private static readonly Counter<long> RetryAttemptsCounter = RetryMeter.CreateCounter<long>(
-		"dispatch.retry.attempts",
-		unit: "{attempts}",
-		description: "Number of retry attempts performed (excludes the initial attempt).");
-	private static readonly Counter<long> RetryExhaustionsCounter = RetryMeter.CreateCounter<long>(
-		"dispatch.retry.exhausted",
-		unit: "{exhaustions}",
-		description: "Number of times all retry attempts were exhausted, yielding a terminal failure.");
+	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
+	// so its instruments are created once per factory (a startup cost), never once per message.
+	private static readonly ConditionalWeakTable<IMeterFactory, Instruments> InstrumentsByFactory = new();
+
+	private readonly Instruments? _instruments =
+		meterFactory is null ? null : InstrumentsByFactory.GetValue(meterFactory, static factory => new Instruments(factory));
 
 	private const int MaxCachedAttributeOptions = 1024;
 	private static readonly ConcurrentDictionary<Type, RetryOptions?> AttributeOptionsCache = new();
@@ -237,7 +238,7 @@ public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITel
 			// Don't delay after the last attempt
 			if (attempt < totalAttempts)
 			{
-				RetryAttemptsCounter.Add(1, new KeyValuePair<string, object?>("message.type", message.GetType().Name));
+				_instruments?.Attempts.Add(1, new KeyValuePair<string, object?>("message.type", message.GetType().Name));
 				backoff ??= BackoffCalculatorFactory.Create(
 					effectiveOptions.BackoffStrategy,
 					effectiveOptions);
@@ -264,7 +265,7 @@ public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITel
 		// (lastFailedResult set) OR the retryable-exception path (lastException set). Both paths converge
 		// here, so dispatch.retry.exhausted is emitted exactly once on EVERY exhaustion code path, BEFORE
 		// either path leaves — a counter placed after the rethrow below would be unreachable.
-		RetryExhaustionsCounter.Add(1, new KeyValuePair<string, object?>("message.type", message.GetType().Name));
+		_instruments?.Exhaustions.Add(1, new KeyValuePair<string, object?>("message.type", message.GetType().Name));
 
 		var errorMessage = lastException is not null
 			? lastException.GetSanitizedErrorDescription(_sanitizer)
@@ -391,4 +392,25 @@ public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITel
 		return _classifier.Classify(exception) is MessageFailureKind.Transient or MessageFailureKind.Uncertain;
 	}
 
+	private sealed class Instruments
+	{
+		[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+			Justification = "The meter is owned by the IMeterFactory, which disposes it with the container.")]
+		internal Instruments(IMeterFactory meterFactory)
+		{
+			var meter = meterFactory.Create(DispatchTelemetryConstants.Meters.RetryMiddleware, "1.0.0");
+			Attempts = meter.CreateCounter<long>(
+				"dispatch.retry.attempts",
+				unit: "{attempts}",
+				description: "Number of retry attempts performed (excludes the initial attempt).");
+			Exhaustions = meter.CreateCounter<long>(
+				"dispatch.retry.exhausted",
+				unit: "{exhaustions}",
+				description: "Number of times all retry attempts were exhausted, yielding a terminal failure.");
+		}
+
+		internal Counter<long> Attempts { get; }
+
+		internal Counter<long> Exhaustions { get; }
+	}
 }

@@ -174,6 +174,8 @@ public sealed class AwsSnsRetryOwnershipShould
         await publishing.ConfigureAwait(false);
         captured.ShouldNotBeNull();
         Convert.FromBase64String(captured.Message).ShouldBe(bytes);
+        // Bytes that are not text travel base64-encoded, and say so, so an SQS receiver decodes them.
+        captured.MessageAttributes["dispatch-body-encoding"].StringValue.ShouldBe("base64");
         A.CallTo(() => client.PublishAsync(A<PublishRequest>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
@@ -184,7 +186,7 @@ public sealed class AwsSnsRetryOwnershipShould
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync().ConfigureAwait(false);
         await using var bus = new AwsSnsMessageBus(client, A.Fake<IPayloadSerializer>(), new AwsSnsOptions(), NullLogger<AwsSnsMessageBus>.Instance);
-        _ = await Should.ThrowAsync<OperationCanceledException>(() => bus.PublishAsync(new OwnershipEvent(), new MessageContext(), cancellation.Token)).ConfigureAwait(false);
+        _ = await Should.ThrowAsync<OperationCanceledException>(() => bus.PublishAsync(new OwnershipEvent(), new MessageContext(), cancellation.Token).AsTask()).ConfigureAwait(false);
         A.CallTo(() => client.PublishAsync(A<PublishRequest>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
 
@@ -262,9 +264,9 @@ public sealed class AwsSnsRetryOwnershipShould
             {
                 await (original switch
                 {
-                    IDispatchAction action => bus.PublishAsync(action, originalContext, token),
-                    IDispatchDocument document => bus.PublishAsync(document, originalContext, token),
-                    IDispatchEvent evt => bus.PublishAsync(evt, originalContext, token),
+                    IDispatchAction action => bus.PublishAsync(action, originalContext, token).AsTask(),
+                    IDispatchDocument document => bus.PublishAsync(document, originalContext, token).AsTask(),
+                    IDispatchEvent evt => bus.PublishAsync(evt, originalContext, token).AsTask(),
                     _ => throw new InvalidOperationException("Unexpected control message."),
                 }).ConfigureAwait(false);
                 return MessageResult.Success();
@@ -314,7 +316,7 @@ public sealed class AwsSnsRetryOwnershipShould
             new AwsSnsOptions { TopicArn = "arn:aws:sns:us-east-1:000000000000:foreground", MaxRetryAttempts = retries },
             NullLogger<AwsSnsMessageBus>.Instance);
         _ = await Should.ThrowAsync<AmazonSimpleNotificationServiceException>(() =>
-            bus.PublishAsync(new OwnershipEvent(), new MessageContext(), TestContext.Current.CancellationToken)).ConfigureAwait(false);
+            bus.PublishAsync(new OwnershipEvent(), new MessageContext(), TestContext.Current.CancellationToken).AsTask()).ConfigureAwait(false);
         handler.Requests.ShouldBe(retries + 1);
     }
 
@@ -329,7 +331,7 @@ public sealed class AwsSnsRetryOwnershipShould
             TopicArn = "arn:aws:sns:us-east-1:000000000000:borrowed", MaxRetryAttempts = 4,
         });
         _ = await Should.ThrowAsync<AmazonSimpleNotificationServiceException>(() => provider.GetRequiredService<AwsSnsMessageBus>()
-            .PublishAsync(new OwnershipEvent(), new MessageContext(), TestContext.Current.CancellationToken)).ConfigureAwait(false);
+            .PublishAsync(new OwnershipEvent(), new MessageContext(), TestContext.Current.CancellationToken).AsTask()).ConfigureAwait(false);
         handler.Requests.ShouldBe(2, "the transport must not multiply the borrowed SDK's retry budget");
     }
 
@@ -349,7 +351,7 @@ public sealed class AwsSnsRetryOwnershipShould
         {
             error = await Record.ExceptionAsync(() => provider.GetRequiredService<AwsSnsMessageBus>()
                 .PublishAsync(differentMessage ? new OwnershipEvent() : (OwnershipEvent)message,
-                    differentMessage ? context : new MessageContext(), token)).ConfigureAwait(false);
+                    differentMessage ? context : new MessageContext(), token).AsTask()).ConfigureAwait(false);
             return MessageResult.Success();
         }, TestContext.Current.CancellationToken).ConfigureAwait(false);
         error.ShouldBeAssignableTo<AmazonSimpleNotificationServiceException>();
@@ -377,9 +379,9 @@ public sealed class AwsSnsRetryOwnershipShould
         var context = new MessageContext();
         await (path switch
         {
-            "action" => bus.PublishAsync(new OwnershipAction(), context, TestContext.Current.CancellationToken),
-            "document" => bus.PublishAsync(new OwnershipDocument(), context, TestContext.Current.CancellationToken),
-            _ => bus.PublishAsync(new OwnershipEvent(), context, TestContext.Current.CancellationToken),
+            "action" => bus.PublishAsync(new OwnershipAction(), context, TestContext.Current.CancellationToken).AsTask(),
+            "document" => bus.PublishAsync(new OwnershipDocument(), context, TestContext.Current.CancellationToken).AsTask(),
+            _ => bus.PublishAsync(new OwnershipEvent(), context, TestContext.Current.CancellationToken).AsTask(),
         }).ConfigureAwait(false);
         handler.Requests.ShouldBe(1);
     }

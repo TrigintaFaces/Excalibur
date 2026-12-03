@@ -13,6 +13,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 
+using Excalibur.Dispatch.Resilience;
+
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -57,17 +59,11 @@ public static class SecurityMiddlewareExtensions
 			_ = services.AddMessageSigning(signingSection);
 		}
 
-		// Rate limiting and authentication are gated for the same reason. Composing authentication
+		// Authentication is gated for the same reason. Composing authentication
 		// unconditionally put JwtTokenValidationOptions into the container for every host, and its
 		// validator then refuses startup unless an issuer, an audience and a signing key are configured --
 		// so a host that asked only for encryption, or only for signing, could not start, and the message
 		// named JWT settings it had never heard of.
-		var rateLimitingSection = configuration.GetSection("Security:RateLimiting");
-		if (bool.TryParse(rateLimitingSection["Enabled"], out var rateLimitingEnabled) && rateLimitingEnabled)
-		{
-			_ = services.AddRateLimiting(rateLimitingSection);
-		}
-
 		var authenticationSection = configuration.GetSection("Security:Authentication");
 		if (bool.TryParse(authenticationSection["Enabled"], out var authenticationEnabled) && authenticationEnabled)
 		{
@@ -116,16 +112,6 @@ public static class SecurityMiddlewareExtensions
 			});
 		}
 
-		if (options.RateLimiting.EnableRateLimiting)
-		{
-			_ = services.AddRateLimiting(opt =>
-			{
-				opt.Enabled = true;
-				opt.Algorithm = options.RateLimiting.RateLimitAlgorithm;
-				opt.DefaultLimits = options.RateLimiting.DefaultRateLimits;
-			});
-		}
-
 		if (options.Authentication.EnableAuthentication)
 		{
 			_ = services.AddJwtAuthentication(opt =>
@@ -151,10 +137,6 @@ public static class SecurityMiddlewareExtensions
 		"Configuration binding may reference types not preserved during trimming. Ensure options types are annotated with DynamicallyAccessedMembers.")]
 	[RequiresDynamicCode(
 		"Configuration binding for encryption settings requires dynamic code generation for property reflection and value conversion.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddMessageEncryption(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -204,6 +186,11 @@ public static class SecurityMiddlewareExtensions
 		// Register encryption service
 		services.TryAddSingleton<IMessageEncryptionService, DataProtectionMessageEncryptionService>();
 
+		// Encrypts the body a transport serializes for a message the middleware marks, and decrypts it on receipt.
+		services.TryAddSingleton<Excalibur.Dispatch.Transport.ITransportPayloadProtector>(static sp =>
+			new MessageEncryptionPayloadProtector(
+				sp.GetRequiredService<IMessageEncryptionService>(), sp.GetRequiredService<IOptions<EncryptionOptions>>()));
+
 		// Register middleware concrete type for pipeline resolution
 		services.TryAddTransient<MessageEncryptionMiddleware>();
 
@@ -226,10 +213,6 @@ public static class SecurityMiddlewareExtensions
 		"Configuration binding may reference types not preserved during trimming. Ensure options types are annotated with DynamicallyAccessedMembers.")]
 	[RequiresDynamicCode(
 		"Configuration binding for signing settings requires dynamic code generation for property reflection and value conversion.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddMessageSigning(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -280,6 +263,10 @@ public static class SecurityMiddlewareExtensions
 
 		// Register signing service
 		services.TryAddSingleton<IMessageSigningService, HmacMessageSigningService>();
+
+		// The per-process default; a host that runs several instances registers a shared store first.
+		services.TryAddSingleton<ISignatureReplayStore>(static sp =>
+			new InMemorySignatureReplayStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
 
 		// Register middleware
 		services.TryAddTransient<MessageSigningMiddleware>();
@@ -345,6 +332,10 @@ public static class SecurityMiddlewareExtensions
 		services.RemoveAll<IMessageSigningService>();
 		services.AddSingleton<IMessageSigningService, CompositeMessageSigningService>();
 
+		// The per-process default; a host that runs several instances registers a shared store first.
+		services.TryAddSingleton<ISignatureReplayStore>(static sp =>
+			new InMemorySignatureReplayStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+
 		// Register middleware (same as AddMessageSigning)
 		services.TryAddTransient<MessageSigningMiddleware>();
 
@@ -358,69 +349,6 @@ public static class SecurityMiddlewareExtensions
 	}
 
 	/// <summary>
-	/// Adds rate limiting services to the DI container.
-	/// </summary>
-	/// <param name="services">The service collection.</param>
-	/// <param name="configuration">The configuration section containing rate limiting settings.</param>
-	/// <returns>The service collection for chaining.</returns>
-	[RequiresDynamicCode(
-		"Configuration binding for rate limiting settings requires dynamic code generation for property reflection and value conversion.")]
-	[RequiresUnreferencedCode("Configuration binding for rate limiting may reference types that could be trimmed")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	public static IServiceCollection AddRateLimiting(
-		this IServiceCollection services,
-		IConfiguration configuration)
-	{
-		ArgumentNullException.ThrowIfNull(services);
-		ArgumentNullException.ThrowIfNull(configuration);
-
-		_ = services.AddOptions<RateLimitingOptions>()
-			.Bind(configuration)
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<RateLimitingOptions>, RateLimitingOptionsValidator>());
-		return services.AddRateLimiting();
-	}
-
-	/// <summary>
-	/// Adds rate limiting services with custom configuration.
-	/// </summary>
-	/// <param name="services">The service collection.</param>
-	/// <param name="configureOptions">Optional configuration delegate for rate limiting options.</param>
-	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddRateLimiting(
-		this IServiceCollection services,
-		Action<RateLimitingOptions>? configureOptions = null)
-	{
-		ArgumentNullException.ThrowIfNull(services);
-
-		// Configure options if provided
-		var rateLimitOptionsBuilder = services.AddOptions<RateLimitingOptions>();
-		if (configureOptions != null)
-		{
-			_ = rateLimitOptionsBuilder.Configure(configureOptions);
-		}
-
-		_ = rateLimitOptionsBuilder.ValidateOnStart();
-
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<RateLimitingOptions>, RateLimitingOptionsValidator>());
-
-		// Register middleware as singleton for shared rate limiters
-		services.TryAddSingleton<RateLimitingMiddleware>();
-
-		// Add to the dispatch pipeline. Singleton to match the concrete registration above:
-		// the rate limiters it owns are shared state and must not be duplicated per resolution.
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IDispatchMiddleware, RateLimitingMiddleware>());
-
-		return services;
-	}
-
-	/// <summary>
 	/// Adds JWT authentication services to the DI container.
 	/// </summary>
 	/// <param name="services">The service collection.</param>
@@ -429,10 +357,6 @@ public static class SecurityMiddlewareExtensions
 	[RequiresDynamicCode(
 		"Configuration binding for JWT authentication settings requires dynamic code generation for property reflection and value conversion.")]
 	[RequiresUnreferencedCode("Configuration binding for JWT authentication may reference types that could be trimmed")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddJwtAuthentication(
 		this IServiceCollection services,
 		IConfiguration configuration)

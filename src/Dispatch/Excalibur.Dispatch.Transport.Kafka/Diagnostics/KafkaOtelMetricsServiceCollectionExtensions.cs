@@ -39,6 +39,8 @@ public static class KafkaOtelMetricsServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
+		// The metrics take their meter from the container's IMeterFactory.
+		_ = services.AddMetrics();
 		services.TryAddSingleton<KafkaOtelMetrics>();
 
 		return services;

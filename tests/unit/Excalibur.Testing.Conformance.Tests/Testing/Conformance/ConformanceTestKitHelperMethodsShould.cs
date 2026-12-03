@@ -361,9 +361,7 @@ public sealed class ConformanceTestKitHelperMethodsShould
 	/// </summary>
 	private sealed class TestableEventStoreKit : EventStoreConformanceTestKit
 	{
-		protected override void ConfigureProvider(
-			IServiceCollection services,
-			IJsonTypeInfoResolver? eventTypeInfoResolver) =>
+		protected override void ConfigureProvider(IServiceCollection services) =>
 			throw new NotImplementedException("Not needed for helper method tests");
 
 		public IReadOnlyList<IDomainEvent> PublicCreateTestEvents(string aggregateId, int count, long startVersion = 1) =>

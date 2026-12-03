@@ -34,23 +34,12 @@ internal sealed class PostgresTenantEventStoreResolver : ITenantStoreResolver<IE
 	private readonly TenantShardBindingCache _bindings = new();
 	private readonly Func<ShardInfo, ShardReadinessBinding> _bindingFactory;
 	private readonly ILoggerFactory _loggerFactory;
-	private readonly ISerializer? _serializer;
-	private readonly IPayloadSerializer? _payloadSerializer;
 	private readonly ITenantContext _tenantContext;
-
-	/// <summary>
-	/// The host's optional source-generated event type-info resolver, applied to every per-shard store
-	/// this resolver builds so a sharded host is reflection-free on the same terms as a single-shard one.
-	/// </summary>
-	private readonly System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? _eventTypeInfoResolver;
 
 	internal PostgresTenantEventStoreResolver(
 		ITenantShardMap shardMap,
 		ILoggerFactory loggerFactory,
-		ISerializer? serializer,
-		IPayloadSerializer? payloadSerializer,
-		ITenantContext tenantContext,
-		System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? eventTypeInfoResolver = null)
+		ITenantContext tenantContext)
 	{
 		ArgumentNullException.ThrowIfNull(shardMap);
 		ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -59,10 +48,7 @@ internal sealed class PostgresTenantEventStoreResolver : ITenantStoreResolver<IE
 		_shardMap = shardMap;
 		_bindingFactory = CreateBinding;
 		_loggerFactory = loggerFactory;
-		_serializer = serializer;
-		_payloadSerializer = payloadSerializer;
 		_tenantContext = tenantContext;
-		_eventTypeInfoResolver = eventTypeInfoResolver;
 	}
 
 	/// <inheritdoc />
@@ -99,10 +85,7 @@ internal sealed class PostgresTenantEventStoreResolver : ITenantStoreResolver<IE
 				dataSource,
 				_loggerFactory.CreateLogger<PostgresEventStore>(),
 				tenantContext: _tenantContext,
-				internalSerializer: _serializer,
-				payloadSerializer: _payloadSerializer,
-				schema: schema,
-				eventTypeInfoResolver: _eventTypeInfoResolver);
+				schema: schema);
 
 		return resources.Complete(store, async token =>
 		{

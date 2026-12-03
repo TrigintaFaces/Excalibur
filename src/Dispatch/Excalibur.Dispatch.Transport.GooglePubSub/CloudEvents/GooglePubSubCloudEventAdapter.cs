@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net.Mime;
-using System.Text.Json;
 
 using CloudNative.CloudEvents;
-using CloudNative.CloudEvents.SystemTextJson;
 
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Options.CloudEvents;
@@ -23,7 +19,7 @@ using TransportCompressionAlgorithm = Excalibur.Dispatch.Serialization.Compressi
 namespace Excalibur.Dispatch.Transport.Google;
 
 /// <summary>
-/// Maps CloudEvents to Google Pub/Sub <see cref="PubsubMessage" /> instances and vice versa.
+/// Maps CloudEvents to Google Pub/Sub <see cref="PubsubMessage" /> instances.
 /// </summary>
 internal sealed class GooglePubSubCloudEventAdapter : ICloudEventEncoder<PubsubMessage>
 {
@@ -84,25 +80,6 @@ internal sealed class GooglePubSubCloudEventAdapter : ICloudEventEncoder<PubsubM
 		: Options.DispatchExtensionPrefix.Replace("-", string.Empty, StringComparison.Ordinal);
 
 	/// <inheritdoc />
-	public static ValueTask<CloudEventMode?> TryDetectMode(
-		PubsubMessage transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		// This is the static probe on the encoder contract, so it has no access to the configured
-		// options and bounds decompression at the framework-wide inbound default instead. The
-		// authoritative decode on the instance path below uses the consumer's configured limit; a
-		// consumer who raised that limit and calls this probe directly is refused at the default.
-		var (_, mode) = DetectModeWithDecodedMessage(
-			transportMessage,
-			PayloadSizeGuard.DefaultMaxPayloadBytes,
-			cancellationToken);
-		return ValueTask.FromResult(mode);
-	}
-
-	/// <inheritdoc />
 	public Task<PubsubMessage> ToTransportMessageAsync(
 		CloudEvent cloudEvent,
 		CloudEventMode mode,
@@ -131,128 +108,6 @@ internal sealed class GooglePubSubCloudEventAdapter : ICloudEventEncoder<PubsubM
 		return Task.FromResult(message);
 	}
 
-	/// <inheritdoc />
-	public async Task<CloudEvent> FromTransportMessageAsync(
-		PubsubMessage transportMessage,
-		CancellationToken cancellationToken)
-	{
-		ArgumentNullException.ThrowIfNull(transportMessage);
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var (decodedMessage, mode) = DetectModeWithDecodedMessage(
-			transportMessage,
-			cancellationToken);
-		mode ??= Options.DefaultMode;
-
-		var cloudEvent = mode switch
-		{
-			CloudEventMode.Structured => await DecodeStructuredMessageAsync(decodedMessage).ConfigureAwait(false),
-			CloudEventMode.Binary => DecodeBinaryMessage(decodedMessage),
-			_ => throw new NotSupportedException($"CloudEvent mode '{mode}' is not supported for Google Pub/Sub."),
-		};
-
-		RestoreStandardProperties(decodedMessage, cloudEvent);
-		RestoreDispatchEnvelopeProperties(cloudEvent, decodedMessage.Attributes);
-
-		_logger.LogDebug(
-			"Converted Pub/Sub message {MessageId} to CloudEvent {EventId} using {Mode} mode",
-			decodedMessage.MessageId,
-			cloudEvent.Id,
-			mode);
-
-		return cloudEvent;
-	}
-
-	private (PubsubMessage Message, CloudEventMode? Mode) DetectModeWithDecodedMessage(
-		PubsubMessage transportMessage,
-		CancellationToken cancellationToken) =>
-		DetectModeWithDecodedMessage(
-			transportMessage,
-			_pubSubOptions.Transport.MaxDecompressedBytes,
-			cancellationToken);
-
-	private static (PubsubMessage Message, CloudEventMode? Mode) DetectModeWithDecodedMessage(
-		PubsubMessage transportMessage,
-		int? maxDecompressedBytes,
-		CancellationToken cancellationToken)
-	{
-		cancellationToken.ThrowIfCancellationRequested();
-
-		var decodedMessage = GetDecodedMessage(transportMessage, maxDecompressedBytes);
-
-		if (IsStructuredMode(decodedMessage))
-		{
-			return (decodedMessage, CloudEventMode.Structured);
-		}
-
-		if (IsBinaryMode(decodedMessage))
-		{
-			return (decodedMessage, CloudEventMode.Binary);
-		}
-
-		return (decodedMessage, null);
-	}
-
-	private static PubsubMessage GetDecodedMessage(PubsubMessage message, int? maxDecompressedBytes)
-	{
-		if (!GooglePubSubMessageBodyCodec.TryDecodeBody(
-				message,
-				maxDecompressedBytes,
-				out var decodedBody,
-				out _))
-		{
-			return message;
-		}
-
-		var decodedMessage = message.Clone();
-		decodedMessage.Data = decodedBody;
-		return decodedMessage;
-	}
-
-	private static bool IsReservedCloudEventAttribute(string attributeName) =>
-		attributeName.Equals(CeSpecVersionAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTypeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeSourceAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeIdAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTimeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeDataContentTypeAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeSubjectAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeDataSchemaAttribute, StringComparison.OrdinalIgnoreCase) ||
-		attributeName.Equals(CeTimeoutAttribute, StringComparison.OrdinalIgnoreCase);
-
-	private static bool IsStructuredMode(PubsubMessage message)
-	{
-		if (message.Attributes.TryGetValue(StructuredContentTypeAttribute, out var contentType) &&
-			contentType.Contains("application/cloudevents", StringComparison.OrdinalIgnoreCase))
-		{
-			return true;
-		}
-
-		try
-		{
-			if (message.Data.IsEmpty)
-			{
-				return false;
-			}
-
-			using var document = JsonDocument.Parse(message.Data.ToStringUtf8());
-			var root = document.RootElement;
-			return root.TryGetProperty("specversion", out _)
-				   && root.TryGetProperty("type", out _)
-				   && root.TryGetProperty("source", out _)
-				   && root.TryGetProperty("id", out _);
-		}
-		catch
-		{
-			return false;
-		}
-	}
-
-	private static bool IsBinaryMode(PubsubMessage message) => message.Attributes.ContainsKey(CeSpecVersionAttribute)
-																   && message.Attributes.ContainsKey(CeTypeAttribute)
-																   && message.Attributes.ContainsKey(CeSourceAttribute)
-																   && message.Attributes.ContainsKey(CeIdAttribute);
-
 	private ByteString ConvertToByteString(object? data) => data switch
 	{
 		null => ByteString.Empty,
@@ -262,18 +117,6 @@ internal sealed class GooglePubSubCloudEventAdapter : ICloudEventEncoder<PubsubM
 		string text => ByteString.CopyFromUtf8(text),
 		_ => ByteString.CopyFrom(_serializer.SerializePayloadToUtf8Bytes(data)),
 	};
-
-	private static object DeserializeMessageData(ByteString data, string? contentType)
-	{
-		if (data.IsEmpty)
-		{
-			return string.Empty;
-		}
-
-		return CloudEventContentType.IsJson(contentType)
-			? JsonDocument.Parse(data.ToStringUtf8()).RootElement
-			: data.ToStringUtf8();
-	}
 
 	private static void ApplyBinaryModeAttributes(IDictionary<string, string> attributes, CloudEvent cloudEvent)
 	{
@@ -418,119 +261,6 @@ internal sealed class GooglePubSubCloudEventAdapter : ICloudEventEncoder<PubsubM
 		}
 
 		attributes[DispatchPrefix + attributeName] = value.ToString()!;
-	}
-
-	private async Task<CloudEvent> DecodeStructuredMessageAsync(PubsubMessage message)
-	{
-		if (message.Data.IsEmpty)
-		{
-			throw new InvalidOperationException("Structured CloudEvent message payload cannot be empty.");
-		}
-
-		using var stream = new MemoryStream(message.Data.ToByteArray());
-		var contentType = new ContentType(message.Attributes.TryGetValue(StructuredContentTypeAttribute, out var value)
-			? value
-			: CloudEventsStructuredContentType);
-
-		return await _serializer.Formatter
-			.DecodeStructuredModeMessageAsync(stream, contentType, null)
-			.ConfigureAwait(false);
-	}
-
-	private CloudEvent DecodeBinaryMessage(PubsubMessage message)
-	{
-		if (!message.Attributes.TryGetValue(CeSpecVersionAttribute, out var specVersion) ||
-			string.IsNullOrWhiteSpace(specVersion))
-		{
-			specVersion = Options.SpecVersion.VersionId;
-		}
-
-		if (!message.Attributes.TryGetValue(CeTypeAttribute, out var type) ||
-			!message.Attributes.TryGetValue(CeSourceAttribute, out var source) ||
-			!message.Attributes.TryGetValue(CeIdAttribute, out var id))
-		{
-			throw new InvalidOperationException("Binary CloudEvent message missing required attributes.");
-		}
-
-		var spec = specVersion switch
-		{
-			"1.0" => CloudEventsSpecVersion.V1_0,
-			_ => Options.SpecVersion,
-		};
-
-		var cloudEvent = new CloudEvent(spec) { Type = type, Source = new Uri(source, UriKind.RelativeOrAbsolute), Id = id };
-
-		if (message.Attributes.TryGetValue(CeTimeAttribute, out var timeValue) &&
-			DateTimeOffset.TryParse(timeValue, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time))
-		{
-			cloudEvent.Time = time;
-		}
-
-		if (message.Attributes.TryGetValue(CeDataContentTypeAttribute, out var contentType))
-		{
-			cloudEvent.DataContentType = contentType;
-		}
-
-		if (message.Attributes.TryGetValue(CeSubjectAttribute, out var subject))
-		{
-			cloudEvent.Subject = subject;
-		}
-
-		if (message.Attributes.TryGetValue(CeDataSchemaAttribute, out var schema) &&
-			Uri.TryCreate(schema, UriKind.RelativeOrAbsolute, out var schemaUri))
-		{
-			cloudEvent.DataSchema = schemaUri;
-		}
-
-		foreach (var attribute in message.Attributes)
-		{
-			if (!attribute.Key.StartsWith("ce-", StringComparison.OrdinalIgnoreCase) ||
-				IsReservedCloudEventAttribute(attribute.Key))
-			{
-				continue;
-			}
-
-			var extensionName = attribute.Key[3..];
-			cloudEvent[extensionName] = attribute.Value;
-		}
-
-		if (!message.Data.IsEmpty)
-		{
-			cloudEvent.Data = DeserializeMessageData(message.Data, cloudEvent.DataContentType);
-		}
-
-		return cloudEvent;
-	}
-
-	private void RestoreStandardProperties(PubsubMessage message, CloudEvent cloudEvent)
-	{
-		if (message.Attributes.TryGetValue(CeTimeoutAttribute, out var timeout))
-		{
-			cloudEvent[TimeoutExtensionName] = timeout;
-		}
-
-		if (!string.IsNullOrWhiteSpace(message.OrderingKey))
-		{
-			// CloudEvent extension names cannot contain '-'. Preserve dispatch metadata
-			// using the normalized extension key and the plain key.
-			cloudEvent[$"{DispatchPrefixWithoutSeparator}partitionkey"] ??= message.OrderingKey;
-			cloudEvent["partitionkey"] ??= message.OrderingKey;
-		}
-	}
-
-	private void RestoreDispatchEnvelopeProperties(CloudEvent cloudEvent, IDictionary<string, string> attributes)
-	{
-		foreach (var attribute in attributes)
-		{
-			if (!attribute.Key.StartsWith(DispatchPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				continue;
-			}
-
-			var extensionName = attribute.Key[DispatchPrefix.Length..];
-			cloudEvent[DispatchPrefixWithoutSeparator + extensionName] ??= attribute.Value;
-			cloudEvent[extensionName] ??= attribute.Value;
-		}
 	}
 
 	private string? GetStringAttribute(CloudEvent cloudEvent, string attributeName)

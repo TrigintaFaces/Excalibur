@@ -77,23 +77,26 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 		string aggregateType,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
-		var guardedId = _aggregateIdGuard.Guard(aggregateId);
-		using var activity = _activitySource.StartActivity(EventSourcingActivities.Load);
-		SetActivityTags(activity, guardedId, guardedType);
+		var guardedType = Guard(_aggregateTypeGuard, aggregateType);
+		var previousActivity = Activity.Current;
+		var activity = StartActivity(EventSourcingActivities.Load, aggregateId, guardedType, previousActivity);
 
 		var sw = ValueStopwatch.StartNew();
 		try
 		{
 			var result = await base.LoadAsync(aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
 			RecordSuccess("load", guardedType, sw);
-			activity?.SetTag(EventSourcingTags.EventCount, result.Count);
+			try { activity?.SetTag(EventSourcingTags.EventCount, result.Count); } catch (Exception) { }
 			return result;
 		}
 		catch (Exception ex)
 		{
 			RecordFailure("load", guardedType, sw, activity, ex);
 			throw;
+		}
+		finally
+		{
+			StopActivity(activity, previousActivity);
 		}
 	}
 
@@ -104,10 +107,9 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 		long fromVersion,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
-		var guardedId = _aggregateIdGuard.Guard(aggregateId);
-		using var activity = _activitySource.StartActivity(EventSourcingActivities.Load);
-		SetActivityTags(activity, guardedId, guardedType);
+		var guardedType = Guard(_aggregateTypeGuard, aggregateType);
+		var previousActivity = Activity.Current;
+		var activity = StartActivity(EventSourcingActivities.Load, aggregateId, guardedType, previousActivity);
 		activity?.SetTag(EventSourcingTags.FromVersion, fromVersion);
 
 		var sw = ValueStopwatch.StartNew();
@@ -115,7 +117,7 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 		{
 			var result = await base.LoadAsync(aggregateId, aggregateType, fromVersion, cancellationToken).ConfigureAwait(false);
 			RecordSuccess("load", guardedType, sw);
-			activity?.SetTag(EventSourcingTags.EventCount, result.Count);
+			try { activity?.SetTag(EventSourcingTags.EventCount, result.Count); } catch (Exception) { }
 			return result;
 		}
 		catch (Exception ex)
@@ -123,20 +125,23 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 			RecordFailure("load", guardedType, sw, activity, ex);
 			throw;
 		}
+		finally
+		{
+			StopActivity(activity, previousActivity);
+		}
 	}
 
 	/// <inheritdoc />
 	public override async ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
-		var guardedType = _aggregateTypeGuard.Guard(aggregateType);
-		var guardedId = _aggregateIdGuard.Guard(aggregateId);
-		using var activity = _activitySource.StartActivity(EventSourcingActivities.Append);
-		SetActivityTags(activity, guardedId, guardedType);
+		var guardedType = Guard(_aggregateTypeGuard, aggregateType);
+		var previousActivity = Activity.Current;
+		var activity = StartActivity(EventSourcingActivities.Append, aggregateId, guardedType, previousActivity);
 		activity?.SetTag(EventSourcingTags.ExpectedVersion, expectedVersion);
 
 		var sw = ValueStopwatch.StartNew();
@@ -163,6 +168,69 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 			RecordFailure("append", guardedType, sw, activity, ex);
 			throw;
 		}
+		finally
+		{
+			StopActivity(activity, previousActivity);
+		}
+	}
+
+	/// <inheritdoc />
+	public override object? GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(IEventStoreStreamReader))
+		{
+			return Inner.GetService(serviceType) is IEventStoreStreamReader reader
+				? new TelemetryStreamReader(this, reader) : null;
+		}
+		return base.GetService(serviceType);
+	}
+
+	private sealed class TelemetryStreamReader(TelemetryEventStore owner, IEventStoreStreamReader inner) : IEventStoreStreamReader
+	{
+		public async ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, CancellationToken cancellationToken)
+		{
+			var guardedType = Guard(owner._aggregateTypeGuard, aggregateType);
+			var previousActivity = Activity.Current;
+			var activity = owner.StartActivity("EventStore.GetHead", aggregateId, guardedType, previousActivity);
+			var sw = ValueStopwatch.StartNew();
+			try
+			{
+				var result = await inner.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken).ConfigureAwait(false);
+				owner.RecordSuccess("get_head", guardedType, sw);
+				return result;
+			}
+			catch (Exception ex)
+			{
+				owner.RecordFailure("get_head", guardedType, sw, activity, ex);
+				throw;
+			}
+			finally { StopActivity(activity, previousActivity); }
+		}
+
+		public async ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			var guardedType = Guard(owner._aggregateTypeGuard, aggregateType);
+			var previousActivity = Activity.Current;
+			var activity = owner.StartActivity("EventStore.LoadPage", aggregateId, guardedType, previousActivity);
+			activity?.SetTag(EventSourcingTags.FromVersion, afterVersion);
+			var sw = ValueStopwatch.StartNew();
+			try
+			{
+				var result = await inner.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount, cancellationToken).ConfigureAwait(false);
+				owner.RecordSuccess("load_page", guardedType, sw);
+				try { activity?.SetTag(EventSourcingTags.EventCount, result.Count); } catch (Exception) { }
+				return result;
+			}
+			catch (Exception ex)
+			{
+				owner.RecordFailure("load_page", guardedType, sw, activity, ex);
+				throw;
+			}
+			finally { StopActivity(activity, previousActivity); }
+		}
 	}
 
 	private void RecordSuccess(string operation, string? aggregateType, ValueStopwatch sw) =>
@@ -182,30 +250,53 @@ public sealed class TelemetryEventStore : DelegatingEventStore
 			tags.Add(EventSourcingTags.AggregateType, aggregateType);
 		}
 
-		_operationsCounter.Add(1, tags);
-		_durationHistogram.Record(sw.Elapsed.TotalSeconds, tags);
+		// Instrument callbacks are consumer code; one failing instrument must not suppress the other.
+		try { _operationsCounter.Add(1, tags); } catch (Exception) { }
+		try { _durationHistogram.Record(sw.Elapsed.TotalSeconds, tags); } catch (Exception) { }
 	}
 
 	private void RecordFailure(string operation, string? aggregateType, ValueStopwatch sw, Activity? activity, Exception ex)
 	{
-		var guardedExceptionType = _exceptionTypeGuard.Guard(ex.GetType().FullName);
-		activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-		activity?.SetTag(EventSourcingTags.ExceptionType, guardedExceptionType);
-
-		var tags = new TagList
+		try
 		{
-			{ EventSourcingTags.Operation, operation },
-			{ EventSourcingTags.Provider, _providerName },
-			{ EventSourcingTags.OperationResult, EventSourcingTagValues.Failure },
-		};
-
-		if (aggregateType is not null)
-		{
-			tags.Add(EventSourcingTags.AggregateType, aggregateType);
+			var guardedExceptionType = Guard(_exceptionTypeGuard, ex.GetType().FullName);
+			activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+			activity?.SetTag(EventSourcingTags.ExceptionType, guardedExceptionType);
 		}
+		catch (Exception) { }
+		RecordResult(operation, aggregateType, sw, EventSourcingTagValues.Failure);
+	}
 
-		_operationsCounter.Add(1, tags);
-		_durationHistogram.Record(sw.Elapsed.TotalSeconds, tags);
+	// Diagnostics are observational. Never log these failures recursively through another listener.
+	private static string Guard(TagCardinalityGuard guard, string? value)
+	{
+		try { return guard.Guard(value); } catch (Exception) { return string.Empty; }
+	}
+
+	private Activity? StartActivity(string name, string aggregateId, string guardedType, Activity? previous)
+	{
+		Activity? activity = null;
+		try
+		{
+			// Retain ownership before Start invokes callbacks or changes the ambient activity.
+			activity = _activitySource.CreateActivity(name, ActivityKind.Internal);
+			activity?.Start();
+			SetActivityTags(activity, Guard(_aggregateIdGuard, aggregateId), guardedType);
+			return activity;
+		}
+		catch (Exception)
+		{
+			StopActivity(activity, previous);
+			return null;
+		}
+	}
+
+	private static void StopActivity(Activity? activity, Activity? previous)
+	{
+		try { activity?.Dispose(); } catch (Exception) { }
+		// Stop marks the activity stopped before notifying listeners. A second Dispose cannot
+		// repair the ambient state if the first notification threw, so restore it independently.
+		try { Activity.Current = previous; } catch (Exception) { }
 	}
 
 	private void SetActivityTags(Activity? activity, string aggregateId, string guardedType)

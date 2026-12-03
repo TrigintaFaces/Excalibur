@@ -64,19 +64,19 @@ public class DispatchHotPathBreakdownBenchmarks
 	}
 
 	[Benchmark(Baseline = true, Description = "Dispatcher: Single command")]
-	public Task<IMessageResult> Dispatcher_SingleCommand()
+	public ValueTask<IMessageResult> Dispatcher_SingleCommand()
 	{
-		return WithContextAsync(context => _fixture!.Dispatcher.DispatchAsync(_command, context, CancellationToken.None));
+		return new ValueTask<IMessageResult>(WithContextValueTaskAsync(context => _fixture!.Dispatcher.DispatchAsync(_command, context, CancellationToken.None)));
 	}
 
 	[Benchmark(Description = "Dispatcher: Query with response")]
-	public Task<IMessageResult<int>> Dispatcher_QueryWithResponse()
+	public Task<MessageResult<int>> Dispatcher_QueryWithResponse()
 	{
-		return WithContextAsync(context => _fixture!.Dispatcher.DispatchAsync<DiagnosticQuery, int>(_query, context, CancellationToken.None));
+		return WithContextValueTaskAsync(context => _fixture!.Dispatcher.DispatchAsync<DiagnosticQuery, int>(_query, context, CancellationToken.None));
 	}
 
 	[Benchmark(Description = "MiddlewareInvoker: Direct invoke")]
-	public async Task<IMessageResult> MiddlewareInvoker_DirectInvoke()
+	public async ValueTask<IMessageResult> MiddlewareInvoker_DirectInvoke()
 	{
 		return await WithContextAsync(context => _fixture!.MiddlewareInvoker.InvokeAsync(
 			_command,
@@ -86,7 +86,7 @@ public class DispatchHotPathBreakdownBenchmarks
 	}
 
 	[Benchmark(Description = "FinalDispatchHandler: Action")]
-	public async Task<IMessageResult> FinalDispatchHandler_Action()
+	public async ValueTask<IMessageResult> FinalDispatchHandler_Action()
 	{
 		return await WithContextValueTaskAsync(
 			context => _fixture!.FinalDispatchHandler.HandleAsync(_command, context, CancellationToken.None)).
@@ -124,7 +124,7 @@ public class DispatchHotPathBreakdownBenchmarks
 	[Benchmark(Description = "HandlerInvoker: Invoke")]
 	public Task<object?> HandlerInvoker_Invoke()
 	{
-		return _fixture!.HandlerInvoker.InvokeAsync(_preActivatedHandler, _command, CancellationToken.None);
+		return _fixture!.HandlerInvoker.InvokeAsync(_preActivatedHandler, _command, SharedHandlerContext.Instance, CancellationToken.None);
 	}
 
 	[Benchmark(Description = "HandlerRegistry: Lookup")]

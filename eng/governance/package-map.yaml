@@ -74,11 +74,19 @@ packages:
     category: Framework
   - id: Excalibur.Dispatch.Validation.FluentValidation
     category: Framework
+  - id: Excalibur.Dispatch.AgentTools
+    category: Framework
 
   # ─────────────────────────────────────────────────────────────────────────
   # Dispatch Hosting
   # ─────────────────────────────────────────────────────────────────────────
   - id: Excalibur.Dispatch.Hosting.AspNetCore
+    category: Hosting
+  - id: Excalibur.Dispatch.AgentTools.AspNetCore
+    category: Hosting
+  - id: Excalibur.Dispatch.Hosting.Grpc
+    category: Hosting
+  - id: Excalibur.Dispatch.Aspire
     category: Hosting
   - id: Excalibur.Dispatch.Hosting.AwsLambda
     category: Hosting
@@ -438,6 +446,10 @@ packages:
   - id: Excalibur.Security.Aws
     category: Provider
   - id: Excalibur.Security.Azure
+    category: Provider
+  - id: Excalibur.Security.SqlServer
+    category: Provider
+  - id: Excalibur.Security.Redis
     category: Provider
 
   # ─────────────────────────────────────────────────────────────────────────

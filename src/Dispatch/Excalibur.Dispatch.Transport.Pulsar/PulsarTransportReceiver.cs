@@ -27,6 +27,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 	private readonly ILogger _logger;
 	private readonly int? _maxPayloadBytes;
 	private readonly int _maxBatchSize;
+	private readonly IProducer<byte[]>? _deadLetterProducer;
 	private readonly ConcurrentDictionary<string, ReceiptEntry> _unsettled = new(StringComparer.Ordinal);
 	private volatile bool _disposed;
 
@@ -38,18 +39,24 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 	/// <param name="logger">The logger.</param>
 	/// <param name="maxPayloadBytes">The maximum accepted payload size, or <see langword="null"/> for no limit.</param>
 	/// <param name="maxBatchSize">The maximum number of messages drained per receive call (must be at least 1).</param>
+	/// <param name="deadLetterProducer">
+	/// The producer bound to the dead-letter topic, or <see langword="null"/> when none is configured; a reject
+	/// without requeue is then refused rather than acknowledging the message away.
+	/// </param>
 	public PulsarTransportReceiver(
 		IConsumer<byte[]> consumer,
 		string source,
 		ILogger<PulsarTransportReceiver> logger,
 		int? maxPayloadBytes = PayloadSizeGuard.DefaultMaxPayloadBytes,
-		int maxBatchSize = 10)
+		int maxBatchSize = 10,
+		IProducer<byte[]>? deadLetterProducer = null)
 	{
 		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
 		Source = source ?? throw new ArgumentNullException(nameof(source));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_maxPayloadBytes = maxPayloadBytes;
 		_maxBatchSize = maxBatchSize < 1 ? 1 : maxBatchSize;
+		_deadLetterProducer = deadLetterProducer;
 	}
 
 	/// <inheritdoc />
@@ -177,10 +184,19 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 			var receiptHandle = GetReceiptHandle(message);
 			var entry = GetReceiptEntry(message);
 
+			if (!requeue && _deadLetterProducer is null)
+			{
+				// Acknowledging would remove the only copy of a message that must not be redelivered. Refused,
+				// so it stays unacknowledged and its owner can requeue or acknowledge it instead.
+				throw CreateSettlementException("reject", message.Id,
+					new InvalidOperationException("No dead-letter topic is configured, so a reject without requeue would discard the message."),
+					SettlementRetryability.Permanent);
+			}
+
 			if (!await SettleReceiptAsync(receiptHandle, entry,
 				() => requeue
 					? _consumer.RedeliverUnacknowledgedMessages([entry.MessageId], cancellationToken)
-					: _consumer.Acknowledge(entry.MessageId, cancellationToken), cancellationToken).ConfigureAwait(false))
+					: DeadLetterThenAcknowledgeAsync(message, entry, reason, cancellationToken), cancellationToken).ConfigureAwait(false))
 			{
 				throw CreateSettlementException("reject", message.Id,
 					new InvalidOperationException($"Receipt '{receiptHandle}' has already been settled."), SettlementRetryability.Permanent);
@@ -193,7 +209,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 			}
 			else
 			{
-				// Acknowledge to skip the message (DLQ routing handled by the decorator layer).
+				// Produced to the dead-letter topic, and only then acknowledged.
 				LogMessageRejected(receiptHandle, Source, reason ?? "no reason");
 			}
 		}
@@ -209,6 +225,31 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		{
 			throw CreateSettlementException("reject", message.Id, ex, SettlementRetryability.Unspecified);
 		}
+	}
+
+	private async ValueTask DeadLetterThenAcknowledgeAsync(
+		TransportReceivedMessage message, ReceiptEntry entry, string? reason, CancellationToken cancellationToken)
+	{
+		var metadata = new MessageMetadata();
+		foreach (var (key, value) in message.Properties)
+		{
+			if (value?.ToString() is { } text)
+			{
+				metadata[key] = text;
+			}
+		}
+
+		metadata["dead-letter-reason"] = reason ?? "rejected";
+		metadata["dead-letter-source-message-id"] = entry.MessageId.ToString();
+		if (message.PartitionKey is { } key2)
+		{
+			metadata.Key = key2;
+		}
+
+		// The DotPulsar client has no dead-letter policy, so the copy is produced here, before the original
+		// is acknowledged. A failed produce throws, and the original stays unacknowledged.
+		_ = await _deadLetterProducer!.Send(metadata, message.Body.ToArray(), cancellationToken).ConfigureAwait(false);
+		await _consumer.Acknowledge(entry.MessageId, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<bool> SettleReceiptAsync(string receiptHandle, ReceiptEntry entry, Func<ValueTask> settle, CancellationToken cancellationToken)
@@ -276,6 +317,12 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// Pulsar counts redeliveries on every message, so the count is reliable.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = _deadLetterProducer is not null, ReportsDeliveryCount = true };
+		}
+
 		return serviceType == typeof(IConsumer<byte[]>) ? _consumer : null;
 	}
 
@@ -288,6 +335,11 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		}
 		_disposed = true;
 		await _consumer.DisposeAsync().ConfigureAwait(false);
+		if (_deadLetterProducer is not null)
+		{
+			await _deadLetterProducer.DisposeAsync().ConfigureAwait(false);
+		}
+
 		LogDisposed(Source);
 		GC.SuppressFinalize(this);
 	}
@@ -308,13 +360,16 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		return new TransportReceivedMessage
 		{
 			Id = messageId ?? receiptHandle,
+			// The Pulsar message id names the same message on every redelivery.
+			MessageId = messageId ?? receiptHandle,
 			Body = pulsarMessage.Value() ?? [],
 			ContentType = contentType,
 			MessageType = messageType,
 			CorrelationId = correlationId,
 			Source = Source,
 			PartitionKey = pulsarMessage.HasKey ? pulsarMessage.Key : null,
-			DeliveryCount = (int)pulsarMessage.RedeliveryCount,
+			// RedeliveryCount counts PRIOR deliveries; DeliveryCount counts this one too.
+			DeliveryCount = pulsarMessage.RedeliveryCount >= int.MaxValue ? int.MaxValue : (int)pulsarMessage.RedeliveryCount + 1,
 			EnqueuedAt = pulsarMessage.PublishTimeAsDateTimeOffset,
 			Properties = properties,
 			ProviderData = new Dictionary<string, object>
@@ -366,7 +421,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 	private partial void LogAcknowledgeError(string messageId, string source, Exception exception);
 
 	[LoggerMessage(PulsarEventId.TransportReceiverMessageRejected, LogLevel.Warning,
-		"Pulsar transport receiver: message {MessageId} rejected from {Source}: {Reason}")]
+		"Pulsar transport receiver: message {MessageId} rejected from {Source}: {Reason}; discarded because Pulsar has no dead-letter destination configured")]
 	private partial void LogMessageRejected(string messageId, string source, string reason);
 
 	[LoggerMessage(PulsarEventId.TransportReceiverMessageRejectedRequeue, LogLevel.Debug,

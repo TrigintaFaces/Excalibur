@@ -22,6 +22,13 @@ internal sealed class KeyRotationOptionsValidator : IValidateOptions<KeyRotation
 				$"{nameof(KeyRotationOptions.MaxConcurrentRotations)} must be >= 1 (was {options.MaxConcurrentRotations}).");
 		}
 
+		if (options.Retry.MaxRetryAttempts < 0)
+		{
+			return ValidateOptionsResult.Fail(
+				$"{nameof(KeyRotationOptions.Retry)}.{nameof(KeyRotationRetryOptions.MaxRetryAttempts)} must be >= 0 "
+				+ $"(was {options.Retry.MaxRetryAttempts}). Use 0 for no retries.");
+		}
+
 		return ValidateOptionsResult.Success;
 	}
 }

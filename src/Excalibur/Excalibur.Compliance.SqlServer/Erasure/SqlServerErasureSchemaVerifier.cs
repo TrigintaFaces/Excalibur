@@ -132,6 +132,52 @@ internal sealed class SqlServerErasureSchemaVerifier(SqlServerErasureStoreOption
 		}
 
 		await VerifyTokenFingerprintGuardAsync(connection, cancellationToken).ConfigureAwait(false);
+		await VerifyRetentionIdentityAsync(connection, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>Verifies the retention ledger's exact natural identity on the provisioned table.</summary>
+	/// <param name="connection">An open SQL connection.</param>
+	/// <param name="cancellationToken">The cancellation token.</param>
+	/// <returns>A task completing when the key and its computed lengths are valid.</returns>
+	private async Task VerifyRetentionIdentityAsync(SqlConnection connection, CancellationToken cancellationToken)
+	{
+		const string Sql = """
+			SELECT CAST(CASE WHEN EXISTS (
+				SELECT 1 FROM sys.indexes i
+				WHERE i.object_id = OBJECT_ID(@TableName) AND i.is_unique = 1
+				AND i.is_disabled = 0 AND i.has_filter = 0 AND i.ignore_dup_key = 0 AND i.is_hypothetical = 0
+				AND (SELECT COUNT(*) FROM sys.index_columns ic
+					WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0) = 4
+				AND (SELECT COUNT(*) FROM sys.index_columns ic
+					JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+					WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id
+					AND ((ic.key_ordinal = 1 AND c.name = N'TenantId')
+					OR (ic.key_ordinal = 2 AND c.name = N'TenantIdLength')
+					OR (ic.key_ordinal = 3 AND c.name = N'AggregateType')
+					OR (ic.key_ordinal = 4 AND c.name = N'AggregateTypeLength'))) = 4
+			) AND (SELECT COUNT(*) FROM sys.computed_columns c
+				WHERE c.object_id = OBJECT_ID(@TableName) AND c.is_persisted = 1 AND c.is_nullable = 0
+				AND c.system_type_id = TYPE_ID(N'int')
+				AND ((c.name = N'TenantIdLength' AND
+					c.definition COLLATE Latin1_General_100_BIN2 IN
+					(N'(datalength([TenantId]))', N'(DATALENGTH([TenantId]))'))
+				OR (c.name = N'AggregateTypeLength' AND
+					c.definition COLLATE Latin1_General_100_BIN2 IN
+					(N'(datalength([AggregateType]))', N'(DATALENGTH([AggregateType]))')))) = 2
+			THEN 1 ELSE 0 END AS BIT)
+			""";
+		var valid = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+			Sql, new { TableName = _options.FullRetentionDeclarationsTableName },
+			cancellationToken: cancellationToken, commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
+		if (!valid)
+		{
+			throw new ErasureStoreNotProvisionedException(
+				"The retention declaration ledger requires its exact tenant/type unique key and persisted byte-length columns. "
+				+ "Provision a new compliance schema from the shipped create script and restart.")
+			{
+				TableName = _options.FullRetentionDeclarationsTableName,
+			};
+		}
 	}
 
 	/// <summary>Verifies that the fingerprint's provisioned write-once guard covers ordinary writes.</summary>
@@ -400,6 +446,11 @@ internal sealed class SqlServerErasureSchemaVerifier(SqlServerErasureStoreOption
 				// columns existed fails closed here, naming the script, instead of failing later on an
 				// invalid column name far from its cause.
 				"ClaimIdentity", "ClaimExpiresAt",
+
+				// The per-handle outcomes. Required: without the column the executor cannot record what
+				// became of a handle, and an erasure completes only when every handle it enumerated has a
+				// recorded outcome.
+				"HandleOutcomes",
 			],
 			["RequestId"],
 			["TenantId", "TenantPartition"],
@@ -456,10 +507,21 @@ internal sealed class SqlServerErasureSchemaVerifier(SqlServerErasureStoreOption
 		// digest.
 		new TableContract(
 			_options.FullMintedKeysTableName,
-			["KeyHandle", "TenantId", "DataSubjectIdHash", "IntentAt", "MintedAt"],
+			["KeyHandle", "TenantId", "DataSubjectIdHash", "IntentAt", "MintedAt", "AbandonedAt"],
 			["KeyHandle"],
 			["KeyHandle", "TenantId", "DataSubjectIdHash"],
 			[["TenantId", "DataSubjectIdHash"]]),
+
+		// The seal and the epoch. Verified at startup because every write-path statement joins this table:
+		// without it the first personal-data write after an upgrade fails with an invalid-object error far
+		// from its cause. The owner and subject are compared ordinally, exactly as the mint ledger's are,
+		// and they are the primary key every statement addresses the row by.
+		new TableContract(
+			_options.FullSubjectSealsTableName,
+			["TenantId", "DataSubjectIdHash", "Epoch", "SealedBy", "SealedByRequest", "SealExpiresAt"],
+			["TenantId", "DataSubjectIdHash"],
+			["TenantId", "DataSubjectIdHash"],
+			[["SealedByRequest"]]),
 
 		// Verified like the others, so a database provisioned before this table existed fails at STARTUP
 		// with the table named. Without it the store cannot say which token function produced its records,
@@ -489,8 +551,8 @@ internal sealed class SqlServerErasureSchemaVerifier(SqlServerErasureStoreOption
 		// declaration as recorded when the deployment had recorded a different one.
 		new TableContract(
 			_options.FullRetentionDeclarationsTableName,
-			["TenantId", "AggregateType", "RecordedAt", "WithdrawnAt", "WithdrawnBy", "WithdrawalReason"],
-			["TenantId", "AggregateType"],
+			["DeclarationId", "TenantId", "TenantIdLength", "AggregateType", "AggregateTypeLength", "RecordedAt", "WithdrawnAt", "WithdrawnBy", "WithdrawalReason"],
+			["DeclarationId"],
 			["TenantId", "AggregateType"],
 			[["TenantId"]]),
 	];

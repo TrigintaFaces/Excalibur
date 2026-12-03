@@ -1,3 +1,4 @@
+using Excalibur.Dispatch.Messaging;
 using Company.DispatchApi.Actions;
 using Company.DispatchApi.Handlers;
 using Company.DispatchApi.Infrastructure;
@@ -20,7 +21,7 @@ public class CreateOrderHandlerShould
         var action = new CreateOrderAction("PROD-001", 5);
 
         // Act
-        var orderId = await handler.HandleAsync(action, CancellationToken.None);
+        var orderId = await handler.HandleAsync(action, new MessageContext(), CancellationToken.None);
 
         // Assert
         orderId.ShouldNotBe(Guid.Empty);

@@ -27,9 +27,17 @@ public sealed class DeleteOutboxMessage : DataRequest<int>
 	/// <param name="sqlTimeOutSeconds">The SQL command timeout in seconds.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <remarks>
-	/// The delete targets the globally-unique outbox <c>message_id</c>, which addresses exactly one row, so no
-	/// tenant predicate is applied: the drain is cross-tenant infrastructure and must always be able to remove
-	/// the row it claimed, regardless of any ambient tenant context.
+	/// The delete targets the outbox <c>message_id</c> and applies no tenant predicate: the drain is
+	/// cross-tenant infrastructure and must always be able to remove the row it claimed, regardless of any
+	/// ambient tenant context.
+	/// <para>
+	/// <b>It does NOT assume the id addresses exactly one row.</b> That assumption was written here and was
+	/// true only of the shipped schema, which the consumer applies by hand -- and the shipped dead-letter
+	/// table is keyed on two columns, so the scripts disagree with each other about whether ids collide
+	/// across tenants. Under a composite key two rows can share an id, and an unguarded delete removed both:
+	/// one of them handed to a transport, the other never dispatched and gone with no dead-letter copy. The
+	/// statement therefore deletes only when exactly one row matches, and reports zero otherwise.
+	/// </para>
 	/// <para>
 	/// This framework request binds its fixed primitive input and output schema without runtime emit.
 	/// Replacing a known parameter value is observed at execution; custom parameter metadata, templates
@@ -39,9 +47,18 @@ public sealed class DeleteOutboxMessage : DataRequest<int>
 	public DeleteOutboxMessage(string messageId, string outboxTableName, int sqlTimeOutSeconds,
 		CancellationToken cancellationToken)
 	{
+		// THE STATEMENT REFUSES A MULTI-ROW MATCH ITSELF, rather than the caller checking afterwards. That
+		// placement is the whole correctness of it: this is a DELETE with no transaction around it, so a
+		// caller inspecting the rowcount discovers the violation AFTER both rows are already gone. The
+		// subquery makes the bad outcome unreachable instead of detectable -- when more than one row shares
+		// the id the predicate is false for every row and nothing is deleted, and the caller sees a rowcount
+		// of zero with both rows intact and still claimable.
+		//
+		// It is one statement, so the count and the delete cannot disagree.
 		var sql = $"""
 		   DELETE FROM {outboxTableName}
-		           WHERE message_id = @MessageId;
+		           WHERE message_id = @MessageId
+		             AND (SELECT count(*) FROM {outboxTableName} WHERE message_id = @MessageId) = 1;
 		   """;
 
 		var parameters = new DynamicParameters();

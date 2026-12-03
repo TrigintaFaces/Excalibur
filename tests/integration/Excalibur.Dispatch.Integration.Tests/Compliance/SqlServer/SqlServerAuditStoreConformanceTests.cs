@@ -116,6 +116,21 @@ public sealed class SqlServerAuditStoreConformanceTests : AuditStoreConformanceT
     public Task VerifyChainIntegrityAsync_IntactTrailInterleavingTwoTenants_ShouldReportVerified_Test() =>
         VerifyChainIntegrityAsync_IntactTrailInterleavingTwoTenants_ShouldReportVerified();
 
+    /// <summary>A second instance over the same records: another store over the same table.</summary>
+    protected override IAuditStore CreateAdditionalInstance(IAuditStore store) => CreateStore();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations_Test() =>
+        VerifyChainIntegrityAsync_RecordsDeletedFromEndOfWindow_ShouldReportViolations();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified_Test() =>
+        VerifyChainIntegrityAsync_AppendsFromTwoInstancesAtOnce_ShouldReportVerified();
+
+    [Fact]
+    public Task VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange_Test() =>
+        VerifyChainIntegrityAsync_ValidChain_ShouldReportTheExaminedRange();
+
     protected override IAuditStore CreateStore()
     {
         var options = new SqlServerAuditOptions
@@ -135,7 +150,7 @@ public sealed class SqlServerAuditStoreConformanceTests : AuditStoreConformanceT
                 SchemaName = "audit",
                 TableName = "AuditAnnotations",
             }),
-            AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
             // No ambient context: the kit's arms assert the partition an ambient-less caller resolves
             // to, which is the untenanted one. Passing null here is the honest representation of a host
             // that has not established a tenant, and it is what makes the tenancy arms meaningful —
@@ -183,7 +198,7 @@ public sealed class SqlServerAuditStoreConformanceTests : AuditStoreConformanceT
                 SchemaName = "audit",
                 TableName = "AuditAnnotations",
             }),
-            AuditIntegrityTestStrategy.Create(),
+            AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
             tenantContext: new AmbientHolderTenantContext(),
             EnabledTestLogger.Create<SqlServerAuditStore>());
     }
@@ -260,6 +275,8 @@ public sealed class SqlServerAuditStoreConformanceTests : AuditStoreConformanceT
                     [Outcome] INT NOT NULL,
                     [Timestamp] DATETIMEOFFSET(7) NOT NULL,
                     [ActorId] NVARCHAR(256) NOT NULL,
+                    [ActorIdHash] VARBINARY(32) NULL,
+                    [ActorIdHashKeyId] NVARCHAR(256) NULL,
                     [ActorType] NVARCHAR(50) NULL,
                     [ResourceId] NVARCHAR(256) NULL,
                     [ResourceType] NVARCHAR(100) NULL,
@@ -328,10 +345,14 @@ public sealed class SqlServerAuditStoreConformanceTests : AuditStoreConformanceT
     public Task QueryAsync_ByActorId_ShouldFilter_Test() =>
         QueryAsync_ByActorId_ShouldFilter();
 
-    /// <summary>Kit arm <c>QueryAsync_Pagination_ShouldRespectSkipAndMaxResults</c>, exercised against real SQL Server.</summary>
+    /// <summary>Kit arm <c>QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce</c>, exercised against real SQL Server.</summary>
     [Fact]
-    public Task QueryAsync_Pagination_ShouldRespectSkipAndMaxResults_Test() =>
-        QueryAsync_Pagination_ShouldRespectSkipAndMaxResults();
+    public Task QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce_Test() =>
+        QueryAsync_Pagination_ShouldEnumerateEveryRecordExactlyOnce();
+
+    [Fact]
+    public Task QueryAsync_TiedTimestamps_ShouldOrderTotally_Test() =>
+    	QueryAsync_TiedTimestamps_ShouldOrderTotally();
 
     /// <summary>Kit arm <c>CountAsync_WithFilters_ShouldReturnCount</c>, exercised against real SQL Server.</summary>
     [Fact]

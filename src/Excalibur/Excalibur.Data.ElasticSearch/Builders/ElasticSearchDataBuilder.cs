@@ -10,6 +10,7 @@ internal sealed class ElasticSearchDataBuilder : IElasticSearchDataBuilder
 	internal Uri? NodeUriValue { get; private set; }
 	internal IEnumerable<Uri>? NodeUrisValue { get; private set; }
 	internal string? CloudIdValue { get; private set; }
+	internal Elastic.Transport.AuthorizationHeader? CloudCredentials { get; private set; }
 	internal ElasticsearchClient? ClientInstance { get; private set; }
 	internal Func<IServiceProvider, ElasticsearchClient>? ClientFactoryFunc { get; private set; }
 	internal string? BindConfigurationPath { get; private set; }
@@ -39,10 +40,19 @@ internal sealed class ElasticSearchDataBuilder : IElasticSearchDataBuilder
 		return this;
 	}
 
+	public IElasticSearchDataBuilder CloudId(string cloudId, Elastic.Transport.AuthorizationHeader credentials)
+	{
+		ArgumentNullException.ThrowIfNull(credentials);
+		_ = CloudId(cloudId);
+		CloudCredentials = credentials;
+		return this;
+	}
+
 	public IElasticSearchDataBuilder CloudId(string cloudId)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(cloudId);
 		CloudIdValue = cloudId;
+		CloudCredentials = null;
 		NodeUriValue = null;
 		NodeUrisValue = null;
 		ClientInstance = null;

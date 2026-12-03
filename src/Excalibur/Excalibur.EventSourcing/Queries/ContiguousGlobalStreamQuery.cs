@@ -59,17 +59,29 @@ namespace Excalibur.EventSourcing.Queries;
 /// </remarks>
 /// <param name="inner">The provider query being decorated.</param>
 /// <param name="logger">Records where a read stopped, so a gap is never silent.</param>
+/// <param name="health">
+/// Carries a PERSISTING gap to the health check, or <see langword="null"/> when the host registered no
+/// projection health. A log line proves a gap happened; only this makes a gap that never clears
+/// reportable as a state.
+/// </param>
 internal sealed partial class ContiguousGlobalStreamQuery(
 	IGlobalStreamQuery inner,
-	ILogger<ContiguousGlobalStreamQuery> logger) : IGlobalStreamQuery, IProjectionDestinationScope
+	ILogger<ContiguousGlobalStreamQuery> logger,
+	Projections.ProjectionHealthState? health = null) : IGlobalStreamQuery, IProjectionDestinationScope
 {
     string IProjectionDestinationScope.Scope => (_inner as IProjectionDestinationScope)?.Scope ?? string.Empty;
 
 	private readonly IGlobalStreamQuery _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+
+	// OPTIONAL, so a host that registered no projection health is unchanged. The log line above is the
+	// EVENT; this is what turns a repeated event into a reportable STATE. It is recorded here rather
+	// than by the caller because the caller cannot tell a gap from "no new events" -- the return is a
+	// list either way, and that indistinguishability is the whole defect.
+	private readonly Projections.GlobalStreamGapTracker? _gapTracker = health?.CreateGlobalStreamGapTracker();
 	private readonly ILogger<ContiguousGlobalStreamQuery> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
 	/// <inheritdoc/>
-	public async ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+	public async ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
 		GlobalStreamPosition position,
 		int maxCount,
 		CancellationToken cancellationToken)
@@ -82,35 +94,20 @@ internal sealed partial class ContiguousGlobalStreamQuery(
 		// hand-edited checkpoint rather than through the API.
 		ArgumentOutOfRangeException.ThrowIfNegative(position.Position);
 
+		var generation = _gapTracker?.CaptureGeneration() ?? 0;
 		var events = await _inner.ReadAllAsync(position, maxCount, cancellationToken).ConfigureAwait(false);
 		if (events.Count == 0)
 		{
 			return events;
 		}
 
-		var expectedNext = position.Position + 1;
-		for (var i = 0; i < events.Count; i++)
+		// Throws on a non-ascending page: a provider bug must not present as a gap and stall forever.
+		var contiguous = GlobalStreamContiguity.ContiguousPrefixLength(position.Position, events, _inner.GetType().Name);
+		if (contiguous < events.Count)
 		{
+			var i = contiguous;
+			var expectedNext = position.Position + i + 1;
 			var actual = events[i].GlobalPosition;
-			if (actual == expectedNext)
-			{
-				expectedNext++;
-				continue;
-			}
-
-			if (actual < expectedNext)
-			{
-				// A position BELOW the one we expect is not a gap -- it is the provider breaking the
-				// ascending-order contract this decorator reads by, or returning a duplicate. Left
-				// unhandled it presents as a gap, and a gap stalls the caller FOREVER at a position that
-				// will never fill, quietly. Those are different faults with different remedies, and the
-				// cost of conflating them is that a provider bug becomes an eternal silent stall.
-				throw new InvalidOperationException(
-					$"Global-stream provider {_inner.GetType().Name} returned position {actual} at index {i} "
-					+ $"when {expectedNext} or higher was required. ReadAllAsync must return positions in "
-					+ "strictly ascending order with no duplicates; contiguity cannot be established over an "
-					+ "unordered read, and treating this as a gap would stall every subscriber permanently.");
-			}
 
 			// A gap. Everything beyond it sits above a position that has not committed, so returning
 			// any of it would let the caller advance its mark past the missing one.
@@ -119,8 +116,12 @@ internal sealed partial class ContiguousGlobalStreamQuery(
 			// caller, and an unexplained stall is the same class of failure as the silent skip this
 			// exists to prevent -- one level up.
 			LogStoppedAtGap(expectedNext, actual, i);
+			_gapTracker?.Observe(generation, position.Position, expectedNext - 1, expectedNext);
 			return i == 0 ? [] : [.. events.Take(i)];
 		}
+
+		// Only this source's covered positions can recover observations captured before the read.
+		_gapTracker?.Observe(generation, position.Position, events[^1].GlobalPosition, missing: null);
 
 		return events;
 	}
@@ -132,7 +133,7 @@ internal sealed partial class ContiguousGlobalStreamQuery(
 	/// caller that advances a high-water mark from this read is exposed to the skip that
 	/// <see cref="ReadAllAsync"/> defends against. Tracked; do not assume parity between the two.
 	/// </remarks>
-	public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+	public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
 		string eventType,
 		GlobalStreamPosition position,
 		int maxCount,
@@ -161,7 +162,7 @@ internal sealed partial class ContiguousGlobalStreamQuery(
 		Level = LogLevel.Information,
 		Message = "Global stream read stopped at a gap: expected position {ExpectedPosition}, next "
 			+ "committed position is {ActualPosition}. Returning {DeliveredCount} event(s); the missing "
-			+ "position belongs to an append that has not committed. A gap that persists across polls "
-			+ "is not in-flight and needs investigation.")]
+			+ "position may reflect a read overlapping commits or missing event data. A gap that persists "
+			+ "across polls requires investigation of the store and its ordered-read contract.")]
 	private partial void LogStoppedAtGap(long expectedPosition, long actualPosition, int deliveredCount);
 }

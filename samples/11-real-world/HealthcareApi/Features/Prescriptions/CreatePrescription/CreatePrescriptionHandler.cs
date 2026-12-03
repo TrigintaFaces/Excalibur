@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using HealthcareApi.Features.Prescriptions.Shared;
@@ -16,8 +17,9 @@ public sealed class CreatePrescriptionHandler : IActionHandler<CreatePrescriptio
 		_repository = repository;
 	}
 
-	public Task<CreatePrescriptionResult> HandleAsync(
+	public ValueTask<CreatePrescriptionResult> HandleAsync(
 		CreatePrescriptionCommand action,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		var prescriptionId = Guid.NewGuid();
@@ -32,6 +34,6 @@ public sealed class CreatePrescriptionHandler : IActionHandler<CreatePrescriptio
 			PrescribedAt = DateTimeOffset.UtcNow,
 		});
 
-		return Task.FromResult(new CreatePrescriptionResult { PrescriptionId = prescriptionId });
+		return ValueTask.FromResult(new CreatePrescriptionResult { PrescriptionId = prescriptionId });
 	}
 }

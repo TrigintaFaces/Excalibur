@@ -29,6 +29,11 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 	private Container? _container;
 	private CosmosDbCdcPosition _currentPosition;
 	private volatile bool _disposed;
+
+	// Whether this instance held the processor lease at the end of its last batch. A transition from not
+	// holding to holding re-reads the checkpoint, because the previous owner may have advanced it.
+	private bool _holdsLease;
+	private readonly CdcOptions? _recovery;
 	private long _eventCount;
 
 	// optional fatal-handoff. A fatal (non-retryable) error stops the processor loudly instead of
@@ -70,6 +75,11 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 	/// <param name="healthState">
 	/// Where consecutive reconnect failures are reported for the CDC health check, when one is registered.
 	/// </param>
+	/// <param name="cdcOptions">
+	/// The shared CDC options whose <see cref="CdcOptions.RecoveryStrategy"/> decides what happens when the
+	/// saved continuation token is no longer valid. When omitted, a stale token stops the processor, as
+	/// <see cref="StalePositionRecoveryStrategy.Throw"/> does.
+	/// </param>
 	public CosmosDbCdcProcessor(
 		CosmosClient client,
 		ICosmosDbCdcStateStore stateStore,
@@ -78,8 +88,10 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 		IOptions<CdcFatalErrorOptions<CosmosDbDataChangeEvent>>? fatalErrorOptions = null,
 		IMessageFailureClassifier? failureClassifier = null,
 		TimeProvider? timeProvider = null,
-		CdcHealthState? healthState = null)
+		CdcHealthState? healthState = null,
+		IOptions<CdcOptions>? cdcOptions = null)
 	{
+		_recovery = cdcOptions?.Value;
 		ArgumentNullException.ThrowIfNull(client);
 		ArgumentNullException.ThrowIfNull(stateStore);
 		ArgumentNullException.ThrowIfNull(options);
@@ -124,7 +136,7 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 			try
 			{
 				_backoff.BeginAttempt();
-				var processedCount = await ProcessBatchInternalAsync(eventHandler, cancellationToken).ConfigureAwait(false);
+				var processedCount = await ProcessBatchInternalAsync(eventHandler, autoConfirm: true, cancellationToken).ConfigureAwait(false);
 
 				// A poll that completed, with or without changes, reached the store: that ends any run of failures.
 				_backoff.RecordProgress();
@@ -190,9 +202,20 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 		ArgumentNullException.ThrowIfNull(eventHandler);
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
+		// THE READ CURSOR OF A BATCH IS THE STORED POSITION, on every call. A caller that did not confirm (its
+		// own commit failed, say) therefore gets the same changes again instead of having a later confirm cover
+		// a batch it never committed. Initialization has just read the store on the first call.
+		var initialized = _container is not null;
 		await InitializeAsync(cancellationToken).ConfigureAwait(false);
+		if (initialized)
+		{
+			_currentPosition = await _stateStore.GetPositionAsync(_options.ProcessorName, cancellationToken).ConfigureAwait(false)
+				?? _options.ChangeFeed.StartPosition ?? CosmosDbCdcPosition.Beginning();
+		}
 
-		return await ProcessBatchInternalAsync(eventHandler, cancellationToken).ConfigureAwait(false);
+		// The batch saves nothing: the position it reaches is held in memory and the CALLER confirms it, after
+		// making its own work durable. The continuous path (StartAsync) confirms for itself.
+		return await ProcessBatchInternalAsync(eventHandler, autoConfirm: false, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>
@@ -200,8 +223,10 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		var storedPosition = await _stateStore.GetPositionAsync(_options.ProcessorName, cancellationToken).ConfigureAwait(false);
-		return storedPosition ?? _currentPosition;
+		// The position the last batch REACHED, which is what a caller confirms. Reporting the stored position
+		// here made the documented get-then-confirm sequence a no-op.
+		await InitializeAsync(cancellationToken).ConfigureAwait(false);
+		return _currentPosition;
 	}
 
 	/// <inheritdoc/>
@@ -277,14 +302,40 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 
 	private async Task<int> ProcessBatchInternalAsync(
 		Func<CosmosDbDataChangeEvent, CancellationToken, Task> eventHandler,
+		bool autoConfirm,
 		CancellationToken cancellationToken)
 	{
 		using var pollActivity = CdcActivitySource.StartPollActivity("CosmosDb");
+
+		// SINGLE OWNER PER PROCESSOR NAME. When the store fences its checkpoints with a lease, an instance that
+		// does not hold it stands by and reads nothing, so two instances never handle the same feed and never
+		// write each other's checkpoint.
+		if (_stateStore is ICosmosDbCdcProcessorLease lease)
+		{
+			if (!await lease.TryAcquireAsync(_options.ProcessorName, cancellationToken).ConfigureAwait(false))
+			{
+				_holdsLease = false;
+				LogLeaseHeldElsewhere(_options.ProcessorName);
+				return 0;
+			}
+
+			if (!_holdsLease)
+			{
+				var stored = await _stateStore.GetPositionAsync(_options.ProcessorName, cancellationToken).ConfigureAwait(false);
+				if (stored is not null)
+				{
+					_currentPosition = stored;
+				}
+
+				_holdsLease = true;
+			}
+		}
 
 		using var iterator = CreateChangeFeedIterator();
 		var processedCount = 0;
 		CosmosDbCdcPosition? lastPosition = null;
 		Exception? batchFailure = null;
+		CosmosException? staleToken = null;
 
 		try
 		{
@@ -299,6 +350,15 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 				catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotModified)
 				{
 					// No new changes
+					break;
+				}
+				catch (CosmosException ex) when (CosmosDbStalePositionDetector.IsStalePositionStatusCode(ex.StatusCode)
+					&& _currentPosition.ContinuationToken is not null
+					&& (_recovery?.RecoveryStrategy ?? StalePositionRecoveryStrategy.Throw) != StalePositionRecoveryStrategy.Throw)
+				{
+					// The saved continuation token no longer resolves. Recovery applies only to a TOKEN: a position
+					// that is already the beginning or a time cannot be stale, so a fault there still stops.
+					staleToken = ex;
 					break;
 				}
 
@@ -339,10 +399,35 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 		// success; Decide(fault) => AdvanceCheckpoint=false on ANY fault. Mutating this gate to `if (true)`
 		// would advance past an unprocessed change and turns the durability arm RED — the violation is inexpressible
 		// without editing this one literal gate.
+		if (staleToken is not null && batchFailure is null)
+		{
+			// Nothing from this batch is checkpointed: the position it was read from no longer exists.
+			await RecoverFromStaleTokenAsync(staleToken, cancellationToken).ConfigureAwait(false);
+			return processedCount;
+		}
+
 		var decision = CdcFatalGuard.Decide(batchFailure, _failureClassifier);
 		if (decision.AdvanceCheckpoint && lastPosition is not null)
 		{
-			await ConfirmPositionAsync(lastPosition, cancellationToken).ConfigureAwait(false);
+			if (!autoConfirm)
+			{
+				// Batch path: in memory only. GetCurrentPositionAsync reports it and the caller's confirm saves it.
+				_currentPosition = lastPosition;
+			}
+			else
+			{
+				try
+				{
+					await ConfirmPositionAsync(lastPosition, cancellationToken).ConfigureAwait(false);
+				}
+				catch (CdcLeadershipSupersededException)
+				{
+					// Another instance took the lease while this batch was being handled. The fenced write did not
+					// apply, so the checkpoint is the new owner's, and it redelivers this batch. Stand by.
+					_holdsLease = false;
+					LogLeaseLost(_options.ProcessorName);
+				}
+			}
 		}
 
 		if (batchFailure is not null)
@@ -514,6 +599,46 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 
 	[LoggerMessage(DataCosmosDbEventId.CdcProcessingError, LogLevel.Error, "Error processing CDC for processor '{ProcessorName}'")]
 	private partial void LogProcessingError(string processorName, Exception exception);
+
+	/// <summary>
+	/// Applies <see cref="CdcOptions.RecoveryStrategy"/> to a continuation token the feed no longer accepts, and
+	/// checkpoints the position it resets to so a restart does not meet the same stale token again.
+	/// </summary>
+	private async Task RecoverFromStaleTokenAsync(CosmosException stale, CancellationToken cancellationToken)
+	{
+		var strategy = _recovery!.RecoveryStrategy;
+		var stalePosition = _currentPosition;
+		var reset = strategy == StalePositionRecoveryStrategy.FallbackToLatest
+			? CosmosDbCdcPosition.Now()
+			: CosmosDbCdcPosition.Beginning();
+
+		if (strategy == StalePositionRecoveryStrategy.InvokeCallback && _recovery.OnPositionReset is { } onReset)
+		{
+			var args = CosmosDbStalePositionDetector.CreateEventArgs(
+				stale,
+				_options.ProcessorName,
+				stalePosition,
+				reset,
+				_options.DatabaseId,
+				_options.ContainerId);
+			await onReset(args, cancellationToken).ConfigureAwait(false);
+		}
+
+		LogStalePositionRecovered(_options.ProcessorName, (int)stale.StatusCode, strategy.ToString());
+		await ConfirmPositionAsync(reset, cancellationToken).ConfigureAwait(false);
+	}
+
+	[LoggerMessage(DataCosmosDbEventId.CdcStalePositionRecovered, LogLevel.Warning,
+		"CDC processor '{ProcessorName}': the saved continuation token was rejected (status {Status}); recovery strategy {Strategy} reset the position.")]
+	private partial void LogStalePositionRecovered(string processorName, int status, string strategy);
+
+	[LoggerMessage(DataCosmosDbEventId.CdcProcessorLeaseHeldElsewhere, LogLevel.Debug,
+		"CDC processor '{ProcessorName}' is standing by: another instance holds its lease")]
+	private partial void LogLeaseHeldElsewhere(string processorName);
+
+	[LoggerMessage(DataCosmosDbEventId.CdcProcessorLeaseLost, LogLevel.Warning,
+		"CDC processor '{ProcessorName}' lost its lease before checkpointing; the new owner redelivers the batch")]
+	private partial void LogLeaseLost(string processorName);
 
 	[LoggerMessage(DataCosmosDbEventId.CdcBatchError, LogLevel.Error, "Error in batch for processor '{ProcessorName}' after processing {Count} events")]
 	private partial void LogBatchError(string processorName, int count, Exception exception);

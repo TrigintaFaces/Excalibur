@@ -15,7 +15,7 @@ namespace Excalibur.EventSourcing.Tests.Projections;
 [Trait("Component", "Core")]
 public sealed class ProjectionObservabilityShould : IDisposable
 {
-	private readonly IMeterFactory _meterFactory;
+	private readonly TestMeterFactory _meterFactory;
 	private readonly MeterListener _listener;
 	// ConcurrentBag, not List: a MeterListener callback runs on WHATEVER THREAD RECORDS THE MEASUREMENT.
 	// List<T>.Add resizes with a Count-then-Array.Copy that a concurrent append invalidates, surfacing as
@@ -30,7 +30,9 @@ public sealed class ProjectionObservabilityShould : IDisposable
 		_listener = new MeterListener();
 		_listener.InstrumentPublished = (instrument, listener) =>
 		{
-			if (instrument.Meter.Name == EventNotificationTelemetry.MeterName)
+			// Keyed on this test's meter INSTANCE, not the shared name: every ProjectionObservability in the
+			// assembly creates a meter with that name, and a sibling's measurement must not land here.
+			if (_meterFactory.Owns(instrument.Meter))
 			{
 				listener.EnableMeasurementEvents(instrument);
 			}
@@ -45,7 +47,7 @@ public sealed class ProjectionObservabilityShould : IDisposable
 	public void Dispose()
 	{
 		_listener.Dispose();
-		(_meterFactory as IDisposable)?.Dispose();
+		_meterFactory.Dispose();
 	}
 
 	/// <summary>
@@ -57,8 +59,16 @@ public sealed class ProjectionObservabilityShould : IDisposable
 		// Arrange
 		var obs = new ProjectionObservability(_meterFactory);
 
+		// A sibling test class records on a meter with the same NAME from its own factory, concurrently.
+		// A listener keyed on the meter name would collect that measurement too, and which one FirstOrDefault
+		// returns depends on thread scheduling. Recording it on this thread after the act makes the bag's LIFO
+		// order hand back the foreign one, so the interference is deterministic instead of occasional.
+		using var foreignFactory = new TestMeterFactory();
+		var foreign = new ProjectionObservability(foreignFactory);
+
 		// Act
 		obs.RecordError("OrderSummary", "InvalidOperationException");
+		foreign.RecordError("ForeignProjection", "TimeoutException");
 		_listener.RecordObservableInstruments();
 
 		// Assert
@@ -84,18 +94,20 @@ public sealed class ProjectionObservabilityShould : IDisposable
 	/// </summary>
 	private sealed class TestMeterFactory : IMeterFactory
 	{
-		private readonly List<Meter> _meters = [];
+		private readonly ConcurrentDictionary<Meter, byte> _meters = new();
 
 		public Meter Create(MeterOptions options)
 		{
 			var meter = new Meter(options);
-			_meters.Add(meter);
+			_meters[meter] = 0;
 			return meter;
 		}
 
+		public bool Owns(Meter meter) => _meters.ContainsKey(meter);
+
 		public void Dispose()
 		{
-			foreach (var meter in _meters)
+			foreach (var meter in _meters.Keys)
 			{
 				meter.Dispose();
 			}

@@ -83,7 +83,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	public async Task NotDiscloseAnotherTenantsRequest_ToAScopedReadById()
 	{
 		var request = CreateRequest();
-		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var disclosed = await CreateStore(ForeignTenant).GetStatusAsync(request.RequestId, TestCancellationToken);
 
@@ -100,7 +100,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	{
 		var owner = CreateStore(OwningTenant);
 		var request = CreateRequest();
-		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var found = await owner.GetStatusAsync(request.RequestId, TestCancellationToken);
 
@@ -122,7 +122,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	public async Task NotDiscloseAnotherTenantsRequest_WhenTheCallerSuppliesNoTenantArgument()
 	{
 		var request = CreateRequest();
-		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var disclosed = await CreateStore(ForeignTenant).ListRequestsAsync(
 			status: null, tenantId: null, fromDate: null, toDate: null, pageNumber: 1, pageSize: 100, TestCancellationToken);
@@ -141,7 +141,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	public async Task NotDiscloseAnotherTenantsRequest_WhenTheCallerNamesThatTenant()
 	{
 		var request = CreateRequest();
-		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var disclosed = await CreateStore(ForeignTenant).ListRequestsAsync(
 			status: null, tenantId: OwningTenant, fromDate: null, toDate: null, pageNumber: 1, pageSize: 100, TestCancellationToken);
@@ -160,7 +160,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	{
 		var owner = CreateStore(OwningTenant);
 		var request = CreateRequest();
-		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var found = await owner.ListRequestsAsync(
 			status: null, tenantId: null, fromDate: null, toDate: null, pageNumber: 1, pageSize: 100, TestCancellationToken);
@@ -178,7 +178,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	public async Task NotLetAForeignTenantUpdateAnothersRequestStatus()
 	{
 		var request = CreateRequest();
-		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await CreateStore(OwningTenant).SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var mutated = await CreateStore(ForeignTenant).UpdateStatusAsync(request.RequestId, ErasureRequestStatus.Failed, expectedStatus: null, "set by a tenant that does not own this request", claimIdentity: null, TestCancellationToken);
 
@@ -199,7 +199,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 	{
 		var owner = CreateStore(OwningTenant);
 		var request = CreateRequest();
-		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken);
+		await owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken);
 
 		var mutated = await owner.ClaimForExecutionAsync(
 			request.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), TestCancellationToken);
@@ -231,7 +231,7 @@ public sealed class PostgresErasureStoreTenantIsolationShould : IntegrationTestB
 		var request = CreateRequest() with { TenantId = ForeignTenant };
 
 		_ = await Should.ThrowAsync<ErasureOperationException>(
-			() => owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(30), TestCancellationToken));
+			() => owner.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddMinutes(-5), TestCancellationToken));
 
 		var plantedOnTheForeignTenant = await CreateStore(ForeignTenant).GetStatusAsync(request.RequestId, TestCancellationToken);
 		var visibleToItsAuthor = await owner.GetStatusAsync(request.RequestId, TestCancellationToken);

@@ -17,6 +17,7 @@ namespace SqlServerEventStore.Domain;
 /// - Business rules (overdraft protection, deposit limits)
 /// - Full event sourcing with SQL Server persistence
 /// </remarks>
+[MessageName("BankAccountAggregate")]
 public class BankAccountAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

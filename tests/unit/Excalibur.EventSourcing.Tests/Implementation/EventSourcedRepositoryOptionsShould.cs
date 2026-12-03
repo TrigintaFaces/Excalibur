@@ -14,13 +14,6 @@ namespace Excalibur.EventSourcing.Tests.Implementation;
 public sealed class EventSourcedRepositoryOptionsShould
 {
 	[Fact]
-	public void DefaultEnableAutoUpcast_ToFalse()
-	{
-		var options = new EventSourcedRepositoryOptions();
-		options.EnableAutoUpcast.ShouldBeFalse();
-	}
-
-	[Fact]
 	public void DefaultEnableAutoSnapshotUpgrade_ToFalse()
 	{
 		var options = new EventSourcedRepositoryOptions();
@@ -46,13 +39,11 @@ public sealed class EventSourcedRepositoryOptionsShould
 	{
 		var options = new EventSourcedRepositoryOptions
 		{
-			EnableAutoUpcast = true,
 			EnableAutoSnapshotUpgrade = true,
 			TargetSnapshotVersion = 5,
 			OutboxStagingStrategy = OutboxStagingStrategy.Transactional
 		};
 
-		options.EnableAutoUpcast.ShouldBeTrue();
 		options.EnableAutoSnapshotUpgrade.ShouldBeTrue();
 		options.TargetSnapshotVersion.ShouldBe(5);
 		options.OutboxStagingStrategy.ShouldBe(OutboxStagingStrategy.Transactional);

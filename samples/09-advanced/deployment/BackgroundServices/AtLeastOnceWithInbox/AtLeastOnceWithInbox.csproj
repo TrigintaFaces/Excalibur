@@ -8,12 +8,14 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
   </ItemGroup>
- <!-- Updated paths for reorganized sample structure -->
   <ItemGroup>
     <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
-    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Outbox.SqlServer\Excalibur.Outbox.SqlServer.csproj" />
     <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Inbox.SqlServer\Excalibur.Inbox.SqlServer.csproj" />
-    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Data.SqlServer\Excalibur.Data.SqlServer.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(ExcaliburSourceRoot)Excalibur.Inbox.SqlServer\Scripts\001_CreateInboxSchema.MultiTenant.sql" LogicalName="InboxSchema.sql" />
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

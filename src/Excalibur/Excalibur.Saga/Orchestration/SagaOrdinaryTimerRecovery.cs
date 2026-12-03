@@ -14,6 +14,13 @@ namespace Excalibur.Saga.Orchestration;
 
 internal sealed partial class SagaOrdinaryTimerRecovery(IServiceProvider serviceProvider, ISagaStore stateStore, ILogger logger)
 {
+    internal TState CreateState<TState>(Guid sagaId) where TState : SagaState, new()
+    {
+        var state = new TState { SagaId = sagaId };
+        SagaLifecycleState.Start(state, serviceProvider);
+        return state;
+    }
+
     internal async ValueTask<OrdinaryTimerReceiver?> PairAsync<TState>(TState state,
         ISagaTimeoutStore? selected, CancellationToken cancellationToken) where TState : SagaState
     {
@@ -43,6 +50,10 @@ internal sealed partial class SagaOrdinaryTimerRecovery(IServiceProvider service
         return origin.IncarnationId == state.TimerRecoveryIncarnationId;
     }
 
+    /// <summary>The owned timer this delivery carries, when it is delivered under a paired ordinary receiver.</summary>
+    internal static string? DeliveredTimeoutId(IMessageContext context, OrdinaryTimerReceiver? selected) =>
+        selected is null ? null : SagaTimeoutDeliveryMetadata.Read(context, selected.TenantId)?.TimeoutId;
+
     [RequiresUnreferencedCode("Ordinary state transitions use the selected runtime state-store serializer.")]
     [RequiresDynamicCode("Ordinary state transitions use runtime state-store serialization.")]
     internal Task<bool> SaveAndApplyAsync<TState>(TState state, SagaBase<TState> saga,
@@ -52,7 +63,8 @@ internal sealed partial class SagaOrdinaryTimerRecovery(IServiceProvider service
     [RequiresUnreferencedCode("Ordinary state transitions use the selected runtime state-store serializer.")]
     [RequiresDynamicCode("Ordinary state transitions use runtime state-store serialization.")]
     internal async Task<bool> SaveAndApplyAsync<TState>(TState state, SagaBase<TState> saga,
-        OrdinaryTimerReceiver? observed, bool dedupEntryEvicted, CancellationToken cancellationToken) where TState : SagaState
+        OrdinaryTimerReceiver? observed, bool dedupEntryEvicted, CancellationToken cancellationToken,
+        bool started = false, bool completed = false) where TState : SagaState
     {
         if (state.TimerRecoveryIncarnationId == Guid.Empty)
         {
@@ -70,7 +82,11 @@ internal sealed partial class SagaOrdinaryTimerRecovery(IServiceProvider service
                 state.TimerRecoveryIncarnationId, state.TimerRecoverySequence, Guid.NewGuid(),
                 observed.Fence.Token, observed.Fence.MutationRevision, 1, encoded);
         }
+        SagaLifecycleState.Complete(state, serviceProvider);
+        var startedAt = state.StartedAt;
+        var completedAt = state.CompletedAt;
         await stateStore.SaveAsync(state, cancellationToken).ConfigureAwait(false);
+        Excalibur.Saga.Telemetry.SagaLifecycleTelemetry.Acknowledged(saga.GetType().Name, started, completed, startedAt, completedAt);
         if (dedupEntryEvicted) { SagaDeduplicationDiagnostics.Report(logger, "ordinary"); }
         if (intents.Length != 0)
         {

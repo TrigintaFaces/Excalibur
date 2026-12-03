@@ -12,21 +12,22 @@ public sealed partial class OracleEventStore
 {
     /// <inheritdoc />
     public async ValueTask<AppendResult> AppendWithProjectionsAsync(string aggregateId, string aggregateType,
-        IReadOnlyList<IDomainEvent> events, long expectedVersion,
+        IReadOnlyList<EventData> events, long expectedVersion,
         Func<ProjectionTransaction, CancellationToken, ValueTask> apply, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(apply);
+        var append = CaptureAppend(aggregateId, aggregateType, events, expectedVersion, 2);
         var applied = false;
         AppendResult result;
         try
         {
-            result = await AppendWithOutboxStagingAsync(aggregateId, aggregateType, events, expectedVersion,
+            result = await AppendWithCapturedOutboxAsync(aggregateId, aggregateType, append, expectedVersion,
                 async (transaction, token) =>
                 {
                     var oracleTransaction = (OracleTransaction)transaction;
                     var connection = oracleTransaction.Connection!;
-                    var tenant = KeyedTenantPartition.FromScope(CurrentTenantScope).TenantId;
+                    var tenant = KeyedTenantPartition.FromScope(append.Scope).TenantId;
                     var table = OracleTableName.Format(_schema, _table);
                     var history = await OracleTransactionalHistory.LoadAsync(oracleTransaction,
                         table, aggregateId, aggregateType, tenant, token).ConfigureAwait(false);
@@ -35,7 +36,7 @@ public sealed partial class OracleEventStore
                     // have committed while we waited. Absent streams remain protected by the
                     // tenant-qualified version unique key; a losing append rolls back its model.
                     var current = await connection.ResolveAsync(new GetCurrentVersionRequest(
-                        aggregateId, aggregateType, transaction, CurrentTenantScope, token, _schema, _table)).ConfigureAwait(false);
+                        aggregateId, aggregateType, transaction, append.Scope, token, _schema, _table)).ConfigureAwait(false);
                     if (current != expectedVersion) { throw new ProjectionHistoryConflict(current); }
                     await apply(new ProjectionTransaction(transaction, history, tenant, table), token).ConfigureAwait(false);
                     applied = true;
@@ -46,7 +47,7 @@ public sealed partial class OracleEventStore
             return AppendResult.CreateConcurrencyConflict(expectedVersion, conflict.Version);
         }
 
-        return result.Success && events.Count != 0 && (!applied || result.Outcome == AppendOutcome.AlreadyCommitted)
+        return result.Success && append.Events.Count != 0 && (!applied || result.Outcome == AppendOutcome.AlreadyCommitted)
             ? AppendResult.CreateUnknown("Events were previously committed, but participation of the current transactional projections is unconfirmed. Reconcile the original operation; do not repeat the business command.")
             : result;
     }

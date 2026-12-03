@@ -141,6 +141,34 @@ services.Configure<GlobalStreamProjectionOptions>(opts =>
 Each `GlobalStreamProjectionHost` instance **must** have a unique `ProjectionName`. If two hosts share a name, they will overwrite each other's checkpoint positions. Default is `"AsyncProjectionProcessingHost"` — always override it.
 :::
 
+### Category subscriptions
+
+To read only some aggregate types, implement `IGlobalStreamCategoryProjection<TState>` and declare them.
+The host reads the global stream in order, hands your projection only the events whose stored aggregate
+type is in the set, passes over the others without deserializing them, and advances the checkpoint
+through them, so the projection resumes from the global position after a restart:
+
+```csharp
+public class OrderRevenueProjection : IGlobalStreamCategoryProjection<SystemMetricsState>
+{
+    public IReadOnlySet<string> AggregateTypes { get; } =
+        new HashSet<string>(StringComparer.Ordinal) { "Order" };
+
+    public Task ApplyAsync(IDomainEvent domainEvent, SystemMetricsState state, CancellationToken cancellationToken)
+    {
+        if (domainEvent is OrderCreated e)
+        {
+            state.TotalRevenue += e.Amount;
+        }
+
+        return Task.CompletedTask;
+    }
+}
+```
+
+The names are the aggregate types stored with each event, compared ordinally. Changing the set changes
+which events the state was folded from, so raise `SubscriptionRevision` and rebuild when you change it.
+
 ## Configuration Options
 
 | Option | Default | Description |
@@ -197,8 +225,10 @@ When `ICursorMapStore` is registered in DI, the host tracks per-stream positions
 - Coordinating with other services that need stream-level granularity
 
 ```csharp
-// Optional: register a cursor map store for per-stream tracking
-services.AddSingleton<ICursorMapStore, SqlServerCursorMapStore>();
+using Microsoft.Extensions.DependencyInjection;
+
+// Optional: register a cursor map store for per-stream tracking.
+services.AddSqlServerCursorMapStore(connectionString);
 ```
 
 The cursor map is saved alongside the checkpoint — positions accumulate between checkpoint saves to minimize I/O.
@@ -218,10 +248,14 @@ Without it the first save fails — `Msg 208, Invalid object name 'ProjectionCur
 
 Do not hand-write this table from the column list in the store's API documentation. Both scripts carry
 constraints that the column list does not show and that are load-bearing: on SQL Server the natural key is
-1152 bytes, over the 900-byte clustered-index limit, so a plain `PRIMARY KEY` creates a table that accepts
+1164 bytes (including three byte-length columns), over the 900-byte clustered-index limit, so a plain `PRIMARY KEY` creates a table that accepts
 the definition and then refuses long rows at run time; and the three key columns take a binary collation so
 the database agrees with the store's ordinal comparison rather than folding two distinct stream ids onto one
-cursor. On PostgreSQL the primary key is also what makes the upsert legal — the save path uses
+cursor. SQL Server equality still pads trailing spaces under binary collation, so the natural key
+also includes the byte length of each identity value. Keep those length columns and the shipped
+comparison predicates: `Summary` and `Summary ` must retain independent positions, and resetting
+one must not remove the other. Re-provision databases created by earlier prereleases; the guarded
+script does not upgrade an existing table. On PostgreSQL the primary key is also what makes the upsert legal — the save path uses
 `ON CONFLICT (tenant_id, projection_name, stream_id)`, which requires a matching unique constraint.
 
 Cursor positions are partitioned by tenant. Each tenant running the same projection over the same stream

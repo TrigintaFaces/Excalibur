@@ -409,7 +409,7 @@ public sealed class LegalHoldServiceShould
 	{
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentException>(() =>
-			_sut.CheckHoldsAsync(string.Empty, DataSubjectIdType.UserId, null, CancellationToken.None));
+			_sut.CheckHoldsAsync(string.Empty, DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None));
 	}
 
 	[Fact]
@@ -423,7 +423,7 @@ public sealed class LegalHoldServiceShould
 			.Returns(Array.Empty<LegalHold>());
 
 		// Act
-		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		// Assert
 		result.HasActiveHolds.ShouldBeFalse();
@@ -455,7 +455,7 @@ public sealed class LegalHoldServiceShould
 			.Returns(new[] { hold });
 
 		// Act
-		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		// Assert
 		result.HasActiveHolds.ShouldBeTrue();
@@ -506,7 +506,7 @@ public sealed class LegalHoldServiceShould
 			.Returns(new[] { subjectHold, tenantHold });
 
 		// Act
-		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, "tenant-1", CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, "tenant-1", DateTimeOffset.UtcNow, CancellationToken.None);
 
 		// Assert
 		result.ActiveHolds.Count.ShouldBe(2);
@@ -542,7 +542,7 @@ public sealed class LegalHoldServiceShould
 			.Returns(new[] { hold }); // Same hold returned
 
 		// Act
-		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, "tenant-1", CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, "tenant-1", DateTimeOffset.UtcNow, CancellationToken.None);
 
 		// Assert
 		result.ActiveHolds.Count.ShouldBe(1); // No duplicates
@@ -575,7 +575,7 @@ public sealed class LegalHoldServiceShould
 			.Returns(new[] { hold });
 
 		// Act
-		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-123", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		// Assert
 		var holdInfo = result.ActiveHolds[0];

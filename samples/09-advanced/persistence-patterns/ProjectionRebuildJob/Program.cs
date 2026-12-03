@@ -30,6 +30,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using ProjectionRebuildSample.Infrastructure;
+
 Console.WriteLine("==========================================================");
 Console.WriteLine("  ProjectionRebuildJob Sample");
 Console.WriteLine("  Quartz-Scheduled Full Projection Rebuild");
@@ -63,7 +65,11 @@ builder.Services.AddEventTypesFromAssembly(typeof(Program).Assembly);
 // Step 2: Register Materialized Views
 // ============================================================================
 
+// A view needs a store to be persisted in: without one the host is refused at start-up. The in-memory
+// store in Infrastructure/ keeps this sample self-contained; a real host uses a durable one such as
+// the SQL Server or PostgreSQL materialized view store.
 builder.Services.AddMaterializedViews(views => views
+    .UseStore<InMemoryMaterializedViewStore>()
     .AddBuilder<SalesDashboardView, SalesDashboardViewBuilder>());
 
 // ============================================================================
@@ -127,6 +133,7 @@ public sealed class SalesDashboardViewBuilder : IMaterializedViewBuilder<SalesDa
 
 public sealed class SeedEventsService(
     IEventStore eventStore,
+    EventDataEncoder encoder,
     ILogger<SeedEventsService> logger) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -142,9 +149,10 @@ public sealed class SeedEventsService(
             new OrderPlaced("ord-5", "customer-3", 59.99m, "EU-West"),
         };
 
-        await eventStore.AppendAsync("customer-1", "Customer", events.Take(2).ToList(), -1, cancellationToken);
-        await eventStore.AppendAsync("customer-2", "Customer", events.Skip(2).Take(2).ToList(), -1, cancellationToken);
-        await eventStore.AppendAsync("customer-3", "Customer", events.Skip(4).Take(1).ToList(), -1, cancellationToken);
+        // A direct append takes serialized events; the encoder writes them with the host's serializer.
+        await eventStore.AppendAsync("customer-1", "Customer", encoder.Encode(events.Take(2), "customer-1", "Customer"), -1, cancellationToken);
+        await eventStore.AppendAsync("customer-2", "Customer", encoder.Encode(events.Skip(2).Take(2), "customer-2", "Customer"), -1, cancellationToken);
+        await eventStore.AppendAsync("customer-3", "Customer", encoder.Encode(events.Skip(4).Take(1), "customer-3", "Customer"), -1, cancellationToken);
 
         logger.LogInformation("Seeding complete. ProjectionRebuildJob will process on next scheduled run.");
         logger.LogInformation("Watch for '[ProjectionRebuildJob] Starting...' and '[ProjectionRebuildJob] Completed' log messages.");

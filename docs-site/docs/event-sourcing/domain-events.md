@@ -260,23 +260,19 @@ public record OrderCreatedIntegrationEvent(
 
 ### Event Transformation
 
-Transform domain events to integration events using `IDispatcher`. Use `IMessageContextAccessor` to access the current context and `CreateChildContext()` to propagate correlation metadata:
+Transform domain events to integration events using `IDispatcher`. Dispatch on `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`) to propagate correlation metadata from the event being handled:
 
 ```csharp
-public class OrderCreatedPublisher : IEventHandler<OrderCreated>
+public sealed class OrderCreatedPublisher : IEventHandler<OrderCreated>
 {
     private readonly IDispatcher _dispatcher;
-    private readonly IMessageContextAccessor _contextAccessor;
 
-    public OrderCreatedPublisher(
-        IDispatcher dispatcher,
-        IMessageContextAccessor contextAccessor)
+    public OrderCreatedPublisher(IDispatcher dispatcher)
     {
         _dispatcher = dispatcher;
-        _contextAccessor = contextAccessor;
     }
 
-    public async Task HandleAsync(OrderCreated @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreated @event, IMessageContext context, CancellationToken ct)
     {
         var integrationEvent = new OrderCreatedIntegrationEvent(
             @event.OrderId,
@@ -284,13 +280,12 @@ public class OrderCreatedPublisher : IEventHandler<OrderCreated>
             @event.TotalAmount,
             @event.OccurredAt);
 
-        // Called from within a handler, DispatchAsync derives a child context from
-        // the current handler's message and automatically propagates:
+        // The child context is derived from the message being handled and carries:
         // - CorrelationId (for distributed tracing)
         // - CausationId (set to parent's MessageId)
         // - TenantId, UserId, SessionId, WorkflowId
         // - TraceParent/tracestate (OpenTelemetry)
-        await _dispatcher.DispatchAsync(integrationEvent, ct);
+        await _dispatcher.DispatchAsync(integrationEvent, context.CreateChildContext(), ct);
     }
 }
 ```

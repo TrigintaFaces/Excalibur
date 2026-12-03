@@ -142,23 +142,19 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		return string.format('%.0f', expiresAt)
 		""";
 
-	// Atomic lease-fenced finalize to Processed. Succeeds ONLY while ARGV[1] (the term returned by
-	// TryAcquireLeaseAsync, formatted identically via string.format('%.0f', ...)) still matches the
-	// entry's current LeaseExpiresAt. A caller whose lease has lapsed presents a stale term that matches
-	// no row, so its finalize takes no effect — this is the fence, not a status predicate: at this
-	// instant the entry is legitimately Processing, its successor's. A terminal (already-Processed) or
-	// non-lease entry has no LeaseExpiresAt field, so it never matches and this correctly refuses.
-	// KEYS[1] = entry key. ARGV[1] = caller's term. ARGV[2] = new serialized Processed document.
-	// ARGV[3] = retention TTL seconds (<= 0 => no TTL). Returns 1 = finalized, 0 = stale term / missing.
+	// Atomic finalize to Processed. NOT fenced by the term: the handler's effects happened whoever holds the
+	// lease now, so the processed mark is recorded by whoever finishes and never undone. The written document
+	// carries no LeaseExpiresAt, so a successor's term no longer matches and its failure cannot clear the mark.
+	// KEYS[1] = entry key. ARGV[1] = caller's term (unused). ARGV[2] = new serialized Processed document.
+	// ARGV[3] = retention TTL seconds (<= 0 => no TTL). ARGV[4] = the Processed status value.
+	// Returns 1 = the entry is Processed (now or already), 0 = no entry.
 	private const string LeaseCompleteScript =
 		"""
 		local v = redis.call('GET', KEYS[1])
 		if not v then return 0 end
 		local ok, doc = pcall(cjson.decode, v)
 		if not ok or not doc then return 0 end
-		local exp = doc.LeaseExpiresAt
-		if exp == nil then return 0 end
-		if string.format('%.0f', tonumber(exp)) ~= ARGV[1] then return 0 end
+		if tonumber(doc.Status) == tonumber(ARGV[4]) then return 1 end
 		redis.call('SET', KEYS[1], ARGV[2])
 		local ttl = tonumber(ARGV[3])
 		if ttl and ttl > 0 then redis.call('PEXPIRE', KEYS[1], ttl * 1000) end
@@ -178,7 +174,7 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		local ok, doc = pcall(cjson.decode, v)
 		if not ok or not doc then return 0 end
 		local exp = doc.LeaseExpiresAt
-		if exp == nil then return 0 end
+		if exp == nil or exp == cjson.null then return 0 end
 		if string.format('%.0f', tonumber(exp)) ~= ARGV[1] then return 0 end
 		local ok2, newdoc = pcall(cjson.decode, ARGV[2])
 		if not ok2 or not newdoc then return 0 end
@@ -578,7 +574,8 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 			[
 				lease.Value,
 				SerializeEntry(entry),
-				_options.DefaultTtlSeconds
+				_options.DefaultTtlSeconds,
+				(int)InboxStatus.Processed
 			]).ConfigureAwait(false);
 
 		var completed = result == 1;
@@ -589,7 +586,7 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		}
 		else
 		{
-			_logger.LogDebug("Lease-complete refused (stale term or missing entry) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			_logger.LogDebug("Lease-complete found no entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
 		}
 
 		return completed;

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Polly;
+using Polly.Registry;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -20,18 +21,22 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DispatchResilienceServiceCollectionExtensions
 {
 	/// <summary>
-	/// Adds a Dispatch resilience adapter that wraps an existing <see cref="ResiliencePipeline"/>
-	/// from Microsoft.Extensions.Resilience / Polly v8.
+	/// Registers a named <see cref="ResiliencePipeline"/> in Polly's pipeline registry.
 	/// </summary>
 	/// <param name="services">The service collection.</param>
-	/// <param name="pipelineName">The name for keyed service registration.</param>
+	/// <param name="pipelineName">The pipeline key.</param>
 	/// <param name="configurePipeline">Action to configure the resilience pipeline builder.</param>
 	/// <returns>The service collection for chaining.</returns>
 	/// <remarks>
 	/// <para>
-	/// This method bridges the gap between Dispatch's resilience abstractions and the
-	/// <c>Microsoft.Extensions.Resilience</c> ecosystem. Consumers who already use Polly v8
-	/// pipelines can integrate them directly with Dispatch.
+	/// This is <c>AddResiliencePipeline</c> from Polly.Extensions with a string key. Resolve the pipeline
+	/// with <c>ResiliencePipelineProvider&lt;string&gt;.GetPipeline(pipelineName)</c>.
+	/// </para>
+	/// <para>
+	/// The registry builds the pipeline on first resolution, with the container's
+	/// <see cref="TimeProvider"/> when one is registered, and with Polly's telemetry: strategy events,
+	/// attempt and pipeline durations on the <c>Polly</c> meter, tagged with <c>pipeline.name</c>, and
+	/// logs through the registered <see cref="ILoggerFactory"/>.
 	/// </para>
 	/// </remarks>
 	/// <example>
@@ -41,6 +46,10 @@ public static class DispatchResilienceServiceCollectionExtensions
 	///     builder.AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 3 });
 	///     builder.AddTimeout(TimeSpan.FromSeconds(10));
 	/// });
+	///
+	/// var pipeline = serviceProvider
+	///     .GetRequiredService&lt;ResiliencePipelineProvider&lt;string&gt;&gt;()
+	///     .GetPipeline("my-pipeline");
 	/// </code>
 	/// </example>
 	public static IServiceCollection AddDispatchResilience(
@@ -52,16 +61,7 @@ public static class DispatchResilienceServiceCollectionExtensions
 		ArgumentException.ThrowIfNullOrWhiteSpace(pipelineName);
 		ArgumentNullException.ThrowIfNull(configurePipeline);
 
-		// Build the pipeline
-		var builder = new ResiliencePipelineBuilder();
-		configurePipeline(builder);
-		var pipeline = builder.Build();
-
-		// Register as keyed singleton
-		_ = services.AddKeyedSingleton(pipelineName, (_, _) => new DispatchResilienceAdapter(pipeline));
-
-		// Register the default (non-keyed) if this is the first registration
-		services.TryAddSingleton(_ => new DispatchResilienceAdapter(pipeline));
+		_ = services.AddResiliencePipeline(pipelineName, (builder, _) => configurePipeline(builder));
 
 		return services;
 	}
@@ -85,11 +85,12 @@ public static class DispatchResilienceServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<HedgingOptions>, HedgingOptionsValidator>());
 
+		_ = services.AddResiliencePipelineRegistry<string>();
 		services.TryAddSingleton(sp =>
 		{
 			var options = sp.GetRequiredService<IOptions<HedgingOptions>>().Value;
 			var logger = sp.GetRequiredService<ILogger<HedgingPolicy>>();
-			return new HedgingPolicy(options, logger);
+			return new HedgingPolicy(options, logger, sp.GetRequiredService<ResiliencePipelineRegistry<string>>());
 		});
 
 		return services;
@@ -102,10 +103,6 @@ public static class DispatchResilienceServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">The configuration section to bind hedging options from.</param>
 	/// <returns>The service collection for chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddHedgingPolicy(
 		this IServiceCollection services,
 		IConfiguration configuration)
@@ -120,34 +117,12 @@ public static class DispatchResilienceServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<HedgingOptions>, HedgingOptionsValidator>());
 
+		_ = services.AddResiliencePipelineRegistry<string>();
 		services.TryAddSingleton(sp =>
 		{
 			var options = sp.GetRequiredService<IOptions<HedgingOptions>>().Value;
 			var logger = sp.GetRequiredService<ILogger<HedgingPolicy>>();
-			return new HedgingPolicy(options, logger);
-		});
-
-		return services;
-	}
-
-	/// <summary>
-	/// Adds the resilience telemetry pipeline to the service collection.
-	/// </summary>
-	/// <param name="services">The service collection.</param>
-	/// <param name="pipelineName">The pipeline name for metric tagging.</param>
-	/// <returns>The service collection for chaining.</returns>
-	public static IServiceCollection AddResilienceTelemetry(
-		this IServiceCollection services,
-		string pipelineName)
-	{
-		ArgumentNullException.ThrowIfNull(services);
-		ArgumentException.ThrowIfNullOrWhiteSpace(pipelineName);
-
-		_ = services.AddKeyedSingleton(pipelineName, (sp, _) =>
-		{
-			var logger = sp.GetRequiredService<ILogger<TelemetryResiliencePipeline>>();
-			var meterFactory = sp.GetService<System.Diagnostics.Metrics.IMeterFactory>();
-			return new TelemetryResiliencePipeline(pipelineName, logger, meterFactory);
+			return new HedgingPolicy(options, logger, sp.GetRequiredService<ResiliencePipelineRegistry<string>>());
 		});
 
 		return services;

@@ -198,7 +198,7 @@ public sealed class EncryptingOutboxStoreDecoratorShould
 	}
 
 	[Fact]
-	public async Task Return_messages_unmodified_when_disabled_mode()
+	public async Task Pass_plaintext_messages_through_when_disabled_mode()
 	{
 		// Arrange
 		var inner = A.Fake<IOutboxStore>();
@@ -222,7 +222,42 @@ public sealed class EncryptingOutboxStoreDecoratorShould
 		var result = await sut.GetUnsentMessagesAsync(10, CancellationToken.None).ConfigureAwait(false);
 
 		// Assert
-		result.ShouldBeSameAs(messages);
+		result.ShouldHaveSingleItem().Payload.ShouldBe(new byte[] { 1, 2, 3 });
+		A.CallTo(_provider).MustNotHaveHappened();
+	}
+
+	[Fact]
+	public async Task Decrypt_rows_staged_encrypted_after_the_mode_becomes_disabled()
+	{
+		// Arrange -- a row staged while encryption was on, still pending when the host reaches Disabled,
+		// the last step of the documented migration path.
+		var inner = A.Fake<IOutboxStore>();
+		byte[]? stored = null;
+		A.CallTo(() => inner.StageMessageAsync(A<OutboundMessage>._, A<CancellationToken>._))
+			.Invokes((OutboundMessage m, CancellationToken _) => stored = m.Payload.ToArray());
+		A.CallTo(() => _registry.GetPrimary()).Returns(_provider);
+		A.CallTo(() => _provider.EncryptAsync(A<byte[]>._, A<EncryptionContext>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(new EncryptedData
+			{
+				Ciphertext = [99], Iv = new byte[12], KeyId = "k1", KeyVersion = 1, Algorithm = EncryptionAlgorithm.Aes256Gcm,
+			}));
+		A.CallTo(() => _registry.FindDecryptionProvider(A<EncryptedData>._)).Returns(_provider);
+		A.CallTo(() => _provider.DecryptAsync(A<EncryptedData>._, A<EncryptionContext>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(new byte[] { 1, 2, 3 }));
+		await CreateSut(inner, EncryptionMode.EncryptAndDecrypt).StageMessageAsync(
+			new OutboundMessage { Id = "m1", MessageType = "type", Payload = [1, 2, 3], CreatedAt = DateTimeOffset.UtcNow },
+			CancellationToken.None).ConfigureAwait(false);
+		EncryptedData.IsFieldEncrypted(stored!).ShouldBeTrue();
+		A.CallTo(() => inner.GetUnsentMessagesAsync(10, A<CancellationToken>._))
+			.Returns(new ValueTask<IEnumerable<OutboundMessage>>(
+				[new OutboundMessage { Id = "m1", MessageType = "type", Payload = stored!, CreatedAt = DateTimeOffset.UtcNow }]));
+
+		// Act
+		var result = await CreateSut(inner, EncryptionMode.Disabled)
+			.GetUnsentMessagesAsync(10, CancellationToken.None).ConfigureAwait(false);
+
+		// Assert -- the publisher must receive the plaintext, never the envelope bytes
+		result.ShouldHaveSingleItem().Payload.ShouldBe(new byte[] { 1, 2, 3 });
 	}
 
 	[Fact]

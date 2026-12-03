@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Consul;
+using Excalibur.Dispatch.LeaderElection.Fencing;
 using Polly;
 
 namespace Excalibur.LeaderElection.Consul;
@@ -35,6 +36,24 @@ internal static class ConsulElectionSessions
         var failure = ConsulLeaderElectionOptionsValidator.ValidateEffectiveTtl(options, ttl);
         if (failure is not null) { throw new InvalidOperationException(failure); }
         return true;
+    }
+
+    // Claims the leader key. When the selected fencing reader is the built-in counter, the claim and the mint
+    // are one transaction, so the token is drawn while the claim holds and a claimant superseded afterwards
+    // cannot outrank its successor. Any other issuer gets the claim alone and mints afterwards.
+    internal static async Task<(bool Acquired, long? Fence)> AcquireAsync(IConsulClient client, ConsulLeaderElectionOptions options,
+        ResiliencePipeline retryPolicy, IFencingTokenIssuer? fencing, string key, string sessionId, byte[] payload,
+        string resourceName, CancellationToken token)
+    {
+        if (fencing is ConsulFencingTokenProvider counter)
+        {
+            var fence = await retryPolicy.ExecuteAsync(async ct =>
+                await counter.AcquireAndIssueTokenAsync(key, sessionId, payload, resourceName, ct).ConfigureAwait(false), token).ConfigureAwait(false);
+            return (fence is not null, fence);
+        }
+        var acquired = await retryPolicy.ExecuteAsync(async ct =>
+            await client.KV.Acquire(new KVPair(key) { Session = sessionId, Value = payload }, WriteOptions(options), ct).ConfigureAwait(false), token).ConfigureAwait(false);
+        return (acquired.Response, null);
     }
 
     internal static async Task DestroyAsync(IConsulClient client, ConsulLeaderElectionOptions options,

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
-
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Snapshots;
@@ -10,6 +8,7 @@ using Excalibur.EventSourcing.Snapshots;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using OptionsDefaults = Microsoft.Extensions.Options.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -52,10 +51,8 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
 
-		builder.Services.Configure(configure);
-		builder.Services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<AutoSnapshotOptions>, AutoSnapshotOptionsValidator>());
-		builder.Services.AddOptionsWithValidateOnStart<AutoSnapshotOptions>();
+		builder.Services.ConfigureAll(configure);
+		AddValidation(builder.Services, OptionsDefaults.DefaultName);
 
 		return builder;
 	}
@@ -69,7 +66,7 @@ public static class AutoSnapshotServiceCollectionExtensions
 	/// <remarks>
 	/// <para>
 	/// This overload binds options from configuration (e.g., <c>appsettings.json</c>) instead of
-	/// an imperative <see cref="Action{T}"/> delegate. Data annotations are validated on start.
+	/// an imperative <see cref="Action{T}"/> delegate. Thresholds are validated on start.
 	/// </para>
 	/// </remarks>
 	/// <example>
@@ -80,10 +77,6 @@ public static class AutoSnapshotServiceCollectionExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IEventSourcingBuilder UseAutoSnapshots(
 		this IEventSourcingBuilder builder,
 		IConfiguration configuration)
@@ -91,11 +84,11 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configuration);
 
-		builder.Services.AddOptions<AutoSnapshotOptions>()
-			.Bind(configuration)
-			.ValidateOnStart();
-		builder.Services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<AutoSnapshotOptions>, AutoSnapshotOptionsValidator>());
+		builder.Services.AddSingleton<IConfigureOptions<AutoSnapshotOptions>>(sp =>
+            new AutoSnapshotConfiguration(configuration, sp.GetRequiredService<IOptionsMonitorCache<AutoSnapshotOptions>>()));
+        builder.Services.AddSingleton<IOptionsChangeTokenSource<AutoSnapshotOptions>>(
+            new ConfigurationChangeTokenSource<AutoSnapshotOptions>(OptionsDefaults.DefaultName, configuration));
+        AddValidation(builder.Services, OptionsDefaults.DefaultName);
 
 		return builder;
 	}
@@ -142,8 +135,10 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(configure);
 
 		// Register as named options using the aggregate type name
-		var aggregateTypeName = typeof(TAggregate).Name;
-		builder.Services.Configure(aggregateTypeName, configure);
+		// Keyed by the declared stream name, which is what the repository looks the options up by.
+		var aggregateTypeName = Excalibur.Dispatch.MessageNameHelper.GetDeclaredName(typeof(TAggregate)) ?? typeof(TAggregate).Name;
+		builder.Services.PostConfigure(aggregateTypeName, configure);
+        AddValidation(builder.Services, aggregateTypeName);
 
 		return builder;
 	}
@@ -163,10 +158,6 @@ public static class AutoSnapshotServiceCollectionExtensions
 	/// </para>
 	/// </remarks>
 #pragma warning disable RS0016 // Add public types and members to the declared API (constrained generic not representable in baseline)
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IEventSourcingBuilder UseAutoSnapshots<TAggregate>(
 		this IEventSourcingBuilder builder,
 		IConfiguration configuration)
@@ -176,11 +167,24 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configuration);
 
-		var aggregateTypeName = typeof(TAggregate).Name;
-		builder.Services.AddOptions<AutoSnapshotOptions>(aggregateTypeName)
-			.Bind(configuration)
-			.ValidateOnStart();
+		// Keyed by the declared stream name, which is what the repository looks the options up by.
+		var aggregateTypeName = Excalibur.Dispatch.MessageNameHelper.GetDeclaredName(typeof(TAggregate)) ?? typeof(TAggregate).Name;
+		builder.Services.PostConfigure<AutoSnapshotOptions>(aggregateTypeName, options => configuration.Bind(options));
+        builder.Services.AddSingleton<IOptionsChangeTokenSource<AutoSnapshotOptions>>(
+            new ConfigurationChangeTokenSource<AutoSnapshotOptions>(aggregateTypeName, configuration));
+        AddValidation(builder.Services, aggregateTypeName);
 
 		return builder;
 	}
+
+    private static void AddValidation(IServiceCollection services, string name)
+    {
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<AutoSnapshotOptions>, AutoSnapshotOptionsValidator>());
+        services.AddOptions<AutoSnapshotOptions>(name).ValidateOnStart();
+
+        // Every UseAutoSnapshots overload passes through here, and auto-snapshots write nothing
+        // without a manager.
+        EventSourcingBuilderExtensions.TryAddDefaultSnapshotManager(services);
+    }
 }

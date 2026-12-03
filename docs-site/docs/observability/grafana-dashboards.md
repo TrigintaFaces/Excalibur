@@ -255,7 +255,7 @@ public class MetricsEventStore : IEventStore
     public async ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,
         long expectedVersion,
         CancellationToken cancellationToken)
     {
@@ -273,7 +273,7 @@ public class MetricsEventStore : IEventStore
                 foreach (var evt in events)
                 {
                     EventsAppended
-                        .WithLabels(aggregateType, MessageNameHelper.GetName(evt.GetType()))
+                        .WithLabels(aggregateType, evt.EventType)
                         .Inc();
                 }
 

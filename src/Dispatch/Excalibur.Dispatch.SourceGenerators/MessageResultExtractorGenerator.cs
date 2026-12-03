@@ -160,8 +160,8 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 			return null;
 		}
 
-		// Check for Task<IMessageResult<T>> or Task<global::Excalibur.Dispatch.MessageResult<T>>
-		if (namedReturnType.Name == "Task" &&
+		// Check for (Value)Task<IMessageResult<T>> or (Value)Task<global::Excalibur.Dispatch.MessageResult<T>>
+		if ((namedReturnType.Name == "Task" || namedReturnType.Name == "ValueTask") &&
 			namedReturnType.TypeArguments.Length == 1 &&
 			namedReturnType.TypeArguments[0] is INamedTypeSymbol innerNamed &&
 			innerNamed.IsGenericType &&

@@ -198,6 +198,7 @@ file sealed class DiscoverableStreamingHandler : IStreamingDocumentHandler<TestC
 {
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		foreach (var row in document.Rows)
@@ -216,6 +217,7 @@ file sealed class DiscoverableStreamConsumerHandler : IStreamConsumerHandler<Tes
 {
 	public async Task HandleAsync(
 		IAsyncEnumerable<TestBatchDocument> documents,
+		IMessageContext context,
 		CancellationToken cancellationToken)
 	{
 		await foreach (var _ in documents.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -236,6 +238,7 @@ file sealed class StatefulStreamingHandler : IStreamingDocumentHandler<TestCsvDo
 
 	public async IAsyncEnumerable<TestDataRow> HandleAsync(
 		TestCsvDocument document,
+		IMessageContext context,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
 		foreach (var row in document.Rows)

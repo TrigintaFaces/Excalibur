@@ -19,7 +19,7 @@ namespace Excalibur.LeaderElection.InMemory;
 /// <summary>
 /// In-memory implementation of leader election for single-process scenarios.
 /// </summary>
-public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection, IDisposable, IAsyncDisposable
+public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection, IFencingTokenFloor, IDisposable, IAsyncDisposable
 {
 
     private readonly Lock _lifecycleGate = new();
@@ -243,6 +243,14 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
             if (!_disposed && _state == 1) { _ = _leaseRenewalTimer.Change(_options.RenewInterval, _options.RenewInterval); }
         }
         _notifications.EnqueueDiagnostic(LogStarted, _resourceName, CandidateId);
+    }
+
+    /// <inheritdoc />
+    ValueTask<bool> IFencingTokenFloor.AdvanceFencingTokenAsync(long observedHighWater, CancellationToken cancellationToken)
+    {
+        // Raised while this tenure still holds the resource, so no competing acquisition mints meanwhile.
+        return _fencingTokenProvider?.AdvanceTokenAsync(_resourceName, observedHighWater, cancellationToken)
+            ?? ValueTask.FromResult(false);
     }
 
     /// <inheritdoc />

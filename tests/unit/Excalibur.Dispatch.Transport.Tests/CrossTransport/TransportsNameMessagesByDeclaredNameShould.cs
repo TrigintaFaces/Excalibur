@@ -77,12 +77,12 @@ public sealed class TransportsNameMessagesByDeclaredNameShould
 
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		await using var adapter = new GrpcTransportAdapter(
-			channel, sender, NullLogger<GrpcTransportAdapter>.Instance);
+			channel, sender, new Excalibur.Dispatch.Serialization.DispatchJsonSerializer(), NullLogger<GrpcTransportAdapter>.Instance);
 
 		await adapter.SendAsync(
 			new DeclaredNameEvent(),
 			"orders",
-			A.Fake<IMessageContext>(),
+			FakeMessageContexts.Create(),
 			CancellationToken.None);
 
 		_ = sent.ShouldNotBeNull();
@@ -105,10 +105,10 @@ public sealed class TransportsNameMessagesByDeclaredNameShould
 
 		using var channel = GrpcChannel.ForAddress("https://localhost:5001");
 		await using var adapter = new GrpcTransportAdapter(
-			channel, sender, NullLogger<GrpcTransportAdapter>.Instance);
+			channel, sender, new Excalibur.Dispatch.Serialization.DispatchJsonSerializer(), NullLogger<GrpcTransportAdapter>.Instance);
 
 		await Should.ThrowAsync<InvalidOperationException>(() => adapter.SendAsync(
-			new UndeclaredNameEvent(), "orders", A.Fake<IMessageContext>(), CancellationToken.None));
+			new UndeclaredNameEvent(), "orders", FakeMessageContexts.Create(), CancellationToken.None));
 		sent.ShouldBeNull();
 		A.CallTo(() => sender.SendAsync(A<TransportMessage>._, A<CancellationToken>._)).MustNotHaveHappened();
 	}
@@ -177,7 +177,7 @@ public sealed class TransportsNameMessagesByDeclaredNameShould
 			// property under test and a fake IChannel never acks one.
 			cloudEventOptions: null);
 
-		var context = A.Fake<IMessageContext>();
+		var context = FakeMessageContexts.Create();
 		// IMessageContext.Items is IDictionary<string, object>, so the fake must return the
 		// non-nullable value type. Supplying object? here differs only in nullability, which the
 		// compiler reports as CS8620 rather than an error, so it would otherwise ride along unseen.

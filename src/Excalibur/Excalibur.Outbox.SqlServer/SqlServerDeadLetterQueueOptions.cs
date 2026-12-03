@@ -54,6 +54,23 @@ public sealed class SqlServerDeadLetterQueueOptions
 	public TimeSpan DefaultRetentionPeriod { get; set; } = TimeSpan.FromDays(30);
 
 	/// <summary>
+	/// Gets or sets the JSON metadata for the message types this queue dead-letters, used where
+	/// reflection-based serialization is unavailable (a trimmed or Native AOT host).
+	/// </summary>
+	/// <value>
+	/// A resolver that covers every message type passed to the queue, typically a source-generated
+	/// <see cref="System.Text.Json.Serialization.JsonSerializerContext"/>; <see langword="null"/> by default.
+	/// </value>
+	/// <remarks>
+	/// The message types are the application's, so the framework cannot generate their metadata. Where
+	/// reflection is available it is used and this property is not consulted, so what is stored does not
+	/// change. Where it is not, a message whose type this resolver does not cover is refused with a
+	/// <see cref="NotSupportedException"/> naming the type; it is never written through reflection.
+	/// Property names are written in camel case either way.
+	/// </remarks>
+	public System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? PayloadTypeInfoResolver { get; set; }
+
+	/// <summary>
 	/// Gets the fully qualified table name.
 	/// </summary>
 	/// <remarks>

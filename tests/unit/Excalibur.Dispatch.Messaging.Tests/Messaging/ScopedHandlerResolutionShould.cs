@@ -170,7 +170,7 @@ public sealed class ScopedHandlerResolutionShould
 
 		// Act — many concurrent bare dispatches of a scoped handler.
 		var tasks = Enumerable.Range(0, 64)
-			.Select(_ => dispatcher.DispatchAsync<ScopedQuery, string>(new ScopedQuery(), CancellationToken.None))
+			.Select(_ => dispatcher.DispatchAsync<ScopedQuery, string>(new ScopedQuery(), CancellationToken.None).AsTask())
 			.ToArray();
 		var results = await Task.WhenAll(tasks).ConfigureAwait(false);
 
@@ -239,8 +239,8 @@ public sealed class ScopedHandlerResolutionShould
 
 	private sealed class ScopedQueryHandler(ScopedDependency dependency) : IActionHandler<ScopedQuery, string>
 	{
-		public Task<string> HandleAsync(ScopedQuery action, CancellationToken cancellationToken)
-			=> Task.FromResult(dependency.Marker);
+		public ValueTask<string> HandleAsync(ScopedQuery action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.FromResult(dependency.Marker);
 	}
 
 	private sealed class ScopedCommand : IDispatchAction
@@ -259,11 +259,11 @@ public sealed class ScopedHandlerResolutionShould
 		public static int InvocationCount => Volatile.Read(ref s_invocationCount);
 		public static void Reset() => Interlocked.Exchange(ref s_invocationCount, 0);
 
-		public Task HandleAsync(ScopedCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ScopedCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			_ = dependency.Marker;
 			_ = Interlocked.Increment(ref s_invocationCount);
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -280,8 +280,8 @@ public sealed class ScopedHandlerResolutionShould
 	private sealed class TransientWithScopedDepHandler(ScopedDependency dependency)
 		: IActionHandler<TransientWithScopedDepQuery, string>
 	{
-		public Task<string> HandleAsync(TransientWithScopedDepQuery action, CancellationToken cancellationToken)
-			=> Task.FromResult(dependency.Marker);
+		public ValueTask<string> HandleAsync(TransientWithScopedDepQuery action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.FromResult(dependency.Marker);
 	}
 
 	private sealed class TransientQuery : IDispatchAction<string>
@@ -296,7 +296,7 @@ public sealed class ScopedHandlerResolutionShould
 
 	private sealed class TransientQueryHandler : IActionHandler<TransientQuery, string>
 	{
-		public Task<string> HandleAsync(TransientQuery action, CancellationToken cancellationToken)
-			=> Task.FromResult("transient-ok");
+		public ValueTask<string> HandleAsync(TransientQuery action, IMessageContext context, CancellationToken cancellationToken)
+			=> ValueTask.FromResult("transient-ok");
 	}
 }

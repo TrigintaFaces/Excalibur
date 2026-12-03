@@ -37,4 +37,23 @@ public sealed record AccessReviewCampaignSummary(
 	AccessReviewExpiryPolicy ExpiryPolicy,
 	AccessReviewState State,
 	int TotalItems,
-	int DecidedItems);
+	int DecidedItems)
+{
+	/// <summary>
+	/// Gets the campaign's items with each one's current decision.
+	/// </summary>
+	/// <value>The items; empty when the store records only counts.</value>
+	/// <remarks>
+	/// <para>
+	/// The <see cref="AccessReviewExpiryPolicy.RevokeUnreviewed"/> policy uses these to revoke exactly the
+	/// grants nobody decided. Each item's <see cref="AccessReviewItem.GrantScope"/> must be the grant's scope
+	/// in the grant store's own format, <c>{TenantId}:{GrantType}:{Qualifier}</c> as written by the grant
+	/// scope type, so it addresses one grant in the store.
+	/// </para>
+	/// <para>
+	/// When this is empty the policy can only revoke by the campaign's scope, so it does that only while no
+	/// item has been decided; a partly reviewed campaign with no items revokes nothing and stays open.
+	/// </para>
+	/// </remarks>
+	public IReadOnlyList<AccessReviewItem> Items { get; init; } = [];
+}

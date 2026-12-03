@@ -9,7 +9,7 @@ namespace Excalibur.Data.CosmosDb.Tests.ChangeFeed;
 /// <summary>
 /// Persistent structural regression guard for bead <c>ydln24</c> (sprint 855 REVIEW_CODE BLOCKING):
 /// the egwtku durable Cosmos change-feed continuation MUST be actually <b>wired</b>, not advertised-but-inert.
-/// The shipped egwtku impl had the <c>LoadAsync</c>/<c>SaveAsync</c> calls in
+/// The shipped egwtku impl had the <c>LoadAsync</c>/<c>AdvanceAsync</c> calls in
 /// <c>CosmosDbChangeFeedSubscription</c> but constructed all 3 subscriptions via the <b>3-arg ctor</b> →
 /// <c>IChangeFeedCheckpointStore</c> never injected → <c>_checkpointStore</c> always null → the calls were
 /// dead code (durable continuation INERT at runtime — the sprint's own advertised-but-unwired anti-pattern).
@@ -40,7 +40,7 @@ public sealed class CosmosDbChangeFeedCheckpointWiringShould
 	];
 
 	// The subscription implementations that own the read loop and persist the durable checkpoint. The
-	// SaveAsync MUST be on the CONSUMER side, AFTER the page/batch has been yielded to (and pulled by) the
+	// AdvanceAsync MUST be on the CONSUMER side, AFTER the page/batch has been yielded to (and pulled by) the
 	// consumer — never before — so a crash resumes from BEFORE the unprocessed page (at-least-once), never
 	// past it (the ydln24 data-loss fix #2). Each file must also LoadAsync on resume (not replay-from-start).
 	private static readonly string[] SubscriptionImplFiles =
@@ -109,20 +109,20 @@ public sealed class CosmosDbChangeFeedCheckpointWiringShould
 
 			// (a) The durable checkpoint MUST be loaded on resume — otherwise the feed always replays from the
 			//     configured start position (the original egwtku "continuation lost on restart" bug).
-			if (!text.Contains("_checkpointStore.LoadAsync", StringComparison.Ordinal))
+			if (!text.Contains("_checkpoint.LoadAsync", StringComparison.Ordinal))
 			{
-				violations.Add($"{file}: never calls `_checkpointStore.LoadAsync(...)` — durable continuation would not resume (egwtku).");
+				violations.Add($"{file}: never calls `_checkpoint.LoadAsync(...)` — durable continuation would not resume (egwtku).");
 			}
 
 			// (b) The durable persist MUST come AFTER the consumer has pulled the page. We prove this
-			//     structurally: the `_checkpointStore.SaveAsync(...)` call must appear textually AFTER the
+			//     structurally: the `_checkpoint.AdvanceAsync(...)` call must appear textually AFTER the
 			//     FIRST `yield return` in the file. The pre-fix bug persisted BEFORE the foreach-yield loop
 			//     (at-most-once / silent skip on crash). ydln24 fix #2 / SA seam 17195.
 			var firstYield = text.IndexOf("yield return", StringComparison.Ordinal);
-			var saveIdx = text.IndexOf("_checkpointStore.SaveAsync", StringComparison.Ordinal);
+			var saveIdx = text.IndexOf("_checkpoint.AdvanceAsync", StringComparison.Ordinal);
 			if (saveIdx < 0)
 			{
-				violations.Add($"{file}: never calls `_checkpointStore.SaveAsync(...)` — durable continuation never advances (egwtku).");
+				violations.Add($"{file}: never calls `_checkpoint.AdvanceAsync(...)` — durable continuation never advances (egwtku).");
 			}
 			else if (firstYield < 0)
 			{
@@ -131,7 +131,7 @@ public sealed class CosmosDbChangeFeedCheckpointWiringShould
 			else if (saveIdx < firstYield)
 			{
 				violations.Add(
-					$"{file}: `_checkpointStore.SaveAsync(...)` appears BEFORE the consumer `yield return` — "
+					$"{file}: `_checkpoint.AdvanceAsync(...)` appears BEFORE the consumer `yield return` — "
 					+ "the checkpoint would advance before any document is processed (at-most-once / silent skip on crash). ydln24 fix #2.");
 			}
 		}

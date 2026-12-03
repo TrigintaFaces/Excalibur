@@ -50,6 +50,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance.SqlServer;
 [Collection(ContainerCollections.SqlServer)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait(TraitNames.Component, TestComponents.Compliance)]
+[Trait(TraitNames.Pattern, "STORE")]
 [Trait("Infrastructure", TestInfrastructure.SqlServer)]
 public sealed class SqlServerDataInventoryTenantTotalityShould : IntegrationTestBase
 {
@@ -174,14 +175,21 @@ public sealed class SqlServerDataInventoryTenantTotalityShould : IntegrationTest
 	/// registration is destroyed in place, leaving no trace. Scoping the read alone closes the disclosure
 	/// and leaves this defect running.
 	/// </remarks>
-	[Fact]
-	public async Task NotLetOneTenantsRegistrationOverwriteAnothers_OnTheShippedSchema()
+	[Theory]
+	[InlineData("tenant-a", "tenant-b")]
+	[InlineData("tenant-exact", "tenant-exact ")]
+	[InlineData("tenant-exact ", "tenant-exact")]
+	[InlineData("__untenanted__ ", "tenant-exact")]
+	public async Task NotLetOneTenantsRegistrationOverwriteAnothers_OnTheShippedSchema(string owner, string other)
 	{
 		var table = CurrentArmTable();
 		await ArrangeShippedAsync();
 
-		var owner = NewTenant();
-		var other = NewTenant();
+		if (RawTenantRows.IsPadded(owner) || RawTenantRows.IsPadded(other))
+		{
+			await AssertPaddedNeighbourIsNeverOverwrittenOrReadAsync(table, owner, other);
+			return;
+		}
 
 		await CreateStore(owner).SaveRegistrationAsync(
 			CreateRegistration(table, "owned by the first tenant"), TestCancellationToken);
@@ -191,9 +199,81 @@ public sealed class SqlServerDataInventoryTenantTotalityShould : IntegrationTest
 		var ownersView = await CreateStore(owner).FindRegistrationsForDataSubjectAsync(
 			SubjectId, DataSubjectIdType.UserId, null, TestCancellationToken);
 
+		ownersView.ShouldNotContain(r => r.TableName == table && r.Description == "owned by the second tenant");
+
 		ownersView.ShouldContain(
 			r => r.TableName == table && r.Description == "owned by the first tenant",
 			"the second tenant's write must not overwrite the first tenant's registration.");
+	}
+
+	/// <summary>
+	/// The same overwrite property where one of the two tenants differs from the other only by trailing
+	/// whitespace.
+	/// </summary>
+	/// <remarks>
+	/// A padded identifier is refused at every door that authors a tenant identity, so that tenant cannot
+	/// save. Its row is written under a staging tenant and re-stamped with the raw client, in the order
+	/// the arm names; the unpadded tenant then saves and reads through the store. SQL Server pads on
+	/// comparison, so only the length term in the store's key match keeps the two rows apart.
+	/// </remarks>
+	private async Task AssertPaddedNeighbourIsNeverOverwrittenOrReadAsync(string table, string owner, string other)
+	{
+		const string registrations = "[compliance].[DataInventoryRegistrations]";
+		var ownerIsPadded = RawTenantRows.IsPadded(owner);
+		var (plainTenant, plainDescription, paddedTenant, paddedDescription) = ownerIsPadded
+			? (other, "owned by the second tenant", owner, "owned by the first tenant")
+			: (owner, "owned by the first tenant", other, "owned by the second tenant");
+		RawTenantRows.IsPadded(plainTenant).ShouldBeFalse();
+
+		// The fixture is shared and this arm's table name is fixed, so clear what an earlier row left.
+		await using (var connection = new Microsoft.Data.SqlClient.SqlConnection(_fixture.ConnectionString))
+		{
+			await connection.OpenAsync(TestCancellationToken);
+			_ = await Dapper.SqlMapper.ExecuteAsync(
+				connection, $"DELETE FROM {registrations} WHERE TableName = @TableName", new { TableName = table });
+		}
+
+		async Task PlantPaddedAsync()
+		{
+			var stagingTenant = RawTenantRows.NewStagingTenant();
+			await CreateStore(stagingTenant).SaveRegistrationAsync(
+				CreateRegistration(table, paddedDescription), TestCancellationToken);
+			(await RawTenantRows.RestampAsync(
+				_fixture.ConnectionString, registrations, stagingTenant, paddedTenant, TestCancellationToken)).ShouldBe(1);
+		}
+
+		Task SavePlainAsync() => CreateStore(plainTenant).SaveRegistrationAsync(
+			CreateRegistration(table, plainDescription), TestCancellationToken);
+
+		if (ownerIsPadded)
+		{
+			await PlantPaddedAsync();
+			await SavePlainAsync();
+		}
+		else
+		{
+			await SavePlainAsync();
+			await PlantPaddedAsync();
+
+			// The owner's own upsert must take its own row's UPDATE branch, not the padded neighbour's.
+			await SavePlainAsync();
+		}
+
+		(await RawTenantRows.CountExactAsync(
+			_fixture.ConnectionString, registrations, paddedTenant, "TableName = @TableName AND Description = @Description",
+			new { TableName = table, Description = paddedDescription }, TestCancellationToken))
+			.ShouldBe(1, "the unpadded tenant's write must not overwrite the padded tenant's registration.");
+		(await RawTenantRows.CountExactAsync(
+			_fixture.ConnectionString, registrations, paddedTenant, "TableName = @TableName",
+			new { TableName = table }, TestCancellationToken)).ShouldBe(1);
+
+		var plainView = await CreateStore(plainTenant).FindRegistrationsForDataSubjectAsync(
+			SubjectId, DataSubjectIdType.UserId, null, TestCancellationToken);
+
+		plainView.ShouldNotContain(r => r.TableName == table && r.Description == paddedDescription);
+		plainView.ShouldContain(
+			r => r.TableName == table && r.Description == plainDescription,
+			"the unpadded tenant must still be served its own registration.");
 	}
 
 	/// <summary>

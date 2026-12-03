@@ -51,6 +51,45 @@ internal sealed class OutboxTenureAdmission
 		finally { GC.KeepAlive(_domain); }
 	}
 
+	/// <summary>
+	/// Whether the captured token has been refused while the gate still reports it as the current tenure.
+	/// Such a leader is refused for as long as it keeps the token, so it must give the tenure up.
+	/// </summary>
+	/// <remarks>
+	/// Only the token is read from the gate, not the authorization: a gate that still hands out the refused
+	/// token is still holding that tenure, and the authorization getter is foreign code that may block.
+	/// </remarks>
+	internal bool IsRefusedWhileLeading(long? capturedToken)
+	{
+		if (!_active || capturedToken is not { } token || !_state!.IsRejected(token)) { return false; }
+		try
+		{
+			return _gate?.FencingToken == token;
+		}
+		finally { GC.KeepAlive(_domain); }
+	}
+
+	/// <summary>
+	/// Reads the high-water mark the store's fence recorded, so a relinquished leader can mint above it, or
+	/// <see langword="null"/> when the store exposes no fence diagnostics or the read fails.
+	/// </summary>
+	/// <remarks>
+	/// Runs only on the refused-while-leading path, never per message. A failed read degrades to the election
+	/// minting from its own counter, which is the behaviour without this read.
+	/// </remarks>
+	internal static async ValueTask<long?> ReadObservedHighWaterAsync(IOutboxStore store, CancellationToken cancellationToken)
+	{
+		if (store.GetService(typeof(IFencedOutboxStoreDiagnostics)) is not IFencedOutboxStoreDiagnostics diagnostics) { return null; }
+		try
+		{
+			return await diagnostics.GetFencingHighWaterAsync(cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			return null;
+		}
+	}
+
 	internal void Reject(long? capturedToken)
 	{
 		if (!_active || capturedToken is not { } token) { return; }
@@ -69,6 +108,14 @@ internal sealed class OutboxTenureAdmission
 			lock (_sync)
 			{
 				return authorized && (!_rejectedThrough.HasValue || token.GetValueOrDefault() > _rejectedThrough.Value);
+			}
+		}
+
+		internal bool IsRejected(long token)
+		{
+			lock (_sync)
+			{
+				return _rejectedThrough.HasValue && token <= _rejectedThrough.Value;
 			}
 		}
 

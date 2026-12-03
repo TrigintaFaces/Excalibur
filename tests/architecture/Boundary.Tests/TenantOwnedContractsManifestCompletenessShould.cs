@@ -212,6 +212,13 @@ public sealed class TenantOwnedContractsManifestCompletenessShould
             "awaiting key destruction, and requests a legal hold deferred -- and both span tenants and " +
             "return recorded ownership for per-request processing. Not a distinct store or authorization " +
             "boundary; an ambient tenant discriminator on either member would stall that worker silently.",
+        ["IErasureSubjectSealStore"] =
+            "Seal facet of the manifested IErasureStore, on the same instance through GetService. The seal " +
+            "row is addressed by its whole key -- the owner and data subject the erasure's own request " +
+            "recorded, passed by the caller -- so it selects at most one row and an ambient tenant term on it " +
+            "could only turn the right seal into none, which would let two erasures of one subject both " +
+            "proceed. Every member that also touches an erasure request applies the store's ambient tenant " +
+            "predicate to that request. Not a distinct store.",
         ["IErasureQueryStore"] =
             "Segregated query facet of the manifested IErasureStore, implemented on the same store instance " +
             "and reached through GetService: its tenant-facing read applies the same ambient tenant " +

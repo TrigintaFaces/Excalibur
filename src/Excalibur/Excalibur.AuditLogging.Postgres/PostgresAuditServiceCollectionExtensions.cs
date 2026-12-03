@@ -3,12 +3,15 @@
 
 using System.Diagnostics.CodeAnalysis;
 
+using Excalibur.AuditLogging;
 using Excalibur.AuditLogging.Postgres;
 using Excalibur.AuditLogging.Retention;
 using Excalibur.Compliance;
+using Excalibur.Dispatch;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -72,6 +75,32 @@ public static class PostgresAuditServiceCollectionExtensions
 		return services;
 	}
 
+	/// <summary>
+	/// Delivers every audit event the Postgres store records to every registered <see cref="IAuditLogExporter"/>,
+	/// durably and in the background.
+	/// </summary>
+	/// <param name="services">The service collection.</param>
+	/// <param name="configure">An optional action to configure delivery.</param>
+	/// <returns>The service collection for chaining.</returns>
+	/// <remarks>
+	/// <para>
+	/// The audit row and one export intent per registered exporter are written in one transaction, so an event is
+	/// never recorded without being queued for export, and never queued without being recorded. A hosted forwarder
+	/// then delivers each intent with exponential-backoff retry; an intent that uses up
+	/// <see cref="AuditExportOptions.MaxAttempts"/> is dead-lettered and kept in the table. An exporter's failure
+	/// never fails, delays or rolls back the audit write.
+	/// </para>
+	/// <para>
+	/// Delivery is at-least-once and unordered: exporters should treat <c>AuditEvent.EventId</c> as an idempotency
+	/// key. Apply the shipped script <c>002_CreateAuditExportOutbox.sql</c> first; the host refuses to start without
+	/// the table. Requires <c>AddPostgresAuditStore</c>.
+	/// </para>
+	/// </remarks>
+	public static IServiceCollection AddPostgresAuditExport(
+		this IServiceCollection services,
+		Action<AuditExportOptions>? configure = null) =>
+		AuditExportRegistration.AddAuditExport<PostgresAuditExportOutbox>(services, configure);
+
 	private static void RegisterPostgresAuditStoreCore(IServiceCollection services)
 	{
 		// Shared keyed-MAC + hash-chain integrity strategy + default signing-key provider —
@@ -130,7 +159,15 @@ public static class PostgresAuditServiceCollectionExtensions
 		// enumerated per partition. It is not the store's tenancy mechanism, and the partitioned marker
 		// would be the wrong attestation here: that one states the tenant is re-established from the row
 		// and never inferred from ambient state, which is the opposite of what this store does.
-		_ = services.AddTenantAwareStore<IAuditStore, PostgresAuditStore>();
+		// The factory overload, so the store receives the export outbox when durable export is registered. The
+		// tenancy mechanism is still derived from the public constructor, which takes ITenantContext.
+		_ = services.AddTenantAwareStore<IAuditStore, PostgresAuditStore>(static sp => new PostgresAuditStore(
+			sp.GetRequiredService<IOptions<PostgresAuditOptions>>(),
+			sp.GetRequiredService<IAuditIntegrityStrategy>(),
+			sp.GetRequiredService<IAuditSigningKeyProvider>(),
+			sp.GetRequiredService<ITenantContext>(),
+			sp.GetRequiredService<ILogger<PostgresAuditStore>>(),
+			sp.GetService<PostgresAuditExportOutbox>()));
 		services.TryAddSingleton<IAuditStore>(sp => sp.GetRequiredService<PostgresAuditStore>());
 	}
 }

@@ -35,10 +35,6 @@ public static class SplunkServiceCollectionExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IServiceCollection AddSplunkAuditExporter(
 		this IServiceCollection services,
 		Action<IAuditLoggingSplunkBuilder> configure)
@@ -55,10 +51,6 @@ public static class SplunkServiceCollectionExtensions
 		return services;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IServiceCollection services,
 		AuditLoggingSplunkBuilder builder,
@@ -154,6 +146,8 @@ public static class SplunkServiceCollectionExtensions
 		// one AddHttpClient configured above -- so the exporter a consumer resolved carried none of that
 		// configuration, and everything it sets was inert on the only path anything uses. Transient matches
 		// the typed client's own lifetime, which keeps handler rotation working; the exporter holds no state.
-		services.TryAddTransient<IAuditLogExporter>(static sp => sp.GetRequiredService<SplunkAuditExporter>());
+		// ADD, not TryAdd, like every sibling exporter package: exporters are an enumerable set, and a TryAdd here
+		// silently dropped Splunk whenever another exporter had been registered first.
+		services.Add(ServiceDescriptor.Transient<IAuditLogExporter>(static sp => sp.GetRequiredService<SplunkAuditExporter>()));
 	}
 }

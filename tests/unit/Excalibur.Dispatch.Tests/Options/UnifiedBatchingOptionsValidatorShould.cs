@@ -204,7 +204,7 @@ public sealed class UnifiedBatchingOptionsValidatorShould
 		var ex = Should.Throw<ArgumentException>(() => new UnifiedBatchingMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new UnifiedBatchingOptions { MaxBatchSize = 0 }),
 			NullLogger<UnifiedBatchingMiddleware>.Instance,
-			NullLoggerFactory.Instance));
+			NullLoggerFactory.Instance, new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		ex.Message.ShouldContain(nameof(UnifiedBatchingOptions.MaxBatchSize));
 	}
@@ -221,7 +221,7 @@ public sealed class UnifiedBatchingOptionsValidatorShould
 		using var middleware = new UnifiedBatchingMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new UnifiedBatchingOptions()),
 			NullLogger<UnifiedBatchingMiddleware>.Instance,
-			NullLoggerFactory.Instance);
+			NullLoggerFactory.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		middleware.ShouldNotBeNull();
 	}

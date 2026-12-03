@@ -50,6 +50,15 @@ public static class FirestoreSnapshotStoreExtensions
 		// resolvable, at the same singleton lifetime it had before.
 		services.TryAddSingleton<ISnapshotStore>(sp => sp.GetRequiredService<FirestoreSnapshotStore>());
 
+		// The contract is also published under the provider key and as the keyed "default" store. The
+		// event sourcing core reads the keyed "default" store and not the plain registration above: its
+		// snapshot manager writes through it and its erasure contributor deletes through it. A store
+		// published only as the plain contract is one neither of them can see, so the built-in manager
+		// writes no snapshot and an erasure leaves a snapshot written by any other route at rest.
+		services.TryAddKeyedSingleton<ISnapshotStore>("firestore", (sp, _) => sp.GetRequiredService<FirestoreSnapshotStore>());
+		services.TryAddKeyedSingleton<ISnapshotStore>("default", (sp, _) =>
+			sp.GetRequiredKeyedService<ISnapshotStore>("firestore"));
+
 		return services;
 	}
 

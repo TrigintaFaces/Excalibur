@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Serialization;
+using Excalibur.Saga.Abstractions;
 using Excalibur.Saga.DependencyInjection;
 
 using Microsoft.Extensions.Configuration;
@@ -15,8 +16,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
+using Excalibur.Saga.Postgres;
+using Excalibur.Saga;
 
-namespace Excalibur.Saga.Postgres.DependencyInjection;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Postgres saga stores on <see cref="ISagaBuilder"/>.
@@ -60,6 +63,8 @@ public static class SagaBuilderPostgresExtensions
 			|| pgBuilder.ConnectionStringNameValue is not null;
 
 		RegisterOptionsAndServices(builder, pgBuilder, options, hasBuilderConnection);
+		// Offers this package's embedded schema to AddPostgresMigrator (see its framework-schema mode).
+		builder.Services.AddKeyedSingleton("Excalibur.Postgres.Schema", typeof(PostgresSagaStore).Assembly);
 
 		return builder;
 	}
@@ -153,5 +158,14 @@ public static class SagaBuilderPostgresExtensions
 			"postgres", (sp, _) => sp.GetRequiredService<PostgresSagaStore>());
 		builder.Services.TryAddKeyedSingleton<ISagaStore>(
 			"default", (sp, _) => sp.GetRequiredKeyedService<ISagaStore>("postgres"));
+
+		// The durable timeout store shares the saga store's connection seam. Registered here, before
+		// WithTimeouts() can add the in-memory default, so timeouts survive a restart alongside the saga state
+		// waiting for them. TryAdd keeps a timeout store the host registered itself.
+		builder.Services.TryAddSingleton(sp => Excalibur.Saga.Storage.Durable.DurableSagaTimeoutStore.WithHostServices(new PostgresSagaTimeoutStore(
+			sp.GetRequiredService<Func<NpgsqlConnection>>(),
+			sp.GetRequiredService<IOptions<PostgresSagaOptions>>().Value,
+			sp.GetRequiredService<ITenantContext>()), sp));
+		builder.Services.TryAddSingleton<ISagaTimeoutStore>(sp => sp.GetRequiredService<PostgresSagaTimeoutStore>());
 	}
 }

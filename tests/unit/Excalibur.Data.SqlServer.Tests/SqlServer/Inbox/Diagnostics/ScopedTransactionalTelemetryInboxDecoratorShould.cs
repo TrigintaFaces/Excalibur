@@ -44,7 +44,7 @@ public sealed class ScopedTransactionalTelemetryInboxDecoratorShould
 	// Typed as IInboxStore so the interface casts below are legal regardless of the decorator’s declared
 	// interface set — a decorator that does NOT implement the scoped seam then fails at RUNTIME (a test RED),
 	// which is the non-vacuity signal, rather than failing to compile.
-	private static IInboxStore Decorate(ScopedTransactionalInboxStoreDouble inner) => new TelemetryInboxStoreDecorator(inner);
+	private static IInboxStore Decorate(ScopedTransactionalInboxStoreDouble inner) => new TelemetryInboxStoreDecorator(inner, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 	// ----- middleware selection (the silent-downgrade property) -----
 
@@ -181,7 +181,7 @@ public sealed class ScopedTransactionalTelemetryInboxDecoratorShould
 	[Fact]
 	public void Report_no_transactional_capability_for_an_inner_that_supports_neither_seam()
 	{
-		var sut = (IInboxStoreCapabilities)(IInboxStore)new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>());
+		var sut = (IInboxStoreCapabilities)(IInboxStore)new TelemetryInboxStoreDecorator(A.Fake<IInboxStore>(), new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		sut.SupportsTransactional.ShouldBeFalse(
 			"the capability report must be honest — a non-transactional inner must not be advertised as exactly-once");
@@ -196,7 +196,6 @@ public sealed class ScopedTransactionalTelemetryInboxDecoratorShould
 		Options.Create(new InboxConfigurationOptions { Enabled = true }),
 		store,
 		deduplicator: null,
-		new DispatchJsonSerializer(),
 		NullLogger<InboxMiddleware>.Instance);
 
 	private static async Task<IMessageResult> InvokeAsync(InboxMiddleware middleware, Func<IMessageContext, bool> handler)

@@ -29,10 +29,16 @@ Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IndexRouting.get -> st
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IndexRouting.set -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.Indices.get -> System.Collections.Generic.IEnumerable<string!>!
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.Indices.init -> void
+Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsHidden.get -> bool?
+Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsHidden.set -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsWriteIndex.get -> bool?
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsWriteIndex.set -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.SearchRouting.get -> string?
 Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.SearchRouting.set -> void
+Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint
+Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.AliasGenerationRepoint(Excalibur.Data.OpenSearch.IndexManagement.IIndexAliasManager! aliases, string! aliasName) -> void
+Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.AliasName.get -> string!
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.AliasName.init -> void
@@ -41,6 +47,8 @@ Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.ConfigurationJson.get -
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.ConfigurationJson.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.IndexName.get -> string!
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.IndexName.init -> void
+Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.MustExist.get -> bool
+Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.MustExist.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.OperationType.get -> Excalibur.Data.OpenSearch.IndexManagement.AliasOperationType
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.OperationType.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.AliasOperationType
@@ -255,7 +263,6 @@ Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchAuthOptions.Password.get -
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchAuthOptions.Password.set -> void
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchAuthOptions.Username.get -> string?
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchAuthOptions.Username.set -> void
-Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewExtensions
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStore
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStore.DeleteAsync(string! viewName, string! viewId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -294,9 +301,9 @@ Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStoreOptio
 Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions
 Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.OpenSearchConfigurationOptions() -> void
 Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Url.get -> System.Uri?
-Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Url.init -> void
+Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Url.set -> void
 Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Urls.get -> System.Collections.Generic.IEnumerable<System.Uri!>?
-Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Urls.init -> void
+Excalibur.Data.OpenSearch.OpenSearchConfigurationOptions.Urls.set -> void
 Excalibur.Data.OpenSearch.OpenSearchDeadLetterHandler
 Excalibur.Data.OpenSearch.OpenSearchDeadLetterHandler.HandleDeadLetterAsync<T>(T! document, System.Exception! error, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.OpenSearchDeadLetterHandler.OpenSearchDeadLetterHandler(OpenSearch.Client.OpenSearchClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Data.OpenSearch.OpenSearchDeadLetterOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.OpenSearch.OpenSearchDeadLetterHandler!>! logger) -> void
@@ -345,15 +352,18 @@ Excalibur.Data.OpenSearch.Persistence.OpenSearchRefreshPolicy.WaitFor = 1 -> Exc
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar.Add<TProjection>(System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>? configureOptions = null) -> Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>
+Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.DeleteAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
+Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.RebuildAtPositionAsync(string! id, TProjection! projection, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRebuildResult>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions.CreateIndexOnInitialize.get -> bool
@@ -380,6 +390,7 @@ Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions.RequestTi
 Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions.Validate() -> void
 Microsoft.Extensions.DependencyInjection.OpenSearchHealthChecksBuilderExtensions
 Microsoft.Extensions.DependencyInjection.OpenSearchIndexManagementServiceCollectionExtensions
+Microsoft.Extensions.DependencyInjection.OpenSearchMaterializedViewExtensions
 Microsoft.Extensions.DependencyInjection.OpenSearchPersistenceServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions
 Microsoft.Extensions.DependencyInjection.OpenSearchServiceCollectionExtensions
@@ -392,15 +403,17 @@ static Excalibur.Data.OpenSearch.IndexManagement.IndexOperationsManagerExtension
 static Excalibur.Data.OpenSearch.IndexManagement.IndexTemplateManagerExtensions.CreateOrUpdateComponentTemplateAsync(this Excalibur.Data.OpenSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, Excalibur.Data.OpenSearch.IndexManagement.ComponentTemplateConfiguration! template, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Excalibur.Data.OpenSearch.IndexManagement.IndexTemplateManagerExtensions.DeleteComponentTemplateAsync(this Excalibur.Data.OpenSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Excalibur.Data.OpenSearch.IndexManagement.IndexTemplateManagerExtensions.MigrateTemplateAsync(this Excalibur.Data.OpenSearch.IndexManagement.IIndexTemplateManager! manager, string! templateName, Excalibur.Data.OpenSearch.IndexManagement.IndexTemplateConfiguration! newTemplate, Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions! migrationOptions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationResult!>!
-static Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewExtensions.UseOpenSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, System.Action<Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStoreOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
-static Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewExtensions.UseOpenSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, string! nodeUri) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Microsoft.Extensions.DependencyInjection.OpenSearchHealthChecksBuilderExtensions.AddOpenSearchHealthCheck(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! healthChecks, string! name, System.TimeSpan timeout) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
 static Microsoft.Extensions.DependencyInjection.OpenSearchIndexManagementServiceCollectionExtensions.AddOpenSearchIndexManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.OpenSearchMaterializedViewExtensions.UseOpenSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, System.Action<Excalibur.Data.OpenSearch.MaterializedViews.OpenSearchMaterializedViewStoreOptions!>! configure) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
+static Microsoft.Extensions.DependencyInjection.OpenSearchMaterializedViewExtensions.UseOpenSearch(this Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder! builder, string! nodeUri) -> Excalibur.EventSourcing.DependencyInjection.IMaterializedViewsBuilder!
 static Microsoft.Extensions.DependencyInjection.OpenSearchPersistenceServiceCollectionExtensions.AddOpenSearchPersistence(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchPersistenceServiceCollectionExtensions.AddOpenSearchPersistence(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! section, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, OpenSearch.Client.IOpenSearchClient!>! clientFactory, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! nodeUri, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjections(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! section, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjections(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>! configureShared, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjections(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! nodeUri, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchServiceCollectionExtensions.AddExcaliburOpenSearch(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.OpenSearch.IOpenSearchDataBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -408,13 +421,3 @@ static Microsoft.Extensions.DependencyInjection.OpenSearchServiceCollectionExten
 static Microsoft.Extensions.DependencyInjection.OpenSearchServiceCollectionExtensions.AddOpenSearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<System.Uri!>! nodeUris, System.Action<OpenSearch.Client.ConnectionSettings!>? configureSettings = null, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchServiceCollectionExtensions.AddOpenSearchServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! nodeUri, System.Action<OpenSearch.Client.ConnectionSettings!>? configureSettings = null, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? registry = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.OpenSearchTenantShardingExtensions.UseOpenSearchTenantProjectionStore<TProjection>(this Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder! builder) -> Excalibur.EventSourcing.DependencyInjection.IEventSourcingBuilder!
-static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjectionStore<TProjection>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! section, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionStoreOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.OpenSearchProjectionStoreExtensions.AddOpenSearchProjections(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! section, System.Action<Excalibur.Data.OpenSearch.Projections.OpenSearchProjectionRegistrar!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint
-Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.AliasGenerationRepoint(Excalibur.Data.OpenSearch.IndexManagement.IIndexAliasManager! aliases, string! aliasName) -> void
-Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.GetActiveDestinationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
-Excalibur.Data.OpenSearch.IndexManagement.AliasGenerationRepoint.RepointAsync(string! expectedDestination, string! destination, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsHidden.get -> bool?
-Excalibur.Data.OpenSearch.IndexManagement.AliasDefinition.IsHidden.set -> void
-Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.MustExist.get -> bool
-Excalibur.Data.OpenSearch.IndexManagement.AliasOperation.MustExist.init -> void

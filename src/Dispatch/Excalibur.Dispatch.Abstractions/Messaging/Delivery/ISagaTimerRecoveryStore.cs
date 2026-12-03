@@ -44,9 +44,16 @@ public interface ISagaTimerRecoveryStore
     /// Cancelled for that intent while other intents apply. Captured Cancel/CancelAll affect only their
     /// captured authority; newer timers are preserved and reported ProtectedNewerTimer. No blind rebase
     /// over cancellation. Cancellation/claim retirement retain authority after physical row deletion.
-    /// Raw public Schedule cannot overwrite a recovery-tracked ID, even after cancellation/retirement;
-    /// refuse that overwrite or require the exact current conditional authority. New untracked IDs keep
-    /// normal public scheduling semantics. Public mutations must share scope lock/transaction and revision.
+    /// Raw public Schedule cannot overwrite a recovery-tracked ID, even after cancellation/retirement, while
+    /// the receiver retains that ID's authority; refuse that overwrite or require the exact current
+    /// conditional authority. A receiver may release the authority of an ID with no pending, claimed or held
+    /// work whose delivery is obsolete forever (cancelled in an earlier batch, or of the incarnation the
+    /// current fence replaced), never of a retired-but-uncancelled one of the current incarnation; it must
+    /// then keep answering that delivery as obsolete. Raw Schedule of a released ID is an ordinary untracked
+    /// timer. New
+    /// untracked IDs keep normal public scheduling semantics. Public mutations must share scope
+    /// lock/transaction and revision. A journal's observed revision is never older than the observation of
+    /// the batch it follows; a receiver may refuse one that is.
     /// No scalar fence change may be interpreted as successful cancel or application. RevalidationRequired
     /// cannot acknowledge the journal. Superseded must carry a known later fence and still requires current
     /// saga-state revalidation before abandoning any old local attempt. A current unresolved journal is

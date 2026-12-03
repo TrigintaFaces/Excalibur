@@ -99,7 +99,8 @@ internal static class SqlSagaTimerRecoveryRequests
             Parameters.Add("SagaId", domain.SagaId, DbType.Guid);
             const string sql = """
                 SELECT ScopeId,TargetObjectId,TenantId,SagaId,FenceToken,IncarnationId,BatchSequence,
-                  MutationRevision,StateType,BatchId,ExpectedFence,ObservedRevision,IntentDigest,CancelAllThrough,CancelAllRevision
+                  MutationRevision,StateType,BatchId,ExpectedFence,ObservedRevision,IntentDigest,CancelAllThrough,CancelAllRevision,
+                  PrunedThrough,RetiredIncarnationId,RetiredToken
                 FROM dispatch.SagaTimerRecoveryScopes WITH(UPDLOCK,HOLDLOCK)
                 WHERE TargetObjectId=@Target AND TenantKey=@TenantKey AND SagaId=@SagaId;
                 """;
@@ -115,7 +116,8 @@ internal static class SqlSagaTimerRecoveryRequests
                     reader.GetValue(8) is DBNull ? null : reader.GetString(8),
                     reader.GetValue(9) is DBNull ? null : reader.GetGuid(9), reader.GetValue(10) is DBNull ? null : reader.GetGuid(10),
                     reader.GetValue(11) is DBNull ? null : reader.GetInt64(11), reader.GetValue(12) is DBNull ? [] : (byte[])reader.GetValue(12),
-                    reader.GetInt64(13), reader.GetInt64(14)));
+                    reader.GetInt64(13), reader.GetInt64(14), reader.GetInt64(15),
+                    reader.GetValue(16) is DBNull ? null : reader.GetGuid(16), reader.GetValue(17) is DBNull ? null : reader.GetGuid(17)));
         }
     }
 
@@ -438,6 +440,88 @@ internal static class SqlSagaTimerRecoveryRequests
         }
     }
 
+    /// <summary>
+    /// Records a fence rotation: the replaced incarnation, and the retired tokens a journal of it can still present
+    /// (its own and the one its first journal observed). Every older retired token is removed.
+    /// </summary>
+    internal sealed class RotateRecoveryRetirementRequest : DataRequestBase<IDbConnection, int>
+    {
+        internal RotateRecoveryRetirementRequest(RecoveryScopeRow scope, SqlTransaction transaction, CancellationToken token)
+        {
+            Parameters.Add("Id", scope.Id, DbType.Guid);
+            Parameters.Add("Retiring", scope.Token, DbType.Guid);
+            Parameters.Add("Previous", scope.RetiredToken, DbType.Guid);
+            Parameters.Add("Incarnation", scope.Incarnation, DbType.Guid);
+            const string sql = """
+                IF @Previous IS NOT NULL
+                  DELETE dispatch.SagaTimerRecoveryTokens WHERE ScopeId=@Id AND FenceToken<>@Retiring AND FenceToken<>@Previous;
+                UPDATE dispatch.SagaTimerRecoveryScopes SET RetiredToken=@Retiring,
+                  RetiredIncarnationId=CASE WHEN @Incarnation='00000000-0000-0000-0000-000000000000' THEN NULL ELSE @Incarnation END,
+                  PrunedThrough=0
+                  WHERE ScopeId=@Id;
+                """;
+            Command = CreateCommand(sql, transaction: transaction, cancellationToken: token);
+            ResolveAsync = connection => ExecuteNonQueryAsync(connection, command =>
+                {
+                    AddRecoveryParameter(command, "Id", DbType.Guid, Parameters.Get<Guid>("Id"));
+                    AddRecoveryParameter(command, "Retiring", DbType.Guid, Parameters.Get<Guid>("Retiring"));
+                    AddRecoveryParameter(command, "Previous", DbType.Guid, Parameters.Get<Guid?>("Previous"));
+                    AddRecoveryParameter(command, "Incarnation", DbType.Guid, Parameters.Get<Guid>("Incarnation"));
+                });
+        }
+    }
+
+    /// <summary>
+    /// Removes the authority the recovery fence dominates, after a batch applied: a tracked timer with no payload row
+    /// whose delivery is obsolete forever (cancelled or consumed in an earlier batch, or of the replaced incarnation),
+    /// and a cancellation-only row below the observed revision of that batch. Records the highest pruned batch.
+    /// </summary>
+    /// <remarks>
+    /// Atomic-profile rows are untracked with no cancellation fence (<c>CancelThrough = -1</c>), so the
+    /// cancellation-only arm cannot reach them.
+    /// </remarks>
+    internal sealed class PruneRecoveryAuthorityRequest : DataRequestBase<IDbConnection, int>
+    {
+        internal PruneRecoveryAuthorityRequest(string table, Guid id, SagaTimerRecoveryJournal journal, SqlTransaction transaction, CancellationToken token)
+        {
+            Parameters.Add("Id", id, DbType.Guid);
+            Parameters.Add("Incarnation", journal.IncarnationId, DbType.Guid);
+            Parameters.Add("Sequence", journal.Sequence, DbType.Int64);
+            Parameters.Add("Observed", journal.ObservedRevision, DbType.Int64);
+            var sql = $"""
+                DECLARE @CancelAll BIGINT,@RetiredIncarnation UNIQUEIDENTIFIER,@Pruned BIGINT;
+                SELECT @CancelAll=CancelAllThrough,@RetiredIncarnation=RetiredIncarnationId
+                  FROM dispatch.SagaTimerRecoveryScopes WHERE ScopeId=@Id;
+                DECLARE @Gone TABLE(IncarnationId UNIQUEIDENTIFIER NULL,BatchSequence BIGINT NULL);
+                DELETE fact OUTPUT deleted.IncarnationId,deleted.BatchSequence INTO @Gone
+                  FROM dispatch.SagaTimerRecoveryTimers fact
+                  WHERE fact.ScopeId=@Id AND fact.IsTracked=1
+                    AND NOT EXISTS(SELECT 1 FROM {table} payload WHERE payload.TimeoutId=fact.TimeoutId COLLATE DATABASE_DEFAULT
+                      AND DATALENGTH(payload.TimeoutId)=DATALENGTH(fact.TimeoutId)
+                      AND CONVERT(VARBINARY(900),payload.TimeoutId)=CONVERT(VARBINARY(900),fact.TimeoutId))
+                    AND ((fact.IncarnationId=@Incarnation AND fact.BatchSequence<@Sequence
+                          AND (fact.IsCancelled=1 OR fact.CreatedRevision<=
+                            CASE WHEN fact.CancelThrough>@CancelAll THEN fact.CancelThrough ELSE @CancelAll END))
+                      OR (@RetiredIncarnation IS NOT NULL AND fact.IncarnationId=@RetiredIncarnation));
+                SELECT @Pruned=MAX(BatchSequence) FROM @Gone WHERE IncarnationId=@Incarnation;
+                IF @Pruned IS NOT NULL
+                  UPDATE dispatch.SagaTimerRecoveryScopes
+                    SET PrunedThrough=CASE WHEN PrunedThrough>@Pruned THEN PrunedThrough ELSE @Pruned END
+                    WHERE ScopeId=@Id;
+                DELETE dispatch.SagaTimerRecoveryTimers WHERE ScopeId=@Id AND IsTracked=0 AND IsCancelled=1
+                  AND CancelThrough>=0 AND CancelThrough<@Observed AND CreatedRevision<=CancelThrough;
+                """;
+            Command = CreateCommand(sql, transaction: transaction, cancellationToken: token);
+            ResolveAsync = connection => ExecuteNonQueryAsync(connection, command =>
+                {
+                    AddRecoveryParameter(command, "Id", DbType.Guid, Parameters.Get<Guid>("Id"));
+                    AddRecoveryParameter(command, "Incarnation", DbType.Guid, Parameters.Get<Guid>("Incarnation"));
+                    AddRecoveryParameter(command, "Sequence", DbType.Int64, Parameters.Get<long>("Sequence"));
+                    AddRecoveryParameter(command, "Observed", DbType.Int64, Parameters.Get<long>("Observed"));
+                });
+        }
+    }
+
     internal sealed class RecoveryMetadataAvailableRequest : DataRequestBase<IDbConnection, IEnumerable<bool>>
     {
         internal RecoveryMetadataAvailableRequest(string target, SqlTransaction? transaction, CancellationToken token)
@@ -458,7 +542,10 @@ internal static class SqlSagaTimerRecoveryRequests
                   IF @Scopes IS NULL OR @Timers IS NULL OR @Tokens IS NULL OR @Results IS NULL
                     OR COL_LENGTH(@Target,N'OwnedIncarnationId') IS NULL OR COL_LENGTH(@Target,N'OwnedGeneration') IS NULL
                     OR COL_LENGTH(@Target,N'OwnedStateType') IS NULL
-                    THROW 51004,'Complete the selected timer recovery schema before mutation.',1;
+                    OR COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'PrunedThrough') IS NULL
+                    OR COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'RetiredIncarnationId') IS NULL
+                    OR COL_LENGTH(N'dispatch.SagaTimerRecoveryScopes',N'RetiredToken') IS NULL
+                    THROW 51004,'Complete the selected timer recovery schema before mutation (re-run 06-SagaTimerRecovery.sql, which upgrades an existing schema).',1;
                   SELECT CAST(1 AS BIT);
                 END;
                 """;

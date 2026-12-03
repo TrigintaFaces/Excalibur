@@ -243,6 +243,51 @@ public sealed class CloudEventMiddlewareShould
 		context.CorrelationId.ShouldBe("corr-abc-123");
 	}
 
+	[Theory]
+	[InlineData("causationid")]
+	[InlineData("dispatchcausationid")]
+	public async Task EnrichContext_WithCausationId_FromCloudEventExtension(string attributeName)
+	{
+		// The bare name is what the direct conversion writes; the prefixed name is what the envelope
+		// converter writes. A received event must restore its cause from either, or the message being
+		// handled looks like a root and everything it dispatches loses its chain.
+		var middleware = CreateMiddleware(new CloudEventOptions { Schema = { ValidateSchema = false } });
+		var context = new FakeMessageContext { MessageId = "test-1" };
+		var incomingCe = new CloudEvent { Id = "ce-456", Source = new Uri("urn:test"), Type = "test.event.v1" };
+		incomingCe[attributeName] = "parent-message-0";
+		context.Items["cloudevent"] = incomingCe;
+
+		_ = await middleware.InvokeAsync(new FakeDispatchMessage(), context, CreateSuccessDelegate(), CancellationToken.None);
+
+		context.CausationId.ShouldBe("parent-message-0");
+	}
+
+	[Fact]
+	public async Task EnrichContext_WithCorrelationId_FromThePrefixedExtensionTheEnvelopeConverterWrites()
+	{
+		var middleware = CreateMiddleware(new CloudEventOptions { Schema = { ValidateSchema = false } });
+		var context = new FakeMessageContext { MessageId = "test-1" };
+		var incomingCe = new CloudEvent { Id = "ce-456", Source = new Uri("urn:test"), Type = "test.event.v1" };
+		incomingCe["dispatchcorrelationid"] = "corr-abc-123";
+		context.Items["cloudevent"] = incomingCe;
+
+		_ = await middleware.InvokeAsync(new FakeDispatchMessage(), context, CreateSuccessDelegate(), CancellationToken.None);
+
+		context.CorrelationId.ShouldBe("corr-abc-123");
+	}
+
+	[Fact]
+	public async Task LeaveCausationUnset_WhenTheCloudEventCarriesNone()
+	{
+		var middleware = CreateMiddleware(new CloudEventOptions { Schema = { ValidateSchema = false } });
+		var context = new FakeMessageContext { MessageId = "test-1" };
+		context.Items["cloudevent"] = new CloudEvent { Id = "ce-456", Source = new Uri("urn:test"), Type = "test.event.v1" };
+
+		_ = await middleware.InvokeAsync(new FakeDispatchMessage(), context, CreateSuccessDelegate(), CancellationToken.None);
+
+		context.CausationId.ShouldBeNull();
+	}
+
 	[Fact]
 	public async Task EnrichContext_WithTraceParent_FromCloudEventExtension()
 	{

@@ -12,7 +12,7 @@ public sealed class SqlServerAuditStoreShould
 		Should.Throw<ArgumentNullException>(() =>
 			new SqlServerAuditStore(
 				null!,
-				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
+				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
 	}
 
 	[Fact]
@@ -24,7 +24,7 @@ public sealed class SqlServerAuditStoreShould
 		});
 
 		Should.Throw<ArgumentNullException>(() =>
-			new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), null!));
+			new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), null!));
 	}
 
 	[Fact]
@@ -38,7 +38,7 @@ public sealed class SqlServerAuditStoreShould
 		Should.Throw<ArgumentException>(() =>
 			new SqlServerAuditStore(
 				options,
-				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
+				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
 	}
 
 	[Fact]
@@ -52,7 +52,7 @@ public sealed class SqlServerAuditStoreShould
 		Should.Throw<ArgumentException>(() =>
 			new SqlServerAuditStore(
 				options,
-				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
+				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
 	}
 
 	[Theory]
@@ -72,7 +72,7 @@ public sealed class SqlServerAuditStoreShould
 		Should.Throw<ArgumentException>(() =>
 			new SqlServerAuditStore(
 				options,
-				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
+				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
 	}
 
 	[Theory]
@@ -92,7 +92,7 @@ public sealed class SqlServerAuditStoreShould
 		Should.Throw<ArgumentException>(() =>
 			new SqlServerAuditStore(
 				options,
-				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
+				AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>()));
 	}
 
 	[Theory]
@@ -111,7 +111,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		store.ShouldNotBeNull();
 		store.Dispose();
@@ -132,7 +132,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		store.ShouldNotBeNull();
 		store.Dispose();
@@ -148,7 +148,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		// Should not throw
 		store.Dispose();
@@ -164,7 +164,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		// Double dispose should not throw
 		store.Dispose();
@@ -181,7 +181,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		store.ShouldBeAssignableTo<Excalibur.Compliance.IAuditStore>();
 		store.Dispose();
@@ -197,7 +197,7 @@ public sealed class SqlServerAuditStoreShould
 
 		var store = new SqlServerAuditStore(
 			options,
-			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+			AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 
 		store.ShouldBeAssignableTo<IDisposable>();
 		store.Dispose();
@@ -345,7 +345,7 @@ public sealed class SqlServerAuditStoreShould
 				ConnectionString = "Server=localhost;Database=Audit"
 			}),
 			AnnotationOptions(),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			tenantContext: new TestTenantContext(),
 			EnabledTestLogger.Create<SqlServerAuditStore>());
 
@@ -353,11 +353,11 @@ public sealed class SqlServerAuditStoreShould
 			"BuildQueryClauses",
 			System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
 			binder: null,
-			types: [typeof(Excalibur.Compliance.AuditQuery)],
+			types: [typeof(Excalibur.Compliance.AuditQuery), typeof(IReadOnlyList<(string KeyId, byte[] Hash)>)],
 			modifiers: null);
 
 		method.ShouldNotBeNull(
-			"SqlServerAuditStore.BuildQueryClauses(AuditQuery) was not found. The private signature "
+			"SqlServerAuditStore.BuildQueryClauses(AuditQuery, IReadOnlyList<(string, byte[])>) was not found. The private signature "
 			+ "changed; this reflection-bound test must be updated in lockstep.");
 		var query = new Excalibur.Compliance.AuditQuery
 		{
@@ -374,7 +374,7 @@ public sealed class SqlServerAuditStoreShould
 			IpAddress = "127.0.0.1"
 		};
 
-		var tuple = method.Invoke(store, [query])!;
+		var tuple = method.Invoke(store, [query, new List<(string KeyId, byte[] Hash)> { ("k1", new byte[32]), ("k2", new byte[32]) }])!;
 		var whereClauses = (List<string>)(tuple.GetType().GetProperty("WhereClauses")?.GetValue(tuple)
 			?? tuple.GetType().GetField("Item1")?.GetValue(tuple)!)!;
 
@@ -382,14 +382,24 @@ public sealed class SqlServerAuditStoreShould
 		whereClauses.ShouldContain("[Timestamp] <= @EndDate");
 		whereClauses.ShouldContain("EventType IN @EventTypes");
 		whereClauses.ShouldContain("Outcome IN @Outcomes");
-		whereClauses.ShouldContain("ActorId = @ActorId");
+		// The actor filter goes through the actor index; a row with no index (written before it existed) is
+		// matched by its plaintext actor id.
+		whereClauses.ShouldContain("((ActorIdHashKeyId = @ActorIdHashKeyId0 AND ActorIdHash = @ActorIdHash0) OR (ActorIdHashKeyId = @ActorIdHashKeyId1 AND ActorIdHash = @ActorIdHash1) OR (ActorIdHashKeyId IS NULL AND ActorIdHash IS NULL AND ActorId = @ActorId))");
 		whereClauses.ShouldContain("ResourceId = @ResourceId");
 		whereClauses.ShouldContain("ResourceType = @ResourceType");
 		whereClauses.ShouldContain("ResourceClassification >= @MinClassification");
 		// NULL-safe form. A bare "TenantId = @TenantId" never matches a row whose tenant column is
 		// NULL, which is how every untenanted row became unreadable through QueryAsync. Asserting the
 		// bare form here would re-encode that defect; COALESCE is the corrected shape.
-		whereClauses.ShouldContain("COALESCE(TenantId, @UntenantedSentinel) = @TenantId");
+		// Asserted as a SUBSTRING of some clause, not as an exact element. The store emits the NULL-safe
+		// comparison hardened with DATALENGTH and a VARBINARY CONVERT, so that a case- or
+		// accent-insensitive column collation cannot match one tenant's rows under another tenant's id.
+		// An exact-element assertion binds the unhardened form and goes RED when the clause is
+		// strengthened, which is the wrong direction for a guard to fail in.
+		whereClauses.ShouldContain(
+			clause => clause.Contains("COALESCE(TenantId, @UntenantedSentinel) = @TenantId", StringComparison.Ordinal),
+			"the tenant predicate must use the NULL-safe COALESCE form; a bare TenantId = @TenantId never "
+			+ "matches an untenanted row, because in SQL NULL = anything is never true");
 		whereClauses.ShouldContain("CorrelationId = @CorrelationId");
 		whereClauses.ShouldContain("[Action] = @Action");
 		whereClauses.ShouldContain("IpAddress = @IpAddress");
@@ -444,7 +454,7 @@ public sealed class SqlServerAuditStoreShould
 			CommandTimeoutSeconds = 1
 		});
 
-		return new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
+		return new SqlServerAuditStore(options, AnnotationOptions(), AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(), tenantContext: new TestTenantContext(), EnabledTestLogger.Create<SqlServerAuditStore>());
 	}
 
 	private static Excalibur.Compliance.AuditEvent CreateAuditEvent(string eventId) => new()

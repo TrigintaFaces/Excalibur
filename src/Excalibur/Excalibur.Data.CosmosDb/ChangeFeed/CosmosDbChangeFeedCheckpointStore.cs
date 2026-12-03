@@ -4,6 +4,8 @@
 using System.Net;
 using System.Text.Json.Serialization;
 
+using Excalibur.EventSourcing.Subscriptions;
+
 using Microsoft.Azure.Cosmos;
 
 namespace Excalibur.Data.CosmosDb;
@@ -15,7 +17,7 @@ namespace Excalibur.Data.CosmosDb;
 /// <remarks>
 /// <para>
 /// One document per subscription (id = subscription id, partition key path <c>/subscriptionId</c>),
-/// upserted after each processed batch and read on start. Mirrors the persistence pattern of
+/// advanced by compare-and-set after each processed batch and read on start. Mirrors the persistence pattern of
 /// <c>CosmosDbCdcStateStore</c>. Register this in place of the default
 /// <see cref="InMemoryChangeFeedCheckpointStore"/> to get durable continuation.
 /// </para>
@@ -49,9 +51,8 @@ internal sealed class CosmosDbChangeFeedCheckpointStore : IChangeFeedCheckpointS
                 new PartitionKey(subscriptionId),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            return string.IsNullOrEmpty(response.Resource?.ContinuationToken)
-                ? null
-                : response.Resource.ContinuationToken;
+            // Returned exactly as stored: "no checkpoint" is the absent document and nothing else.
+            return response.Resource?.ContinuationToken;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
@@ -61,23 +62,73 @@ internal sealed class CosmosDbChangeFeedCheckpointStore : IChangeFeedCheckpointS
     }
 
     /// <inheritdoc />
-    public async Task SaveAsync(string subscriptionId, string continuationToken, CancellationToken cancellationToken)
+    /// <remarks>
+    /// The comparison and the write are made one step by Cosmos DB optimistic concurrency, never by state
+    /// held in this process, so a second instance supersedes correctly from a cold start. A first
+    /// checkpoint is a create, which the service refuses when a document already exists. A later one reads
+    /// the document, verifies that it holds the expected token, and replaces it on condition that its
+    /// ETag is still the one that was read; any writer in between changes the ETag and the replace is
+    /// refused.
+    /// </remarks>
+    public async Task<CheckpointAdvanceOutcome> AdvanceAsync(
+        string subscriptionId,
+        string? expectedContinuationToken,
+        string newContinuationToken,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(subscriptionId);
-        ArgumentNullException.ThrowIfNull(continuationToken);
+        ArgumentException.ThrowIfNullOrEmpty(newContinuationToken);
+        if (expectedContinuationToken is { Length: 0 })
+        {
+            throw new ArgumentException(
+                "An empty expected continuation token is not valid: pass null when no checkpoint is stored.",
+                nameof(expectedContinuationToken));
+        }
 
+        var partitionKey = new PartitionKey(subscriptionId);
         var document = new CheckpointDocument
         {
             Id = subscriptionId,
             SubscriptionId = subscriptionId,
-            ContinuationToken = continuationToken,
+            ContinuationToken = newContinuationToken,
             UpdatedAt = DateTimeOffset.UtcNow,
         };
 
-        _ = await _container.UpsertItemAsync(
-            document,
-            new PartitionKey(subscriptionId),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (expectedContinuationToken is null)
+            {
+                _ = await _container.CreateItemAsync(document, partitionKey, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                return CheckpointAdvanceOutcome.Advanced;
+            }
+
+            var stored = await _container.ReadItemAsync<CheckpointDocument>(
+                subscriptionId,
+                partitionKey,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!string.Equals(stored.Resource?.ContinuationToken, expectedContinuationToken, StringComparison.Ordinal))
+            {
+                return CheckpointAdvanceOutcome.Superseded;
+            }
+
+            _ = await _container.ReplaceItemAsync(
+                document,
+                subscriptionId,
+                partitionKey,
+                new ItemRequestOptions { IfMatchEtag = stored.ETag },
+                cancellationToken).ConfigureAwait(false);
+            return CheckpointAdvanceOutcome.Advanced;
+        }
+        catch (CosmosException ex) when (
+            ex.StatusCode is HttpStatusCode.Conflict             // create: a checkpoint already exists
+                or HttpStatusCode.PreconditionFailed             // replace: the document changed after it was read
+            || (ex.StatusCode == HttpStatusCode.NotFound         // an expected checkpoint is not there; on a
+                && expectedContinuationToken is not null))       // create, 404 is a missing container and is thrown
+        {
+            return CheckpointAdvanceOutcome.Superseded;
+        }
     }
 
     /// <summary>

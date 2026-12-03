@@ -67,7 +67,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -158,7 +158,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Cache NuGet packages
@@ -226,7 +226,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Download pre-built benchmark artifacts
@@ -265,7 +265,13 @@ jobs:
           )
 
           if ("${{ matrix.os }}" -eq "windows-latest") {
-            $benchmarkArgs += @("--disasm", "true", "--profiler", "ETW")
+            # No --profiler ETW. BenchmarkDotNet's EtwProfiler validator REJECTS an in-process toolchain,
+            # and both HotPath configs use InProcessEmitToolchain deliberately, so the flag aborted all 17
+            # benchmarks at validation -- then exited 0, because Program.cs discards the summary in a void
+            # Main. The result was a Windows leg that validated everything, ran nothing, and was caught
+            # only by perf-regression-check.ps1 refusing an empty results directory. --disasm works
+            # in-process and is kept.
+            $benchmarkArgs += @("--disasm", "true")
           }
 
           & dotnet $benchmarkArgs
@@ -277,6 +283,22 @@ jobs:
           name: hot-path-results-${{ matrix.os }}
           path: BenchmarkDotNet.Artifacts
           retention-days: 30
+
+      # Proves the gate BELOW can still FAIL, before its verdict is trusted. 45 controls: one
+      # expects PASS on a healthy report, the rest expect REFUSE (exit 2) on an empty directory,
+      # a malformed report, zero cases, a failed case and a summary-only report -- so this reddens
+      # if the gate ever stops refusing a results set that measured nothing.
+      # It is wired HERE because eng/ci/perf-results-validation.ps1 is dot-sourced by
+      # perf-regression-check.ps1 (:98) and perf-report.ps1 (:10), so the gate enforces on this
+      # workflow while the one artifact establishing its non-vacuity was invoked by no workflow
+      # and no wired script -- indistinguishable from a gate that cannot fail.
+      - name: Performance gate self-test (non-vacuity)
+        shell: bash
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/perf-results-validation-selftest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          rm -rf "$out"
+          pwsh -NoProfile -File ./eng/ci/perf-results-validation.test.ps1 -Output "$out"
 
       # NO event guard. This check compares the run's results against a COMMITTED baseline file, not
       # against a base ref, so it needs no pull-request context to be meaningful -- and this workflow
@@ -315,7 +337,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Download pre-built benchmark artifacts
@@ -386,7 +408,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
       - name: Download pre-built benchmark artifacts

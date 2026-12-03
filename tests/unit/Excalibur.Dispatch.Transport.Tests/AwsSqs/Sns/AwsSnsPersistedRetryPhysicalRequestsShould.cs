@@ -153,6 +153,7 @@ public sealed class AwsSnsPersistedRetryPhysicalRequestsShould
 		services.AddLogging();
 		services.AddSingleton<global::Excalibur.Dispatch.ErrorHandling.IDeadLetterQueue>(new global::Excalibur.Dispatch.Transport.Tests.AwsSqs.AwsEventBridgePersistedAcceptanceShould.RetainingQueue());
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<RetryMiddleware>());
+		_ = services.AddMessageContextAccessor();
 		services.AddPluggableSerializer(SerializerIds.SystemTextJson, new SystemTextJsonSerializer(), setAsCurrent: true);
 		services.Configure<RetryOptions>(options =>
 		{
@@ -195,11 +196,11 @@ public sealed class AwsSnsPersistedRetryPhysicalRequestsShould
 	private sealed class PublishHandler(AwsSnsMessageBus bus, IMessageContextAccessor accessor, PublishState state)
 		: IEventHandler<PhysicalRequestEvent>
 	{
-		public Task HandleAsync(PhysicalRequestEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(PhysicalRequestEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Interlocked.Increment(ref state.PublishCalls);
-			return bus.PublishAsync(eventMessage, accessor.MessageContext
-				?? throw new InvalidOperationException("The real dispatcher did not establish its message context."), cancellationToken);
+			return new ValueTask(bus.PublishAsync(eventMessage, accessor.MessageContext
+				?? throw new InvalidOperationException("The real dispatcher did not establish its message context."), cancellationToken).AsTask());
 		}
 	}
 

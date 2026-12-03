@@ -15,19 +15,19 @@ namespace Excalibur.Data.OpenSearch;
 public sealed class OpenSearchConfigurationOptions
 {
 	/// <summary>
-	/// Gets the URL of the OpenSearch cluster.
+	/// Gets or sets the URL of the OpenSearch cluster.
 	/// </summary>
 	/// <value>
 	/// A <see cref="Uri" /> representing the base URL of the OpenSearch cluster. This property is required when using single-node configuration.
 	/// </value>
-	public Uri? Url { get; init; }
+	public Uri? Url { get; set; }
 
 	/// <summary>
-	/// Gets the collection of URLs for multi-node cluster configuration.
+	/// Gets or sets the collection of URLs for multi-node cluster configuration.
 	/// </summary>
 	/// <value>
 	/// A collection of <see cref="Uri" /> representing the URLs of the OpenSearch cluster nodes. Used for cluster configuration with
 	/// connection pooling.
 	/// </value>
-	public IEnumerable<Uri>? Urls { get; init; }
+	public IEnumerable<Uri>? Urls { get; set; }
 }

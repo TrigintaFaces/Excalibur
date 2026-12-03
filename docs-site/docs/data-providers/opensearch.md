@@ -231,6 +231,10 @@ services.AddSingleton<OpenSearchDeadLetterHandler>();
 
 ### Tenant Sharding
 
+This registers the per-tenant projection-store resolver. Sharding does not yet replace `IProjectionStore<T>`
+with a routing store that consumes it, so the resolver alone routes nothing; see
+[Tenant Data Sharding](../event-sourcing/tenant-sharding.md#which-stores-route-by-shard).
+
 ```csharp
 services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 {
@@ -251,7 +255,11 @@ services.AddOpenSearchPersistence(opts =>
 ### Host Extensions
 
 Verify cluster connectivity at startup. The call pings the cluster and throws
-`InvalidOperationException` if it is unreachable.
+`InvalidOperationException` if it is unreachable. It pings the client your stores use: an
+`IOpenSearchClient` or `OpenSearchClient` you registered, and otherwise the client each registered
+projection store builds from its own options, so a host that registered only
+`AddOpenSearchProjections(...)` is checked against the nodes those projections are configured with.
+A host with no OpenSearch client at all also gets an `InvalidOperationException`, saying so.
 
 ```csharp
 var host = builder.Build();

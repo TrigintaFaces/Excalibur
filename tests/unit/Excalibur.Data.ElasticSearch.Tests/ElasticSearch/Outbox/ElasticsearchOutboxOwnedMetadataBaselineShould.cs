@@ -15,18 +15,6 @@ namespace Excalibur.Data.Tests.ElasticSearch.Outbox;
 public sealed class ElasticsearchOutboxOwnedMetadataBaselineShould
 {
     [Fact]
-    public void RefuseUnregisteredSourceTypesOnFrameworkOwnedClient()
-    {
-        var services = new ServiceCollection();
-        var builder = A.Fake<IOutboxBuilder>();
-        A.CallTo(() => builder.Services).Returns(services);
-        builder.UseElasticSearch(es => es.NodeUri(new Uri("http://localhost:9200")));
-        using var provider = services.BuildServiceProvider();
-        var serializer = provider.GetRequiredService<ElasticsearchClient>().SourceSerializer;
-        Should.Throw<NotSupportedException>(() => serializer.SerializeToString(new UnregisteredSource { Value = "not generated" }));
-    }
-
-    [Fact]
     public void ParseActualCloudIdRatherThanTreatingItAsNodeUri()
     {
         var cloudId = "example:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("example.test$elastic-id$kibana-id"));
@@ -56,6 +44,4 @@ public sealed class ElasticsearchOutboxOwnedMetadataBaselineShould
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ElasticsearchClient>().ShouldBeSameAs(client);
     }
-
-    private sealed class UnregisteredSource { public string Value { get; init; } = string.Empty; }
 }

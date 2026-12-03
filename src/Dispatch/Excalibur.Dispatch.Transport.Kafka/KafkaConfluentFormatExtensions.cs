@@ -51,6 +51,8 @@ public static class KafkaConfluentFormatExtensions
 	/// });
 	/// </code>
 	/// </example>
+	[RequiresUnreferencedCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
+	[RequiresDynamicCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
 	public static IServiceCollection AddConfluentFormat(
 		this IServiceCollection services,
 		Action<ConfluentSchemaRegistryOptions> configureRegistry)
@@ -103,6 +105,8 @@ public static class KafkaConfluentFormatExtensions
 	///     caching => { caching.CacheDuration = TimeSpan.FromMinutes(10); });
 	/// </code>
 	/// </example>
+	[RequiresUnreferencedCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
+	[RequiresDynamicCode(KafkaSchemaRegistryBuilderExtensions.ReflectionMessage)]
 	public static IServiceCollection AddConfluentFormat(
 		this IServiceCollection services,
 		Action<ConfluentSchemaRegistryOptions> configureRegistry,

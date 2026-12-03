@@ -149,7 +149,7 @@ public sealed class InboxProcessorBackoffShould
 				MaxAttempts = 5,
 			}),
 			store,
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			new DispatchJsonSerializer(),
 			NullLogger<InboxProcessor>.Instance,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance,

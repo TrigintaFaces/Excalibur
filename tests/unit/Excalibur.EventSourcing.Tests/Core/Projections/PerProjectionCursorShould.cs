@@ -184,8 +184,8 @@ public sealed class PerProjectionCursorShould
 			A.CallTo(() => _query.GetHeadPositionAsync(A<CancellationToken>._)).ReturnsLazily(() => (long)_stored.Count);
 			A.CallTo(() => _query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
 				.ReturnsLazily((GlobalStreamPosition p, int n, CancellationToken _) =>
-					ValueTask.FromResult<IReadOnlyList<StoredEvent>>(
-						_stored.Where(e => e.GlobalPosition > p.Position).Take(n).ToArray()));
+					ValueTask.FromResult<IReadOnlyList<PositionedEvent>>((
+						_stored.Where(e => e.GlobalPosition > p.Position).Take(n).ToArray()).AtTheirPositions()));
 
 			A.CallTo(() => _serializer.ResolveType(nameof(BrokenEvent))).Returns(typeof(BrokenEvent));
 			A.CallTo(() => _serializer.ResolveType(nameof(HealthyEvent))).Returns(typeof(HealthyEvent));

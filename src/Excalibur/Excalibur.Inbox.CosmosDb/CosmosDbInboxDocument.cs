@@ -229,7 +229,15 @@ internal sealed class CosmosDbInboxDocument
 			ProcessedAt = ProcessedAt,
 			LastAttemptAt = LastAttemptAt,
 			RetryCount = RetryCount,
-			LastError = LastError
+			LastError = LastError,
+
+			// The document already carries the tenant -- it is dual-mapped at :64-66 precisely so a
+			// consumer-supplied client on the default serializer cannot change the key -- and this mapper
+			// used to discard it, so the cross-tenant sweep returned entries an operator could not
+			// attribute. Empty maps to null rather than "": the field defaults to string.Empty, so a
+			// document written before it existed has no stored tenant, and inventing one is worse than
+			// reporting none. Matches what the SQL providers answer on a schema without the column.
+			TenantId = string.IsNullOrEmpty(TenantId) ? null : TenantId
 		};
 	}
 }

@@ -34,11 +34,9 @@ dotnet add package Excalibur.EventSourcing.SqlServer
 // Recommended: Builder-integrated registration
 services.AddExcalibur(x => x.AddEventSourcing(es =>
 {
-    es.UseSqlServer(options =>
-    {
-        options.ConnectionString = connectionString;
-        options.EventStoreSchema = "events";
-    });
+    es.UseSqlServer(options => options
+        .ConnectionString(connectionString)
+        .EventStoreSchema("events"));
     es.AddRepository<OrderAggregate, Guid>(id => new OrderAggregate(id));
 }));
 
@@ -68,10 +66,73 @@ Apply fresh-install scripts 001/002 once. The receipt script is guarded; it does
 `__untenanted__` sentinel rather than `NULL`, so an untenanted event is a value rather than a missing
 one and the stream-identity constraint binds it like any other.
 
+Tenant identifiers are compared ordinally, including trailing spaces. The schemas retain the
+original `TenantId` and include its byte length in tenant-qualified keys. Queries check the
+effective tenant value's byte length and binary value: SQL Server binary collations alone still
+pad strings during equality comparisons. Keep these key columns and predicates when adapting
+the shipped schemas to custom names; do not trim tenant identifiers.
+
+Stream identity is the exact tuple of tenant, aggregate ID, and aggregate type. Aggregate IDs
+and types preserve case, accents, and trailing spaces. The event and snapshot schemas pin these
+columns to `Latin1_General_100_BIN2` and retain byte lengths in natural keys; scoped queries and
+archive scan cursors use the same identity. For example, `Order`, `order`, and `Order ` identify
+different aggregate types. Preserve the shipped collation and length columns when customizing
+schema names. Each aggregate ID and type supports up to 255 UTF-16 code units.
+
+Projection cursor maps likewise preserve the exact tenant, projection name, and stream ID.
+`Summary` and `Summary ` have separate checkpoints; resetting one leaves the other intact.
+Provision `scripts/003_CreateCursorMapSchema.sql`, retaining its binary collations and all three
+identity length columns. Projection names and stream IDs each support 256 UTF-16 code units.
+Saves are transactional; this does not impose monotonic positions or fence competing projectors.
+
 A database provisioned by an earlier prerelease has no in-place upgrade path; re-provision it from
 these scripts.
 
+## Bounded authoritative stream reads
+
+The connection-string constructor and `CreateWithOwnedPrimaryConnectionFactory` expose
+`IEventStoreStreamReader` through the selected store's `GetService`. The ordinary connection-factory
+constructor does not attest ownership and therefore does not expose this capability. Custom owned
+factories must return a fresh, closed connection to the same authoritative primary on every call;
+a writable database check cannot distinguish the primary from a writable copy.
+
+`GetHeadAsync` observes the highest committed version, including retained archive and erasure markers.
+`LoadPageAsync` accepts an explicit authorized tenant, aggregate ID/type, exclusive version cursor,
+and positive row count. SQL `TOP` bounds rows before payload materialization; returned versions form
+the next contiguous prefix. A gap, unauthorized tenant, read-only endpoint, cancellation, or storage
+failure throws. Empty pages are temporary observations. Resolve this capability through the selected
+outer store so decorators can mediate payload and authorization behavior.
+
+Each call suppresses ambient transactions and holds serializable row/range locks through materialization
+and validation. This can block behind writers, including when RCSI is enabled. The bound covers row
+count, not payload bytes or latency. Separate calls are not one snapshot and do not fence later erasure.
+Live subscriptions resolve this capability through their selected outer store and use bounded pages.
+`UseSqlServerTenantEventStore` creates owned connections to each shard's declared primary and exposes
+bounded and authoritative readers on the shard stores. Declare `SchemaName` explicitly, including
+`dbo`, and provision the shipped schema in every shard. The tenant router mediates bounded readers:
+each run retains its original tenant and outer binding; a changed binding fails subsequent reads.
+The connection string must continue to address the same authoritative primary. These checks do not
+fence migration, detect a writable copy, or prove that failover preserves acknowledged history.
+
 ## Atomic retry identities
+
+The append path records the original batch boundary, event count, and whether outbox staging
+participated in the transaction. A retry is recognized only when its complete ordered event IDs
+match that batch in the same tenant and stream. Subsets, combinations of separate appends, and
+ordinary appends presented as outbox retries are rejected. Event IDs belong to one append per
+tenant; preserve the IDs and their order when retrying. The database identity constraint and
+comparison preserve case and trailing spaces.
+Conflicting identity reuse returns `Failed` when the expected stream version still matches;
+`ConcurrencyConflict` is reserved for a lost version precondition. Neither outcome writes events
+or commits staged outbox rows.
+
+This batch witness does not compare event payloads or a changed outbox callback. Keep the original
+input and staging operation unchanged across retries. A missing recovery read after a lost commit
+acknowledgement remains an uncertain outcome; it is not evidence that the transaction rolled back.
+Payload, callback, and stream-incarnation identity remain broader operation-level concerns.
+
+Use the shipped fresh-install schema, including its batch ownership columns, for custom table
+names and test fixtures. Do not manufacture batch metadata for previously stored rows.
 
 `SqlServerOperationExecutor` protects **one nonempty event append** per operation. Supply fresh
 owned primary connections to the same database, the same schema/event-table names, and the same

@@ -45,9 +45,8 @@ public sealed class DefaultEntitlementReportProviderShould : UnitTestBase
 			.Returns(Task.FromResult<IReadOnlyList<AccessReviewCampaignSummary>>([]));
 
 		_sut = new DefaultEntitlementReportProvider(
-			_grantStore, _accessReviewStore, _sodEvaluator,
-			_orphanedDetector, _principalTypeProvider,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+			Scopes.Over(_grantStore), NullLogger<DefaultEntitlementReportProvider>.Instance,
+			_accessReviewStore, _sodEvaluator, _orphanedDetector, _principalTypeProvider);
 	}
 
 	private static GrantRecord MakeGrant(string userId, string qualifier, string? tenantId = null,
@@ -114,8 +113,7 @@ public sealed class DefaultEntitlementReportProviderShould : UnitTestBase
 	public async Task ReturnEmpty_WhenOrphanedDetectorIsMissing()
 	{
 		var sut = new DefaultEntitlementReportProvider(
-			_grantStore, null, null, null, null,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+			Scopes.Over(_grantStore), NullLogger<DefaultEntitlementReportProvider>.Instance);
 
 		var snapshot = await sut.GenerateReportAsync(
 			EntitlementReportType.OrphanedGrants, null, CancellationToken.None);
@@ -153,8 +151,7 @@ public sealed class DefaultEntitlementReportProviderShould : UnitTestBase
 	public async Task ReturnEmpty_ForSoDViolations_WhenEvaluatorIsMissing()
 	{
 		var sut = new DefaultEntitlementReportProvider(
-			_grantStore, null, null, null, null,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+			Scopes.Over(_grantStore), NullLogger<DefaultEntitlementReportProvider>.Instance);
 
 		var snapshot = await sut.GenerateReportAsync(
 			EntitlementReportType.SoDViolations, null, CancellationToken.None);
@@ -166,8 +163,7 @@ public sealed class DefaultEntitlementReportProviderShould : UnitTestBase
 	public async Task ReturnEmpty_ForUnreviewedGrants_WhenAccessReviewStoreIsMissing()
 	{
 		var sut = new DefaultEntitlementReportProvider(
-			_grantStore, null, null, null, null,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+			Scopes.Over(_grantStore), NullLogger<DefaultEntitlementReportProvider>.Instance);
 
 		var snapshot = await sut.GenerateReportAsync(
 			EntitlementReportType.UnreviewedGrants, null, CancellationToken.None);
@@ -197,8 +193,7 @@ public sealed class DefaultEntitlementReportProviderShould : UnitTestBase
 	public async Task DefaultToHuman_WhenPrincipalTypeProviderIsMissing()
 	{
 		var sut = new DefaultEntitlementReportProvider(
-			_grantStore, null, null, null, null,
-			NullLogger<DefaultEntitlementReportProvider>.Instance);
+			Scopes.Over(_grantStore), NullLogger<DefaultEntitlementReportProvider>.Instance);
 
 		A.CallTo(() => _grantStore.GetAllGrantsAsync("user-1", A<bool>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<IReadOnlyList<GrantRecord>>([MakeGrant("user-1", "Admin")]));

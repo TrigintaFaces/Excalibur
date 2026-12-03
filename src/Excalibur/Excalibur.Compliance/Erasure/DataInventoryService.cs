@@ -5,6 +5,7 @@
 
 
 using Excalibur.Compliance.Diagnostics;
+using Excalibur.Dispatch;
 
 using Microsoft.Extensions.Logging;
 
@@ -70,6 +71,22 @@ public sealed partial class DataInventoryService : IDataInventoryService
 
 		LogDataInventoryDiscoveryStarted(idType, tenantId);
 
+		// HONOUR THE TENANT THE CALLER NAMED. Neither read below takes a tenant parameter -- the registry
+		// read takes only a cancellation token and the location read only the subject id -- so each is
+		// confined by the AMBIENT term and by nothing else. Until this scope existed the argument reached
+		// only the log line above: a caller who named a tenant was answered from whatever scope happened to
+		// be in effect, and on the scheduler path that is the untenanted sentinel, so a subject-access
+		// inventory came back under-complete with no error. The requesting subject cannot detect that, which
+		// makes it the silent direction rather than a disclosure. The sibling GetDataMapAsync already
+		// forwards the tenant into its store call; this member was the one diverging from that convention.
+		//
+		// NULL MEANS USE THE AMBIENT SCOPE, AND MUST NOT OPEN ONE. BeginScope(null) SETS the ambient term
+		// to null rather than leaving it untouched, so scoping unconditionally would redirect every existing
+		// caller -- all of whom pass no tenant -- to the untenanted partition. A BLANK id is deliberately
+		// different and is passed through: TenantContextHolder documents blank as the untenanted partition,
+		// which is a term a caller may legitimately name.
+		using var namedTenantScope = tenantId is null ? null : TenantContextHolder.BeginScope(tenantId);
+
 		var locations = new List<DataLocation>();
 		var keyReferences = new List<KeyReference>();
 
@@ -101,10 +118,12 @@ public sealed partial class DataInventoryService : IDataInventoryService
 		var registrations = await _store.GetAllRegistrationsAsync(cancellationToken)
 			.ConfigureAwait(false);
 
-		// Get previously discovered locations
-		var discoveredLocations = await _queryStore.GetDiscoveredLocationsAsync(
-			dataSubjectId,
-			cancellationToken).ConfigureAwait(false);
+		// Get previously discovered locations. A HASH-typed identifier is already the form the store records
+		// under, so it is read as-is; hashing it again would look up a subject nobody recorded, and erasure
+		// -- which holds only the hash -- would then leave every discovered location's key undestroyed.
+		var discoveredLocations = idType == DataSubjectIdType.Hash
+			? await _queryStore.GetDiscoveredLocationsByHashAsync(dataSubjectId, cancellationToken).ConfigureAwait(false)
+			: await _queryStore.GetDiscoveredLocationsAsync(dataSubjectId, cancellationToken).ConfigureAwait(false);
 
 		locations.AddRange(discoveredLocations);
 

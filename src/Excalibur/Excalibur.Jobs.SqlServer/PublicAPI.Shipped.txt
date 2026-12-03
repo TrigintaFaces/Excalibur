@@ -14,8 +14,6 @@ Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.ConnectionString.get -> 
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.ConnectionString.set -> void
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.InstanceTtl.get -> System.TimeSpan
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.InstanceTtl.set -> void
-Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.LockTimeout.get -> System.TimeSpan
-Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.LockTimeout.set -> void
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.SchemaName.get -> string!
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.SchemaName.set -> void
 Excalibur.Jobs.SqlServer.SqlServerJobCoordinatorOptions.SqlServerJobCoordinatorOptions() -> void

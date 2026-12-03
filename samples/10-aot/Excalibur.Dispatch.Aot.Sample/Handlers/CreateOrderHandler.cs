@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
+using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Aot.Sample.Messages;
@@ -20,21 +21,18 @@ namespace Excalibur.Dispatch.Aot.Sample.Handlers;
 public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid>
 {
 	private readonly IDispatcher _dispatcher;
-	private readonly IServiceProvider _serviceProvider;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="CreateOrderHandler"/> class.
 	/// </summary>
 	/// <param name="dispatcher">The dispatcher for publishing events.</param>
-	/// <param name="serviceProvider">The service provider for creating contexts.</param>
-	public CreateOrderHandler(IDispatcher dispatcher, IServiceProvider serviceProvider)
+	public CreateOrderHandler(IDispatcher dispatcher)
 	{
 		_dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-		_serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
 	}
 
 	/// <inheritdoc />
-	public async Task<Guid> HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+	public async ValueTask<Guid> HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 
@@ -54,9 +52,9 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderCommand, Guid
 			OccurredAt = DateTimeOffset.UtcNow
 		};
 
-		// Dispatch event using default context (AOT-safe)
-		var context = DispatchContextInitializer.CreateDefaultContext(_serviceProvider);
-		_ = await _dispatcher.DispatchAsync(orderCreated, context, cancellationToken).ConfigureAwait(false);
+		// Dispatched without a context: the event becomes a child of the command being handled, carrying
+		// its correlation and naming it as its cause. Building a fresh context here would make it a root.
+		_ = await _dispatcher.DispatchAsync(orderCreated, context.CreateChildContext(), cancellationToken).ConfigureAwait(false);
 
 		return orderId;
 	}

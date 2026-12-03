@@ -6,6 +6,8 @@ using Excalibur.A3.Authorization.Grants;
 using Excalibur.A3.Authorization.Roles;
 using Excalibur.A3.Governance.SeparationOfDuties;
 
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Excalibur.A3.Governance;
 
 /// <summary>
@@ -19,10 +21,15 @@ namespace Excalibur.A3.Governance;
 /// expands the user's role grants to effective activities using <see cref="RolePermissionResolver"/>
 /// and checks the expanded set.
 /// </para>
+/// <para>
+/// The evaluator is a singleton and a provider's grant store is scoped, so the grant store is resolved in a scope of
+/// its own for each evaluation rather than captured: one captured store would share one connection between every
+/// concurrent caller.
+/// </para>
 /// </remarks>
 internal sealed class DefaultSoDEvaluator(
 	ISoDPolicyStore policyStore,
-	IGrantStore grantStore,
+	IServiceScopeFactory scopeFactory,
 	RolePermissionResolver? rolePermissionResolver = null) : ISoDEvaluator
 {
 	/// <inheritdoc />
@@ -38,27 +45,31 @@ internal sealed class DefaultSoDEvaluator(
 			return [];
 		}
 
-		var grants = await grantStore.GetAllGrantsAsync(userId, cancellationToken).ConfigureAwait(false);
+		var grants = await ReadGrantsAsync(userId, cancellationToken).ConfigureAwait(false);
 		if (grants.Count == 0)
 		{
 			return [];
 		}
 
-		return await EvaluatePoliciesAsync(userId, grants, additionalScope: null,
-			additionalGrantType: null, policies, cancellationToken)
+		return await EvaluatePoliciesAsync(userId, grants, proposals: [], policies, cancellationToken)
 			.ConfigureAwait(false);
 	}
 
 	/// <inheritdoc />
 	public async Task<IReadOnlyList<SoDConflict>> EvaluateHypotheticalAsync(
 		string userId,
-		string proposedScope,
-		string proposedGrantType,
+		IReadOnlyList<SoDProposedGrant> proposedGrants,
+		string? replacedGrantType,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(userId);
-		ArgumentException.ThrowIfNullOrEmpty(proposedScope);
-		ArgumentException.ThrowIfNullOrEmpty(proposedGrantType);
+		ArgumentNullException.ThrowIfNull(proposedGrants);
+		foreach (var proposal in proposedGrants)
+		{
+			ArgumentNullException.ThrowIfNull(proposal);
+			ArgumentException.ThrowIfNullOrEmpty(proposal.Scope);
+			ArgumentException.ThrowIfNullOrEmpty(proposal.GrantType);
+		}
 
 		var policies = await policyStore.GetAllPoliciesAsync(cancellationToken).ConfigureAwait(false);
 		if (policies.Count == 0)
@@ -66,10 +77,14 @@ internal sealed class DefaultSoDEvaluator(
 			return [];
 		}
 
-		var grants = await grantStore.GetAllGrantsAsync(userId, cancellationToken).ConfigureAwait(false);
+		var grants = await ReadGrantsAsync(userId, cancellationToken).ConfigureAwait(false);
+		if (replacedGrantType is not null)
+		{
+			// The write that follows removes these, so they cannot take part in a conflict it creates.
+			grants = [.. grants.Where(g => !string.Equals(g.GrantType, replacedGrantType, StringComparison.Ordinal))];
+		}
 
-		return await EvaluatePoliciesAsync(userId, grants, additionalScope: proposedScope,
-			additionalGrantType: proposedGrantType, policies, cancellationToken)
+		return await EvaluatePoliciesAsync(userId, grants, proposedGrants, policies, cancellationToken)
 			.ConfigureAwait(false);
 	}
 
@@ -80,11 +95,25 @@ internal sealed class DefaultSoDEvaluator(
 		return null;
 	}
 
+	private async Task<IReadOnlyList<Excalibur.A3.Authorization.Grant>> ReadGrantsAsync(string userId, CancellationToken cancellationToken)
+	{
+		var scope = scopeFactory.CreateAsyncScope();
+		await using (scope.ConfigureAwait(false))
+		{
+			return await scope.ServiceProvider.GetRequiredService<IGrantStore>()
+				.GetAllGrantsAsync(userId, cancellationToken).ConfigureAwait(false);
+		}
+	}
+
 	private async Task<IReadOnlyList<SoDConflict>> EvaluatePoliciesAsync(
 		string userId,
 		IReadOnlyList<Excalibur.A3.Authorization.Grant> grants,
-		string? additionalScope,
-		string? additionalGrantType,
+
+		// The proposed grants, all added to the user's sets before any policy is evaluated, so two proposals
+		// that conflict only with each other are found. Empty on the current-state path. Each carries the
+		// tenant a PROPOSED role is to be expanded in, or null, whose absence selects the documented
+		// union-over-the-user's-tenants fallback.
+		IReadOnlyList<SoDProposedGrant> proposals,
 		IReadOnlyList<SoDPolicy> policies,
 		CancellationToken cancellationToken)
 	{
@@ -112,15 +141,22 @@ internal sealed class DefaultSoDEvaluator(
 					}
 				}
 			}
-			else if (string.Equals(grant.GrantType, GrantType.Activity, StringComparison.Ordinal))
+			else if (string.Equals(grant.GrantType, GrantType.Activity, StringComparison.Ordinal)
+				|| string.Equals(grant.GrantType, GrantType.ActivityGroup, StringComparison.Ordinal))
 			{
+				// An activity-group grant counts toward the activity set exactly as a proposed one does below, so a
+				// grant synchronised earlier is a side of a pair the next proposal can complete.
 				userActivities.Add(grant.Qualifier);
 			}
 		}
 
-		// Add hypothetical scope if provided, using the grant type for targeted placement
-		if (additionalScope is not null)
+		// Add every hypothetical scope, using the grant type for targeted placement
+		foreach (var proposal in proposals)
 		{
+			var additionalScope = proposal.Scope;
+			var additionalGrantType = proposal.GrantType;
+			var proposedTenantId = proposal.TenantId;
+
 			if (string.Equals(additionalGrantType, GrantType.Role, StringComparison.Ordinal))
 			{
 				userRoles.Add(additionalScope);
@@ -139,10 +175,35 @@ internal sealed class DefaultSoDEvaluator(
 				// Activity-scoped conflicts for hypothetical Role grants entirely.
 				if (rolePermissionResolver is not null)
 				{
-					var proposalTenants = grants
-						.Select(g => g.TenantId)
-						.Distinct(StringComparer.Ordinal)
-						.ToArray();
+					// THE TENANT THE CALLER NAMED, when they named one. A role name identifies one role
+					// WITHIN a tenant, so an explicit tenant makes this expansion EXACT rather than an
+					// over-approximation, and it is the only thing that works on a FIRST grant: the union
+					// below derives its tenants from grants the user already holds, so a user with none
+					// produced zero tenants, this loop ran zero times, the activity set stayed empty, and a
+					// role expanding to both sides of a separation pair was reported as no conflict at all.
+					var proposalTenants = proposedTenantId is not null
+						? new[] { proposedTenantId }
+						: grants
+							.Select(g => g.TenantId)
+							.Distinct(StringComparer.Ordinal)
+							.ToArray();
+
+					// DECLINE RATHER THAN AFFIRM. No tenant was named and the user holds no grants, so there
+					// is no tenant in which to resolve this role's activities and the Activity-scoped policies
+					// cannot be evaluated. The only other thing available to return is an empty conflict list,
+					// which this contract DEFINES as "no conflicts" -- so returning it would affirm safety on a
+					// control that never ran, to a caller who is about to approve access, on the first grant to
+					// a brand-new subject. "No conflicts found" and "I could not evaluate" are different claims
+					// and only one of them is safe to act on.
+					if (proposalTenants.Length == 0)
+					{
+						throw new InvalidOperationException(
+							$"Separation-of-duties evaluation of the proposed role '{additionalScope}' for user "
+							+ $"'{userId}' cannot be performed: no tenant was supplied and the user holds no grants "
+							+ "to derive one from, so the role has no tenant in which to resolve its activities. "
+							+ "Supply the proposed grant's tenant. This refuses rather than returning an empty "
+							+ "conflict list, which would report the proposal as safe without having evaluated it.");
+					}
 
 					foreach (var proposalTenantId in proposalTenants)
 					{

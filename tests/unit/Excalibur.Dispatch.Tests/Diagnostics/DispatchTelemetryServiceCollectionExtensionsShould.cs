@@ -115,28 +115,6 @@ public sealed class DispatchTelemetryServiceCollectionExtensionsShould
 	}
 
 	[Fact]
-	public void AddDispatchTelemetryForProduction_RegistersProvider()
-	{
-		var services = new ServiceCollection();
-		var result = services.AddDispatchTelemetryForProduction();
-
-		result.ShouldBeSameAs(services);
-		services.ShouldContain(sd =>
-			sd.ServiceType == typeof(IDispatchTelemetryProvider));
-	}
-
-	[Fact]
-	public void AddDispatchTelemetryForDevelopment_RegistersProvider()
-	{
-		var services = new ServiceCollection();
-		var result = services.AddDispatchTelemetryForDevelopment();
-
-		result.ShouldBeSameAs(services);
-		services.ShouldContain(sd =>
-			sd.ServiceType == typeof(IDispatchTelemetryProvider));
-	}
-
-	[Fact]
 	public void AddDispatchTelemetryForThroughput_RegistersProvider()
 	{
 		var services = new ServiceCollection();

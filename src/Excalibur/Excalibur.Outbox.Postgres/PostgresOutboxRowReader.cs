@@ -32,5 +32,6 @@ internal static class PostgresOutboxRowReader
 		LastError = StaticDbValue.String(reader, 17),
 		DispatcherId = StaticDbValue.String(reader, 18),
 		DispatcherTimeout = StaticDbValue.DateTimeOffset(reader, 19),
+		DeliveryCount = StaticDbValue.Int32(reader, 20),
 	};
 }

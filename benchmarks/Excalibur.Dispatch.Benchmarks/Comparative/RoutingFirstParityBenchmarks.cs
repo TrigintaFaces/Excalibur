@@ -683,18 +683,18 @@ public sealed class RoutingFirstEvent : IDispatchEvent
 
 public sealed class RoutingFirstCommandHandler : IActionHandler<RoutingFirstCommand>
 {
-	public Task HandleAsync(RoutingFirstCommand message, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(RoutingFirstCommand message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = message.Value * 2;
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
 public sealed class RoutingFirstQueryHandler : IActionHandler<RoutingFirstQuery, int>
 {
-	public Task<int> HandleAsync(RoutingFirstQuery message, CancellationToken cancellationToken)
+	public ValueTask<int> HandleAsync(RoutingFirstQuery message, IMessageContext context, CancellationToken cancellationToken)
 	{
-		return Task.FromResult(message.Value * 2);
+		return ValueTask.FromResult(message.Value * 2);
 	}
 }
 
@@ -734,34 +734,37 @@ internal sealed class ProviderParityMessageBus(string providerName) : IMessageBu
 
 	public int PublishedCount => _publishedCount;
 
-	public Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
 		StampProviderMetadata(context);
 		ApplyScenarioWorkload(context);
 		_ = Interlocked.Increment(ref _publishedCount);
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
 		StampProviderMetadata(context);
 		ApplyScenarioWorkload(context);
 		_ = Interlocked.Increment(ref _publishedCount);
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
-	public Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
 		StampProviderMetadata(context);
 		ApplyScenarioWorkload(context);
 		_ = Interlocked.Increment(ref _publishedCount);
-		return Task.CompletedTask;
+		await Task.CompletedTask.ConfigureAwait(false);
+		return MessageResult.Success();
 	}
 
 	private void ApplyScenarioWorkload(IMessageContext context)

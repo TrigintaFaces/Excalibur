@@ -102,7 +102,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 			AppendOutcome.Failed => AppendResult.CreateFailure("definite rejection"),
 			_ => AppendResult.CreateUnknown("unconfirmed commit"),
 		};
-		A.CallTo(() => _innerStore.AppendAsync("outcome", "Order", A<IEnumerable<IDomainEvent>>._, -1L, A<CancellationToken>._))
+		A.CallTo(() => _innerStore.AppendAsync("outcome", "Order", A<IEnumerable<EventData>>._, -1L, A<CancellationToken>._))
 			.ReturnsLazily(() => new ValueTask<AppendResult>(returned));
 
 		var observed = await _sut.AppendAsync("outcome", "Order", [], -1, CancellationToken.None);
@@ -306,7 +306,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task DelegateAppendAsyncToInnerStore()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		var expectedResult = AppendResult.CreateSuccess(2, 100, 100);
 		A.CallTo(() => _innerStore.AppendAsync("agg-3", "Order", events, 1L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(expectedResult));
@@ -321,7 +321,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task RecordSuccessMetrics_WhenAppendAsyncSucceeds()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		A.CallTo(() => _innerStore.AppendAsync("agg-3", "Order", events, 1L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(AppendResult.CreateSuccess(2, 100, 100)));
 
@@ -343,7 +343,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task CreateActivity_WithExpectedVersionTag_WhenAppendAsyncIsCalled()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		A.CallTo(() => _innerStore.AppendAsync("agg-3", "Order", events, 5L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(AppendResult.CreateSuccess(6, 200, 200)));
 
@@ -360,7 +360,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task RecordFailureMetrics_WhenAppendAsyncThrows()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		A.CallTo(() => _innerStore.AppendAsync("agg-3", "Order", events, 1L, A<CancellationToken>._))
 			.ThrowsAsync(new InvalidOperationException("Concurrency failure"));
 
@@ -376,7 +376,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task SetActivityErrorStatus_WhenAppendAsyncThrows()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		var exception = new InvalidOperationException("Append failed");
 		A.CallTo(() => _innerStore.AppendAsync("agg-3", "Order", events, 1L, A<CancellationToken>._))
 			.ThrowsAsync(exception);
@@ -399,7 +399,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	{
 		A.CallTo(() => _innerStore.LoadAsync("agg-1", "Order", A<CancellationToken>._))
 			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(CreateStoredEvents(0)));
-		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", A<IEnumerable<IDomainEvent>>._, 0L, A<CancellationToken>._))
+		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", A<IEnumerable<EventData>>._, 0L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(AppendResult.CreateSuccess(1, 1, 1)));
 
 		await _sut.LoadAsync("agg-1", "Order", CancellationToken.None);
@@ -478,7 +478,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	[Fact]
 	public async Task PropagateException_WhenAppendAsyncThrows()
 	{
-		var events = new List<IDomainEvent> { A.Fake<IDomainEvent>() };
+		var events = new List<Excalibur.EventSourcing.EventData> { new Excalibur.EventSourcing.EventData("evt-1", "Test.Event", DateTimeOffset.UnixEpoch, Array.Empty<byte>(), null) };
 		var expectedException = new InvalidOperationException("Append exception");
 		A.CallTo(() => _innerStore.AppendAsync("agg-1", "Order", events, 0L, A<CancellationToken>._))
 			.ThrowsAsync(expectedException);

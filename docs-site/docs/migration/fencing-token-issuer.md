@@ -59,6 +59,8 @@ public static class FencingIssuance
 }
 ```
 
+An issuer also implements `AdvanceTokenAsync(resourceId, floor, cancellationToken)`. The outbox leader gate calls it, through the election, when a fenced store refuses a tenure because the store's recorded high-water is ahead of the counter: it raises the counter so the next acquisition mints above that mark in one relinquish. It must never lower the counter. An issuer that cannot raise its counter returns `false`; leadership then converges one tenure per refusal.
+
 Change the dependency of code that mints (including calls to `FencingTokenMinting.MintWithRetryAsync`) from `IFencingTokenProvider` to `IFencingTokenIssuer`. Register the real issuing implementation through the existing fencing extension family:
 
 ```csharp

@@ -173,8 +173,8 @@ pre/post processing and exception handling map naturally onto middleware stages.
 |---------|---------|-------------------|
 | **Core Focus** | Simple mediator pattern | Messaging framework with optional event sourcing and DDD capabilities |
 | **Request/Response** | `IRequest<T>` / `IRequestHandler<T>` | `IDispatchAction<T>` / `IActionHandler<T, R>` |
-| **Notifications** | `INotification` / `INotificationHandler` | `IDomainEvent` / `IEventHandler` |
-| **Pipeline Behaviors** | `IPipelineBehavior<TRequest, TResponse>` | `IDispatchMiddleware` |
+| **Notifications** | `INotification` / `INotificationHandler` | `IDispatchEvent` / `IEventHandler` (use `IDomainEvent`, which extends it, when the event is persisted by an event store) |
+| **Pipeline Behaviors** | `IPipelineBehavior<TRequest, TResponse>` | `IDispatchMiddleware` (any message), or `IDispatchBehavior<TMessage, TResponse>` for one action with the typed response ([dispatch behaviors](../pipeline/dispatch-behaviors.md)) |
 | **Event Sourcing** | Not included | Built-in with `IEventStore`, `AggregateRoot` |
 | **Outbox Pattern** | Not included | Built-in with `IOutboxStore`, `IOutboxProcessor` |
 | **Metadata** | Limited | Rich metadata with `IMessageContext` |
@@ -220,11 +220,12 @@ public record CreateOrderCommand(string CustomerId, List<OrderItem> Items)
     : IDispatchAction<CreateOrderResult>;
 
 // Handler
-public class CreateOrderCommandHandler
+public sealed class CreateOrderCommandHandler
     : IActionHandler<CreateOrderCommand, CreateOrderResult>
 {
-    public async Task<CreateOrderResult> HandleAsync(
+    public async ValueTask<CreateOrderResult> HandleAsync(
         CreateOrderCommand command,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Create order
@@ -244,6 +245,7 @@ var result = await _dispatcher.DispatchAsync(
 - `IRequest<T>` → `IDispatchAction<T>` (clearer intent)
 - `IRequestHandler<T, R>` → `IActionHandler<T, R>`
 - `Handle()` → `HandleAsync()` (explicit async)
+- `Task<T>` → `ValueTask<T>` (a synchronous handler allocates nothing)
 - `Send()` → `DispatchAsync()` (consistent async naming)
 
 ### Notification Pattern
@@ -285,11 +287,12 @@ public record OrderCreatedEvent(
 }
 
 // Handler
-public class OrderCreatedEmailHandler
+public sealed class OrderCreatedEmailHandler
     : IEventHandler<OrderCreatedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderCreatedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Send email
@@ -303,7 +306,7 @@ await _dispatcher.DispatchAsync(
 ```
 
 **Key Changes:**
-- `INotification` → `IDomainEvent` (richer interface with metadata)
+- `INotification` → `IDomainEvent` here, because this event is persisted; a notification that is only handled in process can implement the lighter `IDispatchEvent`, which `IDomainEvent` extends
 - `INotificationHandler<T>` → `IEventHandler<T>`
 - Events include: `EventId`, `OccurredAt`, `Metadata`, `CorrelationId`, `CausationId` (aggregate id and stream version are owned by the event store, not the event)
 - Every event declares its stable name with `[MessageName]` — see [stable message names](../event-sourcing/domain-events.md#stable-message-names)
@@ -403,7 +406,7 @@ Wrap MediatR handlers in Dispatch handlers:
 
 ```csharp
 // Adapter for MediatR requests
-public class MediatRCommandAdapter<TCommand, TResponse>
+public sealed class MediatRCommandAdapter<TCommand, TResponse>
     : IActionHandler<TCommand, TResponse>
     where TCommand : IDispatchAction<TResponse>, IRequest<TResponse>
 {
@@ -414,8 +417,9 @@ public class MediatRCommandAdapter<TCommand, TResponse>
         _mediator = mediator;
     }
 
-    public async Task<TResponse> HandleAsync(
+    public async ValueTask<TResponse> HandleAsync(
         TCommand command,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Delegate to MediatR
@@ -493,10 +497,11 @@ public class PlaceOrderHandler : IRequestHandler<PlaceOrderCommand, PlaceOrderRe
 
 **After:**
 ```csharp
-public class PlaceOrderCommandHandler : IActionHandler<PlaceOrderCommand, PlaceOrderResult>
+public sealed class PlaceOrderCommandHandler : IActionHandler<PlaceOrderCommand, PlaceOrderResult>
 {
-    public async Task<PlaceOrderResult> HandleAsync(
+    public async ValueTask<PlaceOrderResult> HandleAsync(
         PlaceOrderCommand command,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Implementation (same code)
@@ -536,10 +541,11 @@ public record OrderPlacedEvent(string OrderId) : IDomainEvent
     public IDictionary<string, object>? Metadata { get; init; }
 }
 
-public class OrderPlacedEventHandler : IEventHandler<OrderPlacedEvent>
+public sealed class OrderPlacedEventHandler : IEventHandler<OrderPlacedEvent>
 {
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         OrderPlacedEvent @event,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Implementation (same code)
@@ -652,6 +658,7 @@ Dispatch includes built-in event sourcing support:
 
 ```csharp
 // Aggregate Root
+[MessageName("Order")]
 public class Order : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -682,12 +689,13 @@ public class Order : AggregateRoot
 }
 
 // Repository
-public class OrderCommandHandler : IActionHandler<CreateOrderCommand, CreateOrderResult>
+public sealed class OrderCommandHandler : IActionHandler<CreateOrderCommand, CreateOrderResult>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task<CreateOrderResult> HandleAsync(
+    public async ValueTask<CreateOrderResult> HandleAsync(
         CreateOrderCommand command,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = Order.Create(
@@ -723,12 +731,13 @@ builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 }));
 
 // Events are automatically stored in outbox
-public class OrderCommandHandler : IActionHandler<CreateOrderCommand>
+public sealed class OrderCommandHandler : IActionHandler<CreateOrderCommand>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
-    public async Task HandleAsync(
+    public async ValueTask HandleAsync(
         CreateOrderCommand command,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var order = Order.Create(command.OrderId, command.CustomerId);
@@ -884,12 +893,12 @@ public class MyHandler : IRequestHandler<MyRequest>
 **Solution:**
 ```csharp
 // Dispatch is async-only
-public class MyCommandHandler : IActionHandler<MyCommand>
+public sealed class MyCommandHandler : IActionHandler<MyCommand>
 {
-    public Task HandleAsync(MyCommand command, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(MyCommand command, IMessageContext context, CancellationToken cancellationToken)
     {
         // Convert to async
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -902,6 +911,7 @@ public class MyCommandHandler : IActionHandler<MyCommand>
 
 ```csharp
 // Events applied in order
+[MessageName("Order")]
 public class Order : AggregateRoot
 {
     protected override bool ApplyEventInternal(IDomainEvent @event)
@@ -1001,6 +1011,7 @@ semantics described above, and event-sourcing and outbox integration in the same
 - [ ] Migrate commands: `IRequest<T>` → `IDispatchAction<T>`
 - [ ] Migrate handlers: `IRequestHandler` → `IActionHandler`
 - [ ] Update method names: `Handle()` → `HandleAsync()`
+- [ ] Update return types: `Task` → `ValueTask`, `Task<T>` → `ValueTask<T>`
 - [ ] Migrate events: `INotification` → `IDomainEvent`
 - [ ] Migrate event handlers: `INotificationHandler` → `IEventHandler`
 - [ ] Migrate pipeline behaviors (non-generic interface)

@@ -80,6 +80,7 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 
 	// The reconnect bound for the current StartAsync call; touched only by that call's consume loop.
 	private CdcTransientFailureBackoff? _backoff;
+	private readonly CdcOptions? _recovery;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="DynamoDbCdcProcessor"/> class.
@@ -104,6 +105,11 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 	/// <param name="healthState">
 	/// Where consecutive reconnect failures are reported for the CDC health check, when one is registered.
 	/// </param>
+	/// <param name="cdcOptions">
+	/// The shared CDC options whose <see cref="CdcOptions.RecoveryStrategy"/> decides what happens when a
+	/// shard's saved position has been trimmed from the stream. When omitted, a trimmed position stops the
+	/// processor, as <see cref="StalePositionRecoveryStrategy.Throw"/> does.
+	/// </param>
 	public DynamoDbCdcProcessor(
 		IAmazonDynamoDB dynamoClient,
 		IAmazonDynamoDBStreams streamsClient,
@@ -113,10 +119,12 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 		IOptions<CdcFatalErrorOptions<DynamoDbDataChangeEvent>>? fatalErrorOptions = null,
 		IMessageFailureClassifier? failureClassifier = null,
 		TimeProvider? timeProvider = null,
-		CdcHealthState? healthState = null)
+		CdcHealthState? healthState = null,
+		IOptions<CdcOptions>? cdcOptions = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 
+		_recovery = cdcOptions?.Value;
 		_dynamoClient = dynamoClient ?? throw new ArgumentNullException(nameof(dynamoClient));
 		_streamsClient = streamsClient ?? throw new ArgumentNullException(nameof(streamsClient));
 		_stateStore = stateStore ?? throw new ArgumentNullException(nameof(stateStore));
@@ -339,11 +347,12 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 				}
 			}
 
-			// Load saved position or use start position
+			// The saved checkpoint wins; StartPosition says only where a consumer with no checkpoint begins.
+			// Preferring it on every start discarded the checkpoint and re-read the shards from TRIM_HORIZON.
 			var savedPosition = await _stateStore.GetPositionAsync(_options.ProcessorName, cancellationToken)
 				.ConfigureAwait(false);
 
-			var currentPosition = _options.StartPosition ?? savedPosition ?? DynamoDbCdcPosition.Beginning(streamArn);
+			var currentPosition = savedPosition ?? _options.StartPosition ?? DynamoDbCdcPosition.Beginning(streamArn);
 
 			// Start-from-now is honoured ONLY here, on a genuinely fresh start, and never again. The two
 			// questions "where does a new deployment begin?" and "where does a resumed consumer pick up an
@@ -532,13 +541,65 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 				: ShardIteratorType.TRIM_HORIZON;
 		}
 
-		var response = await _streamsClient.GetShardIteratorAsync(iteratorRequest, cancellationToken)
-			.ConfigureAwait(false);
+		GetShardIteratorResponse response;
+		try
+		{
+			response = await _streamsClient.GetShardIteratorAsync(iteratorRequest, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch (Exception ex) when (iteratorRequest.ShardIteratorType == ShardIteratorType.AFTER_SEQUENCE_NUMBER
+			&& DynamoDbStalePositionDetector.GetStalePositionExceptionType(ex) == "TrimmedDataAccessException")
+		{
+			// The saved sequence number is older than the stream's trim horizon: the records after it that
+			// this consumer never saw are gone. The configured strategy decides where the shard resumes.
+			var fallback = await ResolveTrimmedPositionAsync(ex, shard.ShardId, iteratorRequest.SequenceNumber, cancellationToken)
+				.ConfigureAwait(false);
+			iteratorRequest.ShardIteratorType = fallback;
+			iteratorRequest.SequenceNumber = null;
+			response = await _streamsClient.GetShardIteratorAsync(iteratorRequest, cancellationToken)
+				.ConfigureAwait(false);
+		}
 
 		if (!string.IsNullOrEmpty(response.ShardIterator))
 		{
 			_shardIterators[shard.ShardId] = response.ShardIterator;
 		}
+	}
+
+	/// <summary>
+	/// Applies <see cref="CdcOptions.RecoveryStrategy"/> to a shard whose saved position was trimmed.
+	/// </summary>
+	/// <returns>The iterator type the shard reopens at.</returns>
+	private async Task<ShardIteratorType> ResolveTrimmedPositionAsync(
+		Exception trimmed,
+		string shardId,
+		string? sequenceNumber,
+		CancellationToken cancellationToken)
+	{
+		var strategy = _recovery?.RecoveryStrategy ?? StalePositionRecoveryStrategy.Throw;
+		if (strategy == StalePositionRecoveryStrategy.Throw)
+		{
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(trimmed).Throw();
+		}
+
+		var fallback = strategy == StalePositionRecoveryStrategy.FallbackToLatest
+			? ShardIteratorType.LATEST
+			: ShardIteratorType.TRIM_HORIZON;
+
+		if (strategy == StalePositionRecoveryStrategy.InvokeCallback && _recovery!.OnPositionReset is { } onReset)
+		{
+			var args = DynamoDbStalePositionDetector.CreateEventArgs(
+				trimmed,
+				_options.ProcessorName,
+				streamArn: _streamArn,
+				tableName: _options.TableName,
+				shardId: shardId,
+				sequenceNumber: sequenceNumber);
+			await onReset(args, cancellationToken).ConfigureAwait(false);
+		}
+
+		LogStalePositionRecovered(shardId, strategy.ToString(), fallback.Value);
+		return fallback;
 	}
 
 	private async Task<int> ProcessBatchInternalAsync(
@@ -667,6 +728,14 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 				LogIteratorExpired(shardId);
 				// Remove and let next discovery refresh it
 				shardsToRemove.Add(shardId);
+			}
+			catch (TrimmedDataAccessException)
+			{
+				// The iterator points at records the stream no longer holds. Drop it: re-opening the shard
+				// from its saved position meets the same trim horizon and applies the recovery strategy.
+				LogIteratorExpired(shardId);
+				shardsToRemove.Add(shardId);
+				_lastShardDiscovery = DateTimeOffset.MinValue;
 			}
 		}
 
@@ -806,6 +875,10 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 	[LoggerMessage(DataDynamoDbEventId.CdcPrefixConfirmFailedAfterHandlerError, LogLevel.Warning,
 		"Durable prefix-confirm failed after a handler error on shard '{ShardId}'; the original handler exception is preserved and propagated.")]
 	private partial void LogPrefixConfirmFailedAfterHandlerError(string shardId, Exception exception);
+
+	[LoggerMessage(DataDynamoDbEventId.CdcStalePositionRecovered, LogLevel.Warning,
+		"Saved position for shard '{ShardId}' was trimmed from the stream; recovery strategy {Strategy} reopened it at {IteratorType}. Records between the saved position and the trim horizon were not delivered.")]
+	private partial void LogStalePositionRecovered(string shardId, string strategy, string iteratorType);
 
 	[LoggerMessage(DataDynamoDbEventId.CdcFatalError, LogLevel.Critical,
 		"Fatal (non-retryable) error in DynamoDB CDC processor — stopping; the failure is surfaced to the configured handler or rethrown (no silent reconnect)")]

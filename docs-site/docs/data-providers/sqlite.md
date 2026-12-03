@@ -44,7 +44,7 @@ That registers `IEventStore` and `ISnapshotStore`. The `Events` and `Snapshots` 
 
 | Method | What It Registers | Key Options |
 |--------|-------------------|-------------|
-| `es.UseSqlite(Action<SqliteEventSourcingOptions>)` | `IEventStore` + `ISnapshotStore` | `ConnectionString`, `EventStoreTable`, `SnapshotStoreTable`, `EventTypeInfoResolver` |
+| `es.UseSqlite(Action<SqliteEventSourcingOptions>)` | `IEventStore` + `ISnapshotStore` | `ConnectionString`, `EventStoreTable`, `SnapshotStoreTable` |
 | `es.UseSqlite(IConfiguration)` | `IEventStore` + `ISnapshotStore` | Binds the same options from a configuration section |
 
 ### Options
@@ -54,33 +54,32 @@ That registers `IEventStore` and `ISnapshotStore`. The `Events` and `Snapshots` 
 | `ConnectionString` | *(required)* | e.g. `Data Source=events.db`, or `Data Source=:memory:` for a database that lives only as long as the connection |
 | `EventStoreTable` | `Events` | Event table name |
 | `SnapshotStoreTable` | `Snapshots` | Snapshot table name |
-| `EventTypeInfoResolver` | `null` | A source-generated JSON resolver, required under native AOT (see below) |
 
 The event store writes each event's declared `[MessageName]` -- not its CLR type name -- to the `EventType` column, and resolves that name back to a CLR type through the registered event-type registry on read. See [Stable Message Names](../event-sourcing/domain-events.md#stable-message-names).
 
 ## Native AOT
 
-Domain events are your types, so the framework cannot source-generate their serialization. With no resolver configured the store serializes them by reflection, which is fine under the JIT. A native-AOT application published with reflection-based serialization disabled has no such fallback, and the first append fails.
+Domain events are your types, so the framework cannot source-generate their serialization. The store does not serialize them at all: events reach it already serialized, encoded above the store by the host's event serializer. With no source-generated context registered that serializer uses reflection, which is fine under the JIT. A native-AOT application published with reflection-based serialization disabled has no such fallback.
 
-Supply a resolver covering your event types and the runtime types of any values you put in `IDomainEvent.Metadata`:
+Register a context covering your event types and the runtime types of any values you put in `IDomainEvent.Metadata`:
 
 ```csharp
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UseStringEnumConverter = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(OrderPlaced))]
 [JsonSerializable(typeof(OrderShipped))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int))]
 internal sealed partial class EventContext : JsonSerializerContext;
 
-es.UseSqlite(options =>
-{
-    options.ConnectionString = "Data Source=events.db";
-    options.EventTypeInfoResolver = EventContext.Default;
-});
+services.AddAotEventSerializer(EventContext.Default);
+
+es.UseSqlite(options => options.ConnectionString = "Data Source=events.db");
 ```
 
 Declare each closed metadata value type you actually store. Declaring `Dictionary<string, object>` as a shortcut compiles and then throws on the values it was meant to cover.
 
-The stored bytes do not change with this setting — the resolver supplies type metadata only — so events written with and without one are interchangeable.
+The stored bytes do not change with this setting — the context supplies type metadata only — so events written with and without one are interchangeable.
 
 ## Schema
 
@@ -97,6 +96,10 @@ CREATE TABLE IF NOT EXISTS [Events] (
     -- inside the appending transaction, so an aborted append burns no position. AUTOINCREMENT
     -- prevented rowid REUSE but never addressed an aborted append, which still consumed its value.
     GlobalPosition INTEGER PRIMARY KEY,
+    -- NULL denotes historical rows with no proven append boundary. New appends stamp all three.
+    BatchFirstPosition INTEGER,
+    BatchEventCount INTEGER,
+    AppendKind INTEGER,
     EventId TEXT NOT NULL,
     AggregateId TEXT NOT NULL,
     AggregateType TEXT NOT NULL,

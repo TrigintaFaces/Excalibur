@@ -65,10 +65,12 @@ namespace Excalibur.Compliance;
 /// reappears in full.
 /// </para>
 /// <para>
-/// <b>ROWS ARE INSERT-ONLY AND PERMANENT.</b> There is no update and no delete. Nothing may remove a row — no
-/// sweep, no expiry, no administrative reset, and least of all the erasure of the subject it names: a handle that
-/// has been destroyed keeps its row, because a later erasure of the same subject must still learn that the handle
-/// existed.
+/// <b>ROWS ARE PERMANENT.</b> There is no delete. Nothing may remove a row — no sweep, no expiry, no
+/// administrative reset, and least of all the erasure of the subject it names: a handle that has been destroyed
+/// keeps its row, because a later erasure of the same subject must still learn that the handle existed. A row's
+/// owner, subject and handle never change. Its state does: pending, then confirmed or abandoned, and an
+/// abandoned row becomes pending again when a later writer records the intent. (This paragraph used to say
+/// rows were insert-only with no update. That stopped being true when a pending row gained a way to end.)
 /// </para>
 /// <para>
 /// <b>Keyed by the handle, carrying NO generation and NO obligation class.</b> Existence is a per-handle fact;
@@ -189,48 +191,75 @@ public interface IKeyMintLedger
 	/// <para>
 	/// A failure to write is thrown, never swallowed. See the fail-closed obligation on the interface.
 	/// </para>
+	/// <para>
+	/// <b>ONE ATOMIC STEP: the seal test, the epoch read and the intent write.</b> A ledger that is also an
+	/// <see cref="IErasureSubjectSealStore"/> performs all three as one statement, or one critical section.
+	/// Read in a second step, the epoch could be the one a seal had already raised, and a key the erasure
+	/// then destroyed would validate.
+	/// </para>
+	/// <para>
+	/// <b>A sealed subject is refused here, and nothing is created</b>: no row is inserted and an abandoned
+	/// row is not re-armed. A subject is sealed while a seal is recorded, lapsed or not.
+	/// </para>
+	/// <para>
+	/// A row whose intent was abandoned becomes a pending intent again. A row already confirmed is left as
+	/// it is.
+	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">
 	/// Thrown when <paramref name="keyHandle"/> or <paramref name="dataSubjectIdHash"/> is <see langword="null"/>,
 	/// empty or whitespace, or when the handle exceeds 81 characters.
 	/// </exception>
+	/// <returns>
+	/// The data subject's epoch as read in the same step that tested the seal and recorded the intent. The
+	/// caller presents it to <see cref="MarkMintedAsync"/>. A ledger that keeps no seal returns zero.
+	/// </returns>
 	/// <exception cref="InvalidOperationException">
 	/// Thrown when a row already exists for this handle under a different owner or a different data subject.
 	/// </exception>
-	Task RecordMintIntentAsync(
+	/// <exception cref="SubjectSealedForErasureException">
+	/// Thrown when an erasure has sealed the data subject. Nothing was created; the caller may retry.
+	/// </exception>
+	Task<long> RecordMintIntentAsync(
 		string keyHandle,
 		TenantId tenantId,
 		string dataSubjectIdHash,
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Records that the key behind this handle has been created, moving the row from pending to minted.
+	/// Validates that no erasure sealed the data subject since the intent was recorded and, if so, records
+	/// that the key behind this handle exists.
 	/// </summary>
-	/// <param name="keyHandle">The handle whose key creation has been confirmed.</param>
+	/// <param name="keyHandle">The handle whose key the key store has just created or returned.</param>
+	/// <param name="sealEpoch">The epoch <see cref="RecordMintIntentAsync"/> returned for this provisioning.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
-	/// <returns>A task that completes when the row records the confirmation.</returns>
+	/// <returns>
+	/// <see langword="true"/> when the subject's epoch still equals <paramref name="sealEpoch"/> AND the
+	/// subject is unsealed: the row is confirmed and the caller may use the key. <see langword="false"/>
+	/// otherwise: the caller MUST NOT use the key, and a row still pending is marked abandoned in the same
+	/// step, so the refused writer leaves nothing for an erasure to wait on.
+	/// </returns>
 	/// <remarks>
 	/// <para>
-	/// <b>Called AFTER the key exists, and it is the second half of a two-step write whose first half is
-	/// deliberately useless on its own.</b> The intent row cannot say whether the key was created, because
-	/// it is written before the creation is attempted. This call is what supplies that fact, and the fact is
-	/// what lets an erasure tell a write that is mid-flight from a write that was abandoned — two states
-	/// that are otherwise identical in everything an erasure can observe.
+	/// <b>Called AFTER the key exists, and it is what makes the key usable.</b> Between the intent and this
+	/// call an erasure may have sealed the subject, enumerated its keys and destroyed the one the key store
+	/// just returned. The epoch moves on every seal, so an unchanged epoch means no seal was taken in
+	/// between. Testing only "unsealed now" is not enough: a seal that came and went is missed.
 	/// </para>
 	/// <para>
-	/// <b>FAIL-OPEN, and the asymmetry with <see cref="RecordMintIntentAsync"/> is the design.</b> The
-	/// intent write fails CLOSED because returning without a durable row would let a key be created that no
-	/// erasure enumerates. This write fails OPEN because a row stuck at pending is conservative in the
-	/// direction that matters: it withholds a clean certificate rather than granting one. A caller SHOULD
-	/// NOT fail a consumer's personal-data write because a confirmation could not be recorded — the key
-	/// exists, the row exists, and the only consequence is that erasures for this subject report a
-	/// concurrent write until the row is confirmed by a later mint at the same handle.
+	/// <b>ONE ATOMIC STEP: the epoch test, the seal test and the row write.</b> The answer depends only on
+	/// the epoch and the seal, never on the row: a row an erasure abandoned is confirmed when the epoch and
+	/// seal allow it.
 	/// </para>
 	/// <para>
-	/// <b>Idempotent, and it never moves a confirmation already on file.</b> Confirming a handle already
-	/// marked minted is a no-op; the first confirmation instant stands. Confirming a handle with NO row is
-	/// a programming error and is refused — the row is written first, always, so its absence here means the
-	/// caller skipped the intent step and a key may exist that nothing enumerates.
+	/// <b>FAIL-CLOSED.</b> A failure to write is thrown, and the caller does not use the key. A key used
+	/// without this validation may already have a destruction record, and data encrypted under it reads back
+	/// as erased.
+	/// </para>
+	/// <para>
+	/// <b>Idempotent, and it never moves a confirmation already on file.</b> Confirming a handle with NO row
+	/// is a programming error and is refused — the row is written first, always, so its absence here means
+	/// the caller skipped the intent step and a key may exist that nothing enumerates.
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">
@@ -239,7 +268,7 @@ public interface IKeyMintLedger
 	/// <exception cref="InvalidOperationException">
 	/// Thrown when no row exists for this handle.
 	/// </exception>
-	Task MarkMintedAsync(string keyHandle, CancellationToken cancellationToken);
+	Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Lists every handle recorded for this data subject under this owner — the set an erasure must decide
@@ -249,8 +278,8 @@ public interface IKeyMintLedger
 	/// <param name="dataSubjectIdHash">The data subject's pseudonymisation token.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>
-	/// The recorded handles at one instant, split into those whose key creation was confirmed and those
-	/// still pending, without duplicates and in no guaranteed order. An empty snapshot means no row exists
+	/// The recorded handles at one instant, split into those whose key creation was confirmed, those still
+	/// pending and those whose intent was abandoned, without duplicates and in no guaranteed order. An empty snapshot means no row exists
 	/// for this subject under this owner — which covers a subject who never had personal fields written, and
 	/// a subject whose fields predate this ledger. Those two are not distinguished here, and neither may be
 	/// read as evidence that a subject's data was covered.
@@ -278,8 +307,11 @@ public interface IKeyMintLedger
 	/// </para>
 	/// <para>
 	/// <b>The two sets come from ONE read because the second exists to close a window.</b> See
-	/// <see cref="MintLedgerSnapshot"/> for why a pending row is the only observable that can separate a
-	/// write in flight from a write abandoned, and why an erasure that finds one must not certify.
+	/// <see cref="MintLedgerSnapshot"/> for why a pending row is what separates a write in flight from a
+	/// write abandoned, and why an erasure that finds one must not certify. Note the correction recorded
+	/// there: a pending row is not the ONLY observable. Every shipped store keeps the row's own instant,
+	/// and this snapshot does not project it — so the two states are indistinguishable to a caller holding
+	/// the snapshot and distinguishable in the table it came from.
 	/// </para>
 	/// </remarks>
 	Task<MintLedgerSnapshot> ListHandlesAsync(

@@ -26,23 +26,12 @@ internal sealed class KafkaOtelMetrics : IDisposable
 	/// </summary>
 	public const string MeterName = "Excalibur.Dispatch.Transport.Kafka";
 
-	private readonly bool _ownsMeter;
 	private long _currentConsumerLag;
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="KafkaOtelMetrics"/> class.
-	/// </summary>
-	public KafkaOtelMetrics()
-	{
-		Meter = new Meter(MeterName);
-		_ownsMeter = true;
-		InitializeInstruments();
-	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="KafkaOtelMetrics"/> class using an <see cref="IMeterFactory"/>.
 	/// </summary>
-	/// <param name="meterFactory">The meter factory for DI-managed meter lifecycle.</param>
+	/// <param name="meterFactory">The container's meter factory, which owns and disposes the meter.</param>
 	public KafkaOtelMetrics(IMeterFactory meterFactory)
 	{
 		ArgumentNullException.ThrowIfNull(meterFactory);
@@ -122,12 +111,9 @@ internal sealed class KafkaOtelMetrics : IDisposable
 	}
 
 	/// <inheritdoc />
+	/// <remarks>The meter belongs to the <see cref="IMeterFactory"/>, which disposes it with the container.</remarks>
 	public void Dispose()
 	{
-		if (_ownsMeter)
-		{
-			Meter.Dispose();
-		}
 	}
 
 	private void InitializeInstruments()

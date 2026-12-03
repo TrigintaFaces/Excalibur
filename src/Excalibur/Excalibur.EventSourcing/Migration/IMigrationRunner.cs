@@ -4,36 +4,26 @@
 namespace Excalibur.EventSourcing.Migration;
 
 /// <summary>
-/// Runs event sourcing migrations, coordinating the execution of migration plans.
+/// Runs a set of event-stream migration plans.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The migration runner discovers and executes migration plans, supporting:
-/// <list type="bullet">
-/// <item>Dry-run validation without applying changes</item>
-/// <item>Parallel stream processing for throughput</item>
-/// <item>Error handling with continue-on-error support</item>
-/// <item>Pre-run validation of migration plans</item>
-/// </list>
-/// </para>
-/// <para>
-/// Register via <c>services.AddEventSourcingMigration(opts => ...)</c> in the DI container.
+/// Register via <c>services.AddEventSourcingMigration(...)</c> and supply the plans on
+/// <see cref="MigrationRunnerOptions.Plans"/>. To check a set of plans without writing, run them with
+/// <see cref="MigrationRunnerOptions.DryRun"/> set.
 /// </para>
 /// </remarks>
 public interface IMigrationRunner
 {
 	/// <summary>
-	/// Runs all pending migrations according to the configured options.
+	/// Executes the plans on <see cref="MigrationRunnerOptions.Plans"/>.
 	/// </summary>
-	/// <param name="options">The migration runner options.</param>
+	/// <param name="options">The plans and the settings to run them with.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns>A task representing the asynchronous migration operation.</returns>
+	/// <returns>One result per plan, in the order the plans were supplied, and their sums.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// No plan was supplied, two plans write the same target stream, or a plan's target stream is the source
+	/// stream of a plan. Thrown before anything is read or written.
+	/// </exception>
 	Task<EventMigrationResult> RunAsync(MigrationRunnerOptions options, CancellationToken cancellationToken);
-
-	/// <summary>
-	/// Validates the migration configuration and plans without executing them.
-	/// </summary>
-	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns><see langword="true"/> if validation passed; otherwise, <see langword="false"/>.</returns>
-	Task<bool> ValidateAsync(CancellationToken cancellationToken);
 }

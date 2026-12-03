@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 
-using System.Text;
 using System.Text.Json;
 
 using BenchmarkDotNet.Attributes;
@@ -242,7 +241,7 @@ public class SqlServerEventStoreBenchmarks
             var submitted = expected[index];
             var payload = stored.EventData is null ? null : JsonSerializer.Deserialize<TestDomainEvent>(stored.EventData, JsonSerializerOptions.Web);
             if (stored.EventId != submitted.EventId || stored.AggregateId != submitted.AggregateId ||
-                stored.AggregateType != AggregateType || stored.Version != index || stored.GlobalPosition <= 0 ||
+                stored.AggregateType != AggregateType || stored.Version != index || stored.GlobalPosition is not > 0 ||
                 payload?.Data != submitted.Data || payload.EventId != submitted.EventId ||
                 payload.AggregateId != submitted.AggregateId || payload.Version != index)
             {
@@ -279,39 +278,11 @@ public class SqlServerEventStoreBenchmarks
 #pragma warning disable CA2100 // Generated GUID schema and embedded shipped SQL, no user-controlled SQL.
         await using var createSchema = new SqlCommand($"CREATE SCHEMA [{SchemaName}];", connection, transaction);
         _ = await createSchema.ExecuteNonQueryAsync().ConfigureAwait(false);
-        foreach (var name in new[] { "001_CreateEventStoreSchema.sql", "002_CreateSnapshotSchema.sql" })
-        {
-            await using var stream = typeof(SqlServerEventStoreBenchmarks).Assembly.GetManifestResourceStream($"BenchmarkSchema.{name}")
-                ?? throw new InvalidOperationException($"Missing shipped benchmark schema resource: {name}");
-            using var reader = new StreamReader(stream);
-            var batch = new StringBuilder();
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-            {
-                if (string.Equals(line.Trim(), "GO", StringComparison.OrdinalIgnoreCase))
-                {
-                    await ExecuteBatchAsync(batch.ToString()).ConfigureAwait(false);
-                    batch.Clear();
-                }
-                else
-                {
-                    batch.AppendLine(line);
-                }
-            }
-
-            if (batch.Length > 0)
-            {
-                await ExecuteBatchAsync(batch.ToString()).ConfigureAwait(false);
-            }
-        }
-
+        await SqlServerBenchmarkSchema.ExecuteAsync(connection, transaction, SchemaName, "EventStoreEvents",
+            ["001_CreateEventStoreSchema.sql", "002_CreateSnapshotSchema.sql"]).ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
         _ownsSchema = true;
 
-        async Task ExecuteBatchAsync(string sql)
-        {
-            await using var command = new SqlCommand(sql.Replace("[dbo]", $"[{SchemaName}]", StringComparison.Ordinal), connection, transaction);
-            _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
 #pragma warning restore CA2100
     }
 }

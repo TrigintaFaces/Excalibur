@@ -76,6 +76,9 @@ internal static class RabbitMqEventId
 	/// <summary>RabbitMQ send failed.</summary>
 	public const int SendFailed = 21017;
 
+	/// <summary>RabbitMQ first connection attempt failed and will be retried.</summary>
+	public const int FirstConnectionRetry = 21018;
+
 	// ========================================
 	// 21100-21199: Consumer
 	// ========================================
@@ -372,4 +375,7 @@ internal static class RabbitMqEventId
 
 	/// <summary>Transport subscriber: inbound payload rejected for exceeding the configured size limit.</summary>
 	public const int TransportSubscriberPayloadTooLarge = 21828;
+
+	/// <summary>Transport receiver: replaced a channel the broker had closed.</summary>
+	public const int TransportReceiverChannelReplaced = 21829;
 }

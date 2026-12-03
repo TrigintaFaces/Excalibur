@@ -131,7 +131,7 @@ public sealed class OutboxUnfencedDeadLetterRefusalShould
 			options,
 			store,
 			new DispatchJsonSerializer(),
-			services,
+			MeteredServiceProvider.With(services),
 			NullLogger<OutboxProcessor>.Instance,
 			envelopeDeserializer: null,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance,

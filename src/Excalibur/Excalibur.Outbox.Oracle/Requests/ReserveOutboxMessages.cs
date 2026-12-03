@@ -56,6 +56,21 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 	{
 	}
 
+	/// <summary>
+	/// The head-of-line term: a row with a partition key is claimable only while no earlier row of the same
+	/// tenant and key remains in the outbox. The outbox holds only undelivered rows (mark-sent and dead-letter
+	/// both remove the row), so an earlier row still present is unsent, whether leased, backing off or scheduled.
+	/// </summary>
+	internal static string HeadOfLinePredicate(string outboxTableName) => $"""
+
+		                     AND (o.partition_key IS NULL OR NOT EXISTS (
+		                         SELECT 1 FROM {outboxTableName} e
+		                         WHERE e.partition_key = o.partition_key AND e.tenant_id = o.tenant_id
+		                           AND (e.sequence_number < o.sequence_number
+		                             OR (e.sequence_number = o.sequence_number AND (e.occurred_on < o.occurred_on
+		                               OR (e.occurred_on = o.occurred_on AND e.message_id < o.message_id))))))
+		""";
+
 	internal ReserveOutboxMessages(
 		string dispatcherId,
 		int batchSize,
@@ -63,7 +78,8 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		string outboxTableName,
 		int sqlTimeOutSeconds,
 		IDbTransaction? transaction,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		bool partitionOrdered = false)
 	{
 		// Oracle claim â€” PL/SQL cursor with TRUE skip-locked (SA ruling on A0 #4, bead).
 		// ORA-02014 forbids `FETCH FIRST n`/`ROWNUM` in the same statement as `FOR UPDATE SKIP LOCKED`,
@@ -78,10 +94,10 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		           DECLARE
 		               CURSOR eligible IS
 		                   SELECT message_id
-		                   FROM {outboxTableName}
+		                   FROM {outboxTableName} o
 		                   WHERE (dispatcher_id IS NULL OR SYSTIMESTAMP > dispatcher_timeout)
 		                     AND (next_attempt_at IS NULL OR next_attempt_at <= SYSTIMESTAMP)
-		                     AND (scheduled_at IS NULL OR scheduled_at <= SYSTIMESTAMP)
+		                     AND (scheduled_at IS NULL OR scheduled_at <= SYSTIMESTAMP){(partitionOrdered ? ReserveOutboxMessages.HeadOfLinePredicate(outboxTableName) : string.Empty)}
 		                   ORDER BY partition_key, sequence_number, occurred_on
 		                   FOR UPDATE SKIP LOCKED;
 		               TYPE id_table IS TABLE OF {outboxTableName}.message_id%TYPE;
@@ -93,7 +109,9 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		               FORALL i IN 1 .. claimed_ids.COUNT
 		                   UPDATE {outboxTableName}
 		                   SET dispatcher_id = :ClaimToken,
-		                       dispatcher_timeout = SYSTIMESTAMP + NUMTODSINTERVAL(:ReservationTimeout, 'SECOND')
+		                       dispatcher_timeout = SYSTIMESTAMP + NUMTODSINTERVAL(:ReservationTimeout, 'SECOND'),
+		                       -- Every claim is a delivery, counted in the claim so an abandoned claim still counts.
+		                       delivery_count = delivery_count + 1
 		                   WHERE message_id = claimed_ids(i);
 		           END;
 		           """;
@@ -118,7 +136,8 @@ public sealed class ReserveOutboxMessages : DataRequest<IEnumerable<IOutboxMessa
 		                  attempts AS Attempts,
 		                   error_message AS LastError,
 		                  dispatcher_id AS DispatcherId,
-		                  dispatcher_timeout AS DispatcherTimeout
+		                  dispatcher_timeout AS DispatcherTimeout,
+		                  delivery_count AS DeliveryCount
 		           FROM {outboxTableName}
 		           WHERE {OraclePhysicalOutboxScope.Exact("dispatcher_id", ":ClaimToken")}
 		           ORDER BY partition_key, sequence_number, occurred_on

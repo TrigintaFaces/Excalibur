@@ -5,11 +5,11 @@ Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerJobProvider.Dispose() -> void
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerJobProvider.ScheduleJobAsync<TJob>(string! jobName, string! cronExpression, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.GoogleCloudSchedulerOptions() -> void
-Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.LocationId.get -> string!
+Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.LocationId.get -> string?
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.LocationId.set -> void
-Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.ProjectId.get -> string!
+Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.ProjectId.get -> string?
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.ProjectId.set -> void
-Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.TargetUrl.get -> string!
+Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.TargetUrl.get -> string?
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.TargetUrl.set -> void
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.TimeZone.get -> string!
 Excalibur.Jobs.GoogleCloud.GoogleCloudSchedulerOptions.TimeZone.set -> void

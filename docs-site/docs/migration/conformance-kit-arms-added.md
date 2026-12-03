@@ -247,7 +247,78 @@ public Task StageKeyDestructionAsync_ShouldNotReportTheGenerationAsDestroyed_Tes
 [Fact]
 public Task RecordKeyDestroyedAsync_ShouldClearOnlyTheRecordedIntent_Test() =>
     RecordKeyDestroyedAsync_ShouldClearOnlyTheRecordedIntent();
+
+[Fact]
+public Task StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing_Test() =>
+    StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing();
+
+[Fact]
+public Task RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost_Test() =>
+    RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost();
+
+[Fact]
+public Task KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused_Test() =>
+    KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused();
+
+[Fact]
+public Task GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant_Test() =>
+    GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant();
+
+[Fact]
+public Task KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException_Test() =>
+    KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException();
+
+[Fact]
+public Task HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce_Test() =>
+    HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce();
+
+[Fact]
+public Task RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim_Test() =>
+    RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim();
+
+[Fact]
+public Task GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject_Test() =>
+    GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject();
 ```
+
+The kit also gained seven arms for the erasure subject seal. Wire all seven. They pass without doing anything when your store does not present `IErasureSubjectSealStore`; when it does, override `PresentsSubjectSeal` to return `true`, and the arms then hold the store to each step of the seal. A store that presents the capability while the suite leaves `PresentsSubjectSeal` at `false` fails every one of them.
+
+```csharp
+protected override bool PresentsSubjectSeal => true;   // only when your store presents the seal
+
+[Fact]
+public Task SubjectSeal_ShouldBeGrantedToOneErasureAndRaiseTheEpochOnlyWhenTaken_Test() =>
+    SubjectSeal_ShouldBeGrantedToOneErasureAndRaiseTheEpochOnlyWhenTaken();
+
+[Fact]
+public Task SubjectSeal_ALapsedSealShouldBeTakenOverAndRefuseItsFormerHolderEverything_Test() =>
+    SubjectSeal_ALapsedSealShouldBeTakenOverAndRefuseItsFormerHolderEverything();
+
+[Fact]
+public Task SubjectSeal_RecordingAnIntentForASealedSubject_ShouldBeRefusedAndCreateNothing_Test() =>
+    SubjectSeal_RecordingAnIntentForASealedSubject_ShouldBeRefusedAndCreateNothing();
+
+[Fact]
+public Task SubjectSeal_ValidatingAMint_ShouldRequireTheEpochReadWithTheIntentAndNoSeal_Test() =>
+    SubjectSeal_ValidatingAMint_ShouldRequireTheEpochReadWithTheIntentAndNoSeal();
+
+[Fact]
+public Task SubjectSeal_ListingUnderTheSeal_ShouldAbandonUnfinishedIntentsAndStillListThem_Test() =>
+    SubjectSeal_ListingUnderTheSeal_ShouldAbandonUnfinishedIntentsAndStillListThem();
+
+[Fact]
+public Task SubjectSeal_Completion_ShouldBeWithheldOverAnUnresolvedIntentAndReleaseTheSealWhenRecorded_Test() =>
+    SubjectSeal_Completion_ShouldBeWithheldOverAnUnresolvedIntentAndReleaseTheSealWhenRecorded();
+
+[Fact]
+public Task SubjectSeal_AStatusWriteThatEndsTheRun_ShouldClearTheRequestsOwnSeal_Test() =>
+    SubjectSeal_AStatusWriteThatEndsTheRun_ShouldClearTheRequestsOwnSeal();
+```
+
+The last one holds `UpdateStatusAsync` to clearing the seal its request holds, in the same transaction as
+the status write, and no other request's seal. A store that leaves it lets an erasure that recorded its
+outcome and then stopped keep refusing key provisioning for its data subject, with nothing left to release
+the seal.
 
 These hold your store to `IErasureStore.StageKeyDestructionAsync` and `RecordKeyDestroyedAsync`, and to
 `IKeyDestructionLedger`, which your store must now also implement — see
@@ -286,6 +357,37 @@ that predicate is what consumers actually depend on, so a store that does not su
   store that clears every intent for the handle passes the first and fails the second — which is the
   dangerous direction, because the generations it would wipe are destructions **not yet recorded**, and a
   staged intent is the only copy of a generation that survives its own destruction.
+- **`StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing`** — the staged row
+  is the commit of a decision to destroy a key, so it is written only for the holder of the claim the
+  request carries. A store that stages for a superseded claim lets an executor that lost the request go on
+  to destroy a key. The refusal must leave nothing staged, and the holder must still be able to stage.
+- **`RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost`**
+  (renamed from `..._ShouldBeRefusedAndKeepTheIntent`, and the requirement changed) — a superseded claim is
+  answered `ClaimLost`, and its record **is written** when the request itself staged that handle and
+  generation: the executor that lost the claim may be the only one the key provider answered. For a
+  generation the request never staged it writes nothing. The arm then requires the holder's record to
+  apply and the intent to clear.
+- **`KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused`** — a legal-hold block written over a
+  claimed request clears the claim. The stage, the record and the outcome presented with the old identity
+  must all answer `ClaimLost` and write nothing. A store that refuses only when it finds a *different*
+  identity fails this.
+- **`GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant`** — the staged read is
+  scoped to the tenant as well as the subject. Skipped, and reported as skipped, when the suite does not
+  override `BeginOwnerScope`.
+- **`KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException`** — all three journal writes
+  throw for a request that does not exist. Returning `ClaimLost` for it tells an executor that another
+  instance holds a request nobody filed.
+- **`HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce`** — exercises a capability only
+  the framework's SQL stores present. For any other store it checks that the capability is absent and does
+  nothing else; wrap it and leave `PresentsHoldOrderedStaging` at its default.
+- **`RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim`** — a request's
+  per-handle outcomes are kept, the **latest** one stands for each handle, and a superseded claim cannot
+  write one. A store that keeps the first outcome leaves a handle awaiting forever after the provider has
+  confirmed it. The handle in this arm carries a quote, a backslash and a space on purpose.
+- **`GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject`** — a later
+  request of the same data subject reads the generation an earlier request staged, a request of a different
+  subject does not, and recording it clears the intent for the whole subject. Each write in the older arms
+  above now presents a claim as well, taken through `ClaimForExecutionAsync`.
 
 ## If you have a known gap, mark it skipped rather than leaving it unwired
 

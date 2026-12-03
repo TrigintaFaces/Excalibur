@@ -127,8 +127,14 @@ using Excalibur.Domain.Model;
 [MessageName("Sample.TransactionalInline.AmountAdded")]
 public sealed record AmountAdded(string OrderId, decimal Amount) : DomainEvent;
 
+[MessageName("Order")]
 public sealed class Order : AggregateRoot
 {
+    public Order() { }
+
+    // The repository loads a stream by the identifier of the aggregate its factory builds.
+    public Order(string id) : base(id) { }
+
     public decimal Total { get; private set; }
 
     public void Add(string id, decimal amount)
@@ -171,7 +177,7 @@ builder.Services.AddSqlServerProjectionStore<OrderSummary>(options =>
 builder.Services.AddExcalibur(x => x.AddEventSourcing(es =>
 {
     es.UseSqlServer(sql => sql.ConnectionString(connectionString));
-    es.AddRepository<Order>(_ => new Order());
+    es.AddRepository<Order>(id => new Order(id));
     es.RegisterEventTypesFromAssembly(typeof(Order).Assembly);
     es.AddProjection<OrderSummary>(p => p.TransactionalInline(nameof(Order))
         .When<AmountAdded>((view, e) =>

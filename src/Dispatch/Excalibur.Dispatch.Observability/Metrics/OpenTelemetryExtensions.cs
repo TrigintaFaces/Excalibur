@@ -104,10 +104,9 @@ public static class OpenTelemetryExtensions
 		// Dispatch Streaming (from StreamingHandlerTelemetryConstants)
 		StreamingHandlerTelemetryConstants.ActivitySourceName,                      // "Excalibur.Dispatch.Streaming"
 
-		// Dispatch Observability (context flow + W3C trace context)
+		// Dispatch Observability (context flow)
 		Diagnostics.ContextObservabilityTelemetryConstants.ActivitySourceName,      // "Excalibur.Dispatch.Observability.Context"
 		Diagnostics.ContextObservabilityTelemetryConstants.MiddlewareActivitySourceName, // "Excalibur.Dispatch.Observability.ContextMiddleware"
-		Http.W3CTraceContextTelemetryConstants.ActivitySourceName,                  // "Excalibur.Dispatch.Observability.W3CTraceContext"
 
 		// Dispatch Compliance (external package)
 		"Excalibur.Compliance.Erasure",                                   // ErasureTelemetryConstants.ActivitySourceName

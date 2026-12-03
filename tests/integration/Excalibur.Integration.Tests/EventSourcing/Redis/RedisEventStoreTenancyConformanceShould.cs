@@ -56,17 +56,13 @@ public sealed class RedisEventStoreTenancyConformanceShould : EventStoreConforma
 	public RedisEventStoreTenancyConformanceShould(RedisContainerFixture fixture) => _fixture = fixture;
 
 	/// <inheritdoc />
-	protected override void ConfigureProvider(
-		IServiceCollection services,
-		IJsonTypeInfoResolver? eventTypeInfoResolver)
+	protected override void ConfigureProvider(IServiceCollection services)
 	{
 		_ = services.AddExcalibur(x => x.AddEventSourcing(es => es.UseRedis(redis =>
 			_ = redis
 				.ConnectionString(_fixture.ConnectionString)
 				.KeyPrefix(_keyPrefix))));
 
-		_ = services.Configure<RedisEventStoreOptions>(
-			options => options.EventTypeInfoResolver = eventTypeInfoResolver);
 	}
 
 	/// <summary>

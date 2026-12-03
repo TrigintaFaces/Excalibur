@@ -17,10 +17,10 @@ Excalibur.AuditLogging.AuditChainLink.Tag.get -> string!
 Excalibur.AuditLogging.AuditChainLink.Tag.init -> void
 Excalibur.AuditLogging.AuditChainVerificationResult
 Excalibur.AuditLogging.AuditChainVerificationResult.AuditChainVerificationResult() -> void
-Excalibur.AuditLogging.AuditChainVerificationResult.AuditChainVerificationResult(bool IsValid, int FirstBrokenIndex, Excalibur.AuditLogging.AuditChainBreak Break) -> void
+Excalibur.AuditLogging.AuditChainVerificationResult.AuditChainVerificationResult(bool IsValid, long FirstBrokenIndex, Excalibur.AuditLogging.AuditChainBreak Break) -> void
 Excalibur.AuditLogging.AuditChainVerificationResult.Break.get -> Excalibur.AuditLogging.AuditChainBreak
 Excalibur.AuditLogging.AuditChainVerificationResult.Break.init -> void
-Excalibur.AuditLogging.AuditChainVerificationResult.FirstBrokenIndex.get -> int
+Excalibur.AuditLogging.AuditChainVerificationResult.FirstBrokenIndex.get -> long
 Excalibur.AuditLogging.AuditChainVerificationResult.FirstBrokenIndex.init -> void
 Excalibur.AuditLogging.AuditChainVerificationResult.IsValid.get -> bool
 Excalibur.AuditLogging.AuditChainVerificationResult.IsValid.init -> void

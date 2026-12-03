@@ -211,6 +211,27 @@ public sealed class OraclePositionedProjectionConformanceShould
 	[Fact]
 	public Task Rebuild_must_not_resurrect_a_deleted_row_Test() => Rebuild_must_not_resurrect_a_deleted_row();
 
+	[Fact]
+	public Task Clear_removes_every_live_row_and_keeps_retirement_Test() => Clear_removes_every_live_row_and_keeps_retirement();
+
+	[Fact]
+	public Task Accept_a_fresh_insert_after_a_clear_Test() => Accept_a_fresh_insert_after_a_clear();
+
+	[Fact]
+	public Task Refuse_a_clear_under_a_stale_fencing_token_Test() => Refuse_a_clear_under_a_stale_fencing_token();
+
+	[Fact]
+	public Task Admit_a_clear_under_the_current_or_a_newer_fencing_token_Test() => Admit_a_clear_under_the_current_or_a_newer_fencing_token();
+
+	[Fact]
+	public Task Refuse_a_rebuild_write_under_a_stale_fencing_token_Test() => Refuse_a_rebuild_write_under_a_stale_fencing_token();
+
+	[Fact]
+	public Task Admit_a_rebuild_write_under_the_current_or_a_newer_fencing_token_Test() => Admit_a_rebuild_write_under_the_current_or_a_newer_fencing_token();
+
+	[Fact]
+	public Task Refuse_a_rebuild_write_into_a_destination_with_no_fence_record_Test() => Refuse_a_rebuild_write_into_a_destination_with_no_fence_record();
+
 	/// <inheritdoc />
 	protected override async Task<IProjectionStore<ConformanceProjection>> CreateStoreAsync()
 	{

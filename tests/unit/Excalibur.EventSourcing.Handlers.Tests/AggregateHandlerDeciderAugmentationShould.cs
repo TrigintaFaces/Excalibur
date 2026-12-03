@@ -49,7 +49,7 @@ public sealed class AggregateHandlerDeciderAugmentationShould
 					.BuildServiceProvider().GetRequiredService<IEventTypeRegistry>(),
 				options: null,
 				allowAssemblyScan: false), id => new Counter(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 	private static ServiceProvider BuildHandlerProvider(
 		EventSourcedRepository<Counter, string> repository,
@@ -83,7 +83,7 @@ public sealed class AggregateHandlerDeciderAugmentationShould
 	{
 		await using var provider = BuildHandlerProvider(NewRepository(store), AdjustDecision());
 		var handler = provider.GetRequiredService<IActionHandler<AdjustCounter>>();
-		await handler.HandleAsync(message, CancellationToken.None);
+		await handler.HandleAsync(message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 	}
 
 	[Fact]
@@ -157,6 +157,7 @@ public sealed class AggregateHandlerDeciderAugmentationShould
 	#region Real test aggregate + message
 
 	/// <summary>A minimal real event-sourced aggregate whose decision can raise zero, one, or many events.</summary>
+	[MessageName("Counter")]
 	internal sealed class Counter : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Counter()

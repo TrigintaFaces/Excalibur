@@ -7,7 +7,6 @@ using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Observability.Context;
 using Excalibur.Dispatch.Observability.Http;
 using Excalibur.Dispatch.Observability.Metrics;
-using Excalibur.Dispatch.Observability.Sampling;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -21,8 +20,13 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DispatchBuilderObservabilityExtensions
 {
 	/// <summary>
-	/// Adds Dispatch observability (context tracking, metrics, tracing) via the builder.
+	/// Registers the Dispatch observability services (metrics, tracing and the context-flow services) via the builder.
 	/// </summary>
+	/// <remarks>
+	/// Registers services only; it adds nothing to the dispatch pipeline. Spans are enriched from the message
+	/// context by a middleware that <c>UseContextObservability()</c> seats, which is a separate call because it is
+	/// a per-dispatch cost.
+	/// </remarks>
 	/// <param name="builder">The dispatch builder.</param>
 	/// <param name="configure">Optional action to configure observability options.</param>
 	/// <returns>The builder for fluent chaining.</returns>
@@ -48,8 +52,13 @@ public static class DispatchBuilderObservabilityExtensions
 	}
 
 	/// <summary>
-	/// Adds Dispatch observability using <see cref="IConfiguration"/>.
+	/// Registers the Dispatch observability services using <see cref="IConfiguration"/>.
 	/// </summary>
+	/// <remarks>
+	/// Registers services only; it adds nothing to the dispatch pipeline. Spans are enriched from the message
+	/// context by a middleware that <c>UseContextObservability()</c> seats, which is a separate call because it is
+	/// a per-dispatch cost.
+	/// </remarks>
 	/// <param name="builder">The dispatch builder.</param>
 	/// <param name="configuration">The configuration section for observability options.</param>
 	/// <returns>The builder for fluent chaining.</returns>
@@ -180,28 +189,6 @@ public static class DispatchBuilderObservabilityExtensions
 	}
 
 	/// <summary>
-	/// Adds W3C Trace Context propagation middleware to the dispatch pipeline.
-	/// </summary>
-	/// <param name="builder">The dispatch builder.</param>
-	/// <returns>The builder for fluent chaining.</returns>
-	/// <exception cref="ArgumentNullException">
-	/// Thrown when <paramref name="builder"/> is null.
-	/// </exception>
-	/// <remarks>
-	/// <para>
-	/// This middleware extracts W3C <c>traceparent</c> and <c>tracestate</c> headers
-	/// from the message context and creates a child activity linked to the parent trace.
-	/// </para>
-	/// </remarks>
-	public static IDispatchBuilder UseW3CTraceContext(this IDispatchBuilder builder)
-	{
-		ArgumentNullException.ThrowIfNull(builder);
-
-		builder.Services.TryAddSingleton<W3CTraceContextMiddleware>();
-		return builder.UseMiddleware<W3CTraceContextMiddleware>();
-	}
-
-	/// <summary>
 	/// Adds producer-side W3C Trace Context injection middleware to the dispatch pipeline.
 	/// </summary>
 	/// <param name="builder">The dispatch builder.</param>
@@ -214,7 +201,7 @@ public static class DispatchBuilderObservabilityExtensions
 	/// This middleware injects the ambient <c>traceparent</c>/<c>tracestate</c> onto the
 	/// outgoing message context (built on the BCL <c>DistributedContextPropagator</c>) so the
 	/// transport-serialized envelope carries it and the distributed trace continues to the
-	/// consumer. Symmetric with the inbound extraction added by <see cref="UseW3CTraceContext"/>.
+	/// consumer, where <see cref="UseTracing"/> continues it.
 	/// Propagation fails open: an injection error is logged and skipped, never breaking the send.
 	/// </para>
 	/// </remarks>
@@ -250,37 +237,5 @@ public static class DispatchBuilderObservabilityExtensions
 
 		builder.Services.TryAddSingleton<B3TraceContextInjectionMiddleware>();
 		return builder.UseMiddleware<B3TraceContextInjectionMiddleware>();
-	}
-
-	/// <summary>
-	/// Adds trace sampling middleware to the dispatch pipeline.
-	/// </summary>
-	/// <param name="builder">The dispatch builder.</param>
-	/// <param name="configure">Optional action to configure trace sampler options.</param>
-	/// <returns>The builder for fluent chaining.</returns>
-	/// <exception cref="ArgumentNullException">
-	/// Thrown when <paramref name="builder"/> is null.
-	/// </exception>
-	public static IDispatchBuilder UseTraceSampling(
-		this IDispatchBuilder builder,
-		Action<TraceSamplerOptions>? configure = null)
-	{
-		ArgumentNullException.ThrowIfNull(builder);
-
-		var optionsBuilder = builder.Services.AddOptions<TraceSamplerOptions>();
-		if (configure is not null)
-		{
-			_ = optionsBuilder.Configure(configure);
-		}
-
-		_ = optionsBuilder
-			.ValidateOnStart();
-
-		builder.Services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<TraceSamplerOptions>, TraceSamplerOptionsValidator>());
-
-		builder.Services.TryAddSingleton<ITraceSampler, TraceSampler>();
-		builder.Services.TryAddSingleton<TraceSamplerMiddleware>();
-		return builder.UseMiddleware<TraceSamplerMiddleware>();
 	}
 }

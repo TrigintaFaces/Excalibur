@@ -87,6 +87,8 @@ public sealed class PostgresDataInventoryStoreConformanceTests : DataInventorySt
 	/// the tenant arms would be a false statement about the implementation and would silently drop the
 	/// only arms that bind the property this suite was added for.
 	/// </remarks>
+	protected override IDataSubjectHasher DataSubjectHasher => ConformanceDataSubjectHasher.Instance;
+
 	protected override IDisposable EnterTenant(string tenantId) =>
 		TenantContextHolder.BeginScope(tenantId);
 
@@ -155,6 +157,10 @@ public sealed class PostgresDataInventoryStoreConformanceTests : DataInventorySt
 	[Fact]
 	public Task GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations_Test() =>
 		GetDiscoveredLocationsAsync_ExistingSubject_ShouldReturnLocations();
+
+	[Fact]
+	public Task GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId_Test() =>
+		GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId();
 
 	[Fact]
 	public Task GetDiscoveredLocationsAsync_NonExistentSubject_ShouldReturnEmptyList_Test() =>

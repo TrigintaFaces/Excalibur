@@ -34,6 +34,7 @@
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance\Excalibur.Compliance.csproj" />
     <!-- Shared across audit logging and compliance tests -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance.Abstractions\Excalibur.Compliance.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Security.AuditLogging\Excalibur.Security.AuditLogging.csproj" />
     <!-- From Excalibur.Compliance.Vault (S564.52 — VaultOptions ISP split tests) -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance.Pdf\Excalibur.Compliance.Pdf.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Compliance.Vault\Excalibur.Compliance.Vault.csproj" />

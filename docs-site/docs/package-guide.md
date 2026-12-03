@@ -164,7 +164,7 @@ For the fastest setup, use the experience metapackages. Each bundles a transport
 // One line: transport + resilience + observability
 services.AddDispatchRabbitMQ(rmq =>
 {
-    rmq.ConnectionString("amqps://guest:guest@localhost:5671/");
+    rmq.ConnectionString("amqps://orders:orders@localhost:5671/");
 });
 ```
 
@@ -204,7 +204,7 @@ services.AddExcaliburSqlServer(sql =>
     sql.ConnectionString = connectionString;
     sql.UseLeaderElection = true;   // default: true
     sql.UseAuditLogging = true;     // default: true
-    sql.UseCompliance = true;       // default: true
+    sql.UseCompliance = false;      // default: false; needs an encryption provider and a hashing pepper
 });
 
 // Or PostgreSQL
@@ -216,7 +216,7 @@ services.AddExcaliburPostgres(pg =>
 });
 ```
 
-All features default to enabled. Disable individual features by setting the corresponding `Use*` property to `false`.
+Every feature defaults to enabled except compliance, so a host that sets only the connection string starts. Disable a feature by setting its `Use*` property to `false`. Compliance is opt-in because it needs secrets a metapackage cannot supply: set `UseCompliance = true` after registering an encryption provider with `AddComplianceEncryption(...)` (SQL Server, for key escrow) and configuring `DataSubjectHashingOptions.Pepper` (both). A host that turns it on without them is refused at start-up, and the refusal names what is missing.
 
 See the [Pick Your Stack](pick-your-stack.md) guide for scenario-based package selection.
 
@@ -266,7 +266,7 @@ public record CreateOrderAction(string CustomerId, decimal Amount) : IDispatchAc
 // Define handler
 public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Business logic
     }
@@ -289,6 +289,7 @@ dotnet add package Excalibur.Domain
 ```
 
 ```csharp
+[MessageName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }
@@ -366,7 +367,7 @@ public class ConfirmOrderHandler : IActionHandler<ConfirmOrderAction>
         _repository = repository;
     }
 
-    public async Task HandleAsync(ConfirmOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(ConfirmOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = await _repository.GetByIdAsync(action.OrderId, ct);
         order.Confirm();

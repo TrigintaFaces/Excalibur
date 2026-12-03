@@ -7,30 +7,43 @@ using System.Diagnostics.CodeAnalysis;
 namespace Excalibur.Dispatch.Delivery.Handlers;
 
 /// <summary>
-/// AOT-compatible handler invoker that uses source-generated code instead of expression compilation.
+/// AOT-compatible handler invoker using compiled handler capabilities and source-generated delegates.
 /// </summary>
 /// <remarks>
 /// This implementation avoids reflection and expression compilation, making it suitable for Native AOT scenarios. It delegates to the
-/// source-generated <see cref="HandlerInvokerRegistry"/> which contains compile-time generated methods for known handler and message type combinations.
+/// resolved handler's <see cref="IInvocableHandler"/> capability when present, otherwise to the source-generated
+/// <see cref="HandlerInvokerRegistry"/> for the exact handler and message pair.
 /// For non-AOT scenarios, use <see cref="HandlerInvoker"/> instead.
 /// </remarks>
 public sealed class HandlerInvokerAot : IHandlerInvoker, IValueTaskHandlerInvoker
 {
 	/// <summary>
-	/// Invokes a handler's HandleAsync method using AOT-compatible source-generated code.
+	/// Invokes a handler through its compiled capability or a registered generated delegate.
 	/// </summary>
 	/// <param name="handler"> The handler instance to invoke. </param>
 	/// <param name="message"> The message to handle. </param>
+	/// <param name="context"> The context of the dispatch that delivered the message; it is passed to the handler unchanged. </param>
 	/// <param name="cancellationToken"> Cancellation token for the operation. </param>
 	/// <returns> The result of handler execution, or null for void handlers. </returns>
 	/// <remarks>
-	/// This method uses source-generated code to avoid reflection and expression compilation. The <see cref="HandlerInvokerRegistry"/>
-	/// is populated at compile time by scanning all handler types and generating optimized invocation code for each handler and message type combination.
+	/// The optional compiled capability takes precedence. Other handlers require an exact registration in
+	/// <see cref="HandlerInvokerRegistry"/>; missing pairs fail without a reflection fallback.
 	/// </remarks>
-	public Task<object?> InvokeAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken)
+	public Task<object?> InvokeAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		=> InvokeValueTaskAsync(handler, message, context, cancellationToken).AsTask();
+
+	/// <summary>
+	/// Invokes a handler through its compiled capability or a registered generated delegate.
+	/// </summary>
+	public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(handler);
 		ArgumentNullException.ThrowIfNull(message);
+
+        if (handler is IInvocableHandler invocable)
+        {
+            return invocable.InvokeAsync(message, context, cancellationToken);
+        }
 
 		if (!HandlerInvokerRegistry.TryGetRegisteredInvoker(handler.GetType(), message.GetType(), out var invoker))
 		{
@@ -38,12 +51,6 @@ public sealed class HandlerInvokerAot : IHandlerInvoker, IValueTaskHandlerInvoke
 				$"No AOT invoker registered for handler '{handler.GetType().FullName}' and message '{message.GetType().FullName}'. Register this pair or reference Excalibur.Dispatch.SourceGenerators.");
 		}
 
-		return invoker(handler, message, cancellationToken);
+		return new ValueTask<object?>(invoker(handler, message, context, cancellationToken));
 	}
-
-	/// <summary>
-	/// Invokes a handler using AOT-compatible source-generated code and returns a <see cref="ValueTask{TResult}"/>.
-	/// </summary>
-	public ValueTask<object?> InvokeValueTaskAsync(object handler, IDispatchMessage message, CancellationToken cancellationToken)
-		=> new(InvokeAsync(handler, message, cancellationToken));
 }

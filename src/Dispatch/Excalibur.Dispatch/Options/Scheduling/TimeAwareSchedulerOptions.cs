@@ -6,8 +6,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text;
 
-using Excalibur.Dispatch.Delivery;
-
 namespace Excalibur.Dispatch.Options.Scheduling;
 
 /// <summary>
@@ -31,38 +29,10 @@ public sealed class TimeAwareSchedulerOptions
 		CompositeFormat.Parse(ErrorConstants.MessageTypeTimeoutMustBePositive);
 
 	/// <summary>
-	/// Gets or sets how often the scheduler checks for messages to dispatch.
-	/// </summary>
-	/// <value> How often the scheduler checks for messages to dispatch. </value>
-	public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(30);
-
-	/// <summary>
-	/// Gets or sets determines how messages scheduled in the past are handled.
-	/// </summary>
-	/// <value> The current <see cref="PastScheduleBehavior" /> value. </value>
-	public PastScheduleBehavior PastScheduleBehavior { get; set; } = PastScheduleBehavior.ExecuteImmediately;
-
-	/// <summary>
 	/// Gets custom timeout overrides for specific message types during scheduling. Key format: "Namespace.MessageTypeName".
 	/// </summary>
 	/// <value> The current <see cref="MessageTypeSchedulingTimeouts" /> value. </value>
 	public Dictionary<string, TimeSpan> MessageTypeSchedulingTimeouts { get; } = [];
-
-	/// <summary>
-	/// Gets or sets the complexity multiplier for heavy scheduling operations.
-	/// Default: 2.0.
-	/// </summary>
-	/// <value> The complexity multiplier for heavy scheduling operations. </value>
-	[Range(1.0, 5.0)]
-	public double HeavyOperationMultiplier { get; set; } = 2.0;
-
-	/// <summary>
-	/// Gets or sets the complexity multiplier for complex scheduling operations.
-	/// Default: 1.5.
-	/// </summary>
-	/// <value> The complexity multiplier for complex scheduling operations. </value>
-	[Range(1.0, 3.0)]
-	public double ComplexOperationMultiplier { get; set; } = 1.5;
 
 	/// <summary>
 	/// Gets or sets timeout configuration for scheduling operations.
@@ -111,14 +81,6 @@ public sealed class TimeAwareSchedulerOptions
 			results.Add(new ValidationResult(
 				ErrorConstants.DispatchTimeoutShouldBeLessThanMaxSchedulingTimeout,
 				new[] { nameof(Timeouts) + "." + nameof(Timeouts.DispatchTimeout), nameof(Timeouts) + "." + nameof(Timeouts.MaxSchedulingTimeout) }));
-		}
-
-		// Validate poll interval relationship
-		if (PollInterval >= Timeouts.ScheduleRetrievalTimeout)
-		{
-			results.Add(new ValidationResult(
-				ErrorConstants.PollIntervalShouldBeLessThanScheduleRetrievalTimeout,
-				new[] { nameof(PollInterval), nameof(Timeouts) + "." + nameof(Timeouts.ScheduleRetrievalTimeout) }));
 		}
 
 		// Validate message type timeouts
@@ -186,29 +148,6 @@ public sealed class TimeAwareSchedulerOptions
 
 		return GetTimeoutFor(operationType);
 	}
-
-	/// <summary>
-	/// Applies complexity multiplier to the base timeout for scheduling operations.
-	/// </summary>
-	/// <param name="baseTimeout"> The base timeout value. </param>
-	/// <param name="complexity"> The operation complexity level. </param>
-	/// <returns> The timeout adjusted for complexity. </returns>
-	public TimeSpan ApplyComplexityMultiplier(TimeSpan baseTimeout, OperationComplexity complexity)
-	{
-		var multiplier = complexity switch
-		{
-			OperationComplexity.Simple => 0.8,
-			OperationComplexity.Normal => 1.0,
-			OperationComplexity.Complex => ComplexOperationMultiplier,
-			OperationComplexity.Heavy => HeavyOperationMultiplier,
-			_ => 1.0,
-		};
-
-		var adjustedTimeout = TimeSpan.FromTicks((long)(baseTimeout.Ticks * multiplier));
-
-		// Ensure we don't exceed the maximum timeout
-		return TimeSpan.FromTicks(Math.Min(adjustedTimeout.Ticks, Timeouts.MaxSchedulingTimeout.Ticks));
-	}
 }
 
 /// <summary>
@@ -245,24 +184,6 @@ public sealed class SchedulerTimeoutOptions
 	/// </summary>
 	/// <value>5 minutes by default.</value>
 	public TimeSpan MaxSchedulingTimeout { get; set; } = TimeSpan.FromMinutes(5);
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to apply timeout policies to cron expression evaluation.
-	/// </summary>
-	/// <value><see langword="true"/> by default.</value>
-	public bool EnableCronTimeouts { get; set; } = true;
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to apply timeout policies to timezone conversions.
-	/// </summary>
-	/// <value><see langword="true"/> by default.</value>
-	public bool EnableTimezoneTimeouts { get; set; } = true;
-
-	/// <summary>
-	/// Gets or sets a value indicating whether to log timeout events during scheduling operations.
-	/// </summary>
-	/// <value><see langword="true"/> by default.</value>
-	public bool LogSchedulingTimeouts { get; set; } = true;
 }
 
 /// <summary>
@@ -270,12 +191,6 @@ public sealed class SchedulerTimeoutOptions
 /// </summary>
 public sealed class SchedulerAdaptiveOptions
 {
-	/// <summary>
-	/// Gets or sets a value indicating whether to enable adaptive timeouts based on historical performance.
-	/// </summary>
-	/// <value><see langword="false"/> by default.</value>
-	public bool EnableAdaptiveTimeouts { get; set; }
-
 	/// <summary>
 	/// Gets or sets the percentile to use for adaptive timeout calculations in scheduling.
 	/// </summary>

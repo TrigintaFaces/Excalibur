@@ -346,6 +346,10 @@ public sealed class DynamoDbInboxStoreKitConformanceShould : InboxStoreConforman
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
 
 	[Fact]
+	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
+		LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
+
+	[Fact]
 	public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() =>
 		FailedEntry_MustNotBeReadmittedByTheClaimPath();
 

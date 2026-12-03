@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Tests.Shared.Helpers;
 using Tests.Shared.Infrastructure;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
@@ -136,18 +137,24 @@ public sealed class TenantRoutingEventStoreDiResolutionShould : IAsyncLifetime
 		using (var scope = provider.CreateScope())
 		{
 			var store = scope.ServiceProvider.GetRequiredService<IEventStore>();
-			_ = await store.AppendAsync(
+			var appended = await store.AppendAsync(
 				"order-di-1", "Order", new IDomainEvent[] { CreateEvent("order-di-1", 0) }, -1, CancellationToken.None)
 				.ConfigureAwait(false);
+			// An append reports a store fault in its result rather than by throwing; discarding it turned a
+			// failed write into a confusing empty read further down.
+			appended.Success.ShouldBeTrue(appended.ErrorMessage);
 		}
 
 		using (TenantContextHolder.BeginScope("tenant-di-2"))
 		using (var scope = provider.CreateScope())
 		{
 			var store = scope.ServiceProvider.GetRequiredService<IEventStore>();
-			_ = await store.AppendAsync(
+			var appended = await store.AppendAsync(
 				"order-di-2", "Order", new IDomainEvent[] { CreateEvent("order-di-2", 0) }, -1, CancellationToken.None)
 				.ConfigureAwait(false);
+			// An append reports a store fault in its result rather than by throwing; discarding it turned a
+			// failed write into a confusing empty read further down.
+			appended.Success.ShouldBeTrue(appended.ErrorMessage);
 		}
 
 		// LIVENESS: each tenant reads its own event back through the real DI-resolved store.
@@ -223,43 +230,16 @@ public sealed class TenantRoutingEventStoreDiResolutionShould : IAsyncLifetime
 	{
 		await using var connection = new SqlConnection(GetShardConnectionString(databaseName));
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-		await using var command = new SqlCommand(
-			"""
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEvents' AND xtype='U')
-			CREATE TABLE EventStoreEvents (
-				Position BIGINT NOT NULL PRIMARY KEY,
-				EventId NVARCHAR(255) NOT NULL UNIQUE,
-				AggregateId NVARCHAR(255) NOT NULL,
-				AggregateType NVARCHAR(255) NOT NULL,
-				EventType NVARCHAR(500) NOT NULL,
-				-- Nullable, matching shipped 001: erasure tombstones an event by setting EventData
-				-- to NULL. A fixture that restates this column NOT NULL drifts from the schema the
-				-- package ships and would reject any erase exercised against it.
-				EventData VARBINARY(MAX) NULL,
-				Metadata VARBINARY(MAX) NULL,
-				Version BIGINT NOT NULL,
-				Timestamp DATETIMEOFFSET NOT NULL,
-				-- Set when the payload has been moved to cold storage; the row and its position stay.
-				ArchivedAt DATETIMEOFFSET NULL,
-				TenantId NVARCHAR(255) NULL,
-				INDEX IX_EventStoreEvents_Aggregate (AggregateId, AggregateType, Version)
-			)
-
-			
-			-- The store allocates Position from this counter row inside the appending transaction
-			-- rather than from an IDENTITY, so an aborted append burns no position and the
-			-- committed stream stays contiguous. Mirrors shipped 001.
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEventsPosition' AND xtype='U')
-			CREATE TABLE EventStoreEventsPosition (
-				Id TINYINT NOT NULL PRIMARY KEY CHECK (Id = 1),
-				Value BIGINT NOT NULL
-			);
-			IF NOT EXISTS (SELECT 1 FROM EventStoreEventsPosition WHERE Id = 1)
-			INSERT INTO EventStoreEventsPosition (Id, Value)
-			SELECT 1, ISNULL((SELECT MAX(Position) FROM EventStoreEvents), 0);
-			""",
-			connection);
-		_ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+		// The schema the package ships, not a restatement of it: a hand-written copy here fell behind the
+		// shipped one, every append failed on a missing column, and the test reported it as an empty read.
+		foreach (var script in ShippedSchemaScript.ReadSqlCmdBatches(
+			"src/Excalibur/Excalibur.EventSourcing.SqlServer/Scripts/001_CreateEventStoreSchema.sql"))
+		{
+#pragma warning disable CA2100 // Fixed shipped schema script, not caller input.
+			await using var command = new SqlCommand(script, connection);
+#pragma warning restore CA2100
+			_ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+		}
 	}
 
 	private async Task<int> CountRowsAsync(string databaseName, string aggregateId)

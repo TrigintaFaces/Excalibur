@@ -68,6 +68,8 @@ Excalibur.Compliance.Vault.VaultOptions.Auth.get -> Excalibur.Compliance.Vault.V
 Excalibur.Compliance.Vault.VaultOptions.Auth.set -> void
 Excalibur.Compliance.Vault.VaultOptions.EnableDetailedTelemetry.get -> bool
 Excalibur.Compliance.Vault.VaultOptions.EnableDetailedTelemetry.set -> void
+Excalibur.Compliance.Vault.VaultOptions.FipsMode.get -> bool
+Excalibur.Compliance.Vault.VaultOptions.FipsMode.set -> void
 Excalibur.Compliance.Vault.VaultOptions.HttpTimeout.get -> System.TimeSpan
 Excalibur.Compliance.Vault.VaultOptions.HttpTimeout.set -> void
 Excalibur.Compliance.Vault.VaultOptions.Keys.get -> Excalibur.Compliance.Vault.VaultKeyOptions!

@@ -26,28 +26,6 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DispatchConfigurationServiceCollectionExtensions
 {
 	/// <summary>
-	/// Adds a message handler to the service collection.
-	/// </summary>
-	/// <typeparam name="TMessage"> The message type. </typeparam>
-	/// <typeparam name="THandler"> The handler type. </typeparam>
-	/// <param name="services"> The service collection. </param>
-	/// <param name="lifetime"> The service lifetime. </param>
-	/// <returns> The service collection for chaining. </returns>
-	public static IServiceCollection AddHandler<TMessage,
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-	THandler>(
-		this IServiceCollection services,
-		ServiceLifetime lifetime = ServiceLifetime.Transient)
-		where TMessage : IDispatchMessage
-		where THandler : class, IDispatchHandler<TMessage>
-	{
-		ArgumentNullException.ThrowIfNull(services);
-		services.Add(new ServiceDescriptor(typeof(IDispatchHandler<TMessage>), typeof(THandler), lifetime));
-		services.Add(new ServiceDescriptor(typeof(THandler), typeof(THandler), lifetime));
-		return services;
-	}
-
-	/// <summary>
 	/// Adds middleware to the service collection.
 	/// </summary>
 	/// <typeparam name="TMiddleware"> The middleware type. </typeparam>
@@ -105,8 +83,8 @@ public static class DispatchConfigurationServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(services);
 
 		// The core pipeline first: this method's contract is that the pipeline "builds and dispatches out of
-		// the box", and the middleware registered below resolve pipeline-core services (DeferredOutboxWriter
-		// takes IMessageContextAccessor). Without it there is no IDispatcher at all. Every registration in
+		// the box", and the middleware registered below resolve pipeline-core services.
+		// Without it there is no IDispatcher at all. Every registration in
 		// AddDispatchPipeline is TryAdd, and it runs before the builder's Build() so Replace() still wins.
 		_ = services.AddDispatchPipeline();
 
@@ -297,18 +275,19 @@ public static class DispatchConfigurationServiceCollectionExtensions
 
 		// Register Inbox middleware and its dependencies (R4)
 		services.TryAddScoped<InboxMiddleware>();
+		_ = services.AddMetrics();
 		services.TryAddSingleton<IInMemoryDeduplicator, InMemoryDeduplicator>();
 
-		// Register contract-version-check middleware and a default version service so the
-		// advertised versioning control on the Default/Strict/InternalEvent profiles is actually
-		// wired (UseProfile null-skips unregistered middleware, so an unregistered middleware is
-		// silently inert). DefaultContractVersionService is permissive until a consumer configures
+		// Register contract-version-check middleware and a default version service so a profile that
+		// names the versioning control (Strict, InternalEvent) or a caller that adds it explicitly can
+		// resolve it. The Default profile seats nothing, so it does not run there unless added.
+		// DefaultContractVersionService is permissive until a consumer configures
 		// SupportedVersions or registers a richer IContractVersionService (both TryAdd => overridable).
 		services.TryAddScoped<ContractVersionCheckMiddleware>();
 		services.TryAddSingleton<IContractVersionService, DefaultContractVersionService>();
 
 		// Register Outbox middleware and its dependencies (R5)
-		services.TryAddScoped<OutboxStagingMiddleware>();
+		services.TryAddScoped(OutboxStagingMiddleware.Create);
 
 		// Cascade middleware stages handler-returned follow-up messages (ICascade) into the outbox.
 		services.TryAddScoped<CascadeMiddleware>();

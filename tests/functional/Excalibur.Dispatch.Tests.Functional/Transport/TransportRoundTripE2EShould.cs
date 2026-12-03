@@ -319,10 +319,10 @@ public sealed class TransportTestActionHandler : IActionHandler<TransportTestAct
 
 	public static void Reset() => Interlocked.Exchange(ref _handleCount, 0);
 
-	public Task HandleAsync(TransportTestAction action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(TransportTestAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Interlocked.Increment(ref _handleCount);
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 

@@ -199,27 +199,37 @@ never existed; those three are not distinguished and none of them may produce a 
 read the ledger throws.** It is never reported as `false`: that value would be indistinguishable, in logs
 and in metrics, from "asked, and there is no row".
 
-### `IErasureStore` gained two members and one changed signature
+### `IErasureStore`: the key-record members a store implements
 
 ```csharp
-// Changed: now keyed on the generation.
-Task RecordKeyDestroyedAsync(
+// Changed: keyed on (handle, generation). Written for the holder of the request's claim, and for a caller
+// without the claim when this request itself staged that pair.
+Task<ErasureJournalWriteOutcome> RecordKeyDestroyedAsync(
     Guid requestId,
     string keyHandle,
     string keyGeneration,
+    string claimIdentity,
     CancellationToken cancellationToken);
 
-// New: staged BEFORE the destruction.
-Task StageKeyDestructionAsync(
+// New: staged BEFORE the destruction, and only for the holder of the request's claim.
+Task<ErasureJournalWriteOutcome> StageKeyDestructionAsync(
     Guid requestId,
     string keyHandle,
     string keyGeneration,
+    string claimIdentity,
     CancellationToken cancellationToken);
 
 // New: the recovery read, for a pass that destroyed material and failed before recording it.
 Task<IReadOnlyList<string>> GetStagedKeyGenerationsAsync(
     Guid requestId,
     string keyHandle,
+    CancellationToken cancellationToken);
+
+// New: what the erasure established about one key handle it enumerated.
+Task<ErasureJournalWriteOutcome> RecordHandleOutcomeAsync(
+    Guid requestId,
+    ErasureHandleOutcome outcome,
+    string claimIdentity,
     CancellationToken cancellationToken);
 ```
 
@@ -240,7 +250,27 @@ What each owes:
 - **`GetStagedKeyGenerationsAsync` returns empty, never null**, and reports what was **staged** — a statement
   about an intention, never about an outcome. A caller that writes a destruction record from an answer here
   is asserting the material is gone and owes positive evidence of that.
-- **Both writes throw `KeyNotFoundException` when the request does not exist.** The caller attests a
+- **All three writes present the claim** and return `ErasureJournalWriteOutcome.ClaimLost` when the request
+  no longer carries `claimIdentity`, whether another claim replaced it or a status write cleared it. The
+  test is in the same statement as the write. A request that does not exist is a `KeyNotFoundException`,
+  never a returned value.
+- **`StageKeyDestructionAsync` and `RecordHandleOutcomeAsync` write only for the holder.**
+- **`RecordKeyDestroyedAsync` also writes when this request's own staged intent for that handle and
+  generation exists**, and still returns `ClaimLost`. The executor that staged a key and was told it is
+  destroyed may lose its claim before it can record that, and with a key provider that cannot report
+  destruction status afterwards nobody else can learn it. Without the claim and without that intent it
+  writes nothing.
+- **A staged intent is removed only after its ledger row exists**, and on no other occasion.
+- **A caller records only what it read before it called the key provider.** Because the record is written
+  for any intent of the request, a caller that re-reads the staged set after its destruction can pick up a
+  newer generation another claim staged meanwhile, and record live material as destroyed.
+- **`GetStagedKeyGenerationsAsync` answers for the data subject, not the request.** It returns the intents
+  staged at the handle by any request of the same subject in the same tenant, and recording a generation
+  clears its intent for all of them. A request of another subject sees nothing.
+- **`RecordHandleOutcomeAsync` keeps the latest outcome per handle**, reported on
+  `ErasureStatus.HandleOutcomes`. An erasure completes only when every handle it enumerated is `Destroyed`
+  or `Absent`.
+- **The writes throw `KeyNotFoundException` when the request does not exist.** The caller attests a
   destruction on the strength of these records, so accepting one quietly would hand out a false assurance.
 
 `ErasureStatus.DestroyedKeyHandles` is unchanged — the handles the request has destroyed across every pass,

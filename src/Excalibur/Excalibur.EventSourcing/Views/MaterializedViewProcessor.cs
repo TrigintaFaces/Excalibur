@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.Diagnostics;
+using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.Queries;
 
 using Microsoft.Extensions.Logging;
@@ -45,7 +46,7 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 	/// </summary>
 	private readonly IAtomicMaterializedViewStore? _atomicViewStore;
 	private readonly IGlobalStreamQuery _globalStreamQuery;
-	private readonly IEventSerializer _eventSerializer;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly IOptions<MaterializedViewOptions> _options;
 	private readonly ILogger<MaterializedViewProcessor> _logger;
 	private readonly MaterializedViewMetrics? _metrics;
@@ -77,6 +78,8 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 	/// <param name="options">The materialized view options.</param>
 	/// <param name="logger">The logger.</param>
 	/// <param name="metrics">Optional refresh metrics. When supplied, each catch-up records its outcome so a stalled projection is observable rather than only logged.</param>
+	/// <param name="upcastingPipeline">The upcasting pipeline, applied when upcasting on replay is enabled.</param>
+	/// <param name="upcastingOptions">The upcasting options whose replay switch every reader honours.</param>
 	public MaterializedViewProcessor(
 		IMaterializedViewStore viewStore,
 		IGlobalStreamQuery globalStreamQuery,
@@ -84,11 +87,14 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 		IEnumerable<MaterializedViewBuilderRegistration> registrations,
 		IOptions<MaterializedViewOptions> options,
 		ILogger<MaterializedViewProcessor> logger,
-		MaterializedViewMetrics? metrics = null)
+		MaterializedViewMetrics? metrics = null,
+		IUpcastingPipeline? upcastingPipeline = null,
+		IOptions<Excalibur.Dispatch.Versioning.UpcastingOptions>? upcastingOptions = null)
 	{
 		_viewStore = viewStore ?? throw new ArgumentNullException(nameof(viewStore));
 		_globalStreamQuery = globalStreamQuery ?? throw new ArgumentNullException(nameof(globalStreamQuery));
-		_eventSerializer = eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer));
+		_eventResolver = StoredEventResolver.Create(
+			eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer)), upcastingPipeline, upcastingOptions);
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_metrics = metrics;
@@ -322,7 +328,46 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 				opts.BatchSize,
 				cancellationToken).ConfigureAwait(false);
 
-			if (storedEvents.Count == 0)
+			// The shared page loop. The position saved below claims every position at or below it was applied,
+			// so the walk cuts the page at its first missing position here, where the position is written, and
+			// not only in the contiguity decorator a consumer's earlier IGlobalStreamQuery registration
+			// displaces. A page that starts at the gap covers nothing and meets the head check below, which
+			// refuses completion. An erasure tombstone is covered without being routed to a builder, so a view
+			// replay never halts at an erased subject's stream.
+			var walk = await GlobalStreamPageLoop.WalkAsync(
+				currentPosition.Position,
+				storedEvents,
+				_globalStreamQuery.GetType().Name,
+				through: null,
+				include: null,
+				tombstone: stored => LogErasedEventSkipped(stored.Event.EventId, stored.GlobalPosition),
+				(stored, token) => RouteAsync(stored.Event, stored.GlobalPosition, allBuilders, viewNameFilter, token),
+				cancellationToken).ConfigureAwait(false);
+
+			if (walk.PoisonEvent is { } poisonEvent)
+			{
+				// HALT at the failed event. Do NOT advance past it.
+				//
+				// Swallowing here used to let the checkpoint move past an event the view never applied,
+				// which leaves a permanent gap: the view reads as healthy and is wrong, and nothing
+				// reports it. Every other replay loop in this package already halts for exactly this
+				// reason, and treats the erasure tombstone as the only skip -- a deserialization failure is
+				// never read as "assume erased", because that masks genuine corruption as erasure.
+				//
+				// An event that RESOLVES but has no registered builder is not affected: it misses the
+				// routing map and is passed over harmlessly. Only the un-interpretable event -- the one
+				// case where the framework cannot know whether it mattered -- stops the replay.
+				LogEventProcessingError(poisonEvent.Event.EventId, poisonEvent.Event.EventType, walk.PoisonError!);
+
+				throw new MaterializedViewPoisonEventException(
+					viewNameFilter,
+					poisonEvent.Event.EventId,
+					poisonEvent.Event.EventType,
+					poisonEvent.GlobalPosition,
+					walk.PoisonError!);
+			}
+
+			if (walk.DeliveredThrough is null)
 			{
 				// An empty read and a later head observation are not an atomic snapshot.
 				// If the observed head is ahead, this pass cannot claim complete coverage.
@@ -341,80 +386,6 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 				break;
 			}
 
-			foreach (var storedEvent in storedEvents)
-			{
-				cancellationToken.ThrowIfCancellationRequested();
-
-				// An erased (GDPR-tombstoned) event carries the reserved marker in place of its type and a
-				// nulled payload, so no serializer can resolve it. Recognize it STRUCTURALLY, before any
-				// deserialization attempt, and continue past it: a view replay that halted at the first
-				// tombstone would make an erased subject's stream permanently un-replayable. It is never routed
-				// to a view builder, so it cannot populate a view. Only the reserved marker is skipped.
-				if (ErasedEventMarker.IsErased(storedEvent.EventType))
-				{
-					LogErasedEventSkipped(storedEvent.EventId, storedEvent.GlobalPosition);
-					continue;
-				}
-
-				try
-				{
-					var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-					var domainEvent = StoredEventPayload.RequireDecoded(
-						_eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType), storedEvent);
-
-					if (allBuilders)
-					{
-						// Rebuild mode: route to all matching builders
-						if (_eventTypeRoutes.TryGetValue(eventType, out var routes))
-						{
-							foreach (var route in routes)
-							{
-								await ApplyEventToBuilderAsync(route.Registration, domainEvent, storedEvent.GlobalPosition, cancellationToken)
-									.ConfigureAwait(false);
-							}
-						}
-					}
-					else if (viewNameFilter is not null)
-					{
-						// Catch-up mode: route only to builders for the specified view
-						if (_eventTypeRoutes.TryGetValue(eventType, out var routes))
-						{
-							foreach (var route in routes)
-							{
-								if (string.Equals(GetViewName(route.Registration), viewNameFilter, StringComparison.Ordinal))
-								{
-									await ApplyEventToBuilderAsync(route.Registration, domainEvent, storedEvent.GlobalPosition, cancellationToken)
-										.ConfigureAwait(false);
-								}
-							}
-						}
-					}
-				}
-				catch (Exception ex) when (ex is not OperationCanceledException)
-				{
-					// HALT at the failed event. Do NOT advance past it.
-					//
-					// Swallowing here used to let the checkpoint move past an event the view never applied,
-					// which leaves a permanent gap: the view reads as healthy and is wrong, and nothing
-					// reports it. Every other replay loop in this package already halts for exactly this
-					// reason, and treats the erasure tombstone (handled structurally above) as the only
-					// skip -- a deserialization failure is never read as "assume erased", because that
-					// masks genuine corruption as erasure.
-					//
-					// An event that RESOLVES but has no registered builder is not affected: it misses the
-					// routing map below and is passed over harmlessly. Only the un-interpretable event --
-					// the one case where the framework cannot know whether it mattered -- stops the replay.
-					LogEventProcessingError(storedEvent.EventId, storedEvent.EventType, ex);
-
-					throw new MaterializedViewPoisonEventException(
-						viewNameFilter,
-						storedEvent.EventId,
-						storedEvent.EventType,
-						storedEvent.GlobalPosition,
-						ex);
-				}
-			}
-
 			// Advance position past the last event in the batch.
 			//
 			// This MUST be GlobalPosition, not Version. The global stream is ordered and filtered by the
@@ -423,24 +394,13 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 			// `Position >= checkpoint` resumes from an unrelated offset: the same batch is re-read
 			// indefinitely (no progress, one log line per event per pass, forever) or already-applied
 			// events are replayed into an accumulating view and counted twice.
-			var lastEvent = storedEvents[storedEvents.Count - 1];
+			// Always 1 or more: the global stream returns PositionedEvent, which cannot carry an unset position.
+			var lastEvent = walk.DeliveredThrough;
 
-			if (lastEvent.GlobalPosition <= 0)
-			{
-				// 0 is the documented unset sentinel. A store that does not stamp it cannot support
-				// resumable replay, and continuing would checkpoint a position that reads back as
-				// "start from the beginning" on every restart. Stop with something the operator can act
-				// on rather than spin.
-				throw new InvalidOperationException(
-					$"The global stream returned event '{lastEvent.EventId}' with no global position, so materialized "
-					+ "view replay cannot record where it got to and would restart from the beginning every time. "
-					+ "The event store's global stream query must stamp each event's global position.");
-			}
-
-			eventsApplied += storedEvents.Count;
+			eventsApplied += walk.Covered;
 
 			var newPosition = lastEvent.GlobalPosition;
-			currentPosition = new GlobalStreamPosition(newPosition, lastEvent.Timestamp);
+			currentPosition = new GlobalStreamPosition(newPosition, lastEvent.Event.Timestamp);
 
 			// Save position checkpoint after each batch
 			if (allBuilders)
@@ -469,6 +429,40 @@ internal sealed partial class MaterializedViewProcessor : IMaterializedViewProce
 
 		cancellationToken.ThrowIfCancellationRequested();
 		return eventsApplied;
+	}
+
+	/// <summary>
+	/// Resolves one stored event and routes it to the builders the replay mode selects.
+	/// </summary>
+	[RequiresUnreferencedCode("The materialized view store serializes view types reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("The materialized view store serializes view types reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	private async ValueTask RouteAsync(
+		StoredEvent storedEvent,
+		long globalPosition,
+		bool allBuilders,
+		string? viewNameFilter,
+		CancellationToken cancellationToken)
+	{
+		var domainEvent = _eventResolver.Resolve(storedEvent)!;
+
+		// Route by the shape the event was resolved to, so a builder for an upcast event's current
+		// version receives it.
+		if (!_eventTypeRoutes.TryGetValue(domainEvent.GetType(), out var routes))
+		{
+			return;
+		}
+
+		foreach (var route in routes)
+		{
+			// Rebuild mode routes to every matching builder; catch-up mode only to the requested view's.
+			if (allBuilders
+				|| (viewNameFilter is not null
+					&& string.Equals(GetViewName(route.Registration), viewNameFilter, StringComparison.Ordinal)))
+			{
+				await ApplyEventToBuilderAsync(route.Registration, domainEvent, globalPosition, cancellationToken)
+					.ConfigureAwait(false);
+			}
+		}
 	}
 
 	/// <summary>

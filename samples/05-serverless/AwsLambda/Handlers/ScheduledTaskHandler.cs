@@ -3,6 +3,7 @@
 
 using AwsLambdaSample.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -26,7 +27,7 @@ public sealed class ScheduledTaskHandler : IEventHandler<ScheduledTaskEvent>
 	}
 
 	/// <inheritdoc/>
-	public Task HandleAsync(ScheduledTaskEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(ScheduledTaskEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -41,6 +42,6 @@ public sealed class ScheduledTaskHandler : IEventHandler<ScheduledTaskEvent>
 		// 2. Clean up expired data
 		// 3. Trigger batch processing
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

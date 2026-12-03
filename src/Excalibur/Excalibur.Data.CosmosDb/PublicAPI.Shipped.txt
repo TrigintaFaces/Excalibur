@@ -179,8 +179,8 @@ Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.Container.get -> Micro
 Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.ContainerName.get -> string!
 Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.CosmosDbRepositoryBase(Microsoft.Azure.Cosmos.CosmosClient! client, string! databaseName, string! containerName) -> void
 Excalibur.Data.CosmosDb.IChangeFeedCheckpointStore
+Excalibur.Data.CosmosDb.IChangeFeedCheckpointStore.AdvanceAsync(string! subscriptionId, string? expectedContinuationToken, string! newContinuationToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.Subscriptions.CheckpointAdvanceOutcome>!
 Excalibur.Data.CosmosDb.IChangeFeedCheckpointStore.LoadAsync(string! subscriptionId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
-Excalibur.Data.CosmosDb.IChangeFeedCheckpointStore.SaveAsync(string! subscriptionId, string! continuationToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.ICosmosDbDataBuilder
 Excalibur.Data.CosmosDb.ICosmosDbDataBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Data.CosmosDb.ICosmosDbDataBuilder!
 Excalibur.Data.CosmosDb.ICosmosDbDataBuilder.Client(Microsoft.Azure.Cosmos.CosmosClient! client) -> Excalibur.Data.CosmosDb.ICosmosDbDataBuilder!
@@ -199,11 +199,15 @@ Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionRegistrar
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionRegistrar.Add<TProjection>(System.Action<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions!>? configureOptions = null) -> Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionRegistrar!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>
+Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.ClearAsync(long? fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.CosmosDbProjectionStore(Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection!>!>! logger) -> void
+Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.CosmosDbProjectionStore(Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection!>!>! logger, Microsoft.Azure.Cosmos.CosmosClient! client) -> void
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.CountAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.DeleteAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.Dispose() -> void
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.GetByIdAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection?>!
+Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.GetRebuildFenceAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long?>!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.GetWithPositionAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<(TProjection? Projection, Excalibur.EventSourcing.ProjectionPosition Position)>!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.QueryAsync(System.Collections.Generic.IDictionary<string!, object!>? filters, Excalibur.EventSourcing.QueryOptions? options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TProjection!>!>!
@@ -213,6 +217,7 @@ Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.Rebuild
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.RefoldAtPositionAsync(string! id, TProjection! projection, long atPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionRefoldResult>!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.UpsertAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
+Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.UpsertAtPositionAsync(string! id, TProjection! projection, long? expectedPosition, long newPosition, long fencingToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.EventSourcing.ProjectionAdvanceResult>!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.UpsertUnnumberedAsync(string! id, TProjection! projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions.Client.get -> Excalibur.Data.CosmosDb.CosmosDbClientOptions!
@@ -234,8 +239,8 @@ Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions.PartitionKeyP
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions.PartitionKeyPath.set -> void
 Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions.Validate() -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore
-Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.CosmosDbSnapshotStore(Microsoft.Extensions.Options.IOptions<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.CosmosDbSnapshotStore(Microsoft.Extensions.Options.IOptions<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Azure.Cosmos.CosmosClient! client, System.TimeProvider? timeProvider = null) -> void
+Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.CosmosDbSnapshotStore(Microsoft.Extensions.Options.IOptions<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, System.TimeProvider? timeProvider = null) -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.DeleteSnapshotsAsync(string! aggregateId, string! aggregateType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.DeleteSnapshotsOlderThanAsync(string! aggregateId, string! aggregateType, long olderThanVersion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStore.Dispose() -> void
@@ -250,13 +255,13 @@ Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContainerName.get
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContainerName.set -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContainerThroughput.get -> int
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContainerThroughput.set -> void
+Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContendedWriteBackoffMilliseconds.get -> int
+Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContendedWriteBackoffMilliseconds.set -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.CosmosDbSnapshotStoreOptions() -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.CreateContainerIfNotExists.get -> bool
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.CreateContainerIfNotExists.set -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.DatabaseName.get -> string!
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.DatabaseName.set -> void
-Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContendedWriteBackoffMilliseconds.get -> int
-Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.ContendedWriteBackoffMilliseconds.set -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.DefaultTtlSeconds.get -> int
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.DefaultTtlSeconds.set -> void
 Excalibur.Data.CosmosDb.Snapshots.CosmosDbSnapshotStoreOptions.PartitionKeyPath.get -> string!
@@ -269,8 +274,10 @@ Microsoft.Extensions.DependencyInjection.CosmosDbProjectionStoreExtensions
 Microsoft.Extensions.DependencyInjection.CosmosDbServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.CosmosDbSnapshotStoreExtensions
 abstract Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.InitializeContainerAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetContainerName(Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions! options, System.Type! projectionType) -> string!
 static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetContainerName(Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions! options, string! projectionTypeName) -> string!
 static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetContainerName<TProjection>(Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions! options) -> string!
+static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetOptionsName<TProjection>() -> string!
 static Microsoft.Extensions.DependencyInjection.A3BuilderCosmosDbExtensions.UseCosmosDb(this Excalibur.A3.IA3Builder! builder, System.Action<Excalibur.Data.CosmosDb.Authorization.CosmosDbAuthorizationOptions!>! configure) -> Excalibur.A3.IA3Builder!
 static Microsoft.Extensions.DependencyInjection.CosmosDbAuthorizationExtensions.AddCosmosDbActivityGroupGrantStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.CosmosDb.Authorization.CosmosDbAuthorizationOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.CosmosDbAuthorizationExtensions.AddCosmosDbActivityGroupGrantStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! connectionString, System.Func<System.Net.Http.HttpClient!>! httpClientFactory, string! databaseName = "authorization") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -293,7 +300,3 @@ virtual Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.AddOrUpdateAsy
 virtual Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.GetByIdAsync(string! documentId, string! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TDocument?>!
 virtual Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.QueryAsync(string! sql, System.Collections.Generic.IReadOnlyDictionary<string!, object!>? parameters, string! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TDocument!>!>!
 virtual Excalibur.Data.CosmosDb.CosmosDbRepositoryBase<TDocument>.RemoveAsync(string! documentId, string! partitionKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
-Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.CosmosDbProjectionStore(Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection!>!>! logger) -> void
-Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection>.CosmosDbProjectionStore(Microsoft.Extensions.Options.IOptionsMonitor<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions!>! optionsMonitor, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStore<TProjection!>!>! logger, Microsoft.Azure.Cosmos.CosmosClient! client) -> void
-static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetContainerName(Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionStoreOptions! options, System.Type! projectionType) -> string!
-static Excalibur.Data.CosmosDb.Projections.CosmosDbProjectionContainerConvention.GetOptionsName<TProjection>() -> string!

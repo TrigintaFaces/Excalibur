@@ -16,7 +16,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	public DispatchTelemetryProviderShould()
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		_provider = new DispatchTelemetryProvider(options);
+		_provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	[Fact]
@@ -65,7 +65,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { EnableTracing = false });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act
 		var source = provider.GetActivitySource("Test.Component");
@@ -110,7 +110,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 		// Arrange - even when disabled, we still return a meter (it just won't collect)
 		var options = Microsoft.Extensions.Options.Options.Create(
 			new DispatchTelemetryOptions { EnableMetrics = false });
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act
 		var meter = provider.GetMeter("Test.Component");
@@ -127,7 +127,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 
 		// Assert
 		options.ShouldNotBeNull();
-		options.ServiceName.ShouldBe("Excalibur.Dispatch");
+		options.ServiceVersion.ShouldBe("1.0.0");
 	}
 
 	[Fact]
@@ -135,7 +135,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(
-			() => new DispatchTelemetryProvider(null!));
+			() => new DispatchTelemetryProvider(null!, new global::Tests.Shared.Helpers.TestMeterFactory()));
 	}
 
 	[Fact]
@@ -143,7 +143,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 		provider.Dispose();
 
 		// Act & Assert
@@ -155,7 +155,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 		provider.Dispose();
 
 		// Act & Assert
@@ -167,7 +167,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 		provider.Dispose();
 
 		// Act & Assert
@@ -179,7 +179,7 @@ public sealed class DispatchTelemetryProviderShould : IDisposable
 	{
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions());
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act & Assert - should not throw
 		provider.Dispose();

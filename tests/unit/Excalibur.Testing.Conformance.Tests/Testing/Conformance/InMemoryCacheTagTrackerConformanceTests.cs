@@ -46,7 +46,7 @@ public sealed class InMemoryCacheTagTrackerConformanceTests : CacheTagTrackerCon
 	/// <inheritdoc />
 	protected override ICacheTagTracker CreateTracker()
 	{
-		return new InMemoryCacheTagTracker();
+		return new InMemoryCacheTagTracker(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	#region GetOrCreateStampAsync Tests

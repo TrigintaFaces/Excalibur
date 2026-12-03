@@ -1,9 +1,23 @@
 #nullable enable
+Excalibur.Workflows.ActivityRetryPolicy
+Excalibur.Workflows.ActivityRetryPolicy.ActivityRetryPolicy() -> void
+Excalibur.Workflows.ActivityRetryPolicy.AttemptTimeout.get -> System.TimeSpan?
+Excalibur.Workflows.ActivityRetryPolicy.AttemptTimeout.init -> void
+Excalibur.Workflows.ActivityRetryPolicy.BackoffCoefficient.get -> double
+Excalibur.Workflows.ActivityRetryPolicy.BackoffCoefficient.init -> void
+Excalibur.Workflows.ActivityRetryPolicy.HeartbeatTimeout.get -> System.TimeSpan?
+Excalibur.Workflows.ActivityRetryPolicy.HeartbeatTimeout.init -> void
+Excalibur.Workflows.ActivityRetryPolicy.InitialInterval.get -> System.TimeSpan
+Excalibur.Workflows.ActivityRetryPolicy.InitialInterval.init -> void
+Excalibur.Workflows.ActivityRetryPolicy.MaxAttempts.get -> int
+Excalibur.Workflows.ActivityRetryPolicy.MaxAttempts.init -> void
+Excalibur.Workflows.ActivityRetryPolicy.MaxInterval.get -> System.TimeSpan
+Excalibur.Workflows.ActivityRetryPolicy.MaxInterval.init -> void
 Excalibur.Workflows.WorkflowActivityException
 Excalibur.Workflows.WorkflowActivityException.ActivityName.get -> string!
 Excalibur.Workflows.WorkflowActivityException.StepOrdinal.get -> int
 Excalibur.Workflows.WorkflowActivityException.WorkflowActivityException(string! activityName, int stepOrdinal, string? error, System.Exception? innerException = null) -> void
-Excalibur.Workflows.WorkflowBody
+Excalibur.Workflows.WorkflowBody<TInput, TResult>
 Excalibur.Workflows.WorkflowConcurrencyException
 Excalibur.Workflows.WorkflowConcurrencyException.InstanceId.get -> string!
 Excalibur.Workflows.WorkflowConcurrencyException.WorkflowConcurrencyException(string! instanceId, string? error) -> void
@@ -17,9 +31,11 @@ Excalibur.Workflows.WorkflowVersionNotRegisteredException.Version.get -> int
 Excalibur.Workflows.WorkflowVersionNotRegisteredException.WorkflowName.get -> string!
 Excalibur.Workflows.WorkflowVersionNotRegisteredException.WorkflowVersionNotRegisteredException(string! workflowName, int version) -> void
 Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions
+static Excalibur.Workflows.ActivityRetryPolicy.None.get -> Excalibur.Workflows.ActivityRetryPolicy!
 static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddActivity<TActivity, TInput, TOutput>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, Excalibur.Workflows.WorkflowBody! body) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, int version, Excalibur.Workflows.WorkflowBody! body) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddActivity<TActivity, TInput, TOutput>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, Excalibur.Workflows.ActivityRetryPolicy! retryPolicy) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflow<TInput, TResult>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, Excalibur.Workflows.WorkflowBody<TInput, TResult>! body) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflow<TInput, TResult>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, int version, Excalibur.Workflows.WorkflowBody<TInput, TResult>! body) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflows(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.AddWorkflows(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! payloadTypeInfoResolver) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.WorkflowsServiceCollectionExtensions.RequireDurableSignalInbox(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

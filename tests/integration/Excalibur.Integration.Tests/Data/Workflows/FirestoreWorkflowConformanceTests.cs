@@ -51,7 +51,12 @@ public sealed class FirestoreWorkflowConformanceTests
             EmulatorHost = _fixture.EmulatorEndpoint,
         });
 
-        return new FirestoreEventStore(_fixture.Db, options, NullLogger<FirestoreEventStore>.Instance, UntenantedContext.Instance);
+        // SingleTenantTestContext, matching the SqlServer, Postgres and MongoDb derivations AND the tenant the
+        // host resolves: AddWorkflows -> AddDefaultTenantContext yields TenantDefaults.DefaultTenantId, not the
+        // untenanted sentinel. The stream reader refuses a tenant outside the store's scope, so the untenanted
+        // context made every replay throw UnauthorizedAccessException.
+        return new FirestoreEventStore(_fixture.Db, options, NullLogger<FirestoreEventStore>.Instance,
+            SingleTenantTestContext.Instance);
     }
 
     /// <inheritdoc/>

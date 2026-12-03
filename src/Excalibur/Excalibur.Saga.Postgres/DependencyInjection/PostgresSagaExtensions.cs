@@ -69,6 +69,8 @@ public static class PostgresSagaExtensions
 		// ITenantContext. AddMultiTenancy REPLACES this registration (never TryAdd), so an ambient
 		// multi-tenant context still wins regardless of composition order.
 		services.AddDefaultTenantContext();
+		// Offers this package's embedded schema to AddPostgresMigrator (see its framework-schema mode).
+		services.AddKeyedSingleton("Excalibur.Postgres.Schema", typeof(PostgresSagaStore).Assembly);
 		// The remaining constructor dependencies, so this entry point can build its own store rather than
 		// only working in hosts that happen to have composed them already. Both are TryAdd-based and so
 		// defer to a host that registers them itself.
@@ -126,6 +128,8 @@ public static class PostgresSagaExtensions
 		// ITenantContext. AddMultiTenancy REPLACES this registration (never TryAdd), so an ambient
 		// multi-tenant context still wins regardless of composition order.
 		services.AddDefaultTenantContext();
+		// Offers this package's embedded schema to AddPostgresMigrator (see its framework-schema mode).
+		services.AddKeyedSingleton("Excalibur.Postgres.Schema", typeof(PostgresSagaStore).Assembly);
 		// AddTenantAwareStore builds the store (injecting ITenantContext, since this store's constructor
 		// declares one) AND emits the ITenantScopingCapability<ISagaStore> marker as one inseparable act
 		//.

@@ -16,6 +16,12 @@ namespace Excalibur.Dispatch.Transport.Mqtt;
 /// </summary>
 internal sealed partial class MqttTransportSender : ITransportSender
 {
+	/// <summary>
+	/// The MQTT 5 user property carrying <see cref="TransportMessage.Id"/>. The same name the Kafka, Pulsar
+	/// and Google Pub/Sub senders use for it.
+	/// </summary>
+	internal const string MessageIdPropertyName = "message-id";
+
 	private readonly IMqttConnectionProvider _connectionProvider;
 	private readonly MqttOptions _options;
 	private readonly ILogger<MqttTransportSender> _logger;
@@ -104,29 +110,37 @@ internal sealed partial class MqttTransportSender : ITransportSender
 		TransportMessage message,
 		bool cloudEventEncoded)
 	{
-		if (!message.HasProperties)
+		if (message.HasProperties)
 		{
-			return;
+			// Protect only the encoder's original properties. Properties appended below are application
+			// properties, whose case-distinct names must remain distinct on the MQTT wire.
+			var encodedPropertyCount = cloudEventEncoded ? applicationMessage.UserProperties?.Count ?? 0 : 0;
+			foreach (var (name, value) in message.Properties)
+			{
+				// The message id is written once, below, from TransportMessage.Id. A same-named application
+				// property would put two on the wire and leave the receiver's identity to whichever came last.
+				if (value is null || name.Equals(MessageIdPropertyName, StringComparison.Ordinal) || (cloudEventEncoded &&
+					(name.Equals("cloudevent", StringComparison.OrdinalIgnoreCase)
+						|| IsCloudEventAttributeName(name)
+						|| HasEncodedProperty(applicationMessage, encodedPropertyCount, name))))
+				{
+					continue;
+				}
+
+				// CloudEvent attributes come only from the encoder. Ordinary application properties remain
+				// available, but cannot replace its identity, introduce absent standard attributes, or leak
+				// the in-process CloudEvent marker onto the wire.
+				applicationMessage.UserProperties ??= [];
+				applicationMessage.UserProperties.Add(new MQTTnet.Packets.MqttUserProperty(name, value as string ?? value.ToString()));
+			}
 		}
 
-		// Protect only the encoder's original properties. Properties appended below are application
-		// properties, whose case-distinct names must remain distinct on the MQTT wire.
-		var encodedPropertyCount = cloudEventEncoded ? applicationMessage.UserProperties?.Count ?? 0 : 0;
-		foreach (var (name, value) in message.Properties)
+		// MQTT has no message-identity field of its own, and a user property is retransmitted with the
+		// message, so this is what lets a receiver recognise a redelivery as the same message.
+		if (!string.IsNullOrWhiteSpace(message.Id))
 		{
-			if (value is null || (cloudEventEncoded &&
-				(name.Equals("cloudevent", StringComparison.OrdinalIgnoreCase)
-					|| IsCloudEventAttributeName(name)
-					|| HasEncodedProperty(applicationMessage, encodedPropertyCount, name))))
-			{
-				continue;
-			}
-
-			// CloudEvent attributes come only from the encoder. Ordinary application properties remain
-			// available, but cannot replace its identity, introduce absent standard attributes, or leak
-			// the in-process CloudEvent marker onto the wire.
 			applicationMessage.UserProperties ??= [];
-			applicationMessage.UserProperties.Add(new MQTTnet.Packets.MqttUserProperty(name, value as string ?? value.ToString()));
+			applicationMessage.UserProperties.Add(new MQTTnet.Packets.MqttUserProperty(MessageIdPropertyName, message.Id));
 		}
 	}
 

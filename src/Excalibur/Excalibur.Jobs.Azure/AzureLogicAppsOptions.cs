@@ -12,13 +12,13 @@ public sealed class AzureLogicAppsOptions
 	/// Gets or sets the name of the Azure resource group containing the Logic Apps.
 	/// </summary>
 	/// <value> The resource group name. </value>
-	public required string ResourceGroupName { get; set; }
+	public string? ResourceGroupName { get; set; }
 
 	/// <summary>
 	/// Gets or sets the Azure subscription ID.
 	/// </summary>
 	/// <value> The subscription ID. </value>
-	public required string SubscriptionId { get; set; }
+	public string? SubscriptionId { get; set; }
 
 	/// <summary>
 	/// Gets or sets the Azure location for Logic Apps.
@@ -30,11 +30,15 @@ public sealed class AzureLogicAppsOptions
 	/// Gets or sets the HTTP endpoint that Logic Apps will call to execute jobs.
 	/// </summary>
 	/// <value> The job execution endpoint URL. </value>
-	public required string JobExecutionEndpoint { get; set; }
+	public string? JobExecutionEndpoint { get; set; }
 
 	/// <summary>
-	/// Gets or sets additional tags to apply to created Logic Apps.
+	/// Gets or sets the Azure resource tags applied to every Logic App workflow this provider creates.
 	/// </summary>
-	/// <value> A dictionary of tags. </value>
+	/// <remarks>
+	/// The tags are sent each time a job is scheduled. Scheduling a job that already has a workflow replaces
+	/// the workflow's tags with this set.
+	/// </remarks>
+	/// <value> The resource tags. Defaults to none. </value>
 	public Dictionary<string, string> Tags { get; set; } = [];
 }

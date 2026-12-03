@@ -181,8 +181,8 @@ public sealed class HandlerLifetimeRegistryShould
 	{
 		private readonly IProbeService _probe = probe;
 
-		public Task HandleAsync(ScopedDependencyProbeAction message, CancellationToken cancellationToken) =>
-			_probe is null ? Task.FromException(new InvalidOperationException("probe missing")) : Task.CompletedTask;
+		public ValueTask HandleAsync(ScopedDependencyProbeAction message, IMessageContext context, CancellationToken cancellationToken) =>
+			_probe is null ? ValueTask.FromException(new InvalidOperationException("probe missing")) : ValueTask.CompletedTask;
 	}
 
 	/// <summary>A dependency-free handler for the discovery arm above to find.</summary>
@@ -190,7 +190,7 @@ public sealed class HandlerLifetimeRegistryShould
 
 	private sealed class DiscoveryProbeHandler : IActionHandler<DiscoveryProbeAction>
 	{
-		public Task HandleAsync(DiscoveryProbeAction message, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(DiscoveryProbeAction message, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 }

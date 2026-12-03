@@ -135,10 +135,13 @@ public sealed record EncryptedData
 	/// Gets the version of the key used for encryption.
 	/// </summary>
 	/// <remarks>
-	/// <b>Ordering and display, never identity.</b> A version number orders the generations of a key and names
-	/// one for a human; it does not designate key material. <see cref="KeyGeneration"/> does that, because an
-	/// ordinal restarts at 1 when a handle is re-provisioned and therefore designates two different pieces of
-	/// material at different times.
+	/// <b>Identity within one generation; never order.</b> Together with <see cref="KeyId"/>, and within one
+	/// <see cref="KeyGeneration"/>, this number designates the one key version the payload was encrypted
+	/// under, which is what lets a decrypt find it. It carries no order -- a later version may report a lower
+	/// number -- and no starting value, so compare it for equality only. It does not survive a handle being
+	/// destroyed and provisioned again: the new key may report a number the destroyed one used, and the same
+	/// handle and number then designate two different pieces of material at different times.
+	/// <see cref="KeyGeneration"/> is what tells those apart.
 	/// </remarks>
 	public required int KeyVersion { get; init; }
 
@@ -149,8 +152,8 @@ public sealed record EncryptedData
 	/// <para>
 	/// <b>This is the durable identity of the material, and it is what makes an erased subject stay erased.</b>
 	/// A key handle is derived from the data subject, so it is stable and therefore RE-OCCUPIABLE: destroy a
-	/// subject's key and the next ordinary write for that subject provisions a new one at the same handle, with
-	/// the version ordinal starting again at 1. The handle and the ordinal together then designate both the
+	/// subject's key and the next ordinary write for that subject provisions a new one at the same handle, and
+	/// its versions may report numbers the destroyed key already used. The handle and the number together then designate both the
 	/// destroyed material and the live material, so a reader of an older payload cannot tell that the key it
 	/// names is gone — it resolves the live generation instead, and the decryption fails its authentication tag
 	/// as though the payload were corrupt.
@@ -236,4 +239,58 @@ public sealed record EncryptedData
 	/// Gets the optional tenant identifier for multi-tenant isolation.
 	/// </summary>
 	public string? TenantId { get; init; }
+
+	/// <summary>
+	/// Returns the serialized envelope body that follows the framing magic bytes, or throws when the frame
+	/// is malformed.
+	/// </summary>
+	/// <param name="framed">The stored value: the framing magic bytes followed by the serialized envelope.</param>
+	/// <returns>The envelope body, ready to deserialize.</returns>
+	/// <exception cref="EncryptionException">
+	/// <paramref name="framed"/> does not start with <see cref="MagicBytes"/>, or carries no body after them.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// <b>THE LENGTH IS CHECKED FIRST, AND STRICTLY.</b> A value that is EXACTLY the magic bytes satisfies
+	/// <see cref="IsFieldEncrypted(ReadOnlySpan{byte})"/> — that heuristic only asks whether the frame
+	/// STARTS correctly — and then yields an EMPTY body. Handed straight to a JSON reader, as six
+	/// open-coded copies of this parse did, an empty body raises <c>JsonException</c>: NOT the documented
+	/// <see cref="EncryptionException"/>, so a consumer catching the type this framework documents did not
+	/// catch it. A frame with no body is MALFORMED, not empty, and that distinction is this method's whole
+	/// reason for existing.
+	/// </para>
+	/// <para>
+	/// It owns the FRAME and not the payload. Callers deserialize the returned span with their own
+	/// source-generated serializer context, so the framing check is shared while the AOT-safe
+	/// deserialization stays where the context lives.
+	/// </para>
+	/// <para>
+	/// <b>Known limitation, stated because it bounds what this method can promise.</b> The frame carries
+	/// no version and no length of its own: <see cref="FormatVersion"/> lives INSIDE the serialized body,
+	/// so it is only readable after the body has parsed. A future change to the FRAMING is therefore still
+	/// indistinguishable from a corrupt value of the current framing. This method makes the malformed case
+	/// report correctly; it does not make the frame self-describing.
+	/// </para>
+	/// </remarks>
+	public static ReadOnlySpan<byte> UnwrapEnvelope(ReadOnlySpan<byte> framed)
+	{
+		// Strictly greater, not at-least: a frame whose body is empty has nothing to deserialize.
+		if (framed.Length <= MagicBytes.Length)
+		{
+			throw new EncryptionException(
+				$"An encrypted value carries {framed.Length} byte(s), which is not more than the "
+				+ $"{MagicBytes.Length}-byte framing prefix, so it has no envelope body to read. The value is "
+				+ "malformed rather than empty: a correctly written envelope is always longer than its frame.");
+		}
+
+		if (!framed[..MagicBytes.Length].SequenceEqual(MagicBytes))
+		{
+			throw new EncryptionException(
+				"An encrypted value does not begin with this framework's encryption framing prefix, so it was "
+				+ "not produced by this framework's field encryption. It is reported rather than parsed, "
+				+ "because parsing it would surface a serializer error for what is a framing mismatch.");
+		}
+
+		return framed[MagicBytes.Length..];
+	}
 }

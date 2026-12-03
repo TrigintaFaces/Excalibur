@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 
 using Dapper;
@@ -31,9 +32,13 @@ namespace Excalibur.Outbox.Postgres;
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling",
 	Justification = "Store class coordinates the Dapper request set, outbox message mapping, tenant scoping, and leadership-fencing control-table CAS by design (parity with SqlServerOutboxStore).")]
-public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreCapabilities, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, IDisposable, ITenantPartitionedStore
+public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTransformStore, IClaimScopedOutboxStore, IClaimScopedDeadLetterableOutboxStore, IFencedClaimScopedOutboxStore, IFencedDeadLetterableOutboxStore, IFencedOutboxStore, IFencedOutboxStoreDiagnostics, IOutboxStoreCapabilities, IOutboxStoreAdmin, IDeadLetterableOutboxStore, IBackoffSchedulableOutboxStore, ITransactionalOutboxWriter, IDisposable, ITenantPartitionedStore, IOutboxClaimLease
 {
-	private readonly IDb _db;
+	/// <inheritdoc />
+	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.ReservationTimeout);
+
+	private readonly IDb? _db;
+	private readonly NpgsqlDataSource? _dataSource;
 
 	/// <inheritdoc />
 	/// <remarks>
@@ -77,6 +82,48 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_metrics = metrics ?? new PostgresOutboxStoreMetrics();
+	}
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PostgresOutboxStore"/> class that opens a pooled connection
+	/// from <paramref name="dataSource"/> for each operation, so concurrent staging and draining never share one.
+	/// </summary>
+	/// <param name="dataSource"> The pool every operation takes its connection from. </param>
+	/// <param name="options"> Configuration options for the Postgres outbox store. </param>
+	/// <param name="logger"> Logger for diagnostic output. </param>
+	/// <param name="metrics"> Metrics collector for performance monitoring. </param>
+	internal PostgresOutboxStore(
+		NpgsqlDataSource dataSource,
+		IOptions<PostgresOutboxStoreOptions> options,
+		ILogger<PostgresOutboxStore> logger,
+		PostgresOutboxStoreMetrics? metrics = null)
+	{
+		_dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_metrics = metrics ?? new PostgresOutboxStoreMetrics();
+	}
+
+	/// <summary>Creates a closed connection with this store's connection settings, for a dedicated listener.</summary>
+	internal NpgsqlConnection CreateDedicatedConnection() =>
+		_dataSource is not null
+			? _dataSource.CreateConnection()
+			: _db!.Connection is NpgsqlConnection connection
+			? (NpgsqlConnection)((ICloneable)connection).Clone() // carries the credentials, which ConnectionString drops once opened
+			: throw new InvalidOperationException("The Postgres outbox store's connection is not an NpgsqlConnection.");
+
+	// One statement per call. With a data source each call takes its own pooled connection: an Npgsql connection
+	// runs one command at a time, so a shared one fails as soon as a stage overlaps the drain. A consumer-supplied
+	// IDb is used as given, because its connection may carry the consumer's own transaction.
+	private async Task<TModel> ExecuteAsync<TModel>(IDataRequest<IDbConnection, TModel> request, CancellationToken cancellationToken)
+	{
+		if (_dataSource is null)
+		{
+			return await _db!.Connection.ResolveAsync(request).ConfigureAwait(false);
+		}
+
+		await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+		return await connection.ResolveAsync(request).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -140,9 +187,10 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 						contextual?.IsMultiTransport ?? false,
 						_options.QualifiedOutboxTableName,
 						DbTimeouts.RegularTimeoutSeconds,
+						_options.NotificationChannel,
 						cancellationToken);
 
-					_ = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+					_ = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 				}
 				catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
 				{
@@ -200,9 +248,10 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				_options.ReservationTimeout,
 				_options.QualifiedOutboxTableName,
 				DbTimeouts.RegularTimeoutSeconds,
+				_options.EnforcePartitionOrder,
 				cancellationToken);
 
-			var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			var result = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 			return result;
 		}
 		finally
@@ -218,7 +267,11 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 	/// </summary>
 	/// <param name="messageId"> Unique identifier of the message to delete. </param>
 	/// <param name="cancellationToken"> Cancellation token for the operation. </param>
-	/// <returns> Number of records deleted (0 or 1). </returns>
+	/// <returns>
+	/// The number of records deleted. The caller requires EXACTLY ONE and refuses anything else: this is
+	/// not a 0-or-1 return, because the statement addresses the row by id and a table whose key does not
+	/// make the id unique can match more than one.
+	/// </returns>
 	public async Task<int> DeleteOutboxRecord(string messageId, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -234,7 +287,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			return await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			return await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 		}
 		finally
 		{
@@ -265,7 +318,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			return await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			return await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 		}
 		finally
 		{
@@ -297,7 +350,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			return await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			return await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 		}
 		finally
 		{
@@ -493,6 +546,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				outboxMsg.IsMultiTransport,
 				_options.QualifiedOutboxTableName,
 				DbTimeouts.RegularTimeoutSeconds,
+				_options.NotificationChannel,
 				cancellationToken);
 
 			// Execute using the externally provided transaction's connection
@@ -679,6 +733,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 					// has never been tried. The retry ceiling is compared against this value, so an
 					// unrestored count is a message that can never dead-letter and retries for ever.
 					RetryCount = msg.Attempts,
+					DeliveryCount = contextual?.DeliveryCount ?? 0,
 					LastError = msg.LastError,
 				};
 
@@ -706,9 +761,27 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 		// For Postgres implementation, we delete the message when it's sent
 		var deleted = await DeleteOutboxRecord(messageId, cancellationToken).ConfigureAwait(false);
 
-		if (deleted == 0)
+		// NOT `== 0`, AND THE DIFFERENCE IS A LOST MESSAGE. This path DELETES the row, and it addresses it
+		// by value -- WHERE message_id = @MessageId -- while the claim that handed this message to a
+		// transport addressed its row POSITIONALLY, inside a locked CTE. Those two agree only while the id
+		// is a key, and the only thing making it one is a primary key in a script the consumer applies BY
+		// HAND. Under a composite key -- (message_id, tenant_id), which the shipped dead-letter table
+		// itself uses -- a second row can share the id, and `== 0` passes a rowcount of two: both rows are
+		// deleted, one of them never dispatched, with no dead-letter copy and no row left to explain it.
+		//
+		// Refusing anything other than exactly one row is what SQL Server's completion already does
+		// (`IF @Changed <> 1 THROW`). This makes the three providers agree, and it converts a silent
+		// unrecoverable loss into a loud refusal with the claim still intact -- the message stays
+		// claimable and is redelivered, which at-least-once already permits.
+		if (deleted != 1)
 		{
-			throw new InvalidOperationException($"Message {messageId} not found or already sent.");
+			throw new InvalidOperationException(
+				$"Message {messageId} was not completed. Either it does not exist or was already sent, or "
+				+ "more than one row shares that id -- which this store refuses rather than resolving, "
+				+ "because a completion addresses the row by id and deleting every match would remove a "
+				+ "message that was never dispatched. NOTHING WAS DELETED in either case and the claim is "
+				+ "intact, so the message stays claimable. If your outbox table is keyed on more than "
+				+ "message_id, key it on message_id alone: this store requires the id to address one row.");
 		}
 	}
 
@@ -746,9 +819,10 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			_options.QualifiedOutboxTableName,
 			_options.QualifiedFenceTableName,
 			DbTimeouts.RegularTimeoutSeconds,
+			_options.EnforcePartitionOrder,
 			cancellationToken);
 
-		var batch = await _db.Connection.ResolveAsync(request).ConfigureAwait(false);
+		var batch = await ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
 		if (batch.HighWater > fencingToken)
 		{
 			ReportClaimFenceRefusal(fencingToken, batch.HighWater);
@@ -776,7 +850,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		var result = await _db.Connection.ResolveAsync(request).ConfigureAwait(false);
+		var result = await ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
 
 		// CLASSIFIED, NOT THROWN, by the same classifier the fenced failure and dead-letter paths on this
 		// store already use. It judges the fence FIRST, which is the load-bearing part: GREATEST(existing,
@@ -808,7 +882,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		return await _db.Connection.ResolveAsync(request).ConfigureAwait(false);
+		return await ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>
@@ -822,7 +896,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		var applied = await _db.Connection.ResolveAsync(request).ConfigureAwait(false);
+		var applied = await ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
 		if (!applied)
 		{
 			var current = await GetFencingHighWaterAsync(cancellationToken).ConfigureAwait(false);
@@ -870,7 +944,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			// This provider MOVES the row: the dead-letter insert and the outbox delete are one statement,
 			// so a completed dead-letter leaves no row behind. 'Already terminal' and 'no such row' are the
 			// same observable here, so the weaker of the two is the only honest report.
-			var updated = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			var updated = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 			return updated > 0
 				? OutboxCompletionOutcome.Applied
 				: OutboxCompletionOutcome.MessageNotFound;
@@ -950,7 +1024,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+		var result = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 
 		// The message stays a RETRIEVABLE failed message (error_message set); the dead-letter transition at the
 		// retry ceiling is the OutboxProcessor's job (RouteToDeadLetterQueueAsync, attempts >= MaxAttempts), NOT
@@ -1016,7 +1090,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+		var result = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 
 		// ClaimLost is unreachable here: this member carries no claim term, so the store cannot have decided
 		// it. Classify collapses the no-rows-but-row-present case onto ClaimLost, which would be a decision
@@ -1127,7 +1201,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 			DbTimeouts.RegularTimeoutSeconds,
 			cancellationToken);
 
-		var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+		var result = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 
 		// The message stays a RETRIEVABLE failed message; the dead-letter transition at the retry ceiling is the
 		// OutboxProcessor's job (RouteToDeadLetterQueueAsync), NOT the store's — matching the InMemory reference.
@@ -1165,7 +1239,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			var records = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			var records = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 
 			var messages = records.Select(static r => new OutboundMessage
 			{
@@ -1227,7 +1301,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			var result = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			var result = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 			return result;
 		}
 		finally
@@ -1268,7 +1342,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			_ = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			_ = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 		}
 		catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
 		{
@@ -1316,7 +1390,7 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 				DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken);
 
-			var statistics = await _db.Connection.ResolveAsync(req).ConfigureAwait(false);
+			var statistics = await ExecuteAsync(req, cancellationToken).ConfigureAwait(false);
 			return statistics;
 		}
 		finally

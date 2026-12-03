@@ -104,14 +104,33 @@ public sealed class CdcRecoveryOptions
 	{
 		ArgumentNullException.ThrowIfNull(cdcOptions);
 
-		return new CdcRecoveryOptions
-		{
-			RecoveryStrategy = cdcOptions.RecoveryStrategy,
-			OnPositionReset = cdcOptions.OnPositionReset,
-			MaxRecoveryAttempts = cdcOptions.MaxRecoveryAttempts,
-			RecoveryAttemptDelay = cdcOptions.RecoveryAttemptDelay,
-			EnableStructuredLogging = cdcOptions.EnableStructuredLogging,
-		};
+		var recovery = new CdcRecoveryOptions();
+		recovery.SeedFrom(cdcOptions);
+		return recovery;
+	}
+
+	/// <summary>
+	/// Copies the recovery-related properties of <paramref name="cdcOptions"/> onto this instance.
+	/// </summary>
+	/// <remarks>
+	/// This exists so the options pipeline can be SEEDED from <see cref="CdcOptions"/> instead of being
+	/// bypassed. The registration routes recovery options through <c>AddOptions</c> precisely so a
+	/// consumer's <c>Configure&lt;CdcRecoveryOptions&gt;</c> is honoured, and seeding is what lets both
+	/// surfaces coexist: these derived values are the baseline, and a consumer delegate registered after
+	/// the CDC registration runs on top of them. Building a fixed instance instead discarded the
+	/// consumer's delegate after validating it.
+	/// </remarks>
+	/// <param name="cdcOptions">The CDC options carrying the recovery configuration.</param>
+	/// <exception cref="ArgumentNullException">Thrown if <paramref name="cdcOptions"/> is <c>null</c>.</exception>
+	internal void SeedFrom(CdcOptions cdcOptions)
+	{
+		ArgumentNullException.ThrowIfNull(cdcOptions);
+
+		RecoveryStrategy = cdcOptions.RecoveryStrategy;
+		OnPositionReset = cdcOptions.OnPositionReset;
+		MaxRecoveryAttempts = cdcOptions.MaxRecoveryAttempts;
+		RecoveryAttemptDelay = cdcOptions.RecoveryAttemptDelay;
+		EnableStructuredLogging = cdcOptions.EnableStructuredLogging;
 	}
 
 	/// <summary>

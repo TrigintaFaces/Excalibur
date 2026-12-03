@@ -86,7 +86,7 @@ public sealed class CronTimerTransportAdapterStartupOrderShould
 					loopLaunchedDuringStartupFire = true;
 				}
 			})
-			.Returns(Task.FromResult<IMessageResult>(MR.Success()));
+			.Returns(new ValueTask<IMessageResult>(MR.Success()));
 
 		await sut.StartAsync(TestContext.Current.CancellationToken);
 

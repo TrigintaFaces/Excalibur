@@ -1,15 +1,16 @@
 ---
 sidebar_position: 5
 title: From ASP.NET Core Eventing Proposal
-description: How Excalibur fulfills the requirements from the ASP.NET Core Eventing Framework proposal (dotnet/aspnetcore#53219).
+description: How Excalibur maps to the capabilities described in the ASP.NET Core Eventing Framework proposal (dotnet/aspnetcore#53219), including the ones it does not provide.
 ---
 
 # From ASP.NET Core Eventing Proposal
 
-In 2024, the ASP.NET Core team proposed an [Eventing Framework Epic for .NET 9](https://github.com/dotnet/aspnetcore/issues/53219) to create a unified framework for processing messages from various queue providers. The proposal was **closed as "not planned"** in October 2025, leaving a gap in the .NET ecosystem.
+In January 2024, the ASP.NET Core team proposed an [Eventing Framework Epic for .NET 9](https://github.com/dotnet/aspnetcore/issues/53219) to create a framework for processing messages from various queue providers. The proposal was **closed as "not planned"** in September 2025; the closing comment cites concerns about duplication, scope creep and ecosystem impact, and no first-party eventing framework is planned.
 
 If you followed that proposal, this page maps each capability it described to the Excalibur API that
-provides it, so you can tell at a glance what exists today and what it is called.
+provides it, and says plainly where Excalibur does not provide one, so you can tell at a glance what
+exists today and what it is called.
 
 ## Before You Start
 
@@ -54,15 +55,23 @@ app.Run();
 
 ## Excalibur Equivalent
 
+The proposal's example reads from an Azure Storage queue. Excalibur has no Azure Storage Queues
+transport that sends or receives (see [the note below](#azure-storage-queues-and-event-hubs)), so this
+example uses an Azure Service Bus queue, which it does receive from.
+
 ```csharp title="Excalibur.Dispatch"
 var builder = Host.CreateApplicationBuilder();
 
-// Azure Storage Queue - fluent builder
-builder.Services.AddAzureStorageQueueTransport("orders", sq =>
+// Azure Service Bus - fluent builder
+builder.Services.AddAzureServiceBusTransport("orders", sb =>
 {
-    sq.ConnectionString(builder.Configuration["AzureStorage:ConnectionString"]!)
-      .QueueName("orders");
+    sb.ConnectionString(builder.Configuration.GetConnectionString("ServiceBus")!)
+      .MapEntity<OrderReceived>("orders");
 });
+
+// Deliver what the transport receives to your handlers. Registering a transport
+// does not do this by itself.
+builder.Services.AddTransportInboundPump("orders");
 
 // Cron timer - scheduled message generation with typed routing
 public struct ScheduledJobTimer : ICronTimerMarker { }
@@ -77,7 +86,7 @@ builder.Services.AddDispatch(dispatch =>
 {
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
 
-    // Route messages to the correct transport
+    // Route outgoing messages to the correct transport
     dispatch.UseRouting(routing =>
     {
         routing.Transport
@@ -93,39 +102,44 @@ app.Run();
 public record OrderReceived(string OrderId) : IDispatchAction;
 
 // Strongly-typed handler for queue messages
-public class OrderReceivedHandler : IActionHandler<OrderReceived>
+public sealed class OrderReceivedHandler : IActionHandler<OrderReceived>
 {
     private readonly ILogger<OrderReceivedHandler> _logger;
 
     public OrderReceivedHandler(ILogger<OrderReceivedHandler> logger)
         => _logger = logger;
 
-    public Task HandleAsync(OrderReceived message, CancellationToken ct)
+    public ValueTask HandleAsync(OrderReceived message, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Order received: {OrderId}", message.OrderId);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 
-// Strongly-typed handler for timer triggers - no manual filtering needed!
-public class CronJobHandler : IActionHandler<CronTimerTriggerMessage<ScheduledJobTimer>>
+// Strongly-typed handler for timer triggers
+public sealed class CronJobHandler : IEventHandler<CronTimerTriggerMessage<ScheduledJobTimer>>
 {
     private readonly ILogger<CronJobHandler> _logger;
 
     public CronJobHandler(ILogger<CronJobHandler> logger)
         => _logger = logger;
 
-    public Task HandleAsync(CronTimerTriggerMessage<ScheduledJobTimer> timer, CancellationToken ct)
+    public ValueTask HandleAsync(CronTimerTriggerMessage<ScheduledJobTimer> timer, IMessageContext context, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Timer {Name} fired at {Time}", timer.TimerName, timer.TriggerTimeUtc);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
 
+The inbound pump is what delivers received messages to handlers. It settles each message after
+dispatching it, delivery is at least once, so handlers must be idempotent, and it refuses to start over a
+transport that reports no dead-letter destination. See
+[Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
+
 ### Message Routing
 
-Unlike the ASP.NET proposal's `MapEvent("name", handler)` approach, Excalibur routes messages by type. When a transport receives a message, it is deserialized and dispatched through `IDispatcher`, which resolves the matching `IActionHandler<T>` from DI.
+Unlike the ASP.NET proposal's `MapEvent("name", handler)` approach, Excalibur routes messages by type. A received message is deserialized and dispatched through `IDispatcher`, which resolves the matching handler from DI.
 
 For **multi-transport scenarios** (e.g., some messages go to Kafka, others to RabbitMQ), configure routing explicitly with `UseRouting`:
 
@@ -154,7 +168,7 @@ builder.Services.AddDispatch(dispatch =>
 });
 ```
 
-For **single-transport scenarios**, routing is automatic -- the dispatcher resolves `IActionHandler<T>` by message type without any explicit routing configuration.
+Without `UseRouting`, every message is routed to the `"local"` transport: the dispatcher runs its handler in-process and nothing is sent to a broker.
 
 ---
 
@@ -162,55 +176,68 @@ For **single-transport scenarios**, routing is automatic -- the dispatcher resol
 
 ### Queue Provider Support
 
-| Proposed Feature | Excalibur Equivalent | Implementation |
-|------------------|----------------------|----------------|
-| `AddAzureStorageEventQueue()` | `AddAzureStorageQueueTransport()` | Full consumer with fluent builder, CloudEvents, visibility timeout, DLQ, exponential backoff |
-| `AddAzureServiceBusEventQueue()` | `AddAzureServiceBusTransport()` | `SimpleServiceBusConsumer`, `SessionServiceBusConsumer` - sessions, peek-lock, auto-complete |
-| `AddAwsSqsEventQueue()` | `AddAwsSqsTransport()` | `AwsSqsConsumer` - long polling, FIFO support, visibility timeout |
-| `AddGooglePubSubEventQueue()` | `AddGooglePubSubTransport()` | `GooglePubSubConsumer` - streaming pull, batch receiving, ack deadline |
-| `AddKafkaEventQueue()` | `AddKafkaTransport()` | `KafkaChannelConsumer` - consumer groups, offset management, exactly-once |
-| `AddRabbitMqEventQueue()` | `AddRabbitMQTransport()` | `RabbitMqChannelConsumer` - ack modes, prefetch, DLX |
+The receiving types are internal; you configure them through the registration method and its options,
+and you do not reference them by name.
+
+| Proposed Feature | Excalibur Equivalent | What it provides |
+|------------------|----------------------|------------------|
+| `AddAzureStorageEventQueue()` | **Not provided as a transport.** `AddAzureStorageQueueTransport()` exists and registers a keyed `QueueClient` only | No sender and no receiver. Use the `QueueClient` yourself, or use Azure Service Bus |
+| `AddAzureServiceBusEventQueue()` | `AddAzureServiceBusTransport()` | Send and receive. Sessions (`RequiresSession`), peek-lock receive mode by default, `AutoCompleteMessages`, prefetch, dead-letter queue |
+| `AddAwsSqsEventQueue()` | `AddAwsSqsTransport()` | Send and receive. Long polling, FIFO queues, visibility timeout with heartbeat extension, CloudEvents |
+| `AddGooglePubSubEventQueue()` | `AddGooglePubSubTransport()` | Send and receive. Streaming pull, ack-deadline management, ordering keys, compression |
+| `AddKafkaEventQueue()` | `AddKafkaTransport()` | Send and receive. Consumer groups, offset commits, dead-letter topic. **Delivery is at least once**; see [Kafka](../transports/kafka.md) |
+| `AddRabbitMqEventQueue()` | `AddRabbitMQTransport()` | Send and receive. Prefetch, dead-letter exchange, publisher confirms |
 | `AddTimerEventQueue()` | `AddCronTimerTransport<TTimer>()` | Cron scheduling, overlap prevention, time zones, typed handlers via `CronTimerTriggerMessage<TTimer>` |
+
+Kafka offers an idempotent producer and a `TransactionalId` option on the producer. Those are
+producer-side settings; they do not make handling a received message exactly-once. Treat every transport
+on this page as at-least-once and make handlers idempotent.
+
+#### Azure Storage Queues and Event Hubs
+
+- **Azure Storage Queues:** `AddAzureStorageQueueTransport()` registers an Azure `QueueClient` for the
+  queue you name. The framework does not send to it or receive from it.
+- **Azure Event Hubs:** publish-only in this framework. `AddAzureEventHubsTransport()` sends events;
+  there is no receive path.
 
 ### Handler Registration & Routing
 
-| Proposed Approach | Excalibur Approach | Advantage |
-|-------------------|--------------------|-----------|
-| `MapEvent("name", lambda)` | `IActionHandler<T>` classes | Type-safe, testable, full DI support |
-| String-based event names | Strongly-typed message classes | Compile-time safety, refactoring support |
-| Inline lambdas in Program.cs | Dedicated handler classes | Separation of concerns, unit testable |
-| `WithEventQueue("orders").MapEvent(...)` | `UseRouting(r => r.Transport.Route<T>().To("kafka"))` | Two-tier routing: transport + endpoint |
+| Proposed Approach | Excalibur Approach | Notes |
+|-------------------|--------------------|-------|
+| `MapEvent("name", lambda)` | `IActionHandler<T>` / `IEventHandler<T>` classes | Handlers are classes that implement an interface. **A delegate or minimal-API style registration is not provided** |
+| String-based event names | Message types | A message is identified by its .NET type |
+| Inline lambdas in Program.cs | Handler classes with constructor injection | No equivalent of the inline lambda |
+| `WithEventQueue("orders").MapEvent(...)` | `UseRouting(r => r.Transport.Route<T>().To("kafka"))` | Two tiers: transport routing and endpoint routing |
 
 ### Framework Primitives
 
 | Proposed Feature | Excalibur Status | Implementation |
 |------------------|------------------|----------------|
-| Middleware/Filters | **Native** | `IDispatchMiddleware` with full pipeline |
-| DI Support | **Native** | Constructor injection in all handlers |
-| Serialization APIs | **Native** | Pluggable: MemoryPack, JSON, MessagePack, Protobuf |
-| Host Lifecycle | **Native** | `ITransportAdapter.StartAsync/StopAsync` |
+| Middleware/Filters | **Provided** | `IDispatchMiddleware` pipeline |
+| DI Support | **Provided** | Constructor injection in handlers |
+| Serialization APIs | **Provided** | System.Text.Json by default; MemoryPack, MessagePack, Protobuf and Avro as separate `Excalibur.Dispatch.Serialization.*` packages. MessagePack and Avro are not available under Native AOT |
+| Host Lifecycle | **Provided** | `ITransportAdapterLifecycle.StartAsync` / `StopAsync` |
 
 ---
 
-## Community Requests Fulfilled
+## Community Requests
 
-The GitHub issue received significant community feedback requesting features beyond the initial proposal. Here's how Excalibur addresses each request:
+The GitHub issue received community feedback requesting features beyond the initial proposal. Here is where Excalibur stands on each.
 
 ### Outbox Pattern (46 upvotes)
 
 > *"With outbox feature, please."*
 
-**Excalibur** provides full outbox support across two package families:
+**Provided**, across three places:
 
-- `Excalibur.Dispatch` provides abstractions (`IOutboxStore`, `IOutboxPublisher`) and middleware (`OutboxMiddleware`, `OutboxBackgroundService`)
-- `Excalibur.EventSourcing.*` provides concrete store implementations for SQL Server, PostgreSQL, MongoDB, CosmosDB, DynamoDB, Firestore, Redis, and in-memory
+- `Excalibur.Dispatch.Abstractions` declares the contracts (`IOutboxStore`, `IOutboxPublisher`, `IOutboxWriter`), and `Excalibur.Dispatch` provides `OutboxStagingMiddleware`
+- `Excalibur.Outbox` runs the background delivery
+- `Excalibur.Outbox.*` provides the stores: SQL Server, PostgreSQL, Oracle, MongoDB, Cosmos DB, DynamoDB, Firestore, Redis, Elasticsearch, Marten and in-memory
 
 ```csharp
-// Install both packages for full outbox support
 // dotnet add package Excalibur.Dispatch
-// dotnet add package Excalibur.EventSourcing.SqlServer  # or your database provider
+// dotnet add package Excalibur.Outbox.SqlServer  # or your database provider
 
-// Outbox pattern - messages saved transactionally with domain changes
 services.AddDispatch(dispatch =>
 {
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
@@ -222,19 +249,17 @@ services.AddSqlServerOutboxStore(options =>
 });
 ```
 
-:::note Package Architecture
-
-`Excalibur.Dispatch.*` focuses on messaging (dispatching, pipelines, middleware). `Excalibur.EventSourcing.*` provides persistence implementations (event stores, outbox stores, repositories). This separation keeps the messaging core lightweight while offering production-ready database integrations as optional packages.
-:::
+Registering a store does not by itself make your business write atomic with the outbox write. Read
+[Outbox Pattern](../patterns/outbox.md) for what is and is not transactional before relying on it.
 
 ### Abstraction Layer Like ILogger (70 upvotes)
 
 > *"Introduce a common abstraction layer that can be used by third party tools, much like the `ILogger` abstraction."*
 
-**`Excalibur.Dispatch`:** Clean abstraction layer with:
+**Provided.** The contracts live in `Excalibur.Dispatch.Abstractions` and `Excalibur.Dispatch.Transport.Abstractions`:
 
-- `ITransportAdapter` - transport abstraction
-- `IActionHandler<T>` / `IDispatchHandler<T>` - handler abstractions
+- `ITransportAdapter`, `ITransportSender`, `ITransportReceiver`, `ITransportSubscriber` - transport abstractions
+- `IActionHandler<T>` / `IEventHandler<T>` - handler abstractions
 - `IDispatcher` - dispatch abstraction
 - `IMessageContext` - context abstraction
 
@@ -242,59 +267,70 @@ services.AddSqlServerOutboxStore(options =>
 
 > *"Support for database-backed queues with SKIP LOCKED in postgres."*
 
-**`Excalibur.EventSourcing.*`:** SQL Server and PostgreSQL implementations use SKIP LOCKED for concurrent processing. Install `Excalibur.EventSourcing.SqlServer` or `Excalibur.EventSourcing.Postgres` to use these database-backed stores.
+**Not provided.** There is no database queue transport: you cannot register a SQL Server or PostgreSQL
+table as a queue that handlers consume from.
+
+What exists is narrower. The outbox stores (`Excalibur.Outbox.SqlServer`, `Excalibur.Outbox.Postgres`,
+`Excalibur.Outbox.Oracle`) and some saga and workflow stores claim their own rows with `SKIP LOCKED`
+(`READPAST` on SQL Server) so that several instances can process one table concurrently. That is an
+implementation detail of those stores, not a queue you can publish arbitrary messages to.
 
 ### Lightweight Handlers
 
 > *"Don't force all existing handlers to use custom interfaces."*
 
-**`Excalibur.Dispatch`:** Simple, minimal interface:
+**Not provided as requested.** A handler implements a framework interface. The interface has one method:
 
 ```csharp
-public interface IActionHandler<TAction>
+public interface IActionHandler<in TAction>
     where TAction : IDispatchAction
 {
-    Task HandleAsync(TAction action, CancellationToken cancellationToken);
+    ValueTask HandleAsync(TAction action, IMessageContext context, CancellationToken cancellationToken);
 }
 ```
 
 ### Source Generator Support (48 upvotes)
 
-> *"Support for Roslyn source generators similar to MediatR and Wolverine."*
+> *"I expect that this implementation will at least in part leverage source generation similar to how https://github.com/martinothamar/Mediator and https://github.com/JasperFx/wolverine do it."*
 
-**`Excalibur.Dispatch`:** Full source generator package (`Excalibur.Dispatch.SourceGenerators`) with:
+**Provided.** `Excalibur.Dispatch.SourceGenerators` ships with the `Excalibur.Dispatch` package and includes, among others:
 
-- `HandlerRegistrySourceGenerator` - Auto-discover and register handlers
-- `HandlerInvokerSourceGenerator` - Zero-reflection handler invocation
-- `MessageTypeSourceGenerator` - Message type registration
-- `ServiceRegistrationSourceGenerator` - Auto-generate DI registrations
-- `JsonSerializationSourceGenerator` - AOT-compatible JSON serialization
-- `RoutingRuleSourceGenerator` - Compile-time routing rules
+- `HandlerRegistrySourceGenerator` and `HandlerInvokerSourceGenerator` - handler discovery and invocation
+- `MessageTypeSourceGenerator` - message type registration
+- `ServiceRegistrationSourceGenerator` - DI registrations
+- `JsonSerializationSourceGenerator` - System.Text.Json serialization metadata
 
 ```csharp
-// Source generators enable AOT compilation with no runtime reflection
-builder.Services.AddDispatch(typeof(Program).Assembly);  // Handlers discovered at compile time
+// Generated registrations cover handlers the generator can see at compile time.
+builder.Services.AddDispatch(dispatch => dispatch.AddHandlersFromAssembly(typeof(Program).Assembly));
 ```
+
+The generators cover the default paths, and the framework publishes and runs under Native AOT: the
+samples under `samples/10-aot` set `PublishAot`. This is not the same as "no runtime reflection". The
+dispatch core keeps a compiled-expression fallback and some assembly-scanning registration paths for
+non-AOT hosts, and analyzer [DISP007](../diagnostics/DISP007.md) warns when a trimmed project uses
+assembly-scanning handler registration.
 
 ### Schema Registry Support (3 upvotes)
 
 > *"Integration with schema registries for message validation."*
 
-**`Excalibur.Dispatch`:** Schema registry integration via the Kafka transport package:
+**Provided for Kafka** with Confluent Schema Registry, in the Kafka transport package:
 
 ```csharp
-// Kafka with Confluent Schema Registry
 services.AddConfluentSchemaRegistry(options =>
 {
     options.Url = "http://localhost:8081";
-    options.AutoRegisterSchemas = true;
-    options.DefaultCompatibility = CompatibilityMode.Backward;
+    options.Schema.AutoRegisterSchemas = true;
+    options.Schema.DefaultCompatibility = CompatibilityMode.Backward;
 });
 ```
 
 ### Health Checks
 
-**`Excalibur.Dispatch`:** Built-in `ITransportHealthChecker` for all transports with ASP.NET Core Health Checks integration.
+**Provided.** `ITransportHealthChecker` is implemented by the Kafka, RabbitMQ, Azure Service Bus, Azure
+Event Hubs, AWS SQS, SNS and EventBridge, Google Pub/Sub, gRPC, cron timer and in-memory transport
+adapters, and plugs into ASP.NET Core Health Checks:
 
 ```csharp
 builder.Services.AddHealthChecks()
@@ -305,7 +341,8 @@ app.MapHealthChecks("/health");
 
 ### Observability (Metrics/Tracing)
 
-**`Excalibur.Dispatch`:** OpenTelemetry instrumentation on all transports automatically.
+**Provided** through the `Excalibur.Dispatch.Observability` package, which supplies `AddDispatchMetrics()`
+and the `Excalibur.Dispatch` activity source:
 
 ```csharp
 builder.Services.AddOpenTelemetry()
@@ -324,76 +361,29 @@ The ASP.NET Core team closed the issue as "not planned" after community feedback
 - Questions about supporting existing libraries (MediatR, Wolverine, MassTransit)
 - Source generator chaining limitations
 
-**Excalibur addresses these concerns by:**
-
-1. Building on proven patterns
-2. Keeping the API simple and focused
-3. Using source generation for AOT compatibility
-4. Providing full middleware pipeline without WCF-like complexity
+Excalibur is one of those existing open-source tools, not a replacement for the proposal. It takes its
+own positions on the same questions: handlers are typed classes, the pipeline is explicit middleware, and
+source generation is used so that the default paths work under Native AOT.
 
 ---
 
-## Full Consumer Support
+## What Receiving Looks Like Per Transport
 
-Unlike a proposal, Excalibur has **working implementations** with full consumer capabilities:
+Each transport below has a pull receiver and, where the broker pushes, a subscriber. Register the
+transport, then call `AddTransportInboundPump(name)` to deliver received messages to handlers. The pump
+needs the transport to have a dead-letter destination: Azure Service Bus always has one; SQS, Pub/Sub,
+Kafka and RabbitMQ have one when you configure a dead-letter queue, policy, topic or exchange.
 
-### Azure Storage Queue Consumer
+| Transport | Receiving features you can configure |
+|-----------|--------------------------------------|
+| Azure Service Bus | Sessions, peek-lock or receive-and-delete, auto-complete, prefetch, max concurrent calls |
+| AWS SQS | Long polling (`WaitTimeSeconds`), FIFO queues with deduplication and message groups, visibility timeout and heartbeat, message attributes, CloudEvents, batch receive |
+| Google Pub/Sub | Streaming pull, ack-deadline management, ordering keys, Gzip and Snappy compression |
+| Kafka | Consumer groups, offset commits, partition assignment, dead-letter topic, Confluent Schema Registry |
+| RabbitMQ | Prefetch, dead-letter exchange, publisher confirms on the sending side |
 
-```csharp
-// AzureStorageQueueConsumer features:
-// - CloudEvents in both structured and binary content modes
-// - MessageContext handling with full envelope propagation
-// - Queue polling with configurable intervals
-// - Message visibility timeout management
-// - Proper acknowledgment through message deletion
-// - Automatic retry with exponential backoff
-// - Dead letter queue support after max retries
-```
-
-### AWS SQS Consumer
-
-```csharp
-// AwsSqsConsumer features:
-// - Long polling support (WaitTimeSeconds)
-// - FIFO queue support with deduplication
-// - Visibility timeout management
-// - Message attributes preservation
-// - CloudEvents support
-// - Batch receive operations
-```
-
-### Google Pub/Sub Consumer
-
-```csharp
-// GooglePubSubConsumer features:
-// - Streaming pull
-// - Batch receiving; measure completed work and delivery latency
-// - Acknowledgment deadline management
-// - Ordering key support
-// - Compression (Gzip/Snappy)
-```
-
-### Kafka Consumer
-
-```csharp
-// KafkaChannelConsumer features:
-// - Consumer group management
-// - Offset commit strategies
-// - Partition assignment
-// - Schema registry integration
-// - Exactly-once semantics
-```
-
-### RabbitMQ Consumer
-
-```csharp
-// RabbitMqChannelConsumer features:
-// - Multiple ack modes (auto, manual, none)
-// - Prefetch configuration
-// - Dead letter exchange (DLX)
-// - Publisher confirms
-// - Retry policies
-```
+Azure Storage Queues and Azure Event Hubs are absent from this table because the framework does not
+receive from either.
 
 ---
 
@@ -401,18 +391,17 @@ Unlike a proposal, Excalibur has **working implementations** with full consumer 
 
 | Aspect | Proposed API | Excalibur |
 |--------|--------------|-----------|
-| **Queue Consumers** | Proposed only | Full implementations for 6 providers (`Excalibur.Dispatch.Transport.*`) |
+| **Queue Consumers** | Proposed only | Receive paths for Azure Service Bus, AWS SQS, Google Pub/Sub, Kafka and RabbitMQ (`Excalibur.Dispatch.Transport.*`), delivered to handlers by `AddTransportInboundPump`. No Azure Storage Queues transport |
 | **Timer/Cron** | Proposed only | `AddCronTimerTransport<TTimer>()` with typed `CronTimerTriggerMessage<TTimer>` handlers |
-| **Type Safety** | String-based event names | Strongly-typed `IActionHandler<T>` |
-| **Testability** | Inline lambdas | Handler classes with full DI |
-| **Pipeline** | Planned | Full `IDispatchMiddleware` pipeline |
-| **Health Checks** | Planned | Built-in `ITransportHealthChecker` |
-| **Observability** | Planned | OpenTelemetry instrumentation |
-| **Source Generators** | Community requested | Full `Excalibur.Dispatch.SourceGenerators` package |
-| **Schema Registry** | Community requested | Kafka Confluent Schema Registry |
-| **Outbox Pattern** | Community requested | Abstractions in `Excalibur.Dispatch`, stores in `Excalibur.EventSourcing.*` |
-| **Database Queues** | Community requested | SQL Server/PostgreSQL with SKIP LOCKED (`Excalibur.EventSourcing.*`) |
-| **AOT Support** | Mentioned | Source generation, no runtime reflection |
+| **Handlers** | Delegates mapped by string event name | Classes implementing `IActionHandler<T>` or `IEventHandler<T>`, selected by message type. No delegate registration |
+| **Pipeline** | Planned | `IDispatchMiddleware` pipeline |
+| **Health Checks** | Planned | `ITransportHealthChecker` with `AddTransportHealthChecks()` |
+| **Observability** | Planned | OpenTelemetry tracing and metrics (`Excalibur.Dispatch.Observability`) |
+| **Source Generators** | Community requested | `Excalibur.Dispatch.SourceGenerators`, shipped with `Excalibur.Dispatch` |
+| **Schema Registry** | Community requested | Confluent Schema Registry for Kafka |
+| **Outbox Pattern** | Community requested | Contracts in `Excalibur.Dispatch.Abstractions`, stores in `Excalibur.Outbox.*` |
+| **Database Queues** | Community requested | Not provided. Outbox, saga and workflow stores claim their own rows with `SKIP LOCKED`; there is no database queue transport |
+| **AOT Support** | Mentioned | Source generators cover the default paths and the framework publishes and runs under Native AOT. Reflection-based fallbacks remain for non-AOT hosts |
 
 ---
 
@@ -427,30 +416,37 @@ If you were waiting for the ASP.NET Core Eventing Framework, here's how to adopt
 dotnet add package Excalibur.Dispatch
 
 # Add transport packages as needed (choose your provider)
-dotnet add package Excalibur.Dispatch.Transport.AzureServiceBus  # Azure Service Bus, Event Hubs, Storage Queues
+dotnet add package Excalibur.Dispatch.Transport.AzureServiceBus  # Azure Service Bus; Event Hubs (publish-only)
 dotnet add package Excalibur.Dispatch.Transport.AwsSqs           # AWS SQS
 dotnet add package Excalibur.Dispatch.Transport.GooglePubSub     # Google Pub/Sub
 dotnet add package Excalibur.Dispatch.Transport.Kafka            # Apache Kafka
 dotnet add package Excalibur.Dispatch.Transport.RabbitMQ         # RabbitMQ
 
 # For outbox pattern (optional)
-dotnet add package Excalibur.EventSourcing.SqlServer   # or Postgres, MongoDB, etc.
+dotnet add package Excalibur.Outbox.SqlServer   # or Postgres, MongoDB, etc.
+
+# For OpenTelemetry metrics and tracing (optional)
+dotnet add package Excalibur.Dispatch.Observability
 ```
 
 :::note Azure Transport Package
 
-The `Excalibur.Dispatch.Transport.AzureServiceBus` package includes support for Azure Service Bus, Azure Event Hubs, and Azure Storage Queues. You only need one package for all Azure messaging services.
+`Excalibur.Dispatch.Transport.AzureServiceBus` contains the Azure Service Bus transport (send and
+receive), the Azure Event Hubs transport (publish-only: there is no receive path) and
+`AddAzureStorageQueueTransport()`, which registers a `QueueClient` and neither sends nor receives.
 :::
 
 ### 2. Configure Transports
 
 ```csharp
-// Configure transports using fluent builder entry points
-builder.Services.AddAzureStorageQueueTransport("orders", sq =>
+builder.Services.AddAzureServiceBusTransport("orders", sb =>
 {
-    sq.ConnectionString(builder.Configuration["AzureStorage:ConnectionString"]!)
-      .QueueName("orders-queue");
+    sb.ConnectionString(builder.Configuration.GetConnectionString("ServiceBus")!)
+      .MapEntity<OrderCreated>("orders-queue");
 });
+
+// Deliver received messages to handlers
+builder.Services.AddTransportInboundPump("orders");
 
 // Register the dispatcher with handler discovery
 builder.Services.AddDispatch(dispatch =>
@@ -474,12 +470,12 @@ builder.Services.AddDispatch(dispatch =>
 public record MyMessage(string Content) : IDispatchAction;
 
 // Implement the handler
-public class MyHandler : IActionHandler<MyMessage>
+public sealed class MyHandler : IActionHandler<MyMessage>
 {
-    public Task HandleAsync(MyMessage message, CancellationToken ct)
+    public ValueTask HandleAsync(MyMessage message, IMessageContext context, CancellationToken cancellationToken)
     {
         // Your logic here
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -496,7 +492,7 @@ builder.Services.AddOpenTelemetry()
 ### 5. Add Outbox Pattern (Optional)
 
 ```csharp
-// Requires: dotnet add package Excalibur.EventSourcing.SqlServer
+// Requires: dotnet add package Excalibur.Outbox.SqlServer
 builder.Services.AddSqlServerOutboxStore(options =>
 {
     options.ConnectionString = connectionString;
@@ -514,19 +510,21 @@ Excalibur is organized into focused package families:
 |----------------|---------------|
 | `Excalibur.Dispatch.*` | Messaging: dispatching, pipelines, handlers, middleware, transports |
 | `Excalibur.Domain` | Domain modeling: aggregates, entities, value objects |
-| `Excalibur.EventSourcing.*` | Persistence: event stores, snapshots, repositories |
+| `Excalibur.EventSourcing.*` | Event stores, snapshots, repositories |
+| `Excalibur.Outbox.*` | Outbox stores and background delivery |
 | `Excalibur.Saga.*` | Workflows: sagas, process managers |
 
 **Start with `Excalibur.Dispatch`:**
 - Message dispatching (alternative to MediatR)
-- Cloud queue consumers (Azure, AWS, GCP)
 - Scheduled jobs with cron expressions
-- Pipeline middleware and observability
+- Pipeline middleware
 
 **Add more packages as needed:**
+- `Excalibur.Dispatch.Transport.*` for a broker
+- `Excalibur.Outbox.*` for the outbox pattern
 - `Excalibur.Domain` for domain-driven design patterns
 - `Excalibur.EventSourcing` for event sourcing with aggregates
-- `Excalibur.Saga` for reliable multi-step workflows
+- `Excalibur.Saga` for multi-step workflows
 
 ---
 

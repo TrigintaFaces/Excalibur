@@ -26,7 +26,7 @@ namespace Excalibur.Inbox.Firestore;
 /// entry was written somewhere the matching read never looked.
 /// Catches RpcException with StatusCode.AlreadyExists for conflict detection.
 /// </remarks>
-public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, IInboxStoreAdmin, IAsyncDisposable
+public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IAsyncDisposable
 {
 	/// <summary>Bounded retries for the precondition-guarded conditional delete in <see cref="ReleaseAsync"/>.</summary>
 
@@ -468,6 +468,235 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// <para>
+	/// The lease start is written as a server timestamp, and expiry is decided by comparing that start plus
+	/// the lease length against the server's read time of the same snapshot, so both sides of the comparison
+	/// are Firestore's clock and no processor's. The takeover is a write conditioned on the snapshot's update
+	/// time, so two processors that both read an expired lease cannot both take it: the second write fails
+	/// its precondition, re-reads, and finds a live lease.
+	/// </para>
+	/// <para>
+	/// A <see cref="InboxStatus.Processing"/> document with no recorded lease (a claim taken through
+	/// <see cref="TryClaimAsync(string, string, CancellationToken)"/>) is never admitted. Contention that
+	/// outlasts the bounded retries refuses the lease rather than guessing.
+	/// </para>
+	/// </remarks>
+	public async ValueTask<LeaseToken?> TryAcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var docRef = _collection!.Document(GetDocumentId(messageId, handlerType));
+		var token = Guid.NewGuid().ToString("N");
+		var leaseFields = new Dictionary<string, object>
+		{
+			["status"] = (int)InboxStatus.Processing,
+			["leaseStartedAt"] = FieldValue.ServerTimestamp,
+			["leaseMs"] = (long)leaseDuration.TotalMilliseconds,
+			["leaseToken"] = token,
+			["tenantId"] = CurrentTenantPartition.TenantId
+		};
+
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
+		{
+			var snapshot = await docRef.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+			try
+			{
+				if (!snapshot.Exists)
+				{
+					var data = new Dictionary<string, object>(leaseFields)
+					{
+						["messageId"] = messageId,
+						["handlerType"] = handlerType,
+						["messageType"] = "Unknown",
+						["receivedAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
+						["retryCount"] = 0
+					};
+
+					_ = await docRef.CreateAsync(data, cancellationToken).ConfigureAwait(false);
+					LogTryClaimSuccess(_logger, messageId, handlerType, null);
+					return new LeaseToken(token);
+				}
+
+				if (!IsLeaseAdmissible(snapshot))
+				{
+					LogTryClaimDuplicate(_logger, messageId, handlerType, null);
+					return null;
+				}
+
+				_ = await docRef.UpdateAsync(leaseFields, Precondition.LastUpdated(snapshot.UpdateTime!.Value), cancellationToken)
+					.ConfigureAwait(false);
+				LogTryClaimSuccess(_logger, messageId, handlerType, null);
+				return new LeaseToken(token);
+			}
+			catch (RpcException ex) when (ex.StatusCode is StatusCode.AlreadyExists or StatusCode.FailedPrecondition)
+			{
+				// Another writer changed the document between the read and this write: re-read and decide again.
+			}
+			catch (RpcException ex) when (ex.StatusCode == StatusCode.Aborted)
+			{
+				await Task.Delay(
+					FirestoreRetryExecutor.NextDelay(FirestoreRetryPolicy.Instance.BaseRetryDelay, attempt),
+					cancellationToken).ConfigureAwait(false);
+			}
+		}
+
+		LogTryClaimDuplicate(_logger, messageId, handlerType, null);
+		return null;
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> CompleteAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		// Not fenced by the term: the handler's effects happened whoever holds the lease now, so the processed
+		// mark is recorded by whoever finishes and never undone. Deleting the lease token leaves a successor no
+		// term its own failure could match.
+		var completed = await UpdateUnderLeaseAsync(
+			_collection!.Document(GetDocumentId(messageId, handlerType)),
+			lease: null,
+			new Dictionary<string, object>
+			{
+				["status"] = (int)InboxStatus.Processed,
+				["processedAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
+				["lastError"] = FieldValue.Delete,
+				["leaseStartedAt"] = FieldValue.Delete,
+				["leaseMs"] = FieldValue.Delete,
+				["leaseToken"] = FieldValue.Delete
+			},
+			cancellationToken).ConfigureAwait(false);
+
+		if (completed)
+		{
+			LogProcessedEntry(_logger, messageId, handlerType, null);
+		}
+
+		return completed;
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> FailAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+		ArgumentNullException.ThrowIfNull(errorMessage);
+
+		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+		var failed = await UpdateUnderLeaseAsync(
+			_collection!.Document(GetDocumentId(messageId, handlerType)),
+			lease,
+			new Dictionary<string, object>
+			{
+				["status"] = (int)InboxStatus.Failed,
+				["lastError"] = errorMessage,
+				["lastAttemptAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
+				["retryCount"] = FieldValue.Increment(1),
+				["leaseStartedAt"] = FieldValue.Delete,
+				["leaseMs"] = FieldValue.Delete,
+				["leaseToken"] = FieldValue.Delete
+			},
+			cancellationToken).ConfigureAwait(false);
+
+		if (failed)
+		{
+			LogFailedEntry(_logger, messageId, handlerType, errorMessage, null);
+		}
+
+		return failed;
+	}
+
+	// The fence used by FailAsync: the write applies only while the document is Processing under this exact
+	// term, and is conditioned on the snapshot that showed it, so a takeover landing between the read and the
+	// write fails the precondition and is seen on the re-read. With no term (CompleteAsync) it applies to any
+	// existing document that is not already Processed, and reports true when the document is Processed.
+	private async Task<bool> UpdateUnderLeaseAsync(
+		DocumentReference docRef,
+		LeaseToken? lease,
+		Dictionary<string, object> updates,
+		CancellationToken cancellationToken)
+	{
+		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
+		{
+			var snapshot = await docRef.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+			if (!snapshot.Exists)
+			{
+				return false;
+			}
+
+			if (lease is null)
+			{
+				if (snapshot.GetValue<int>("status") == (int)InboxStatus.Processed)
+				{
+					return true;
+				}
+			}
+			else if (snapshot.GetValue<int>("status") != (int)InboxStatus.Processing
+				|| !snapshot.TryGetValue<string>("leaseToken", out var held)
+				|| !string.Equals(held, lease.Value.Value, StringComparison.Ordinal))
+			{
+				return false;
+			}
+
+			try
+			{
+				_ = await docRef.UpdateAsync(updates, Precondition.LastUpdated(snapshot.UpdateTime!.Value), cancellationToken)
+					.ConfigureAwait(false);
+				return true;
+			}
+			catch (RpcException ex) when (ex.StatusCode == StatusCode.FailedPrecondition)
+			{
+				// Changed between the read and the write: re-read and re-check the term.
+			}
+			catch (RpcException ex) when (ex.StatusCode == StatusCode.Aborted)
+			{
+				await Task.Delay(
+					FirestoreRetryExecutor.NextDelay(FirestoreRetryPolicy.Instance.BaseRetryDelay, attempt),
+					cancellationToken).ConfigureAwait(false);
+			}
+		}
+
+		return false;
+	}
+
+	// Received and Failed are admissible; Processing only with a recorded lease whose end, on the server
+	// clock, precedes the server's read time of this snapshot; Processed never.
+	private static bool IsLeaseAdmissible(DocumentSnapshot snapshot) =>
+		(InboxStatus)snapshot.GetValue<int>("status") switch
+		{
+			InboxStatus.Received or InboxStatus.Failed => true,
+			InboxStatus.Processing => IsLeaseExpired(snapshot),
+			_ => false
+		};
+
+	private static bool IsLeaseExpired(DocumentSnapshot snapshot) =>
+		snapshot.TryGetValue<Timestamp>("leaseStartedAt", out var startedAt)
+		&& snapshot.TryGetValue<long>("leaseMs", out var leaseMs)
+		&& startedAt.ToDateTimeOffset().AddMilliseconds(leaseMs) < snapshot.ReadTime.ToDateTimeOffset();
+
+	/// <inheritdoc/>
 	public async ValueTask<bool> IsProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -683,8 +912,25 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		query = query.Limit(batchSize);
 
 		var snapshot = await query.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+		var entries = snapshot.Documents.Select(SnapshotToEntry).ToList();
 
-		return snapshot.Documents.Select(SnapshotToEntry);
+		// A Processing document whose lease has run out on the server clock belongs to a processor that died
+		// holding it, and this read is the only one that ever offers it again. The lease acquisition the
+		// drain issues next decides the takeover atomically, so this read only nominates candidates.
+		if (entries.Count < batchSize)
+		{
+			var processing = await _collection!
+				.WhereEqualTo("status", (int)InboxStatus.Processing)
+				.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+			entries.AddRange(processing.Documents
+				.Where(d => IsLeaseExpired(d)
+					&& (!d.TryGetValue<int>("retryCount", out var retries) || retries < maxRetries))
+				.Take(batchSize - entries.Count)
+				.Select(SnapshotToEntry));
+		}
+
+		return entries;
 	}
 
 	/// <inheritdoc/>

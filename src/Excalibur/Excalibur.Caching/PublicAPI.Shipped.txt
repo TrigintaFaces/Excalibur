@@ -1,6 +1,6 @@
 #nullable enable
 Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache
-Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache.AdaptiveTtlCache(Microsoft.Extensions.Caching.Distributed.IDistributedCache! innerCache, Excalibur.Caching.AdaptiveTtl.IAdaptiveTtlStrategy! ttlStrategy, Microsoft.Extensions.Logging.ILogger<Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache!>! logger, Excalibur.Caching.AdaptiveTtl.ISystemLoadMonitor! loadMonitor, System.TimeProvider? timeProvider = null) -> void
+Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache.AdaptiveTtlCache(Microsoft.Extensions.Caching.Distributed.IDistributedCache! innerCache, Excalibur.Caching.AdaptiveTtl.IAdaptiveTtlStrategy! ttlStrategy, Microsoft.Extensions.Logging.ILogger<Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache!>! logger, Excalibur.Caching.AdaptiveTtl.ISystemLoadMonitor! loadMonitor, System.TimeProvider? timeProvider = null, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
 Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache.Dispose() -> void
 Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Caching.AdaptiveTtl.AdaptiveTtlCache.Get(string! key) -> byte[]?
@@ -157,7 +157,7 @@ Excalibur.Caching.Projections.IProjectionTagResolver<T>
 Excalibur.Caching.Projections.IProjectionTagResolver<T>.GetTags(T message) -> System.Collections.Generic.IEnumerable<string!>!
 Excalibur.Caching.Projections.ProjectionCacheInvalidator
 Excalibur.Caching.Projections.ProjectionCacheInvalidator.InvalidateCacheAsync(object! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
-Excalibur.Caching.Projections.ProjectionCacheInvalidator.ProjectionCacheInvalidator(Excalibur.Dispatch.Caching.ICacheInvalidationService! cache, System.IServiceProvider! services, Microsoft.Extensions.Logging.ILogger<Excalibur.Caching.Projections.ProjectionCacheInvalidator!>! logger) -> void
+Excalibur.Caching.Projections.ProjectionCacheInvalidator.ProjectionCacheInvalidator(Excalibur.Dispatch.Caching.ICacheInvalidationService! cache, System.IServiceProvider! services, Microsoft.Extensions.Logging.ILogger<Excalibur.Caching.Projections.ProjectionCacheInvalidator!>! logger, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
 Microsoft.Extensions.DependencyInjection.AdaptiveTtlCacheServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.EventSourcingBuilderProjectionCachingExtensions
 Microsoft.Extensions.DependencyInjection.ExcaliburDispatchBuilderExtensions

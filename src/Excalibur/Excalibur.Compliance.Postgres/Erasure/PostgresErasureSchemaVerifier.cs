@@ -239,9 +239,36 @@ internal sealed class PostgresErasureSchemaVerifier(PostgresErasureStoreOptions 
 		{
 			var column = actualColumns.First(actual => string.Equals(actual.Name, ordinalColumn, StringComparison.Ordinal));
 
+			// WHY ONLY SOME TABLES DECLARE COMPARED COLUMNS, since the asymmetry is deliberate and a later reader
+			// will otherwise read it as an oversight and "finish" it. The mint ledger declares them because
+			// (tenant_id, data_subject_id_hash) is the ENUMERATION KEY an erasure destroys by: a collation that
+			// folded two tenants together there would destroy keys belonging to the other one and certify the
+			// result. The requests table declares none because its tenant_id is a SCOPING predicate on a table
+			// already addressed by request_id as its primary key -- folding there widens a list read, which is a
+			// disclosure of request metadata rather than a destruction, and in the point-read case the key already
+			// selects at most one row so the term cannot admit a foreign one.
+			// 
+			// Extending the declaration to every table carrying a tenant_id was considered and REFUSED. It would
+			// add a startup refusal for deployments whose schema predates the explicit collation, to guard a
+			// hazard the database does not permit from a default, on a predicate that is not the destruction key.
+			// A term applied uniformly to everything sharing a column name, rather than to the statements whose
+			// comparison carries the guarantee, is what broke a shipped outbox guarantee in this framework once
+			// already.
+			// 
 			// 'default' is the pseudo-collation a column carries when the create statement named none. It
-			// resolves to the database's own collation, whose determinism is not a property of this column,
-			// so it is refused rather than assumed: the shipped create script names a collation here.
+			// resolves to the database's own collation, and it is REFUSED -- but NOT for the reason this
+			// comment carried until 2026-11-20, which was wrong, and was also the reason given to the
+			// consumer. Superseded wording: "whose determinism is not a property of this column".
+			// 
+			// PostgreSQL guarantees it IS deterministic. CREATE DATABASE: "There is currently no option to
+			// use a database locale with nondeterministic comparisons" -- still present in the CURRENT
+			// (PostgreSQL 19) documentation, not a legacy restriction. So a database default cannot fold
+			// case, and the cross-tenant equality hazard cannot arise from one at all.
+			// 
+			// It is still refused, for a reason that survives the correction: a database default is
+			// LOCALE-dependent, so it is a property of the SERVER the schema was created on rather than of
+			// the schema. Equality is exact either way; ordering and range comparison are not. Naming the
+			// collation makes comparison semantics a property of the schema, which is the point.
 			var named = column.CollationName is not null
 				&& !string.Equals(column.CollationName, "default", StringComparison.Ordinal);
 
@@ -253,12 +280,18 @@ internal sealed class PostgresErasureSchemaVerifier(PostgresErasureStoreOptions 
 			throw new ErasureStoreNotProvisionedException(
 				$"Column '{table.TableName}.{ordinalColumn}' must carry an explicit deterministic collation, "
 				+ $"and it reports '{column.CollationName ?? "none"}'"
-				+ (named ? " (non-deterministic)" : " (the database default, whose determinism is not a "
-					+ "property of this column)")
+				+ (named
+					? " (non-deterministic, so it can treat two distinct values as equal)"
+					: " (the database default, which is deterministic but is a property of the server "
+						+ "this schema was created on rather than of the schema itself)")
 				+ ". This store compares that column ordinally and an erasure enumerates a data subject's "
-				+ "keys by it. A collation that folds case would let one tenant's rows answer for another's, "
-				+ "so an erasure would destroy keys it does not own and sign a completion certificate over "
-				+ "the result, with nothing raised. The shipped create script declares COLLATE \"C\" here. "
+				+ "keys by it. An explicitly named deterministic collation is required so that a comparison "
+				+ "means the same thing on every deployment: a non-deterministic collation can treat two "
+				+ "distinct tenant identifiers as equal, which would let one tenant's rows answer for "
+				+ "another's -- an erasure would then destroy keys it does not own and sign a completion "
+				+ "certificate over the result, with nothing raised. A database default can never do that, "
+				+ "but it still leaves ordering and range comparison dependent on the server's locale. "
+				+ "The shipped create script declares COLLATE \"C\" on this column. "
 				+ "Provision a new compliance schema from it and restart.")
 			{
 				TableName = table.TableName,
@@ -411,6 +444,11 @@ internal sealed class PostgresErasureSchemaVerifier(PostgresErasureStoreOptions 
 				// columns existed fails closed here, naming the script, instead of failing later on an
 				// undefined column far from its cause.
 				"claim_identity", "claim_expires_at",
+
+				// The per-handle outcomes. Required: without the column the executor cannot record what
+				// became of a handle, and an erasure completes only when every handle it enumerated has a
+				// recorded outcome.
+				"handle_outcomes",
 			],
 			["request_id"],
 			[],
@@ -466,10 +504,21 @@ internal sealed class PostgresErasureSchemaVerifier(PostgresErasureStoreOptions 
 		// key a subject's handles can be found by, a handle being an opaque digest.
 		new TableContract(
 			_options.FullMintedKeysTableName,
-			["key_handle", "tenant_id", "data_subject_id_hash", "intent_at", "minted_at"],
+			["key_handle", "tenant_id", "data_subject_id_hash", "intent_at", "minted_at", "abandoned_at"],
 			["key_handle"],
 			["key_handle", "tenant_id", "data_subject_id_hash"],
 			[["tenant_id", "data_subject_id_hash"]]),
+
+		// The seal and the epoch. Verified at startup because every write-path statement joins this table:
+		// without it the first personal-data write after an upgrade fails with an undefined-table error far
+		// from its cause. The owner and subject are compared ordinally, exactly as the mint ledger's are,
+		// and they are the primary key every statement addresses the row by.
+		new TableContract(
+			_options.FullSubjectSealsTableName,
+			["tenant_id", "data_subject_id_hash", "epoch", "sealed_by", "sealed_by_request", "seal_expires_at"],
+			["tenant_id", "data_subject_id_hash"],
+			["tenant_id", "data_subject_id_hash"],
+			[["sealed_by_request"]]),
 
 		// Verified like the others, so a database provisioned before this table existed fails at STARTUP
 		// with the table named. Without it the store cannot say which token function produced its records,

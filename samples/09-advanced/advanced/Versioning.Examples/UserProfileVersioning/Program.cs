@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// Licensed under multiple licenses - see LICENSE files in project root.
+// SPDX-License-Identifier: Apache-2.0
 
 // =============================================================================
 // User Profile Versioning Example

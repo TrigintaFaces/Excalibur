@@ -24,13 +24,13 @@ public sealed class AwsAuditOptions
 	/// Gets or sets the CloudWatch Logs log group name.
 	/// </summary>
 	[Required]
-	public required string LogGroupName { get; set; }
+	public string? LogGroupName { get; set; }
 
 	/// <summary>
 	/// Gets or sets the AWS region (e.g., "us-east-1").
 	/// </summary>
 	[Required]
-	public required string Region { get; set; }
+	public string? Region { get; set; }
 
 	/// <summary>
 	/// Gets or sets the CloudWatch Logs stream name.

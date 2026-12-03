@@ -1,6 +1,6 @@
 # Excalibur.Outbox.CosmosDb
 
-Azure Cosmos DB implementation of the cloud-native outbox pattern for reliable message delivery.
+Azure Cosmos DB outbox store. It stores outbox messages and gives you a subscription over them; sending them is your code, and the subscription alone does not guarantee delivery (see Processing Messages below).
 
 ## Features
 
@@ -73,27 +73,69 @@ public class MyService
 
 ### Processing Messages with Change Feed
 
+**The subscription is a notification feed, not a delivery guarantee.** It reads; your loop sends and marks
+published. Nothing in the framework sends from it, retries a failed send, or sweeps for a message it did not
+deliver, so a loop built on the subscription alone is at-most-once:
+
+| Case | What happens |
+|---|---|
+| Stored while no subscription was running | Not delivered on the default options, which start at "now". `ChangeFeedOptions.FromBeginning` reads the container from its start and skips published messages |
+| Feed retention | No fixed period. The feed holds the latest version of each document; a deleted or expired document leaves it ([change feed modes](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed-modes)) |
+| Send failed and you recorded it with `IncrementRetryCountAsync` | Delivered again, immediately, with no backoff. Read `RetryCount` and stop at your own limit |
+| Send failed and nothing was recorded | Not delivered again by a running subscription |
+| Two subscriptions on one outbox | Both deliver every message. There is no lease |
+
 ```csharp
-// Subscribe to new outbox messages
-var subscription = await _outbox.SubscribeToNewMessagesAsync(
-    new ChangeFeedOptions { StartPosition = ChangeFeedStartPosition.Now },
-    ct);
+// From the beginning, not from "now": a subscription started at "now" never sees a message that was
+// stored before it started. Published messages are skipped.
+var subscription = await _outbox.SubscribeToNewMessagesAsync(ChangeFeedOptions.FromBeginning, ct);
 
 await foreach (var change in subscription.ReadChangesAsync(ct))
 {
-    if (change.Document != null)
+    if (change.Document is null)
     {
-        // Publish to message broker
-        await _messageBroker.PublishAsync(change.Document);
+        continue;
+    }
 
-        // Mark as published
-        await _outbox.MarkAsPublishedAsync(
-            change.DocumentId,
-            change.PartitionKey,
-            ct);
+    try
+    {
+        await _messageBroker.PublishAsync(change.Document);
+        await _outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
+    }
+    catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
+    {
+        // Recording the failure rewrites the message, which puts it back on this feed.
+        await _outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
+    }
+    catch (Exception ex)
+    {
+        // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
+        _logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
     }
 }
 ```
+
+Run a sweep on a schedule as well, from one process. It is the only thing that finds a message the
+subscription did not deliver:
+
+```csharp
+var pending = await _outbox.GetPendingAsync(partitionKey, batchSize: 100, ct);
+
+foreach (var message in pending.Documents)
+{
+    await _messageBroker.PublishAsync(message);
+    await _outbox.MarkAsPublishedAsync(message.MessageId, partitionKey, ct);
+}
+```
+
+To see every stored-but-unpublished message across partitions:
+
+```sql
+SELECT c.id, c.partitionKey, c.createdAt, c.retryCount, c.lastError
+FROM c WHERE c.isPublished = false
+```
+
+Receivers must be idempotent on `MessageId`: the subscription and the sweep can both deliver a message.
 
 ### Using with Azure Functions
 

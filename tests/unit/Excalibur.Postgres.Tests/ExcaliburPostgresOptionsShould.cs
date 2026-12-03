@@ -58,10 +58,10 @@ public sealed class ExcaliburPostgresOptionsShould : UnitTestBase
     }
 
     [Fact]
-    public void HaveUseComplianceTrueByDefault()
+    public void HaveUseComplianceFalseByDefault()
     {
         var sut = new ExcaliburPostgresOptions();
-        sut.UseCompliance.ShouldBeTrue();
+        sut.UseCompliance.ShouldBeFalse();
     }
 
     [Fact]

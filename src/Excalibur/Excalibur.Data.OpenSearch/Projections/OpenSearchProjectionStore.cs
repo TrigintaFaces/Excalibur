@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 
+using Excalibur.Data.OpenSearch.Internal;
 using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.Logging;
@@ -370,6 +371,89 @@ public sealed partial class OpenSearchProjectionStore<TProjection>
 		return response.Count;
 	}
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// One delete-by-query over this projection's index that spares retirement markers. A version conflict
+	/// (a document written while the delete ran) fails the call rather than being skipped. With a fencing
+	/// token, the fence document is advanced by compare-and-set first and a higher recorded token refuses the
+	/// clear. OpenSearch has no transaction spanning two documents, so the delete-by-query itself is not
+	/// conditional on the fence: a clear that advanced the fence and then stalled before its delete is not
+	/// stopped by a newer clear.
+	/// </remarks>
+	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		if (fencingToken is { } token && !await AdvanceRebuildFenceAsync(token, cancellationToken).ConfigureAwait(false))
+		{
+			return false;
+		}
+
+		var response = await _client.DeleteByQueryAsync<TProjection>(
+			d => d.Index(_indexName).Query(BuildQuery(null)).Refresh(),
+			cancellationToken).ConfigureAwait(false);
+
+		RequireValidResponse(response, "clear");
+		if (response.Failures is { Count: > 0 })
+		{
+			throw new InvalidOperationException($"OpenSearch projection clear failed for {response.Failures.Count} document(s).");
+		}
+
+		return true;
+	}
+
+	private async Task<bool> AdvanceRebuildFenceAsync(long token, CancellationToken cancellationToken)
+	{
+		for (var attempt = 0; attempt < ConditionalWriteAttempts; attempt++)
+		{
+			var current = await _client.LowLevel.GetAsync<StringResponse>(_indexName, RebuildFenceId, ctx: cancellationToken)
+				.ConfigureAwait(false);
+			var envelope = current.Body is { Length: > 0 } body ? JsonNode.Parse(body) as JsonObject : null;
+			var found = envelope?["found"]?.GetValue<bool>() == true;
+			if (found && envelope!["_source"]?[RebuildFenceField] is { } recorded && token < recorded.GetValue<long>())
+			{
+				return false;
+			}
+
+			var request = new IndexRequestParameters { Refresh = Refresh.WaitFor };
+			if (found && envelope!["_seq_no"]?.GetValue<long>() is { } sequence && envelope["_primary_term"]?.GetValue<long>() is { } term)
+			{
+				request.IfSequenceNumber = sequence;
+				request.IfPrimaryTerm = term;
+			}
+			else
+			{
+				request.OpType = OpType.Create;
+			}
+
+			var fence = new JsonObject { [PositionField] = ProjectionPosition.RetiredSentinel, [RebuildFenceField] = token };
+			var written = await _client.LowLevel.IndexAsync<StringResponse>(_indexName, RebuildFenceId,
+				PostData.String(fence.ToJsonString()), request, cancellationToken).ConfigureAwait(false);
+			if (written.Success) { return true; }
+			if (!IsVersionConflict(written)) { throw IndexingFailure(RebuildFenceId, written); }
+		}
+
+		throw new InvalidOperationException("The rebuild fence kept changing while this clear tried to advance it.");
+	}
+
+	/// <summary>Whether a write presenting <paramref name="token"/> is refused: the index records a higher token, or records none. Read in real time.</summary>
+	private async Task<bool> IsFencedAsync(long token, CancellationToken cancellationToken) =>
+		// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
+		await GetRebuildFenceAsync(cancellationToken).ConfigureAwait(false) is not { } recorded || token < recorded;
+
+	/// <inheritdoc />
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		var current = await _client.LowLevel.GetAsync<StringResponse>(_indexName, RebuildFenceId, ctx: cancellationToken)
+			.ConfigureAwait(false);
+		var envelope = current.Body is { Length: > 0 } body ? JsonNode.Parse(body) as JsonObject : null;
+		return envelope?["found"]?.GetValue<bool>() == true && envelope["_source"]?[RebuildFenceField] is { } recorded
+			? recorded.GetValue<long>()
+			: null;
+	}
+
+	private const string RebuildFenceId = "_excalibur_rebuild_fence";
+	private const string RebuildFenceField = "excaliburRebuildFence";
+
     private static void RequireValidResponse(IResponse response, string operation)
     {
         if (!response.IsValid)
@@ -497,11 +581,7 @@ public sealed partial class OpenSearchProjectionStore<TProjection>
 			// carried on after a failed create would have the first write auto-create the index without
 			// them. A refusal because the index already exists is not a failure -- two instances starting
 			// together both see it absent and both attempt it, and the loser wanted that state.
-			if (!createResponse.IsValid
-				&& !string.Equals(
-					createResponse.ServerError?.Error?.Type,
-					"resource_already_exists_exception",
-					StringComparison.Ordinal))
+			if (OpenSearchIndexProvisioning.Failed(createResponse))
 			{
 				throw new InvalidOperationException(
 					$"Failed to create index '{_indexName}': {createResponse.DebugInformation}");
@@ -522,6 +602,25 @@ public sealed partial class OpenSearchProjectionStore<TProjection>
 		var read = await ReadForUpdateAsync(id, cancellationToken).ConfigureAwait(false);
 		return (read.Projection, read.Position);
 	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// <b>The fence is checked before the write and not atomically with it</b>, because a document store without
+	/// multi-document transactions cannot condition one document's write on another's. A clear that commits between the
+	/// check and the write is not detected; the write lands after the clear.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		await IsFencedAsync(fencingToken, cancellationToken).ConfigureAwait(false)
+			? new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null)
+			: await UpsertAtPositionAsync(id, projection, expectedPosition, newPosition, cancellationToken).ConfigureAwait(false);
 
 	/// <inheritdoc />
 	/// <remarks>

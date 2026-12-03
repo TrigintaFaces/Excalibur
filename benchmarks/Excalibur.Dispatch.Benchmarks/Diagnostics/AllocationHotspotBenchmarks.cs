@@ -35,13 +35,13 @@ public class AllocationHotspotBenchmarks
 	}
 
 	[Benchmark(Baseline = true, Description = "Stage alloc: dispatcher")]
-	public Task<IMessageResult> DispatcherStage()
+	public ValueTask<IMessageResult> DispatcherStage()
 	{
-		return WithContextAsync(context => _fixture!.Dispatcher.DispatchAsync(_command, context, CancellationToken.None));
+		return new ValueTask<IMessageResult>(WithContextValueTaskAsync(context => _fixture!.Dispatcher.DispatchAsync(_command, context, CancellationToken.None)));
 	}
 
 	[Benchmark(Description = "Stage alloc: final handler")]
-	public async Task<IMessageResult> FinalHandlerStage()
+	public async ValueTask<IMessageResult> FinalHandlerStage()
 	{
 		return await WithContextValueTaskAsync(
 			context => _fixture!.FinalDispatchHandler.HandleAsync(_command, context, CancellationToken.None)).
@@ -72,7 +72,7 @@ public class AllocationHotspotBenchmarks
 		return await WithContextAsync(async context =>
 		{
 			var handler = _fixture.HandlerActivator.ActivateHandler(entry.HandlerType, context, _fixture.Services);
-			return await _fixture.HandlerInvoker.InvokeAsync(handler, _command, CancellationToken.None).ConfigureAwait(false);
+			return await _fixture.HandlerInvoker.InvokeAsync(handler, _command, SharedHandlerContext.Instance, CancellationToken.None).ConfigureAwait(false);
 		}).ConfigureAwait(false);
 	}
 
@@ -82,7 +82,7 @@ public class AllocationHotspotBenchmarks
 		var start = GC.CollectionCount(0);
 		for (var i = 0; i < BatchOperations; i++)
 		{
-			_ = await WithContextAsync(
+			_ = await WithContextValueTaskAsync(
 				context => _fixture!.Dispatcher.DispatchAsync(_event, context, CancellationToken.None)).ConfigureAwait(false);
 		}
 

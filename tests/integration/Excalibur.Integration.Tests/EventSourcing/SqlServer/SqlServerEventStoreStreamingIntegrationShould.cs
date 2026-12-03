@@ -290,71 +290,8 @@ public sealed class SqlServerEventStoreStreamingIntegrationShould : IAsyncLifeti
 		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 	}
 
-	private async Task InitializeDatabaseAsync()
-	{
-		const string createTableSql = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEvents' AND xtype='U')
-			CREATE TABLE EventStoreEvents (
-				Position BIGINT NOT NULL PRIMARY KEY,
-				EventId NVARCHAR(255) NOT NULL UNIQUE,
-				AggregateId NVARCHAR(255) NOT NULL,
-				AggregateType NVARCHAR(255) NOT NULL,
-				EventType NVARCHAR(500) NOT NULL,
-				-- Nullable, matching shipped 001: erasure tombstones an event by setting EventData
-				-- to NULL. A fixture that restates this column NOT NULL drifts from the schema the
-				-- package ships and would reject any erase exercised against it.
-				EventData VARBINARY(MAX) NULL,
-				Metadata VARBINARY(MAX) NULL,
-				Version BIGINT NOT NULL,
-				Timestamp DATETIMEOFFSET NOT NULL,
-				-- Set when the payload has been moved to cold storage; the row and its position stay.
-				ArchivedAt DATETIMEOFFSET NULL,
-				-- DELIBERATELY LOOSER THAN THE SHIPPED SCHEMA, which is now NOT NULL DEFAULT
-				-- '__untenanted__'. This fixture keeps the column NULLable so it also covers the
-				-- pre-migration shape a consumer still has before running 004: the read path is
-				-- COALESCE(TenantId, '__untenanted__') = @TenantId, so a row holding NULL stays
-				-- reachable rather than invisible. Its absence entirely fails every read with
-				-- "Invalid column name 'TenantId'".
-				--
-				-- Nullable here is therefore wider, not stale — a row the shipped schema can produce
-				-- is still valid against this table. The totality of the shipped column is locked
-				-- separately by SqlServerEventTenantTotalityShould, which provisions from the shipped
-				-- script rather than from a copy.
-				--
-				-- The binary collation is deliberate in production and is mirrored here so the fixture
-				-- cannot disagree with it about case.
-				TenantId NVARCHAR(255) COLLATE Latin1_General_BIN2 NULL,
-				-- The unique stream constraint is load-bearing, not decoration: it is what enforces
-				-- append concurrency now that the store runs at READ COMMITTED and translates a unique
-				-- violation into a concurrency conflict. A fixture without it would not exercise that.
-				CONSTRAINT UQ_EventStoreEvents_Stream UNIQUE (AggregateId, AggregateType, Version, TenantId),
-				INDEX IX_EventStoreEvents_Aggregate (AggregateId, AggregateType, Version)
-			)
-
-			
-			-- The store allocates Position from this counter row inside the appending transaction
-			-- rather than from an IDENTITY, so an aborted append burns no position and the
-			-- committed stream stays contiguous. Mirrors shipped 001.
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='EventStoreEventsPosition' AND xtype='U')
-			CREATE TABLE EventStoreEventsPosition (
-				Id TINYINT NOT NULL PRIMARY KEY CHECK (Id = 1),
-				Value BIGINT NOT NULL
-			);
-			IF NOT EXISTS (SELECT 1 FROM EventStoreEventsPosition WHERE Id = 1)
-			INSERT INTO EventStoreEventsPosition (Id, Value)
-			SELECT 1, ISNULL((SELECT MAX(Position) FROM EventStoreEvents), 0);
-			""";
-
-		Console.WriteLine($"Connection string: {_connectionString}");
-
-		await using var connection = new SqlConnection(_connectionString);
-		await connection.OpenAsync().ConfigureAwait(false);
-		Console.WriteLine("Database connection opened successfully");
-
-		await using var command = new SqlCommand(createTableSql, connection);
-		_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-		Console.WriteLine("EventStoreEvents table created successfully");
-	}
+	private Task InitializeDatabaseAsync() =>
+		ShippedEventStoreSchema.EnsureCreatedAsync(_connectionString!, TestContext.Current.CancellationToken);
 
 [MessageName("Test.SqlServerEventStoreStreamingIntegration.TestDomainEvent")]
 private sealed record TestDomainEvent : IDomainEvent

@@ -7,6 +7,7 @@ using Tests.Shared.Fixtures;
 
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.SqlServer;
+using Excalibur.Integration.Tests.Data;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,6 +32,45 @@ public sealed class SqlServerProjectionStoreIntegrationShould : IAsyncLifetime
 	private MsSqlContainer? _container;
 	private string? _connectionString;
 	private readonly RequiredContainer _requiredContainer = new("SQL Server (Docker)");
+
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task KeepTrailingSpaceTenantProjectionRowsIndependent()
+	{
+		_requiredContainer.Require();
+		var store = CreateProjectionStore();
+		var id = Guid.NewGuid().ToString("N");
+		var padded = TestTenantId + " ";
+
+		// The padded sibling is planted by raw SQL, because no door admits a padded identifier any more: a store
+		// can no longer be constructed at one, so it can no longer write one. Such a row is still reachable in a
+		// database (an earlier version wrote them, a migration, a foreign writer), and SQL Server pads the
+		// shorter operand of '=', so TenantId = N'T' is TRUE for a stored N'T '. The length-aware predicate at
+		// SqlServerProjectionStore.cs:64 is what keeps the two apart, and this arm is what detects its removal.
+		await store.UpsertAsync(id, new OrderSummary { OrderId = id, CustomerName = "theirs" }, CancellationToken.None);
+		(await RawPaddedTenant.RetagAsync(_connectionString!, "dbo.OrderSummary", TestTenantId, padded, "Id = @v", id))
+			.ShouldBe(1, "the row to be re-tagged as the padded tenant's must exist, or the arm proves nothing");
+
+		// SAFETY: the padded row is not this tenant's, though '=' alone would match it.
+		(await store.GetByIdAsync(id, CancellationToken.None)).ShouldBeNull();
+
+		// LIVENESS: this tenant still writes and reads its own row at the same id, and the padded row is untouched.
+		await store.UpsertAsync(id, new OrderSummary { OrderId = id, CustomerName = "mine" }, CancellationToken.None);
+		(await store.GetByIdAsync(id, CancellationToken.None)).ShouldNotBeNull().CustomerName.ShouldBe("mine");
+		(await RawPaddedTenant.CountAsync(_connectionString!, "dbo.OrderSummary", padded, "Id = @v", id)).ShouldBe(1);
+
+		// A delete scoped to this tenant must not reach the padded sibling either.
+		await store.DeleteAsync(id, CancellationToken.None);
+		(await store.GetByIdAsync(id, CancellationToken.None)).ShouldBeNull();
+		(await RawPaddedTenant.CountAsync(_connectionString!, "dbo.OrderSummary", padded, "Id = @v", id)).ShouldBe(1);
+
+		// And the padded identifier is refused at the door, so the state above cannot be produced through the API.
+		var paddedStore = new SqlServerProjectionStore<OrderSummary>(_connectionString!,
+			NullLogger<SqlServerProjectionStore<OrderSummary>>.Instance,
+			new FixedTenantContext(padded), tableName: "OrderSummary");
+		_ = await Should.ThrowAsync<ArgumentException>(
+			() => paddedStore.UpsertAsync(id, new OrderSummary { OrderId = id, CustomerName = "refused" }, CancellationToken.None));
+	}
 
 	public async ValueTask InitializeAsync()
 	{

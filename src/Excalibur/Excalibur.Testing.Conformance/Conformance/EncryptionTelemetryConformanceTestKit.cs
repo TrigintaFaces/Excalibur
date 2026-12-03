@@ -50,7 +50,7 @@ namespace Excalibur.Testing.Conformance;
 /// {
 ///     protected override IEncryptionTelemetry CreateTelemetry()
 ///     {
-///         return new EncryptionTelemetry();
+///         return new EncryptionTelemetry(_meterFactory); // the host IMeterFactory, for example from AddMetrics()
 ///     }
 /// }
 /// </code>
@@ -68,7 +68,7 @@ public abstract class EncryptionTelemetryConformanceTestKit : ConformanceTestKit
 	/// </para>
 	/// <code>
 	/// protected override IEncryptionTelemetry CreateTelemetry() =&gt;
-	///     new EncryptionTelemetry();
+	///     new EncryptionTelemetry(_meterFactory);
 	/// </code>
 	/// </remarks>
 	protected abstract IEncryptionTelemetry CreateTelemetry();

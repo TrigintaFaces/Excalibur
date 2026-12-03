@@ -40,8 +40,16 @@ public enum DeadLetterReason
 	ManualRejection = 5,
 
 	/// <summary>
-	/// Message expired before it could be processed.
+	/// Message expired before it could be processed. <b>NEVER PRODUCED TODAY</b> — no outbox or inbox path
+	/// evaluates message expiry, so nothing assigns this reason and a consumer switching on it has an
+	/// unreachable branch.
 	/// </summary>
+	/// <remarks>
+	/// The member is retained rather than removed because it is the correct name for the outcome once
+	/// expiry is evaluated, and removing a shipped enum member would break consumers who already switch
+	/// exhaustively over this type for no behavioural gain. What was wrong was describing it as though it
+	/// occurred.
+	/// </remarks>
 	MessageExpired = 6,
 
 	/// <summary>

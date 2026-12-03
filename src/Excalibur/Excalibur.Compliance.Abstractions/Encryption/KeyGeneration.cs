@@ -12,8 +12,9 @@ namespace Excalibur.Compliance;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Why this is a type and not a <see cref="string"/>.</b> The destruction ledger is keyed on the generation
-/// alone, so a weak generation is not a local problem: two subjects whose generations collide share one
+/// <b>Why this is a type and not a <see cref="string"/>.</b> The destruction ledger is keyed on the pair
+/// (handle, generation), and a staged generation is read across every request of a subject, so a weak
+/// generation is not a local problem: two subjects whose generations collide share one
 /// destruction record, and erasing the first reports the second's live personal data as lawfully erased. A
 /// <see cref="string"/> parameter accepts an ordinal, a backend version identifier, a key ARN, or a value
 /// derived from the subject identifier -- all of which collide or are guessable, and none of which any

@@ -10,7 +10,7 @@ The message context carries metadata through the pipeline, enabling correlation,
 
 :::info Why Should I Care?
 
-Without message context, every handler needs to manually thread correlation IDs, tenant info, and user identity through method parameters. Message context solves this by providing a **per-request ambient bag** that all middleware and handlers can read and write -- similar to `HttpContext` in ASP.NET Core but for any dispatch pipeline (HTTP, queue, background job).
+Without message context, every handler needs to manually thread correlation IDs, tenant info, and user identity through its own method parameters and down into every service it calls. Message context solves this by handing each handler and each middleware **one per-dispatch object** they can read and write -- similar to `HttpContext` in ASP.NET Core, but for any dispatch pipeline (HTTP, queue, background job). The pipeline passes it to your handler as a parameter of `HandleAsync`, so the context your handler sees is always the one for the message it is handling. It belongs to that one dispatch: read what you need inside `HandleAsync` and do not keep a reference to it after your awaited work completes.
 :::
 
 ## Before You Start
@@ -36,25 +36,23 @@ Every message dispatch has an associated `IMessageContext` that flows through th
 
 ### In Handlers
 
-Use `IMessageContextAccessor` to access the current context:
+A handler receives the context of the message it is handling as a parameter of `HandleAsync`:
 
 ```csharp ignore
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
-public class CreateOrderHandler : IActionHandler<CreateOrderAction>
+public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
-    private readonly IMessageContextAccessor _contextAccessor;
+    private readonly ILogger<CreateOrderHandler> _logger;
 
-    public CreateOrderHandler(IMessageContextAccessor contextAccessor)
+    public CreateOrderHandler(ILogger<CreateOrderHandler> logger)
     {
-        _contextAccessor = contextAccessor;
+        _logger = logger;
     }
 
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
-        var context = _contextAccessor.MessageContext;
-
         // Core property (direct on interface)
         var correlationId = context.CorrelationId;
 
@@ -70,6 +68,26 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
     }
 }
 ```
+
+### In a service beneath a handler
+
+Pass the context down as an argument. That works on every host and costs nothing.
+
+When code cannot be handed the context, register `IMessageContextAccessor`. It is opt-in, as
+`IHttpContextAccessor` is in ASP.NET Core; `AddDispatch()` does not register it, and resolving it on a host
+that has not registered it fails.
+
+```csharp
+services.AddDispatch();
+services.AddMessageContextAccessor();
+```
+
+With the accessor registered, the dispatcher publishes the current context for the duration of each
+handler and `IMessageContextAccessor.MessageContext` returns it; outside a dispatch it returns `null`.
+Publishing is one `AsyncLocal` write per dispatch. Measured in a Release build under the unit-test host,
+with singleton handlers that complete synchronously, a command and a typed query allocate 0 B per dispatch
+without the accessor and 160 B (on a caller's context) or 184 B (no context passed) with it. Tenant and authorization middleware and scoped handlers
+add their own allocations and were not part of that measurement.
 
 ### In Middleware
 
@@ -107,7 +125,7 @@ public class LoggingMiddleware : IDispatchMiddleware
 
 ## Core Properties vs Features
 
-`IMessageContext` has 8 core properties plus a typed `Features` dictionary for cross-cutting concerns:
+`IMessageContext` has 7 core properties plus a typed `Features` dictionary for cross-cutting concerns:
 
 ### Core Properties (Direct on Interface)
 
@@ -117,7 +135,6 @@ public class LoggingMiddleware : IDispatchMiddleware
 | `CorrelationId` | `string?` | Links related operations |
 | `CausationId` | `string?` | Links to causing message |
 | `Message` | `IDispatchMessage?` | The message payload |
-| `Result` | `object?` | Handler result |
 | `RequestServices` | `IServiceProvider` | Scoped DI container |
 | `Items` | `IDictionary<string, object>` | Transport metadata and custom data |
 | `Features` | `IDictionary<Type, object>` | Typed feature collection |
@@ -269,44 +286,41 @@ await dispatcher.DispatchAsync(action, cancellationToken);
 
 ### Preserving Correlation
 
-When dispatching from within a handler, call `DispatchAsync` — it automatically preserves correlation by dispatching a child message:
+When dispatching from within a handler, pass `context.CreateChildContext()` (namespace `Excalibur.Dispatch.Features`). The follow-up is a child of the message being handled and keeps its correlation:
 
 ```csharp
-public class OrderHandler : IActionHandler<CreateOrderAction>
+public sealed class OrderHandler : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         // Child dispatch - same CorrelationId
-        await _dispatcher.DispatchAsync(new NotifyAction(), ct);
+        await _dispatcher.DispatchAsync(new NotifyAction(), context.CreateChildContext(), ct);
     }
 }
 ```
 
+A `DispatchAsync(message, ct)` inside a handler, with no context, is a child only on a host that called
+`services.AddMessageContextAccessor()`. On a default host it starts a new root: no correlation, causation,
+tenant or user is carried over. Analyzer [DISP009](../diagnostics/DISP009.md) reports that call when it is
+written inside `HandleAsync`. It does not see a call made by a service the handler calls; such a call
+starts a root on a default host and nothing reports it, so pass the context down.
+
 ### External Correlation
 
-Propagate correlation from HTTP headers:
+Propagate correlation from HTTP headers by dispatching on a context that carries it:
 
 ```csharp
-public class CorrelationMiddleware
+app.MapPost("/orders", async (HttpContext http, CreateOrderAction action, IDispatcher dispatcher, CancellationToken ct) =>
 {
-    public async Task InvokeAsync(
-        HttpContext httpContext,
-        IMessageContextAccessor contextAccessor)
-    {
-        var correlationId = httpContext.Request.Headers["X-Correlation-Id"]
-            .FirstOrDefault()
-            ?? Guid.NewGuid().ToString();
+    var correlationId = http.Request.Headers["X-Correlation-Id"].FirstOrDefault()
+        ?? Guid.NewGuid().ToString();
 
-        // Set correlation ID on current context
-        var context = contextAccessor.MessageContext;
-        context.CorrelationId = correlationId;
+    var context = new MessageContext { CorrelationId = correlationId };
+    var result = await dispatcher.DispatchAsync(action, context, ct);
 
-        // Add to response headers
-        httpContext.Response.Headers["X-Correlation-Id"] = correlationId;
-
-        await _next(httpContext);
-    }
-}
+    http.Response.Headers["X-Correlation-Id"] = correlationId;
+    return result.Succeeded ? Results.Accepted() : Results.Problem(result.ErrorMessage);
+});
 ```
 
 ## Causation Chain
@@ -370,9 +384,9 @@ public class OutboxMiddleware : IDispatchMiddleware
     {
         var result = await nextDelegate(message, context, cancellationToken);
 
-        // The writer captures the ambient context — correlation, causation and the
-        // context items — onto the staged message; nothing to copy by hand.
-        await _outboxWriter.WriteAsync(message, destination: "orders", cancellationToken);
+        // The writer takes correlation, causation and the context items from the
+        // context you pass and puts them on the staged message; nothing to copy by hand.
+        await _outboxWriter.WriteAsync(message, destination: "orders", context, cancellationToken);
 
         return result;
     }

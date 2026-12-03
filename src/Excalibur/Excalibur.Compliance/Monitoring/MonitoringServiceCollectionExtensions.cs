@@ -40,6 +40,8 @@ public static class MonitoringServiceCollectionExtensions
 	{
 		ArgumentNullException.ThrowIfNull(services);
 
+		// The metrics take their meter from the container's IMeterFactory.
+		_ = services.AddMetrics();
 		services.TryAddSingleton<ComplianceMetrics>();
 		services.TryAddSingleton<IComplianceMetrics>(sp => sp.GetRequiredService<ComplianceMetrics>());
 

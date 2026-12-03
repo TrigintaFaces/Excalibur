@@ -32,7 +32,7 @@ public sealed class OutboxProcessingDefaultsShould
         services.Configure<InMemoryOutboxOptions>(options => options.FailureBackoffFloorSeconds = 1);
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.FromResult<IMessageResult>(Excalibur.Dispatch.MessageResult.Failed("controlled-before-effect")));
+            .Returns(new ValueTask<IMessageResult>(Excalibur.Dispatch.MessageResult.Failed("controlled-before-effect")));
         services.AddSingleton(dispatcher);
         services.AddSingleton<IOutboxStore>(provider => new ObservedStore(provider.GetRequiredService<InMemoryOutboxStore>()));
         await using var provider = services.BuildServiceProvider();
@@ -89,7 +89,7 @@ public sealed class OutboxProcessingDefaultsShould
         if (!registerFirst) services.AddSingleton(calculator);
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .Returns(Task.FromResult<IMessageResult>(Excalibur.Dispatch.MessageResult.Failed("controlled-before-effect")));
+            .Returns(new ValueTask<IMessageResult>(Excalibur.Dispatch.MessageResult.Failed("controlled-before-effect")));
         services.AddSingleton(dispatcher);
         await using var provider = services.BuildServiceProvider();
         MessageTypeRegistry.RegisterType<BudgetEvent>();

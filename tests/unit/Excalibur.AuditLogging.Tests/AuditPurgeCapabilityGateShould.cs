@@ -96,10 +96,10 @@ public sealed class AuditPurgeCapabilityGateShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken) =>
 			Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(
+		public Task<AuditPage> QueryAsync(
 			AuditQuery query,
 			CancellationToken cancellationToken) =>
-			Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+			Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken) =>
 			Task.FromResult(0L);
@@ -135,10 +135,10 @@ public sealed class AuditPurgeCapabilityGateShould
 		public Task<AuditEvent?> GetByIdAsync(string eventId, CancellationToken cancellationToken) =>
 			Task.FromResult<AuditEvent?>(null);
 
-		public Task<IReadOnlyList<AuditEvent>> QueryAsync(
+		public Task<AuditPage> QueryAsync(
 			AuditQuery query,
 			CancellationToken cancellationToken) =>
-			Task.FromResult<IReadOnlyList<AuditEvent>>([]);
+			Task.FromResult(AuditPage.Empty);
 
 		public Task<long> CountAsync(AuditQuery query, CancellationToken cancellationToken) =>
 			Task.FromResult(0L);

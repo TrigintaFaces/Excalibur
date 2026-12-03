@@ -25,7 +25,5 @@ public sealed class NoSnapshotStrategy : ISnapshotStrategy
 	public static NoSnapshotStrategy Instance { get; } = new();
 
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Snapshot strategy evaluation may require types that cannot be statically analyzed. Consider using source generation.")]
-	[RequiresDynamicCode("Snapshot strategy evaluation may require dynamic code generation which is not compatible with AOT compilation.")]
 	public bool ShouldCreateSnapshot(IAggregateRoot aggregate) => false;
 }

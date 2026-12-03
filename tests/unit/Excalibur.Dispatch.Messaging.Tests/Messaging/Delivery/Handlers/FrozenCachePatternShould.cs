@@ -51,7 +51,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 		var message = new TestMessage();
 
 		// Act - invoke during warmup phase
-		_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert - cache is still in warmup mode
 		HandlerInvoker.IsCacheFrozen.ShouldBeFalse();
@@ -65,8 +65,8 @@ public sealed class FrozenCachePatternShould : IDisposable
 		var message = new TestMessage();
 
 		// Act - invoke twice to verify caching
-		var result1 = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
-		var result2 = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result1 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
+		var result2 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert - both invocations succeed (cached invoker used for second call)
 		_ = result1.ShouldNotBeNull();
@@ -91,7 +91,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 				{
 					var handler = handlers[i % handlers.Length];
 					var message = messages[i % messages.Length];
-					_ = await _invoker.InvokeAsync(handler, message, ct);
+					_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), ct);
 				}
 				catch (Exception ex)
 				{
@@ -142,7 +142,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 		// Arrange - populate cache first
 		var handler = new TestHandler();
 		var message = new TestMessage();
-		_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		// Act - freeze while concurrent reads happening
@@ -155,7 +155,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 					readStarted.TrySetResult();
 				}
 
-				_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+				_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 			}
 		});
 
@@ -208,11 +208,11 @@ public sealed class FrozenCachePatternShould : IDisposable
 		// Arrange - populate and freeze
 		var handler = new TestHandler();
 		var message = new TestMessage();
-		_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		HandlerInvoker.FreezeCache();
 
 		// Act - invoke after freeze
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert - uses frozen cache
 		_ = result.ShouldNotBeNull();
@@ -228,7 +228,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 		var message = new TestMessage();
 
 		// Act - invoke with cache miss after freeze (late registration scenario)
-		var result = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert - graceful degradation: builds invoker on-the-fly
 		_ = result.ShouldNotBeNull();
@@ -240,14 +240,14 @@ public sealed class FrozenCachePatternShould : IDisposable
 		// Arrange - populate and freeze
 		var handler = new TestHandler();
 		var message = new TestMessage();
-		_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		HandlerInvoker.FreezeCache();
 
 		// Act - measure performance (FrozenDictionary should have no locking)
 		var sw = System.Diagnostics.Stopwatch.StartNew();
 		for (int i = 0; i < 10000; i++)
 		{
-			_ = await _invoker.InvokeAsync(handler, message, CancellationToken.None);
+			_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		}
 		sw.Stop();
 
@@ -261,7 +261,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 		// Arrange - freeze with one handler
 		var handler1 = new TestHandler();
 		var message1 = new TestMessage();
-		_ = await _invoker.InvokeAsync(handler1, message1, CancellationToken.None);
+		_ = await _invoker.InvokeAsync(handler1, message1, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		HandlerInvoker.FreezeCache();
 
 		// Act - invoke with a different handler type (late addition)
@@ -269,7 +269,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 		var message2 = new AnotherTestMessage();
 
 		// Assert - should handle gracefully (builds on-the-fly, doesn't crash)
-		var result = await _invoker.InvokeAsync(handler2, message2, CancellationToken.None);
+		var result = await _invoker.InvokeAsync(handler2, message2, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		_ = result.ShouldNotBeNull();
 	}
 
@@ -285,7 +285,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(
-			() => _invoker.InvokeAsync(null!, message, CancellationToken.None));
+			() => _invoker.InvokeAsync(null!, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	[Fact]
@@ -296,7 +296,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(
-			() => _invoker.InvokeAsync(handler, null!, CancellationToken.None));
+			() => _invoker.InvokeAsync(handler, null!, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	#endregion

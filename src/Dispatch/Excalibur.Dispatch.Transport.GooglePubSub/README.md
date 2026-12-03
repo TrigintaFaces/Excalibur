@@ -1,13 +1,13 @@
 # Excalibur.Dispatch.Transport.GooglePubSub
 
-Google Cloud Pub/Sub transport implementation for the Excalibur framework, providing scalable, serverless messaging with exactly-once delivery, message ordering, and dead letter topic support.
+Google Cloud Pub/Sub transport implementation for the Excalibur framework, providing scalable, serverless messaging with at-least-once delivery, optional Pub/Sub exactly-once-delivery subscriptions, message ordering, and dead letter topic support.
 
 ## Overview
 
 This package provides Google Cloud Pub/Sub integration for Excalibur.Dispatch, enabling:
 
 - **Serverless Messaging**: Fully managed, auto-scaling message infrastructure
-- **Exactly-Once Delivery**: Guaranteed delivery with deduplication
+- **Delivery**: At least once; handlers must be idempotent. Setting `Subscriber.EnableExactlyOnceDelivery` requires a Pub/Sub subscription with exactly-once delivery enabled and is verified against the subscription at start-up. That is the broker's acknowledgement guarantee; it does not make handling a message exactly-once, because a crash between a handler succeeding and the acknowledgement re-runs the handler
 - **Message Ordering**: Ordering keys for sequential processing
 - **Dead Letter Topics**: Automatic handling of failed messages
 - **CloudEvents Support**: Standards-compliant structured event formatting on outbound messages. Inbound messages are decoded automatically. On the send path, registering the bundled encoder is annotated for trimming and ahead-of-time builds (it serializes payloads with reflection-based JSON); supply your own `ICloudEventEncoder<TOutbound>` over a source-generated serializer to avoid the requirement. Inbound decoding is trim-safe and ahead-of-time-safe, attaches the decoded event to the message rather than replacing it, and delivers every message in the batch — a malformed one arrives carrying a decode error instead of a decoded event, never dropped.
@@ -376,7 +376,7 @@ DeadlineExceeded: The deadline for the operation expired
 ```
 
 **Solutions:**
-- Increase `AckDeadline` to match processing time
+- Increase the subscription's acknowledgement deadline to match processing time
 - Use message lease extension for long-running operations
 - Reduce message batch size
 - Check for slow message handlers

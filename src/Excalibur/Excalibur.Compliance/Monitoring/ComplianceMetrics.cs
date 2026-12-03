@@ -47,23 +47,15 @@ public sealed class ComplianceMetrics : IComplianceMetrics, IComplianceMetricsAd
 	private readonly TagCardinalityGuard _eventTypeGuard = new(maxCardinality: 128);
 	private readonly TagCardinalityGuard _operationGuard = new(maxCardinality: 50);
 	private readonly TagCardinalityGuard _tenantIdGuard = new(maxCardinality: 128);
-	private volatile bool _disposed;
-
-	/// <summary>
-	/// Initializes a new instance of the <see cref="ComplianceMetrics"/> class.
-	/// </summary>
-	public ComplianceMetrics()
-		: this(meterFactory: null)
-	{
-	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ComplianceMetrics"/> class using an <see cref="IMeterFactory"/>.
 	/// </summary>
-	/// <param name="meterFactory"> The meter factory for DI-managed meter lifecycle, or null to create an owned meter. </param>
-	public ComplianceMetrics(IMeterFactory? meterFactory)
+	/// <param name="meterFactory"> The container's meter factory, which owns and disposes the meter. </param>
+	public ComplianceMetrics(IMeterFactory meterFactory)
 	{
-		Meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName, "1.0.0");
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		Meter = meterFactory.Create(MeterName, "1.0.0");
 
 		// Key rotation metrics
 		_keyRotations = Meter.CreateCounter<long>(
@@ -231,12 +223,11 @@ public sealed class ComplianceMetrics : IComplianceMetrics, IComplianceMetricsAd
 	}
 
 	/// <inheritdoc />
+	/// <remarks>
+	/// The meter belongs to the <see cref="IMeterFactory"/>, which disposes it with the container and hands the
+	/// same meter to every caller that asks for this name, so it is deliberately not disposed here.
+	/// </remarks>
 	public void Dispose()
 	{
-		if (!_disposed)
-		{
-			Meter.Dispose();
-			_disposed = true;
-		}
 	}
 }

@@ -91,7 +91,7 @@ public sealed class TieredEventStoreDecoratorShould
 	[Fact]
 	public async Task RouteAppendToHotStore()
 	{
-		var events = new List<IDomainEvent>();
+		var events = new List<Excalibur.EventSourcing.EventData>();
 		_ = await _decorator.AppendAsync("agg-1", AggregateType, events, -1, CancellationToken.None);
 
 		A.CallTo(() => _hotStore.AppendAsync("agg-1", AggregateType, events, -1, A<CancellationToken>._))
@@ -139,7 +139,7 @@ public sealed class TieredEventStoreDecoratorShould
 		// the stream a caller sees is still ordered and contiguous.
 		result[2].EventData.ShouldBe(new byte[] { 33 });
 		result.Select(static e => e.Version).ShouldBe(new long[] { 1, 2, 3 });
-		result.Select(static e => e.GlobalPosition).ShouldBe(new long[] { 1, 2, 3 });
+		result.Select(static e => e.GlobalPosition).ShouldBe(new long?[] { 1, 2, 3 });
 	}
 
 	[Theory]

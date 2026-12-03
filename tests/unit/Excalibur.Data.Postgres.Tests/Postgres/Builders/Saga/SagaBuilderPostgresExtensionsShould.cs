@@ -3,7 +3,6 @@
 
 using Excalibur.Saga.DependencyInjection;
 using Excalibur.Saga.Postgres;
-using Excalibur.Saga.Postgres.DependencyInjection;
 
 namespace Excalibur.Data.Tests.Postgres.Builders.Saga;
 

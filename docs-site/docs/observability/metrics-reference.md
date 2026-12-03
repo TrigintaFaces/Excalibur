@@ -8,6 +8,14 @@ description: Complete catalog of OpenTelemetry metrics exposed by Excalibur.Disp
 
 Complete catalog of all OpenTelemetry metrics exposed by Excalibur framework components.
 
+:::note Metrics and traces are registered separately
+This page covers **metrics**, which you subscribe to with `AddMeter(...)`. Traces come from activity
+sources and need their own `AddSource(...)` call — registering a meter does not register the matching
+activity source. The two can carry the **same name**: `Excalibur.EventSourcing.EventStore` is both a meter
+and an activity source, so a host that calls only `AddMeter` for it collects its metrics and none of its
+spans. [Telemetry configuration](./telemetry-configuration.md) lists both sets of published name constants.
+:::
+
 ## Before You Start
 
 - **.NET 10.0**
@@ -104,15 +112,32 @@ Saga orchestration metrics.
 
 | Metric | Type | Unit | Description |
 |--------|------|------|-------------|
-| `dispatch.saga.started_total` | Counter | `{sagas}` | Sagas initiated |
-| `dispatch.saga.completed_total` | Counter | `{sagas}` | Sagas completed successfully |
-| `dispatch.saga.failed_total` | Counter | `{sagas}` | Sagas that failed |
+| `dispatch.saga.started_total` | Counter | `{sagas}` | Acknowledged first persistence of new saga state |
+| `dispatch.saga.completed_total` | Counter | `{sagas}` | Acknowledged transitions to completed state |
+| `dispatch.saga.failed_total` | Counter | `{sagas}` | Unsuccessful dispatches after retries finish, excluding caller cancellation |
 | `dispatch.saga.compensated_total` | Counter | `{sagas}` | Sagas that triggered compensation |
-| `dispatch.saga.duration` | Histogram | `ms` | Total saga execution duration |
+| `dispatch.saga.duration` | Histogram | `ms` | Wall-clock elapsed time from persisted start to completion |
 | `dispatch.saga.handler_duration` | Histogram | `ms` | Individual handler execution duration |
-| `dispatch.saga.active` | ObservableGauge | `{sagas}` | Currently active sagas |
+| `dispatch.saga.active` | ObservableGauge | `{sagas}` | Concurrent executing handlers enrolled while collection is enabled, plus manual contributions |
 
-**Tags:** `saga_type`, `state`, `handler`
+**Tag:** `saga_type` (bounded cardinality).
+
+Counters are best-effort observations, not durable population totals. A crash after commit but before
+recording can lose a count. Atomic reconciliation counts the acknowledged original batch once within
+its pending attempt. A failed dispatch can follow a successful state commit; the failure counter does
+not mean the saga reached a persisted terminal failed state.
+
+Lifetime duration includes time between deliveries and across reloads. Missing start timestamps or
+negative wall-clock intervals produce no duration sample. Handler duration covers each actual handler
+invocation, including throws and declined outcomes, while excluding persistence and retry delays.
+Duplicate and completed deliveries skipped before invocation produce no handler-duration sample.
+
+The active gauge measures executing handlers, not persisted unfinished sagas. An invocation enrolls
+only when the gauge has a listener at entry, and leaves when the handler exits, even if collection was
+disabled meanwhile. Enabling collection does not retroactively enroll handlers already running.
+The public manual increment/decrement methods contribute to the same count; do not use them to count
+handlers already instrumented by the framework. With both handler instruments disabled, execution
+performs no count updates or timestamp reads.
 
 ---
 
@@ -140,60 +165,38 @@ Common transport layer metrics (all transports).
 
 | Metric | Type | Unit | Description |
 |--------|------|------|-------------|
-| `dispatch.transport.messages.sent` | Counter | `{messages}` | Messages sent |
-| `dispatch.transport.messages.send_failed` | Counter | `{messages}` | Message send failures |
-| `dispatch.transport.messages.received` | Counter | `{messages}` | Messages received |
+| `messaging.client.sent.messages` | Counter | `{message}` | Messages the producer attempted to send; a failed attempt carries `error.type` |
+| `messaging.client.consumed.messages` | Counter | `{message}` | Messages delivered to the application, once per delivery |
+| `messaging.process.duration` | Histogram | `s` | Subscriber handler processing duration; a failure carries `error.type` |
 | `dispatch.transport.messages.acknowledged` | Counter | `{messages}` | Messages acknowledged |
 | `dispatch.transport.messages.rejected` | Counter | `{messages}` | Messages rejected |
 | `dispatch.transport.messages.dead_lettered` | Counter | `{messages}` | Messages routed to dead letter queue |
 | `dispatch.transport.messages.requeued` | Counter | `{messages}` | Messages requeued for redelivery |
-| `dispatch.transport.send.duration` | Histogram | `ms` | Send operation duration |
-| `dispatch.transport.receive.duration` | Histogram | `ms` | Receive operation duration |
+| `messaging.client.operation.duration` | Histogram | `s` | Send and receive duration (`messaging.operation.name` = `send` or `receive`; `error.type` on a failure) |
 | `dispatch.transport.batch.size` | Histogram | `{messages}` | Batch sizes |
-| `dispatch.transport.handler.errors` | Counter | `{errors}` | Handler errors during subscriber processing |
-| `dispatch.transport.handler.duration` | Histogram | `ms` | Subscriber handler invocation duration |
 
-**Tags:** `dispatch.transport.name`, `dispatch.transport.destination`, and `error.type` on the
-failure counters. (Prometheus renders these as `dispatch_transport_name`,
-`dispatch_transport_destination`, and `error_type`.)
+The three `messaging.*` instruments follow the [OpenTelemetry messaging metrics](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-metrics/)
+conventions and carry `messaging.system.name` (for example `kafka`, `rabbitmq`, `azure.servicebus`, `aws.sqs`,
+`gcp.pubsub`), `messaging.operation.name` (`send`, `receive` or `process`), `messaging.destination.name`, and
+`error.type` on a failure. The `dispatch.transport.*` instruments carry `dispatch.transport.name`,
+`dispatch.transport.destination`, and `error.type` on the failure counters. (Prometheus renders dots as
+underscores, for example `messaging_client_sent_messages_total`.)
 
 ---
 
 ### Excalibur.Dispatch.Transport.GooglePubSub
 
-Google Cloud Pub/Sub metrics. All instruments below share the meter
-`Excalibur.Dispatch.Transport.GooglePubSub`.
+:::caution No Pub/Sub-specific metrics are emitted
+The package defines a Pub/Sub meter covering message, acknowledgment and stream counts,
+acknowledgment latency, message age, enqueue/dequeue counts, connection open/close, flow-control
+permits, and queue time. No subscriber path records to any of it, so it produces no data points
+and there is no Pub/Sub-specific meter to subscribe to.
 
-**Streaming pull** — emitted by the streaming-pull subscriber:
-
-| Metric | Type | Unit | Description |
-|--------|------|------|-------------|
-| `dispatch.streaming_pull.messages.received` | Counter | `{messages}` | Messages received via streaming pull |
-| `dispatch.streaming_pull.acks.sent` | Counter | `{acks}` | Acknowledgments sent |
-| `dispatch.streaming_pull.nacks.sent` | Counter | `{nacks}` | Negative acknowledgments sent |
-| `dispatch.streaming_pull.streams.opened` | Counter | `{streams}` | Streams opened |
-| `dispatch.streaming_pull.streams.closed` | Counter | `{streams}` | Streams closed |
-| `dispatch.streaming_pull.streams.reconnections` | Counter | `{reconnections}` | Stream reconnection attempts |
-| `dispatch.streaming_pull.message.processing_duration` | Histogram | `ms` | Message processing duration |
-| `dispatch.streaming_pull.ack.latency` | Histogram | `ms` | Acknowledgment latency |
-
-**Batch receiving** — emitted when batch receiving is enabled:
-
-| Metric | Type | Unit | Description |
-|--------|------|------|-------------|
-| `pubsub.batch.messages.received` | Counter | `{messages}` | Messages received in batches |
-| `pubsub.batch.messages.acknowledged` | Counter | `{messages}` | Messages acknowledged |
-| `pubsub.batch.bytes.received` | Counter | `By` | Bytes received in batches |
-| `pubsub.batch.count` | Counter | `{batches}` | Batches received |
-| `pubsub.batch.size` | Histogram | `{messages}` | Size of received batches |
-| `pubsub.batch.receive.duration` | Histogram | `ms` | Batch receive duration |
-| `pubsub.batch.ack.duration` | Histogram | `ms` | Batch acknowledgment duration |
-| `pubsub.batch.processors.active` | UpDownCounter | `{processors}` | Active batch processors |
-
-:::caution Connection, flow-control, and queue-time instruments are not emitted
-A broader Pub/Sub meter covering enqueue/dequeue counts, connection open/close, flow-control
-permits, and queue time is defined in the package, but no subscriber path records to it. Only the
-instruments listed above produce data points.
+Its subscriber registration does apply the common transport telemetry decorators, so the
+[`Excalibur.Dispatch.Transport`](#excaliburdispatchtransport) instruments are emitted for this
+transport. Use those for Pub/Sub throughput, acknowledgment, and error rates. For
+subscription-level detail such as backlog depth and oldest unacknowledged message age, use the
+subscription metrics Google Cloud Monitoring publishes from the Pub/Sub service itself.
 :::
 
 ---

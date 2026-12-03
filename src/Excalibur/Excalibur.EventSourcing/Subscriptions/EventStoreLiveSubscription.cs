@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
@@ -18,8 +17,14 @@ namespace Excalibur.EventSourcing.Subscriptions;
 /// <remarks>
 /// <para>
 /// This implementation uses a configurable polling interval to detect new events.
-/// It tracks the last processed position per subscription and is thread-safe
-/// via <see cref="ConcurrentDictionary{TKey,TValue}"/>.
+/// Each polling run owns its stream, handler and cursor. Lifecycle operations cancel and join
+/// the previous run before replacing it. Positions are process-local; delivery is at least once.
+/// Lifecycle calls from polling or lifecycle callbacks (including their inherited execution contexts)
+/// are rejected to prevent waiting on the caller itself. Stop and disposal wait for active store calls
+/// and handlers to return; a non-cooperative callback can delay shutdown indefinitely.
+/// Exceptions from the subscription logger's IsEnabled and Log callbacks are isolated from run
+/// outcomes. Blocking callbacks and their side effects are not isolated; logger-factory creation
+/// and scope callbacks are outside this guarantee.
 /// </para>
 /// <para>
 /// For production systems with high throughput, consider provider-specific
@@ -30,16 +35,41 @@ namespace Excalibur.EventSourcing.Subscriptions;
 public sealed partial class EventStoreLiveSubscription : IEventSubscription, IAsyncDisposable
 {
 	private readonly IEventStore _eventStore;
-	private readonly IEventSerializer _eventSerializer;
+	private readonly ITenantContext _tenantContext;
+	private readonly StoredEventResolver _eventResolver;
 	private readonly EventSubscriptionOptions _options;
 	private readonly ILogger<EventStoreLiveSubscription> _logger;
-	private readonly ConcurrentDictionary<string, long> _positions = new();
-
+	[SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
+		Justification = "The asynchronous-only lifecycle gate must remain usable by concurrent and repeated disposal. No AvailableWaitHandle is created; disposing it would race pending lifecycle callers.")]
+	private readonly SemaphoreSlim _lifecycle = new(1, 1);
+	private readonly AsyncLocal<bool> _executingOperation = new();
 	private volatile bool _disposed;
-	private CancellationTokenSource? _pollingCts;
-	private Task? _pollingTask;
-	private volatile string? _subscribedStreamId;
-	private volatile Func<IReadOnlyList<IDomainEvent>, Task>? _handler;
+	private PollingRun? _run;
+
+	private sealed class PollingRun(
+		IEventStoreStreamReader reader,
+		KeyedTenantPartition tenant,
+		int bufferSize,
+		string streamId,
+		string aggregateType,
+		Func<IReadOnlyList<IDomainEvent>, Task> handler,
+		long position,
+		TimeSpan pollingInterval,
+		int maxBatchSize,
+		CancellationToken cancellationToken)
+	{
+		internal IEventStoreStreamReader Reader { get; } = reader;
+		internal KeyedTenantPartition Tenant { get; } = tenant;
+		internal int BufferSize { get; } = bufferSize;
+		internal string StreamId { get; } = streamId;
+		internal string AggregateType { get; } = aggregateType;
+		internal Func<IReadOnlyList<IDomainEvent>, Task> Handler { get; } = handler;
+		internal long Position { get; set; } = position;
+		internal TimeSpan PollingInterval { get; } = pollingInterval;
+		internal int MaxBatchSize { get; } = maxBatchSize;
+		internal CancellationTokenSource Cancellation { get; } = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		internal Task Completion { get; set; } = Task.CompletedTask;
+	}
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="EventStoreLiveSubscription"/> class.
@@ -48,135 +78,202 @@ public sealed partial class EventStoreLiveSubscription : IEventSubscription, IAs
 	/// <param name="eventSerializer">The event serializer for deserializing stored events.</param>
 	/// <param name="options">The subscription options.</param>
 	/// <param name="logger">The logger.</param>
+	/// <param name="tenantContext">The tenant context governing the selected store. Its scope and the store must outlive the polling run.</param>
+	/// <param name="upcastingPipeline">The pipeline every delivered versioned event is upcast through, or null to deliver events in their stored shape. Supply it when the host enables upcasting on replay, so a subscriber sees the shape aggregates and projections see.</param>
 	public EventStoreLiveSubscription(
 		IEventStore eventStore,
 		IEventSerializer eventSerializer,
 		EventSubscriptionOptions options,
-		ILogger<EventStoreLiveSubscription> logger)
+		ILogger<EventStoreLiveSubscription> logger,
+		ITenantContext tenantContext,
+		IUpcastingPipeline? upcastingPipeline = null)
 	{
 		_eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-		_eventSerializer = eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer));
+		_tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
+		_eventResolver = new StoredEventResolver(
+			eventSerializer ?? throw new ArgumentNullException(nameof(eventSerializer)), upcastingPipeline);
 		_options = options ?? throw new ArgumentNullException(nameof(options));
-		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		ArgumentNullException.ThrowIfNull(logger);
+		_logger = new SubscriptionLogger(logger);
+	}
+
+	// Keep diagnostics outside the run's outcome: a failure after installation must not report
+	// failed startup, and a failure in an error log must not terminate the polling task.
+	// The adapter preserves generated logging state without allocating a closure per log call.
+	private sealed class SubscriptionLogger(ILogger<EventStoreLiveSubscription> inner) : ILogger<EventStoreLiveSubscription>
+	{
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => inner.BeginScope(state);
+
+		public bool IsEnabled(LogLevel logLevel)
+		{
+			try { return inner.IsEnabled(logLevel); }
+			catch (Exception) { return false; }
+		}
+
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+			Func<TState, Exception?, string> formatter)
+		{
+			try { inner.Log(logLevel, eventId, state, exception, formatter); }
+			catch (Exception) { /* Do not report a diagnostic failure through the same logger. */ }
+		}
 	}
 
 	/// <inheritdoc />
 	public async Task SubscribeAsync(
 		string streamId,
+		string aggregateType,
 		Func<IReadOnlyList<IDomainEvent>, Task> handler,
 		CancellationToken cancellationToken)
 	{
-		ArgumentException.ThrowIfNullOrEmpty(streamId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
 		ArgumentNullException.ThrowIfNull(handler);
-		ObjectDisposedException.ThrowIf(_disposed, this);
-
-		_subscribedStreamId = streamId;
-		_handler = handler;
-
-		// Determine starting position
-		var startPosition = _options.StartPosition switch
+		RefusePollingReentrancy();
+		var tenant = KeyedTenantPartition.FromContext(_tenantContext);
+		await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+		var previousOperation = _executingOperation.Value;
+		_executingOperation.Value = true;
+		try
 		{
-			SubscriptionStartPosition.Beginning => -1L,
-			SubscriptionStartPosition.Position => _options.StartPositionValue,
-			_ => long.MaxValue // End - will only get new events
-		};
-
-		_positions[streamId] = startPosition;
-
-		LogSubscriptionStarted(streamId, _options.StartPosition.ToString());
-
-		// Dispose existing CTS before creating a new one to prevent leaks on re-subscribe
-		var newCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		var oldCts = Interlocked.Exchange(ref _pollingCts, newCts);
-		if (oldCts is not null)
-		{
-			await oldCts.CancelAsync().ConfigureAwait(false);
-			oldCts.Dispose();
+			ObjectDisposedException.ThrowIf(_disposed, this);
+			var pollingInterval = _options.PollingInterval;
+			var maxBatchSize = _options.MaxBatchSize;
+			var bufferSize = _options.BufferSize;
+			ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(bufferSize, 0);
+			ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pollingInterval, TimeSpan.Zero);
+			ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxBatchSize, 0);
+			var startMode = _options.StartPosition;
+			var requestedPosition = _options.StartPositionValue;
+			if (!Enum.IsDefined(startMode)) { throw new InvalidOperationException("The configured subscription start position is invalid."); }
+			if (startMode == SubscriptionStartPosition.Position)
+			{
+				ArgumentOutOfRangeException.ThrowIfLessThan(requestedPosition, -1L);
+			}
+			var reader = _eventStore.GetService(typeof(IEventStoreStreamReader)) as IEventStoreStreamReader
+				?? throw new NotSupportedException("Live subscriptions require IEventStoreStreamReader on the selected event store.");
+			await StopRunAsync().ConfigureAwait(false);
+			cancellationToken.ThrowIfCancellationRequested();
+			var startPosition = startMode switch
+			{
+				SubscriptionStartPosition.Beginning => -1L,
+				SubscriptionStartPosition.Position => requestedPosition,
+				_ => await reader.GetHeadAsync(tenant, streamId, aggregateType, cancellationToken).ConfigureAwait(false)
+			};
+			if (startPosition < -1) { throw new InvalidOperationException("The event store returned an invalid stream head."); }
+			cancellationToken.ThrowIfCancellationRequested();
+			var run = new PollingRun(reader, tenant, bufferSize, streamId, aggregateType, handler, startPosition, pollingInterval, maxBatchSize,
+				cancellationToken);
+			_run = run;
+			run.Completion = PollForEventsAsync(run);
+			LogSubscriptionStarted(streamId, startMode.ToString());
 		}
-
-		// Start the polling loop
-		_pollingTask = PollForEventsAsync(newCts.Token);
+		finally
+		{
+			_executingOperation.Value = previousOperation;
+			_lifecycle.Release();
+		}
 	}
 
 	/// <inheritdoc />
 	public async Task UnsubscribeAsync(CancellationToken cancellationToken)
 	{
-		if (_pollingCts is not null)
+		RefusePollingReentrancy();
+		await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+		var previousOperation = _executingOperation.Value;
+		_executingOperation.Value = true;
+		try
 		{
-			await _pollingCts.CancelAsync().ConfigureAwait(false);
+			// Once stop begins, join it even if the caller cancels. Returning before the callback
+			// exits would falsely attest that delivery has stopped.
+			await StopRunAsync().ConfigureAwait(false);
 		}
-
-		if (_pollingTask is not null)
+		finally
 		{
-			try
-			{
-				await _pollingTask.ConfigureAwait(false);
-			}
-			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-			{
-				// Expected during unsubscribe
-			}
+			_executingOperation.Value = previousOperation;
+			_lifecycle.Release();
 		}
-
-		if (_subscribedStreamId is not null)
-		{
-			LogSubscriptionStopped(_subscribedStreamId);
-		}
-
-		_subscribedStreamId = null;
-		_handler = null;
 	}
 
 	/// <inheritdoc />
 	public async ValueTask DisposeAsync()
 	{
-		if (_disposed)
+		RefusePollingReentrancy();
+		await _lifecycle.WaitAsync().ConfigureAwait(false);
+		var previousOperation = _executingOperation.Value;
+		_executingOperation.Value = true;
+		try
 		{
-			return;
+			_disposed = true;
+			await StopRunAsync().ConfigureAwait(false);
 		}
-
-		_disposed = true;
-
-		if (_pollingCts is not null)
+		finally
 		{
-			await _pollingCts.CancelAsync().ConfigureAwait(false);
-			_pollingCts.Dispose();
-		}
-
-		if (_pollingTask is not null)
-		{
-			try
-			{
-				await _pollingTask.ConfigureAwait(false);
-			}
-			catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
-			{
-				// Expected during disposal
-			}
+			// Keep the gate available for concurrent/idempotent disposal and late callers.
+			_executingOperation.Value = previousOperation;
+			_lifecycle.Release();
 		}
 	}
 
-	private async Task PollForEventsAsync(CancellationToken cancellationToken)
+	internal void RefusePollingReentrancy()
 	{
+		if (_executingOperation.Value)
+		{
+			throw new InvalidOperationException("Subscription lifecycle operations cannot be invoked from its polling or lifecycle callbacks.");
+		}
+	}
+
+	private async Task StopRunAsync()
+	{
+		var run = _run;
+		if (run is null) { return; }
+		_run = null;
+		try
+		{
+			await run.Cancellation.CancelAsync().ConfigureAwait(false);
+		}
+		finally
+		{
+			try { await run.Completion.ConfigureAwait(false); }
+			finally { run.Cancellation.Dispose(); }
+		}
+		LogSubscriptionStopped(run.StreamId);
+	}
+
+	private async Task PollForEventsAsync(PollingRun run)
+	{
+		var previousOperation = _executingOperation.Value;
+		_executingOperation.Value = true;
+		try
+		{
+			await PollRunAsync(run).ConfigureAwait(false);
+		}
+		finally
+		{
+			_executingOperation.Value = previousOperation;
+		}
+	}
+
+	private async Task PollRunAsync(PollingRun run)
+	{
+		var cancellationToken = run.Cancellation.Token;
 		while (!cancellationToken.IsCancellationRequested)
 		{
 			try
 			{
-				await Task.Delay(_options.PollingInterval, cancellationToken).ConfigureAwait(false);
+				await Task.Delay(run.PollingInterval, cancellationToken).ConfigureAwait(false);
 
-				if (_subscribedStreamId is null || _handler is null)
-				{
-					continue;
-				}
+				var lastPosition = run.Position;
 
-				var lastPosition = _positions.GetOrAdd(_subscribedStreamId, -1L);
-
-				var events = await _eventStore.LoadAsync(
-					_subscribedStreamId,
-					_subscribedStreamId,
+				var events = await run.Reader.LoadPageAsync(
+					run.Tenant,
+					run.StreamId,
+					run.AggregateType,
 					lastPosition,
+					run.BufferSize,
 					cancellationToken).ConfigureAwait(false);
 
+				cancellationToken.ThrowIfCancellationRequested();
+				ValidatePage(run, events, lastPosition);
 				if (events.Count == 0)
 				{
 					continue;
@@ -196,36 +293,56 @@ public sealed partial class EventStoreLiveSubscription : IEventSubscription, IAs
 				{
 					if (lastSuccessfulVersion > lastPosition)
 					{
-						_positions[_subscribedStreamId] = lastSuccessfulVersion;
+						run.Position = lastSuccessfulVersion;
 					}
 
 					continue;
 				}
 
 				// Deliver in batches
-				for (var i = 0; i < domainEvents.Count; i += _options.MaxBatchSize)
+				for (var i = 0; i < domainEvents.Count; i += run.MaxBatchSize)
 				{
-					var batchSize = Math.Min(_options.MaxBatchSize, domainEvents.Count - i);
+					var batchSize = Math.Min(run.MaxBatchSize, domainEvents.Count - i);
 					var batch = domainEvents.GetRange(i, batchSize);
 
-					await _handler(batch).ConfigureAwait(false);
+					cancellationToken.ThrowIfCancellationRequested();
+					await run.Handler(batch).ConfigureAwait(false);
 				}
 
 				// Update position only to the last successfully deserialized event version.
 				// Events that failed deserialization are NOT skipped -- they will be retried.
-				_positions[_subscribedStreamId] = lastSuccessfulVersion;
+				run.Position = lastSuccessfulVersion;
 
-				LogEventsDelivered(_subscribedStreamId, domainEvents.Count);
+				LogEventsDelivered(run.StreamId, domainEvents.Count);
 			}
-			catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 			{
 				break;
 			}
 			catch (Exception ex)
 			{
-				LogPollingError(_subscribedStreamId ?? "unknown", ex);
+				LogPollingError(run.StreamId, ex);
 				// Continue polling after transient errors
 			}
+		}
+	}
+
+	private static void ValidatePage(PollingRun run, IReadOnlyList<StoredEvent> events, long cursor)
+	{
+		if (events.Count > run.BufferSize)
+		{
+			throw new InvalidOperationException("The stream reader exceeded the requested page bound.");
+		}
+		foreach (var row in events)
+		{
+			if (row is null || cursor == long.MaxValue || row.Version != cursor + 1
+				|| !string.Equals(row.TenantId, run.Tenant.TenantId, StringComparison.Ordinal)
+				|| !string.Equals(row.AggregateId, run.StreamId, StringComparison.Ordinal)
+				|| !string.Equals(row.AggregateType, run.AggregateType, StringComparison.Ordinal))
+			{
+				throw new InvalidOperationException("The stream reader returned a noncontiguous page or a different stream identity.");
+			}
+			cursor = row.Version;
 		}
 	}
 
@@ -234,10 +351,6 @@ public sealed partial class EventStoreLiveSubscription : IEventSubscription, IAs
 	/// Returns the deserialized events and the version of the last successfully deserialized event.
 	/// This ensures the subscription position only advances past events that were actually processed.
 	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL3050",
-		Justification = "Event deserialization is inherently dynamic; subscription is not AOT-compatible by design.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2026",
-		Justification = "Event deserialization requires type metadata; subscription consumers must preserve event types.")]
 	private (List<IDomainEvent> Events, long LastVersion) DeserializeEventsWithVersionTracking(
 		IReadOnlyList<StoredEvent> storedEvents,
 		long currentPosition)
@@ -264,9 +377,7 @@ public sealed partial class EventStoreLiveSubscription : IEventSubscription, IAs
 
 			try
 			{
-				var eventType = _eventSerializer.ResolveType(storedEvent.EventType);
-				var domainEvent = StoredEventPayload.RequireDecoded(
-					_eventSerializer.DeserializeEvent(StoredEventPayload.Require(storedEvent), eventType), storedEvent);
+				var domainEvent = _eventResolver.Resolve(storedEvent)!;
 				results.Add(domainEvent);
 				lastVersion = storedEvent.Version;
 			}

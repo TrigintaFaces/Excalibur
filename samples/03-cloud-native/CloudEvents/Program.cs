@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 // ============================================================================
 // CloudEvents Sample
@@ -116,10 +116,10 @@ namespace Excalibur.Dispatch.Samples.CloudEvents
 	/// </summary>
 	public sealed class OrderPlacedHandler : IEventHandler<OrderPlacedEvent>
 	{
-		public Task HandleAsync(OrderPlacedEvent @event, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OrderPlacedEvent @event, IMessageContext context, CancellationToken cancellationToken)
 		{
 			Console.WriteLine($"[OrderPlacedHandler] Order {@event.OrderId} placed by {@event.CustomerId} for ${@event.TotalAmount}");
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 }

@@ -17,7 +17,7 @@ namespace Excalibur.Compliance.Erasure;
 /// Data is lost when the application restarts.
 /// </remarks>
 internal sealed class InMemoryErasureStore
-	: IErasureStore, IErasureCertificateStore, IErasureQueryStore, IErasureBackgroundQueryStore, IKeyDestructionLedger, IKeyMintLedger
+	: IErasureStore, IErasureCertificateStore, IErasureQueryStore, IErasureBackgroundQueryStore, IKeyDestructionLedger, IKeyMintLedger, IErasureSubjectSealStore
 {
 	private readonly ConcurrentDictionary<Guid, ErasureRequestData> _requests = new();
 
@@ -232,8 +232,8 @@ internal sealed class InMemoryErasureStore
 			RequestedAt = request.RequestedAt,
 			ScheduledExecutionAt = scheduledExecutionTime,
 			Status = ErasureRequestStatus.Scheduled,
-			CreatedAt = DateTimeOffset.UtcNow,
-			UpdatedAt = DateTimeOffset.UtcNow
+			CreatedAt = _timeProvider.GetUtcNow(),
+			UpdatedAt = _timeProvider.GetUtcNow()
 		};
 
 		if (!_requests.TryAdd(request.RequestId, data))
@@ -294,6 +294,7 @@ internal sealed class InMemoryErasureStore
 			return Task.FromResult(ErasureWriteOutcome.NotFound);
 		}
 
+		lock (_sealGate)
 		lock (data.Transitions)
 		{
 			// THE CLAIM TERM, and null is the STRICTER argument. A presented identity must be the one the
@@ -345,9 +346,81 @@ internal sealed class InMemoryErasureStore
 				return Task.FromResult(ErasureWriteOutcome.StatusRefused);
 			}
 
+			// A FINISHED REQUEST IS NEVER RE-OFFERED, WHATEVER STATUS IT CURRENTLY CARRIES, and this is
+			// the guard the status partition above cannot be: it rests on HISTORY, which no predicate over
+			// a (prior, target) pair can see.
+			//
+			// The partition refuses Completed and Cancelled as sources for Scheduled, correctly. But every
+			// unconditional target that is not itself terminal is a one-step exit from that set --
+			// Failed, PartiallyCompleted and CompletedExceptConcurrentWrites all are -- so
+			// Completed -> Failed -> Scheduled is two ordinary supervisor writes, no legal hold, no
+			// exemption, and both steps are individually legal. The second step CANNOT be forbidden:
+			// resetting a genuinely failed request is how a transient failure is ever retried, and the
+			// conformance kit positively requires it. The only thing separating "failed, retry it" from
+			// "completed, then relabelled failed" is what happened before the current status.
+			//
+			// So the invariant is stated over a DURABLE, MONOTONE FACT about the request's own history:
+			// it has finished if it has a completion instant or a cancellation instant. Both are written
+			// only by the paths that END the request -- RecordCompletionAsync and
+			// RecordCancellationAsync -- and neither is ever cleared, so no relabelling can erase them and
+			// the guard closes every laundering route at once without consulting the status.
+			//
+			// NOT keyed on certificate existence, which was the previous attempt and was WRONG in the
+			// direction that leaves personal data in place. A PARTIAL erasure holds a certificate too --
+			// the framework persists one whenever any work succeeded, so a partial outcome is evidenced
+			// rather than merely logged -- so refusing on evidence stranded it, and the locations the pass
+			// could not reach were then never erased by anybody. TWO certificates for one request are
+			// legitimate: one attesting a partial outcome and one attesting the completion.
+			//
+			// Cancellation is included for the OPPOSITE harm, and it is the worse of the two: a cancelled
+			// request has no certificate, so an evidence-keyed guard could not see it at all, and
+			// re-offering one destroys the keys of a data subject whose erasure the controller called off.
+			// The row keeps CancellationReason and CancelledBy, so the end state would be a completed
+			// erasure carrying a cancellation reason.
+			if (status == ErasureRequestStatus.Scheduled
+				&& (data.CompletedAt is not null || data.CancelledAt is not null))
+			{
+				return Task.FromResult(ErasureWriteOutcome.StatusRefused);
+			}
+
+			// A RETENTION-CONVERGENCE DEFERRAL IS A PRE-OUTCOME STATE, so it may not be written over a
+			// request that has reached one. Keyed on the SOURCE STATUS rather than on the durable-outcome
+			// timestamps, because the timestamps cannot express it: a request at BlockedByLegalHold or
+			// AwaitingKeyDestruction carries neither a completion nor a cancellation instant, and a
+			// deferral written over either would replace a legal hold or a pending key destruction with a
+			// statement about this instance's deployment view.
+			//
+			// This mirrors the transition authority's allowlist deliberately. The two predicates are
+			// separate representations of one rule, so the conformance kit compares them cell by cell --
+			// and it is what caught this: the authority refused seven source states while this store
+			// applied them, because its only legality guard was the Scheduled one above.
+			if (status == ErasureRequestStatus.AwaitingRetentionConvergence
+				&& data.Status is not (ErasureRequestStatus.Pending
+					or ErasureRequestStatus.Scheduled
+					or ErasureRequestStatus.InProgress
+					or ErasureRequestStatus.AwaitingRetentionConvergence))
+			{
+				return Task.FromResult(ErasureWriteOutcome.StatusRefused);
+			}
+
 			data.Status = status;
 			data.ErrorMessage = errorMessage;
-			data.UpdatedAt = DateTimeOffset.UtcNow;
+			data.UpdatedAt = _timeProvider.GetUtcNow();
+
+			// CompletedExceptConcurrentWrites FINISHES the request, so it records a completion instant.
+			// That path has already destroyed the keys and persisted a signed certificate, and its own
+			// detail message tells the consumer to erase the subject AGAIN ONCE THE WRITES HAVE STOPPED --
+			// which means a NEW request, not a re-offer of this one. Without this the status is the only
+			// trace that it finished, and a status can be relabelled; the instant cannot, which is what
+			// makes the guard above see it.
+			//
+			// It is set here rather than in RecordCompletionAsync because this is the path that writes it:
+			// the concurrent-writes outcome is recorded through UpdateStatusAsync, not through the
+			// completion method.
+			if (status == ErasureRequestStatus.CompletedExceptConcurrentWrites)
+			{
+				data.CompletedAt ??= _timeProvider.GetUtcNow();
+			}
 
 			// EVERY status write through this member ends custody. Taking custody has exactly ONE door, so
 			// a write here always means the run is finished with the request -- it reached an outcome, it
@@ -360,6 +433,19 @@ internal sealed class InMemoryErasureStore
 			// check constraint.
 			data.ClaimIdentity = null;
 			data.ClaimExpiresAt = null;
+
+			// AND THE SEAL THIS REQUEST HOLDS GOES WITH IT, in this same critical section. A status write
+			// takes the request out of its run, and a seal naming a request no executor will claim again
+			// would refuse key provisioning for its subject with nothing left to release it.
+			foreach (var seal in _seals.Values)
+			{
+				if (seal.SealedByRequest == requestId)
+				{
+					seal.SealedBy = null;
+					seal.SealedByRequest = null;
+					seal.ExpiresAt = null;
+				}
+			}
 
 			return Task.FromResult(ErasureWriteOutcome.Applied);
 		}
@@ -402,6 +488,14 @@ internal sealed class InMemoryErasureStore
 				return Task.FromResult(ErasureClaimResult.StatusMismatch());
 			}
 
+			// THE GRACE PERIOD IS ENFORCED HERE, at the claim, so no caller of the executor can destroy keys
+			// while a cancellation is still owed. A request with no recorded execution time is not due.
+			if (expectedStatus == ErasureRequestStatus.Scheduled
+				&& !(data.ScheduledExecutionAt <= _timeProvider.GetUtcNow()))
+			{
+				return Task.FromResult(ErasureClaimResult.NotDue());
+			}
+
 			// Opaque by construction: a GUID carries no order anyone could compare, which is the property
 			// the contract requires. It is minted here and nowhere else.
 			var identity = Guid.NewGuid().ToString("N");
@@ -415,10 +509,10 @@ internal sealed class InMemoryErasureStore
 			if (expectedStatus == ErasureRequestStatus.Scheduled)
 			{
 				data.Status = ErasureRequestStatus.InProgress;
-				data.ExecutedAt = DateTimeOffset.UtcNow;
+				data.ExecutedAt = _timeProvider.GetUtcNow();
 			}
 
-			data.UpdatedAt = DateTimeOffset.UtcNow;
+			data.UpdatedAt = _timeProvider.GetUtcNow();
 
 			return Task.FromResult(ErasureClaimResult.Granted(identity));
 		}
@@ -429,15 +523,33 @@ internal sealed class InMemoryErasureStore
 	/// unconditionally.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// A status is conditional when some other operation's precondition succeeds BECAUSE the row is in
 	/// it -- writing such a status is a grant of permission, not the recording of an outcome. That is
 	/// true of <c>Scheduled</c> (the execution claim reads it) and of <c>AwaitingKeyDestruction</c> (the
 	/// completion pass discovers by it, and <c>RecordCompletionAsync</c> is enabled by it).
 	/// <c>InProgress</c> is conditional too and keeps its own compare-and-swap above, which is stricter
 	/// than this and predates it.
+	/// </para>
+	/// <para>
+	/// <c>BlockedByLegalHold</c> is conditional for a narrower reason than the other two, and it is the
+	/// composition rather than the step. A hold records an outcome, so by the rule above it would be
+	/// unconditional — but <c>BlockedByLegalHold</c> is itself a PERMITTED SOURCE for <c>Scheduled</c>,
+	/// because that is how a hold is released. So a hold written over a TERMINAL request laundered a
+	/// status that may never be re-offered into one that may, and the legitimate release path then
+	/// re-offered it: the erasure runs a second time and signs a second certificate for one erasure.
+	/// Neither step is wrong alone, which is why no single-step reading of this table finds it.
+	/// </para>
+	/// <para>
+	/// Its source rule is deliberately NOT <see cref="IsOwnedOrTerminal" />. A hold MUST still land on an
+	/// OWNED request — that is the whole point of the claim-fence exemption above — so only the terminal
+	/// half refuses it.
+	/// </para>
 	/// </remarks>
 	private static bool IsConditionalTarget(ErasureRequestStatus status) =>
-		status is ErasureRequestStatus.Scheduled or ErasureRequestStatus.AwaitingKeyDestruction;
+		status is ErasureRequestStatus.Scheduled
+			or ErasureRequestStatus.AwaitingKeyDestruction
+			or ErasureRequestStatus.BlockedByLegalHold;
 
 	/// <summary>
 	/// Whether <paramref name="target" /> may be written over a request currently in
@@ -465,6 +577,12 @@ internal sealed class InMemoryErasureStore
 			ErasureRequestStatus.AwaitingKeyDestruction =>
 				source is ErasureRequestStatus.InProgress or ErasureRequestStatus.AwaitingKeyDestruction,
 
+			// A hold over a FINISHED erasure cannot withhold anything -- the keys are destroyed and the
+			// records are gone -- so refusing it costs the controller no capability. What admitting it
+			// cost was terminality: see IsConditionalTarget. Terminal only, never IsOwnedOrTerminal; a
+			// hold must still reach the claimed, mid-run request, which is the case it matters most for.
+			ErasureRequestStatus.BlockedByLegalHold => !IsTerminal(source),
+
 			// Every other target records an outcome and is unconditional; IsConditionalTarget gates the
 			// call, so this arm is never reached for one.
 			_ => true,
@@ -484,8 +602,43 @@ internal sealed class InMemoryErasureStore
 	private static bool IsOwnedOrTerminal(ErasureRequestStatus status) =>
 		status is ErasureRequestStatus.InProgress
 			or ErasureRequestStatus.AwaitingKeyDestruction
-			or ErasureRequestStatus.Completed
-			or ErasureRequestStatus.Cancelled;
+		|| IsTerminal(status);
+
+	/// <summary>
+	/// Whether a request in this status has reached an outcome that may never be left.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// ONE definition of terminal, expressed once and consumed by both callers, because two lists of the
+	/// same set drift and the drift is silent. <see cref="IsOwnedOrTerminal" /> is this plus the owned
+	/// statuses; the legal-hold source rule needs this half alone.
+	/// </para>
+	/// <para>
+	/// <c>CompletedExceptConcurrentWrites</c> is deliberately NOT here, and the reason is narrower than it
+	/// looks. Excluding it buys exactly one thing: a legal hold can still land on it, because the hold's
+	/// own guard refuses only a terminal source. That is worth keeping — a controller may assert a basis
+	/// to retain precisely the remainder this status flags.
+	/// </para>
+	/// <para>
+	/// It does NOT mean the request can be re-offered. That path has already destroyed keys and persisted
+	/// a signed certificate, so re-offering it would execute a finished erasure again and sign a SECOND
+	/// certificate over one erasure — the outcome
+	/// <c>UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused</c> exists to forbid. The
+	/// remainder is reached by a NEW request, which is what the status's own detail message instructs the
+	/// consumer to raise once the concurrent writes have stopped. So the history guard refusing
+	/// <c>Scheduled</c> over it is correct, not a liveness hole.
+	/// </para>
+	/// <para>
+	/// *(Superseded wording, quoted because it asserted the opposite and the two halves of this subsystem
+	/// disagreed in prose for a while: "re-offering it is how that remainder is ever reached, and
+	/// treating it as terminal would strand the very records it exists to flag." Nothing is stranded —
+	/// the remainder is reachable, by a new request rather than by re-offering a certified one. The
+	/// sibling comment on the SQL Server write path states the same conclusion and is the half that was
+	/// right.)*
+	/// </para>
+	/// </remarks>
+	private static bool IsTerminal(ErasureRequestStatus status) =>
+		status is ErasureRequestStatus.Completed or ErasureRequestStatus.Cancelled;
 
 	/// <inheritdoc />
 	public Task<ErasureWriteOutcome> RecordCompletionAsync(
@@ -494,7 +647,15 @@ internal sealed class InMemoryErasureStore
 		int recordsAffected,
 		Guid certificateId,
 		string claimIdentity,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken) =>
+		Task.FromResult(RecordCompletionCore(requestId, keysDeleted, recordsAffected, certificateId, claimIdentity));
+
+	private ErasureWriteOutcome RecordCompletionCore(
+		Guid requestId,
+		int keysDeleted,
+		int recordsAffected,
+		Guid certificateId,
+		string claimIdentity)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(claimIdentity);
 
@@ -529,15 +690,15 @@ internal sealed class InMemoryErasureStore
 			// lease would be refused the certificate attesting what it had already done.
 			if (!string.Equals(data.ClaimIdentity, claimIdentity, StringComparison.Ordinal))
 			{
-				return Task.FromResult(ErasureWriteOutcome.ClaimLost);
+				return ErasureWriteOutcome.ClaimLost;
 			}
 
 			data.Status = ErasureRequestStatus.Completed;
 			data.KeysDeleted = keysDeleted;
 			data.RecordsAffected = recordsAffected;
 			data.CertificateId = certificateId;
-			data.CompletedAt = DateTimeOffset.UtcNow;
-			data.UpdatedAt = DateTimeOffset.UtcNow;
+			data.CompletedAt = _timeProvider.GetUtcNow();
+			data.UpdatedAt = _timeProvider.GetUtcNow();
 
 			// Custody ends with the run, and both halves clear together to hold the pairing invariant.
 			data.ClaimIdentity = null;
@@ -545,19 +706,28 @@ internal sealed class InMemoryErasureStore
 
 			_requestToCertificate[requestId] = certificateId;
 
-			return Task.FromResult(ErasureWriteOutcome.Applied);
+			return ErasureWriteOutcome.Applied;
 		}
 	}
 
 	/// <inheritdoc />
-	public Task StageKeyDestructionAsync(
+	public Task<ErasureJournalWriteOutcome> StageKeyDestructionAsync(
 		Guid requestId,
 		string keyHandle,
 		string keyGeneration,
-		CancellationToken cancellationToken)
+		string claimIdentity,
+		CancellationToken cancellationToken) =>
+		Task.FromResult(StageKeyDestructionCore(requestId, keyHandle, keyGeneration, claimIdentity));
+
+	private ErasureJournalWriteOutcome StageKeyDestructionCore(
+		Guid requestId,
+		string keyHandle,
+		string keyGeneration,
+		string claimIdentity)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(keyHandle);
 		ArgumentException.ThrowIfNullOrEmpty(keyGeneration);
+		ArgumentException.ThrowIfNullOrWhiteSpace(claimIdentity);
 
 		var data = ResolveRequestForKeyRecord(
 			requestId,
@@ -568,11 +738,22 @@ internal sealed class InMemoryErasureStore
 		// Kept APART from the ledger, in a collection no predicate reads. Between this write and the
 		// destruction the generation names LIVE material, so a store that held it where the read predicate
 		// could reach it would report a live key as destroyed.
-		_ = data.StagedDestructions.GetOrAdd(keyHandle, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
-			.TryAdd(keyGeneration, 0);
-		data.UpdatedAt = DateTimeOffset.UtcNow;
+		//
+		// UNDER THE SAME LOCK THE CLAIM IS GRANTED UNDER, so the identity test and the write are one step: a
+		// successor cannot take the request between them.
+		lock (data.Transitions)
+		{
+			if (!string.Equals(data.ClaimIdentity, claimIdentity, StringComparison.Ordinal))
+			{
+				return ErasureJournalWriteOutcome.ClaimLost;
+			}
 
-		return Task.CompletedTask;
+			_ = data.StagedDestructions.GetOrAdd(keyHandle, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
+				.TryAdd(keyGeneration, 0);
+			data.UpdatedAt = _timeProvider.GetUtcNow();
+
+			return ErasureJournalWriteOutcome.Applied;
+		}
 	}
 
 	/// <inheritdoc />
@@ -587,24 +768,44 @@ internal sealed class InMemoryErasureStore
 		var tenant = AmbientScope;
 
 		if (!_requests.TryGetValue(requestId, out var data)
-			|| !MatchesAmbientTenant(tenant, data.TenantId)
-			|| !data.StagedDestructions.TryGetValue(keyHandle, out var staged))
+			|| !MatchesAmbientTenant(tenant, data.TenantId))
 		{
 			return Task.FromResult<IReadOnlyList<string>>([]);
 		}
 
-		return Task.FromResult<IReadOnlyList<string>>([.. staged.Keys]);
+		// EVERY REQUEST OF THE SAME SUBJECT, not this request alone. A handle an earlier request scheduled for
+		// destruction reads as holding nothing when the next request reaches it, so that request has no
+		// generation of its own and the earlier intent is the only record of what the material was.
+		var staged = new HashSet<string>(StringComparer.Ordinal);
+
+		foreach (var sibling in SameSubjectAs(data))
+		{
+			if (sibling.StagedDestructions.TryGetValue(keyHandle, out var stagedForHandle))
+			{
+				staged.UnionWith(stagedForHandle.Keys);
+			}
+		}
+
+		return Task.FromResult<IReadOnlyList<string>>([.. staged]);
 	}
 
+	/// <summary>Every request filed for the same data subject in the same tenant, the given one included.</summary>
+	private IEnumerable<ErasureRequestData> SameSubjectAs(ErasureRequestData request) =>
+		_requests.Values.Where(candidate =>
+			string.Equals(candidate.TenantId, request.TenantId, StringComparison.Ordinal)
+			&& string.Equals(candidate.DataSubjectIdHash, request.DataSubjectIdHash, StringComparison.Ordinal));
+
 	/// <inheritdoc />
-	public Task RecordKeyDestroyedAsync(
+	public Task<ErasureJournalWriteOutcome> RecordKeyDestroyedAsync(
 		Guid requestId,
 		string keyHandle,
 		string keyGeneration,
+		string claimIdentity,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(keyHandle);
 		ArgumentException.ThrowIfNullOrEmpty(keyGeneration);
+		ArgumentException.ThrowIfNullOrWhiteSpace(claimIdentity);
 
 		var data = ResolveRequestForKeyRecord(
 			requestId,
@@ -613,32 +814,82 @@ internal sealed class InMemoryErasureStore
 			+ "report the subject's erasure, so losing it silently would make that erasure permanently "
 			+ "uncertifiable with nothing reporting why.");
 
-		// The ledger. Keyed on (handle, generation): one pair is one destruction, so a second write for the
-		// same pair is absorbed and the first instant stands. Two DIFFERENT generations destroyed at one handle
-		// are two destructions and get two entries, which is what keying on the handle ALONE would have
-		// silently dropped -- the pair keeps that property while removing the generation-alone key's
-		// dependence on a uniqueness no provider is obliged to deliver.
-		_ = _destroyedGenerations.TryAdd(
-			new DestroyedKey(keyHandle, keyGeneration),
-			new DestroyedGenerationRecord(requestId, keyHandle, DateTimeOffset.UtcNow, RecordedBy.FrameworkErasure));
-
-		// The handle set a retry reads is DERIVED from these entries rather than tracked beside them -- see
-		// DestroyedHandlesFor. One source means this store answers exactly as the SQL stores do, which read
-		// the same question off the same ledger table; two sources would let the two diverge on an input the
-		// conformance kit can reach.
-
-		// ONLY AFTER the ledger entry exists, never before. Once it does, the staged intent carries nothing
-		// the ledger does not, so dropping it loses no recovery information -- whereas dropping it first
-		// would recreate the unrepairable window the staging collection was introduced to close. Other
-		// generations staged at the same handle stay, because they are still unrecorded.
-		if (data.StagedDestructions.TryGetValue(keyHandle, out var stagedForHandle))
+		// ONE CRITICAL SECTION for the claim test, the intent test, the ledger write and the intent removal,
+		// under the lock the claim is granted under -- the same shape as the single statement the SQL stores
+		// run. Tested under the lock and written outside it, a caller could be answered Applied for a record
+		// that landed after another instance had taken the request.
+		lock (data.Transitions)
 		{
-			_ = stagedForHandle.TryRemove(keyGeneration, out _);
+			var held = string.Equals(data.ClaimIdentity, claimIdentity, StringComparison.Ordinal);
+
+			// A caller that lost the claim still records a pair THIS REQUEST staged: it may be the only holder
+			// of the key provider's answer. It is told ClaimLost either way, so it stops.
+			var stagedByThisRequest = data.StagedDestructions.TryGetValue(keyHandle, out var own)
+				&& own.ContainsKey(keyGeneration);
+
+			if (held || stagedByThisRequest)
+			{
+				// The ledger. Keyed on (handle, generation): one pair is one destruction, so a second write for
+				// the same pair is absorbed and the first instant stands. Two DIFFERENT generations destroyed at
+				// one handle are two destructions and get two entries.
+				//
+				// The handle set a retry reads is DERIVED from these entries rather than tracked beside them --
+				// see DestroyedHandlesFor -- so this store answers exactly as the SQL stores do.
+				_ = _destroyedGenerations.TryAdd(
+					new DestroyedKey(keyHandle, keyGeneration),
+					new DestroyedGenerationRecord(requestId, keyHandle, _timeProvider.GetUtcNow(), RecordedBy.FrameworkErasure));
+
+				// ONLY AFTER the ledger entry exists, never before: dropping the intent first would recreate
+				// the unrepairable window the staging collection was introduced to close. Dropped for every
+				// request of the subject, because the staged read is subject-wide and one entry answers for all.
+				foreach (var sibling in SameSubjectAs(data))
+				{
+					if (sibling.StagedDestructions.TryGetValue(keyHandle, out var stagedForHandle))
+					{
+						_ = stagedForHandle.TryRemove(keyGeneration, out _);
+					}
+				}
+
+				data.UpdatedAt = _timeProvider.GetUtcNow();
+			}
+
+			return Task.FromResult(held ? ErasureJournalWriteOutcome.Applied : ErasureJournalWriteOutcome.ClaimLost);
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<ErasureJournalWriteOutcome> RecordHandleOutcomeAsync(
+		Guid requestId,
+		ErasureHandleOutcome outcome,
+		string claimIdentity,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(outcome);
+		ArgumentException.ThrowIfNullOrEmpty(outcome.KeyHandle);
+		ArgumentException.ThrowIfNullOrWhiteSpace(claimIdentity);
+
+		if (outcome.Disposition == ErasureHandleDisposition.NotDetermined)
+		{
+			throw new ArgumentException(
+				"A handle outcome must state a disposition; NotDetermined is not one.", nameof(outcome));
 		}
 
-		data.UpdatedAt = DateTimeOffset.UtcNow;
+		var data = ResolveRequestForKeyRecord(
+			requestId,
+			"an outcome for one of its key handles cannot be recorded against it.");
 
-		return Task.CompletedTask;
+		lock (data.Transitions)
+		{
+			if (!string.Equals(data.ClaimIdentity, claimIdentity, StringComparison.Ordinal))
+			{
+				return Task.FromResult(ErasureJournalWriteOutcome.ClaimLost);
+			}
+
+			data.HandleOutcomes.Add(outcome);
+			data.UpdatedAt = _timeProvider.GetUtcNow();
+
+			return Task.FromResult(ErasureJournalWriteOutcome.Applied);
+		}
 	}
 
 	/// <inheritdoc />
@@ -658,7 +909,7 @@ internal sealed class InMemoryErasureStore
 		// TryAdd, so re-asserting a pair already on file is a no-op and the FIRST instant stands.
 		_ = _destroyedGenerations.TryAdd(
 			new DestroyedKey(keyHandle, keyGeneration),
-			new DestroyedGenerationRecord(null, keyHandle, DateTimeOffset.UtcNow, RecordedBy.CallerAssertion));
+			new DestroyedGenerationRecord(null, keyHandle, _timeProvider.GetUtcNow(), RecordedBy.CallerAssertion));
 
 		return Task.CompletedTask;
 	}
@@ -696,7 +947,7 @@ internal sealed class InMemoryErasureStore
 	/// </remarks>
 	public bool IsDurable => false;
 
-	public Task RecordMintIntentAsync(
+	public Task<long> RecordMintIntentAsync(
 		string keyHandle,
 		TenantId tenantId,
 		string dataSubjectIdHash,
@@ -715,37 +966,50 @@ internal sealed class InMemoryErasureStore
 				nameof(keyHandle));
 		}
 
-		// MintedAt is left NULL: the key does not exist yet, and this row must not claim otherwise.
-		var entry = new MintedHandleRecord(
-			tenantId.Value, dataSubjectIdHash, DateTimeOffset.UtcNow, MintedAt: null);
-
-		// TryAdd, so recording a handle that already has an entry is a no-op and the FIRST instant stands.
-		// A lost race is a SUCCESS, not an error: the first write per subject and obligation class races with
-		// every other, and failing here would fail a perfectly good personal-data write on a path that is
-		// deliberately fail-closed.
-		if (_mintedHandles.TryAdd(keyHandle, entry))
+		// ONE CRITICAL SECTION: the seal test, the epoch read and the intent write. Read apart from the
+		// write, the epoch could be one a seal had already raised.
+		lock (_sealGate)
 		{
-			return Task.CompletedTask;
+			var hasRow = _mintedHandles.TryGetValue(keyHandle, out var existing);
+
+			// THE ENUMERATION KEY MUST AGREE, and a disagreement is refused rather than silently keeping the
+			// first spelling. A handle is derived from the owner and the subject, so a collision between two of
+			// them is either a derivation defect or a hash collision. Keeping the first silently would leave the
+			// handle recorded while the CORRECT owner's enumeration returned nothing -- worse than no row at all,
+			// because the erasure then destroys what it found and certifies.
+			if (hasRow
+				&& (!string.Equals(existing!.TenantId, tenantId.Value, StringComparison.Ordinal)
+					|| !string.Equals(existing.DataSubjectIdHash, dataSubjectIdHash, StringComparison.Ordinal)))
+			{
+				throw new InvalidOperationException(
+					"This key handle is already recorded for a different owner or data subject. A handle is "
+					+ "derived from both, so a collision is either a derivation defect or a hash collision, and "
+					+ "silently keeping the first spelling would leave the handle unenumerable for the owner "
+					+ "whose data it actually holds.");
+			}
+
+			_ = _seals.TryGetValue((tenantId.Value, dataSubjectIdHash), out var seal);
+
+			// SEALED, LAPSED OR NOT. Nothing is created: no row, and an abandoned row is not re-armed.
+			if (seal?.SealedBy is not null)
+			{
+				throw SubjectSealedForErasureException.Sealed(seal.SealedByRequest);
+			}
+
+			if (!hasRow)
+			{
+				// MintedAt is left NULL: the key does not exist yet, and this row must not claim otherwise.
+				_mintedHandles[keyHandle] = new MintedHandleRecord(
+					tenantId.Value, dataSubjectIdHash, _timeProvider.GetUtcNow(), MintedAt: null);
+			}
+			else if (existing!.MintedAt is null && existing.AbandonedAt is not null)
+			{
+				// An abandoned intent is an intent again. A confirmed row is left exactly as it is.
+				_mintedHandles[keyHandle] = existing with { AbandonedAt = null };
+			}
+
+			return Task.FromResult(seal?.Epoch ?? 0);
 		}
-
-		// THE ENUMERATION KEY MUST AGREE, and a disagreement is refused rather than silently keeping the
-		// first spelling. A handle is derived from the owner and the subject, so a collision between two of
-		// them is either a derivation defect or a hash collision. Keeping the first silently would leave the
-		// handle recorded while the CORRECT owner's enumeration returned nothing -- worse than no row at all,
-		// because the erasure then destroys what it found and certifies.
-		var existing = _mintedHandles[keyHandle];
-
-		if (!string.Equals(existing.TenantId, tenantId.Value, StringComparison.Ordinal)
-			|| !string.Equals(existing.DataSubjectIdHash, dataSubjectIdHash, StringComparison.Ordinal))
-		{
-			throw new InvalidOperationException(
-				"This key handle is already recorded for a different owner or data subject. A handle is "
-				+ "derived from both, so a collision is either a derivation defect or a hash collision, and "
-				+ "silently keeping the first spelling would leave the handle unenumerable for the owner "
-				+ "whose data it actually holds.");
-		}
-
-		return Task.CompletedTask;
 	}
 
 	/// <inheritdoc />
@@ -767,52 +1031,80 @@ internal sealed class InMemoryErasureStore
 		// ONE ENUMERATION, SPLIT ONCE. Taking the rows in a single pass and partitioning them here is what
 		// makes the two sets a coherent snapshot; two passes over a live dictionary could observe a row
 		// moving from pending to minted and report it in neither set.
-		var rows = _mintedHandles
-			.Where(entry =>
-				string.Equals(entry.Value.TenantId, tenantId.Value, StringComparison.Ordinal)
-				&& string.Equals(entry.Value.DataSubjectIdHash, dataSubjectIdHash, StringComparison.Ordinal))
-			.Select(entry => (entry.Key, entry.Value.MintedAt))
-			.ToList();
+		List<(string Key, MintedHandleRecord Row)> rows;
 
-		IReadOnlyList<string> minted = [.. rows.Where(r => r.MintedAt is not null).Select(r => r.Key)];
-		IReadOnlyList<string> pending = [.. rows.Where(r => r.MintedAt is null).Select(r => r.Key)];
+		lock (_sealGate)
+		{
+			rows = [.. _mintedHandles
+				.Where(entry =>
+					string.Equals(entry.Value.TenantId, tenantId.Value, StringComparison.Ordinal)
+					&& string.Equals(entry.Value.DataSubjectIdHash, dataSubjectIdHash, StringComparison.Ordinal))
+				.Select(entry => (entry.Key, entry.Value))];
+		}
 
-		return Task.FromResult(new MintLedgerSnapshot(minted, pending));
+		IReadOnlyList<string> minted = [.. rows.Where(r => r.Row.MintedAt is not null).Select(r => r.Key)];
+		IReadOnlyList<string> pending =
+			[.. rows.Where(r => r.Row.MintedAt is null && r.Row.AbandonedAt is null).Select(r => r.Key)];
+		IReadOnlyList<string> abandoned =
+			[.. rows.Where(r => r.Row.MintedAt is null && r.Row.AbandonedAt is not null).Select(r => r.Key)];
+
+		return Task.FromResult(new MintLedgerSnapshot(minted, pending, abandoned));
 	}
 
 	/// <inheritdoc />
-	public Task MarkMintedAsync(string keyHandle, CancellationToken cancellationToken)
+	public Task<bool> MarkMintedAsync(string keyHandle, long sealEpoch, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(keyHandle);
 		cancellationToken.ThrowIfCancellationRequested();
 
-		// REFUSED when no row exists, rather than inserting one. The intent row is always written first, so
-		// its absence here means the caller skipped that step -- and a key may then exist at a handle no
-		// erasure will enumerate, which is the failure this ledger exists to remove. Inserting a row now
-		// would paper over it and lose the owner and subject the row has to carry.
-		if (!_mintedHandles.TryGetValue(keyHandle, out var existing))
+		// ONE CRITICAL SECTION: the epoch test, the seal test and the row write.
+		lock (_sealGate)
 		{
-			throw new InvalidOperationException(
-				$"No mint-ledger row exists for key handle '{keyHandle}', so its key creation cannot be "
-				+ "confirmed. The row is written before the key is created, always; its absence means the "
-				+ "intent step was skipped and a key may exist at a handle no erasure can enumerate.");
-		}
+			// REFUSED when no row exists, rather than inserting one. The intent row is always written first, so
+			// its absence here means the caller skipped that step -- and a key may then exist at a handle no
+			// erasure will enumerate, which is the failure this ledger exists to remove. Inserting a row now
+			// would paper over it and lose the owner and subject the row has to carry.
+			if (!_mintedHandles.TryGetValue(keyHandle, out var existing))
+			{
+				throw new InvalidOperationException(
+					$"No mint-ledger row exists for key handle '{keyHandle}', so its key creation cannot be "
+					+ "confirmed. The row is written before the key is created, always; its absence means the "
+					+ "intent step was skipped and a key may exist at a handle no erasure can enumerate.");
+			}
 
-		// IDEMPOTENT, and the FIRST confirmation stands. A later confirmation must not move the instant: the
-		// row records when the key came into existence, and that is not a fact a retry may restate.
-		if (existing.MintedAt is not null)
+			_ = _seals.TryGetValue((existing.TenantId, existing.DataSubjectIdHash), out var seal);
+
+			// THE EPOCH AND THE SEAL, and nothing else. An unchanged epoch says no seal was taken since the
+			// intent; "unsealed now" alone would miss a seal that came and went. The row's own state is not
+			// consulted: an abandoned row is confirmed when these two allow it.
+			var valid = (seal?.Epoch ?? 0) == sealEpoch && seal?.SealedBy is null;
+
+			if (valid)
+			{
+				// IDEMPOTENT, and the FIRST confirmation stands.
+				if (existing.MintedAt is null)
+				{
+					_mintedHandles[keyHandle] =
+						existing with { MintedAt = _timeProvider.GetUtcNow(), AbandonedAt = null };
+				}
+			}
+			else if (existing.MintedAt is null && existing.AbandonedAt is null)
+			{
+				// The refused writer clears its own intent, so its refusal leaves nothing for an erasure to
+				// wait on. A confirmed row stays confirmed.
+				_mintedHandles[keyHandle] = existing with { AbandonedAt = _timeProvider.GetUtcNow() };
+			}
+
+			return Task.FromResult(valid);
+		}
+	}
+
+	private static IReadOnlyList<ErasureHandleOutcome> HandleOutcomesFor(ErasureRequestData data)
+	{
+		lock (data.Transitions)
 		{
-			return Task.CompletedTask;
+			return ErasureHandleOutcomeJson.Latest(data.HandleOutcomes);
 		}
-
-		// A lost race against another confirmation is a SUCCESS -- both callers want the row confirmed, and
-		// it is. Nothing else mutates this row, so no other update can be clobbered here.
-		_ = _mintedHandles.TryUpdate(
-			keyHandle,
-			existing with { MintedAt = DateTimeOffset.UtcNow },
-			existing);
-
-		return Task.CompletedTask;
 	}
 
 	/// <summary>
@@ -925,7 +1217,230 @@ internal sealed class InMemoryErasureStore
 		string TenantId,
 		string DataSubjectIdHash,
 		DateTimeOffset IntentAt,
-		DateTimeOffset? MintedAt);
+		DateTimeOffset? MintedAt,
+		DateTimeOffset? AbandonedAt = null);
+
+	/// <summary>One data subject's epoch and, while sealed, who holds the seal.</summary>
+	private sealed class SubjectSeal
+	{
+		public long Epoch;
+		public string? SealedBy;
+		public Guid? SealedByRequest;
+		public DateTimeOffset? ExpiresAt;
+	}
+
+	/// <summary>
+	/// The one critical section every statement of the seal runs in: the seal, the epoch and the mint rows
+	/// are read and written under it, which is what the SQL stores get from one statement.
+	/// </summary>
+	/// <remarks>Taken BEFORE a request's own transition lock, never after.</remarks>
+	private readonly Lock _sealGate = new();
+
+	private readonly Dictionary<(string Owner, string Subject), SubjectSeal> _seals = [];
+
+	private bool IsHeld(ErasureSealGrant seal) =>
+		_seals.TryGetValue((seal.Owner.Value, seal.DataSubjectIdHash), out var current)
+		&& string.Equals(current.SealedBy, seal.ClaimIdentity, StringComparison.Ordinal)
+		&& current.Epoch == seal.Epoch;
+
+	/// <inheritdoc />
+	public Task<ErasureSealResult> SealAsync(
+		Guid requestId,
+		TenantId owner,
+		string dataSubjectIdHash,
+		string claimIdentity,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(owner);
+		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
+		ArgumentException.ThrowIfNullOrWhiteSpace(claimIdentity);
+
+		var tenant = AmbientScope;
+
+		lock (_sealGate)
+		{
+			if (!_requests.TryGetValue(requestId, out var data) || !MatchesAmbientTenant(tenant, data.TenantId))
+			{
+				return Task.FromResult(new ErasureSealResult(ErasureSealOutcome.ClaimLost, null, null));
+			}
+
+			lock (data.Transitions)
+			{
+				if (!string.Equals(data.ClaimIdentity, claimIdentity, StringComparison.Ordinal))
+				{
+					return Task.FromResult(new ErasureSealResult(ErasureSealOutcome.ClaimLost, null, null));
+				}
+
+				var key = (owner.Value, dataSubjectIdHash);
+				if (!_seals.TryGetValue(key, out var seal))
+				{
+					_seals[key] = seal = new SubjectSeal();
+				}
+
+				// THE LEASE IS JUDGED HERE, by this store's clock, inside the step that takes the seal. A
+				// lapsed seal is still a seal for every writer; the lapse only lets this caller take it.
+				if (seal.SealedBy is not null
+					&& seal.ExpiresAt > _timeProvider.GetUtcNow()
+					&& !string.Equals(seal.SealedBy, claimIdentity, StringComparison.Ordinal))
+				{
+					return Task.FromResult(
+						new ErasureSealResult(ErasureSealOutcome.HeldByAnother, null, seal.SealedByRequest));
+				}
+
+				seal.Epoch++;
+				seal.SealedBy = claimIdentity;
+				seal.SealedByRequest = requestId;
+
+				// The claim's own lease, so the seal lapses at the instant the claim does.
+				seal.ExpiresAt = data.ClaimExpiresAt;
+
+				return Task.FromResult(new ErasureSealResult(
+					ErasureSealOutcome.Granted,
+					new ErasureSealGrant(owner, dataSubjectIdHash, claimIdentity, seal.Epoch),
+					null));
+			}
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<MintLedgerSnapshot?> ListHandlesAsync(ErasureSealGrant seal, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(seal);
+
+		lock (_sealGate)
+		{
+			if (!IsHeld(seal))
+			{
+				return Task.FromResult<MintLedgerSnapshot?>(null);
+			}
+
+			var minted = new List<string>();
+			var abandoned = new List<string>();
+
+			foreach (var (handle, row) in _mintedHandles)
+			{
+				if (!string.Equals(row.TenantId, seal.Owner.Value, StringComparison.Ordinal)
+					|| !string.Equals(row.DataSubjectIdHash, seal.DataSubjectIdHash, StringComparison.Ordinal))
+				{
+					continue;
+				}
+
+				if (row.MintedAt is not null)
+				{
+					minted.Add(handle);
+					continue;
+				}
+
+				// ADOPT: an intent that never completed is abandoned by the seal holder. Its writer, if it
+				// is still alive, is refused when it validates, because the epoch has moved.
+				if (row.AbandonedAt is null)
+				{
+					_mintedHandles[handle] = row with { AbandonedAt = _timeProvider.GetUtcNow() };
+				}
+
+				abandoned.Add(handle);
+			}
+
+			return Task.FromResult<MintLedgerSnapshot?>(new MintLedgerSnapshot(minted, [], abandoned));
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<ErasureJournalWriteOutcome> StageKeyDestructionAsync(
+		ErasureSealGrant seal,
+		Guid requestId,
+		string keyHandle,
+		string keyGeneration,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(seal);
+		ArgumentException.ThrowIfNullOrEmpty(keyHandle);
+		ArgumentException.ThrowIfNullOrEmpty(keyGeneration);
+
+		lock (_sealGate)
+		{
+			return Task.FromResult(
+				IsHeld(seal)
+					? StageKeyDestructionCore(requestId, keyHandle, keyGeneration, seal.ClaimIdentity)
+					: ErasureJournalWriteOutcome.SealLost);
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<ErasureWriteOutcome> RecordCompletionAsync(
+		ErasureSealGrant seal,
+		Guid requestId,
+		int keysDeleted,
+		int recordsAffected,
+		Guid certificateId,
+		CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(seal);
+
+		lock (_sealGate)
+		{
+			if (!IsHeld(seal))
+			{
+				return Task.FromResult(ErasureWriteOutcome.SealLost);
+			}
+
+			if (_mintedHandles.Values.Any(row =>
+				row.MintedAt is null
+				&& row.AbandonedAt is null
+				&& string.Equals(row.TenantId, seal.Owner.Value, StringComparison.Ordinal)
+				&& string.Equals(row.DataSubjectIdHash, seal.DataSubjectIdHash, StringComparison.Ordinal)))
+			{
+				return Task.FromResult(ErasureWriteOutcome.MintInFlight);
+			}
+
+			var outcome = RecordCompletionCore(requestId, keysDeleted, recordsAffected, certificateId, seal.ClaimIdentity);
+
+			// The holder's seal and no other, released in the step that records the completion.
+			if (outcome == ErasureWriteOutcome.Applied)
+			{
+				Unseal(seal);
+			}
+
+			return Task.FromResult(outcome);
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<bool> IsHeldAsync(ErasureSealGrant seal, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(seal);
+
+		lock (_sealGate)
+		{
+			return Task.FromResult(IsHeld(seal));
+		}
+	}
+
+	/// <inheritdoc />
+	public Task<bool> ReleaseAsync(ErasureSealGrant seal, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(seal);
+
+		lock (_sealGate)
+		{
+			if (!IsHeld(seal))
+			{
+				return Task.FromResult(false);
+			}
+
+			Unseal(seal);
+			return Task.FromResult(true);
+		}
+	}
+
+	// The epoch stays where the seal put it: it moves on a seal, never on a release.
+	private void Unseal(ErasureSealGrant seal)
+	{
+		var current = _seals[(seal.Owner.Value, seal.DataSubjectIdHash)];
+		current.SealedBy = null;
+		current.SealedByRequest = null;
+		current.ExpiresAt = null;
+	}
 
 	/// <inheritdoc />
 	public Task<bool> RecordCancellationAsync(
@@ -968,10 +1483,10 @@ internal sealed class InMemoryErasureStore
 			}
 
 			data.Status = ErasureRequestStatus.Cancelled;
-			data.CancelledAt = DateTimeOffset.UtcNow;
+			data.CancelledAt = _timeProvider.GetUtcNow();
 			data.CancellationReason = reason;
 			data.CancelledBy = cancelledBy;
-			data.UpdatedAt = DateTimeOffset.UtcNow;
+			data.UpdatedAt = _timeProvider.GetUtcNow();
 
 			return Task.FromResult(true);
 		}
@@ -990,7 +1505,7 @@ internal sealed class InMemoryErasureStore
 		int maxResults,
 		CancellationToken cancellationToken)
 	{
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 
 		// THE SECOND DISJUNCT IS WHAT MAKES AN INTERRUPTED ERASURE COME BACK. A request whose executor
 		// died stays in the claimed status with nothing to advance it, and this query is the only thing
@@ -1218,7 +1733,7 @@ internal sealed class InMemoryErasureStore
 	public Task<int> CleanupExpiredCertificatesAsync(
 		CancellationToken cancellationToken)
 	{
-		var now = DateTimeOffset.UtcNow;
+		var now = _timeProvider.GetUtcNow();
 		var expired = _certificates.Values
 			.Where(c => c.Payload.RetainUntil < now)
 			.Select(c => c.Payload.CertificateId)
@@ -1252,6 +1767,13 @@ internal sealed class InMemoryErasureStore
 			return this;
 		}
 
+		// Presented unconditionally: this store is also the mint ledger, so the seal, the epoch and the mint
+		// rows are all here and one lock covers them.
+		if (serviceType == typeof(IErasureSubjectSealStore))
+		{
+			return this;
+		}
+
 		return null;
 	}
 
@@ -1264,7 +1786,7 @@ internal sealed class InMemoryErasureStore
 		_certificates.Clear();
 		_requestToCertificate.Clear();
 
-		// The ledger and the staged intents go too. The ledger is keyed on the generation alone and is NOT
+		// The ledger and the staged intents go too. The ledger is keyed on (handle, generation) and is NOT
 		// scoped by request, so leaving it behind would let a cleared store keep reporting generations as
 		// destroyed -- an arm that then asserted "not destroyed" could never fail.
 		_destroyedGenerations.Clear();
@@ -1315,6 +1837,7 @@ internal sealed class InMemoryErasureStore
 			CancelledBy = data.CancelledBy,
 			KeysDeleted = data.KeysDeleted,
 			DestroyedKeyHandles = DestroyedHandlesFor(data.RequestId),
+			HandleOutcomes = HandleOutcomesFor(data),
 			RecordsAffected = data.RecordsAffected,
 			CertificateId = data.CertificateId,
 			ErrorMessage = data.ErrorMessage,
@@ -1449,6 +1972,9 @@ internal sealed class InMemoryErasureStore
 		// Generations this request staged for destruction, by handle. Held here rather than in the ledger
 		// because between the stage and the destruction a staged generation names LIVE material -- nothing that
 		// resolves the read predicate may be able to reach it.
+		/// <summary>Every per-handle outcome written for this request, in order. Guarded by <see cref="Transitions"/>.</summary>
+		public List<ErasureHandleOutcome> HandleOutcomes { get; } = [];
+
 		public ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> StagedDestructions { get; } =
 			new(StringComparer.Ordinal);
 

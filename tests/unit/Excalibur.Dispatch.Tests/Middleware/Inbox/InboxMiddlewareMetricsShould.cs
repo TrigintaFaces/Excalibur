@@ -24,7 +24,7 @@ namespace Excalibur.Dispatch.Tests.Middleware.Inbox;
 /// <see cref="InboxMiddleware"/> must emit the <c>dispatch.inbox.processed</c> counter on every terminal
 /// outcome (success / failure / error) tagged with <c>inbox.result</c> + <c>inbox.mode</c>, AND the
 /// distinct <c>dispatch.inbox.deduplicated</c> counter on every dedup disposition (duplicate /
-/// timeout-reset) tagged with <c>inbox.disposition</c> + <c>inbox.mode</c> (it emitted no metrics before
+/// in-flight) tagged with <c>inbox.disposition</c> + <c>inbox.mode</c> (it emitted no metrics before
 /// <c>lnekjc</c>; the deduplicated counter is new in <c>b5lr6q</c>).
 /// </summary>
 /// <remarks>
@@ -85,13 +85,14 @@ public sealed class InboxMiddlewareMetricsShould
 	}
 
 	[Fact]
-	public async Task RecordDeduplicated_OnFullModeProcessingTimeout()
+	public async Task RecordDeduplicated_OnFullModeEntryHeldElsewhere()
 	{
-		// An entry stuck in Processing past ProcessingTimeout ⇒ reset to Received (timeout-reset disposition).
+		// A Processing entry the claim refuses is held by another processor, however old its last attempt looks
+		// on this host's clock: it is reported as in flight, never reset and re-admitted.
 		var entry = new InboxEntry { Status = InboxStatus.Processing, LastAttemptAt = DateTimeOffset.UtcNow - TimeSpan.FromDays(1) };
 		var recorded = await CaptureAsync(CreateFullMiddleware(entry), SuccessDelegate());
-		HasDeduplicated(recorded, disposition: "timeout-reset", mode: "full")
-			.ShouldBeTrue("a full-mode stuck-processing timeout must emit dispatch.inbox.deduplicated{timeout-reset,full}");
+		HasDeduplicated(recorded, disposition: "in-flight", mode: "full")
+			.ShouldBeTrue("a full-mode entry held elsewhere must emit dispatch.inbox.deduplicated{in-flight,full}");
 	}
 
 	private static bool HasProcessed(IEnumerable<RecordedMeasurement> measurements, string result) =>
@@ -163,19 +164,24 @@ public sealed class InboxMiddlewareMetricsShould
 		var deduplicator = A.Fake<IInMemoryDeduplicator>(o => o.Implements<IClaimableDeduplicator>());
 		_ = A.CallTo(() => ((IClaimableDeduplicator)deduplicator).TryClaimAsync(A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(isDuplicate ? (LeaseToken?)null : new LeaseToken("test-lease"));
+		_ = A.CallTo(() => ((IClaimableDeduplicator)deduplicator).IsCompletedAsync(A<string>._, A<CancellationToken>._))
+			.Returns(isDuplicate);
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, inboxStore: null, deduplicator, new DispatchJsonSerializer(), NullLogger<InboxMiddleware>.Instance);
+		return new InboxMiddleware(options, inboxStore: null, deduplicator, NullLogger<InboxMiddleware>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static InboxMiddleware CreateFullMiddleware(InboxEntry existingEntry)
 	{
-		var store = A.Fake<IInboxStore>();
+		// A claim-protocol store holding an entry: the claim is refused and the read reports the entry's status.
+		var store = A.Fake<IInboxStore>(o => o.Implements<IClaimableInboxStore>());
+		_ = A.CallTo(() => ((IClaimableInboxStore)store).TryClaimAsync(A<string>._, A<string>._, A<CancellationToken>._))
+			.Returns(new ValueTask<bool>(false));
 		_ = A.CallTo(() => store.GetEntryAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(new ValueTask<InboxEntry?>(existingEntry));
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, store, deduplicator: null, new DispatchJsonSerializer(), NullLogger<InboxMiddleware>.Instance);
+		return new InboxMiddleware(options, store, deduplicator: null, NullLogger<InboxMiddleware>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static IMessageContext CreateContext()

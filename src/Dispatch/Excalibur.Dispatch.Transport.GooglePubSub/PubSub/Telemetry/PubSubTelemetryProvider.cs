@@ -57,32 +57,19 @@ internal sealed class PubSubTelemetryProvider : IDisposable
 	private int _currentActiveStreams;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="PubSubTelemetryProvider" /> class.
-	/// </summary>
-	/// <param name="logger"> Logger instance. </param>
-	/// <param name="options"> Pub/Sub options. </param>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by this class and disposed in Dispose()")]
-	public PubSubTelemetryProvider(
-		ILogger<PubSubTelemetryProvider> logger,
-		IOptions<GooglePubSubOptions> options)
-		: this(logger, options, meterFactory: null)
-	{
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="PubSubTelemetryProvider" /> class using an <see cref="IMeterFactory"/> for DI-managed meter lifecycle.
 	/// </summary>
 	/// <param name="logger"> Logger instance. </param>
 	/// <param name="options"> Pub/Sub options. </param>
-	/// <param name="meterFactory"> Optional meter factory for DI-managed meter lifecycle. If null, creates an unmanaged meter. </param>
+	/// <param name="meterFactory"> The meter factory that owns the meter. </param>
 	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
 		Justification = "Meter lifecycle is managed by IMeterFactory or this class and disposed in Dispose()")]
 	public PubSubTelemetryProvider(
 		ILogger<PubSubTelemetryProvider> logger,
 		IOptions<GooglePubSubOptions> options,
-		IMeterFactory? meterFactory)
+		IMeterFactory meterFactory)
 	{
+		ArgumentNullException.ThrowIfNull(meterFactory);
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 
@@ -92,10 +79,7 @@ internal sealed class PubSubTelemetryProvider : IDisposable
 			GooglePubSubTelemetryConstants.Version);
 
 		// Create meter for metrics
-		_meter = meterFactory?.Create(GooglePubSubTelemetryConstants.MeterName)
-			?? new Meter(
-				GooglePubSubTelemetryConstants.MeterName,
-				GooglePubSubTelemetryConstants.Version);
+		_meter = meterFactory.Create(GooglePubSubTelemetryConstants.MeterName, GooglePubSubTelemetryConstants.Version);
 
 		// Initialize metrics
 		_messagesReceived = _meter.CreateCounter<long>(

@@ -100,6 +100,30 @@ public sealed class TieredErasureGuardShould
                 + "cannot erase, so resolving it is what proves a no-cold-tier host composes cleanly.");
     }
 
+    [Fact]
+    public void ReportTheShardingRefusal_NotAResolutionError_WhenShardingIsCombinedWithErasure()
+    {
+        // The routing store needs a per-tenant resolver this composition never registers. Probing it at
+        // boot used to throw that resolution error out of StartupValidator, ahead of the sharding gate's
+        // refusal, so the consumer was told about a missing resolver instead of the unsupported pairing.
+        var services = new ServiceCollection();
+        _ = services.AddLogging();
+        _ = services.AddExcaliburEventSourcing(b =>
+        {
+            _ = b.UseInMemory();
+            _ = b.UseEventStoreErasure<SubjectHashIsAggregateIdMapping>();
+            _ = b.EnableTenantSharding(o => o.DefaultShardId = "shard-default");
+        });
+
+        using var provider = services.BuildServiceProvider();
+
+        var thrown = Should.Throw<OptionsValidationException>(
+            provider.GetRequiredService<IStartupValidator>().Validate,
+            "erasure together with sharding must be refused at startup by the gate that owns it.");
+        thrown.Message.ShouldContain("tenant-sharding", Case.Sensitive);
+        thrown.Message.ShouldNotContain("Cold-tier", Case.Sensitive);
+    }
+
     private sealed class SubjectHashIsAggregateIdMapping : IAggregateDataSubjectMapping
     {
         public Task<IReadOnlyList<AggregateReference>> GetAggregatesForDataSubjectAsync(

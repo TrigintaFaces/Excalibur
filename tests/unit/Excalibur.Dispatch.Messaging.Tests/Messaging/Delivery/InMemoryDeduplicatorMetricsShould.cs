@@ -52,7 +52,7 @@ public sealed class InMemoryDeduplicatorMetricsShould
 			EnableAutomaticCleanup = false,
 			CleanupInterval = TimeSpan.FromHours(1),
 		});
-		using var sut = new InMemoryDeduplicator(options, NullLogger<InMemoryDeduplicator>.Instance);
+		using var sut = new InMemoryDeduplicator(options, new global::Tests.Shared.Helpers.TestMeterFactory(), null, NullLogger<InMemoryDeduplicator>.Instance);
 
 		const string messageId = "duplicate-message-1";
 

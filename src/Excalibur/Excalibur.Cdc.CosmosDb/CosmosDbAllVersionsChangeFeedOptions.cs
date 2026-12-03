@@ -43,19 +43,6 @@ public sealed class CosmosDbAllVersionsChangeFeedOptions
 	public TimeSpan FeedPollInterval { get; set; } = TimeSpan.FromSeconds(5);
 
 	/// <summary>
-	/// Gets or sets the start time for change feed processing.
-	/// </summary>
-	/// <value>
-	/// The start time, or <see langword="null"/> to start from the last checkpoint.
-	/// Default is <see langword="null"/>.
-	/// </value>
-	/// <remarks>
-	/// If set, the processor ignores any previously saved checkpoint and starts
-	/// reading changes from this timestamp. This is useful for reprocessing scenarios.
-	/// </remarks>
-	public DateTimeOffset? StartTime { get; set; }
-
-	/// <summary>
 	/// Gets or sets the maximum number of items per change feed batch.
 	/// </summary>
 	/// <value>The maximum batch size. Default is 100.</value>

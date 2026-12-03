@@ -1,7 +1,7 @@
 ---
 sidebar_position: 7
 title: "Tutorial: Event-Sourced Order System in 30 Minutes"
-description: Extend the order system tutorial with AggregateRoot, event store, and projections using Excalibur.EventSourcing and SQL Server.
+description: Extend the order system tutorial with AggregateRoot, event store, and projections using Excalibur.EventSourcing and SQL Server or PostgreSQL.
 ---
 
 # Event-Sourced Order System in 30 Minutes
@@ -11,7 +11,7 @@ This tutorial extends the [Order System Tutorial](./order-system-tutorial.md) wi
 :::tip Prerequisites
 
 - Completed the [Order System Tutorial](./order-system-tutorial.md)
-- SQL Server available (LocalDB, Docker, or remote instance)
+- SQL Server or PostgreSQL available (local install, Docker, or remote instance)
 - Familiarity with domain-driven design concepts (aggregates, events)
 :::
 
@@ -24,12 +24,57 @@ This tutorial extends the [Order System Tutorial](./order-system-tutorial.md) wi
 
 ## Step 1: Add Packages
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Tabs groupId="es-provider">
+<TabItem value="sqlserver" label="SQL Server" default>
+
 ```bash
 cd OrderSystem
 dotnet add package Excalibur.Dispatch.SqlServer
 ```
 
 One metapackage bundles Dispatch + Domain + EventSourcing + SqlServer.
+
+</TabItem>
+<TabItem value="postgres" label="PostgreSQL">
+
+```bash
+cd OrderSystem
+dotnet add package Excalibur.Dispatch.Postgres
+```
+
+One metapackage bundles Dispatch + Domain + EventSourcing + Postgres.
+
+</TabItem>
+</Tabs>
+
+### Create the tables
+
+The event store, snapshot and projection tables are created by SQL scripts that ship in the provider
+package's `scripts/` folder (`Excalibur.EventSourcing.SqlServer` or `Excalibur.EventSourcing.Postgres`).
+**In production, apply those scripts with your normal database deployment tooling** and do not let the
+application change its own schema. **In development** on PostgreSQL you can let the app apply them. The
+Postgres package also embeds its scripts, so registering the migrator with only a connection string is
+enough; it records each applied script and runs only the new ones:
+
+```csharp
+using Excalibur.EventSourcing.Postgres.DependencyInjection;
+
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddPostgresMigrator(options =>
+    {
+        options.ConnectionString = connectionString;
+        options.AutoMigrateOnStartup = true;
+    });
+}
+```
+
+The embedded scripts target the default schema (`public`) and table names. If you set
+`MigrationAssembly` and `MigrationNamespace`, the migrator runs your scripts instead of the package's;
+the two sets are not combined.
 
 ## Step 2: Define Domain Events
 
@@ -74,6 +119,7 @@ using Excalibur.Domain.Model;
 
 namespace OrderSystem;
 
+[MessageName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
     private readonly List<OrderLineData> _lines = [];
@@ -194,17 +240,17 @@ public class OrderSummary
 Handlers load the aggregate from the repository, call command methods, and save.
 
 ```csharp title="Handlers/OrderCommandHandlers.cs"
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 
 namespace OrderSystem;
 
 // CreateOrderAction and CancelOrderAction are defined in Messages/OrderActions.cs below
-public class CreateOrderHandler(
+public sealed class CreateOrderHandler(
     IEventSourcedRepository<OrderAggregate, Guid> repository)
     : IActionHandler<CreateOrderAction>
 {
-    public async Task HandleAsync(CreateOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = new OrderAggregate(Guid.NewGuid());
         order.Create(action.CustomerId, action.Lines);
@@ -215,11 +261,11 @@ public class CreateOrderHandler(
 }
 
 // GetOrderQuery and GetCustomerOrdersQuery are defined in Messages/OrderActions.cs below
-public class CancelOrderHandler(
+public sealed class CancelOrderHandler(
     IEventSourcedRepository<OrderAggregate, Guid> repository)
     : IActionHandler<CancelOrderAction>
 {
-    public async Task HandleAsync(CancelOrderAction action, CancellationToken ct)
+    public async ValueTask HandleAsync(CancelOrderAction action, IMessageContext context, CancellationToken ct)
     {
         var order = await repository.GetByIdAsync(action.OrderId, ct)
             ?? throw new InvalidOperationException($"Order {action.OrderId} not found.");
@@ -253,26 +299,27 @@ public record GetCustomerOrdersQuery(string CustomerId) : IDispatchAction<IReadO
 Query handlers read from the projection store — a denormalized, query-optimized view of the data.
 
 ```csharp title="Handlers/OrderQueryHandlers.cs"
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 
 namespace OrderSystem;
 
-public class GetOrderHandler(
+public sealed class GetOrderHandler(
     IProjectionStore<OrderSummary> projections)
     : IActionHandler<GetOrderQuery, OrderSummary?>
 {
-    public async Task<OrderSummary?> HandleAsync(GetOrderQuery action, CancellationToken ct)
+    public async ValueTask<OrderSummary?> HandleAsync(GetOrderQuery action, IMessageContext context, CancellationToken ct)
     {
         return await projections.GetByIdAsync(action.OrderId.ToString(), ct);
     }
 }
 
-public class GetCustomerOrdersHandler(
+public sealed class GetCustomerOrdersHandler(
     IProjectionStore<OrderSummary> projections)
     : IActionHandler<GetCustomerOrdersQuery, IReadOnlyList<OrderSummary>>
 {
-    public async Task<IReadOnlyList<OrderSummary>> HandleAsync(
+    public async ValueTask<IReadOnlyList<OrderSummary>> HandleAsync(
+        IMessageContext context,
         GetCustomerOrdersQuery action, CancellationToken ct)
     {
         return await projections.QueryAsync(
@@ -301,18 +348,18 @@ for a complete example.
 :::
 
 ```csharp title="Projections/OrderSummaryProjection.cs"
-using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 
 namespace OrderSystem;
 
-public class OrderSummaryProjection(IProjectionStore<OrderSummary> store) :
+public sealed class OrderSummaryProjection(IProjectionStore<OrderSummary> store) :
     IEventHandler<OrderCreated>,
     IEventHandler<OrderLineAdded>,
     IEventHandler<OrderConfirmed>,
     IEventHandler<OrderCancelled>
 {
-    public async Task HandleAsync(OrderCreated @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCreated @event, IMessageContext context, CancellationToken ct)
     {
         var summary = new OrderSummary
         {
@@ -325,7 +372,7 @@ public class OrderSummaryProjection(IProjectionStore<OrderSummary> store) :
         await store.UpsertAsync(@event.OrderId.ToString(), summary, ct);
     }
 
-    public async Task HandleAsync(OrderLineAdded @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderLineAdded @event, IMessageContext context, CancellationToken ct)
     {
         var summary = await store.GetByIdAsync(@event.OrderId.ToString(), ct);
         if (summary is null) return;
@@ -336,7 +383,7 @@ public class OrderSummaryProjection(IProjectionStore<OrderSummary> store) :
         await store.UpsertAsync(@event.OrderId.ToString(), summary, ct);
     }
 
-    public async Task HandleAsync(OrderConfirmed @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderConfirmed @event, IMessageContext context, CancellationToken ct)
     {
         var summary = await store.GetByIdAsync(@event.OrderId.ToString(), ct);
         if (summary is null) return;
@@ -347,7 +394,7 @@ public class OrderSummaryProjection(IProjectionStore<OrderSummary> store) :
         await store.UpsertAsync(@event.OrderId.ToString(), summary, ct);
     }
 
-    public async Task HandleAsync(OrderCancelled @event, CancellationToken ct)
+    public async ValueTask HandleAsync(OrderCancelled @event, IMessageContext context, CancellationToken ct)
     {
         var summary = await store.GetByIdAsync(@event.OrderId.ToString(), ct);
         if (summary is null) return;
@@ -381,24 +428,48 @@ the repair.
 
 ## Step 8: Wire It Up
 
+The provider-specific part is the three registration lines; the endpoints below are the same for both.
+
+<Tabs groupId="es-provider">
+<TabItem value="sqlserver" label="SQL Server" default>
+
+```csharp
+var connectionString = builder.Configuration.GetConnectionString("OrderDb")
+    ?? "Server=(localdb)\\MSSQLLocalDB;Database=OrderSystem;Trusted_Connection=true;";
+
+// Single call: Dispatch + SQL Server event sourcing (auto-discovers handlers)
+builder.Services.AddDispatchWithSqlServer(connectionString);
+builder.Services.AddSqlServerProjectionStore<OrderSummary>(opts => opts.ConnectionString = connectionString);
+```
+
+</TabItem>
+<TabItem value="postgres" label="PostgreSQL">
+
+```csharp
+var connectionString = builder.Configuration.GetConnectionString("OrderDb")
+    ?? "Host=localhost;Database=ordersystem;Username=postgres;Password=postgres";
+
+// Single call: Dispatch + PostgreSQL event sourcing (auto-discovers handlers)
+builder.Services.AddDispatchWithPostgres(connectionString);
+builder.Services.AddPostgresProjectionStore<OrderSummary>(opts => opts.ConnectionString = connectionString);
+```
+
+</TabItem>
+</Tabs>
+
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connectionString = builder.Configuration.GetConnectionString("OrderDb")
-    ?? "Server=(localdb)\\MSSQLLocalDB;Database=OrderSystem;Trusted_Connection=true;";
+// ... the connection string and the two provider lines from the tab above ...
 
-// Single call: Dispatch + SQL Server event sourcing (auto-discovers handlers)
-builder.Services.AddDispatchWithSqlServer(connectionString);
-
-// Register aggregate repository + projections
+// Register the aggregate repository (provider-independent)
 builder.Services.AddExcalibur(excalibur => excalibur.AddEventSourcing(es =>
 {
     es.AddRepository<OrderAggregate, Guid>(id => new OrderAggregate(id));
 }));
-builder.Services.AddSqlServerProjectionStore<OrderSummary>(opts => opts.ConnectionString = connectionString);
 
 var app = builder.Build();
 

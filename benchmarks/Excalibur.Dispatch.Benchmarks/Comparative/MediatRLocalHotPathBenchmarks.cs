@@ -73,35 +73,35 @@ public class MediatRLocalHotPathBenchmarks
 	}
 
 	[Benchmark(Baseline = true, Description = "Dispatch hot-path: command")]
-	public Task<IMessageResult> Dispatch_SingleCommand()
+	public ValueTask<IMessageResult> Dispatch_SingleCommand()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchWithFreshContextAsync(_dispatcher, _contextFactory, command);
 	}
 
 	[Benchmark(Description = "Dispatch hot-path: query")]
-	public Task<IMessageResult> Dispatch_Query()
+	public ValueTask<IMessageResult> Dispatch_Query()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchWithFreshContextAsync(_dispatcher, _contextFactory, query);
 	}
 
 	[Benchmark(Description = "Dispatch hot-path: typed query API")]
-	public Task<IMessageResult<int>> Dispatch_TypedQuery()
+	public ValueTask<MessageResult<int>> Dispatch_TypedQuery()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchWithFreshContextTypedAsync<TestQuery, int>(_dispatcher, _contextFactory, query);
 	}
 
 	[Benchmark(Description = "Dispatch hot-path: context-less 2-arg command")]
-	public Task<IMessageResult> Dispatch_UltraLocalCommand()
+	public ValueTask<IMessageResult> Dispatch_UltraLocalCommand()
 	{
 		var command = new TestCommand { Value = 42 };
 		return DispatchContextLessAsync(_contextLessDispatcher, command);
 	}
 
 	[Benchmark(Description = "Dispatch hot-path: context-less 2-arg query")]
-	public Task<IMessageResult<int>> Dispatch_UltraLocalQuery()
+	public ValueTask<MessageResult<int>> Dispatch_UltraLocalQuery()
 	{
 		var query = new TestQuery { Id = 123 };
 		return DispatchContextLessWithResponseAsync<TestQuery, int>(_contextLessDispatcher, query);
@@ -121,7 +121,7 @@ public class MediatRLocalHotPathBenchmarks
 		return _mediator!.Send(query, CancellationToken.None);
 	}
 
-	private static Task<IMessageResult> DispatchWithFreshContextAsync<TMessage>(
+	private static ValueTask<IMessageResult> DispatchWithFreshContextAsync<TMessage>(
 		IDispatcher? dispatcher,
 		IMessageContextFactory? contextFactory,
 		TMessage message)
@@ -130,7 +130,7 @@ public class MediatRLocalHotPathBenchmarks
 		return FreshContextBenchmarkDispatch.DispatchAwaitedAsync<TMessage>(dispatcher, contextFactory, message);
 	}
 
-	private static Task<IMessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(
+	private static ValueTask<MessageResult<TResponse>> DispatchWithFreshContextTypedAsync<TMessage, TResponse>(
 		IDispatcher? dispatcher,
 		IMessageContextFactory? contextFactory,
 		TMessage message)
@@ -139,14 +139,14 @@ public class MediatRLocalHotPathBenchmarks
 		return FreshContextBenchmarkDispatch.DispatchAwaitedAsync<TMessage, TResponse>(dispatcher, contextFactory, message);
 	}
 
-	private static Task<IMessageResult> DispatchContextLessAsync<TMessage>(IDispatcher? dispatcher, TMessage message)
+	private static ValueTask<IMessageResult> DispatchContextLessAsync<TMessage>(IDispatcher? dispatcher, TMessage message)
 		where TMessage : IDispatchAction
 	{
 		ArgumentNullException.ThrowIfNull(dispatcher);
 		return dispatcher.DispatchAsync(message, CancellationToken.None);
 	}
 
-	private static Task<IMessageResult<TResponse>> DispatchContextLessWithResponseAsync<TMessage, TResponse>(
+	private static ValueTask<MessageResult<TResponse>> DispatchContextLessWithResponseAsync<TMessage, TResponse>(
 		IDispatcher? dispatcher,
 		TMessage message)
 		where TMessage : IDispatchAction<TResponse>

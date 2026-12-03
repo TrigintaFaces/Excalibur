@@ -39,7 +39,7 @@ public sealed class ProjectionRebuildCapacityShould
         var entered = 0;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .ReturnsLazily((GlobalStreamPosition _, int _, CancellationToken ct) => new ValueTask<IReadOnlyList<StoredEvent>>(ReadAsync(ct)));
+            .ReturnsLazily((GlobalStreamPosition _, int _, CancellationToken ct) => new ValueTask<IReadOnlyList<PositionedEvent>>((ReadAsync(ct)).AtTheirPositions()));
         async Task<IReadOnlyList<StoredEvent>> ReadAsync(CancellationToken ct)
         {
             Interlocked.Increment(ref entered);
@@ -76,8 +76,8 @@ public sealed class ProjectionRebuildCapacityShould
         var calls = 0;
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
             .ReturnsLazily(() => Interlocked.Increment(ref calls) == 1
-                ? ValueTask.FromException<IReadOnlyList<StoredEvent>>(new InvalidOperationException("source unavailable"))
-                : ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]));
+                ? ValueTask.FromException<IReadOnlyList<PositionedEvent>>(new InvalidOperationException("source unavailable"))
+                : ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]));
         using var provider = CreateProvider(query);
         using var sut = CreateService(provider, 1);
         await Should.ThrowAsync<InvalidOperationException>(() => sut.RebuildAsync<ProjectionRebuildTestState>(TestContext.Current.CancellationToken));
@@ -94,7 +94,7 @@ public sealed class ProjectionRebuildCapacityShould
             .ReturnsLazily(() =>
             {
                 cancellation.Cancel();
-                return ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+                return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
             });
         using var provider = CreateProvider(query);
         using var sut = CreateService(provider, 1);
@@ -127,10 +127,10 @@ public sealed class ProjectionRebuildCapacityShould
         }
         var calls = 0;
         var query = A.Fake<IGlobalStreamQuery>();
-        IReadOnlyList<StoredEvent> batch = [new StoredEvent("event", "key", "Aggregate", "Counted",
-            [1], null, 1, DateTimeOffset.UnixEpoch) { GlobalPosition = 1 }];
+        IReadOnlyList<PositionedEvent> batch = [new StoredEvent("event", "key", "Aggregate", "Counted",
+            [1], null, 1, DateTimeOffset.UnixEpoch) { GlobalPosition = 1 }.AtItsPosition()];
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .ReturnsLazily(() => ValueTask.FromResult(Interlocked.Increment(ref calls) == 1 ? batch : Array.Empty<StoredEvent>()));
+            .ReturnsLazily(() => ValueTask.FromResult(Interlocked.Increment(ref calls) == 1 ? batch : Array.Empty<PositionedEvent>()));
         var serializer = A.Fake<IEventSerializer>();
         A.CallTo(() => serializer.ResolveType("Counted")).Returns(typeof(Counted));
         A.CallTo(() => serializer.DeserializeEvent(A<byte[]>._, typeof(Counted))).Returns(new Counted());
@@ -166,7 +166,7 @@ public sealed class ProjectionRebuildCapacityShould
         var query = A.Fake<IGlobalStreamQuery>();
         var release = new TaskCompletionSource<IReadOnlyList<StoredEvent>>(TaskCreationOptions.RunContinuationsAsynchronously);
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .ReturnsLazily(() => new ValueTask<IReadOnlyList<StoredEvent>>(release.Task));
+            .ReturnsLazily(() => new ValueTask<IReadOnlyList<PositionedEvent>>((release.Task).AtTheirPositions()));
         using var provider = CreateProvider(query);
         using var sut = CreateService(provider, 2);
         var first = sut.RebuildAsync<One.SameName>(TestContext.Current.CancellationToken);
@@ -185,7 +185,7 @@ public sealed class ProjectionRebuildCapacityShould
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<IReadOnlyList<StoredEvent>>(TaskCreationOptions.RunContinuationsAsynchronously);
         A.CallTo(() => query.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-            .ReturnsLazily(() => { entered.TrySetResult(); return new ValueTask<IReadOnlyList<StoredEvent>>(release.Task); });
+            .ReturnsLazily(() => { entered.TrySetResult(); return new ValueTask<IReadOnlyList<PositionedEvent>>((release.Task).AtTheirPositions()); });
         using var provider = CreateProvider(query, sharedCapacity: true);
         using var sut = CreateService(provider, 2);
         var first = sut.RebuildAsync<ProjectionRebuildTestState>(CancellationToken.None);
@@ -229,7 +229,7 @@ public sealed class ProjectionRebuildCapacityShould
     private static ProjectionRebuildService CreateService(IServiceProvider provider, int maximum, IEventSerializer? serializer = null) =>
         new(provider, serializer ?? A.Fake<IEventSerializer>(), Options.Create(new ProjectionRebuildOptions
         {
-            OfflineRebuildAcknowledged = true,
+            OfflineRebuildAcknowledged = true, SingleHost = true,
             MaxParallelism = maximum,
         }), NullLogger<ProjectionRebuildService>.Instance);
 

@@ -48,20 +48,6 @@ public sealed class InMemoryCacheTagTracker : ICacheTagTracker
 	private readonly int _capacity;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="InMemoryCacheTagTracker"/> class.
-	/// </summary>
-	[SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-		Justification = "Meter lifecycle is managed by the class instance; instruments hold a reference to it")]
-	public InMemoryCacheTagTracker()
-	{
-		var meter = new Meter(DispatchCachingTelemetryConstants.MeterName, DispatchCachingTelemetryConstants.Version);
-		_stampCreationCounter = meter.CreateCounter<long>("dispatch.cache.tag_tracker.stamps_created", "{stamps}", "Number of tag version stamps created");
-		_stampBumpCounter = meter.CreateCounter<long>("dispatch.cache.tag_tracker.stamps_bumped", "{stamps}", "Number of tag version stamps bumped (invalidated)");
-		_epochCollapseCounter = meter.CreateCounter<long>("dispatch.cache.tag_tracker.epoch_collapses", "{collapses}", "Number of global invalidations caused by a bump at capacity");
-		_capacity = DefaultCapacity;
-	}
-
-	/// <summary>
 	/// Initializes a new instance of the <see cref="InMemoryCacheTagTracker"/> class using an <see cref="IMeterFactory"/>.
 	/// </summary>
 	/// <param name="meterFactory"> The meter factory for DI-managed meter lifecycle. </param>

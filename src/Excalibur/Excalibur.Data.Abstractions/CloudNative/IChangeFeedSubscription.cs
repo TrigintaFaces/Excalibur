@@ -154,6 +154,12 @@ public interface IChangeFeedSubscription<TDocument> : IAsyncDisposable
 	/// </summary>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>An async enumerable of change feed events.</returns>
+	/// <exception cref="ChangeFeedCheckpointSupersededException">
+	/// Thrown by implementations that checkpoint with a compare-and-set, when another reader of the same
+	/// subscription has advanced its checkpoint. The subscription has stopped; the page it had just
+	/// delivered was probably also delivered by the other reader, so handlers must be idempotent.
+	/// Implementations that do not checkpoint this way never throw it.
+	/// </exception>
 	IAsyncEnumerable<IChangeFeedEvent<TDocument>> ReadChangesAsync(CancellationToken cancellationToken);
 
 	/// <summary>

@@ -4,7 +4,7 @@
 namespace Excalibur.Dispatch.Security.Tests.Compliance.Abstractions.Soc2;
 
 /// <summary>
-/// Unit tests for <see cref="Soc2Options"/> and <see cref="ControlDefinition"/> classes.
+/// Unit tests for <see cref="Soc2Options"/>.
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Compliance)]
@@ -25,12 +25,9 @@ public sealed class Soc2OptionsShould : UnitTestBase
 		options.Monitoring.MonitoringInterval.ShouldBe(TimeSpan.FromHours(1));
 		options.Monitoring.EnableAlerts.ShouldBeTrue();
 		options.Monitoring.AlertThreshold.ShouldBe(GapSeverity.Medium);
-		options.EvidenceRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 7));
 		options.SystemDescription.ShouldBeNull();
-		options.CustomControls.ShouldBeEmpty();
 		options.DefaultTestSampleSize.ShouldBe(25);
 		options.MinimumTypeIIPeriodDays.ShouldBe(90);
-		options.IncludeSubServiceOrganizations.ShouldBeFalse();
 	}
 
 	[Fact]
@@ -94,86 +91,6 @@ public sealed class Soc2OptionsShould : UnitTestBase
 
 		// Assert
 		options.Monitoring.AlertThreshold.ShouldBe(threshold);
-	}
-
-	[Fact]
-	public void AllowCustomRetentionPeriod()
-	{
-		// Act
-		var options = new Soc2Options
-		{
-			EvidenceRetentionPeriod = TimeSpan.FromDays(365 * 10) // 10 years
-		};
-
-		// Assert
-		options.EvidenceRetentionPeriod.ShouldBe(TimeSpan.FromDays(3650));
-	}
-
-	[Fact]
-	public void AllowAddingCustomControls()
-	{
-		// Act
-		var options = new Soc2Options
-		{
-			CustomControls =
-			[
-				new ControlDefinition
-				{
-					ControlId = "CC6.1-CUSTOM",
-					Criterion = TrustServicesCriterion.CC6_LogicalAccess,
-					Name = "Custom Access Control",
-					Description = "Additional access control measure",
-					Implementation = "RBAC with MFA"
-				}
-			]
-		};
-
-		// Assert
-		options.CustomControls.Count.ShouldBe(1);
-		options.CustomControls[0].ControlId.ShouldBe("CC6.1-CUSTOM");
-	}
-
-	[Fact]
-	public void CreateValidControlDefinition()
-	{
-		// Act
-		var control = new ControlDefinition
-		{
-			ControlId = "CC7.1",
-			Criterion = TrustServicesCriterion.CC7_SystemOperations,
-			Name = "System Operations Monitoring",
-			Description = "Monitor system operations for anomalies",
-			Implementation = "Azure Monitor + Datadog",
-			Type = ControlType.Detective,
-			Frequency = ControlFrequency.Continuous,
-			ValidatorTypeName = "SystemOpsValidator"
-		};
-
-		// Assert
-		control.ControlId.ShouldBe("CC7.1");
-		control.Criterion.ShouldBe(TrustServicesCriterion.CC7_SystemOperations);
-		control.Name.ShouldBe("System Operations Monitoring");
-		control.Type.ShouldBe(ControlType.Detective);
-		control.Frequency.ShouldBe(ControlFrequency.Continuous);
-		control.ValidatorTypeName.ShouldBe("SystemOpsValidator");
-	}
-
-	[Fact]
-	public void HaveDefaultControlTypeAndFrequency()
-	{
-		// Act
-		var control = new ControlDefinition
-		{
-			ControlId = "TEST-001",
-			Criterion = TrustServicesCriterion.CC1_ControlEnvironment,
-			Name = "Test Control",
-			Description = "Test",
-			Implementation = "Test impl"
-		};
-
-		// Assert
-		control.Type.ShouldBe(ControlType.Preventive);
-		control.Frequency.ShouldBe(ControlFrequency.Continuous);
 	}
 
 	[Fact]

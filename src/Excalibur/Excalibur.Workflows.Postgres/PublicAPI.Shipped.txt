@@ -1,0 +1,13 @@
+#nullable enable
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.CommandTimeoutSeconds.get -> int
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.CommandTimeoutSeconds.set -> void
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.ConnectionString.get -> string!
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.ConnectionString.set -> void
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.PostgresWorkflowInstanceIndexOptions() -> void
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.SchemaName.get -> string!
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.SchemaName.set -> void
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.TableName.get -> string!
+Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions.TableName.set -> void
+Microsoft.Extensions.DependencyInjection.WorkflowInstanceIndexPostgresExtensions
+static Microsoft.Extensions.DependencyInjection.WorkflowInstanceIndexPostgresExtensions.AddPostgresWorkflowInstanceIndex(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Workflows.Postgres.PostgresWorkflowInstanceIndexOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

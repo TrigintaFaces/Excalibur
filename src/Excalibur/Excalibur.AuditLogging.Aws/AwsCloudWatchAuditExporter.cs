@@ -215,8 +215,8 @@ public sealed partial class AwsCloudWatchAuditExporter : IAuditLogExporter
 				Diagnostics = new Dictionary<string, string>
 				{
 					["StatusCode"] = ((int)response.StatusCode).ToString(),
-					["Region"] = _options.Region,
-					["LogGroupName"] = _options.LogGroupName,
+					["Region"] = _options.Region!,
+					["LogGroupName"] = _options.LogGroupName!,
 					["StreamName"] = _streamName
 				}
 			};

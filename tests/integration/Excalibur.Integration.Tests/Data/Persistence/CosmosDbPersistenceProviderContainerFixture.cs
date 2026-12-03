@@ -77,7 +77,8 @@ public sealed class CosmosDbPersistenceProviderContainerFixture : ContainerFixtu
 			.WithHttpClientFactory(() => _container.HttpClient)
 			.Build();
 
-		var database = await Client.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken)
+		var database = await CosmosTransientFailure.ExecuteAsync(
+				() => Client.CreateDatabaseIfNotExistsAsync(DatabaseName, cancellationToken: cancellationToken))
 			.ConfigureAwait(false);
 
 		// The provider (CosmosDbPersistenceProvider.GetContainer) only REFERENCES a container -- it creates

@@ -62,6 +62,7 @@ public sealed class ErasureServiceShould
 		A.CallTo(() => _store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		_store.AcceptsKeyWrites();
 	}
 
 	#region Constructor Tests
@@ -244,6 +245,7 @@ public sealed class ErasureServiceShould
 			A<string>._,
 			A<DataSubjectIdType>._,
 			A<string?>._,
+			A<DateTimeOffset>._,
 			A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 
@@ -267,6 +269,7 @@ public sealed class ErasureServiceShould
 			A<string>._,
 			A<DataSubjectIdType>._,
 			A<string?>._,
+			A<DateTimeOffset>._,
 			A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 
@@ -298,6 +301,7 @@ public sealed class ErasureServiceShould
 			A<string>._,
 			A<DataSubjectIdType>._,
 			A<string?>._,
+			A<DateTimeOffset>._,
 			A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.WithHolds([holdInfo]));
 
@@ -327,6 +331,7 @@ public sealed class ErasureServiceShould
 			A<string>._,
 			A<DataSubjectIdType>._,
 			A<string?>._,
+			A<DateTimeOffset>._,
 			A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.WithHolds([holdInfo]));
 
@@ -351,6 +356,7 @@ public sealed class ErasureServiceShould
 			A<string>._,
 			A<DataSubjectIdType>._,
 			A<string?>._,
+			A<DateTimeOffset>._,
 			A<CancellationToken>._))
 			.Returns(LegalHoldCheckResult.NoHolds);
 
@@ -1055,6 +1061,7 @@ public sealed class ErasureServiceShould
  A.CallTo(() => _store.RecordCompletionAsync(
  		A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
  	.Returns(ErasureWriteOutcome.Applied);
+ _store.AcceptsKeyWrites();
 	}
 
 	[Fact]

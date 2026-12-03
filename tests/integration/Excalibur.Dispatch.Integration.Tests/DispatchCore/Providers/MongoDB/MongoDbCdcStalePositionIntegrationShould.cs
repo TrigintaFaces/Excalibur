@@ -121,18 +121,23 @@ public sealed class MongoDbCdcStalePositionIntegrationShould : IntegrationTestBa
 			DateTimeOffset.UtcNow.AddMinutes(1));
 
 		// Verify detector constants are exposed correctly
-		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldContain(136); // ChangeStreamHistoryLost
-		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldContain(286); // ChangeStreamFatalError
-		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldContain(26);  // NamespaceNotFound
-		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldContain(73);  // InvalidNamespace
-		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldContain(133); // StaleShardVersion
+		// Only codes meaning "the resume point no longer exists" (error_codes.yml): 286 ChangeStreamHistoryLost,
+		// 280 ChangeStreamFatalError (before 4.4), 136 CappedPositionLost. 133 is FailedToSatisfyReadPreference,
+		// a transient routing fault, and 26/73 are reported to a change stream as an invalidate -- treating any of
+		// them as a lost position would let a recovery strategy skip changes.
+		MongoDbStalePositionDetector.StalePositionErrorCodes.ShouldBe([286, 280, 136], ignoreOrder: true);
+		MongoDbStalePositionDetector.ChangeStreamHistoryLost.ShouldBe(286);
+		MongoDbStalePositionDetector.ChangeStreamFatalError.ShouldBe(280);
+		MongoDbStalePositionDetector.CappedPositionLost.ShouldBe(136);
 
 		// Verify reason code mapping from error codes
+		MongoDbStalePositionReasonCodes.FromErrorCode(286).ShouldBe(MongoDbStalePositionReasonCodes.ResumeTokenNotFound);
+		MongoDbStalePositionReasonCodes.FromErrorCode(280).ShouldBe(MongoDbStalePositionReasonCodes.ResumeTokenNotFound);
 		MongoDbStalePositionReasonCodes.FromErrorCode(136).ShouldBe(MongoDbStalePositionReasonCodes.ResumeTokenNotFound);
-		MongoDbStalePositionReasonCodes.FromErrorCode(286).ShouldBe(MongoDbStalePositionReasonCodes.InvalidResumeToken);
+		MongoDbStalePositionReasonCodes.FromErrorCode(260).ShouldBe(MongoDbStalePositionReasonCodes.InvalidResumeToken);
 		MongoDbStalePositionReasonCodes.FromErrorCode(26).ShouldBe(MongoDbStalePositionReasonCodes.CollectionDropped);
 		MongoDbStalePositionReasonCodes.FromErrorCode(73).ShouldBe(MongoDbStalePositionReasonCodes.CollectionRenamed);
-		MongoDbStalePositionReasonCodes.FromErrorCode(133).ShouldBe(MongoDbStalePositionReasonCodes.ShardMigration);
+		MongoDbStalePositionReasonCodes.FromErrorCode(133).ShouldBe(MongoDbStalePositionReasonCodes.Unknown);
 		MongoDbStalePositionReasonCodes.FromErrorCode(999).ShouldBe(MongoDbStalePositionReasonCodes.Unknown);
 
 		// Cleanup, on its own budget: the test's token may already be cancelled by the time cleanup runs,

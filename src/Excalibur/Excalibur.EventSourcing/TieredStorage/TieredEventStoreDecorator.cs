@@ -24,13 +24,22 @@ namespace Excalibur.EventSourcing.TieredStorage;
 /// archive metadata. This decorator does not expose a capability to erase cold storage.
 /// </para>
 /// <para>
-/// Each archive marker is rechecked after the cold fetch using the decorated hot store's authoritative
+/// Ordinary loads recheck each archive marker after the cold fetch using the decorated hot store's authoritative
 /// reader. These observations do not form an atomic stream snapshot or fence subsequent erasure.
 /// Readable hot rows are not rechecked. An unavailable cold provider can still prevent the read.
 /// </para>
+/// <para>
+/// The optional bounded stream reader instead requires bounded hot and cold capabilities and uses one
+/// complete hot-page observation after the cold fetch. Changed membership or missing cold evidence fails
+/// the read for retry. Erased rows in bounded results have null payload and metadata. This does not fence
+/// an erasure committed after the hot-page observation, or bound archive bytes and validation memory.
+/// </para>
 /// </remarks>
-internal sealed class TieredEventStoreDecorator : IEventStore
+internal sealed class TieredEventStoreDecorator : IEventStore, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => _hotStore;
+
 	private readonly IEventStore _hotStore;
 	private readonly IColdEventStore _coldStore;
 	private readonly IEventStoreAuthoritativeReader _authoritativeReader;
@@ -72,7 +81,7 @@ internal sealed class TieredEventStoreDecorator : IEventStore
 	public ValueTask<AppendResult> AppendAsync(
 		string aggregateId,
 		string aggregateType,
-		IEnumerable<IDomainEvent> events,
+		IEnumerable<EventData> events,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
@@ -219,10 +228,17 @@ internal sealed class TieredEventStoreDecorator : IEventStore
 			return this;
 		}
 
+		if (serviceType == typeof(IEventStoreStreamReader)
+			&& _coldStore is IColdEventStoreRangeReader cold
+			&& _hotStore.GetService(serviceType) is IEventStoreStreamReader hot)
+		{
+			return new TieredStreamReader(this, hot, cold);
+		}
+
 		// Deny by default. This decorator deliberately does NOT inherit the delegating base, because that base
 		// declares IEventStoreErasure and this decorator must not answer the erasure probe: it can erase the
 		// hot tier only, and the archived range in cold is outside its reach. Answering would be a claim it
-		// cannot honour. Only the transactional append is mediated, and only its read surface is re-routed.
+		// cannot honour. Transactional append and the explicitly supported bounded reader are mediated.
 		if (serviceType == typeof(ITransactionalEventStore)
 			&& _hotStore.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore transactional)
 		{
@@ -232,13 +248,157 @@ internal sealed class TieredEventStoreDecorator : IEventStore
 		return null;
 	}
 
+	private sealed class TieredStreamReader(TieredEventStoreDecorator outer, IEventStoreStreamReader hot,
+		IColdEventStoreRangeReader cold) : IEventStoreStreamReader
+	{
+		public ValueTask<long> GetHeadAsync(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+			CancellationToken cancellationToken)
+		{
+			Authorize(tenant, aggregateId, aggregateType, cancellationToken);
+			return hot.GetHeadAsync(tenant, aggregateId, aggregateType, cancellationToken);
+		}
+
+		public async ValueTask<IReadOnlyList<StoredEvent>> LoadPageAsync(KeyedTenantPartition tenant, string aggregateId,
+			string aggregateType, long afterVersion, int maxCount, CancellationToken cancellationToken)
+		{
+			ArgumentOutOfRangeException.ThrowIfLessThan(afterVersion, -1);
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+			Authorize(tenant, aggregateId, aggregateType, cancellationToken);
+			var initial = SnapshotHot(await hot.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount,
+				cancellationToken).ConfigureAwait(false), tenant, aggregateId, aggregateType, afterVersion, maxCount);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!initial.Any(static row => !ErasedEventMarker.IsErased(row.EventType) && row.EventData is null))
+			{
+				NormalizeErasedRows(initial);
+				return initial;
+			}
+
+			var throughVersion = initial[^1].Version;
+			var archived = Snapshot(await cold.ReadRangeAsync(tenant, aggregateId, aggregateType, afterVersion,
+				throughVersion, maxCount, cancellationToken).ConfigureAwait(false), maxCount);
+			cancellationToken.ThrowIfCancellationRequested();
+			ColdArchiveBatch.ValidateStream(archived, tenant, aggregateId, aggregateType);
+			var previous = afterVersion;
+			foreach (var row in archived)
+			{
+				if (row.Version <= previous || row.Version > throughVersion)
+				{
+					throw new InvalidOperationException("The cold reader returned an unordered or out-of-range row.");
+				}
+				previous = row.Version;
+			}
+
+			// Every returned row derives its lifecycle state from this ONE post-cold observation.
+			// Sequential authoritative point reads could combine states that never existed together.
+			var current = SnapshotHot(await hot.LoadPageAsync(tenant, aggregateId, aggregateType, afterVersion, maxCount,
+				cancellationToken).ConfigureAwait(false), tenant, aggregateId, aggregateType, afterVersion, maxCount);
+			cancellationToken.ThrowIfCancellationRequested();
+			RequireSameMembership(initial, current);
+			var revalidator = new ArchivedEventRevalidator(tenant, aggregateId, aggregateType, archived, outer._authoritativeReader);
+			for (var index = 0; index < current.Length; index++)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var row = current[index];
+				if (!ErasedEventMarker.IsErased(row.EventType) && row.EventData is null)
+				{
+					current[index] = revalidator.RestoreObservedArchive(row);
+				}
+			}
+			NormalizeErasedRows(current);
+			return current;
+		}
+
+		private static void NormalizeErasedRows(StoredEvent[] rows)
+		{
+			for (var index = 0; index < rows.Length; index++)
+			{
+				if (ErasedEventMarker.IsErased(rows[index].EventType))
+				{
+					rows[index] = rows[index] with { EventData = null, Metadata = null };
+				}
+			}
+		}
+
+		private void Authorize(KeyedTenantPartition tenant, string aggregateId, string aggregateType,
+			CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(tenant);
+			ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+			ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!outer.CurrentTenant.Equals(tenant))
+			{
+				throw new InvalidOperationException("The requested stream is outside the reader's authorized tenant.");
+			}
+			cancellationToken.ThrowIfCancellationRequested();
+		}
+
+		private static StoredEvent[] Snapshot(IReadOnlyList<StoredEvent> rows, int maxCount)
+		{
+			var count = rows.Count;
+			if (count < 0 || count > maxCount)
+			{
+				throw new InvalidOperationException("The reader exceeded the requested row bound.");
+			}
+			var result = new StoredEvent[count];
+			for (var index = 0; index < count; index++)
+			{
+				var row = rows[index] ?? throw new InvalidOperationException("The reader returned a null row.");
+				result[index] = row with { EventData = row.EventData?.ToArray(), Metadata = row.Metadata?.ToArray() };
+			}
+			return result;
+		}
+
+		private static StoredEvent[] SnapshotHot(IReadOnlyList<StoredEvent> rows, KeyedTenantPartition tenant,
+			string aggregateId, string aggregateType, long cursor, int maxCount)
+		{
+			var snapshot = Snapshot(rows, maxCount);
+			foreach (var row in snapshot)
+			{
+				if (cursor == long.MaxValue || row.Version != cursor + 1 || row.GlobalPosition < 0
+					|| string.IsNullOrWhiteSpace(row.EventId)
+					|| !string.Equals(row.TenantId, tenant.TenantId, StringComparison.Ordinal)
+					|| !string.Equals(row.AggregateId, aggregateId, StringComparison.Ordinal)
+					|| !string.Equals(row.AggregateType, aggregateType, StringComparison.Ordinal)
+					|| (!ErasedEventMarker.IsErased(row.EventType) && row.EventData is null && row.ArchivedAt is null))
+				{
+					throw new InvalidOperationException("The hot reader returned an unresolved row or inconsistent stream prefix.");
+				}
+				cursor = row.Version;
+			}
+			return snapshot;
+		}
+
+		private static void RequireSameMembership(StoredEvent[] initial, StoredEvent[] current)
+		{
+			if (initial.Length != current.Length)
+			{
+				throw new InvalidOperationException("The hot page membership changed during archive retrieval; retry the read.");
+			}
+			for (var index = 0; index < initial.Length; index++)
+			{
+				var before = initial[index];
+				var after = current[index];
+				if (!string.Equals(before.EventId, after.EventId, StringComparison.Ordinal) || before.Timestamp != after.Timestamp
+					|| (before.GlobalPosition > 0 && before.GlobalPosition != after.GlobalPosition)
+					|| (!ErasedEventMarker.IsErased(after.EventType)
+						&& (!string.Equals(before.EventType, after.EventType, StringComparison.Ordinal)
+							|| (before.Metadata is null ? after.Metadata is not null
+								: after.Metadata is null || !before.Metadata.AsSpan().SequenceEqual(after.Metadata)))))
+				{
+					throw new InvalidOperationException("The hot page contains changed event identity or immutable metadata.");
+				}
+			}
+		}
+	}
+
 	private sealed class TieredTransactionalView(TieredEventStoreDecorator outer, ITransactionalEventStore capability)
 		: EventStoreCapabilityView(outer), ITransactionalEventStore
 	{
 		public ValueTask<AppendResult> AppendWithOutboxStagingAsync(
 			string aggregateId,
 			string aggregateType,
-			IEnumerable<IDomainEvent> events,
+			IEnumerable<EventData> events,
 			long expectedVersion,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken) =>

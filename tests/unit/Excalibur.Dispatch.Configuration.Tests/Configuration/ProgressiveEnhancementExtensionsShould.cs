@@ -71,9 +71,9 @@ public sealed class ProgressiveEnhancementExtensionsShould
 	}
 
 	[Fact]
-	public void UseContextEnrichment_RegistersMessageContextAccessor()
+	public void UseContextEnrichment_DoesNotRegisterMessageContextAccessor()
 	{
-		// Arrange
+		// Arrange: the ambient accessor is opt-in and has one switch, AddMessageContextAccessor().
 		var services = new ServiceCollection();
 		_ = CreateBuilder(services)
 			.UseContextEnrichment();
@@ -84,8 +84,21 @@ public sealed class ProgressiveEnhancementExtensionsShould
 		var accessor = provider.GetService<IMessageContextAccessor>();
 
 		// Assert
-		_ = accessor.ShouldNotBeNull();
-		_ = accessor.ShouldBeOfType<MessageContextAccessor>();
+		accessor.ShouldBeNull();
+	}
+
+	[Fact]
+	public void AddMessageContextAccessor_RegistersMessageContextAccessor()
+	{
+		// Liveness partner of the arm above: the one switch does register it.
+		var services = new ServiceCollection();
+		_ = CreateBuilder(services)
+			.UseContextEnrichment();
+		_ = services.AddMessageContextAccessor();
+
+		var provider = services.BuildServiceProvider();
+
+		_ = provider.GetService<IMessageContextAccessor>().ShouldBeOfType<MessageContextAccessor>();
 	}
 
 	[Fact]
@@ -111,6 +124,7 @@ public sealed class ProgressiveEnhancementExtensionsShould
 			.UseContextEnrichment()
 			.UseContextEnrichment()
 			.UseContextEnrichment();
+		_ = services.AddMessageContextAccessor().AddMessageContextAccessor();
 
 		var provider = services.BuildServiceProvider();
 
@@ -155,9 +169,9 @@ public sealed class ProgressiveEnhancementExtensionsShould
 	}
 
 	[Fact]
-	public void UseAllFeatures_RegistersMessageContextAccessor()
+	public void UseAllFeatures_DoesNotRegisterMessageContextAccessor()
 	{
-		// Arrange
+		// Arrange: the ambient accessor is opt-in and has one switch, AddMessageContextAccessor().
 		var services = new ServiceCollection();
 		_ = CreateBuilder(services)
 			.UseAllFeatures();
@@ -168,7 +182,7 @@ public sealed class ProgressiveEnhancementExtensionsShould
 		var accessor = provider.GetService<IMessageContextAccessor>();
 
 		// Assert
-		_ = accessor.ShouldNotBeNull();
+		accessor.ShouldBeNull();
 	}
 
 	[Fact]
@@ -193,6 +207,7 @@ public sealed class ProgressiveEnhancementExtensionsShould
 		_ = CreateBuilder(services)
 			.UseAllFeatures()
 			.UseAllFeatures();
+		_ = services.AddMessageContextAccessor().AddMessageContextAccessor();
 
 		// Act - Should not throw
 		var provider = services.BuildServiceProvider();

@@ -160,8 +160,23 @@ internal static class OutboxEventId
 	/// </summary>
 	public const int OutboxMarkSentNotApplied = 131314;
 
+	/// <summary>
+	/// A claimed message was left unpublished because too little of its claim lease remained; it is
+	/// claimed again once the lease lapses.
+	/// </summary>
+	public const int OutboxClaimLeaseSpent = 131315;
+
+	/// <summary>
+	/// A claimed message exceeded the delivery ceiling (claimed too many times without completing) and is
+	/// dead-lettered as a poison message.
+	/// </summary>
+	public const int OutboxDeliveryCeilingReached = 131316;
+
 	/// <summary>Inbox background service drain timeout exceeded.</summary>
 	public const int InboxBackgroundServiceDrainTimeout = 132005;
+
+	/// <summary>A drain run by the inbox background service failed and is tried again after a wait.</summary>
+	public const int InboxBackgroundServiceDrainFailed = 132006;
 
 	// ========================================
 	// 132000-132099: Inbox Core
@@ -522,6 +537,11 @@ internal static class OutboxEventId
 	/// </summary>
 	public const int CosmosDbChangeFeedCheckpointDegraded = 133207;
 
+	/// <summary>
+	/// Cosmos DB change feed subscription stopped because another writer advanced its checkpoint.
+	/// </summary>
+	public const int CosmosDbChangeFeedCheckpointSuperseded = 133208;
+
 	// ========================================
 	// 133300-133399: DynamoDB Cloud Outbox
 	// ========================================
@@ -543,6 +563,9 @@ internal static class OutboxEventId
 
 	/// <summary>DynamoDB streams batch received.</summary>
 	public const int DynamoDbStreamsBatchReceived = 133305;
+
+	/// <summary>The DynamoDB outbox streams subscription could not refresh its shard set.</summary>
+	public const int DynamoDbStreamsShardRefreshFailed = 133306;
 
 	// ========================================
 	// 133400-133499: Firestore Cloud Outbox

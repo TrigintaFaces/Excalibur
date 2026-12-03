@@ -43,7 +43,6 @@ public sealed class DispatchPipelineIntegrationShould
 		var result = await dispatcher.DispatchAsync<TestAction, string>(message, context, CancellationToken.None).ConfigureAwait(false);
 
 		// Assert
-		_ = result.ShouldNotBeNull();
 		result.Succeeded.ShouldBeTrue($"ErrorMessage: '{result.ErrorMessage}', ProblemDetails: '{result.ProblemDetails?.Detail}', ReturnValue: '{result.ReturnValue}', Type: '{result.GetType().Name}'");
 		result.ReturnValue.ShouldBe(TestActionHandler.Response);
 		actionMiddleware.InvocationCount.ShouldBe(1);
@@ -346,10 +345,10 @@ public sealed class DispatchPipelineIntegrationShould
 
 		public static void Reset() => InvocationCount = 0;
 
-		public Task<string> HandleAsync(TestAction action, CancellationToken cancellationToken)
+		public ValueTask<string> HandleAsync(TestAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			InvocationCount++;
-			return Task.FromResult(Response);
+			return ValueTask.FromResult(Response);
 		}
 	}
 

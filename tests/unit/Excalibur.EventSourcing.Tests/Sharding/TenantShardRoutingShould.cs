@@ -15,6 +15,7 @@ namespace Excalibur.EventSourcing.Tests.Sharding;
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Contract")]
 public sealed class TenantShardRoutingShould
 {
 	private static readonly ShardInfo Shard1 = new("shard-1", "Server=shard1;");
@@ -45,12 +46,24 @@ public sealed class TenantShardRoutingShould
 	}
 
 	[Fact]
-	public void BeCaseInsensitiveForTenantLookup()
+	public void RefuseUnmappedCaseVariantsForTenantLookup()
 	{
 		var map = CreateShardMap(defaultShardId: null);
 
-		map.GetShardInfo("TENANT-A").ShouldBe(Shard1);
-		map.GetShardInfo("Tenant-A").ShouldBe(Shard1);
+		Should.Throw<TenantShardNotFoundException>(() => map.GetShardInfo("TENANT-A"));
+		Should.Throw<TenantShardNotFoundException>(() => map.GetShardInfo("Tenant-A"));
+	}
+
+	[Fact]
+	public void PreserveCaseDistinctAndPaddedTenantMappings()
+	{
+		var map = new InMemoryTenantShardMap(
+			new() { ["shard-1"] = Shard1, ["shard-2"] = Shard2 },
+			new(StringComparer.Ordinal) { ["a"] = "shard-1", ["A"] = "shard-2", ["a "] = "shard-2" },
+			() => null);
+		map.GetShardInfo("a").ShouldBe(Shard1);
+		map.GetShardInfo("A").ShouldBe(Shard2);
+		map.GetShardInfo("a ").ShouldBe(Shard2);
 	}
 
 	[Fact]
@@ -103,7 +116,7 @@ public sealed class TenantShardRoutingShould
 
 		// Act & Assert
 		Should.Throw<InvalidOperationException>(
-			() => new InMemoryTenantShardMap(shards, tenantMappings, options));
+			() => new InMemoryTenantShardMap(shards, tenantMappings, () => options.DefaultShardId).GetShardInfo("unknown"));
 	}
 
 	[Fact]
@@ -120,7 +133,7 @@ public sealed class TenantShardRoutingShould
 		var options = new ShardMapOptions();
 
 		Should.Throw<InvalidOperationException>(
-			() => new InMemoryTenantShardMap(shards, tenantMappings, options));
+			() => new InMemoryTenantShardMap(shards, tenantMappings, () => options.DefaultShardId).GetShardInfo("unknown"));
 	}
 
 	#endregion
@@ -193,7 +206,7 @@ public sealed class TenantShardRoutingShould
 		// Arrange
 		var tenantAStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => tenantAStore.AppendAsync(
-			A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+			A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 1, 1));
 
 		var resolver = A.Fake<ITenantStoreResolver<IEventStore>>();
@@ -570,7 +583,7 @@ public sealed class TenantShardRoutingShould
 			["tenant-b"] = "shard-2"
 		};
 		var options = new ShardMapOptions { DefaultShardId = defaultShardId };
-		return new InMemoryTenantShardMap(shards, tenantMappings, options);
+		return new InMemoryTenantShardMap(shards, tenantMappings, () => options.DefaultShardId);
 	}
 
 	#endregion

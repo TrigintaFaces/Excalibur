@@ -188,6 +188,32 @@ internal sealed class RenewalTenureDeadline : IAsyncDisposable
         }
     }
 
+    // The actor's step between tenures. A retirement that FAILED while the owner is still running does not end
+    // the candidacy: local truth was cleared when the retirement began, the next attempt carries a new owner
+    // proof, and the stale server-side claim is bounded by its lease or by the session that held it. Once a
+    // stop has been requested the failure is kept, so the stop reports it and a restart is refused. The actor
+    // passes its own run's stop flag because that flag is set before this kernel is told to stop.
+    internal async Task SettleRetirementAsync(long generation, bool stopRequested)
+    {
+        try { await RetirementTask.ConfigureAwait(false); }
+        catch (Exception) when (!stopRequested && AbandonFailedRetirement(generation)) { return; }
+        _ = CompleteRetirement(generation);
+    }
+
+    private bool AbandonFailedRetirement(long generation)
+    {
+        lock (_gate)
+        {
+            // Canceled counts as failed: a cleanup bounded by its own timeout ends canceled, not faulted.
+            if (_stopped || generation != _generation || _phase != Phase.Retiring
+                || !_retirement.IsCompleted || _retirement.IsCompletedSuccessfully) { return false; }
+            _retirement = Task.CompletedTask;
+            _acquisitionOwner = null;
+            _phase = Phase.Idle;
+            return true;
+        }
+    }
+
     internal void RequestStop()
     {
         lock (_gate)

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Microsoft.Data.SqlClient;
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
@@ -16,6 +17,26 @@ namespace Excalibur.Cdc.SqlServer;
 /// </summary>
 public class CdcStateStore : ISqlServerCdcStateStore
 {
+	/// <summary>
+	/// Whether a SQL Server error number is lock contention rather than a fault.
+	/// </summary>
+	/// <param name="errorNumber">The number the driver reported.</param>
+	/// <returns><see langword="true"/> when the statement lost a lock race; otherwise <see langword="false"/>.</returns>
+	/// <remarks>
+	/// Internal and taking the NUMBER rather than the exception because SqlException has no public
+	/// constructor, so the classification could not otherwise be asserted without a real deadlock.
+	/// A MERGE is a known deadlock source: concurrent MERGEs taking range locks across different keys
+	/// can deadlock (1205) or time out waiting (1222), and in both cases nothing was decided. Every
+	/// other number is a fault and must surface -- a wrong <c>true</c> retries forever.
+	/// </remarks>
+	internal static bool IsConcurrentWriteConflict(int errorNumber) =>
+		errorNumber is DeadlockVictim or LockRequestTimeout;
+
+	/// <summary>SQL Server's deadlock-victim error number.</summary>
+	private const int DeadlockVictim = 1205;
+
+	/// <summary>SQL Server's lock-request-timeout error number.</summary>
+	private const int LockRequestTimeout = 1222;
 	private readonly Func<IDbConnection> _connectionFactory;
 	private readonly SqlServerCdcStateStoreOptions _options;
 
@@ -207,16 +228,39 @@ public class CdcStateStore : ISqlServerCdcStateStore
 		ArgumentNullException.ThrowIfNull(position);
 
 		var native = CdcPosition.FromChangePosition(position);
-		var rowsWritten = await UpdateLastProcessedPositionAsync(
-				consumerId,
-				GenericDiscriminator,
-				GenericDiscriminator,
-				native.Lsn,
-				native.SequenceValue,
-				commitTime: null,
-				fencingToken: null,
-				cancellationToken)
-			.ConfigureAwait(false);
+		int rowsWritten;
+
+		try
+		{
+			rowsWritten = await UpdateLastProcessedPositionAsync(
+					consumerId,
+					GenericDiscriminator,
+					GenericDiscriminator,
+					native.Lsn,
+					native.SequenceValue,
+					commitTime: null,
+					fencingToken: null,
+					cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch (SqlException sql) when (IsConcurrentWriteConflict(sql.Number))
+		{
+			// CONTENTION, NOT A CALLER ERROR. A MERGE is a known deadlock source: WITH (UPDLOCK, HOLDLOCK)
+			// narrows it, and concurrent MERGEs taking range locks across different keys can still deadlock
+			// (1205) or time out waiting for a lock (1222). In both cases the statement did not apply and
+			// nothing was decided, which is exactly Contended.
+			//
+			// Returning it rather than letting SqlException escape is the contract:
+			// ICdcStateStore.SavePositionAsync answers with CdcPositionSaveOutcome, so a consumer who had to
+			// catch a SqlClient type to handle a declined checkpoint would need a reference to the driver to
+			// use this interface at all -- and no two providers threw the same type, so there was no portable
+			// catch to write.
+			//
+			// Every other SqlException is deliberately left to surface. A wrong Contended is worse than a
+			// leaked exception: it tells the processor to carry on and try again next cycle, forever, against
+			// a fault that will never clear on its own.
+			return CdcPositionSaveOutcome.Contended;
+		}
 
 		// This path presents no fencing token, and the MERGE's MATCHED guard begins with
 		// `@fencingToken IS NULL` -- so the guard is satisfied unconditionally here and the update always

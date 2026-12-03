@@ -23,7 +23,17 @@ GO
 IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[audit].[AuditEvents]') AND type in (N'U'))
 BEGIN
     CREATE TABLE [audit].[AuditEvents] (
-        -- Identity and ordering
+        -- Identity and ordering. SequenceNumber is the chain's ordering key: verification sorts on
+        -- it ALONE, because the chain is linked in insertion order and that is what a predecessor is.
+        -- Paging sorts on ([Timestamp], SequenceNumber) instead -- a caller asks the trail WHEN
+        -- something happened, and [Timestamp] is caller-supplied -- so the two are NOT the same order,
+        -- and a page cursor must name the composite or it drops records.
+        --
+        -- IDENTITY is non-transactional: a number drawn by a transaction that rolls back is consumed
+        -- and never reissued, and the identity cache can additionally skip a block after an unclean
+        -- shutdown. It is also ONE counter for the whole table, shared by every tenant and
+        -- application, so each partition sees the others' numbers as gaps in its own run. A gap is
+        -- therefore never evidence of deletion; chain linkage is what detects that.
         [SequenceNumber] BIGINT IDENTITY(1,1) NOT NULL,
         [EventId] NVARCHAR(64) NOT NULL,
 
@@ -33,8 +43,15 @@ BEGIN
         [Outcome] INT NOT NULL,
         [Timestamp] DATETIMEOFFSET(7) NOT NULL,
 
-        -- Actor information
-        [ActorId] NVARCHAR(256) NOT NULL,
+        -- Actor information. ActorId holds the actor in the clear or, under field encryption, its ciphertext,
+        -- which is far longer than the identifier and different on every write, so it is unbounded and never
+        -- indexed. ActorIdHash is what an actor lookup matches: an HMAC-SHA256 of the actor id under a key
+        -- derived for the row's tenant, written by the store on every insert, and ActorIdHashKeyId names the
+        -- audit signing key it was derived from, so a lookup after a key rotation still finds the rows indexed
+        -- before it. Both are NULL only on a row written before the index existed.
+        [ActorId] NVARCHAR(MAX) NOT NULL,
+        [ActorIdHash] VARBINARY(32) NULL,
+        [ActorIdHashKeyId] NVARCHAR(256) NULL,
         [ActorType] NVARCHAR(50) NULL,
 
         -- Resource information
@@ -59,7 +76,7 @@ BEGIN
         [SessionId] NVARCHAR(64) NULL,
 
         -- Source information
-        [IpAddress] NVARCHAR(45) NULL, -- IPv6 max length
+        [IpAddress] NVARCHAR(MAX) NULL, -- plaintext or, under field encryption, ciphertext; not indexed
         [UserAgent] NVARCHAR(500) NULL,
 
         -- Additional context
@@ -74,6 +91,55 @@ BEGIN
         CONSTRAINT [PK_AuditEvents] PRIMARY KEY CLUSTERED ([SequenceNumber] ASC),
         CONSTRAINT [UQ_AuditEvents_EventId] UNIQUE NONCLUSTERED ([EventId])
     );
+END
+GO
+
+-- Additive upgrade for databases created before the actor index. Each step tests the state it changes, so
+-- the script is safe to re-run. The two indexes that carry ActorId block widening it, so they are dropped
+-- here: the timestamp index is recreated by its own block below, and the actor index is replaced by the
+-- index over ActorIdHash, because an index over randomized ciphertext answers no lookup.
+IF COL_LENGTH(N'[audit].[AuditEvents]', N'ActorIdHash') IS NULL
+BEGIN
+    ALTER TABLE [audit].[AuditEvents] ADD [ActorIdHash] VARBINARY(32) NULL;
+END
+GO
+
+IF COL_LENGTH(N'[audit].[AuditEvents]', N'ActorIdHashKeyId') IS NULL
+BEGIN
+    ALTER TABLE [audit].[AuditEvents] ADD [ActorIdHashKeyId] NVARCHAR(256) NULL;
+END
+GO
+
+IF EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_AuditEvents_ActorIdHash_Timestamp' AND object_id = OBJECT_ID('[audit].[AuditEvents]'))
+BEGIN
+    DROP INDEX [IX_AuditEvents_ActorIdHash_Timestamp] ON [audit].[AuditEvents];
+END
+GO
+
+IF EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_AuditEvents_ActorId_Timestamp' AND object_id = OBJECT_ID('[audit].[AuditEvents]'))
+BEGIN
+    DROP INDEX [IX_AuditEvents_ActorId_Timestamp] ON [audit].[AuditEvents];
+END
+GO
+
+IF EXISTS (SELECT * FROM sys.columns
+           WHERE object_id = OBJECT_ID(N'[audit].[AuditEvents]')
+             AND name = N'ActorId' AND max_length <> -1)
+BEGIN
+    IF EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_AuditEvents_Timestamp' AND object_id = OBJECT_ID('[audit].[AuditEvents]'))
+    BEGIN
+        DROP INDEX [IX_AuditEvents_Timestamp] ON [audit].[AuditEvents];
+    END
+
+    ALTER TABLE [audit].[AuditEvents] ALTER COLUMN [ActorId] NVARCHAR(MAX) NOT NULL;
+END
+GO
+
+IF EXISTS (SELECT * FROM sys.columns
+           WHERE object_id = OBJECT_ID(N'[audit].[AuditEvents]')
+             AND name = N'IpAddress' AND max_length <> -1)
+BEGIN
+    ALTER TABLE [audit].[AuditEvents] ALTER COLUMN [IpAddress] NVARCHAR(MAX) NULL;
 END
 GO
 
@@ -136,11 +202,13 @@ BEGIN
 END
 GO
 
--- Index for actor-based queries (user activity investigation)
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_AuditEvents_ActorId_Timestamp' AND object_id = OBJECT_ID('[audit].[AuditEvents]'))
+-- Index for actor-based queries (user activity investigation), keyed by the actor index rather than the
+-- actor id, so it serves a lookup whether or not the actor id is encrypted. The key id leads, so the same index
+-- serves the per-key seek, the list of keys a lookup must hash under, and the check for unindexed rows.
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_AuditEvents_ActorIndex' AND object_id = OBJECT_ID('[audit].[AuditEvents]'))
 BEGIN
-    CREATE NONCLUSTERED INDEX [IX_AuditEvents_ActorId_Timestamp]
-    ON [audit].[AuditEvents] ([ActorId], [Timestamp] DESC)
+    CREATE NONCLUSTERED INDEX [IX_AuditEvents_ActorIndex]
+    ON [audit].[AuditEvents] ([ActorIdHashKeyId], [ActorIdHash], [Timestamp] DESC)
     INCLUDE ([EventType], [Action], [ResourceId]);
 END
 GO

@@ -21,24 +21,27 @@ Excalibur.Outbox.Postgres.DeleteOutboxMessage
 Excalibur.Outbox.Postgres.DeleteOutboxMessage.DeleteOutboxMessage(string! messageId, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Postgres.GetDeadLetterMessages
 Excalibur.Outbox.Postgres.GetDeadLetterMessages.GetDeadLetterMessages(string! deadLetterTableName, int maxRetries, System.DateTimeOffset? olderThan, int batchSize, int offset, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, Excalibur.Data.IDb!>! dbFactory) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.DataSource(Npgsql.NpgsqlDataSource! dataSource) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.DataSourceFactory(System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! dataSourceFactory) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.DeadLetterTableName(string! tableName) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-Excalibur.Outbox.Postgres.IPostgresOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
 Excalibur.Outbox.Postgres.IncrementOutboxMessageAttempts
 Excalibur.Outbox.Postgres.IncrementOutboxMessageAttempts.IncrementOutboxMessageAttempts(string! messageId, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Postgres.InsertOutboxMessage
 Excalibur.Outbox.Postgres.InsertOutboxMessage.InsertOutboxMessage(string! messageId, string! messageType, string! messageMetadata, byte[]! messageBody, System.DateTimeOffset createdAt, string? tenantId, string? destination, string? correlationId, string? causationId, int priority, System.DateTimeOffset? scheduledAt, string? partitionKey, string? groupKey, long sequenceNumber, string? targetTransports, bool isMultiTransport, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
 Excalibur.Outbox.Postgres.MoveOutboxMessageToDeadLetter
 Excalibur.Outbox.Postgres.MoveOutboxMessageToDeadLetter.MoveOutboxMessageToDeadLetter(string! messageId, string! outboxTableName, string! deadLetterTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-Excalibur.Outbox.Postgres.OutboxBuilderPostgresExtensions
-Excalibur.Outbox.Postgres.PostgresOutboxBuilderExtensions
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.BindConfiguration(string! sectionPath) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.CommandTimeout(System.TimeSpan timeout) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.ConnectionFactory(System.Func<System.IServiceProvider!, Excalibur.Data.IDb!>! dbFactory) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.ConnectionString(string! connectionString) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.ConnectionStringName(string! name) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.DataSource(Npgsql.NpgsqlDataSource! dataSource) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.DataSourceFactory(System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! dataSourceFactory) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.DeadLetterTableName(string! tableName) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.FenceTableName(string! tableName) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.MaxAttempts(int maxAttempts) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.NotificationChannel(string! channel) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.ReservationTimeout(System.TimeSpan timeout) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.SchemaName(string! schema) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
+Excalibur.Outbox.Postgres.PostgresOutboxBuilder.TableName(string! tableName) -> Excalibur.Outbox.Postgres.PostgresOutboxBuilder!
 Excalibur.Outbox.Postgres.PostgresOutboxStore
 Excalibur.Outbox.Postgres.PostgresOutboxStore.CleanupAllTenantsSentMessagesAsync(System.DateTimeOffset olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<int>
 Excalibur.Outbox.Postgres.PostgresOutboxStore.DeleteOutboxRecord(string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
@@ -89,10 +92,14 @@ Excalibur.Outbox.Postgres.PostgresOutboxStoreMetrics.RecordSaveMessages(double d
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.DeadLetterTableName.get -> string!
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.DeadLetterTableName.set -> void
+Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.EnforcePartitionOrder.get -> bool
+Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.EnforcePartitionOrder.set -> void
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.FailureBackoffFloorSeconds.get -> int
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.FailureBackoffFloorSeconds.set -> void
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.FenceTableName.get -> string!
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.FenceTableName.set -> void
+Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.NotificationChannel.get -> string?
+Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.NotificationChannel.set -> void
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.OutboxTableName.get -> string!
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.OutboxTableName.set -> void
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.PostgresOutboxStoreOptions() -> void
@@ -105,7 +112,5 @@ Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.SchemaName.get -> string!
 Excalibur.Outbox.Postgres.PostgresOutboxStoreOptions.SchemaName.set -> void
 Excalibur.Outbox.Postgres.ReserveOutboxMessages
 Excalibur.Outbox.Postgres.ReserveOutboxMessages.ReserveOutboxMessages(string! dispatcherId, int batchSize, int reservationTimeout, string! outboxTableName, int sqlTimeOutSeconds, System.Threading.CancellationToken cancellationToken) -> void
-static Excalibur.Outbox.Postgres.OutboxBuilderPostgresExtensions.UsePostgres(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!
-static Excalibur.Outbox.Postgres.PostgresOutboxBuilderExtensions.CommandTimeout(this Excalibur.Outbox.Postgres.IPostgresOutboxBuilder! builder, System.TimeSpan timeout) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-static Excalibur.Outbox.Postgres.PostgresOutboxBuilderExtensions.MaxAttempts(this Excalibur.Outbox.Postgres.IPostgresOutboxBuilder! builder, int maxAttempts) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
-static Excalibur.Outbox.Postgres.PostgresOutboxBuilderExtensions.ReservationTimeout(this Excalibur.Outbox.Postgres.IPostgresOutboxBuilder! builder, System.TimeSpan timeout) -> Excalibur.Outbox.Postgres.IPostgresOutboxBuilder!
+Microsoft.Extensions.DependencyInjection.OutboxBuilderPostgresExtensions
+static Microsoft.Extensions.DependencyInjection.OutboxBuilderPostgresExtensions.UsePostgres(this Excalibur.Outbox.IOutboxBuilder! builder, System.Action<Excalibur.Outbox.Postgres.PostgresOutboxBuilder!>! configure) -> Excalibur.Outbox.IOutboxBuilder!

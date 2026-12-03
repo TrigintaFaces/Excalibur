@@ -246,6 +246,27 @@ app.MapGet("/orders/{id:guid}", async (
 : Results.Ok(new { order.Id, NoteCount = order.Notes.Count, Notes = order.Notes });
 });
 
+// Sparse cold evidence only: missing archive versions do not mean deleted or erased events.
+app.MapGet("/orders/{id:guid}/archived-events", async (
+    Guid id, long afterVersion, long throughVersion, IColdEventStore cold,
+    ITenantContext tenantContext, CancellationToken ct) =>
+{
+    const int pageLimit = 32;
+    if (afterVersion < -1 || throughVersion <= afterVersion
+        || throughVersion - (afterVersion + 1) >= pageLimit)
+    {
+        return Results.BadRequest("Choose a nonempty version interval of at most 32 events, with afterVersion at least -1.");
+    }
+    if (cold is not IColdEventStoreRangeReader reader)
+    {
+        return Results.Problem("The selected cold store does not support bounded archive reads.", statusCode: 501);
+    }
+    var tenant = KeyedTenantPartition.FromContext(tenantContext);
+    var events = await reader.ReadRangeAsync(tenant, id.ToString(), nameof(OrderAggregate),
+        afterVersion, throughVersion, pageLimit, ct).ConfigureAwait(false);
+    return Results.Ok(events.Select(e => new { e.EventId, e.EventType, e.Version, e.Timestamp }));
+});
+
 // Audit trail — one record per IAmAuditable dispatch through IDispatcher.
 app.MapGet("/audit/recent", (InMemoryAuditStore store, int? take) =>
 {

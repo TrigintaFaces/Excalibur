@@ -54,7 +54,15 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver(
             var scope = await LockRecoveryScopeForTargetAsync(connection, transaction,
                 new(delivery.Scope.TenantId, delivery.Scope.SagaId), table, create: false, cancellationToken).ConfigureAwait(false);
             var timer = (await connection.ResolveAsync(new ReadRecoveryTimerRequest(scope.Id, delivery.TimeoutId, transaction, cancellationToken)).ConfigureAwait(false)).SingleOrDefault();
-            if (timer is null || !timer.Tracked) { throw new InvalidOperationException("Original tracked timer authority is missing."); }
+            if (timer is null || !timer.Tracked)
+            {
+                // Pruning removes only authority that answered obsolete forever, and records where it pruned. Inside
+                // that record an absent entry is a positively cancelled or superseded delivery; outside it, authority is missing.
+                if (timer is null && ((delivery.IncarnationId == scope.Incarnation && delivery.Generation <= scope.PrunedThrough)
+                    || (scope.RetiredIncarnation is { } retired && delivery.IncarnationId == retired)))
+                { return false; }
+                throw new InvalidOperationException("Original tracked timer authority is missing.");
+            }
             var through = Math.Max(scope.CancelAllThrough, timer.CancelThrough);
             var current = scope.Incarnation == delivery.IncarnationId && timer.Incarnation == delivery.IncarnationId
                 && timer.Sequence == delivery.Generation && string.Equals(timer.StateType, delivery.Scope.StateType, StringComparison.Ordinal)
@@ -117,7 +125,13 @@ internal sealed partial class SqlSagaTimerRecoveryReceiver(
     {
         var target = (await connection.ResolveAsync(new RecoveryTargetRequest(table, transaction, token)).ConfigureAwait(false)).Single();
         _ = await connection.ResolveAsync(new LockAtomicRecoveryDomainRequest(target, domain, transaction, token)).ConfigureAwait(false);
-        var scope = (await connection.ResolveAsync(new ReadRecoveryScopeRequest(target, domain, transaction, token)).ConfigureAwait(false)).SingleOrDefault();
+        RecoveryScopeRow? scope;
+        try { scope = (await connection.ResolveAsync(new ReadRecoveryScopeRequest(target, domain, transaction, token)).ConfigureAwait(false)).SingleOrDefault(); }
+        catch (SqlException error) when (error.Number == 207)
+        {
+            throw new InvalidOperationException(
+                "The timer recovery schema predates receiver pruning. Re-run 06-SagaTimerRecovery.sql, which upgrades an existing schema.", error);
+        }
         if (scope is not null)
         {
             if (!string.Equals(scope.Tenant, domain.TenantId, StringComparison.Ordinal))

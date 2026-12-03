@@ -124,8 +124,25 @@ internal sealed partial class RelationalTransactionalProjectionStore<T>
     /// <inheritdoc />
     [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
     [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
-    public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
-        string id, T projection, long? expectedPosition, long newPosition, CancellationToken cancellationToken)
+    public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+        string id, T projection, long? expectedPosition, long newPosition, CancellationToken cancellationToken) =>
+        AdvanceAsync(id, projection, expectedPosition, newPosition, null, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The fence row is locked in the write's own transaction before the write, as a clear locks it before its delete,
+    /// so a clear cannot commit between this write's comparison and its write.
+    /// </remarks>
+    [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
+    [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
+    public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+        string id, T projection, long? expectedPosition, long newPosition, long fencingToken, CancellationToken cancellationToken) =>
+        AdvanceAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
+    [RequiresUnreferencedCode("Projection serialization uses the configured JSON metadata.")]
+    [RequiresDynamicCode("Projection serialization uses the configured JSON metadata.")]
+    private async Task<ProjectionAdvanceResult> AdvanceAsync(
+        string id, T projection, long? expectedPosition, long newPosition, long? fencingToken, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(projection);
@@ -145,6 +162,15 @@ internal sealed partial class RelationalTransactionalProjectionStore<T>
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        // An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
+        if (fencingToken is { } token
+            && await ReadLockedFenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false) is var recorded
+            && (recorded is null || token < recorded))
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+        }
 
         int affected;
         DbException? conflict = null;
@@ -272,6 +298,99 @@ internal sealed partial class RelationalTransactionalProjectionStore<T>
 
         return new ProjectionRebuildResult(
             affected > 0 ? ProjectionRebuildOutcome.Applied : ProjectionRebuildOutcome.Vanished);
+    }
+
+    /// <summary>The reserved key of the per-partition rebuild fence, held as a retired row.</summary>
+    internal const string RebuildFenceId = "_excalibur_rebuild_fence";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One transaction. With a token, the fence row is locked first (created empty if absent, never overwritten),
+    /// which takes its row lock on Oracle and the database write lock on SQLite; then it is read, a lower token is refused before
+    /// anything is deleted, and the accepted token is recorded before the commit. The fence is a retired row,
+    /// so reads, queries and counts skip it and the delete keeps it.
+    /// </remarks>
+    public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+    {
+        var retired = ProjectionPosition.RetiredSentinel.ToString(CultureInfo.InvariantCulture);
+        await using var connection = createConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        if (fencingToken is { } token
+            && await ReadLockedFenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false) is { } recorded
+            && token < recorded)
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        // One statement over this tenant's partition. Retirement markers stay, so a cleared destination
+        // still refuses to recreate a retired key; the fence is one of them.
+        _ = await ExecuteAsync(connection, transaction,
+            $"DELETE FROM {table} WHERE {Binary("TenantId")} = {Parameter("Tenant")} AND LastAppliedPosition <> {retired}",
+            [("Tenant", Tenant)],
+            cancellationToken).ConfigureAwait(false);
+
+        if (fencingToken is { } accepted)
+        {
+            _ = await ExecuteAsync(connection, transaction, $"UPDATE {table} SET Data = {Parameter("Data")} WHERE {RowPredicate}",
+                [("Tenant", Tenant), ("Id", RebuildFenceId),
+                 ("Data", "{\"fence\":" + accepted.ToString(CultureInfo.InvariantCulture) + "}")],
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = createConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var read = createCommand(connection, null, $"SELECT Data FROM {table} WHERE {RowPredicate}",
+            [("Tenant", Tenant), ("Id", RebuildFenceId)]);
+        var data = Convert.ToString(await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        using var stored = System.Text.Json.JsonDocument.Parse(string.IsNullOrEmpty(data) ? "{}" : data);
+        return stored.RootElement.TryGetProperty("fence", out var fence) ? fence.GetInt64() : null;
+    }
+
+    /// <summary>
+    /// Locks this partition's fence row inside <paramref name="transaction"/>, creating it empty if absent, and
+    /// returns the token it records.
+    /// </summary>
+    /// <remarks>
+    /// The fence row is created with insert-if-absent and NEVER overwritten here: two first clears racing on
+    /// Oracle both take the insert arm and the loser raises a duplicate key, which means the row now exists, so
+    /// the loser locks it and reads what the winner recorded. An overwriting upsert in that arm would reset a
+    /// token the winner had already committed.
+    /// </remarks>
+    private async Task<long?> ReadLockedFenceAsync(DbConnection connection, DbTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<(string Name, object? Value)> fenceKey = [("Tenant", Tenant), ("Id", RebuildFenceId)];
+        var lockSql = $"UPDATE {table} SET LastAppliedPosition = LastAppliedPosition WHERE {RowPredicate}";
+        if (await ExecuteAsync(connection, transaction, lockSql, fenceKey, cancellationToken).ConfigureAwait(false) == 0)
+        {
+            try
+            {
+                _ = await ExecuteAsync(connection, transaction, InsertIfAbsentSql(),
+                    [("Tenant", Tenant), ("Id", RebuildFenceId), ("Data", "{}"), ("State", ProjectionPosition.RetiredSentinel)],
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (DbException error) when (dialect.IsDuplicateKey(error))
+            {
+                // Another session created it first; it is locked below like any existing row.
+            }
+
+            _ = await ExecuteAsync(connection, transaction, lockSql, fenceKey, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var read = createCommand(connection, transaction, $"SELECT Data FROM {table} WHERE {RowPredicate}", fenceKey);
+        var data = Convert.ToString(await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        using var stored = System.Text.Json.JsonDocument.Parse(string.IsNullOrEmpty(data) ? "{}" : data);
+        return stored.RootElement.TryGetProperty("fence", out var fence) ? fence.GetInt64() : null;
     }
 
     /// <summary>Insert-if-absent, expressed in each engine's idiom.</summary>

@@ -278,6 +278,44 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 			// budget widening, premature quarantine and duplicate recovery to be rejected.
 			// This exact private helper is not a provider suite; the public InMemory suite wires all arms.
 			[(FailureProbePath, "Excalibur.Tests.Testing.Conformance::ScheduleFailureConformanceMutantsShould+Probe")] = "ScheduleFailureStoreConformanceTestKit",
+
+			// Drives the fencing kit's two capability gates from outside: an arm whose capability the store
+			// does not declare must be RECORDED AS SKIPPED, and must run when it is declared. Its provider is
+			// a fake that fails if a gated arm reaches it, so it cannot satisfy the rest of the kit.
+			[(FencingGateProbePath, "Excalibur.Testing.Conformance.Tests.Testing.Conformance::FencingKitCapabilityGatesShould+Probe")] = "FencingTokenProviderConformanceTestKit",
+
+			// Hands the workflow kit a store that offers no stream reader and requires the kit's own
+			// refusal, by name, on each scenario before anything is written. A store that cannot be
+			// replayed cannot run any arm, which is the property under test.
+			[(WorkflowJournalProbePath, "Excalibur.Testing.Conformance.Tests.Testing.Conformance::WorkflowKitJournalPreconditionShould+Probe")] = "WorkflowConformanceTestKit",
+
+			// Externally attributed rows drive the key-management kit's concurrent-provisioning arm, and its
+			// provisioning-when-present arm, against a scripted provider that misbehaves in one way per row:
+			// two versions or two generations from an atomic provider; a lost, suspended or never-raced
+			// version from a non-atomic one; a rotation of a key already present under either declaration.
+			// The scripted provider implements only provisioning and lookup, so it cannot run the rest of the kit.
+			[(KeyProvisioningProbePath, "Excalibur.Tests.Testing.Conformance::KeyProvisioningRaceArmsBindShould+Probe")] = "KeyManagementProviderConformanceTestKit",
+
+			// Six externally attributed facts drive three audit-store arms -- two instances appending at
+			// once, records removed from the end of a window, and the examined range -- against one store
+			// with a single behaviour switched off per fact, and require each arm to fail; and against the
+			// same store unmodified, and require each to pass. The store implements only appending and
+			// verification, so it cannot run the rest of the kit.
+			[(AuditLiveVerificationProbePath, "Excalibur.Tests.Testing.Conformance::AuditStoreLiveVerificationArmsBindShould+ArmProbe")] = "AuditStoreConformanceTestKit",
+
+			// Externally attributed rows drive five key-journal arms of the erasure store kit against the
+			// in-memory store with ONE behaviour replaced per row (ten wrong stores), and require each arm to
+			// fail; a single fact runs the same arms against the unmodified store and requires them to pass.
+			// The wrong stores are wrong on purpose, so they cannot satisfy the rest of the kit.
+			[(ErasureKeyJournalProbePath, "Excalibur.Tests.Testing.Conformance::ErasureStoreKeyJournalArmsShould+Suite")] = "ErasureStoreConformanceTestKit",
+
+			// Externally attributed rows drive the six subject-seal arms of the erasure store kit against the
+			// in-memory store with ONE statement of the seal replaced per row (eleven wrong stores), and
+			// require the arm written for that statement to fail; a single fact runs the same arms against
+			// the unmodified store and requires them to pass, and two more require the arms to fail when the
+			// suite's declaration and the store disagree about presenting the seal. The wrong stores are
+			// wrong on purpose, so they cannot satisfy the rest of the kit.
+			[(ErasureSubjectSealProbePath, "Excalibur.Tests.Testing.Conformance::ErasureStoreSubjectSealArmsShould+Suite")] = "ErasureStoreConformanceTestKit",
 		};
 
 	private static bool IsVerifiedMutationProbe(SourceFile file, ClassDeclarationSyntax declaration)
@@ -651,6 +689,19 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 		SurveyUnwiredPaths([definition, wrapper], projects).ShouldBeEmpty();
 	}
 
+	private const string FencingGateProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/FencingKitCapabilityGatesShould.cs";
+	private const string WorkflowJournalProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/WorkflowKitJournalPreconditionShould.cs";
+	private const string ErasureKeyJournalProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/ErasureStoreKeyJournalArmsShould.cs";
+	private const string ErasureSubjectSealProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/ErasureStoreSubjectSealArmsShould.cs";
+	private const string AuditLiveVerificationProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/AuditStoreLiveVerificationArmsBindShould.cs";
+
+	private const string KeyProvisioningProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/KeyProvisioningRaceArmsBindShould.cs";
 	private const string CompletionProbePath =
 		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/ScheduleCompletionStrategyConformanceShould.cs";
 

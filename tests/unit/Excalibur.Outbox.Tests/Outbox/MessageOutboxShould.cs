@@ -281,34 +281,6 @@ public sealed class MessageOutboxShould : IAsyncDisposable
 			.MustHaveHappened(2, Times.Exactly);
 	}
 
-	[Fact]
-	public async Task ApplyTtl_WhenExpiresAtIsNull()
-	{
-		// Arrange
-		var optionsWithTtl = Options.Create(DispatchOutboxOptions.Balanced()
-			.WithTimeout(TimeSpan.FromHours(1)));
-
-		// Modify options to have TTL
-		var opts = DispatchOutboxOptions.Balanced();
-		var optionsField = typeof(DispatchOutboxOptions).GetProperty("DefaultMessageTimeToLive");
-		if (optionsField != null)
-		{
-			optionsField.SetValue(opts, TimeSpan.FromHours(1));
-		}
-
-		_sut = new MessageOutbox(_outboxStore, _outboxProcessor, _serializer, Options.Create(opts), _logger);
-
-		var message = CreateTestOutboxMessage("msg-ttl");
-		message.ExpiresAt = null;
-
-		// Act
-		await _sut.SaveMessagesAsync([message], CancellationToken.None);
-
-		// Assert - message should have been staged
-		A.CallTo(() => _outboxStore.StageMessageAsync(A<OutboundMessage>._, A<CancellationToken>._))
-			.MustHaveHappenedOnceExactly();
-	}
-
 	#endregion
 
 	#region GetPendingMessagesAsync Tests

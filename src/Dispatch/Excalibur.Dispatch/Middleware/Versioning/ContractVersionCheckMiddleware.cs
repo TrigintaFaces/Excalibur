@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch.Diagnostics;
 using Excalibur.Dispatch.Options.Middleware;
@@ -35,6 +36,9 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 {
 	private const int MaxCacheEntries = 1024;
 	private static readonly ConcurrentDictionary<Type, ContractTypeMetadata> ContractTypeMetadataCache = new();
+
+	// Process-wide, so the host is told once that the property convention is unreliable rather than once per message.
+	private static int _conventionUnreliableWarned;
 	private static readonly Func<ILogger, string, string, string, string, IDisposable?> VersionLogScope =
 		LoggerMessage.DefineScope<string, string, string, string>(
 			"MessageType:{MessageType} MessageVersion:{MessageVersion} SchemaId:{SchemaId} ProducerService:{ProducerService}");
@@ -44,6 +48,9 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 	private readonly IContractVersionService _versionService;
 
 	private readonly ILogger<ContractVersionCheckMiddleware> _logger;
+
+	// Null when no type is listed, so the common case costs one null check per message.
+	private readonly HashSet<string>? _bypassedTypeNames;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ContractVersionCheckMiddleware" /> class. Creates a new contract version check
@@ -64,6 +71,9 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 		_options = options.Value;
 		_versionService = versionService;
 		_logger = logger;
+		_bypassedTypeNames = _options.BypassVersionCheckForTypes is { Length: > 0 } listed
+			? new HashSet<string>(listed, StringComparer.Ordinal)
+			: null;
 	}
 
 	/// <inheritdoc />
@@ -89,6 +99,11 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 
 		// Skip version checking if disabled
 		if (!_options.Enabled)
+		{
+			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+		}
+
+		if (_bypassedTypeNames is not null && IsBypassed(message.GetType()))
 		{
 			return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
 		}
@@ -161,6 +176,11 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 
 		return null;
 	}
+
+	[UnconditionalSuppressMessage("Trimming", "IL2072:UnrecognizedReflectionPattern",
+		Justification = "The property-name lookup is a best-effort fallback. On a trimmed host it may find nothing; that is treated as the message having no such property, never as an error. A reader declared through ContractVersionCheckOptions.ReadVersionFrom is the trim-safe alternative, and a host without dynamic code logs once that the lookup cannot be relied on.")]
+	private static ContractTypeMetadata GetContractTypeMetadata(IDispatchMessage message) =>
+		GetContractTypeMetadata(message.GetType());
 
 	private static ContractTypeMetadata GetContractTypeMetadata(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type messageType)
@@ -249,6 +269,12 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 				ILogger logger,
 				string eventType);
 
+	[LoggerMessage(MiddlewareEventId.ContractVersionPropertyConventionUnreliable, LogLevel.Warning,
+		"No contract version was found for event {EventType}. This host runs without dynamic code, where a property named Version or ContractVersion may not be visible to the lookup, so a message that relies on that convention is treated as carrying no version. State the version through IVersionedMessage, through ContractVersionAttribute, or through a reader declared with ContractVersionCheckOptions.ReadVersionFrom. This warning is logged once per process.")]
+	private static partial void LogVersionPropertyConventionUnreliable(
+				ILogger logger,
+				string eventType);
+
 	[LoggerMessage(MiddlewareEventId.ContractUpgradeRequired, LogLevel.Warning,
 		"Event {EventType} version {Version} is deprecated: {Reason}")]
 	private static partial void LogEventVersionDeprecated(
@@ -295,10 +321,8 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 		IDispatchMessage message,
 		IMessageContext context)
 	{
-#pragma warning disable IL2072 // message.GetType() return type is preserved through handler registration
 		var messageType = message.GetType();
-		var contractTypeMetadata = GetContractTypeMetadata(messageType);
-#pragma warning restore IL2072
+		var contractTypeMetadata = GetContractTypeMetadata(message);
 
 		// Extract version from message headers
 		var headerVersion = GetPropertyValue(context, _options.Headers.VersionHeaderName);
@@ -311,11 +335,18 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 		// Extract version from message attributes
 		var attributeVersion = contractTypeMetadata.AttributeVersion;
 
-		// Extract version from message properties
-		var propertyVersion = GetVersionFromProperty(message, contractTypeMetadata.VersionProperty);
+		// Use the first available version source based on priority. The declared reader and the property lookup are
+		// reached only when no earlier source answered.
+		var messageVersion = headerVersion
+			?? interfaceVersion
+			?? attributeVersion
+			?? _options.ReadDeclaredVersion(message)
+			?? GetVersionFromProperty(message, contractTypeMetadata.VersionProperty);
 
-		// Use the first available version source based on priority
-		var messageVersion = headerVersion ?? interfaceVersion ?? attributeVersion ?? propertyVersion;
+		if (messageVersion is null && contractTypeMetadata.VersionProperty is null)
+		{
+			WarnOnceThatThePropertyConventionIsUnreliable(messageType.Name);
+		}
 
 		// Extract schema identifier
 		var schemaId = GetPropertyValue(context, _options.Headers.SchemaIdHeaderName) ??
@@ -333,6 +364,21 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 			producerVersion,
 			producerService,
 			GetPropertyValue(context, "CorrelationId"));
+	}
+
+	/// <summary>
+	/// Says once per process, on a host without dynamic code, that a version property may be invisible to the lookup.
+	/// </summary>
+	/// <remarks>
+	/// The runtime switch is tested here rather than passed in, so the trimmer removes the body on a host that has
+	/// dynamic code.
+	/// </remarks>
+	private void WarnOnceThatThePropertyConventionIsUnreliable(string eventType)
+	{
+		if (!RuntimeFeature.IsDynamicCodeSupported && Interlocked.Exchange(ref _conventionUnreliableWarned, 1) == 0)
+		{
+			LogVersionPropertyConventionUnreliable(_logger, eventType);
+		}
 	}
 
 	/// <summary>
@@ -466,18 +512,22 @@ public sealed partial class ContractVersionCheckMiddleware : IDispatchMiddleware
 	/// <exception cref="InvalidOperationException"> </exception>
 	[SuppressMessage("Style", "IDE0060:Remove unused parameter",
 		Justification = "Parameter reserved for future message-specific logging enhancements")]
-	private IDisposable CreateVersionLoggingScope(
+	// A logging provider may return no scope; that is not a reason to fail the message.
+	private IDisposable? CreateVersionLoggingScope(
 		IDispatchMessage message,
 		ContractVersionContext versionContext)
 	{
 		return VersionLogScope(
-				_logger,
-				versionContext.MessageType,
-				versionContext.MessageVersion ?? "unspecified",
-				versionContext.SchemaId ?? "unknown",
-				versionContext.ProducerService ?? string.Empty)
-			?? throw new InvalidOperationException(Resources.ContractVersionCheckMiddleware_LoggerNotInitialized);
+			_logger,
+			versionContext.MessageType,
+			versionContext.MessageVersion ?? "unspecified",
+			versionContext.SchemaId ?? "unknown",
+			versionContext.ProducerService ?? string.Empty);
 	}
+
+	private bool IsBypassed(Type messageType) =>
+		_bypassedTypeNames!.Contains(messageType.Name)
+		|| (messageType.FullName is { } fullName && _bypassedTypeNames.Contains(fullName));
 
 	/// <summary>
 	/// Context information for contract version checking.

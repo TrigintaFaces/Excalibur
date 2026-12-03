@@ -61,10 +61,6 @@ public static class InboxBuilderPostgresExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IInboxBuilder builder,
 		PostgresInboxBuilder pgBuilder,
@@ -127,6 +123,8 @@ public static class InboxBuilderPostgresExtensions
 		// under the "postgres" or "default" key. The fail-closed single-tenant default guarantees a
 		// non-null ITenantContext; the multi-tenancy composition replaces it with the ambient context.
 		builder.Services.AddDefaultTenantContext();
+		// Offers this package's embedded schema to AddPostgresMigrator (see its framework-schema mode).
+		builder.Services.AddKeyedSingleton("Excalibur.Postgres.Schema", typeof(PostgresInboxStore).Assembly);
 		// AddTenantAwareStore builds the store (injecting ITenantContext, on which PostgresInboxStore
 		// filters every keyed read, since this store's constructor declares one) AND emits the
 		// ITenantScopingCapability<IInboxStore> marker inseparably (a store wired without the

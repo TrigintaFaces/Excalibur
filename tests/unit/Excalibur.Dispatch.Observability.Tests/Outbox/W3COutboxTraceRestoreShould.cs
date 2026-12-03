@@ -114,7 +114,7 @@ public sealed class W3COutboxTraceRestoreShould
     public async Task RestoreEnqueueTimeTraceState_SymmetricWithTraceParent()
     {
         // S862 REVIEW P1 (0a7kvu): tracestate is persisted symmetric with traceparent and restored onto the
-        // rebuilt publish context (the item slot the consumer's W3CTraceContextMiddleware reads), so
+        // rebuilt publish context (the item slot the consumer's tracing middleware reads), so
         // multi-vendor trace state survives the store-and-forward hop. RED if the tracestate persist/restore
         // is dropped (only traceparent restored).
         const string TraceState = "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE";

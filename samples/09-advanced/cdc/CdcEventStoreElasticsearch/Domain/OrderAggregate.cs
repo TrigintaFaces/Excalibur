@@ -18,6 +18,7 @@ namespace CdcEventStoreElasticsearch.Domain;
 /// event arrives, we load the parent Order, modify it, and save.
 /// </para>
 /// </remarks>
+[MessageName("OrderAggregate")]
 public sealed class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<OrderLineItem> _lineItems = [];

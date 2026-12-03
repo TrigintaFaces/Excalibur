@@ -75,7 +75,7 @@ public sealed class RetryExhaustionPropagationShould
 
 	private sealed class FaultingHandler(InvocationCounter counter, FaultSpec fault) : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			counter.Increment();
 			throw fault.Create();
@@ -84,7 +84,7 @@ public sealed class RetryExhaustionPropagationShould
 
 	private sealed class NeverInvokedHandler : IActionHandler<ProbeAction>
 	{
-		public Task HandleAsync(ProbeAction action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	/// <summary>

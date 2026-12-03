@@ -17,6 +17,12 @@ namespace Excalibur.EventSourcing.DependencyInjection;
 internal sealed class EventStoreEncryptionMarker;
 
 /// <summary>
+/// Marker registered by <c>AddSnapshotEncryption()</c> when it wrapped a registered snapshot store, so the
+/// wiring guard can tell a host whose snapshots are encrypted from one that only asked.
+/// </summary>
+internal sealed class SnapshotEncryptionMarker;
+
+/// <summary>
 /// Startup-time guard that runs on every <c>AddEventSourcing()</c> (not only the crypto-shred opt-in) and
 /// fails host start if GDPR crypto-shredding is configured (a per-subject <see cref="SubjectFieldCryptor"/> is
 /// registered) while the event store is NOT wired for at-rest field encryption — i.e. the consumer configured
@@ -62,13 +68,25 @@ internal sealed partial class CryptoShreddingWiringValidator : IHostedService, I
 	public void Validate()
 	{
 		// Probe REGISTRATION, never RESOLUTION. This service is a singleton and therefore holds the ROOT
-		// provider: resolving the scoped SubjectFieldCryptor from it throws InvalidOperationException
-		// ("Cannot resolve scoped service ... from root provider") whenever scope validation is enabled —
-		// which is the default for the Development environment. That fires on the CORRECTLY-wired consumer
-		// too, because the probe runs before any verdict is computed. Where scope validation is disabled the
-		// same resolve silently succeeds as a rooted captive instance, so the verdict was only ever right by
-		// coincidence. IServiceProviderIsService answers the question actually being asked — "is this type
-		// registered?" — without constructing anything, and returns the same verdict under both settings.
+		// provider, so resolving anything SCOPED from here throws InvalidOperationException ("Cannot
+		// resolve scoped service ... from root provider") whenever scope validation is enabled — the
+		// default for the Development environment. It would fire on the CORRECTLY-wired consumer too,
+		// because the probe runs before any verdict is computed. Where scope validation is disabled the
+		// same resolve silently succeeds as a rooted captive instance, so a resolve-based verdict is only
+		// ever right by coincidence. IServiceProviderIsService answers the question actually being asked —
+		// "is this type registered?" — without constructing anything, and returns the same verdict under
+		// both settings.
+		//
+		// CORRECTED: this comment said "resolving the SCOPED SubjectFieldCryptor". That type is registered
+		// TryAddSingleton (CryptoShreddingServiceCollectionExtensions.cs), and has been since the change
+		// that moved three stateless compliance services off a scoped lifetime because a sample could not
+		// start. So the specific hazard named here is not live for THIS type today.
+		//
+		// THE PRACTICE IS UNCHANGED AND MUST NOT BE READ AS NOW-UNNECESSARY. It does not depend on that
+		// type's current lifetime: probing registration is correct whatever the lifetime is, and a future
+		// dependency of this validator that IS scoped would reintroduce the hazard silently — a rooted
+		// captive instance in production and a refused startup in Development, from the same line. The
+		// question being asked is "is it registered", and that is the question this answers.
 		var isService = _services.GetRequiredService<IServiceProviderIsService>();
 
 		var cryptoShredConfigured = isService.IsService(typeof(SubjectFieldCryptor));
@@ -88,6 +106,47 @@ internal sealed partial class CryptoShreddingWiringValidator : IHostedService, I
 				+ "encryption. [PersonalData] event fields would persist as plaintext and destroying a "
 				+ "subject key would not erase them. Call AddEventSourcingCryptoShredding() to activate "
 				+ "at-rest field encryption for the event store.");
+		}
+
+		if (!cryptoShredConfigured)
+		{
+			return;
+		}
+
+		// SNAPSHOTS. A snapshot is the aggregate's state and carries the personal data its events did. A
+		// snapshot store registered after encryption was requested was never wrapped.
+		var snapshotStorePresent =
+			_services.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ISnapshotStore), "default") ?? false;
+		if (snapshotStorePresent && !isService.IsService(typeof(SnapshotEncryptionMarker)))
+		{
+			throw new InvalidOperationException(
+				"GDPR crypto-shredding is configured but the snapshot store is not wired for at-rest encryption. "
+				+ "A snapshot holds the aggregate's state, including the personal data its events carried, and "
+				+ "would be stored in plaintext. Register the snapshot store BEFORE calling "
+				+ "AddEventSourcingCryptoShredding(), or call AddSnapshotEncryption() after registering it.");
+		}
+
+		// REGISTERED EVENT TYPES. An event type whose [PersonalData] member cannot be encrypted -- no
+		// [DataSubjectId] on the type, or a member that is not a writable string or byte[] -- would be
+		// written with that member in the clear. The write refuses it; refusing here names it before the
+		// host serves anything. Runs once, over the types the host registered.
+		if (_services.GetService<Excalibur.Dispatch.IEventTypeRegistry>()?.RegisteredEventTypes is { } eventTypes)
+		{
+			var cryptor = _services.GetRequiredService<SubjectFieldCryptor>();
+			foreach (var eventType in eventTypes)
+			{
+				try
+				{
+					cryptor.ThrowIfPersonalDataWouldBeStoredUnencrypted(eventType);
+				}
+				catch (Excalibur.Compliance.EncryptionException refusal)
+				{
+					throw new InvalidOperationException(
+						"GDPR crypto-shredding is configured and a registered event type would be stored by the "
+						+ "event store with personal data unencrypted. " + refusal.Message,
+						refusal);
+				}
+			}
 		}
 	}
 

@@ -238,11 +238,11 @@ public sealed class MessageTypeFastPathShould
 
 	private sealed class BaseCommandHandler : IActionHandler<BaseCommand>
 	{
-		public Task HandleAsync(BaseCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(BaseCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	private sealed class DerivedCommandHandler : IActionHandler<DerivedCommand>
 	{
-		public Task HandleAsync(DerivedCommand action, CancellationToken cancellationToken) => Task.CompletedTask;
+		public ValueTask HandleAsync(DerivedCommand action, IMessageContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 }

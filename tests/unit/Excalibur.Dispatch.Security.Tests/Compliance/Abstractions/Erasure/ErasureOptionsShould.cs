@@ -20,12 +20,8 @@ public sealed class ErasureOptionsShould
         options.MinimumGracePeriod.ShouldBe(TimeSpan.FromHours(1));
         options.MaximumGracePeriod.ShouldBe(TimeSpan.FromDays(30));
         options.EnableAutoDiscovery.ShouldBeTrue();
-        options.RequireVerification.ShouldBeTrue();
         options.VerificationMethods.ShouldBe(VerificationMethod.AuditLog | VerificationMethod.KeyManagementSystem);
-        options.NotifyOnCompletion.ShouldBeTrue();
         options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 7));
-        options.AllowImmediateErasure.ShouldBeFalse();
-        options.Retention.SigningKeyId.ShouldBeNull();
         options.Execution.BatchSize.ShouldBe(100);
         options.Execution.MaxRetryAttempts.ShouldBe(3);
         options.Execution.RetryDelay.ShouldBe(TimeSpan.FromSeconds(30));

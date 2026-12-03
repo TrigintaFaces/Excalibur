@@ -32,6 +32,7 @@ internal sealed class FirestoreTenantEventStoreResolver : ITenantStoreResolver<I
 	private readonly FirestoreEventStoreOptions _defaultOptions;
 	private readonly ITenantContext _tenantContext;
 
+
 	internal FirestoreTenantEventStoreResolver(
 		ITenantShardMap shardMap,
 		ILoggerFactory loggerFactory,

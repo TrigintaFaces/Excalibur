@@ -294,18 +294,19 @@ public sealed class HandlerDiscoveryAtEveryEntryPointShould
 	/// reaching <c>DispatchOptionsValidator</c>, <c>AuthorizationWiringPrerequisiteValidator</c>, or
 	/// <c>NoHandlersRegisteredStartupWarning</c> — is now CLOSED: both routes call
 	/// <c>DispatchBuilder.RegisterOptions()</c> and <c>RegisterStartupSafetyNets()</c>, so a composition
-	/// through either entry point gets the same start-up validation. The LIFETIME half remains open by
-	/// architecture ruling: through <see cref="Excalibur.Dispatch.IDispatcher" /> the two routes behave
-	/// identically (<c>HandlerScopeResolver</c> reads the promotion flag at dispatch time regardless of
-	/// which route composed the container), but the raw DI descriptor still differs — the bare route
-	/// deliberately never calls <c>Build()</c> (so a later <c>AddDispatchMiddleware&lt;T&gt;()</c> stays
-	/// visible to the legacy <c>GetServices&lt;IDispatchMiddleware&gt;()</c> path), so nothing there
-	/// promotes the discovered handler's DI registration from transient to singleton. Only code resolving a
-	/// handler DIRECTLY from the container (bypassing <c>IDispatcher</c>) observes the difference.
+	/// through either entry point gets the same start-up validation. The LIFETIME half is now CLOSED too:
+	/// promotion of a stateless handler to singleton became opt-in
+	/// (<c>PerformanceOptions.AutoPromoteStatelessHandlersToSingleton</c>, <see langword="false"/> by default), so
+	/// with no opt-in the configure overload's <c>Build()</c> promotes nothing and both routes register the handler
+	/// with the lifetime it was given. The bare route still deliberately never calls <c>Build()</c>, so a later
+	/// <c>AddDispatchMiddleware&lt;T&gt;()</c> stays visible to the legacy <c>GetServices&lt;IDispatchMiddleware&gt;()</c>
+	/// path; the remaining builder-only descriptors are enumerated below.
 	/// </para>
 	/// <para>
-	/// This is pinned rather than asserted-away because nobody has ruled the lifetime half convergent. If a
-	/// ruling lands, this test goes RED and says so, which is the point of writing it down.
+	/// Superseded wording, kept so a reader who knew it recognises the change: "The LIFETIME half remains open
+	/// by architecture ruling ... nothing there promotes the discovered handler's DI registration from transient
+	/// to singleton." This arm pinned that divergence and said it would go red when the halves converged. It did,
+	/// and it now pins the convergence.
 	/// </para>
 	/// </remarks>
 	[Fact]
@@ -330,12 +331,15 @@ public sealed class HandlerDiscoveryAtEveryEntryPointShould
 			"the assembly overload registers discovered handlers transient and materialises no pipeline, "
 			+ "so nothing promotes them");
 
+		// CONVERGED. Promotion to singleton is opt-in (PerformanceOptions.AutoPromoteStatelessHandlersToSingleton,
+		// false by default), so with no opt-in the configure overload's Build() promotes nothing and both routes
+		// give the handler the lifetime it was registered with. This arm previously pinned the divergence
+		// (Transient on the bare route, Singleton on the configure route) and said it would go red when the
+		// lifetime half converged; it did, when promotion became opt-in, and it now pins the convergence.
 		coalescedProbe.Lifetime.ShouldBe(
-			ServiceLifetime.Singleton,
-			"the configure overload calls Build(), which promotes an eligible stateless transient handler "
-			+ "to singleton — the promotion the transient registration exists to keep available. The same "
-			+ "handler therefore has a different DI descriptor depending on which entry point composed it, "
-			+ "even though both dispatch identically through IDispatcher");
+			bareProbe.Lifetime,
+			"with promotion opt-in and not opted into, the configure overload promotes nothing, so the handler "
+			+ "has the same DI descriptor whichever entry point composed it");
 
 		// gziqqa liveness arm: the start-up safety net converged. Both routes now carry it, so it must NOT
 		// appear in the builder-only diff below — a regression that silently drops the registration from
@@ -467,8 +471,8 @@ public sealed class HandlerDiscoveryAtEveryEntryPointShould
 
 	internal sealed class EntryPointProbeHandler : IActionHandler<EntryPointProbeAction>
 	{
-		public Task HandleAsync(EntryPointProbeAction message, CancellationToken cancellationToken) =>
-			Task.CompletedTask;
+		public ValueTask HandleAsync(EntryPointProbeAction message, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
 	}
 
 	private sealed record LogEntry(LogLevel Level, string Message);

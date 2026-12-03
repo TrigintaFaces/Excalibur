@@ -167,6 +167,29 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Converts an async non-generic message result to an HTTP result for Minimal APIs.
+	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
+	/// </summary>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <returns>
+	/// A <see cref="Task{T}" /> representing an <see cref="IResult" />:
+	/// <list type="bullet">
+	/// <item>
+	/// <description> 202 Accepted if the message was processed successfully </description>
+	/// </item>
+	/// <item>
+	/// <description> Appropriate error response if the operation failed </description>
+	/// </item>
+	/// </list>
+	/// </returns>
+	public static async Task<IResult> ToApiResult(this ValueTask<IMessageResult> resultTask)
+	{
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.ToHttpResult();
+	}
+
+	/// <summary>
 	/// Converts an async generic message result to an HTTP result for Minimal APIs.
 	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
 	/// </summary>
@@ -193,6 +216,30 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Converts an async generic message result to an HTTP result for Minimal APIs.
+	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
+	/// </summary>
+	/// <typeparam name="TResult"> The type of the result value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <returns>
+	/// A <see cref="Task{T}" /> representing an <see cref="IResult" />:
+	/// <list type="bullet">
+	/// <item>
+	/// <description> 200 OK with the return value if successful </description>
+	/// </item>
+	/// <item>
+	/// <description> Appropriate error response if the operation failed </description>
+	/// </item>
+	/// </list>
+	/// </returns>
+	public static async Task<IResult> ToApiResult<TResult>(this ValueTask<MessageResult<TResult>> resultTask)
+	{
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.ToHttpResult();
+	}
+
+	/// <summary>
 	/// Converts an async non-generic message result to a 204 No Content HTTP result on success.
 	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
 	/// </summary>
@@ -212,6 +259,29 @@ public static class MessageResultExtensions
 	public static async Task<IResult> ToNoContentResult(this Task<IMessageResult> resultTask)
 	{
 		ArgumentNullException.ThrowIfNull(resultTask);
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.ToNoContentResult();
+	}
+
+	/// <summary>
+	/// Converts an async non-generic message result to a 204 No Content HTTP result on success.
+	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
+	/// </summary>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <returns>
+	/// A <see cref="Task{T}" /> representing an <see cref="IResult" />:
+	/// <list type="bullet">
+	/// <item>
+	/// <description> 204 No Content if successful </description>
+	/// </item>
+	/// <item>
+	/// <description> Appropriate error response if the operation failed </description>
+	/// </item>
+	/// </list>
+	/// </returns>
+	public static async Task<IResult> ToNoContentResult(this ValueTask<IMessageResult> resultTask)
+	{
 
 		var result = await resultTask.ConfigureAwait(false);
 		return result.ToNoContentResult();
@@ -247,6 +317,33 @@ public static class MessageResultExtensions
 	}
 
 	/// <summary>
+	/// Converts an async generic message result to a 201 Created HTTP result on success.
+	/// Enables fluent chaining from <see cref="Task{T}" /> without breaking the pipeline.
+	/// </summary>
+	/// <typeparam name="TResult"> The type of the result value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <param name="location"> The URI of the newly created resource. </param>
+	/// <returns>
+	/// A <see cref="Task{T}" /> representing an <see cref="IResult" />:
+	/// <list type="bullet">
+	/// <item>
+	/// <description> 201 Created with the location and return value if successful </description>
+	/// </item>
+	/// <item>
+	/// <description> Appropriate error response if the operation failed </description>
+	/// </item>
+	/// </list>
+	/// </returns>
+	public static async Task<IResult> ToCreatedResult<TResult>(
+		this ValueTask<MessageResult<TResult>> resultTask,
+		string location)
+	{
+
+		var result = await resultTask.ConfigureAwait(false);
+		return result.ToCreatedResult(location);
+	}
+
+	/// <summary>
 	/// Converts an async generic message result to a 201 Created HTTP result on success,
 	/// using a factory function to derive the location URI from the result value.
 	/// </summary>
@@ -272,6 +369,44 @@ public static class MessageResultExtensions
 		Func<TResult, string> locationFactory)
 	{
 		ArgumentNullException.ThrowIfNull(resultTask);
+		ArgumentNullException.ThrowIfNull(locationFactory);
+
+		var result = await resultTask.ConfigureAwait(false);
+
+		if (!result.Succeeded || result.ReturnValue is null)
+		{
+			return MapFailureToResult(result);
+		}
+
+		var location = locationFactory(result.ReturnValue);
+		return Results.Created(new Uri(location, UriKind.RelativeOrAbsolute), result.ReturnValue);
+	}
+
+	/// <summary>
+	/// Converts an async generic message result to a 201 Created HTTP result on success,
+	/// using a factory function to derive the location URI from the result value.
+	/// </summary>
+	/// <typeparam name="TResult"> The type of the result value. </typeparam>
+	/// <param name="resultTask"> The dispatch operation producing the message result. </param>
+	/// <param name="locationFactory"> A function that creates the location URI from the result value. </param>
+	/// <returns>
+	/// A <see cref="Task{T}" /> representing an <see cref="IResult" />:
+	/// <list type="bullet">
+	/// <item>
+	/// <description> 201 Created with the dynamic location and return value if successful </description>
+	/// </item>
+	/// <item>
+	/// <description> Appropriate error response if the operation failed </description>
+	/// </item>
+	/// </list>
+	/// </returns>
+	/// <exception cref="ArgumentNullException">
+	/// Thrown if <paramref name="locationFactory" /> is null.
+	/// </exception>
+	public static async Task<IResult> ToCreatedResult<TResult>(
+		this ValueTask<MessageResult<TResult>> resultTask,
+		Func<TResult, string> locationFactory)
+	{
 		ArgumentNullException.ThrowIfNull(locationFactory);
 
 		var result = await resultTask.ConfigureAwait(false);

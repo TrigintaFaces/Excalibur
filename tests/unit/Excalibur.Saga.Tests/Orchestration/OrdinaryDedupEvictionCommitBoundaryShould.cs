@@ -20,6 +20,24 @@ public sealed class OrdinaryDedupEvictionCommitBoundaryShould
     [Fact]
     public async Task ReportPrimarySaveBeforeFailedTimerApplyAndNeverRepeatOnRecoveryAck()
     {
+        long started = 0;
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter.Name == Excalibur.Saga.Telemetry.SagaMetrics.MeterName
+                && instrument.Name == "dispatch.saga.started_total")
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "saga_type" && Equals(tag.Value, nameof(CaptureSaga))) { started += value; }
+            }
+        });
+        listener.Start();
         var state = new ProbeState();
         var states = A.Fake<ISagaStore>();
         var writes = 0;
@@ -52,9 +70,10 @@ public sealed class OrdinaryDedupEvictionCommitBoundaryShould
         var originalId = await saga.CaptureAsync();
 
         var failure = await Should.ThrowAsync<IOException>(() =>
-            helper.SaveAndApplyAsync(state, saga, paired, dedupEntryEvicted: true, cancellationToken: CancellationToken.None));
+            helper.SaveAndApplyAsync(state, saga, paired, dedupEntryEvicted: true, cancellationToken: CancellationToken.None, started: true));
         failure.ShouldBeSameAs(controlled);
         writes.ShouldBe(1);
+        started.ShouldBe(1);
         committedJournal.ShouldBeSameAs(state.PendingTimerRecovery);
         logger.Entries.Count(entry => entry.EventId.Name == "SagaDeduplicationEntryEvicted").ShouldBe(1);
         (await real.GetDueTimeoutsAsync(DateTimeOffset.MaxValue, CancellationToken.None)).ShouldBeEmpty();
@@ -64,6 +83,7 @@ public sealed class OrdinaryDedupEvictionCommitBoundaryShould
             .ReturnsLazily((SagaTimerRecoveryJournal journal, CancellationToken token) => real.ApplyAsync(journal, token));
         (await helper.RecoverAsync(state, paired, CancellationToken.None)).ShouldBeTrue();
         writes.ShouldBe(2);
+        started.ShouldBe(1);
         state.PendingTimerRecovery.ShouldBeNull();
         logger.Entries.Count(entry => entry.EventId.Name == "SagaDeduplicationEntryEvicted").ShouldBe(1);
         (await real.GetDueTimeoutsAsync(DateTimeOffset.MaxValue, CancellationToken.None)).ShouldHaveSingleItem().TimeoutId.ShouldBe(originalId);

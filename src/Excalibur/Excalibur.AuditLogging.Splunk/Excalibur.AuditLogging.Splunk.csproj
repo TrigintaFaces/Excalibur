@@ -7,6 +7,7 @@
     <Description>Splunk HTTP Event Collector (HEC) exporter for audit logging in the Excalibur framework. Supports real-time and batch export modes with retry and backoff.</Description>
     <PackageTags>audit;logging;splunk;siem;compliance;hec;security</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Update="Resources.resx">

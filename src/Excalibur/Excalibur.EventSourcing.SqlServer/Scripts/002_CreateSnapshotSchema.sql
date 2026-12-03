@@ -16,7 +16,7 @@
 --
 -- ONE SCHEMA FORM, NOT TWO
 -- ------------------------
--- This schema does NOT split by deployment mode. The snapshot store's MERGE names
+-- This schema does NOT split by deployment mode. The snapshot store's writes name
 -- TenantId unconditionally, so a single-tenant deployment writes the column too — it
 -- stores the reserved '__untenanted__' sentinel. A "pair form" schema without TenantId
 -- would fail on the first save regardless of whether multi-tenancy is registered.
@@ -29,8 +29,9 @@
 --     AggregateId    NVARCHAR(255)  ->   510 bytes
 --     AggregateType  NVARCHAR(255)  ->   510 bytes
 --     TenantId       NVARCHAR(64)   ->   128 bytes
+--     Three byte lengths (INT) ->    12 bytes
 --                                       ----------
---                                        1148 bytes   (over 900 clustered, under 1700 nonclustered)
+--                                        1160 bytes   (over 900 clustered, under 1700 nonclustered)
 --
 -- A plain PRIMARY KEY defaults to CLUSTERED, and that fails quietly in the worst way: CREATE
 -- TABLE succeeds with only warning Msg 1946, and the table then REFUSES oversized rows at run
@@ -39,17 +40,22 @@
 -- deployment. So the key is declared NONCLUSTERED, where 1700 bytes gives it room, and the table
 -- is clustered on the widest prefix that fits. The uniqueness guarantee is identical either way.
 --
+-- STREAM AND TENANT COLLATION
+-- Aggregate identifiers use BIN2 plus byte lengths: SQL equality pads trailing spaces
+-- even under BIN2. Both predicates and natural keys must retain those lengths.
 -- TENANT COLLATION
 -- ----------------
 -- TenantId is pinned to a binary collation. SQL Server's server default is typically
--- case-INSENSITIVE, under which 'Acme' = 'acme'. Because TenantId is part of the MERGE
+-- case-INSENSITIVE, under which 'Acme' = 'acme'. Because TenantId is part of the snapshot
 -- key below, a case-insensitive collation does not merely leak reads — it lets one
 -- tenant's save MATCH and overwrite another tenant's snapshot.
 
 CREATE TABLE [dbo].[EventStoreSnapshots] (
     [SnapshotId]     NVARCHAR(255)  NOT NULL,
-    [AggregateId]    NVARCHAR(255)  NOT NULL,
-    [AggregateType]  NVARCHAR(255)  NOT NULL,
+    [AggregateId]    NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateIdLength] AS DATALENGTH([AggregateId]) PERSISTED,
+    [AggregateType]  NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateTypeLength] AS DATALENGTH([AggregateType]) PERSISTED,
     [Version]        BIGINT         NOT NULL,
     [Data]           VARBINARY(MAX) NOT NULL,
     -- Version metadata the snapshot carries (serializer version, last-applied event id
@@ -76,25 +82,26 @@ CREATE TABLE [dbo].[EventStoreSnapshots] (
     -- '' to NULL, so identical intent would become a different value on that provider.
     [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
 
-    -- The store's MERGE matches on exactly this triple. Declaring anything narrower
+    -- The store matches on all three identity values and their byte lengths. Declaring anything narrower
     -- produces a silent cross-tenant overwrite rather than an error: an unscoped save
     -- against a table holding tenant rows for the same aggregate would match a row it
     -- does not own.
     --
     -- NONCLUSTERED, and that is load-bearing rather than a tuning choice. See the header:
-    -- the triple is 1148 bytes, past SQL Server's 900-byte CLUSTERED cap and inside the
+    -- the natural key is 1160 bytes, past SQL Server's 900-byte CLUSTERED cap and inside the
     -- 1700-byte NONCLUSTERED one. A plain PRIMARY KEY defaults to CLUSTERED, and the
     -- resulting table is created with only warning Msg 1946 and then refuses oversized
     -- rows at run time -- so a deployment whose aggregate id, type and tenant together run
     -- past ~450 characters cannot save a snapshot and discovers that on the first such
-    -- write, never at deployment. The uniqueness guarantee is unchanged: the same three
-    -- columns are still the key, still enforced, still what the MERGE matches on.
-    CONSTRAINT [PK_EventStoreSnapshots] PRIMARY KEY NONCLUSTERED ([AggregateId], [AggregateType], [TenantId])
+    -- write, never at deployment. The uniqueness guarantee is unchanged: the three identity
+    -- values and their lengths are enforced together and match the write predicates.
+    [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
+        CONSTRAINT [PK_EventStoreSnapshots] PRIMARY KEY NONCLUSTERED ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength], [TenantId], [TenantIdLength])
 );
 GO
 
 -- The table still gets a clustered index, just not on the full key. Left as a heap, a table
--- whose rows are rewritten in place by MERGE accumulates forwarded records, and every point
+-- whose rows are rewritten in place by updates accumulates forwarded records, and every point
 -- lookup pays an extra hop through the nonclustered key.
 --
 -- (AggregateType, TenantId) is 319 characters = 638 bytes, inside the 900-byte clustered cap

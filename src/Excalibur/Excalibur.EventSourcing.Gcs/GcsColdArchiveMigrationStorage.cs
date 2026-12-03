@@ -123,13 +123,16 @@ internal sealed class GcsColdArchiveMigrationStorage : IColdArchiveMigrationStor
 		return true;
 	}
 
-	public Task<IReadOnlyList<StoredEvent>> DecodeAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken)
+	public Task<ReadOnlyMemory<byte>> DecodeJsonAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken) =>
+		Task.FromResult<ReadOnlyMemory<byte>>(ColdArchiveGzip.Decode(archive.CopyContent(), int.MaxValue, cancellationToken));
+
+	public async Task<IReadOnlyList<StoredEvent>> DecodeAsync(ColdArchiveMigrationObject archive, CancellationToken cancellationToken)
 	{
-		var json = ColdArchiveGzip.Decode(archive.CopyContent(), int.MaxValue, cancellationToken);
-		IReadOnlyList<StoredEvent> events = JsonSerializer.Deserialize(json, ArchiveTypeInfo)
+		var json = await DecodeJsonAsync(archive, cancellationToken).ConfigureAwait(false);
+		IReadOnlyList<StoredEvent> events = JsonSerializer.Deserialize(json.Span, ArchiveTypeInfo)
 			?? throw new JsonException("The archive must contain an event array, not null.");
 		cancellationToken.ThrowIfCancellationRequested();
-		return Task.FromResult(events);
+		return events;
 	}
 
 	private void ValidateIdentity(StorageObject metadata, string key)

@@ -127,8 +127,8 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-estate-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-estate-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-estate-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)));
+		await StoreAsTenantAsync("tenant-b", CreateAuditEvent("evt-estate-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)));
 		await InsertLegacyNullTenantEventAsync("evt-estate-null", DateTimeOffset.UtcNow.AddDays(-40));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -152,7 +152,7 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-fresh-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-fresh-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-1)));
 		await InsertLegacyNullTenantEventAsync("evt-fresh-null", DateTimeOffset.UtcNow.AddDays(-1));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -175,8 +175,8 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 		await InitializeAuditTableAsync();
 		using var store = CreateStore();
 
-		await store.StoreAsync(CreateAuditEvent("evt-scoped-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
-		await store.StoreAsync(CreateAuditEvent("evt-scoped-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)), TestCancellationToken);
+		await StoreAsTenantAsync("tenant-a", CreateAuditEvent("evt-scoped-a", "tenant-a", DateTimeOffset.UtcNow.AddDays(-40)));
+		await StoreAsTenantAsync("tenant-b", CreateAuditEvent("evt-scoped-b", "tenant-b", DateTimeOffset.UtcNow.AddDays(-40)));
 		await InsertLegacyNullTenantEventAsync("evt-scoped-null", DateTimeOffset.UtcNow.AddDays(-40));
 
 		var purge = (IAuditPurgeCapability)((IAuditStore)store).GetService(typeof(IAuditPurgeCapability))!;
@@ -267,6 +267,8 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 			    outcome                 INT          NOT NULL,
 			    timestamp               TIMESTAMPTZ  NOT NULL,
 			    actor_id                VARCHAR(256) NOT NULL,
+			    actor_id_hash           BYTEA,
+			    actor_id_hash_key_id    TEXT,
 			    actor_type              VARCHAR(50),
 			    resource_id             VARCHAR(256),
 			    resource_type           VARCHAR(100),
@@ -323,6 +325,14 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 		};
 	}
 
+	// Seeds a row the way its own tenant writes it: under a tenant scope a store writes that tenant's trail and
+	// refuses an event naming another.
+	private async Task StoreAsTenantAsync(string tenantId, AuditEvent auditEvent)
+	{
+		using var tenantStore = CreateStore(tenantId: tenantId);
+		_ = await tenantStore.StoreAsync(auditEvent, TestCancellationToken);
+	}
+
 	/// <param name="tenantId">
 	/// The ambient tenant the store reads under -- reaches the store through CONSTRUCTION, never through a
 	/// query argument, mirroring the SqlServer sibling's <c>CreateStore</c>.
@@ -342,7 +352,7 @@ public sealed class PostgresAuditStorePurgeShould : IntegrationTestBase
 
 		return new PostgresAuditStore(
 			Microsoft.Extensions.Options.Options.Create(options),
-			AuditIntegrityTestStrategy.Create(),
+			AuditIntegrityTestStrategy.Create(), AuditIntegrityTestStrategy.SigningKeys(),
 			tenantContext: tenantId is null
 				? new TestTenantContext(TenantScope.UntenantedSentinel)
 				: (ITenantContext)new TestTenantContext(tenantId),

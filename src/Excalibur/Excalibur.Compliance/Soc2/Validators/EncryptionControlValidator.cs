@@ -17,6 +17,7 @@ public sealed class EncryptionControlValidator : BaseControlValidator
 	private const string ControlSec003 = "SEC-003"; // Key Management
 
 	private readonly IEncryptionProvider? _encryptionProvider;
+	private readonly TimeProvider _timeProvider;
 	private readonly IKeyManagementProvider? _keyManagementProvider;
 
 	/// <summary>
@@ -24,10 +25,13 @@ public sealed class EncryptionControlValidator : BaseControlValidator
 	/// </summary>
 	/// <param name="encryptionProvider">Optional encryption provider.</param>
 	/// <param name="keyManagementProvider">Optional key management provider.</param>
+	/// <param name="timeProvider"> The clock used for expiry and time-window decisions. Defaults to <see cref="TimeProvider.System"/>. </param>
 	public EncryptionControlValidator(
 		IEncryptionProvider? encryptionProvider = null,
-		IKeyManagementProvider? keyManagementProvider = null)
+		IKeyManagementProvider? keyManagementProvider = null,
+		TimeProvider? timeProvider = null)
 	{
+		_timeProvider = timeProvider ?? TimeProvider.System;
 		_encryptionProvider = encryptionProvider;
 		_keyManagementProvider = keyManagementProvider;
 	}
@@ -235,7 +239,7 @@ public sealed class EncryptionControlValidator : BaseControlValidator
 					nameof(EncryptionControlValidator)));
 
 				// Validate key is not expired
-				if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value < DateTimeOffset.UtcNow)
+				if (keyMetadata.ExpiresAt.HasValue && keyMetadata.ExpiresAt.Value < _timeProvider.GetUtcNow())
 				{
 					issues.Add($"Current encryption key expired at {keyMetadata.ExpiresAt.Value:O}");
 					violationDetected = true;

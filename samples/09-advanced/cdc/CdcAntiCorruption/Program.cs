@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using CdcAntiCorruption.Commands;
 using CdcAntiCorruption.Configuration;
@@ -7,6 +7,7 @@ using CdcAntiCorruption.Backfill;
 
 using Excalibur.Cdc.SqlServer;
 using Excalibur.Data.DataProcessing;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Configuration;
 
@@ -136,23 +137,18 @@ static async Task DemonstrateAntiCorruptionLayerAsync(IServiceProvider services,
 
 static async Task DemonstrateCdcHistoryReplayAsync(IServiceProvider services, ILogger logger)
 {
-	using var scope = services.CreateScope();
+	// The processor is disposed asynchronously only, so the scope that owns it must be too. Disposing
+	// the scope disposes the processor.
+	await using var scope = services.CreateAsyncScope();
 	var processor = scope.ServiceProvider.GetRequiredService<CustomerHistoryBackfillProcessor>();
 
-	try
-	{
-		var replayed = await processor.RunAsync(
-			completedCount: 0,
-			processedCursor: null,
-			updateCompletedCount: static (_, _, _) => Task.CompletedTask,
-			cancellationToken: CancellationToken.None).ConfigureAwait(false);
+	var replayed = await processor.RunAsync(
+		completedCount: 0,
+		processedCursor: null,
+		updateCompletedCount: static (_, _, _) => Task.CompletedTask,
+		cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
-		logger.LogInformation("Replayed {ReplayedCount} historical records to close missing CDC history", replayed);
-	}
-	finally
-	{
-		await processor.DisposeAsync().ConfigureAwait(false);
-	}
+	logger.LogInformation("Replayed {ReplayedCount} historical records to close missing CDC history", replayed);
 }
 
 static DataChangeEvent CreateMockInsertEvent()
@@ -225,14 +221,14 @@ internal sealed class ExampleSyncCustomerHandler : IActionHandler<SyncCustomerCo
 
 	public ExampleSyncCustomerHandler(ILogger<ExampleSyncCustomerHandler> logger) => _logger = logger;
 
-	public Task<SyncCustomerResult> HandleAsync(SyncCustomerCommand action, CancellationToken cancellationToken)
+	public ValueTask<SyncCustomerResult> HandleAsync(SyncCustomerCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var customerId = Guid.NewGuid();
 		_logger.LogInformation(
 			"   → SyncCustomerCommand: Created customer {CustomerId} for external ID {ExternalId}",
 			customerId, action.CustomerData.ExternalId);
 
-		return Task.FromResult(new SyncCustomerResult { CustomerId = customerId, WasCreated = true });
+		return ValueTask.FromResult(new SyncCustomerResult { CustomerId = customerId, WasCreated = true });
 	}
 }
 
@@ -242,14 +238,14 @@ internal sealed class ExampleUpdateCustomerHandler : IActionHandler<UpdateCustom
 
 	public ExampleUpdateCustomerHandler(ILogger<ExampleUpdateCustomerHandler> logger) => _logger = logger;
 
-	public Task<UpdateCustomerResult> HandleAsync(UpdateCustomerCommand action, CancellationToken cancellationToken)
+	public ValueTask<UpdateCustomerResult> HandleAsync(UpdateCustomerCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var customerId = Guid.NewGuid();
 		_logger.LogInformation(
 			"   → UpdateCustomerCommand: Updated customer {ExternalId}, Name: {Name}, Email: {Email}",
 			action.CustomerData.ExternalId, action.CustomerData.Name, action.CustomerData.Email);
 
-		return Task.FromResult(new UpdateCustomerResult { CustomerId = customerId, WasUpdated = true });
+		return ValueTask.FromResult(new UpdateCustomerResult { CustomerId = customerId, WasUpdated = true });
 	}
 }
 
@@ -259,13 +255,13 @@ internal sealed class ExampleDeactivateCustomerHandler : IActionHandler<Deactiva
 
 	public ExampleDeactivateCustomerHandler(ILogger<ExampleDeactivateCustomerHandler> logger) => _logger = logger;
 
-	public Task<DeactivateCustomerResult> HandleAsync(DeactivateCustomerCommand action, CancellationToken cancellationToken)
+	public ValueTask<DeactivateCustomerResult> HandleAsync(DeactivateCustomerCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		var customerId = Guid.NewGuid();
 		_logger.LogInformation(
 			"   → DeactivateCustomerCommand: Soft-deleted customer {ExternalId} (CDC DELETE → Domain Deactivate)",
 			action.CustomerData.ExternalId);
 
-		return Task.FromResult(new DeactivateCustomerResult { CustomerId = customerId, WasDeactivated = true });
+		return ValueTask.FromResult(new DeactivateCustomerResult { CustomerId = customerId, WasDeactivated = true });
 	}
 }

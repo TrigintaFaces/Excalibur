@@ -609,7 +609,7 @@ public sealed class MaterializedViewProcessorShould
             "the replay halted at the poison event, so nothing after it was applied");
         var position = await _viewStore.GetPositionAsync("OrderSummary", CancellationToken.None);
         position.ShouldNotBeNull();
-        position.Value.ShouldBeLessThan(badEvent.GlobalPosition);
+        position.Value.ShouldBeLessThan(badEvent.GlobalPosition!.Value);
     }
 
     [Fact]
@@ -731,6 +731,8 @@ public sealed class MaterializedViewProcessorShould
         var e2 = CreateStoredEvent("order-2", nameof(OrderCreatedEvent), version: 1, globalPosition: 102);
         var e3 = CreateStoredEvent("order-2", nameof(OrderCreatedEvent), version: 2, globalPosition: 103);
 
+        // The view already stands at 100, so the stream continues contiguously from its position.
+        _ = await _viewStore.SavePositionAsync("OrderSummary", 100, CancellationToken.None);
         _globalStreamQuery.SetEvents([e1, e2, e3]);
         _eventSerializer.RegisterType<OrderCreatedEvent>(nameof(OrderCreatedEvent));
 
@@ -762,6 +764,7 @@ public sealed class MaterializedViewProcessorShould
         var poison = CreateStoredEvent("order-1", "Some.Moved.Assembly.OrderAmendedEvent", version: 2, globalPosition: 102);
         var good2 = CreateStoredEvent("order-2", nameof(OrderCreatedEvent), version: 1, globalPosition: 103);
 
+        _ = await _viewStore.SavePositionAsync("OrderSummary", 100, CancellationToken.None);
         _globalStreamQuery.SetEvents([good1, poison, good2]);
         _eventSerializer.RegisterType<OrderCreatedEvent>(nameof(OrderCreatedEvent));
 
@@ -804,7 +807,7 @@ public sealed class MaterializedViewProcessorShould
     [Fact]
     public async Task RefuseFalseCompletionAtGapAndResumeFromDurablePrefix()
     {
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
         var events = Enumerable.Range(1, 3).Select(i => CreateStoredEvent("order-1", nameof(OrderCreatedEvent), i)).ToArray();
         _eventSerializer.RegisterType<OrderCreatedEvent>(nameof(OrderCreatedEvent));
         for (var i = 0; i < events.Length; i++)
@@ -832,10 +835,38 @@ public sealed class MaterializedViewProcessorShould
         view.ShouldNotBeNull().ProductName.ShouldBe("Item-3");
     }
 
+    // The same gapped read with the contiguity decorator DISPLACED: a consumer who registers their own
+    // IGlobalStreamQuery first (TryAdd lets the first registration win) hands the processor a raw query.
+    // The checkpoint write must still refuse to pass the missing position. Liveness is the second half
+    // of the arm: once the gap fills, the same processor advances through it.
+    [Fact]
+    public async Task RefuseToCheckpointPastAGapWhenTheContiguityDecoratorIsDisplaced()
+    {
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
+        var events = Enumerable.Range(1, 3).Select(i => CreateStoredEvent("order-1", nameof(OrderCreatedEvent), i)).ToArray();
+        _eventSerializer.RegisterType<OrderCreatedEvent>(nameof(OrderCreatedEvent));
+        for (var i = 0; i < events.Length; i++)
+        {
+            _eventSerializer.RegisterEvent(events[i].EventData, new OrderCreatedEvent("order-1", $"Item-{i + 1}", i + 1));
+        }
+        _globalStreamQuery.SetEvents([events[0], events[2]]);
+        var applied = new List<string>();
+        var processor = CreateProcessorWithMetrics(CreateRegistrations(new OrderSummaryViewBuilder(applied.Add)), metrics, _globalStreamQuery);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => processor.CatchUpAsync("OrderSummary", CancellationToken.None));
+        (await _viewStore.GetPositionAsync("OrderSummary", CancellationToken.None)).ShouldBe(1);
+        applied.ShouldBe(["Item-1"]);
+
+        _globalStreamQuery.SetEvents(events);
+        await processor.CatchUpAsync("OrderSummary", CancellationToken.None);
+        (await _viewStore.GetPositionAsync("OrderSummary", CancellationToken.None)).ShouldBe(3);
+        applied.ShouldBe(["Item-1", "Item-2", "Item-3"]);
+    }
+
     [Fact]
     public async Task RefuseRebuildCompletionWhenAnEmptyPageIsBehindHead()
     {
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
         var query = new EmptyGlobalStreamQuery(3);
         var processor = CreateProcessorWithMetrics(CreateRegistrations(new OrderSummaryViewBuilder()), metrics, query);
 
@@ -850,7 +881,7 @@ public sealed class MaterializedViewProcessorShould
     [InlineData(false, 3L)]
     public async Task NotReportCompletionWhenCancellationEndsReplay(bool cancelBeforeRead, long head)
     {
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
         using var cancellation = new CancellationTokenSource();
         var query = new EmptyGlobalStreamQuery(head, cancellation.Cancel);
         if (cancelBeforeRead) cancellation.Cancel();
@@ -862,7 +893,7 @@ public sealed class MaterializedViewProcessorShould
     [Fact]
     public async Task RecordARefreshFailureSoAStalledProjectionIsObservable()
     {
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
         var processor = CreateProcessorWithMetrics(
             CreateRegistrations(new OrderSummaryViewBuilder()),
             metrics,
@@ -879,7 +910,7 @@ public sealed class MaterializedViewProcessorShould
     [Fact]
     public async Task RecordARefreshSuccessSoARecoveredProjectionStopsReportingBroken()
     {
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
         var failing = CreateProcessorWithMetrics(
             CreateRegistrations(new OrderSummaryViewBuilder()),
@@ -916,7 +947,7 @@ public sealed class MaterializedViewProcessorShould
         // failure gives 1-of-1 failed with the guard and 2-of-2 failed without it -- both 100%, so the
         // assertion would pass either way and the arm would be vacuous against its own requirement.
         // Starting from a success gives 0% with the guard and 50% without it, which discriminates.
-        using var metrics = new MaterializedViewMetrics();
+        using var metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 
         var storedEvent = CreateStoredEvent("order-1", nameof(OrderCreatedEvent), 1);
         _globalStreamQuery.SetEvents([storedEvent]);
@@ -952,13 +983,13 @@ public sealed class MaterializedViewProcessorShould
     /// </summary>
     private sealed class EmptyGlobalStreamQuery(long head, Action? onRead = null) : IGlobalStreamQuery
     {
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
         {
             onRead?.Invoke();
-            return ValueTask.FromResult<IReadOnlyList<StoredEvent>>([]);
+            return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>([]);
         }
 
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
             => ReadAllAsync(position, maxCount, cancellationToken);
 
         public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) => ValueTask.FromResult(head);
@@ -966,11 +997,11 @@ public sealed class MaterializedViewProcessorShould
 
     private sealed class ThrowingGlobalStreamQuery(Func<Exception> exceptionFactory) : IGlobalStreamQuery
     {
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
             GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
             => throw exceptionFactory();
 
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
             string eventType, GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
             => throw exceptionFactory();
 
@@ -1354,7 +1385,7 @@ public sealed class MaterializedViewProcessorShould
     /// </summary>
     private sealed class FakeGlobalStreamQuery : IGlobalStreamQuery
     {
-        private IReadOnlyList<StoredEvent> _events = [];
+        private IReadOnlyList<PositionedEvent> _events = [];
 
         public int ReadAllCallCount { get; private set; }
         public long FirstRequestedPosition { get; private set; } = -1;
@@ -1364,7 +1395,7 @@ public sealed class MaterializedViewProcessorShould
         /// <summary>Bounds a non-advancing processor so it fails rather than hangs.</summary>
         public int MaxReadAllCalls { get; set; } = 20;
 
-        public void SetEvents(IReadOnlyList<StoredEvent> events) => _events = events;
+        public void SetEvents(IReadOnlyList<StoredEvent> events) => _events = events.AtTheirPositions();
 
         /// <summary>
         /// Serves the global stream the way the real query does: filter on global position, ordered,
@@ -1373,7 +1404,7 @@ public sealed class MaterializedViewProcessorShould
         /// the last event, so termination is a RESULT here rather than something the double arranges.
         /// The call cap turns a processor that never advances into a clear failure instead of a hang.
         /// </summary>
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(
             GlobalStreamPosition position, int maxCount, CancellationToken cancellationToken)
         {
             ReadAllCallCount++;
@@ -1395,23 +1426,23 @@ public sealed class MaterializedViewProcessorShould
                 .Take(maxCount)
                 .ToList();
 
-            return new ValueTask<IReadOnlyList<StoredEvent>>(result);
+            return new ValueTask<IReadOnlyList<PositionedEvent>>(result);
         }
 
-        public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(
+        public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(
             string eventType, GlobalStreamPosition position, int maxCount,
             CancellationToken cancellationToken)
         {
             var result = _events
-                .Where(e => e.EventType == eventType && e.Version >= position.Position)
+                .Where(e => e.Event.EventType == eventType && e.Event.Version >= position.Position)
                 .Take(maxCount)
                 .ToList();
-            return new ValueTask<IReadOnlyList<StoredEvent>>(result);
+            return new ValueTask<IReadOnlyList<PositionedEvent>>(result);
         }
 
         public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken)
         {
-            var head = _events.Count == 0 ? 0 : _events.Max(e => e.Version);
+            var head = _events.Count == 0 ? 0 : _events.Max(e => e.Event.Version);
             return new ValueTask<long>(head);
         }
     }

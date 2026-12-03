@@ -306,17 +306,17 @@ public sealed class ProjectionPageVisibilityShould
 		internal int Reads { get; private set; }
 		public ValueTask<long> GetHeadPositionAsync(CancellationToken cancellationToken) =>
 			ValueTask.FromResult(growing ? Reads + 1L : 1L);
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadAllAsync(GlobalStreamPosition position, int maxCount,
 			CancellationToken cancellationToken)
 		{
 			Reads++;
 			var next = position.Position + 1;
-			return ValueTask.FromResult<IReadOnlyList<StoredEvent>>(growing || position.Position == 0
+			return ValueTask.FromResult<IReadOnlyList<PositionedEvent>>(growing || position.Position == 0
 				? [new StoredEvent($"event-{next}", "order-1", "Order", "TestOrderPlaced", [1], null, next,
-					DateTimeOffset.UnixEpoch) { GlobalPosition = next }]
+					DateTimeOffset.UnixEpoch) { GlobalPosition = next }.AtItsPosition()]
 				: []);
 		}
-		public ValueTask<IReadOnlyList<StoredEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position,
+		public ValueTask<IReadOnlyList<PositionedEvent>> ReadByEventTypeAsync(string eventType, GlobalStreamPosition position,
 			int maxCount, CancellationToken cancellationToken) => ReadAllAsync(position, maxCount, cancellationToken);
 	}
 }

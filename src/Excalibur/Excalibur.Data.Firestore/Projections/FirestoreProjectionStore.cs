@@ -243,11 +243,38 @@ public sealed partial class FirestoreProjectionStore<TProjection>
 	/// </remarks>
 	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
-	public async Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
 		string id,
 		TProjection projection,
 		long? expectedPosition,
 		long newPosition,
+		CancellationToken cancellationToken) =>
+		AdvanceAsync(id, projection, expectedPosition, newPosition, null, cancellationToken);
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// The fence document is read inside the same transaction as the projection document, so a clear that advances the
+	/// fence concurrently aborts one of the two transactions and the retry observes the other's result.
+	/// </remarks>
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	public Task<ProjectionAdvanceResult> UpsertAtPositionAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long fencingToken,
+		CancellationToken cancellationToken) =>
+		AdvanceAsync(id, projection, expectedPosition, newPosition, fencingToken, cancellationToken);
+
+	[RequiresUnreferencedCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	[RequiresDynamicCode("Implementations serialize the projection type reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
+	private async Task<ProjectionAdvanceResult> AdvanceAsync(
+		string id,
+		TProjection projection,
+		long? expectedPosition,
+		long newPosition,
+		long? fencingToken,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -269,6 +296,18 @@ public sealed partial class FirestoreProjectionStore<TProjection>
 		return await _db.RunTransactionAsync(
 			async transaction =>
 			{
+				if (fencingToken is { } token)
+				{
+					var fence = await transaction.GetSnapshotAsync(GetCollection().Document(RebuildFenceId), cancellationToken)
+						.ConfigureAwait(false);
+					// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that
+					// recorded one.
+					if (!fence.Exists || !fence.TryGetValue<long>(RebuildFenceField, out var recorded) || token < recorded)
+					{
+						return new ProjectionAdvanceResult(ProjectionAdvanceOutcome.Fenced, null);
+					}
+				}
+
 				var snapshot = await transaction.GetSnapshotAsync(docRef, cancellationToken)
 					.ConfigureAwait(false);
 
@@ -511,6 +550,110 @@ public sealed partial class FirestoreProjectionStore<TProjection>
 
 		return results;
 	}
+
+	/// <inheritdoc/>
+	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
+	{
+		var fence = await GetCollection().Document(RebuildFenceId).GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+		return fence.Exists && fence.TryGetValue<long>(RebuildFenceField, out var recorded) ? recorded : null;
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// Lists this collection's live documents and removes each one on the condition that it has not been
+	/// written since it was listed, so a retirement marker written after the listing is never removed.
+	/// </remarks>
+	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
+	{
+		if (fencingToken is not { } token)
+		{
+			var snapshot = await ApplyFilters(GetCollection(), null).GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+			foreach (var document in snapshot.Documents)
+			{
+				try
+				{
+					_ = await document.Reference.DeleteAsync(Precondition.LastUpdated(document.UpdateTime!.Value), cancellationToken)
+						.ConfigureAwait(false);
+				}
+				catch (Grpc.Core.RpcException ex) when (ex.StatusCode is Grpc.Core.StatusCode.FailedPrecondition or Grpc.Core.StatusCode.NotFound)
+				{
+					// Rewritten or removed after the listing: leave it.
+				}
+			}
+
+			return true;
+		}
+
+		// The fence is advanced in its own transaction, then every delete transaction re-reads it and commits only
+		// while it still records this token, so a newer clear that advanced it refuses every later deletion.
+		var fenceRef = GetCollection().Document(RebuildFenceId);
+		var advanced = await _db.RunTransactionAsync(async transaction =>
+		{
+			var fence = await transaction.GetSnapshotAsync(fenceRef, cancellationToken).ConfigureAwait(false);
+			if (fence.Exists && fence.TryGetValue<long>(RebuildFenceField, out var recorded) && token < recorded)
+			{
+				return false;
+			}
+
+			transaction.Set(fenceRef, new Dictionary<string, object>
+			{
+				[PositionKey] = ProjectionPosition.RetiredSentinel,
+				[RetiredKey] = true,
+				["projectionType"] = _projectionType,
+				[RebuildFenceField] = token,
+			});
+			return true;
+		}, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (!advanced)
+		{
+			return false;
+		}
+
+		while (true)
+		{
+			var snapshot = await ApplyFilters(GetCollection(), null).GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+			if (snapshot.Count == 0)
+			{
+				return true;
+			}
+
+			try
+			{
+				foreach (var chunk in snapshot.Documents.Chunk(RebuildDeletesPerTransaction))
+				{
+					var owned = await _db.RunTransactionAsync(async transaction =>
+					{
+						var fence = await transaction.GetSnapshotAsync(fenceRef, cancellationToken).ConfigureAwait(false);
+						if (!fence.Exists || !fence.TryGetValue<long>(RebuildFenceField, out var recorded) || recorded != token)
+						{
+							return false;
+						}
+
+						foreach (var document in chunk)
+						{
+							transaction.Delete(document.Reference, Precondition.LastUpdated(document.UpdateTime!.Value));
+						}
+
+						return true;
+					}, cancellationToken: cancellationToken).ConfigureAwait(false);
+					if (!owned)
+					{
+						return false;
+					}
+				}
+			}
+			catch (Grpc.Core.RpcException ex) when (ex.StatusCode is Grpc.Core.StatusCode.FailedPrecondition or Grpc.Core.StatusCode.NotFound)
+			{
+				// A listed document changed after the listing; list again.
+			}
+		}
+	}
+
+	private const string RebuildFenceId = "_excalibur_rebuild_fence";
+	private const string RebuildFenceField = "_rebuildFence";
+
+	// A Firestore transaction holds at most 500 writes; the fence is read, not written, in a delete transaction.
+	private const int RebuildDeletesPerTransaction = 499;
 
 	/// <inheritdoc/>
 	public async Task<long> CountAsync(

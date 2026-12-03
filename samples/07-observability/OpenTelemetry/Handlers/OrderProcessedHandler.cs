@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Observability.Metrics;
 
@@ -24,7 +25,7 @@ public sealed class OrderProcessedHandler : IEventHandler<OrderProcessedEvent>
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 	}
 
-	public async Task HandleAsync(OrderProcessedEvent eventMessage, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(OrderProcessedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 

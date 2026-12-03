@@ -99,6 +99,12 @@ internal sealed partial class IbmMqTransportReceiver : ITransportReceiver
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceType == typeof(TransportReceiverCapabilities))
+		{
+			// The backout queue is the dead-letter destination; the queue manager keeps BackoutCount.
+			return new TransportReceiverCapabilities { HasDeadLetterDestination = !string.IsNullOrWhiteSpace(_receive.BackoutQueueName), ReportsDeliveryCount = true };
+		}
+
 		return serviceType.IsInstanceOfType(_connectionProvider) ? _connectionProvider : null;
 	}
 

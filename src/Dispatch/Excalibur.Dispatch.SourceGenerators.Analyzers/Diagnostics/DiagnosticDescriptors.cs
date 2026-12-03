@@ -27,16 +27,11 @@ internal static class DiagnosticDescriptors
 	private const string CompatibilityCategory = "Excalibur.Dispatch.Compatibility";
 
 	/// <summary>
-	/// Category for performance-related diagnostics.
-	/// </summary>
-	private const string PerformanceCategory = "Excalibur.Dispatch.Performance";
-
-	/// <summary>
 	/// DISP001: Handler Not Discoverable.
 	/// </summary>
 	/// <remarks>
-	/// Warning when a class implements IDispatchHandler&lt;T&gt; but may not be discovered
-	/// by source generators (missing [AutoRegister] or not in scanned assembly).
+	/// Warning when an open generic class implements a handler interface: the generated registration
+	/// cannot name it, so AddDiscoveredHandlers() does not register it.
 	/// </remarks>
 	public static readonly DiagnosticDescriptor HandlerNotDiscoverable = new(
 		id: "DISP001",
@@ -45,25 +40,8 @@ internal static class DiagnosticDescriptors
 		category: HandlersCategory,
 		defaultSeverity: DiagnosticSeverity.Warning,
 		isEnabledByDefault: true,
-		description: "Handlers that implement IDispatchHandler<T> should be discoverable by the source generator. Use the [AutoRegister] attribute to ensure automatic registration.",
+		description: "The source generator registers every closed handler class. An open generic handler class cannot be named in the generated registration, so AddDiscoveredHandlers() does not register it; register a closed type for each message instead.",
 		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP001");
-
-	/// <summary>
-	/// DISP002: Missing AutoRegister Attribute.
-	/// </summary>
-	/// <remarks>
-	/// Info when a handler could benefit from the [AutoRegister] attribute for automatic
-	/// discovery and registration.
-	/// </remarks>
-	public static readonly DiagnosticDescriptor MissingAutoRegisterAttribute = new(
-		id: "DISP002",
-		title: "Consider adding [AutoRegister] attribute",
-		messageFormat: "Handler '{0}' could benefit from [AutoRegister] attribute for automatic registration",
-		category: HandlersCategory,
-		defaultSeverity: DiagnosticSeverity.Info,
-		isEnabledByDefault: true,
-		description: "The [AutoRegister] attribute enables automatic handler discovery and registration by the source generator, reducing manual DI configuration.",
-		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP002");
 
 	/// <summary>
 	/// DISP003: Reflection Without AOT Annotation.
@@ -81,23 +59,6 @@ internal static class DiagnosticDescriptors
 		isEnabledByDefault: true,
 		description: "Reflection-based operations should be annotated with [RequiresDynamicCode] or [DynamicallyAccessedMembers] to ensure proper behavior in Native AOT scenarios.",
 		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP003");
-
-	/// <summary>
-	/// DISP004: Optimization Hint.
-	/// </summary>
-	/// <remarks>
-	/// Info for potential performance improvements such as sealing classes,
-	/// using ValueTask, or applying readonly struct patterns.
-	/// </remarks>
-	public static readonly DiagnosticDescriptor OptimizationHint = new(
-		id: "DISP004",
-		title: "Optimization hint",
-		messageFormat: "{0}",
-		category: PerformanceCategory,
-		defaultSeverity: DiagnosticSeverity.Info,
-		isEnabledByDefault: true,
-		description: "Performance optimization suggestions to improve handler throughput and reduce allocations.",
-		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP004");
 
 	/// <summary>
 	/// DISP005: Handler Should Be Sealed.
@@ -132,4 +93,55 @@ internal static class DiagnosticDescriptors
 		isEnabledByDefault: true,
 		description: "Message types dispatched through IDispatcher should implement one of the dispatch marker interfaces (IDispatchAction<T>, IDispatchEvent, or IDispatchMessage) to ensure correct routing and handler resolution.",
 		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP006");
+
+	/// <summary>
+	/// DISP007: Handlers Registered By Assembly Scanning In A Trimmed Project.
+	/// </summary>
+	/// <remarks>
+	/// Warning when a project that sets PublishAot, PublishTrimmed or IsAotCompatible registers
+	/// handlers with AddHandlersFromAssembly or AddHandlersFromEntryAssembly.
+	/// </remarks>
+	public static readonly DiagnosticDescriptor ReflectionHandlerRegistrationInTrimmedProject = new(
+		id: "DISP007",
+		title: "Use the generated handler registration in a trimmed or ahead-of-time project",
+		messageFormat: "'{0}' finds handlers by reflection, but this project sets {1}; a handler reached only by the scan can be trimmed away and its messages go unhandled at run time. Use dispatch.AddDiscoveredHandlers() instead.",
+		category: CompatibilityCategory,
+		defaultSeverity: DiagnosticSeverity.Warning,
+		isEnabledByDefault: true,
+		description: "AddHandlersFromAssembly and AddHandlersFromEntryAssembly discover handlers with Assembly.GetTypes(). Under trimming or Native AOT the trimmer cannot see handlers reached only that way. AddDiscoveredHandlers(), emitted by the source generator bundled in Excalibur.Dispatch, registers the same handlers by name at compile time.",
+		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP007");
+
+	/// <summary>
+	/// DISP008: Domain Event Declares No Message Name.
+	/// </summary>
+	/// <remarks>
+	/// Warning when a concrete type implementing IDomainEvent carries no MessageName attribute in a project
+	/// that references event sourcing.
+	/// </remarks>
+	public static readonly DiagnosticDescriptor DomainEventMissingMessageName = new(
+		id: "DISP008",
+		title: "A stored domain event must declare its message name",
+		messageFormat: "'{0}' implements IDomainEvent but declares no [MessageName]; appending it to an event store fails at run time. Add [MessageName(\"...\")] and choose the name once, because it is permanent.",
+		category: CompatibilityCategory,
+		defaultSeverity: DiagnosticSeverity.Warning,
+		isEnabledByDefault: true,
+		description: "An event is stored under the name it declares, never under a name derived from its type, so that moving or renaming the type does not make stored events unreadable. The run-time check for a missing name enumerates an assembly's types, which a trimmed or ahead-of-time compiled application cannot do completely. This diagnostic reports the same condition at build time. It is reported only in projects that reference event sourcing.",
+		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP008");
+
+	/// <summary>
+	/// DISP009: Dispatch Inside A Handler Names No Context.
+	/// </summary>
+	/// <remarks>
+	/// Warning when a handler that was handed its message context dispatches a follow-up message without
+	/// passing a context, so the follow-up is not linked to the message being handled.
+	/// </remarks>
+	public static readonly DiagnosticDescriptor ContextFreeDispatchInHandler = new(
+		id: "DISP009",
+		title: "A dispatch inside a handler should go through the handler's context",
+		messageFormat: "This dispatch names no context, so the message starts a new root unless the host registered the message context accessor. Pass '{0}.CreateChildContext()' to make it a child of the message being handled.",
+		category: HandlersCategory,
+		defaultSeverity: DiagnosticSeverity.Warning,
+		isEnabledByDefault: true,
+		description: "A handler receives the context of the message it is handling as a parameter. A follow-up message dispatched with DispatchAsync(message, cancellationToken) is linked to that message only on a host that registered the ambient context accessor; on any other host it starts a new root and loses the correlation, causation, tenant and user. Passing context.CreateChildContext() makes the link explicit and costs nothing when unused. The check is lexical: it reports every such call written inside a HandleAsync method that has an IMessageContext parameter, including calls inside lambdas and local functions, and it does not see calls made by methods the handler calls.",
+		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP009");
 }

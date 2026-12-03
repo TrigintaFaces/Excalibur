@@ -40,17 +40,19 @@ public sealed class GrpcDeadLetterQueueManagerShould
 	}
 
 	[Fact]
-	public async Task MoveToDeadLetterAsync_GenerateIdWhenNull()
+	public async Task MoveToDeadLetterAsync_ReturnTheMessagesOwnId()
 	{
-		// Arrange
-		var message = new TransportMessage { Id = null! };
+		// A transport message can no longer exist without an identifier (assigning null or empty is refused),
+		// so the manager has no missing id to make up for: the id it files under is the message's own.
+		Should.Throw<ArgumentException>(() => new TransportMessage { Id = null! });
+		var message = new TransportMessage { Id = "order-42" };
 
 		// Act
 		var result = await _sut.MoveToDeadLetterAsync(
 			message, "test-reason", null, CancellationToken.None);
 
 		// Assert
-		result.ShouldNotBeNullOrWhiteSpace();
+		result.ShouldBe("order-42");
 	}
 
 	[Fact]

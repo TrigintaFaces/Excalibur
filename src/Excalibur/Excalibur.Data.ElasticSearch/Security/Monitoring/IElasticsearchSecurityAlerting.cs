@@ -31,6 +31,7 @@ public interface IElasticsearchSecurityAlerting
 	/// </returns>
 	/// <exception cref="SecurityException"> Thrown when risk calculation fails due to security constraints. </exception>
 	/// <exception cref="ArgumentNullException"> Thrown when the risk calculation request is null. </exception>
+	/// <exception cref="InvalidOperationException"> Thrown when the stored security events could not be read; a failed read is never reported as low risk. </exception>
 	Task<SecurityRiskScore> CalculateSecurityRiskAsync(
 		RiskCalculationRequest riskCalculationRequest,
 		CancellationToken cancellationToken);
@@ -55,5 +56,6 @@ public interface IElasticsearchSecurityAlerting
 	/// </returns>
 	/// <exception cref="SecurityException"> Thrown when alert generation fails due to security constraints. </exception>
 	/// <exception cref="ArgumentNullException"> Thrown when the alert request is null. </exception>
+	/// <exception cref="InvalidOperationException"> Thrown when the stored threats could not be searched; a failed search is never reported as no alerts. </exception>
 	Task<SecurityAlertResult> GenerateSecurityAlertsAsync(SecurityAlertRequest alertRequest, CancellationToken cancellationToken);
 }

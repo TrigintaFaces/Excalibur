@@ -156,6 +156,7 @@ public sealed record PaymentReceived(string PaymentId, string CustomerId, decima
 
 public sealed class EventGeneratorService(
     IEventStore eventStore,
+    EventDataEncoder encoder,
     ILogger<EventGeneratorService> logger) : BackgroundService
 {
     private int _orderCount;
@@ -179,9 +180,10 @@ public sealed class EventGeneratorService(
                 new PaymentReceived($"pay-{_orderCount}", customerId, amount),
             };
 
+            // A direct append takes serialized events; the encoder writes them with the host's serializer.
             await eventStore.AppendAsync(
-                customerId, "Customer", events, _orderCount == 1 ? -1 : (_orderCount - 1) * 2 - 1,
-                stoppingToken);
+                customerId, "Customer", encoder.Encode(events, customerId, "Customer"),
+                _orderCount == 1 ? -1 : (_orderCount - 1) * 2 - 1, stoppingToken);
 
             await Task.Delay(3000, stoppingToken);
         }

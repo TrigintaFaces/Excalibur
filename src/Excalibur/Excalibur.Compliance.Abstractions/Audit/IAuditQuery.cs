@@ -60,12 +60,14 @@ public interface IAuditQuery
 	/// Thrown when <paramref name="query"/> filters on a field this implementation cannot compare, naming
 	/// the field.
 	/// </exception>
-	Task<IReadOnlyList<AuditEvent>> QueryAsync(AuditQuery query, CancellationToken cancellationToken);
+	Task<AuditPage> QueryAsync(AuditQuery query, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Gets the count of audit events matching the query criteria.
 	/// </summary>
-	/// <param name="query"> The query parameters (MaxResults and Skip are ignored). </param>
+	/// <param name="query"> The query parameters. <see cref="AuditQuery.MaxResults"/> and
+	/// <see cref="AuditQuery.PageToken"/> are ignored: this counts the whole matching set, not a page
+	/// of it. </param>
 	/// <param name="cancellationToken"> A token to cancel the operation. </param>
 	/// <returns> The number of matching events. </returns>
 	/// <remarks>
@@ -74,6 +76,14 @@ public interface IAuditQuery
 	/// <para>
 	/// A zero means no stored event matched, and carries the same obligation as an empty list from
 	/// <see cref="QueryAsync"/>: an unservable filter throws rather than counting to zero.
+	/// </para>
+	/// <para>
+	/// This count is NOT the length of an enumeration, and the two are expected to differ. A paged
+	/// enumeration is closed at its first page -- it yields what was committed before that page was
+	/// read -- while this counts whatever matches at the moment it is asked. On a trail still being
+	/// written the count is the larger of the two, and that is not a lost record. Do not use this as
+	/// a completeness check over a drained enumeration; the absence of a continuation token is what
+	/// establishes completeness.
 	/// </para>
 	/// </remarks>
 	/// <exception cref="NotSupportedException">

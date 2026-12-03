@@ -4,6 +4,7 @@
 using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Serialization;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -25,9 +26,10 @@ internal static class NamedRabbitMqMessageBusRegistration
 			services.AddSingleton(state);
 		}
 		var name = transport.Name;
-		RegisterLegacy<IConnectionFactory>(services, state, _ => RabbitMQTransportServiceCollectionExtensions.CreateConnectionFactory(transport));
+		RegisterLegacy<IConnectionFactory>(services, state, sp => RabbitMQTransportServiceCollectionExtensions.CreateConnectionFactory(
+			transport, sp.GetService<IConfiguration>()));
 		RegisterLegacy<IConnection>(services, state, sp => RabbitMQTransportServiceCollectionExtensions.ExecuteSync(
-			() => sp.GetRequiredService<IConnectionFactory>().CreateConnectionAsync()));
+			() => RabbitMqFirstConnection.OpenAsync(sp, sp.GetRequiredService<IConnectionFactory>(), name)));
 		RegisterLegacy<IChannel>(services, state, sp => RabbitMQTransportServiceCollectionExtensions.ExecuteSync(
 			() => sp.GetRequiredService<IConnection>().CreateChannelAsync(CreateChannelOptions(sp, name))));
 		services.TryAddKeyedSingleton<NamedRabbitMqChannel>(name, (sp, _) => CreateChannel(sp, services, state, transport));
@@ -62,9 +64,14 @@ internal static class NamedRabbitMqMessageBusRegistration
 		}
 		var createOptions = CreateChannelOptions(provider, transport.Name);
 		var suppliedConnection = GetOverride<IConnection>(provider, services, state, transport.Name);
+		// The factory is built before the retried call, so a refused configuration fails once, as itself.
 		var connection = suppliedConnection ?? RabbitMQTransportServiceCollectionExtensions.ExecuteSync(() =>
-			(GetOverride<IConnectionFactory>(provider, services, state, transport.Name)
-				?? RabbitMQTransportServiceCollectionExtensions.CreateConnectionFactory(transport)).CreateConnectionAsync());
+			RabbitMqFirstConnection.OpenAsync(
+				provider,
+				GetOverride<IConnectionFactory>(provider, services, state, transport.Name)
+					?? RabbitMQTransportServiceCollectionExtensions.CreateConnectionFactory(
+						transport, provider.GetService<IConfiguration>()),
+				transport.Name));
 		try
 		{
 			var channel = RabbitMQTransportServiceCollectionExtensions.ExecuteSync(() => connection.CreateChannelAsync(createOptions));

@@ -160,7 +160,7 @@ public sealed class CoreMessagingPerformanceShould : IDisposable, IAsyncDisposab
 				batchSizes.Add(batch.Count);
 				processingLatencies.Add(batchStopwatch.ElapsedMilliseconds);
 			},
-			_batchLogger,
+			_batchLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options);
 
 		_disposables.Add(processor);
@@ -259,7 +259,7 @@ public sealed class CoreMessagingPerformanceShould : IDisposable, IAsyncDisposab
 			BatchKeySelector = msg => $"batch-{Math.Abs(msg.GetHashCode()) % batchKeysCount}"
 		};
 
-		var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 		_asyncDisposables.Add(middleware);
 
 		var initialMemory = GC.GetTotalMemory(true);
@@ -386,7 +386,7 @@ public sealed class CoreMessagingPerformanceShould : IDisposable, IAsyncDisposab
 		};
 
 		var inbox = new InMemoryInboxStore(Microsoft.Extensions.Options.Options.Create(inboxOptions), _inboxLogger, UntenantedContext.Instance);
-		var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory);
+		var middleware = new UnifiedBatchingMiddleware(Microsoft.Extensions.Options.Options.Create(options), _middlewareLogger, _loggerFactory, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		var endToEndResults = new ConcurrentBag<(string messageId, bool inboxProcessed, bool middlewareProcessed, long totalLatency)>();
 
@@ -406,7 +406,7 @@ public sealed class CoreMessagingPerformanceShould : IDisposable, IAsyncDisposab
 					}
 				}
 			},
-			_batchLogger,
+			_batchLogger, new global::Tests.Shared.Helpers.TestMeterFactory(),
 			batchOptions);
 
 		_disposables.AddRange(new IDisposable[] { inbox, batchProcessor });

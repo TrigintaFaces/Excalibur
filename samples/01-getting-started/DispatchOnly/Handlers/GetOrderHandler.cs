@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
-// SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
+// SPDX-License-Identifier: Apache-2.0
 
 using DispatchMinimal.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace DispatchMinimal.Handlers;
@@ -12,7 +13,7 @@ namespace DispatchMinimal.Handlers;
 /// </summary>
 public sealed class GetOrderHandler(OrderStore store) : IDocumentHandler<GetOrderQuery>
 {
-	public Task HandleAsync(GetOrderQuery document, CancellationToken cancellationToken)
+	public Task HandleAsync(GetOrderQuery document, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Console.WriteLine($"[GetOrderHandler] Looking up order {document.OrderId}...");
 

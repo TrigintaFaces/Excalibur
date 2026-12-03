@@ -10,6 +10,7 @@ using AwsLambdaSample.Handlers;
 using AwsLambdaSample.Messages;
 
 using Excalibur.Dispatch.Configuration;
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 namespace Excalibur.Hosting.Tests.AwsLambda;
@@ -151,7 +152,7 @@ public sealed class AwsLambdaSampleScopedInvocationShould : UnitTestBase
     internal sealed class ScopeWitnessHandler(
         IScopeProbe probe, ScopeConsumer consumer, ScopeObservations state) : IEventHandler<OrderCreatedEvent>
     {
-        public Task HandleAsync(OrderCreatedEvent eventMessage, CancellationToken cancellationToken)
+        public ValueTask HandleAsync(OrderCreatedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
         {
             state.Handlers.Enqueue(new HandlerObservation(eventMessage.OrderId, probe,
                 ReferenceEquals(probe, consumer.Probe), probe.DisposeCalls != 0));
@@ -159,10 +160,10 @@ public sealed class AwsLambdaSampleScopedInvocationShould : UnitTestBase
             if (eventMessage.OrderId == "scope-fault")
             {
                 state.MarkHandlerFault();
-                return Task.FromException(new InvalidOperationException("B07-CONTROLLED-HANDLER-FAULT"));
+                return ValueTask.FromException(new InvalidOperationException("B07-CONTROLLED-HANDLER-FAULT"));
             }
 
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 

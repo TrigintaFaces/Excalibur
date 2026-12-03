@@ -31,10 +31,6 @@ public static class SqlServerPersistenceExtensions
 	/// <returns> The service collection for chaining. </returns>
 	[RequiresUnreferencedCode("Configuration binding for SQL Server persistence may reference types not preserved during trimming. Ensure options types are annotated with DynamicallyAccessedMembers.")]
 	[RequiresDynamicCode("Configuration binding for SQL Server persistence settings requires dynamic code generation for property reflection and value conversion.")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
 	public static IServiceCollection AddSqlServerPersistence(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -228,7 +224,8 @@ public static class SqlServerPersistenceExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<SqlServerPersistenceOptions>, SqlServerPersistenceOptionsValidator>());
 
-		// Register metrics collector
+		// Register metrics collector; its meter comes from the container's meter factory.
+		_ = services.AddMetrics();
 		services.TryAddSingleton<SqlServerPersistenceMetrics>();
 
 		// Register health check

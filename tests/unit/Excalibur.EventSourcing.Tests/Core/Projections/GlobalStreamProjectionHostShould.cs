@@ -77,7 +77,7 @@ public sealed class GlobalStreamProjectionHostShould
 				return Task.FromResult(boundWith);
 			});
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
 			_scopeFactory,
@@ -218,7 +218,7 @@ public sealed class GlobalStreamProjectionHostShould
 	{
 		// Arrange
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
 			_scopeFactory,
@@ -246,7 +246,7 @@ public sealed class GlobalStreamProjectionHostShould
 	{
 #pragma warning restore CA1506
 		// Arrange
-		var storedEvent = new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow);
+		var storedEvent = new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
 		var domainEvent = A.Fake<IDomainEvent>();
 		var applyObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -256,8 +256,8 @@ public sealed class GlobalStreamProjectionHostShould
 			{
 				callCount++;
 				return callCount == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { storedEvent })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { storedEvent }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
@@ -291,19 +291,33 @@ public sealed class GlobalStreamProjectionHostShould
 		A.CallTo(() => _projection.ApplyAsync(domainEvent, A<GlobalStreamTestState>._, A<CancellationToken>._))
 			.MustHaveHappened();
 	}
-
-	// --- T.8 Regression: checkpoint persistence tests ---
-
+	/// <summary>
+	/// SAFETY: a consumer who declares nothing must FOLD FROM THE START, not resume holding empty state.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The host restores its POSITION from the checkpoint store and always constructs a FRESH TState. For
+	/// an accumulator -- which is what the apply contract describes when it calls the parameter &quot;the
+	/// current projection state&quot; -- resuming at position 500 with nothing in hand silently discards
+	/// every event before it. The inversion is what made it a defect: with an IN-MEMORY checkpoint the
+	/// host replays from zero and is accidentally right, so registering a DURABLE store -- which the
+	/// projections documentation recommends -- made this host strictly worse.
+	/// </para>
+	/// <para>
+	/// Resuming is now the opt-in rather than the default, and the default is safe for both readings
+	/// because this framework already requires external handler effects to be idempotent. Its partner is
+	/// <see cref="RestoreCheckpointOnStartup" />, which declares ProcessLocalScratch and must still
+	/// resume -- without that arm this one is satisfied by a host that ignores checkpoints entirely.
+	/// </para>
+	/// </remarks>
 	[Fact]
-	[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling", Justification = "Test method requires complex DI setup")]
-	public async Task RestoreCheckpointOnStartup()
+	public async Task FoldFromTheStartWhenTheStateShapeWasNeverDeclared()
 	{
-		// Arrange - T.8 regression: host must resume from persisted checkpoint, not position 0
 		const long savedPosition = 42L;
 		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<long?>(savedPosition));
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>()));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
 
 		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
 			_scopeFactory,
@@ -311,6 +325,120 @@ public sealed class GlobalStreamProjectionHostShould
 			Microsoft.Extensions.Options.Options.Create(new GlobalStreamProjectionOptions
 			{
 				IdlePollingInterval = TimeSpan.FromMilliseconds(10),
+
+				// Deliberately NOT declaring StateDurability -- this arm is about the default.
+			}),
+			NullLogger<GlobalStreamProjectionHost<GlobalStreamTestState>>.Instance,
+			_serviceProvider);
+
+		using var cts = new CancellationTokenSource();
+
+		await host.StartAsync(cts.Token);
+		await global::Tests.Shared.Infrastructure.WaitHelpers.WaitUntilAsync(
+			() => Fake.GetCalls(_globalStreamQuery).Any(c => c.Method.Name == "ReadAllAsync"),
+			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(
+				A<GlobalStreamPosition>.That.Matches(p => p.Position >= savedPosition),
+				A<int>._,
+				A<CancellationToken>._))
+			.MustNotHaveHappened();
+	}
+
+
+	// --- The state-durability declaration: the third enum member its siblings' arms did not cover ---
+
+	/// <summary>
+	/// SAFETY: the EXPLICIT rebuild declaration also ignores a stored checkpoint.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This is the third member of the enum and it was the only one unarmed.</b> Its two siblings
+	/// already had arms: <see cref="FoldFromTheStartWhenTheStateShapeWasNeverDeclared" /> covers the
+	/// undeclared default, and <see cref="RestoreCheckpointOnStartup" /> covers <c>ProcessLocalScratch</c>
+	/// resuming. Together the three bind every declaration a consumer can make.
+	/// </para>
+	/// <para>
+	/// Worth having separately from the default: a consumer who read the option and chose the explicit
+	/// value is relying on a stated guarantee rather than on an absence, and nothing asserted that the two
+	/// values stay equivalent. They share a code path today and could diverge.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	[System.Diagnostics.CodeAnalysis.SuppressMessage(
+		"Maintainability", "CA1506:Avoid excessive class coupling", Justification = "Test requires fakes")]
+	public async Task RebuildFromZeroWhenTheConsumerDeclaredRebuild()
+	{
+		const long savedPosition = 42L;
+		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult<long?>(savedPosition));
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
+
+		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
+			_scopeFactory,
+			_eventSerializer,
+			Microsoft.Extensions.Options.Options.Create(new GlobalStreamProjectionOptions
+			{
+				IdlePollingInterval = TimeSpan.FromMilliseconds(10),
+				StateDurability = GlobalStreamProjectionStateDurability.RebuiltFromStartOnEveryRun,
+			}),
+			NullLogger<GlobalStreamProjectionHost<GlobalStreamTestState>>.Instance,
+			_serviceProvider);
+
+		using var cts = new CancellationTokenSource();
+		await host.StartAsync(cts.Token);
+
+		// Poll the condition this arm asserts on, never a fixed sleep -- the sibling arm's own comment
+		// records that waiting on a DIFFERENT call than the one asserted produced an intermittent failure.
+		await global::Tests.Shared.Infrastructure.WaitHelpers.WaitUntilAsync(
+			() => Fake.GetCalls(_globalStreamQuery).Any(c => c.Method.Name == "ReadAllAsync"),
+			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		// LIVENESS inside the safety arm: the host must have actually READ the stream. A host that never
+		// started would satisfy a "did not resume" assertion trivially.
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(
+				A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
+			.MustHaveHappened();
+
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(
+				A<GlobalStreamPosition>.That.Matches(p => p.Position >= savedPosition),
+				A<int>._,
+				A<CancellationToken>._))
+			.MustNotHaveHappened();
+	}
+
+	// --- T.8 Regression: checkpoint persistence tests ---
+
+	[Fact]
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:Avoid excessive class coupling", Justification = "Test method requires complex DI setup")]
+	public async Task RestoreCheckpointOnStartup()
+	{
+		// RESUMING IS NOW THE OPT-IN, so this arm declares the reading under which it is correct.
+		//
+		// It used to pass with no declaration at all, and that is exactly the defect it was silently
+		// pinning: the host restored a POSITION while handing the projection a FRESH state object, so for
+		// an accumulator every event before the resume point vanished. Resuming is right only when the
+		// durable effect already happened inside the apply method and the state is per-run scratch, which
+		// is what ProcessLocalScratch declares.
+		const long savedPosition = 42L;
+		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
+			.Returns(Task.FromResult<long?>(savedPosition));
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>()));
+
+		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
+			_scopeFactory,
+			_eventSerializer,
+			Microsoft.Extensions.Options.Options.Create(new GlobalStreamProjectionOptions
+			{
+				IdlePollingInterval = TimeSpan.FromMilliseconds(10),
+				StateDurability = GlobalStreamProjectionStateDurability.ProcessLocalScratch,
 			}),
 			NullLogger<GlobalStreamProjectionHost<GlobalStreamTestState>>.Instance,
 			_serviceProvider);
@@ -320,8 +448,12 @@ public sealed class GlobalStreamProjectionHostShould
 		// Act
 		await host.StartAsync(cts.Token);
 		// Wait for at least one poll cycle (poll the real condition, not a fixed sleep)
+		// WAIT FOR THE SIGNAL THIS ARM ACTUALLY ASSERTS ON. It previously waited for GetCheckpointAsync and
+		// then asserted about ReadAllAsync -- two different calls -- so the assertion could run before the
+		// first read happened. That is a race, and it surfaced as an intermittent failure the moment a
+		// sibling arm changed the timing. Poll the real condition.
 		await global::Tests.Shared.Infrastructure.WaitHelpers.WaitUntilAsync(
-			() => Fake.GetCalls(_checkpointStore).Any(c => c.Method.Name == "GetCheckpointAsync"),
+			() => Fake.GetCalls(_globalStreamQuery).Any(c => c.Method.Name == "ReadAllAsync"),
 			global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
 		await cts.CancelAsync().ConfigureAwait(false);
 		await host.StopAsync(CancellationToken.None);
@@ -347,7 +479,7 @@ public sealed class GlobalStreamProjectionHostShould
 		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<long?>(null));
 
-		var storedEvent = new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow);
+		var storedEvent = new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
 		var domainEvent = A.Fake<IDomainEvent>();
 		var checkpointStored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -357,8 +489,8 @@ public sealed class GlobalStreamProjectionHostShould
 			{
 				callCount++;
 				return callCount == 1
-					? new ValueTask<IReadOnlyList<StoredEvent>>(new[] { storedEvent })
-					: new ValueTask<IReadOnlyList<StoredEvent>>(Array.Empty<StoredEvent>());
+					? new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { storedEvent }).AtTheirPositions())
+					: new ValueTask<IReadOnlyList<PositionedEvent>>(Array.Empty<PositionedEvent>());
 			});
 
 		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
@@ -409,14 +541,14 @@ public sealed class GlobalStreamProjectionHostShould
 #pragma warning restore CA1506
 		// Arrange — a single poison event whose ApplyAsync fails (apply failure). CheckpointInterval=1 so
 		// a (buggy) skip-and-advance would persist a checkpoint immediately — making the lock non-vacuous.
-		var poison = new StoredEvent("evt-poison", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow);
+		var poison = new StoredEvent("evt-poison", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 0, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
 		var domainEvent = A.Fake<IDomainEvent>();
 		var applyAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		A.CallTo(() => _checkpointStore.GetCheckpointAsync(A<string>._, A<string>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<long?>(null));
 		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
-			.Returns(new ValueTask<IReadOnlyList<StoredEvent>>(new[] { poison }));
+			.Returns(new ValueTask<IReadOnlyList<PositionedEvent>>((new[] { poison }).AtTheirPositions()));
 		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
 		A.CallTo(() => _eventSerializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(domainEvent);
 		A.CallTo(() => _projection.ApplyAsync(domainEvent, A<GlobalStreamTestState>._, A<CancellationToken>._))
@@ -450,6 +582,60 @@ public sealed class GlobalStreamProjectionHostShould
 		// Assert — the checkpoint must NEVER be persisted past the unapplied poison event.
 		A.CallTo(() => _checkpointStore.AdvanceCheckpointAsync(A<string>._, A<string>._, A<Guid>._, A<long?>._, A<long>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
+	}
+
+	[Fact]
+#pragma warning disable CA1506 // Test requires multiple fakes
+	public async Task RetryAProjectionWhoseOwnTimeoutCancelledTheApplyInsteadOfStopping()
+	{
+#pragma warning restore CA1506
+		// A projection's HTTP call timing out throws TaskCanceledException carrying the CLIENT's cancelled token,
+		// while the host is not stopping. That is a failed apply to retry, not a shutdown: read as a shutdown it
+		// ended the polling loop for good while the application still reported healthy.
+		var stored = new StoredEvent("evt-1", "agg-1", "TestAggregate", "TestEvent", "data"u8.ToArray(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 };
+		var domainEvent = A.Fake<IDomainEvent>();
+		var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var attempts = 0;
+
+		A.CallTo(() => _globalStreamQuery.ReadAllAsync(A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
+			.ReturnsLazily((GlobalStreamPosition from, int _, CancellationToken _) =>
+				new ValueTask<IReadOnlyList<PositionedEvent>>((from.Position == 0 ? new[] { stored } : []).AtTheirPositions()));
+		A.CallTo(() => _eventSerializer.ResolveType("TestEvent")).Returns(typeof(IDomainEvent));
+		A.CallTo(() => _eventSerializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(domainEvent);
+		A.CallTo(() => _projection.ApplyAsync(domainEvent, A<GlobalStreamTestState>._, A<CancellationToken>._))
+			.ReturnsLazily((_) =>
+			{
+				if (Interlocked.Increment(ref attempts) == 1)
+				{
+					using var clientTimeout = new CancellationTokenSource();
+					clientTimeout.Cancel();
+					return Task.FromException(new TaskCanceledException("The request timed out.", null, clientTimeout.Token));
+				}
+
+				retried.TrySetResult();
+				return Task.CompletedTask;
+			});
+
+		var host = new GlobalStreamProjectionHost<GlobalStreamTestState>(
+			_scopeFactory,
+			_eventSerializer,
+			Microsoft.Extensions.Options.Options.Create(new GlobalStreamProjectionOptions
+			{
+				IdlePollingInterval = TimeSpan.FromMilliseconds(10),
+				CheckpointInterval = 1,
+			}),
+			NullLogger<GlobalStreamProjectionHost<GlobalStreamTestState>>.Instance,
+			_serviceProvider);
+
+		using var cts = new CancellationTokenSource();
+		await host.StartAsync(cts.Token);
+		await AwaitApplyObservedAsync(retried.Task);
+		await cts.CancelAsync().ConfigureAwait(false);
+		await host.StopAsync(CancellationToken.None);
+
+		// LIVENESS: the retried apply landed and the checkpoint advanced over it.
+		A.CallTo(() => _checkpointStore.AdvanceCheckpointAsync(A<string>._, A<string>._, A<Guid>._, A<long?>._, 1, A<CancellationToken>._))
+			.MustHaveHappened();
 	}
 
 	private static Task AwaitApplyObservedAsync(Task signal)

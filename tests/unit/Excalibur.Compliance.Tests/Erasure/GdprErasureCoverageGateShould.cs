@@ -199,6 +199,10 @@ public sealed class GdprErasureCoverageGateShould
         _ = services.AddGdprErasure(o =>
         {
             o.Retention.SigningKey = new byte[32];
+
+            // Zero grace: these arms file and execute at once, and the executor refuses a request that is not due.
+            o.MinimumGracePeriod = TimeSpan.Zero;
+            o.DefaultGracePeriod = TimeSpan.Zero;
             configure(o);
         });
 

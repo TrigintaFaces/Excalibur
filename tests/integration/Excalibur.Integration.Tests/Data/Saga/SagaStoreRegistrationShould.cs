@@ -4,7 +4,6 @@
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.DependencyInjection;
 using Excalibur.Saga.Orchestration;
-using Excalibur.Saga.Postgres.DependencyInjection;
 
 using Microsoft.Extensions.DependencyInjection;
 

@@ -87,23 +87,43 @@ public sealed class ConsulLeaderElectionOptionsValidatorShould
 		Should.Throw<ArgumentNullException>(() => _sut.Validate(null, null!));
 	}
 
-	[Fact]
-	public void SucceedWithMinimalLockDelay()
+	// A lock delay shorter than RenewInterval + GracePeriod lets a new leader acquire while the invalidated
+	// holder may still believe it leads, for up to R + G - LockDelay: it looks like protection and is not.
+	[Theory]
+	[InlineData(1)]
+	[InlineData(4999)]
+	public void FailWhenLockDelayIsPositiveButShorterThanRenewPlusGrace(int lockDelayMs)
 	{
-		// Arrange
 		var options = new ConsulLeaderElectionOptions
 		{
-			LockDelay = TimeSpan.FromMilliseconds(1),
+			LockDelay = TimeSpan.FromMilliseconds(lockDelayMs),
 			SessionTTL = TimeSpan.FromSeconds(10),
 			RenewInterval = TimeSpan.FromSeconds(2),
 			GracePeriod = TimeSpan.FromSeconds(3),
 		};
 
-		// Act
 		var result = _sut.Validate(null, options);
 
-		// Assert
-		result.Succeeded.ShouldBeTrue();
+		result.Failed.ShouldBeTrue();
+		result.FailureMessage.ShouldContain("LockDelay");
+		result.FailureMessage.ShouldContain("RenewInterval + GracePeriod");
+	}
+
+	// Liveness partners: exactly R + G covers the window, and zero is Consul's explicit "no lock delay".
+	[Theory]
+	[InlineData(5000)]
+	[InlineData(0)]
+	public void SucceedWhenLockDelayCoversRenewPlusGraceOrIsDisabled(int lockDelayMs)
+	{
+		var options = new ConsulLeaderElectionOptions
+		{
+			LockDelay = TimeSpan.FromMilliseconds(lockDelayMs),
+			SessionTTL = TimeSpan.FromSeconds(10),
+			RenewInterval = TimeSpan.FromSeconds(2),
+			GracePeriod = TimeSpan.FromSeconds(3),
+		};
+
+		_sut.Validate(null, options).Succeeded.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -129,7 +149,7 @@ public sealed class ConsulLeaderElectionOptionsValidatorShould
 		// Arrange
 		var options = new ConsulLeaderElectionOptions
 		{
-			LockDelay = TimeSpan.FromSeconds(5),
+			LockDelay = TimeSpan.FromSeconds(12),
 			SessionTTL = TimeSpan.FromSeconds(30),
 		};
 

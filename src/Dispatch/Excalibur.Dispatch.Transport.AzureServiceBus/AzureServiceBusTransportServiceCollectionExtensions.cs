@@ -7,6 +7,7 @@ using System.Diagnostics.Metrics;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
 
+using Excalibur.Dispatch.CloudEvents;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Transport.Azure;
@@ -15,6 +16,7 @@ using Excalibur.Dispatch.Transport.AzureServiceBus.Internal;
 using Excalibur.Dispatch.Transport.Builders;
 using Excalibur.Dispatch.Transport.Diagnostics;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -224,7 +226,17 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 			var options = sp.GetRequiredService<IOptionsMonitor<AzureServiceBusOptions>>().Get(transportOptions.Name);
 			var logger = sp.GetRequiredService<ILogger<AzureServiceBusMessageBus>>();
 
-			return new AzureServiceBusMessageBus(client, serializer, options, logger);
+			// The SDK sender stays behind ServiceBusSenderAdapter, the one place in the sender path that
+			// touches the live SDK type, so the bus itself is substitutable at the seam.
+			var sender = new ServiceBusSenderAdapter(
+				client.CreateSender(options.Sender.DefaultEntityName ?? string.Empty));
+
+			// Both are present only when CloudEvents was registered for this transport; the bus then publishes
+			// the encoder's CloudEvent in place of its default envelope.
+			return new AzureServiceBusMessageBus(
+				sender, serializer, options, logger,
+				sp.GetService<IEnvelopeCloudEventBridge>(),
+				sp.GetService<ICloudEventEncoder<ServiceBusMessage>>());
 		});
 		_ = services.AddRemoteMessageBus(name, sp => sp.GetRequiredKeyedService<AzureServiceBusMessageBus>(name));
 
@@ -253,7 +265,34 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 				options.Name = name;
 				configure(new AzureServiceBusTransportBuilder(options));
 			})
+			// PostConfigure, not Configure: Configure delegates run in registration order, so a consumer who
+			// set ConnectionStringName in their own Configure after this call would have it read before it
+			// was written. PostConfigure runs after every Configure for these options, whoever registered
+			// them. IConfiguration arrives as a dependency rather than being resolved inside, which keeps
+			// this off any reflective binding path.
+			.PostConfigure<IServiceProvider>(ResolveConnectionStringFromConnectionName)
 			.ValidateOnStart();
+
+		static void ResolveConnectionStringFromConnectionName(
+			AzureServiceBusOptions options, IServiceProvider serviceProvider)
+		{
+			if (string.IsNullOrWhiteSpace(options.ConnectionStringName))
+			{
+				return;
+			}
+
+			// IServiceProvider rather than IConfiguration: PostConfigure<TDep> resolves with
+			// GetRequiredService, so depending on IConfiguration would make it mandatory for every consumer
+			// of this transport, bare ServiceCollection included. It is only needed when a name was set.
+			var configuration = serviceProvider.GetService<IConfiguration>()
+				?? throw new InvalidOperationException(
+					"The Azure Service Bus transport sets ConnectionStringName to "
+					+ $"'{options.ConnectionStringName}', but no IConfiguration is registered to resolve it "
+					+ "from. Register configuration, or set ConnectionString directly.");
+
+			options.ConnectionString = TransportConnectionString.Require(
+				configuration, options.ConnectionStringName, "Azure Service Bus");
+		}
 
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<AzureServiceBusOptions>, AzureServiceBusOptionsValidator>());
@@ -277,6 +316,9 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 	{
 		// Create adapter options from transport options
 		var adapterOptions = new AzureServiceBusTransportAdapterOptions { Name = name };
+
+		_ = services.AddMetrics();
+		TransportMeter.TryAddTo(services);
 
 		// Register the transport adapter in DI for direct injection
 		_ = services.AddSingleton(sp =>
@@ -332,15 +374,15 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 			?? transportOptions.Sender.DefaultEntityName
 			?? name;
 
-		services.TryAddKeyedSingleton<ITransportSender>(name, (sp, _) =>
+		services.TryAddKeyedProtectedSender(name, (sp, _) =>
 		{
 			var client = sp.GetRequiredKeyedService<ServiceBusClient>(name);
 			var sender = client.CreateSender(senderEntityName);
 			var logger = sp.GetRequiredService<ILogger<ServiceBusTransportSender>>();
-			return new ServiceBusTransportSender(sender, senderEntityName, logger);
+			return new ServiceBusTransportSender(sender, senderEntityName, logger).WithCloudEventEncoding();
 		});
 
-		services.TryAddKeyedSingleton<ITransportReceiver>(name, (sp, _) =>
+		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var logger = sp.GetRequiredService<ILogger<ServiceBusTransportReceiver>>();
 
@@ -398,6 +440,7 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 		string name,
 		AzureServiceBusOptions transportOptions)
 	{
+		_ = services.AddMetrics();
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
 			var client = sp.GetRequiredKeyedService<ServiceBusClient>(name);
@@ -410,11 +453,10 @@ public static class AzureServiceBusTransportServiceCollectionExtensions
 			var logger = sp.GetRequiredService<ILogger<ServiceBusTransportSubscriber>>();
 			var nativeSubscriber = new ServiceBusTransportSubscriber(processor, entityName, logger, transportOptions.Processor.MaxPayloadBytes);
 
-			var meterFactory = sp.GetService<IMeterFactory>();
-			var meter = meterFactory?.Create(TransportTelemetryConstants.MeterName(name)) ?? new Meter(TransportTelemetryConstants.MeterName(name));
+			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
 			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
 
-			return new TransportSubscriberBuilder(nativeSubscriber)
+			return new TransportSubscriberBuilder(nativeSubscriber.WithCloudEventDecoding(CloudEventBinding.Amqp10))
 				.UseTelemetry(name, meter, activitySource)
 				.Build();
 		});

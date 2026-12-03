@@ -12,7 +12,7 @@ namespace Excalibur.Dispatch.Tests.Resilience;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The Polly-backed adapter is the default implementation once a host calls AddDispatchResilience,
+/// The Polly-backed adapter is the default implementation once a host calls AddPollyResilienceAdapters,
 /// and its RecordSuccess/RecordFailure members mutate a private counter that its own strategy never
 /// reads. A caller reporting outcomes that way had a breaker that could not open however badly the
 /// backend behaved, while reporting Closed forever.

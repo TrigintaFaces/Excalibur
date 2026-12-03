@@ -89,9 +89,14 @@ public static class TenantScopedKey
 	/// <param name="tenantId">The owning tenant's term.</param>
 	/// <param name="id">The record identifier within that tenant.</param>
 	/// <returns>A key no other tenant can produce for any record identifier.</returns>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="tenantId"/> is <see langword="null"/> or empty, or carries leading or trailing
+	/// whitespace. A padded term is refused rather than trimmed: trimming would compose another tenant's key.
+	/// </exception>
 	public static string Compose(string tenantId, string id)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(tenantId);
+		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
 		ArgumentNullException.ThrowIfNull(id);
 
 		return Prefix + SegmentedKey.Compose(tenantId, id);
@@ -103,9 +108,14 @@ public static class TenantScopedKey
 	/// <param name="tenantId">The owning tenant's term.</param>
 	/// <param name="segments">The remaining terms, in order.</param>
 	/// <returns>A key no other tenant, and no other term sequence, can produce.</returns>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="tenantId"/> is <see langword="null"/> or empty, or carries leading or trailing
+	/// whitespace. A padded term is refused rather than trimmed: trimming would compose another tenant's key.
+	/// </exception>
 	public static string Compose(string tenantId, params string[] segments)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(tenantId);
+		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
 		ArgumentNullException.ThrowIfNull(segments);
 
 		return Prefix + SegmentedKey.Compose(segments.Prepend(tenantId).ToArray());

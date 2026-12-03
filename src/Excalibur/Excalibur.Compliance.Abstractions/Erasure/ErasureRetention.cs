@@ -34,11 +34,13 @@ namespace Excalibur.Compliance;
 /// boundary to use, and would force destroying retained data or keeping erased data with no third option.
 /// </para>
 /// <para>
-/// <b>What that means for the other people named in the record, and why the certificate must say it.</b>
-/// A data subject who appears in a retained aggregate is not erased from it. They are entitled to be told
-/// that their personal data lawfully persists there and on what basis, so this declaration's basis,
+/// <b>What that means for the other people named in the record, and what the erasure record says.</b>
+/// A data subject who appears in a retained aggregate is not erased from it. This declaration's basis,
 /// justification and period are carried onto the erasure record for every such subject — not only for
-/// whoever the obligation was written with in mind.
+/// whoever the obligation was written with in mind. The record does not go further than that: it carries
+/// no statement, in its own words, that the requesting subject's own personal data is what persists in the
+/// retained type, and the justification is written about the record rather than about the person. If you
+/// owe a data subject that statement, compose it from the basis, period and aggregate type on the record.
 /// </para>
 /// <para>
 /// <b>What this asks of you in return.</b> The retained aggregate must carry its own copy of whatever it

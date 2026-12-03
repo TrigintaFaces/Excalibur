@@ -75,10 +75,6 @@ public static class PartitionedOutboxBuilderExtensions
 	/// <param name="builder">The outbox builder.</param>
 	/// <param name="configuration">The configuration section to bind <see cref="OutboxPartitionOptions"/> from.</param>
 	/// <returns>The builder for fluent chaining.</returns>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IOutboxBuilder UsePartitionedProcessing(
 		this IOutboxBuilder builder,
 		IConfiguration configuration)

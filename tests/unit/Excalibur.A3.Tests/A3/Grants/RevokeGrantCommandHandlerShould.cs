@@ -59,7 +59,7 @@ public sealed class RevokeGrantCommandHandlerShould
 
 		// Act & Assert
 		await Should.ThrowAsync<InvalidOperationException>(
-			() => sut.HandleAsync(command, CancellationToken.None));
+			() => sut.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -72,7 +72,7 @@ public sealed class RevokeGrantCommandHandlerShould
 
 		// Act & Assert
 		await Should.ThrowAsync<NotAuthorizedException>(
-			() => sut.HandleAsync(command, CancellationToken.None));
+			() => sut.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None).AsTask());
 	}
 
 	[Fact]
@@ -86,7 +86,7 @@ public sealed class RevokeGrantCommandHandlerShould
 			.Returns((GrantAggregate?)null);
 
 		// Act
-		var result = await sut.HandleAsync(command, CancellationToken.None);
+		var result = await sut.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.Result.ShouldBeFalse();
@@ -105,7 +105,7 @@ public sealed class RevokeGrantCommandHandlerShould
 			.Returns(existingGrant);
 
 		// Act
-		var result = await sut.HandleAsync(command, CancellationToken.None);
+		var result = await sut.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.Result.ShouldBeTrue();
@@ -136,7 +136,7 @@ public sealed class RevokeGrantCommandHandlerShould
 			.Returns(existingGrant);
 
 		// Act
-		var result = await sut.HandleAsync(command, CancellationToken.None);
+		var result = await sut.HandleAsync(command, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// Assert
 		result.Result.ShouldBeTrue();

@@ -45,9 +45,10 @@ services.AddDispatch(builder => builder.UseOutbox());
 is the call to reach for. If you want only the stage, `pipeline.Use<OutboxStagingMiddleware>()` does
 that and nothing else.
 
-**You will not lose a write silently.** A handler that writes to the outbox on a pipeline with no
-staging stage throws at dispatch, and the message names both halves — the `IOutboxStore` registration
-and the stage.
+**You will not lose a write silently.** If an outbox store is registered and a handler takes
+`IOutboxWriter` in its constructor, but no pipeline seats the staging stage, the host refuses to start
+and names the handler. A write the startup check cannot see throws at dispatch, and the message names
+both halves — the `IOutboxStore` registration and the stage.
 
 ## Restoring the previous behaviour
 

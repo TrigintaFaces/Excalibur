@@ -21,11 +21,11 @@ namespace Excalibur.Dispatch.Transport;
 /// </para>
 /// <code>
 /// // Without typed timers - BAD: must filter manually
-/// public class CleanupHandler : IMessageHandler&lt;CronTimerTriggerMessage&gt;
+/// public class CleanupHandler : IEventHandler&lt;CronTimerTriggerMessage&gt;
 /// {
-///     public Task HandleAsync(CronTimerTriggerMessage message, ...)
+///     public ValueTask HandleAsync(CronTimerTriggerMessage message, IMessageContext context, CancellationToken ct)
 ///     {
-///         if (message.TimerName != "cleanup") return Task.CompletedTask; // Ugly!
+///         if (message.TimerName != "cleanup") return ValueTask.CompletedTask; // Ugly!
 ///         // actual work...
 ///     }
 /// }
@@ -37,9 +37,9 @@ namespace Excalibur.Dispatch.Transport;
 /// // With typed timers - GOOD: automatic routing
 /// public struct CleanupTimer : ICronTimerMarker { }
 ///
-/// public class CleanupHandler : IMessageHandler&lt;CronTimerTriggerMessage&lt;CleanupTimer&gt;&gt;
+/// public class CleanupHandler : IEventHandler&lt;CronTimerTriggerMessage&lt;CleanupTimer&gt;&gt;
 /// {
-///     public Task HandleAsync(CronTimerTriggerMessage&lt;CleanupTimer&gt; message, ...)
+///     public ValueTask HandleAsync(CronTimerTriggerMessage&lt;CleanupTimer&gt; message, IMessageContext context, CancellationToken ct)
 ///     {
 ///         // This handler ONLY receives CleanupTimer events - no filtering needed!
 ///     }
@@ -59,9 +59,9 @@ namespace Excalibur.Dispatch.Transport;
 /// services.AddCronTimerTransport&lt;HealthCheckTimer&gt;("*/30 * * * * *"); // Every 30 seconds
 ///
 /// // 3. Create handlers for each timer type
-/// public class CleanupHandler : IMessageHandler&lt;CronTimerTriggerMessage&lt;CleanupTimer&gt;&gt;
+/// public class CleanupHandler : IEventHandler&lt;CronTimerTriggerMessage&lt;CleanupTimer&gt;&gt;
 /// {
-///     public Task HandleAsync(CronTimerTriggerMessage&lt;CleanupTimer&gt; message, ...) { }
+///     public ValueTask HandleAsync(CronTimerTriggerMessage&lt;CleanupTimer&gt; message, IMessageContext context, CancellationToken ct) { }
 /// }
 /// </code>
 /// </example>

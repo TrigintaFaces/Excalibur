@@ -202,10 +202,10 @@ public sealed class LoadTestCommandHandler : IActionHandler<LoadTestCommand>
 	public static void ResetCount() => Interlocked.Exchange(ref _handledCount, 0);
 
 	/// <inheritdoc />
-	public Task HandleAsync(LoadTestCommand action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(LoadTestCommand action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = Interlocked.Increment(ref _handledCount);
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -255,7 +255,7 @@ public sealed class CdcTestEventHandler : IActionHandler<CdcTestEvent>
 	}
 
 	/// <inheritdoc />
-	public Task HandleAsync(CdcTestEvent action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(CdcTestEvent action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = Interlocked.Increment(ref _handledCount);
 
@@ -268,6 +268,6 @@ public sealed class CdcTestEventHandler : IActionHandler<CdcTestEvent>
 
 		_ = Interlocked.Exchange(ref _lastSequence, action.SequenceNumber);
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

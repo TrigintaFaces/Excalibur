@@ -54,26 +54,26 @@ public sealed record StoredEvent(
 	public string? TenantId { get; init; }
 
 	/// <summary>
-	/// Gets the global stream position: the store-wide, monotonically increasing append ordinal of
-	/// this event across all aggregates. Used by global-stream consumers to order and checkpoint in
-	/// global append order.
+	/// Gets the global stream position: the store-wide append ordinal of this event across all
+	/// aggregates, or <see langword="null"/> when the store does not allocate one.
 	/// </summary>
 	/// <value>
 	/// <para>
-	/// The 1-based global ordinal, or <c>0</c> when the provider does not assign one. Distinct from
-	/// <see cref="Version"/>, which is the per-aggregate version.
+	/// The 1-based position the store allocated for this event, or <see langword="null"/>. Distinct from
+	/// <see cref="Version"/>, which is the per-aggregate version. A store never reports <c>0</c> here:
+	/// <c>0</c> is the global-stream cursor meaning "nothing delivered yet", not a position.
 	/// </para>
 	/// <para>
-	/// <b>Not every provider assigns a global position.</b> The relational providers (SQL Server,
-	/// PostgreSQL, Oracle, SQLite) and the in-memory provider allocate it from a position counter inside
-	/// the appending transaction, so their committed positions are always a contiguous prefix with no
-	/// holes. The document and key-value providers do not: they report no position for an append and
-	/// leave this value at <c>0</c>, so a global-stream ordering over them is not available and must not
-	/// be inferred from this property. Check the position reported by the append rather than assuming
-	/// one was assigned.
+	/// <b>A value is reported only where it was measured, and it is the same on every path.</b> The
+	/// relational providers (SQL Server, PostgreSQL, Oracle, SQLite) and the in-memory provider allocate
+	/// positions inside the appending transaction and return the allocated value on every read. The
+	/// document and key-value providers (Cosmos DB, DynamoDB, Firestore, MongoDB, Redis) allocate none;
+	/// they leave this <see langword="null"/> and report no position from an append. Consumers that order or
+	/// checkpoint by global position read the global stream, whose items carry a position that is never
+	/// absent.
 	/// </para>
 	/// </value>
-	public long GlobalPosition { get; init; }
+	public long? GlobalPosition { get; init; }
 
 	/// <summary>
 /// Gets the recorded time this event's payload was moved to cold storage, or <see langword="null"/>

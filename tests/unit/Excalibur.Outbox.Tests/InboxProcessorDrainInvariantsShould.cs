@@ -404,7 +404,7 @@ public sealed class InboxProcessorDrainInvariantsShould
 			{
 				_ = A.CallTo(() => dispatcher.DispatchAsync(
 						A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-					.Returns(Task.FromResult<IMessageResult>(MessageResult.Success()));
+					.Returns(new ValueTask<IMessageResult>(MessageResult.Success()));
 			}
 
 			var services = new ServiceCollection();
@@ -441,7 +441,7 @@ public sealed class InboxProcessorDrainInvariantsShould
 			var processor = new InboxProcessor(
 				CreateOptions(parallelProcessingDegree),
 				store,
-				provider,
+				MeteredServiceProvider.With(provider),
 				new DispatchJsonSerializer(),
 				NullLogger<InboxProcessor>.Instance,
 				circuitBreakerRegistry: circuitBreaker is null

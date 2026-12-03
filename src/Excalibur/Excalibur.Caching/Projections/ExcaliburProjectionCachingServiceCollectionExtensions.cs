@@ -20,6 +20,7 @@ internal static class ExcaliburProjectionCachingServiceCollectionExtensions
 	/// <returns>The service collection for chaining.</returns>
 	internal static IServiceCollection AddExcaliburProjectionCaching(this IServiceCollection services)
 	{
+		_ = services.AddMetrics();
 		services.TryAddSingleton<IProjectionCacheInvalidator, ProjectionCacheInvalidator>();
 		return services;
 	}

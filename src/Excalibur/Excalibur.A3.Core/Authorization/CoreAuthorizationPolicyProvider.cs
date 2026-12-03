@@ -23,7 +23,10 @@ namespace Excalibur.A3.Authorization;
 /// </remarks>
 /// <param name="activityGroups"> A collection of activity groups. </param>
 /// <param name="userGrants"> A collection of grants for authorization purposes. </param>
-/// <param name="currentUser"> The current authenticated user token. </param>
+/// <param name="currentUser">
+/// The current authenticated user token. Optional: a host that manages grants and never evaluates them has no
+/// caller, and acquiring a policy there fails, naming what to register.
+/// </param>
 /// <param name="tenantContext">
 /// The ambient tenant context. Required: this store partitions rows by tenant, and it resolves that
 /// partition from here, so there is no state in which the partition is undecided. A single-tenant host
@@ -33,8 +36,8 @@ namespace Excalibur.A3.Authorization;
 internal sealed class CoreAuthorizationPolicyProvider(
 	ActivityGroups activityGroups,
 	UserGrants userGrants,
-	IAuthenticationToken currentUser,
 	ITenantContext tenantContext,
+	IAuthenticationToken? currentUser = null,
 	TimeProvider? timeProvider = null
 ) : IAuthorizationPolicyProvider
 {
@@ -52,9 +55,14 @@ internal sealed class CoreAuthorizationPolicyProvider(
 	/// </remarks>
 	public async Task<IAuthorizationPolicy> GetPolicyAsync()
 	{
-		if (currentUser.UserId is null)
+		if (currentUser?.UserId is null)
 		{
-			throw new InvalidOperationException("User ID is required for authorization policy.");
+			throw new InvalidOperationException(currentUser is null
+				? "User ID is required for authorization policy, and nothing identifies the caller: no "
+					+ "IAuthenticationToken is registered. In an ASP.NET Core application call "
+					+ "AddHttpGrantAuthorization() from the Excalibur.A3.AspNetCore package; otherwise register "
+					+ "your own IAuthenticationToken as a scoped service."
+				: "User ID is required for authorization policy.");
 		}
 
 		if (string.IsNullOrEmpty(tenantContext.TenantId))

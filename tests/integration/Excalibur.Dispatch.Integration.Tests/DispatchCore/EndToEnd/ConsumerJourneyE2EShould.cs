@@ -48,6 +48,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 
 		// Wire up Dispatch with outbox middleware
 		_ = services.AddDispatch();
+		_ = services.AddMessageContextAccessor();
 
 		// Add InMemory outbox store
 		_ = services.AddInMemoryOutboxStore();
@@ -206,7 +207,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 
 		// Act & Assert -- handler exceptions propagate to caller (Sprint 759 fix)
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
-			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None));
+			() => _dispatcher.DispatchAsync(command, context, CancellationToken.None).AsTask());
 		ex.Message.ShouldBe("Intentional test failure");
 	}
 
@@ -228,7 +229,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 		var tasks = commands.Select(cmd =>
 		{
 			var context = _contextFactory.CreateContext();
-			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None);
+			return _dispatcher.DispatchAsync(cmd, context, CancellationToken.None).AsTask();
 		});
 		var results = await Task.WhenAll(tasks);
 
@@ -361,7 +362,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 			s_lastCorrelationId = null;
 		}
 
-		public async Task HandleAsync(CreateOrderCommand action, CancellationToken cancellationToken)
+		public async ValueTask HandleAsync(CreateOrderCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			// Track invocation
 			s_invokedOrderIds.Add(action.OrderId);
@@ -397,7 +398,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 
 	public sealed class FailingHandler : IActionHandler<FailingCommand>
 	{
-		public Task HandleAsync(FailingCommand action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FailingCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			throw new InvalidOperationException(action.Reason);
 		}

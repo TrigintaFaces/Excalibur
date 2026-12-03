@@ -115,7 +115,7 @@ public sealed class ServerlessColdStartE2EShould : FunctionalTestBase
 		context.MessageId = Guid.NewGuid().ToString();
 
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
-			() => dispatcher.DispatchAsync(action, context, CancellationToken.None));
+			() => dispatcher.DispatchAsync(action, context, CancellationToken.None).AsTask());
 		ex.Message.ShouldNotBeNullOrEmpty();
 	}
 
@@ -272,11 +272,11 @@ public sealed class ColdStartTestActionHandler : IActionHandler<ColdStartTestAct
 		Volatile.Write(ref _lastInput, string.Empty);
 	}
 
-	public Task HandleAsync(ColdStartTestAction action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(ColdStartTestAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		Interlocked.Increment(ref _handleCount);
 		Volatile.Write(ref _lastInput, action.Input);
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }
 
@@ -290,7 +290,7 @@ public sealed record FailingColdStartAction : IDispatchAction;
 /// </summary>
 public sealed class FailingColdStartActionHandler : IActionHandler<FailingColdStartAction>
 {
-	public Task HandleAsync(FailingColdStartAction action, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(FailingColdStartAction action, IMessageContext context, CancellationToken cancellationToken)
 		=> throw new InvalidOperationException("Simulated handler failure during serverless execution");
 }
 
@@ -304,7 +304,7 @@ public sealed record SlowColdStartAction : IDispatchAction;
 /// </summary>
 public sealed class SlowColdStartActionHandler : IActionHandler<SlowColdStartAction>
 {
-	public async Task HandleAsync(SlowColdStartAction action, CancellationToken cancellationToken)
+	public async ValueTask HandleAsync(SlowColdStartAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		// Wait long enough to be cancelled by the test's 50ms timeout
 		await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);

@@ -18,6 +18,21 @@ public sealed class GooglePubSubOptions
 	public string? Name { get; set; }
 
 	/// <summary>
+	/// Gets or sets a value indicating whether a published message is also a binary-mode CloudEvent.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> by default. Set <see langword="false"/> to publish the plain message, which carries
+	/// no CloudEvents attributes.
+	/// </value>
+	/// <remarks>
+	/// By default every message is a CloudEvent under the Google Cloud Pub/Sub binding (ce- attributes, the content-type attribute as datacontenttype): <c>specversion</c> (<c>1.0</c>), <c>id</c> (the
+	/// message id), <c>type</c> (the declared <c>[MessageName]</c>, or the CLR type's full name when none is
+	/// declared), <c>source</c> (the destination) and <c>time</c>, with the serialized payload as the body and
+	/// its media type as the data content type. Any consumer of that binding can type and deduplicate it.
+	/// </remarks>
+	public bool PublishCloudEventAttributes { get; set; } = true;
+
+	/// <summary>
 	/// Gets or sets the Google Cloud connection identity (project, topic, subscription).
 	/// </summary>
 	/// <value> The connection sub-options. Never null. </value>
@@ -59,6 +74,7 @@ public sealed class PubSubConnectionOptions
 	/// <value>The Pub/Sub topic ID for publishing messages.</value>
 	[Required]
 	public string TopicId { get; set; } = string.Empty;
+
 
 	/// <summary>
 	/// Gets or sets the Pub/Sub subscription ID for receiving messages.

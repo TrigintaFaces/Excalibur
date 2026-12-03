@@ -18,9 +18,15 @@ public sealed class TenantIdentityOptions
 	public bool Enabled { get; set; } = true;
 
 	/// <summary>
-	/// Gets or sets a value indicating whether to validate tenant access permissions.
+	/// Gets or sets a value indicating whether to check the FORMAT of the resolved tenant identifier.
 	/// </summary>
 	/// <value> Default is true. </value>
+	/// <remarks>
+	/// This is a format check only: <see cref="MinTenantIdLength"/>, <see cref="MaxTenantIdLength"/> and <see cref="TenantIdPattern"/>.
+	/// It does not establish that the caller may act for the tenant. A header or message tenant is caller-asserted; it is bound to
+	/// an identity only when an authenticated principal with a <c>tenant_id</c> or <c>tid</c> claim is already in the context, in
+	/// which case a contradicting assertion is refused.
+	/// </remarks>
 	public bool ValidateTenantAccess { get; set; } = true;
 
 	/// <summary>

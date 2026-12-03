@@ -26,6 +26,44 @@ same-tenure acquisition ownership. They remain weaker direct administrative APIs
 use the strong capabilities. These changes do not strengthen the token-only success or dead-letter
 contracts or make an in-memory high-water mark durable across application restart.
 
+## Immutable prepared submissions
+
+Register explicit generated header metadata to expose `IOutboxPreparer` through the selected
+`IOutboxStore.GetService`. The same metadata registration works with `UseInMemory()`:
+
+```csharp
+services.AddSingleton(new OutboxMetadataSerialization(options => new AppHeaderJson(options)));
+services.AddInMemoryOutboxStore(options => options.MaxPreparedSubmissions = 10000);
+```
+
+The generated context must include `Dictionary<string, object>` and every actual nested header value
+type. Preparation serializes headers once through the owning codec, freezes the envelope, payload and
+transport records, and returns an immutable handle. Prepared headers use persisted metadata semantics:
+non-null values on reads are independent `JsonElement` values, as in SQL storage. The ordinary staging
+API retains the shallow header-object behavior described above; it does not advertise deep cloning.
+
+Retain the same prepared handle for retry. `Staged` and `AlreadyStaged` establish atomic acceptance of
+the complete message, transports and receipt **only for this store instance's lifetime**. Disposal or
+process restart loses the data; this provider is for development and testing, not durable production
+recovery. Canonical identity includes the store instance, normalized tenant, all frozen values, transport
+order, and the fixed UTC deadline. Receipts rely on SHA-256 collision resistance. Message IDs remain
+globally unique within the store; a legacy row or a different tenant's row is not matching receipt
+proof and produces `Unknown`, never `AlreadyStaged`.
+
+`MaxPreparedSubmissions` is positive and bounds receipt count independently of `MaxMessages`.
+Payload cleanup and terminal eviction preserve unexpired receipts. Exact retries work even when either
+capacity is full; new admissions fail before insertion when receipt capacity is exhausted. No live
+receipt is evicted to make room. These are count limits, not a limit on total payload bytes.
+
+Admission and receipt cleanup share a nondecreasing maximum observed provider time. Moving the clock
+backwards cannot resurrect an expired handle after evidence has been removed. A forward clock jump
+can shorten admission availability, and moving it back does not undo expiry. A retained receipt can
+still prove earlier acceptance after the deadline. An expired handle without evidence cannot insert.
+
+Run the shared [PreparedOutbox sample](../../../samples/04-reliability/PreparedOutbox/README.md) for
+public registration, generated metadata, exact retry/conflict handling and drain verification. No
+additional host template is needed for this optional testing capability.
+
 ## License
 
 This project is multi-licensed under:

@@ -12,11 +12,14 @@ Excalibur ships Roslyn analyzers that detect common issues at compile time. Thes
 | ID | Title | Severity | Category |
 |----|-------|----------|----------|
 | [DISP001](./DISP001.md) | Handler Not Discoverable | Warning | Handlers |
-| [DISP002](./DISP002.md) | Missing AutoRegister Attribute | Info | Handlers |
+| [DISP002](./DISP002.md) | Missing AutoRegister Attribute (retired, not reported) | — | Handlers |
 | [DISP003](./DISP003.md) | Reflection Without AOT Annotation | Warning | Compatibility |
-| [DISP004](./DISP004.md) | Optimization Hint | Info | Performance |
+| [DISP004](./DISP004.md) | Optimization Hint (retired, not reported) | — | Performance |
 | [DISP005](./DISP005.md) | Handler Should Be Sealed | Warning | Handlers |
 | [DISP006](./DISP006.md) | Message Type Missing Dispatch Interface | Warning | Handlers |
+| [DISP007](./DISP007.md) | Assembly-Scanning Handler Registration In A Trimmed Project | Warning | Compatibility |
+| [DISP008](./DISP008.md) | Stored Domain Event Declares No Message Name | Warning | Compatibility |
+| [DISP009](./DISP009.md) | Dispatch Inside A Handler Names No Context | Warning | Handlers |
 
 ## Migration Diagnostics (EXMIG)
 

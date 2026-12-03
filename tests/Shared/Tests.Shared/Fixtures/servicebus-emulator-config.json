@@ -27,6 +27,17 @@
             }
           },
           {
+            "Name": "signed-round-trip-queue",
+            "Properties": {
+              "DeadLetteringOnMessageExpiration": false,
+              "DefaultMessageTimeToLive": "PT5M",
+              "LockDuration": "PT1M",
+              "MaxDeliveryCount": 10,
+              "RequiresDuplicateDetection": false,
+              "RequiresSession": false
+            }
+          },
+          {
             "Name": "session-queue",
             "Properties": {
               "DeadLetteringOnMessageExpiration": false,

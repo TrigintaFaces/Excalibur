@@ -136,6 +136,10 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         }
 
         var state = RestoreAtomicState<TState>(policy, snapshot, sagaId);
+        if (snapshot is null)
+        {
+            SagaLifecycleState.Start(state, serviceProvider);
+        }
         var saga = createSaga(state);
         var timeoutHandler = isTimeoutHandler(saga);
         if (original.ManualTimeout && !timeoutHandler)
@@ -176,7 +180,7 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         SagaAtomicPreparationPolicy policy, IMessageContext context, CancellationToken cancellationToken)
         where TState : SagaState
     {
-        saga.TimeoutStore ??= serviceProvider.GetService<ISagaTimeoutStore>();
+        saga.AttachTimerServices(serviceProvider);
         var timerParticipant = RequireTimerParticipant(saga.TimeoutStore);
         if (timerParticipant is not null)
         {
@@ -213,10 +217,7 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         var dedupEntryEvicted = delivery is not null
             && SagaDeduplicationDiagnostics.MarkProcessed(state, replayKeyPrefix + delivery);
 
-        if (state.Completed && state.CompletedAt is null)
-        {
-            state.CompletedAt = (serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        }
+        SagaLifecycleState.Complete(state, serviceProvider);
 
         var identity = new SagaTransitionIdentity(tenant, typeof(TState).Name, sagaId,
             snapshot?.IncarnationId ?? Guid.NewGuid(), Guid.NewGuid(), delivery);
@@ -226,7 +227,8 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         var transition = new SagaPreparedTransition(identity, snapshot?.Version ?? 0, snapshot?.Generation ?? 0,
             snapshot?.NextEffectSequence ?? 0, state.Completed, policy.EncodeState(state, typeof(TState)),
             saga.CapturePreparedTimers(snapshot?.Generation ?? 0), writes, state.CompletedAt, timerParticipant, original.ManualTimeout, origin);
-        var pending = new PendingAtomicAttempt(atomic, scope, state, transition, typeof(TSaga), dedupEntryEvicted);
+        var pending = new PendingAtomicAttempt(atomic, scope, state, transition, typeof(TSaga), dedupEntryEvicted,
+            snapshot is null, state.Completed);
         attempt.Pending = pending;
         await CommitPendingAttemptAsync(attempt, pending, cancellationToken).ConfigureAwait(false);
         // No legacy Save, timer flush or dispatcher flush is reachable from this path.
@@ -341,6 +343,16 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
             pending.KnownResult = result;
         }
 
+        if (!pending.LifecycleReported
+            && result.Outcome is SagaTransitionCommitOutcome.Committed or SagaTransitionCommitOutcome.AlreadyCommitted)
+        {
+            // This original batch is positively acknowledged. Reapplying KnownResult must not
+            // report it again, even when later outcome application or recovery fails.
+            pending.LifecycleReported = true;
+            Excalibur.Saga.Telemetry.SagaLifecycleTelemetry.Acknowledged(
+                pending.SagaImplementation.Name, pending.Started, pending.Completed, pending.StartedAt, pending.CompletedAt);
+        }
+
         await ApplyAtomicOutcomeAsync(pending.Store, pending.Scope, pending.State, pending.Batch,
             result, cancellationToken).ConfigureAwait(false);
         if (pending.DedupEntryEvicted && !pending.EvictionReported
@@ -372,7 +384,8 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         Guid? TimeoutIncarnation, long? TimeoutGeneration, bool ManualTimeout);
 
     internal sealed class PendingAtomicAttempt(ISagaAtomicTransitionStore store, SagaScopeIdentity scope,
-        SagaState state, SagaPreparedTransition batch, Type sagaImplementation, bool dedupEntryEvicted)
+        SagaState state, SagaPreparedTransition batch, Type sagaImplementation, bool dedupEntryEvicted,
+        bool started, bool completed)
     {
         internal ISagaAtomicTransitionStore Store { get; } = store;
 
@@ -389,6 +402,16 @@ internal sealed class SagaAtomicAttemptExecutor(IServiceProvider serviceProvider
         internal bool DedupEntryEvicted { get; } = dedupEntryEvicted;
 
         internal bool EvictionReported { get; set; }
+
+        internal bool Started { get; } = started;
+
+        internal bool Completed { get; } = completed;
+
+        internal bool LifecycleReported { get; set; }
+
+        internal DateTimeOffset? StartedAt { get; } = state.StartedAt;
+
+        internal DateTimeOffset? CompletedAt { get; } = state.CompletedAt;
     }
 
 }

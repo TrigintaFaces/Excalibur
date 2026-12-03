@@ -338,6 +338,112 @@ public sealed class DataInventoryServiceShould
 			.MustNotHaveHappened();
 	}
 
+	/// <summary>
+	/// DiscoverAsync must honour the tenant the caller names, because both of its reads are confined by the
+	/// store's AMBIENT tenant and nothing else carries the argument to them.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// WHY IT ASSERTS THE AMBIENT TERM AT THE MOMENT OF THE READ rather than asserting on the returned
+	/// inventory. Neither read takes a tenant parameter — <c>GetAllRegistrationsAsync</c> takes only a
+	/// cancellation token and <c>GetDiscoveredLocationsAsync</c> only the subject id — so each is confined
+	/// by whatever ambient scope is in effect while it runs. That term IS the observable property, and a
+	/// fake capturing it is the only thing that can see the argument being dropped. An assertion over the
+	/// returned inventory cannot: a fake returns what it was told to, whatever the scope.
+	/// </para>
+	/// <para>
+	/// This replaces the only arm that ever bound this argument, which was deleted in an unrelated
+	/// un-redding pass. The sibling member on the same interface, <c>GetDataMapAsync</c>, already forwards
+	/// the tenant straight into its store call, so the defect was one member diverging from its own
+	/// interface's convention rather than a vestigial parameter style.
+	/// </para>
+	/// <para>
+	/// WHAT THE CONSUMER EXPERIENCED: a caller who named a tenant got an inventory scoped to whatever
+	/// ambient scope happened to be in effect, with no error and no signal the argument was ignored. On the
+	/// scheduler path no ambient scope is established, so the term resolves to the untenanted sentinel and
+	/// a subject-access response comes back under-complete — which the requesting subject cannot detect.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: delete the TenantContextHolder scope from DiscoverAsync. Both captures become
+	/// the caller's ambient value, which is null here, and both assertions fail.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task DiscoverAsync_ScopesItsStoreReadsToTheTenantTheCallerNamed()
+	{
+		// Arrange
+		const string NamedTenant = "tenant-b";
+
+		string? ambientDuringRegistrationRead = null;
+		string? ambientDuringLocationRead = null;
+
+		_ = A.CallTo(() => _store.GetAllRegistrationsAsync(A<CancellationToken>._))
+			.Invokes(() => ambientDuringRegistrationRead = TenantContextHolder.Current)
+			.Returns<IReadOnlyList<DataLocationRegistration>>([]);
+
+		_ = A.CallTo(() => _queryStore.GetDiscoveredLocationsAsync(A<string>._, A<CancellationToken>._))
+			.Invokes(() => ambientDuringLocationRead = TenantContextHolder.Current)
+			.Returns<IReadOnlyList<DataLocation>>([]);
+
+		// Act
+		_ = await _sut.DiscoverAsync("subject-1", DataSubjectIdType.Email, NamedTenant, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		// Assert
+		ambientDuringRegistrationRead.ShouldBe(
+			NamedTenant,
+			"the declared-registration read must run under the tenant the caller named. This read takes no "
+			+ "tenant parameter, so the ambient scope is the only thing that confines it, and a caller who "
+			+ "names a tenant and is answered from a different one receives an inventory for the wrong "
+			+ "estate with nothing saying so.");
+
+		ambientDuringLocationRead.ShouldBe(
+			NamedTenant,
+			"the discovered-location read must run under the same named tenant. Scoping one read and not "
+			+ "the other would produce an inventory assembled from two different tenants, which is worse "
+			+ "than ignoring the argument outright because the result looks complete.");
+	}
+
+	/// <summary>
+	/// DiscoverAsync must leave an existing ambient tenant alone when the caller names none.
+	/// </summary>
+	/// <remarks>
+	/// THE LIVENESS HALF, and it is not ceremony. <c>TenantContextHolder.BeginScope(null)</c> SETS the
+	/// ambient term to null rather than leaving it untouched, so a fix that opens a scope unconditionally
+	/// would silently redirect every existing caller — all of whom pass no tenant and rely on the ambient
+	/// scope — to the untenanted partition. That is the same silent incompleteness the arm above exists to
+	/// prevent, reintroduced by the fix for it, and no assertion in the arm above could see it.
+	/// </remarks>
+	[Fact]
+	public async Task DiscoverAsync_LeavesTheAmbientTenantAloneWhenTheCallerNamesNone()
+	{
+		// Arrange
+		const string AmbientTenant = "tenant-ambient";
+
+		string? ambientDuringRegistrationRead = null;
+
+		_ = A.CallTo(() => _store.GetAllRegistrationsAsync(A<CancellationToken>._))
+			.Invokes(() => ambientDuringRegistrationRead = TenantContextHolder.Current)
+			.Returns<IReadOnlyList<DataLocationRegistration>>([]);
+
+		_ = A.CallTo(() => _queryStore.GetDiscoveredLocationsAsync(A<string>._, A<CancellationToken>._))
+			.Returns<IReadOnlyList<DataLocation>>([]);
+
+		// Act
+		using (TenantContextHolder.BeginScope(AmbientTenant))
+		{
+			_ = await _sut.DiscoverAsync("subject-1", DataSubjectIdType.Email, null, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+
+		// Assert
+		ambientDuringRegistrationRead.ShouldBe(
+			AmbientTenant,
+			"a caller who names no tenant must keep the ambient one. Opening a scope for a null argument "
+			+ "would set the ambient term to null and answer every such caller from the untenanted "
+			+ "partition instead of their own.");
+	}
+
 	#endregion DiscoverAsync Tests
 
 	#region RegisterDataLocationAsync Tests

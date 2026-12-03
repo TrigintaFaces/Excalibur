@@ -22,7 +22,7 @@ public sealed class ContextFlowMetricsShould : IDisposable
 	[Fact]
 	public void ThrowOnNullOptions()
 	{
-		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics((Microsoft.Extensions.Options.IOptions<ContextObservabilityOptions>)null!));
+		Should.Throw<ArgumentNullException>(() => new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), (Microsoft.Extensions.Options.IOptions<ContextObservabilityOptions>)null!));
 	}
 
 	[Fact]
@@ -221,6 +221,6 @@ public sealed class ContextFlowMetricsShould : IDisposable
 	private static ContextFlowMetrics CreateMetrics()
 	{
 		var options = MsOptions.Create(new ContextObservabilityOptions());
-		return new ContextFlowMetrics(options);
+		return new ContextFlowMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), options);
 	}
 }

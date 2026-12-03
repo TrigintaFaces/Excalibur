@@ -58,6 +58,7 @@ public sealed class ErasedEventReplayShould
 {
 	private const string AggregateTypeName = "ErasedReplayAggregate";
 
+	[MessageName("ErasedReplayAggregate")]
 	internal sealed class ErasedReplayAggregate : AggregateRoot
 	{
 		public ErasedReplayAggregate() { }
@@ -81,7 +82,7 @@ public sealed class ErasedEventReplayShould
 	}
 
 	[Fact]
-	public async Task ReturnSentinelForFullyErasedStream()
+	public async Task RefuseToLoadAFullyErasedStream()
 	{
 		// Arrange — real store, real erasure write path: append a genuine event, then GDPR-erase it.
 		var store = new InMemoryEventStore(UntenantedContext.Instance);
@@ -111,14 +112,14 @@ public sealed class ErasedEventReplayShould
 			store,
 			serializer,
 			id => new ErasedReplayAggregate(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
-		// Act — reload the erased aggregate.
-		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None).ConfigureAwait(false);
-
-		// Assert — defined erased sentinel: non-null, initial state (Version 0), no throw, no deserialize.
-		_ = result.ShouldNotBeNull("erased stream must return a defined sentinel, not throw or return null");
-		result.Version.ShouldBe(0L);
+		// Act and assert — the load refuses with the defined, identifier-free exception. It does not return a
+		// fabricated empty aggregate (which reads as live) and does not return null (which reads as never-existed).
+		var refusal = await Should.ThrowAsync<ErasedStreamException>(
+			() => repository.GetByIdAsync(aggregateId, CancellationToken.None)).ConfigureAwait(false);
+		refusal.GetType().ShouldBe(typeof(ErasedStreamException));
+		refusal.Message.ShouldNotContain(aggregateId.ToString()!);
 		A.CallTo(() => serializer.ResolveType(A<string>._)).MustNotHaveHappened();
 	}
 
@@ -149,7 +150,7 @@ public sealed class ErasedEventReplayShould
 			store,
 			serializer,
 			id => new ErasedReplayAggregate(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert — strict no-skip integrity is preserved: genuine corruption still fails loud.
 		_ = await Should.ThrowAsync<InvalidOperationException>(

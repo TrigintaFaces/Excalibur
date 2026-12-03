@@ -48,7 +48,7 @@ internal sealed class EraseEventsRequest : DataRequestBase<IDbConnection, int>
 		// fail-closed COALESCE form. A bare `= @TenantId` (no COALESCE) would miss legacy NULL untenanted rows;
 		// an empty predicate would over-erase across tenants — both are the mutants the tenant-isolation arms forbid.
 		var partition = KeyedTenantPartition.FromScope(scope);
-		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId";
+		const string tenantPredicate = " AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId AND DATALENGTH(COALESCE(TenantId, @UntenantedSentinel)) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), COALESCE(TenantId, @UntenantedSentinel)) = CONVERT(VARBINARY(128), @TenantId)";
 
 #pragma warning disable CA2100 // Schema and table validated by SqlIdentifierValidator in SqlTableName.Format
 		// EventType tombstone marker is the centralized framework-controlled constant (closed value, no
@@ -58,8 +58,8 @@ internal sealed class EraseEventsRequest : DataRequestBase<IDbConnection, int>
 			SET EventData = NULL,
 			    EventType = '{ErasedEventMarker.EventType}',
 			    Metadata = @ErasureMetadata
-			WHERE AggregateId = @AggregateId
-			  AND AggregateType = @AggregateType
+			WHERE AggregateId = @AggregateId AND DATALENGTH(AggregateId) = DATALENGTH(@AggregateId)
+			  AND AggregateType = @AggregateType AND DATALENGTH(AggregateType) = DATALENGTH(@AggregateType)
 			  AND EventType <> '{ErasedEventMarker.EventType}'{tenantPredicate}
 			""";
 #pragma warning restore CA2100

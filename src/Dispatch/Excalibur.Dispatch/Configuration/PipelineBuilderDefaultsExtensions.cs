@@ -6,8 +6,10 @@ using Excalibur.Dispatch.Middleware.Logging;
 using Excalibur.Dispatch.Middleware.Resilience;
 using Excalibur.Dispatch.Middleware.Timeout;
 using Excalibur.Dispatch.Middleware.Validation;
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Configuration;
 
-namespace Excalibur.Dispatch.Configuration;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for applying default middleware to a pipeline builder.

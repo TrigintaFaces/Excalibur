@@ -8,6 +8,7 @@
     <Description>Azure Sentinel audit log exporter for the Excalibur framework. Supports Azure Monitor Data Collector API for custom log ingestion.</Description>
     <PackageTags>dispatch;audit;logging;siem;sentinel;azure;compliance</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Update="Resources.resx">

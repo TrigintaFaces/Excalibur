@@ -14,8 +14,11 @@ namespace Excalibur.Saga.Diagnostics;
 /// Telemetry decorator for <see cref="ISagaStore"/> that instruments operations
 /// with counters and histograms.
 /// </summary>
-internal sealed partial class TelemetrySagaStoreDecorator : ISagaStore, IDisposable
+internal sealed partial class TelemetrySagaStoreDecorator : ISagaStore, IDisposable, Excalibur.Dispatch.IStoreDecorator
 {
+	/// <inheritdoc />
+	object Excalibur.Dispatch.IStoreDecorator.InnerStore => _inner;
+
 	/// <summary>
 	/// The meter name for saga store telemetry.
 	/// </summary>
@@ -31,10 +34,11 @@ internal sealed partial class TelemetrySagaStoreDecorator : ISagaStore, IDisposa
 	/// </summary>
 	/// <param name="inner">The inner saga store to decorate.</param>
 	/// <param name="meterFactory">The meter factory for creating instruments.</param>
-	public TelemetrySagaStoreDecorator(ISagaStore inner, IMeterFactory? meterFactory = null)
+	public TelemetrySagaStoreDecorator(ISagaStore inner, IMeterFactory meterFactory)
 	{
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
-		_meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
+		ArgumentNullException.ThrowIfNull(meterFactory);
+		_meter = meterFactory.Create(MeterName);
 
 		_operationsCounter = _meter.CreateCounter<long>(
 			"excalibur.saga.operations",

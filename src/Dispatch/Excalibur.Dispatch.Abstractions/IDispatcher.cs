@@ -47,10 +47,14 @@ public interface IDispatcher
 	/// <param name="context"> Context for the dispatch operation. </param>
 	/// <param name="cancellationToken"> Token used to cancel the operation. </param>
 	/// <returns> The result of dispatch execution. </returns>
+	/// <remarks>
+	/// Returns a <see cref="ValueTask{TResult}" />: await it once, or call <see cref="ValueTask{TResult}.AsTask" />
+	/// to store or combine it.
+	/// </remarks>
 	// Do not add multiple overloads with optional parameters - Necessary for interface usability
 #pragma warning disable RS0026
 
-	Task<IMessageResult> DispatchAsync<TMessage>(
+	ValueTask<IMessageResult> DispatchAsync<TMessage>(
 		TMessage message,
 		IMessageContext context,
 		CancellationToken cancellationToken)
@@ -66,11 +70,17 @@ public interface IDispatcher
 	/// <param name="message"> The message instance. </param>
 	/// <param name="context"> Context for the dispatch operation. </param>
 	/// <param name="cancellationToken"> Token used to cancel the operation. </param>
-	/// <returns> The result including the response value. </returns>
+	/// <returns> The result including the typed response value. </returns>
+	/// <remarks>
+	/// The result is a <see cref="MessageResult{T}" /> value, so a handler that completes synchronously with
+	/// a value-type response is dispatched without boxing the response or allocating a result object. Await
+	/// the returned <see cref="ValueTask{TResult}" /> once, or call <see cref="ValueTask{TResult}.AsTask" /> to
+	/// store or combine it.
+	/// </remarks>
 	// Do not add multiple overloads with optional parameters - Necessary for interface usability
 #pragma warning disable RS0026
 
-	Task<IMessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
+	ValueTask<MessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
 		TMessage message,
 		IMessageContext context,
 		CancellationToken cancellationToken)

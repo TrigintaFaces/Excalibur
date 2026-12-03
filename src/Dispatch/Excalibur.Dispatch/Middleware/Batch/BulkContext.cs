@@ -32,6 +32,12 @@ internal sealed class BulkContext : IMessageContext
 		// Copy features from primary context
 		foreach (var kvp in primaryContext.Features)
 		{
+			// A batch has no single caller: the first message's caller must not stand for the others.
+			if (kvp.Value is Excalibur.Dispatch.Features.MessageCallerFeature)
+			{
+				continue;
+			}
+
 			Features[kvp.Key] = kvp.Value;
 		}
 
@@ -63,9 +69,6 @@ internal sealed class BulkContext : IMessageContext
 
 	/// <inheritdoc />
 	public IDispatchMessage? Message { get; set; }
-
-	/// <inheritdoc />
-	public object? Result { get; set; }
 
 	/// <inheritdoc />
 	public IServiceProvider RequestServices { get; set; }

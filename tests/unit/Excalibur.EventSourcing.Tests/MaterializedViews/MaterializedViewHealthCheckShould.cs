@@ -29,7 +29,7 @@ public sealed class MaterializedViewHealthCheckShould : IDisposable
 	public MaterializedViewHealthCheckShould()
 	{
 		_services = new ServiceCollection();
-		_metrics = new MaterializedViewMetrics();
+		_metrics = new MaterializedViewMetrics(new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	public void Dispose()
@@ -47,7 +47,7 @@ public sealed class MaterializedViewHealthCheckShould : IDisposable
 
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() =>
-			new MaterializedViewHealthCheck(null!, options, _metrics, TimeProvider.System));
+			new MaterializedViewHealthCheck(null!, options, _metrics));
 	}
 
 	[Fact]
@@ -59,7 +59,7 @@ public sealed class MaterializedViewHealthCheckShould : IDisposable
 
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() =>
-			new MaterializedViewHealthCheck(scopeFactory, null!, _metrics, TimeProvider.System));
+			new MaterializedViewHealthCheck(scopeFactory, null!, _metrics));
 	}
 
 	[Fact]
@@ -72,20 +72,7 @@ public sealed class MaterializedViewHealthCheckShould : IDisposable
 
 		// Act & Assert
 		Should.Throw<ArgumentNullException>(() =>
-			new MaterializedViewHealthCheck(scopeFactory, options, null!, TimeProvider.System));
-	}
-
-	[Fact]
-	public void ThrowOnNullTimeProvider()
-	{
-		// Arrange
-		var provider = _services.BuildServiceProvider();
-		var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
-		var options = Options.Create(new MaterializedViewHealthCheckOptions());
-
-		// Act & Assert
-		Should.Throw<ArgumentNullException>(() =>
-			new MaterializedViewHealthCheck(scopeFactory, options, _metrics, null!));
+			new MaterializedViewHealthCheck(scopeFactory, options, null!));
 	}
 
 	#endregion
@@ -234,7 +221,7 @@ public sealed class MaterializedViewHealthCheckShould : IDisposable
 		var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
 		var opts = Options.Create(options ?? new MaterializedViewHealthCheckOptions());
 
-		return new MaterializedViewHealthCheck(scopeFactory, opts, _metrics, TimeProvider.System);
+		return new MaterializedViewHealthCheck(scopeFactory, opts, _metrics);
 	}
 
 	private static HealthCheckContext CreateContext()

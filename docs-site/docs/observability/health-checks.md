@@ -104,11 +104,12 @@ public class DispatcherHealthCheck : IHealthCheck
     // Handler that always succeeds
     private class PingHandler : IActionHandler<PingAction>
     {
-        public Task HandleAsync(
+        public ValueTask HandleAsync(
             PingAction action,
+            IMessageContext context,
             CancellationToken cancellationToken)
         {
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 }
@@ -409,7 +410,7 @@ builder.Services.AddHealthChecks()
 |--------|--------------|----------|
 | `AddDispatchCoreHealthChecks()` | — | Aggregate: registers the three checks below |
 | `AddSerializationHealthCheck()` | `serialization` | Message serializer availability |
-| `AddStreamingHandlerHealthCheck()` | `streaming-handler` | Streaming handler registration |
+| `AddStreamingHandlerHealthCheck()` | `streaming-handler` | Streaming handlers registered and resolvable from DI |
 
 ### Caching & Patterns
 

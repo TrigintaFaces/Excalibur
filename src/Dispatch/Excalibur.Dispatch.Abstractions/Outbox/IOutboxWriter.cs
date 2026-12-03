@@ -1,48 +1,47 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
-
 namespace Excalibur.Dispatch.Outbox;
 
 /// <summary>
-/// Stages outbound messages for reliable delivery via the outbox pattern.
+/// Buffers outbound messages for staging by the active dispatch pipeline.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Inject this interface into handlers to stage outbound messages. The consistency
-/// guarantee (eventually-consistent vs. transactional) is determined by configuration,
-/// not by which API you call.
+/// Inject this interface into handlers after configuring <c>UseOutbox()</c> and an outbox store.
+/// Successful completion means the message is buffered, not durably stored or delivered.
+/// The buffer retains the message reference; do not mutate it after writing.
 /// </para>
 /// <para>
-/// <strong>Eventually-consistent mode:</strong> Messages are buffered during handler
-/// execution and staged in the outbox <em>after</em> the handler and its transaction
-/// complete. If the process crashes between transaction commit and outbox staging,
-/// messages may be lost.
+/// The framework writer buffers during handler execution. Middleware stages the messages after
+/// successful downstream completion. A crash before staging can lose buffered messages;
+/// this operation does not enlist a separate business write in a transaction.
 /// </para>
 /// <para>
-/// <strong>Transactional mode:</strong> Messages are written to the outbox store
-/// within the ambient transaction, guaranteeing atomicity with the business state
-/// change.
+/// Buffering requires no runtime code generation or serialization. Configure generated serialization
+/// metadata for later staging and delivery when using trimming or Native AOT.
+/// For atomic database staging, use the provider's explicit transaction-capable outbox API or
+/// the event-sourced repository's transactional staging strategy.
 /// </para>
 /// </remarks>
 public interface IOutboxWriter
 {
 	/// <summary>
-	/// Writes a message to the outbox for reliable delivery.
+	/// Buffers a message for outbox staging after successful downstream completion.
 	/// </summary>
 	/// <param name="message">The message to stage.</param>
 	/// <param name="destination">Optional destination/topic for the message.</param>
-	/// <param name="cancellationToken">Token to monitor for cancellation.</param>
-	/// <returns>A task representing the write operation.</returns>
+	/// <param name="context">The context of the dispatch this write belongs to: inside a handler, the context parameter of <c>HandleAsync</c>. The message is buffered on it until the dispatch completes.</param>
+	/// <param name="cancellationToken">Cancellation token for cancellable implementations. The framework's synchronous buffer does not observe it.</param>
+	/// <returns>A task representing buffering, not durable storage or delivery.</returns>
 	/// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is null.</exception>
+	/// <exception cref="ArgumentNullException">Thrown when <paramref name="context"/> is null.</exception>
 	/// <exception cref="InvalidOperationException">
-	/// Thrown in transactional mode when no ambient transaction is available.
+	/// Thrown when the dispatch <paramref name="context"/> belongs to has no outbox staging stage.
 	/// </exception>
-	[RequiresUnreferencedCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
-	[RequiresDynamicCode("Outbox stores serialize the message payload reflectively; supply JsonSerializerOptions with a source-generated resolver for trimming and AOT.")]
 	ValueTask WriteAsync(
 		IDispatchMessage message,
 		string? destination,
+		IMessageContext context,
 		CancellationToken cancellationToken);
 }

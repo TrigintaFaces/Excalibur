@@ -310,11 +310,20 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 	}
 
 	/// <inheritdoc />
-	public async Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsAsync(
+	public Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsAsync(
 		string dataSubjectId,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectId);
+		return GetDiscoveredLocationsByHashAsync(HashDataSubjectId(dataSubjectId), cancellationToken);
+	}
+
+	/// <inheritdoc />
+	public async Task<IReadOnlyList<DataLocation>> GetDiscoveredLocationsByHashAsync(
+		string dataSubjectIdHash,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(dataSubjectIdHash);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 		var sql = $@"
@@ -336,7 +345,7 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 				sql,
 				new
 				{
-					DataSubjectIdHash = HashDataSubjectId(dataSubjectId),
+					DataSubjectIdHash = dataSubjectIdHash,
 					ScopedTenantId = CurrentTenantTerm,
 				},
 				cancellationToken: cancellationToken, commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
@@ -652,7 +661,7 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 				store_kind VARCHAR(64) NULL,
 				created_at TIMESTAMPTZ NOT NULL,
 				updated_at TIMESTAMPTZ NOT NULL,
-				tenant_id VARCHAR(64) NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
 				PRIMARY KEY (table_name, field_name, tenant_id)
 			)";
 
@@ -671,7 +680,7 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 				is_auto_discovered BOOLEAN NOT NULL DEFAULT TRUE,
 				created_at TIMESTAMPTZ NOT NULL,
 				updated_at TIMESTAMPTZ NOT NULL,
-				tenant_id VARCHAR(64) NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
 				PRIMARY KEY (data_subject_id_hash, table_name, field_name, record_id, tenant_id)
 			)";
 

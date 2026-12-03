@@ -135,31 +135,28 @@ public sealed class LegalHoldEnforcementWiringShould
 	}
 
 	/// <summary>
-	/// SAFETY. Declaring "no legal holds" in options WITHOUT supplying the service must be refused at
-	/// startup, not at the first erasure.
+	/// The one refusal names both ways out: register a legal-hold service, or declare that the deployment
+	/// operates none.
 	/// </summary>
 	/// <remarks>
-	/// This is the hole opened by making the legal-hold service required, and it is worth an arm of its
-	/// own because it fails in the most expensive possible place if nothing catches it: the container
-	/// builds, every validator passes, and the missing dependency surfaces as a resolution error on the
-	/// first erasure request — an irreversible operation, at runtime, in production. The declaration and
-	/// the service are supplied by a single call for exactly this reason, and this arm is what keeps the
-	/// two from drifting back apart.
+	/// There is no option that declares "no legal holds" without supplying the service that reports none,
+	/// so a host cannot make the declaration and leave erasure unconstructible. What remains to pin is
+	/// that the refusal a host reads tells it what to write in either case.
 	/// </remarks>
 	[Fact]
-	public void Refuse_to_start_when_no_holds_is_declared_but_no_service_is_supplied()
+	public void Name_both_ways_out_when_it_refuses_to_start()
 	{
 		var services = Base();
-		_ = services.AddGdprErasureFromConfiguration(o => o.OperatesNoLegalHolds = true);
+		_ = services.AddGdprErasureFromConfiguration(_ => { });
 		_ = services.AddPostgresErasureStore(o => o.ConnectionString = ConnectionString);
-		// deliberately NOT AddNoLegalHolds()
 
 		using var provider = services.BuildServiceProvider();
 
 		var ex = Should.Throw<OptionsValidationException>(
 			() => provider.GetRequiredService<IOptions<ErasureOptions>>().Value);
 
-		ex.Message.ShouldContain("AddNoLegalHolds", Case.Insensitive);
+		ex.Message.ShouldContain("AddLegalHoldService", Case.Sensitive);
+		ex.Message.ShouldContain("AddNoLegalHolds", Case.Sensitive);
 	}
 
 	/// <summary>

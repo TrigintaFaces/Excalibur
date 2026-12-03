@@ -69,7 +69,7 @@ public sealed class MissedScheduleTimeoutShould
 			}).Returns(Task.CompletedTask);
 		var dispatcher = A.Fake<IDispatcher>();
 		A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
-			.ReturnsLazily((IDispatchAction action, IMessageContext _, CancellationToken token) => DispatchAsync(action, token));
+			.ReturnsLazily((IDispatchAction action, IMessageContext _, CancellationToken token) => new ValueTask<IMessageResult>(DispatchAsync(action, token)));
 		var policy = A.Fake<ITimePolicy>(options => options.Implements<ITimePolicyConfiguration>());
 		A.CallTo(() => ((ITimePolicyConfiguration)policy).ShouldApplyTimeout(A<TimeoutOperationType>._, A<TimeoutContext?>._))
 			.ReturnsLazily((TimeoutOperationType operation, TimeoutContext? _) => applyTimeout && operation == TimeoutOperationType.Handler);

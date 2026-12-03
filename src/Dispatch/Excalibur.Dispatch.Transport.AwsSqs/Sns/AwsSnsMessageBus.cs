@@ -56,7 +56,7 @@ internal sealed partial class AwsSnsMessageBus(
 	private readonly AwsSnsSendClient _sendClient = new(client, options, logger, failureClassifier);
 	private string TopicArn => options.TopicArn;
 
-	public async Task PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(action);
 		ArgumentNullException.ThrowIfNull(context);
@@ -67,12 +67,13 @@ internal sealed partial class AwsSnsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(action, context, LogSentAction, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(action, action.GetType());
-		var body = Convert.ToBase64String(payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(payload, out var isBase64Body);
 
 		var traceParent = context.GetTraceParent();
 		var request = new PublishRequest { TopicArn = TopicArn, Message = body };
@@ -81,12 +82,15 @@ internal sealed partial class AwsSnsMessageBus(
 			request.MessageAttributes["traceparent"] = new MessageAttributeValue { StringValue = traceParent, DataType = "String" };
 		}
 
+		AddReceiverAttributes(request, action, context, isBase64Body);
 		await _sendClient.SendAsync(request, action, context, cancellationToken).ConfigureAwait(false);
 
 		LogSentAction(action.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
-	public async Task PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchEvent evt, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(evt);
 		ArgumentNullException.ThrowIfNull(context);
@@ -97,12 +101,13 @@ internal sealed partial class AwsSnsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(evt, context, LogPublishedEvent, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(evt, evt.GetType());
-		var body = Convert.ToBase64String(payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(payload, out var isBase64Body);
 
 		var traceParent = context.GetTraceParent();
 		var request = new PublishRequest { TopicArn = TopicArn, Message = body };
@@ -111,12 +116,15 @@ internal sealed partial class AwsSnsMessageBus(
 			request.MessageAttributes["traceparent"] = new MessageAttributeValue { StringValue = traceParent, DataType = "String" };
 		}
 
+		AddReceiverAttributes(request, evt, context, isBase64Body);
 		await _sendClient.SendAsync(request, evt, context, cancellationToken).ConfigureAwait(false);
 
 		LogPublishedEvent(evt.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
-	public async Task PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
+	public async ValueTask<IMessageResult> PublishAsync(IDispatchDocument doc, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(doc);
 		ArgumentNullException.ThrowIfNull(context);
@@ -127,12 +135,13 @@ internal sealed partial class AwsSnsMessageBus(
 		if (cloudEventBridge is not null && cloudEventEncoder is not null)
 		{
 			await PublishWithCloudEventsAsync(doc, context, LogSentDocument, cancellationToken).ConfigureAwait(false);
-			return;
+			return MessageResult.Success();
 		}
 
 		// Use SerializeObject with runtime type to ensure proper concrete type serialization
 		var payload = serializer.SerializeObject(doc, doc.GetType());
-		var body = Convert.ToBase64String(payload);
+		payload = await TransportPayloadProtection.ProtectAsync(payload, context, cancellationToken).ConfigureAwait(false);
+		var body = AwsSqsMessageBodyCodec.EncodeBody(payload, out var isBase64Body);
 
 		var traceParent = context.GetTraceParent();
 		var request = new PublishRequest { TopicArn = TopicArn, Message = body };
@@ -141,15 +150,40 @@ internal sealed partial class AwsSnsMessageBus(
 			request.MessageAttributes["traceparent"] = new MessageAttributeValue { StringValue = traceParent, DataType = "String" };
 		}
 
+		AddReceiverAttributes(request, doc, context, isBase64Body);
 		await _sendClient.SendAsync(request, doc, context, cancellationToken).ConfigureAwait(false);
 
 		LogSentDocument(doc.GetType().Name);
+
+		return MessageResult.Success();
 	}
 
 	public ValueTask DisposeAsync()
 	{
 		if (Interlocked.Exchange(ref _disposed, 1) == 0 && ownsClient) { client.Dispose(); }
 		return ValueTask.CompletedTask;
+	}
+
+	// What the SQS receiver reads when this topic delivers to a queue: the message type the inbound pump resolves
+	// the handler from, the producer's message id, how the body is encoded, and every propagated item -- packed
+	// into ONE attribute, because SNS allows ten and a signature alone is four items. The CloudEvents path carries
+	// each item as an extension attribute; this path dropped them, so a signed message left unsigned.
+	private static void AddReceiverAttributes(PublishRequest request, IDispatchMessage message, IMessageContext context, bool isBase64Body)
+	{
+		request.MessageAttributes ??= new Dictionary<string, MessageAttributeValue>(StringComparer.Ordinal);
+		request.MessageAttributes[OutboundTransportHeaders.MessageType] = StringAttribute(OutboundTransportHeaders.MessageTypeOf(message, context));
+		request.MessageAttributes[OutboundTransportHeaders.MessageId] = StringAttribute(OutboundTransportHeaders.MessageIdOf(context));
+		if (OutboundTransportHeaders.PackItems(context) is { } items)
+		{
+			request.MessageAttributes[OutboundTransportHeaders.PackedItems] = StringAttribute(items);
+		}
+
+		if (isBase64Body)
+		{
+			request.MessageAttributes[AwsSqsMessageAttributes.BodyEncoding] = StringAttribute(AwsSqsMessageAttributes.BodyEncodingBase64);
+		}
+
+		static MessageAttributeValue StringAttribute(string value) => new() { StringValue = value, DataType = "String" };
 	}
 
 	private static MessageEnvelope CreateEnvelope(IDispatchMessage message, IMessageContext context)
@@ -194,8 +228,8 @@ internal sealed partial class AwsSnsMessageBus(
 		var envelope = CreateEnvelope(message, context);
 		try
 		{
-			var request = await cloudEventBridge!
-				.ToTransportAsync<PublishRequest>(envelope, cloudEventEncoder!.Options.DefaultMode, cancellationToken)
+			var request = await CloudEventPayloadProtection.ToTransportAsync<PublishRequest>(
+					cloudEventBridge!, cloudEventEncoder!, envelope, context, cancellationToken)
 				.ConfigureAwait(false);
 
 			request.TopicArn = TopicArn;

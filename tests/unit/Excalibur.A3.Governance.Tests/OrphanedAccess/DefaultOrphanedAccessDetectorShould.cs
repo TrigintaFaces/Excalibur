@@ -39,7 +39,7 @@ public sealed class DefaultOrphanedAccessDetectorShould : UnitTestBase
 		var opts = Microsoft.Extensions.Options.Options.Create(_options);
 
 		_sut = new DefaultOrphanedAccessDetector(
-			_grantStore,
+			Scopes.Over(_grantStore),
 			_userStatusProvider,
 			opts,
 			NullLogger<DefaultOrphanedAccessDetector>.Instance);
@@ -489,7 +489,7 @@ public sealed class DefaultOrphanedAccessDetectorShould : UnitTestBase
 
 		var opts = Microsoft.Extensions.Options.Options.Create(new OrphanedAccessOptions());
 		var sut = new DefaultOrphanedAccessDetector(
-			_grantStore,
+			Scopes.Over(_grantStore),
 			_userStatusProvider,
 			opts,
 			NullLogger<DefaultOrphanedAccessDetector>.Instance);

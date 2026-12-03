@@ -152,7 +152,6 @@ internal static partial class OracleOutboxRegistration
 		target.ProducerBatchSize = source.ProducerBatchSize;
 		target.ConsumerBatchSize = source.ConsumerBatchSize;
 		target.MaxAttempts = source.MaxAttempts;
-		target.DefaultMessageTimeToLive = source.DefaultMessageTimeToLive;
 		target.EnableBatchDatabaseOperations = source.EnableBatchDatabaseOperations;
 		target.DeliveryGuarantee = source.DeliveryGuarantee;
 		target.MaxPayloadBytes = source.MaxPayloadBytes;

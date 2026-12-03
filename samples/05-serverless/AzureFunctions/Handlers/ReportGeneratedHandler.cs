@@ -3,6 +3,7 @@
 
 using AzureFunctionsSample.Messages;
 
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
 
 using Microsoft.Extensions.Logging;
@@ -26,7 +27,7 @@ public sealed class ReportGeneratedHandler : IEventHandler<ReportGeneratedEvent>
 	}
 
 	/// <inheritdoc/>
-	public Task HandleAsync(ReportGeneratedEvent eventMessage, CancellationToken cancellationToken)
+	public ValueTask HandleAsync(ReportGeneratedEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(eventMessage);
 
@@ -41,6 +42,6 @@ public sealed class ReportGeneratedHandler : IEventHandler<ReportGeneratedEvent>
 		// 2. Send notification to stakeholders
 		// 3. Update dashboard
 
-		return Task.CompletedTask;
+		return ValueTask.CompletedTask;
 	}
 }

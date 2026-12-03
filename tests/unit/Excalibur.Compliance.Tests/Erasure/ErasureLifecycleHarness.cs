@@ -24,6 +24,17 @@ internal sealed class ErasureLifecycleHarness
 	private readonly ILegalHoldService _legalHolds = A.Fake<ILegalHoldService>();
 
 	/// <summary>
+	/// The audit sink the REAL service writes its trail to, and the SAME instance the verifier reads back.
+	/// </summary>
+	/// <remarks>
+	/// One fake, deliberately shared. The verifier previously received its own throwaway fake, so nothing
+	/// the service wrote could ever be read by the thing that reads it -- and the service was given no
+	/// audit sink at all, so it wrote nothing. An arm over the audit-log half of the evidence needs both
+	/// ends on one instance or it is asserting against two unrelated doubles.
+	/// </remarks>
+	public IAuditStore AuditStore { get; } = A.Fake<IAuditStore>();
+
+	/// <summary>
 	/// A single-tenant host's ambient context: it resolves the deployment's own default identity.
 	/// </summary>
 	/// <remarks>
@@ -62,11 +73,16 @@ internal sealed class ErasureLifecycleHarness
 			Options.Create(new TenantContextOptions { RequireTenant = requireTenant }), TimeProvider.System);
 
 		A.CallTo(() => _legalHolds.CheckHoldsAsync(
-				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] }));
 
+		// ZERO GRACE, because these arms file a request and execute it at once. The executor refuses a request
+		// whose grace period has not elapsed, so an arm that wants immediate execution configures the one
+		// deployment shape in which that is legitimate rather than relying on the refusal being absent.
 		var options = Options.Create(erasureOptions ?? new ErasureOptions
 		{
+			MinimumGracePeriod = TimeSpan.Zero,
+			DefaultGracePeriod = TimeSpan.Zero,
 			KeyShredOnlyErasure = true,
 			Retention = new ErasureRetentionOptions { SigningKey = new byte[32] },
 		});
@@ -82,14 +98,15 @@ internal sealed class ErasureLifecycleHarness
 			null,
 			TestAnnotationSource.None,
 			TestRetentions.None, TestMintLedger.None,
-			contributors);
+			contributors,
+			auditStore: AuditStore);
 
 		Verifier = withVerifier
 			? new ErasureVerificationService(
 				Store,
 				keyProvider,
 				A.Fake<IDataInventoryService>(),
-				A.Fake<IAuditStore>(),
+				AuditStore,
 				options,
 				NullLogger<ErasureVerificationService>.Instance)
 			: null;

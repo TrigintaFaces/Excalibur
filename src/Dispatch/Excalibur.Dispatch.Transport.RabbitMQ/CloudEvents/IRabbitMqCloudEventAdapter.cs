@@ -9,32 +9,12 @@ using RabbitMQ.Client;
 namespace Excalibur.Dispatch.Transport.RabbitMQ;
 
 /// <summary>
-/// RabbitMQ adapter for CloudEvents supporting both structured and binary modes.
+/// Encodes a CloudEvent as a RabbitMQ message, in structured mode (JSON payload) or binary mode (message headers).
 /// </summary>
 /// <remarks>
-/// Implements CloudEvents specification for RabbitMQ with DoD-compliant envelope property preservation. Supports structured mode (JSON
-/// payload) and binary mode (message headers).
+/// This is the outbound direction only. Consumed messages are decoded by the registered transport receiver.
 /// </remarks>
 public interface IRabbitMqCloudEventAdapter :
 	ICloudEventEncoder<(IBasicProperties properties, ReadOnlyMemory<byte> body)>
 {
-	/// <summary>
-	/// Validates that RabbitMQ message properties and body contain valid CloudEvent data.
-	/// </summary>
-	/// <param name="properties"> The RabbitMQ basic properties. </param>
-	/// <param name="body"> The message body. </param>
-	/// <returns> True if the message contains valid CloudEvent data. </returns>
-	bool IsValidCloudEventMessage(IBasicProperties properties, ReadOnlyMemory<byte> body);
-
-	/// <summary>
-	/// Attempts to detect the CloudEvent mode used by the supplied RabbitMQ message tuple.
-	/// </summary>
-	/// <param name="properties"> The RabbitMQ basic properties. </param>
-	/// <param name="body"> The message body. </param>
-	/// <param name="cancellationToken"> Cancellation token. </param>
-	/// <returns> The detected mode when available; otherwise <c> null </c>. </returns>
-	ValueTask<CloudEventMode?> TryDetectMode(
-		IBasicProperties properties,
-		ReadOnlyMemory<byte> body,
-		CancellationToken cancellationToken);
 }

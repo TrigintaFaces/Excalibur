@@ -46,41 +46,12 @@ public sealed class InboxConfigurationOptions
 	public int RetryDelayMinutes { get; set; } = 5;
 
 	/// <summary>
-	/// Gets or sets the maximum message retention period.
-	/// </summary>
-	/// <value>
-	/// The maximum message retention period.
-	/// </value>
-	public TimeSpan MaxRetention { get; set; } = TimeSpan.FromDays(7);
-
-	/// <summary>
-	/// Gets or sets the cleanup interval.
-	/// </summary>
-	/// <value>
-	/// The cleanup interval.
-	/// </value>
-	public TimeSpan CleanupInterval { get; set; } = TimeSpan.FromHours(1);
-
-	/// <summary>
-	/// Gets or sets the timeout after which a message stuck in <c>Processing</c> status is considered
-	/// abandoned and eligible for reprocessing. When another instance or thread picks up a message
-	/// but fails to complete (crash, timeout, etc.), this timeout ensures the message is eventually
-	/// reprocessed rather than being stuck forever.
+	/// Gets or sets the lease duration requested from a store that supports the lease protocol: once it
+	/// elapses on the store's own clock, another processor may reclaim an entry whose holder crashed. Stores
+	/// that offer only the claim protocol take no lease, so a crashed holder's entry stays <c>Processing</c>
+	/// and its redeliveries are refused as in flight until an operator clears it.
 	/// </summary>
 	/// <value>Default is 5 minutes.</value>
 	public TimeSpan ProcessingTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
-	/// <summary>
-	/// Gets or sets the cleanup interval in seconds for processed entries.
-	/// </summary>
-	/// <value>The current <see cref="CleanupIntervalSeconds"/> value.</value>
-	[Range(1, int.MaxValue)]
-	public int CleanupIntervalSeconds { get; set; } = 3600;
-
-	/// <summary>
-	/// Gets or sets the retention period in days for processed entries.
-	/// </summary>
-	/// <value>The current <see cref="RetentionDays"/> value.</value>
-	[Range(1, int.MaxValue)]
-	public int RetentionDays { get; set; } = 7;
 }

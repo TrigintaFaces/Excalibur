@@ -78,6 +78,7 @@ public sealed class EventSourcedRepositoryShould
 
 	#region Test Aggregate
 
+	[MessageName("TestAggregate")]
 	internal sealed class TestAggregate : AggregateRoot
 	{
 		public TestAggregate()
@@ -201,7 +202,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync("non-existent", CancellationToken.None);
@@ -232,7 +233,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(v1Event, updateEvent),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -293,7 +294,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			serializer,
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert — rehydration must FAIL LOUD, never return a silently-truncated aggregate.
 		_ = await Should.ThrowAsync<InvalidOperationException>(
@@ -330,14 +331,14 @@ public sealed class EventSourcedRepositoryShould
 				return msg;
 			});
 
-		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { EnableAutoUpcast = true });
+		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions());
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
 			CreateMockSerializer(v1Event),
 			id => new TestAggregate(id),
 			options,
-			upcastingPipeline: pipeline);
+			upcastingPipeline: pipeline, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -352,7 +353,7 @@ public sealed class EventSourcedRepositoryShould
 	[Fact]
 	public async Task NotUpcastWhenDisabled()
 	{
-		// Arrange
+		// Arrange -- disabled means the host did not enable upcasting on replay, so no pipeline is supplied.
 		var aggregateId = "agg-1";
 		var v1Event = new TestCreatedEventV1 { Name = "John Doe" };
 
@@ -366,14 +367,14 @@ public sealed class EventSourcedRepositoryShould
 			.Returns(storedEvents);
 
 		var pipeline = A.Fake<IUpcastingPipeline>();
-		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { EnableAutoUpcast = false });
+		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions());
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
 			CreateMockSerializer(v1Event),
 			id => new TestAggregate(id),
 			options,
-			upcastingPipeline: pipeline);
+			upcastingPipeline: null, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -401,14 +402,14 @@ public sealed class EventSourcedRepositoryShould
 			.Returns(storedEvents);
 
 		var pipeline = A.Fake<IUpcastingPipeline>();
-		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { EnableAutoUpcast = true });
+		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions());
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
 			CreateMockSerializer(updateEvent),
 			id => new TestAggregate(id),
 			options,
-			upcastingPipeline: pipeline);
+			upcastingPipeline: pipeline, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -435,7 +436,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.LoadAsync(aggregateId, "TestAggregate", A<long>._, A<CancellationToken>._))
 			.Returns(storedEvents);
 
-		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions { EnableAutoUpcast = true });
+		var options = Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions());
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
@@ -444,7 +445,7 @@ public sealed class EventSourcedRepositoryShould
 			options,
 			upcastingPipeline: null,
 			snapshotManager: null,
-			snapshotStrategy: null);
+			snapshotStrategy: null, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var result = await repository.GetByIdAsync(aggregateId, CancellationToken.None);
@@ -480,7 +481,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var exists = await repository.ExistsAsync(aggregateId, CancellationToken.None);
@@ -502,7 +503,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		var exists = await repository.ExistsAsync(aggregateId, CancellationToken.None);
@@ -529,7 +530,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
@@ -538,7 +539,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -547,7 +548,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 			aggregateId,
 			"TestAggregate",
-			A<IEnumerable<IDomainEvent>>._,
+			A<IEnumerable<EventData>>._,
 			A<long>._,
 			A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 	}
@@ -564,7 +565,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateConcurrencyConflict(0, 1));
@@ -573,7 +574,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		var exception = await Should.ThrowAsync<ConcurrencyException>(
@@ -593,7 +594,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateFailure("Append failed"));
@@ -602,7 +603,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		var exception = await Should.ThrowAsync<Excalibur.Data.ResourceException>(
@@ -622,7 +623,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -631,7 +632,7 @@ public sealed class EventSourcedRepositoryShould
 		A.CallTo(() => eventStore.AppendAsync(
 			A<string>._,
 			A<string>._,
-			A<IEnumerable<IDomainEvent>>._,
+			A<IEnumerable<EventData>>._,
 			A<long>._,
 			A<CancellationToken>._)).MustNotHaveHappened();
 	}
@@ -650,14 +651,14 @@ public sealed class EventSourcedRepositoryShould
 
 		var eventStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		await Should.NotThrowAsync(async () =>
@@ -678,7 +679,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		var exception = await Should.ThrowAsync<ConcurrencyException>(async () =>
@@ -699,14 +700,14 @@ public sealed class EventSourcedRepositoryShould
 
 		var eventStore = A.Fake<IEventStore>();
 		_ = A.CallTo(() => eventStore.AppendAsync(
-				A<string>._, A<string>._, A<IEnumerable<IDomainEvent>>._, A<long>._, A<CancellationToken>._))
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
 
 		var repository = new EventSourcedRepository<TestAggregate>(
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		await Should.NotThrowAsync(async () =>
@@ -716,43 +717,6 @@ public sealed class EventSourcedRepositoryShould
 	#endregion ETag Validation Tests
 
 	#region DeleteAsync Tests
-
-	[Fact]
-	public async Task DeleteAsync_ShouldThrowNotSupported()
-	{
-		// Arrange
-		var aggregate = new TestAggregate("agg-1");
-		var eventStore = A.Fake<IEventStore>();
-
-		var repository = new EventSourcedRepository<TestAggregate>(
-			eventStore,
-			CreateMockSerializer(),
-			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
-
-		// Act & Assert
-		var exception = await Should.ThrowAsync<NotSupportedException>(async () =>
-			await repository.DeleteAsync(aggregate, CancellationToken.None));
-
-		exception.Message.ShouldContain("tombstone event");
-	}
-
-	[Fact]
-	public async Task DeleteAsync_WithNullAggregate_ShouldThrowArgumentNull()
-	{
-		// Arrange
-		var eventStore = A.Fake<IEventStore>();
-
-		var repository = new EventSourcedRepository<TestAggregate>(
-			eventStore,
-			CreateMockSerializer(),
-			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
-
-		// Act & Assert
-		_ = await Should.ThrowAsync<ArgumentNullException>(async () =>
-			await repository.DeleteAsync(null!, CancellationToken.None));
-	}
 
 	#endregion DeleteAsync Tests
 
@@ -785,7 +749,7 @@ public sealed class EventSourcedRepositoryShould
 			null!,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions())));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	[Fact]
@@ -797,7 +761,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			null!,
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions())));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	[Fact]
@@ -809,7 +773,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			null!,
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions())));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault));
 	}
 
 	#endregion Constructor Validation Tests
@@ -826,7 +790,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(async () =>
@@ -843,7 +807,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(async () =>
@@ -860,7 +824,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(async () =>
@@ -881,7 +845,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Assert
 		_ = repository.ShouldBeAssignableTo<IEventSourcedRepository<TestAggregate>>();
@@ -906,7 +870,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
@@ -927,7 +891,7 @@ public sealed class EventSourcedRepositoryShould
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			eventNotificationBroker: broker);
+			eventNotificationBroker: broker, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -958,7 +922,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(2, 0, 0));
@@ -979,7 +943,7 @@ public sealed class EventSourcedRepositoryShould
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			eventNotificationBroker: broker);
+			eventNotificationBroker: broker, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act
 		await repository.SaveAsync(aggregate, CancellationToken.None);
@@ -1003,7 +967,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateConcurrencyConflict(0, 1));
@@ -1015,7 +979,7 @@ public sealed class EventSourcedRepositoryShould
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			eventNotificationBroker: broker);
+			eventNotificationBroker: broker, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert -- save should throw due to concurrency conflict
 		await Should.ThrowAsync<ConcurrencyException>(
@@ -1039,7 +1003,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(1, 0, 0));
@@ -1055,7 +1019,7 @@ public sealed class EventSourcedRepositoryShould
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			eventNotificationBroker: broker);
+			eventNotificationBroker: broker, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// Act & Assert -- broker failure should propagate
 		var ex = await Should.ThrowAsync<InvalidOperationException>(
@@ -1085,7 +1049,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Invokes(() => caller.Cancel())
@@ -1102,7 +1066,7 @@ public sealed class EventSourcedRepositoryShould
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
-			eventNotificationBroker: broker);
+			eventNotificationBroker: broker, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// SAFETY -- the durable save is not reported as failed.
 		await repository.SaveAsync(aggregate, caller.Token);
@@ -1147,7 +1111,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Invokes(() => caller.Cancel())
@@ -1169,7 +1133,7 @@ public sealed class EventSourcedRepositoryShould
 			id => new TestAggregate(id),
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			snapshotManager: snapshots,
-			snapshotStrategy: strategy);
+			snapshotStrategy: strategy, tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// SAFETY -- the durable save is not reported as failed.
 		var result = await repository.SaveAsync(aggregate, caller.Token);
@@ -1206,7 +1170,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(2, First, Last));
@@ -1215,7 +1179,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		var result = await repository.SaveAsync(aggregate, CancellationToken.None);
 
@@ -1235,7 +1199,7 @@ public sealed class EventSourcedRepositoryShould
 		_ = A.CallTo(() => eventStore.AppendAsync(
 				A<string>._,
 				A<string>._,
-				A<IEnumerable<IDomainEvent>>._,
+				A<IEnumerable<EventData>>._,
 				A<long>._,
 				A<CancellationToken>._))
 			.Returns(AppendResult.CreateSuccess(0, firstEventPosition: null, lastEventPosition: null));
@@ -1244,7 +1208,7 @@ public sealed class EventSourcedRepositoryShould
 			eventStore,
 			CreateMockSerializer(),
 			id => new TestAggregate(id),
-			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()));
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		var result = await repository.SaveAsync(aggregate, CancellationToken.None);
 

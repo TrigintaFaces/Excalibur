@@ -88,7 +88,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	public async Task AppendAsync_DelegateToInner()
 	{
 		// Arrange
-		var events = Array.Empty<IDomainEvent>();
+		var events = Array.Empty<Excalibur.EventSourcing.EventData>();
 		var expected = AppendResult.CreateSuccess(1, 0, 0);
 #pragma warning disable CA2012
 		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", events, 0L, A<CancellationToken>._))
@@ -106,7 +106,7 @@ public sealed class TelemetryEventStoreShould : IDisposable
 	public async Task AppendAsync_PropagateExceptionFromInner()
 	{
 		// Arrange
-		var events = Array.Empty<IDomainEvent>();
+		var events = Array.Empty<Excalibur.EventSourcing.EventData>();
 #pragma warning disable CA2012
 		A.CallTo(() => _inner.AppendAsync("agg-1", "Order", events, 0L, A<CancellationToken>._))
 			.Returns(new ValueTask<AppendResult>(

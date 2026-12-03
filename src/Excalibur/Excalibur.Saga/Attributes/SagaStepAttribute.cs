@@ -8,23 +8,35 @@ namespace Excalibur.Saga.Attributes;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Apply this attribute to methods in a saga class to declare them as
-/// forward execution steps. The source generator uses these attributes
-/// to produce step registration code automatically.
+/// Apply this attribute to methods of a <see langword="partial"/> saga class deriving from
+/// <c>SagaBase&lt;TSagaState&gt;</c> to declare them as forward steps. The attribute is read by the
+/// source generator only: it emits the code that binds each method as a delegate, and the saga runs the
+/// steps by calling <c>RunStepsAsync</c> from its handler. A step method is an instance method returning
+/// <see cref="Task"/> and taking a single <see cref="CancellationToken"/>.
 /// </para>
 /// <para>
-/// Steps are executed in ascending <see cref="Order"/> sequence. The framework runs steps
-/// forward only and performs no compensation: there is no compensation attribute to apply and
-/// no rollback is attempted when a step fails. A saga that needs to undo earlier work
-/// implements that in its own step logic.
+/// Steps run in ascending <see cref="Order"/>; steps with the same order run in the order they are
+/// written. A step recorded as completed in the saga state is not run again. The saga state is saved
+/// before each step runs, recording that the step is starting: one store round trip per step. A step left
+/// in that state by a run that stopped is compensated by the next run, not run a second time.
+/// </para>
+/// <para>
+/// <b>The framework compensates.</b> Declare the action that undoes a step with
+/// <see cref="SagaCompensationAttribute"/>, or register it by calling <c>RegisterCompensation</c> in the
+/// saga's constructor, one or the other for a given step. When a later step fails, the actions for the
+/// completed steps run in reverse order. Do not hand-roll a rollback inside step logic.
+/// </para>
+/// <para>
+/// On a type that is not such a saga the attribute only contributes to the generated saga metadata; no
+/// code runs the method.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// [SagaStep(StepName = "ReserveInventory", Order = 1, TimeoutSeconds = 30)]
-/// public async Task ReserveInventoryAsync(OrderData data, CancellationToken ct)
+/// private Task ReserveInventoryAsync(CancellationToken cancellationToken)
 /// {
-///     // step implementation
+///     // step implementation; reads what it needs from State
 /// }
 /// </code>
 /// </example>
@@ -50,8 +62,8 @@ public sealed class SagaStepAttribute : Attribute
 	/// Gets or sets the per-step timeout in seconds.
 	/// </summary>
 	/// <value>
-	/// The timeout in seconds. A value of 0 indicates that the saga-level
-	/// timeout should be used. Default is 0.
+	/// The timeout in seconds. When it passes, the step's cancellation token is cancelled and the step is
+	/// treated as failed. A value of 0, the default, sets no per-step limit.
 	/// </value>
 	public int TimeoutSeconds { get; set; }
 }

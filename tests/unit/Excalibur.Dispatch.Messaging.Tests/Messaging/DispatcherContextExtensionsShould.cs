@@ -122,7 +122,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 				A<IMessageContext>._,
 				A<CancellationToken>._))
 			.Invokes((IDispatchAction<string> _, IMessageContext ctx, CancellationToken _) => capturedContext = ctx)
-			.Returns(MessageResult.Success("test-result"));
+			.Returns(new ValueTask<MessageResult<string>>(new MessageResult<string>(MessageResult.Success("test-result"))));
 
 		// Ensure no ambient context
 		MessageContextHolder.Current = null;
@@ -153,7 +153,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 				A<IMessageContext>._,
 				A<CancellationToken>._))
 			.Invokes((IDispatchAction<int> _, IMessageContext ctx, CancellationToken _) => capturedContext = ctx)
-			.Returns(MessageResult.Success(42));
+			.Returns(new ValueTask<MessageResult<int>>(new MessageResult<int>(MessageResult.Success(42))));
 
 		// Set ambient context
 		MessageContextHolder.Current = ambientContext;
@@ -284,7 +284,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 
 		// Act & Assert — no ambient context starts a fresh root; must NOT throw.
 		await Should.NotThrowAsync(
-			() => DispatcherContextExtensions.DispatchAsync(_dispatcher, message, CancellationToken.None));
+			() => DispatcherContextExtensions.DispatchAsync(_dispatcher, message, CancellationToken.None).AsTask());
 
 		_ = capturedContext.ShouldNotBeNull();
 	}
@@ -307,7 +307,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 				A<IMessageContext>._,
 				A<CancellationToken>._))
 			.Invokes((IDispatchAction<string> _, IMessageContext ctx, CancellationToken _) => capturedContext = ctx)
-			.Returns(MessageResult.Success("root-result"));
+			.Returns(new ValueTask<MessageResult<string>>(new MessageResult<string>(MessageResult.Success("root-result"))));
 
 		MessageContextHolder.Current = null;
 
@@ -344,7 +344,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 				A<IMessageContext>._,
 				A<CancellationToken>._))
 			.Invokes((IDispatchAction<string> _, IMessageContext ctx, CancellationToken _) => capturedContext = ctx)
-			.Returns(MessageResult.Success("child-result"));
+			.Returns(new ValueTask<MessageResult<string>>(new MessageResult<string>(MessageResult.Success("child-result"))));
 
 		// Set ambient context
 		MessageContextHolder.Current = parentContext;
@@ -497,7 +497,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 				A<IMessageContext>._,
 				A<CancellationToken>._))
 			.Invokes((IDispatchAction<int> _, IMessageContext ctx, CancellationToken _) => capturedContext = ctx)
-			.Returns(MessageResult.Success(42));
+			.Returns(new ValueTask<MessageResult<int>>(new MessageResult<int>(MessageResult.Success(42))));
 
 		// Ensure no ambient context
 		MessageContextHolder.Current = null;
@@ -566,7 +566,7 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 
 	/// <summary>
 	/// Verifies that the TResponse-inferring DispatchAsync convenience overload delegates to the
-	/// fully-typed DispatchAsync&lt;TMessage, TResponse&gt; via the cached delegate.
+	/// fully-typed DispatchAsync&lt;TMessage, TResponse&gt; with the action interface as TMessage (no reflection).
 	/// </summary>
 	[Fact]
 	public async Task DispatchAsync_InferredTResponse_Should_Dispatch_Correctly()
@@ -575,9 +575,9 @@ public sealed class DispatcherContextExtensionsShould : IDisposable
 		var message = new TestCreateOrderCommand { OrderName = "Test" };
 		var expectedResult = MessageResult.Success(Guid.NewGuid());
 
-		_ = A.CallTo(() => _dispatcher.DispatchAsync<TestCreateOrderCommand, Guid>(
-				A<TestCreateOrderCommand>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(expectedResult);
+		_ = A.CallTo(() => _dispatcher.DispatchAsync<IDispatchAction<Guid>, Guid>(
+				A<IDispatchAction<Guid>>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageResult<Guid>>(new MessageResult<Guid>(expectedResult)));
 
 		// Configure dispatcher to return null ServiceProvider so fallback path is used
 		_ = A.CallTo(() => _dispatcher.ServiceProvider).Returns(null);
@@ -589,7 +589,7 @@ IDispatchAction<Guid> action = message;
 		var result = await DispatcherContextExtensions.DispatchAsync(_dispatcher, action, CancellationToken.None);
 
 		// Assert
-		result.ShouldBe(expectedResult);
+		result.ShouldBe(new MessageResult<Guid>(expectedResult));
 	}
 
 	/// <summary>
@@ -603,16 +603,16 @@ IDispatchAction<Guid> action = message;
 		var context = new MessageContext { CorrelationId = "test-correlation" };
 		var expectedResult = MessageResult.Success(Guid.NewGuid());
 
-		_ = A.CallTo(() => _dispatcher.DispatchAsync<TestCreateOrderCommand, Guid>(
-				A<TestCreateOrderCommand>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(expectedResult);
+		_ = A.CallTo(() => _dispatcher.DispatchAsync<IDispatchAction<Guid>, Guid>(
+				A<IDispatchAction<Guid>>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageResult<Guid>>(new MessageResult<Guid>(expectedResult)));
 
 		// Act
 IDispatchAction<Guid> action = message;
 		var result = await DispatcherContextExtensions.DispatchAsync(_dispatcher, action, context, CancellationToken.None);
 
 		// Assert
-		result.ShouldBe(expectedResult);
+		result.ShouldBe(new MessageResult<Guid>(expectedResult));
 	}
 
 	/// <summary>
@@ -632,9 +632,9 @@ IDispatchAction<Guid> action = message;
 		parentContext.Initialize(serviceProvider);
 		var expectedResult = MessageResult.Success(Guid.NewGuid());
 
-		_ = A.CallTo(() => _dispatcher.DispatchAsync<TestCreateOrderCommand, Guid>(
-				A<TestCreateOrderCommand>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(expectedResult);
+		_ = A.CallTo(() => _dispatcher.DispatchAsync<IDispatchAction<Guid>, Guid>(
+				A<IDispatchAction<Guid>>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageResult<Guid>>(new MessageResult<Guid>(expectedResult)));
 
 		MessageContextHolder.Current = parentContext;
 
@@ -643,7 +643,7 @@ IDispatchAction<Guid> action = message;
 		var result = await DispatcherContextExtensions.DispatchAsync(_dispatcher, action, CancellationToken.None);
 
 		// Assert
-		result.ShouldBe(expectedResult);
+		result.ShouldBe(new MessageResult<Guid>(expectedResult));
 	}
 
 	/// <summary>
@@ -677,7 +677,7 @@ var exception = await Should.ThrowAsync<ArgumentNullException>(
 	}
 
 	/// <summary>
-	/// Verifies that the cached delegate approach returns the correct response type.
+	/// Verifies that the inferred overload returns the correct response type.
 	/// </summary>
 	[Fact]
 	public async Task DispatchAsync_InferredTResponse_Should_Return_Correct_Response_Type()
@@ -686,9 +686,9 @@ var exception = await Should.ThrowAsync<ArgumentNullException>(
 		var message = new TestGetCountQuery();
 		var expectedResult = MessageResult.Success(42);
 
-		_ = A.CallTo(() => _dispatcher.DispatchAsync<TestGetCountQuery, int>(
-				A<TestGetCountQuery>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(expectedResult);
+		_ = A.CallTo(() => _dispatcher.DispatchAsync<IDispatchAction<int>, int>(
+				A<IDispatchAction<int>>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageResult<int>>(new MessageResult<int>(expectedResult)));
 
 		_ = A.CallTo(() => _dispatcher.ServiceProvider).Returns(null);
 		MessageContextHolder.Current = new MessageContext();
@@ -712,14 +712,14 @@ IDispatchAction<int> action = message;
 		var message1 = new TestCreateOrderCommand { OrderName = "First" };
 		var message2 = new TestCreateOrderCommand { OrderName = "Second" };
 
-		_ = A.CallTo(() => _dispatcher.DispatchAsync<TestCreateOrderCommand, Guid>(
-				A<TestCreateOrderCommand>._, A<IMessageContext>._, A<CancellationToken>._))
-			.Returns(MessageResult.Success(Guid.NewGuid()));
+		_ = A.CallTo(() => _dispatcher.DispatchAsync<IDispatchAction<Guid>, Guid>(
+				A<IDispatchAction<Guid>>._, A<IMessageContext>._, A<CancellationToken>._))
+			.Returns(new ValueTask<MessageResult<Guid>>(new MessageResult<Guid>(MessageResult.Success(Guid.NewGuid()))));
 
 		_ = A.CallTo(() => _dispatcher.ServiceProvider).Returns(null);
 		MessageContextHolder.Current = new MessageContext();
 
-		// Act — two successive calls should both succeed (delegate cached on first)
+		// Act — two successive calls both dispatch
 IDispatchAction<Guid> action1 = message1;
 		IDispatchAction<Guid> action2 = message2;
 		var result1 = await DispatcherContextExtensions.DispatchAsync(_dispatcher, action1, CancellationToken.None);

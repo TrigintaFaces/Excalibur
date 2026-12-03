@@ -1297,6 +1297,287 @@ public abstract class PositionedProjectionStoreConformanceTestKit : ConformanceT
 	}
 
 	/// <summary>
+	/// SAFETY. A clear removes every live row, in every no-number state, and keeps every retirement marker.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// An in-place rebuild clears its destination so every row afterwards is its own work, and a resumed
+	/// rebuild relies on that. A row left behind in any state is a row the resumed fold would treat as its
+	/// own. A retirement marker removed by the clear lets the rebuild recreate a deleted key.
+	/// </para>
+	/// <para>
+	/// RED when a provider's clear skips a row kind (a positioned, unnumbered or unplaceable row survives),
+	/// or removes the retirement marker (the retired key reads back as an ordinary missing row).
+	/// </para>
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Clear_removes_every_live_row_and_keeps_retirement()
+	{
+		RecordArmExecuted(nameof(Clear_removes_every_live_row_and_keeps_retirement));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var (positioned, unnumbered, unplaceable, retired) = (NewId(), NewId(), NewId(), NewId());
+
+		_ = await store.UpsertAtPositionAsync(positioned, Projection(positioned, 1), null, 4, CancellationToken.None)
+			.ConfigureAwait(false);
+		await store.UpsertUnnumberedAsync(unnumbered, Projection(unnumbered, 2), CancellationToken.None).ConfigureAwait(false);
+		await store.UpsertAsync(unplaceable, Projection(unplaceable, 3), CancellationToken.None).ConfigureAwait(false);
+		_ = await store.UpsertAtPositionAsync(retired, Projection(retired, 4), null, 5, CancellationToken.None)
+			.ConfigureAwait(false);
+		await store.DeleteAsync(retired, CancellationToken.None).ConfigureAwait(false);
+
+		Require(await store.ClearAsync(null, CancellationToken.None).ConfigureAwait(false), "an unfenced clear must be applied");
+
+		foreach (var id in new[] { positioned, unnumbered, unplaceable })
+		{
+			var (projection, position) = await store.GetWithPositionAsync(id, CancellationToken.None).ConfigureAwait(false);
+			Require(
+				projection is null && position.Kind != ProjectionPositionKind.Retired && position.ExpectedPositionOrNull is null,
+				$"a clear must remove every live row; '{id}' still reads {Describe(position)}"
+				+ (projection is null ? string.Empty : " with state"));
+		}
+
+		var (_, retiredPosition) = await store.GetWithPositionAsync(retired, CancellationToken.None).ConfigureAwait(false);
+		Require(
+			retiredPosition.Kind == ProjectionPositionKind.Retired,
+			$"a clear must keep a retirement marker, or a rebuild recreates a deleted key; it reads {Describe(retiredPosition)}");
+
+		var count = await store.CountAsync(null, CancellationToken.None).ConfigureAwait(false);
+		Require(count == 0, $"a cleared destination must count no projections; it counts {count}");
+	}
+
+	/// <summary>
+	/// LIVENESS. After a clear the destination accepts a fresh insert, and still refuses the retired key.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// The partner of the arm above: a clear that left the destination unwritable, or that refused every
+	/// later insert, would pass it. RED when the cleared key cannot be created again, or when the retired
+	/// key can.
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Accept_a_fresh_insert_after_a_clear()
+	{
+		RecordArmExecuted(nameof(Accept_a_fresh_insert_after_a_clear));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var (live, retired) = (NewId(), NewId());
+
+		_ = await store.UpsertAtPositionAsync(live, Projection(live, 1), null, 7, CancellationToken.None).ConfigureAwait(false);
+		await store.DeleteAsync(retired, CancellationToken.None).ConfigureAwait(false);
+		Require(await store.ClearAsync(null, CancellationToken.None).ConfigureAwait(false), "an unfenced clear must be applied");
+
+		var recreated = await store.UpsertAtPositionAsync(live, Projection(live, 2), null, 3, CancellationToken.None)
+			.ConfigureAwait(false);
+		AssertOutcome(recreated, ProjectionAdvanceOutcome.Applied, nameof(Accept_a_fresh_insert_after_a_clear));
+
+		var (projection, position) = await store.GetWithPositionAsync(live, CancellationToken.None).ConfigureAwait(false);
+		Require(
+			projection?.Total == 2 && position.ExpectedPositionOrNull == 3,
+			$"the key cleared must be writable from absence again; it reads total {projection?.Total} at {Describe(position)}");
+
+		var refused = await store.UpsertAtPositionAsync(retired, Projection(retired, 2), null, 3, CancellationToken.None)
+			.ConfigureAwait(false);
+		Require(
+			refused.Outcome != ProjectionAdvanceOutcome.Applied,
+			"the retired key must stay unwritable after a clear; an insert into it was Applied");
+	}
+
+	/// <summary>
+	/// SAFETY. A clear under a fencing token lower than one the destination has recorded is refused, and removes nothing.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// A rebuild that lost its tenure can reach its clear after a newer rebuild has cleared the destination and
+	/// written rows. Applying the stale clear would remove those rows while the newer rebuild's progress says they
+	/// exist; nothing would report it.
+	/// </para>
+	/// <para>
+	/// RED when a provider ignores the token (the stale clear reports success, or the newer row is gone), or
+	/// does not record the token it accepted.
+	/// </para>
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Refuse_a_clear_under_a_stale_fencing_token()
+	{
+		RecordArmExecuted(nameof(Refuse_a_clear_under_a_stale_fencing_token));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var written = NewId();
+
+		Require(await store.ClearAsync(7, CancellationToken.None).ConfigureAwait(false), "the first fenced clear must be applied");
+		_ = await store.UpsertAtPositionAsync(written, Projection(written, 1), null, 3, CancellationToken.None).ConfigureAwait(false);
+
+		var stale = await store.ClearAsync(6, CancellationToken.None).ConfigureAwait(false);
+
+		Require(!stale, "a clear under a token lower than the recorded one must be refused");
+		var (projection, position) = await store.GetWithPositionAsync(written, CancellationToken.None).ConfigureAwait(false);
+		Require(
+			projection?.Total == 1 && position.ExpectedPositionOrNull == 3,
+			$"a refused clear must remove nothing; the row written after the newer clear reads {Describe(position)}");
+		var count = await store.CountAsync(null, CancellationToken.None).ConfigureAwait(false);
+		Require(count == 1, $"the destination must still count the one row, and never the fence; it counts {count}");
+		var fence = await store.GetRebuildFenceAsync(CancellationToken.None).ConfigureAwait(false);
+		Require(fence == 7, $"a refused clear must leave the recorded token at 7; the fence reads {fence?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}");
+	}
+
+	/// <summary>
+	/// LIVENESS. A clear under the recorded token, a newer token, or no token at all is applied.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// The partner of the arm above: a store that refused every fenced clear would pass it. RED when an equal or
+	/// newer token is refused, when an unfenced clear is refused, or when the fence shows up as a row.
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Admit_a_clear_under_the_current_or_a_newer_fencing_token()
+	{
+		RecordArmExecuted(nameof(Admit_a_clear_under_the_current_or_a_newer_fencing_token));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var before = await store.GetRebuildFenceAsync(CancellationToken.None).ConfigureAwait(false);
+		Require(before is null, $"a destination no fenced clear has touched records no token; it reads {before}");
+		Require(await store.ClearAsync(7, CancellationToken.None).ConfigureAwait(false), "the first fenced clear must be applied");
+
+		foreach (var token in new long?[] { 7, 8, null })
+		{
+			var id = NewId();
+			_ = await store.UpsertAtPositionAsync(id, Projection(id, 1), null, 3, CancellationToken.None).ConfigureAwait(false);
+
+			Require(
+				await store.ClearAsync(token, CancellationToken.None).ConfigureAwait(false),
+				$"a clear under token {token?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"} must be applied after one under 7");
+			var (projection, _) = await store.GetWithPositionAsync(id, CancellationToken.None).ConfigureAwait(false);
+			Require(projection is null, "an applied clear must remove the row written before it");
+		}
+
+		var count = await store.CountAsync(null, CancellationToken.None).ConfigureAwait(false);
+		Require(count == 0, $"the fence must never be counted as a projection; the cleared destination counts {count}");
+		var recorded = await store.GetRebuildFenceAsync(CancellationToken.None).ConfigureAwait(false);
+		Require(recorded == 8, $"the fence must record the highest accepted token, 8, and an unfenced clear records none; it reads {recorded}");
+	}
+
+	/// <summary>
+	/// SAFETY. A rebuild write under a fencing token lower than the one the destination recorded is refused, and
+	/// writes nothing.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// This is the write of a rebuild that stalled past its lease and woke after a newer rebuild cleared the
+	/// destination. Both shapes are exercised: the insert of an absent row, which is what such a writer does on a
+	/// cleared destination, and the advance of an existing one. RED when the fenced overload ignores the fence, or
+	/// when it writes and then reports the refusal.
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Refuse_a_rebuild_write_under_a_stale_fencing_token()
+	{
+		RecordArmExecuted(nameof(Refuse_a_rebuild_write_under_a_stale_fencing_token));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var absent = NewId();
+		var existing = NewId();
+		Require(await store.ClearAsync(7, CancellationToken.None).ConfigureAwait(false), "the fenced clear must be applied");
+		_ = await store.UpsertAtPositionAsync(existing, Projection(existing, 1), null, 3, 7, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var inserted = await store.UpsertAtPositionAsync(absent, Projection(absent, 9), null, 4, 6, CancellationToken.None)
+			.ConfigureAwait(false);
+		var advanced = await store.UpsertAtPositionAsync(existing, Projection(existing, 9), 3, 5, 6, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		Require(inserted.Outcome == ProjectionAdvanceOutcome.Fenced, $"a stale insert must be refused as Fenced; it was {inserted.Outcome}");
+		Require(advanced.Outcome == ProjectionAdvanceOutcome.Fenced, $"a stale advance must be refused as Fenced; it was {advanced.Outcome}");
+		var (absentRow, absentAt) = await store.GetWithPositionAsync(absent, CancellationToken.None).ConfigureAwait(false);
+		Require(absentRow is null, $"a refused insert must create nothing; the row reads {Describe(absentAt)}");
+		var (existingRow, existingAt) = await store.GetWithPositionAsync(existing, CancellationToken.None).ConfigureAwait(false);
+		Require(
+			existingRow?.Total == 1 && existingAt.ExpectedPositionOrNull == 3,
+			$"a refused advance must change nothing; the row reads {Describe(existingAt)}");
+	}
+
+	/// <summary>
+	/// LIVENESS. A rebuild write under the recorded token or a newer one is applied exactly as the unfenced write would be.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// The partner of the arm above: a store that refused every fenced write would pass it. RED when an equal or
+	/// newer token is refused, or when the fenced overload loses the ordinary compare-and-set refusals.
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Admit_a_rebuild_write_under_the_current_or_a_newer_fencing_token()
+	{
+		RecordArmExecuted(nameof(Admit_a_rebuild_write_under_the_current_or_a_newer_fencing_token));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var id = NewId();
+
+		Require(await store.ClearAsync(7, CancellationToken.None).ConfigureAwait(false), "the fenced clear must be applied");
+		var current = await store.UpsertAtPositionAsync(id, Projection(id, 2), null, 3, 7, CancellationToken.None)
+			.ConfigureAwait(false);
+		var newer = await store.UpsertAtPositionAsync(id, Projection(id, 3), 3, 4, 8, CancellationToken.None)
+			.ConfigureAwait(false);
+		var redelivered = await store.UpsertAtPositionAsync(id, Projection(id, 4), 3, 4, 8, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		Require(current.Outcome == ProjectionAdvanceOutcome.Applied, $"a write under the recorded token must be applied; it was {current.Outcome}");
+		Require(newer.Outcome == ProjectionAdvanceOutcome.Applied, $"a write under a newer token must be applied; it was {newer.Outcome}");
+		Require(
+			redelivered.Outcome == ProjectionAdvanceOutcome.Superseded && redelivered.CurrentPosition == 4,
+			$"a fenced write keeps the compare-and-set refusal; a redelivery returned {redelivered.Outcome} at {redelivered.CurrentPosition}");
+		var (row, at) = await store.GetWithPositionAsync(id, CancellationToken.None).ConfigureAwait(false);
+		Require(row?.Total == 3 && at.ExpectedPositionOrNull == 4, $"the admitted writes must be the stored state; the row reads {Describe(at)}");
+	}
+
+	/// <summary>
+	/// SAFETY. A rebuild write into a destination whose fence record is absent is refused as <c>Fenced</c>, and the
+	/// live unfenced write into the same destination is still applied.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// An absent fence record is the epoch-0 fence. A rebuild write presents the epoch of a clear that recorded a
+	/// token, so a destination holding no record has lost the record that clear wrote, and its rows cannot be assumed
+	/// to be that rebuild's work. Admitting the write would let a resumed rebuild fold onto a destination it never
+	/// cleared.
+	/// </para>
+	/// <para>
+	/// RED when a provider treats an absent record as no fence and admits the write. The liveness half is RED when the
+	/// unfenced write, which the live apply path makes, is refused too.
+	/// </para>
+	/// </remarks>
+	[System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	[System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Projection serialization is reflective; a conformance kit exercises the store the consumer configured, whose serializer the kit does not choose.")]
+	public virtual async Task Refuse_a_rebuild_write_into_a_destination_with_no_fence_record()
+	{
+		RecordArmExecuted(nameof(Refuse_a_rebuild_write_into_a_destination_with_no_fence_record));
+
+		var store = await CreatePositionedStoreAsync().ConfigureAwait(false);
+		var (fenced, live) = (NewId(), NewId());
+		var before = await store.GetRebuildFenceAsync(CancellationToken.None).ConfigureAwait(false);
+		Require(before is null, $"a destination no fenced clear has touched records no token; it reads {before}");
+
+		var refused = await store.UpsertAtPositionAsync(fenced, Projection(fenced, 1), null, 2, 5, CancellationToken.None)
+			.ConfigureAwait(false);
+		Require(
+			refused.Outcome == ProjectionAdvanceOutcome.Fenced,
+			$"a rebuild write into a destination with no fence record must be refused as Fenced; it was {refused.Outcome}");
+		var (row, at) = await store.GetWithPositionAsync(fenced, CancellationToken.None).ConfigureAwait(false);
+		Require(row is null, $"a refused rebuild write must create nothing; the row reads {Describe(at)}");
+
+		var admitted = await store.UpsertAtPositionAsync(live, Projection(live, 1), null, 2, CancellationToken.None)
+			.ConfigureAwait(false);
+		AssertOutcome(admitted, ProjectionAdvanceOutcome.Applied, nameof(Refuse_a_rebuild_write_into_a_destination_with_no_fence_record));
+	}
+
+	/// <summary>
 	/// SAFETY. A negative position is REFUSED at the entry point, not stored.
 	/// </summary>
 	/// <returns>A task representing the arm.</returns>

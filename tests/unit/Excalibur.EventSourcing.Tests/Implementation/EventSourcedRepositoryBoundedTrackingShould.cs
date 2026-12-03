@@ -62,7 +62,7 @@ public sealed class EventSourcedRepositoryBoundedTrackingShould
 			A.Fake<IEventStore>(),
 			A.Fake<IEventSerializer>(),
 			id => new TrackingTestAggregate(id),
-			Options.Create(new EventSourcedRepositoryOptions()));
+			Options.Create(new EventSourcedRepositoryOptions()), tenantContext: TestTenantContext.SingleTenantDefault);
 
 		// The bounded helper + tracking map are declared on the two-type-parameter base.
 		var baseType = repository.GetType().BaseType.ShouldNotBeNull();
@@ -109,6 +109,7 @@ public sealed class EventSourcedRepositoryBoundedTrackingShould
 		((IDictionary)trackingMap).Contains("agg-OVERFLOW").ShouldBeFalse();
 	}
 
+	[MessageName("TrackingTestAggregate")]
 	private sealed class TrackingTestAggregate : AggregateRoot
 	{
 		public TrackingTestAggregate()

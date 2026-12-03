@@ -18,4 +18,4 @@ public sealed record SnapshotDecisionContext(
 	long CurrentVersion,
 	long? LastSnapshotVersion,
 	DateTimeOffset? LastSnapshotTimestamp,
-	int EventsSinceSnapshot);
+	long EventsSinceSnapshot);

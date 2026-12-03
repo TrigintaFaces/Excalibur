@@ -260,7 +260,7 @@ public class TelemetryEventStore : IEventStore
     public async ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,
         long expectedVersion,
         CancellationToken cancellationToken)
     {
@@ -294,7 +294,7 @@ public class TelemetryEventStore : IEventStore
                         new Dictionary<string, string>
                         {
                             ["AggregateType"] = aggregateType,
-                            ["EventType"] = MessageNameHelper.GetName(evt.GetType())
+                            ["EventType"] = evt.EventType
                         });
                 }
 

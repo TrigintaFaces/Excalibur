@@ -46,6 +46,12 @@ internal static class AnalyzerTestHarness
 
             [System.AttributeUsage(System.AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
             public sealed class PersonalDataAttribute : System.Attribute { }
+
+            // ON THE TYPE, not a property, and that is the whole reason it is here: it is what turns a
+            // [PersonalData] CLASSIFICATION into an encryption promise, so the analyzer only speaks about
+            // an unencryptable [PersonalData] member when its containing type carries this.
+            [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct, AllowMultiple = false, Inherited = true)]
+            public sealed class DataSubjectIdAttribute : System.Attribute { }
         }
         """;
 

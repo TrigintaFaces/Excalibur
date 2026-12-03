@@ -221,7 +221,7 @@ public sealed class Sprint522CleanupVerificationShould
 			    public class TestCommand : IDispatchAction<Guid> { }
 			    public class TestHandler : IActionHandler<TestCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(TestCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(TestCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}
@@ -263,7 +263,7 @@ public sealed class Sprint522CleanupVerificationShould
 			    public class TestCommand : IDispatchAction<Guid> { }
 			    public class TestHandler : IActionHandler<TestCommand, Guid>
 			    {
-			        public Task<Guid> HandleAsync(TestCommand message, CancellationToken cancellationToken)
+			        public Task<Guid> HandleAsync(TestCommand message, IMessageContext context, CancellationToken cancellationToken)
 			            => Task.FromResult(Guid.Empty);
 			    }
 			}

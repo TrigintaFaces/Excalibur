@@ -182,7 +182,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 
 		var sql = $"""
 			SELECT Data FROM {_qualifiedViewTable}
-			WHERE TenantId = @TenantId AND ViewName = @ViewName AND ViewId = @ViewId
+			WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ViewName = @ViewName AND ViewId = @ViewId
 			""";
 
 		await using var connection = _connectionFactory();
@@ -221,7 +221,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		var sql = $"""
 			MERGE {_qualifiedViewTable} WITH (UPDLOCK, HOLDLOCK) AS target
 			USING (SELECT @TenantId AS TenantId, @ViewName AS ViewName, @ViewId AS ViewId, @Data AS Data, @UpdatedAt AS UpdatedAt) AS source
-			ON target.TenantId = source.TenantId AND target.ViewName = source.ViewName AND target.ViewId = source.ViewId
+			ON target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId) AND target.ViewName = source.ViewName AND target.ViewId = source.ViewId
 			WHEN MATCHED THEN
 				UPDATE SET Data = source.Data, UpdatedAt = source.UpdatedAt
 			WHEN NOT MATCHED THEN
@@ -256,7 +256,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 
 		var sql = $"""
 			DELETE FROM {_qualifiedViewTable}
-			WHERE TenantId = @TenantId AND ViewName = @ViewName AND ViewId = @ViewId
+			WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ViewName = @ViewName AND ViewId = @ViewId
 			""";
 
 		await using var connection = _connectionFactory();
@@ -288,7 +288,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		// position reads. Consistent with the UPDLOCK pattern in SavePositionAsync.
 		var sql = $"""
 			SELECT Position FROM {_qualifiedPositionTable} WITH (ROWLOCK)
-			WHERE TenantId = @TenantId AND ViewName = @ViewName
+			WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ViewName = @ViewName
 			""";
 
 		await using var connection = _connectionFactory();
@@ -330,7 +330,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		var sql = $"""
 			MERGE {_qualifiedPositionTable} WITH (UPDLOCK, HOLDLOCK, ROWLOCK) AS target
 			USING (SELECT @TenantId AS TenantId, @ViewName AS ViewName, @Position AS Position, @UpdatedAt AS UpdatedAt) AS source
-			ON target.TenantId = source.TenantId AND target.ViewName = source.ViewName
+			ON target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId) AND target.ViewName = source.ViewName
 			WHEN MATCHED AND source.Position > target.Position THEN
 				UPDATE SET Position = source.Position, UpdatedAt = source.UpdatedAt
 			WHEN NOT MATCHED THEN
@@ -371,7 +371,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		// and a stored zero would be indistinguishable from a view legitimately checkpointed at zero.
 		// Unconditional by contract -- the monotonic guard on SavePositionAsync exists to refuse exactly
 		// this, which is why clearing is a separate statement rather than a lower position.
-		var sql = $"DELETE FROM {_qualifiedPositionTable} WHERE TenantId = @TenantId AND ViewName = @ViewName;";
+		var sql = $"DELETE FROM {_qualifiedPositionTable} WHERE TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId) AND ViewName = @ViewName;";
 
 		await using var connection = _connectionFactory();
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -409,7 +409,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		var viewSql = $"""
 			MERGE {_qualifiedViewTable} WITH (UPDLOCK, HOLDLOCK) AS target
 			USING (SELECT @TenantId AS TenantId, @ViewName AS ViewName, @ViewId AS ViewId, @Data AS Data, @UpdatedAt AS UpdatedAt) AS source
-			ON target.TenantId = source.TenantId AND target.ViewName = source.ViewName AND target.ViewId = source.ViewId
+			ON target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId) AND target.ViewName = source.ViewName AND target.ViewId = source.ViewId
 			WHEN MATCHED THEN
 				UPDATE SET Data = source.Data, UpdatedAt = source.UpdatedAt
 			WHEN NOT MATCHED THEN
@@ -420,7 +420,7 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 		var positionSql = $"""
 			MERGE {_qualifiedPositionTable} WITH (UPDLOCK, HOLDLOCK, ROWLOCK) AS target
 			USING (SELECT @TenantId AS TenantId, @ViewName AS ViewName, @Position AS Position, @UpdatedAt AS UpdatedAt) AS source
-			ON target.TenantId = source.TenantId AND target.ViewName = source.ViewName
+			ON target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId) AND target.ViewName = source.ViewName
 			WHEN MATCHED AND source.Position > target.Position THEN
 				UPDATE SET Position = source.Position, UpdatedAt = source.UpdatedAt
 			WHEN NOT MATCHED THEN
@@ -540,13 +540,14 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 				CREATE TABLE {_qualifiedViewTable} (
 					Id         BIGINT IDENTITY(1,1) NOT NULL,
 					TenantId   NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+					TenantIdLength AS DATALENGTH(TenantId) PERSISTED,
 					ViewName   NVARCHAR(256)  NOT NULL,
 					ViewId     NVARCHAR(256)  NOT NULL,
 					Data       NVARCHAR(MAX)  NOT NULL,
 					CreatedAt  DATETIMEOFFSET NOT NULL,
 					UpdatedAt  DATETIMEOFFSET NOT NULL,
 					CONSTRAINT PK_{_viewTableName} PRIMARY KEY CLUSTERED (Id),
-					CONSTRAINT UQ_{_viewTableName}_Key UNIQUE (TenantId, ViewName, ViewId)
+					CONSTRAINT UQ_{_viewTableName}_Key UNIQUE (TenantId, TenantIdLength, ViewName, ViewId)
 				);
 			END
 
@@ -555,12 +556,13 @@ public sealed partial class SqlServerMaterializedViewStore : IAtomicMaterialized
 				CREATE TABLE {_qualifiedPositionTable} (
 					Id         BIGINT IDENTITY(1,1) NOT NULL,
 					TenantId   NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
+					TenantIdLength AS DATALENGTH(TenantId) PERSISTED,
 					ViewName   NVARCHAR(256)  NOT NULL,
 					Position   BIGINT         NOT NULL,
 					CreatedAt  DATETIMEOFFSET NOT NULL,
 					UpdatedAt  DATETIMEOFFSET NOT NULL,
 					CONSTRAINT PK_{_positionTableName} PRIMARY KEY CLUSTERED (Id),
-					CONSTRAINT UQ_{_positionTableName}_Key UNIQUE (TenantId, ViewName)
+					CONSTRAINT UQ_{_positionTableName}_Key UNIQUE (TenantId, TenantIdLength, ViewName)
 				);
 			END
 			""";

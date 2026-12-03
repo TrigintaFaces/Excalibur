@@ -18,12 +18,11 @@ public sealed class ObservabilityPipelineShould : IDisposable
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions
 		{
-			ServiceName = "test-service",
 			ServiceVersion = "1.0.0",
 			EnableTracing = true,
 			EnableMetrics = true,
 		});
-		_provider = new DispatchTelemetryProvider(options);
+		_provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	public void Dispose() => _provider.Dispose();
@@ -101,10 +100,9 @@ public sealed class ObservabilityPipelineShould : IDisposable
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions
 		{
-			ServiceName = "disposable-test",
 			ServiceVersion = "1.0.0",
 		});
-		var provider = new DispatchTelemetryProvider(options);
+		var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act
 		provider.Dispose();
@@ -120,11 +118,10 @@ public sealed class ObservabilityPipelineShould : IDisposable
 		// Arrange
 		var options = Microsoft.Extensions.Options.Options.Create(new DispatchTelemetryOptions
 		{
-			ServiceName = "noop-test",
 			ServiceVersion = "1.0.0",
 			EnableTracing = false,
 		});
-		using var provider = new DispatchTelemetryProvider(options);
+		using var provider = new DispatchTelemetryProvider(options, new global::Tests.Shared.Helpers.TestMeterFactory());
 
 		// Act
 		var activitySource = provider.GetActivitySource("test-component");

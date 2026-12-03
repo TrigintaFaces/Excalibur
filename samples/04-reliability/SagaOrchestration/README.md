@@ -96,6 +96,34 @@ SagaRegistry.Register<OrderFulfillmentSaga, OrderSagaState>(info =>
 });
 ```
 
+### 5. Steps and Compensation Declared by Attribute
+
+`ShipmentBookingSaga` declares three steps and the action that undoes the first two on its methods. The
+class is `partial`; the source generator emits the code that hands the methods to the framework.
+
+```csharp
+[SagaStep(Order = 1)]
+private Task ReserveStockAsync(CancellationToken cancellationToken) { /* ... */ }
+
+[SagaCompensation("ReserveStock")]
+private Task ReleaseStockAsync(CancellationToken cancellationToken) { /* ... */ }
+```
+
+The handler calls `RunStepsAsync`. When the third step fails, demo 3 prints the compensations running in
+reverse order:
+
+```
+[2] No carrier: step 3 fails, step 2 is undone, then step 1
+    step 1  reserve stock for ORD-2024-004
+    step 2  print label for ORD-2024-004
+    step 3  book carrier for ORD-2024-004: FAILED
+    undo 2  void label for ORD-2024-004
+    undo 1  release stock for ORD-2024-004
+    => Compensated
+```
+
+Compensations run at least once, so write each one to be safe to repeat.
+
 ## Project Structure
 
 ```

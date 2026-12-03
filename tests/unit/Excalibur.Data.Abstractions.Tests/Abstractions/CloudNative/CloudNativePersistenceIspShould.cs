@@ -86,20 +86,7 @@ public sealed class CloudNativePersistenceIspShould : UnitTestBase
 
 	#endregion
 
-	#region A.2 -- ICloudNativeEventStore ISP Gates
-
-	[Fact]
-	public void ICloudNativeEventStore_HaveAtMostFiveMethods()
-	{
-		// 3 core methods + GetService default interface method = 4
-		var methods = typeof(ICloudNativeEventStore)
-			.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-			.Where(m => !m.IsSpecialName)
-			.ToArray();
-
-		methods.Length.ShouldBeLessThanOrEqualTo(5,
-			$"ICloudNativeEventStore has {methods.Length} methods: {string.Join(", ", methods.Select(m => m.Name))}");
-	}
+	#region A.2 -- Event-store change feed ISP Gate
 
 	[Fact]
 	public void ICloudNativeEventStoreChangeFeed_HaveExactlyOneMethod()
@@ -111,29 +98,6 @@ public sealed class CloudNativePersistenceIspShould : UnitTestBase
 
 		methods.Length.ShouldBe(1);
 		methods[0].Name.ShouldBe("SubscribeToChangesAsync");
-	}
-
-	[Fact]
-	public void ICloudNativeEventStoreInfo_HaveExactlyOneMethod()
-	{
-		var methods = typeof(ICloudNativeEventStoreInfo)
-			.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-			.Where(m => !m.IsSpecialName)
-			.ToArray();
-
-		methods.Length.ShouldBe(1);
-		methods[0].Name.ShouldBe("GetCurrentVersionAsync");
-	}
-
-	[Fact]
-	public void ICloudNativeEventStore_ExposeGetServiceMethod()
-	{
-		var getService = typeof(ICloudNativeEventStore).GetMethod("GetService");
-
-		getService.ShouldNotBeNull();
-		getService!.GetParameters().Length.ShouldBe(1);
-		getService.GetParameters()[0].ParameterType.ShouldBe(typeof(Type));
-		getService.ReturnType.ShouldBe(typeof(object));
 	}
 
 	#endregion

@@ -21,6 +21,7 @@ using Microsoft.Extensions.Logging;
 using Tests.Shared.Infrastructure;
 using System.Diagnostics.CodeAnalysis;
 using Tests.Shared.Fixtures;
+using Tests.Shared.Helpers;
 
 using Excalibur.Dispatch;
 
@@ -75,7 +76,7 @@ public sealed class SqlServerOutboxStoreIntegrationShould : IAsyncLifetime
 				{
 					SchemaName = "dbo",
 					OutboxTableName = "OutboxMessages",
-					TransportsTableName = "OutboxTransports",
+					TransportsTableName = "OutboxMessageTransports",
 				},
 				Processing = { CommandTimeoutSeconds = 30 },
 			};
@@ -824,7 +825,7 @@ public sealed class SqlServerOutboxStoreIntegrationShould : IAsyncLifetime
             services.AddSingleton<IPayloadSerializer>(codec);
             services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox => outbox.UseSqlServer(
                 new OutboxMetadataSerialization(options => new SqlEnqueueControlJsonContext(options)),
-                sql => sql.ConnectionString(_connectionString!).SchemaName("dbo").TableName("OutboxMessages").TransportsTableName("OutboxTransports"))));
+                sql => sql.ConnectionString(_connectionString!).SchemaName("dbo").TableName("OutboxMessages").TransportsTableName("OutboxMessageTransports"))));
         }).ConfigureAwait(false);
     }
 
@@ -949,7 +950,7 @@ public sealed class SqlServerOutboxStoreIntegrationShould : IAsyncLifetime
                 options.ConnectionString = _connectionString!;
                 options.Tables.SchemaName = "dbo";
                 options.Tables.OutboxTableName = "OutboxMessages";
-                options.Tables.TransportsTableName = "OutboxTransports";
+                options.Tables.TransportsTableName = "OutboxMessageTransports";
                 options.Processing.CommandTimeoutSeconds = 30;
             });
         return services.BuildServiceProvider();
@@ -971,7 +972,7 @@ public sealed class SqlServerOutboxStoreIntegrationShould : IAsyncLifetime
                 options.ConnectionString = _connectionString!;
                 options.Tables.SchemaName = "dbo";
                 options.Tables.OutboxTableName = "OutboxMessages";
-                options.Tables.TransportsTableName = "OutboxTransports";
+                options.Tables.TransportsTableName = "OutboxMessageTransports";
                 options.Processing.CommandTimeoutSeconds = 30;
             });
         return services.BuildServiceProvider();
@@ -1140,99 +1141,29 @@ public sealed class SqlServerOutboxStoreIntegrationShould : IAsyncLifetime
 		await connection.OpenAsync().ConfigureAwait(false);
 
 		// Delete transports first (foreign key constraint)
-		await using var deleteTransports = new SqlCommand("DELETE FROM dbo.OutboxTransports", connection);
+		await using var deleteTransports = new SqlCommand("DELETE FROM dbo.OutboxMessageTransports", connection);
 		_ = await deleteTransports.ExecuteNonQueryAsync().ConfigureAwait(false);
 
 		await using var deleteMessages = new SqlCommand("DELETE FROM dbo.OutboxMessages", connection);
 		_ = await deleteMessages.ExecuteNonQueryAsync().ConfigureAwait(false);
 	}
 
+	[SuppressMessage("Security", "CA2100", Justification = "The batches are the package's own shipped schema script, not user input.")]
 	private async Task InitializeDatabaseAsync()
 	{
-		const string createOutboxTableSql = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='OutboxMessages' AND xtype='U')
-			CREATE TABLE dbo.OutboxMessages (
-				Id NVARCHAR(255) NOT NULL PRIMARY KEY,
-				MessageType NVARCHAR(500) NOT NULL,
-				Payload VARBINARY(MAX) NOT NULL,
-				Headers NVARCHAR(MAX) NULL,
-				Destination NVARCHAR(255) NOT NULL,
-				CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-				ScheduledAt DATETIMEOFFSET NULL,
-				SentAt DATETIMEOFFSET NULL,
-				Status INT NOT NULL DEFAULT 0,
-				RetryCount INT NOT NULL DEFAULT 0,
-				LastError NVARCHAR(MAX) NULL,
-				LastAttemptAt DATETIMEOFFSET NULL,
-				CorrelationId NVARCHAR(255) NULL,
-				CausationId NVARCHAR(255) NULL,
-				TenantId NVARCHAR(255) NULL,
-				Priority INT NOT NULL DEFAULT 0,
-				TargetTransports NVARCHAR(MAX) NULL,
-				IsMultiTransport BIT NOT NULL DEFAULT 0,
-				LeasedAt DATETIMEOFFSET NULL,
-				LeasedBy NVARCHAR(255) NULL,
-				PartitionKey NVARCHAR(256) NULL,
-				GroupKey NVARCHAR(256) NULL,
-				SequenceNumber BIGINT NOT NULL DEFAULT 0,
-				NextAttemptAt DATETIMEOFFSET NULL,
-				-- Read and written by every claim/mark path in SqlServerOutboxStore. The fence TABLE was
-				-- already added below, but this COLUMN was missed, so the suite still failed with
-				-- Invalid column name 'FencingToken'. Both halves of fencing are required.
-				FencingToken BIGINT NULL,
-				INDEX IX_OutboxMessages_Status_CreatedAt (Status, CreatedAt),
-				INDEX IX_OutboxMessages_Claim (Status, NextAttemptAt, PartitionKey, SequenceNumber)
-			)
-			""";
-
-		const string createTransportsTableSql = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='OutboxTransports' AND xtype='U')
-			CREATE TABLE dbo.OutboxTransports (
-				Id NVARCHAR(255) NOT NULL PRIMARY KEY,
-				MessageId NVARCHAR(255) NOT NULL,
-				TransportName NVARCHAR(255) NOT NULL,
-				Destination NVARCHAR(255) NULL,
-				Status INT NOT NULL DEFAULT 0,
-				CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-				AttemptedAt DATETIMEOFFSET NULL,
-				SentAt DATETIMEOFFSET NULL,
-				RetryCount INT NOT NULL DEFAULT 0,
-				LastError NVARCHAR(MAX) NULL,
-				TransportMetadata NVARCHAR(MAX) NULL,
-				FOREIGN KEY (MessageId) REFERENCES dbo.OutboxMessages(Id)
-			)
-			""";
-
-		// The fence table is part of the outbox schema, not an optional extra: MarkMessageSent and the
-		// unsent-message read both consult dbo.OutboxFence, so its absence fails those paths with
-		// "Invalid object name 'dbo.OutboxFence'" rather than degrading. Definition matches
-		// SqlServerOutboxStoreContainerFixture, which is the fixture that already had it.
-		const string createFenceTableSql = """
-			IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='OutboxFence' AND xtype='U')
-			CREATE TABLE [dbo].[OutboxFence] (
-				OutboxTable NVARCHAR(512) NOT NULL PRIMARY KEY,
-				HighWaterToken BIGINT NOT NULL
-			)
-			""";
-
-		Console.WriteLine($"Connection string: {_connectionString}");
-
+		// The schema is the one the package SHIPS, applied the way a consumer applies it. This fixture used
+		// to hand-write its tables, and every column or table the store gained since then had to be copied
+		// in by hand: it was missing dbo.OutboxSubmissions, which the cleanup path reads, so the suite failed
+		// with "Invalid object name" while the shipped script already created it.
 		await using var connection = new SqlConnection(_connectionString);
 		await connection.OpenAsync().ConfigureAwait(false);
-		Console.WriteLine("Database connection opened successfully");
 
-		await using var createOutbox = new SqlCommand(createOutboxTableSql, connection);
-		_ = await createOutbox.ExecuteNonQueryAsync().ConfigureAwait(false);
-		Console.WriteLine("OutboxMessages table created successfully");
-
-		await using var createTransports = new SqlCommand(createTransportsTableSql, connection);
-		_ = await createTransports.ExecuteNonQueryAsync().ConfigureAwait(false);
-
-		await using (var createFence = new SqlCommand(createFenceTableSql, connection))
+		foreach (var batch in ShippedSchemaScript.ReadSqlCmdBatches(
+			"src/Excalibur/Excalibur.Outbox.SqlServer/Scripts/001_CreateOutboxSchema.sql"))
 		{
-			_ = await createFence.ExecuteNonQueryAsync().ConfigureAwait(false);
+			await using var command = new SqlCommand(batch, connection);
+			_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 		}
-		Console.WriteLine("OutboxTransports table created successfully");
 	}
 }
 

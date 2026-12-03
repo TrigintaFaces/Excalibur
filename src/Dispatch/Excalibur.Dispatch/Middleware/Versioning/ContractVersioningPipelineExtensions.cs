@@ -5,6 +5,8 @@ using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Middleware.Versioning;
 using Excalibur.Dispatch;
 
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>
 /// Extension methods for adding contract versioning middleware to the dispatch pipeline.
@@ -39,6 +41,11 @@ public static class ContractVersioningPipelineExtensions
 	public static IDispatchBuilder UseContractVersioning(this IDispatchBuilder builder)
 	{
 		ArgumentNullException.ThrowIfNull(builder);
+
+		// The call brings what the middleware needs, so it works with no other registration. Both are
+		// replaceable: register your own IContractVersionService to apply a richer compatibility rule.
+		builder.Services.TryAddScoped<ContractVersionCheckMiddleware>();
+		builder.Services.TryAddSingleton<IContractVersionService, DefaultContractVersionService>();
 
 		return builder.UseMiddleware<ContractVersionCheckMiddleware>();
 	}

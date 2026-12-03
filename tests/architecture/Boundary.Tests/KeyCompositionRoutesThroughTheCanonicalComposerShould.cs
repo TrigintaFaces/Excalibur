@@ -84,8 +84,8 @@ public sealed class KeyCompositionRoutesThroughTheCanonicalComposerShould
 	private static readonly Dictionary<string, string> Accepted = new(StringComparer.Ordinal)
 	{
 		["src/Dispatch/Excalibur.Dispatch/Middleware/Resilience/ThrottlingMiddleware.cs"] =
-			"A rate-limit partition of the form 'tenant:{id}': one variable term behind a literal prefix, "
-			+ "so there is no second term for it to shift across.",
+			"A diagnostic label of the form 'tenant:{id}' for logs and the rejection exception: one variable "
+			+ "term behind a literal prefix. The partition key itself is a value struct, not a string.",
 		["src/Excalibur/Excalibur.A3.Core/Authorization/Grants/GrantKey.cs"] =
 			"A diagnostic message describing the key FORMAT with escaped braces; it composes nothing.",
 		["src/Excalibur/Excalibur.AuditLogging.Datadog/DatadogAuditExporter.cs"] =

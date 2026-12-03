@@ -18,7 +18,6 @@ public sealed class SqlServerJobCoordinatorOptionsShould
 		// Assert
 		options.ConnectionString.ShouldBe(string.Empty);
 		options.SchemaName.ShouldBe("Jobs");
-		options.LockTimeout.ShouldBe(TimeSpan.FromSeconds(30));
 		options.InstanceTtl.ShouldBe(TimeSpan.FromMinutes(5));
 		options.CompletionRetention.ShouldBe(TimeSpan.FromHours(1));
 	}
@@ -47,19 +46,6 @@ public sealed class SqlServerJobCoordinatorOptionsShould
 
 		// Assert
 		options.SchemaName.ShouldBe("CustomSchema");
-	}
-
-	[Fact]
-	public void AllowSettingLockTimeout()
-	{
-		// Arrange
-		var options = new SqlServerJobCoordinatorOptions();
-
-		// Act
-		options.LockTimeout = TimeSpan.FromMinutes(1);
-
-		// Assert
-		options.LockTimeout.ShouldBe(TimeSpan.FromMinutes(1));
 	}
 
 	[Fact]

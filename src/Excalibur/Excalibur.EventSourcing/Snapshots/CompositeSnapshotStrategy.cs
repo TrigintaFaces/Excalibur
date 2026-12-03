@@ -70,8 +70,6 @@ public sealed class CompositeSnapshotStrategy : ISnapshotStrategy
 	public int StrategyCount => _strategies.Count;
 
 	/// <inheritdoc />
-	[RequiresUnreferencedCode("Snapshot strategy evaluation may require types that cannot be statically analyzed. Consider using source generation.")]
-	[RequiresDynamicCode("Snapshot strategy evaluation may require dynamic code generation which is not compatible with AOT compilation.")]
 	public bool ShouldCreateSnapshot(IAggregateRoot aggregate)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);

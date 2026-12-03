@@ -11,16 +11,21 @@ namespace Excalibur.Dispatch.Transport.Decorators;
 
 /// <summary>
 /// Decorates an <see cref="ITransportReceiver"/> with OpenTelemetry metrics and distributed tracing.
-/// Records <c>dispatch.transport.messages.received</c>, <c>dispatch.transport.messages.acknowledged</c>,
-/// <c>dispatch.transport.messages.rejected</c>. Operation duration is recorded by the transport adapter itself, not here.
+/// Records the OpenTelemetry messaging metric <c>messaging.client.consumed.messages</c>, plus
+/// <c>dispatch.transport.messages.acknowledged</c> and <c>dispatch.transport.messages.rejected</c>. Operation duration is
+/// recorded by the transport adapter itself, not here.
 /// </summary>
 internal sealed class TelemetryTransportReceiver : DelegatingTransportReceiver
 {
+	// The W3C traceparent a transport copies onto the received message's properties.
+	private const string TraceParentProperty = "traceparent";
+
 	private readonly Counter<long> _receivedCounter;
 	private readonly Counter<long> _acknowledgedCounter;
 	private readonly Counter<long> _rejectedCounter;
 	private readonly ActivitySource _activitySource;
 	private readonly string _transportName;
+	private readonly string _messagingSystem;
 	private readonly TagCardinalityGuard _sourceGuard;
 
 	/// <summary>
@@ -39,12 +44,13 @@ internal sealed class TelemetryTransportReceiver : DelegatingTransportReceiver
 		ArgumentNullException.ThrowIfNull(meter);
 		_activitySource = activitySource ?? throw new ArgumentNullException(nameof(activitySource));
 		_transportName = transportName ?? throw new ArgumentNullException(nameof(transportName));
+		_messagingSystem = TransportTelemetryConstants.MessagingConventions.Systems.For(transportName);
 		_sourceGuard = new TagCardinalityGuard(maxCardinality: 100);
 
 		_receivedCounter = meter.CreateCounter<long>(
-			TransportTelemetryConstants.MetricNames.MessagesReceived,
-			"{messages}",
-			"Total messages received");
+			TransportTelemetryConstants.MetricNames.ClientConsumedMessages,
+			"{message}",
+			"Number of messages that were delivered to the application");
 
 		_acknowledgedCounter = meter.CreateCounter<long>(
 			TransportTelemetryConstants.MetricNames.MessagesAcknowledged,
@@ -62,24 +68,51 @@ internal sealed class TelemetryTransportReceiver : DelegatingTransportReceiver
 	{
 		var guardedSource = _sourceGuard.Guard(Source);
 
-		using var activity = _activitySource.StartActivity("transport.receive");
-		activity?.SetTag(TransportTelemetryConstants.Tags.TransportName, _transportName);
-		activity?.SetTag(TransportTelemetryConstants.Tags.Source, guardedSource);
-		activity?.SetTag(TransportTelemetryConstants.Tags.Operation, "receive");
+		// A pull-based batch receive: one CLIENT span named "receive {source}", tagged at creation, linking to the
+		// creation context of every message it returned (OpenTelemetry messaging conventions).
+		using var activity = _activitySource.HasListeners()
+			? _activitySource.StartActivity(
+				ActivityKind.Client,
+				tags: new TagList
+				{
+					{ TransportTelemetryConstants.Tags.TransportName, _transportName },
+					{ TransportTelemetryConstants.Tags.Source, guardedSource },
+					{ TransportTelemetryConstants.Tags.Operation, TransportTelemetryConstants.MessagingConventions.OperationReceive },
+					{ TransportTelemetryConstants.MessagingConventions.OperationName, TransportTelemetryConstants.MessagingConventions.OperationReceive },
+					{ TransportTelemetryConstants.MessagingConventions.Operation, TransportTelemetryConstants.MessagingConventions.OperationReceive },
+					{ TransportTelemetryConstants.MessagingConventions.DestinationName, guardedSource },
+				},
+				name: string.Concat(TransportTelemetryConstants.MessagingConventions.OperationReceive, " ", guardedSource))
+			: null;
 
 		var messages = await base.ReceiveAsync(maxMessages, cancellationToken).ConfigureAwait(false);
-
 		if (messages.Count > 0)
 		{
-			var tags = new TagList
-			{
-				{ TransportTelemetryConstants.Tags.TransportName, _transportName },
-				{ TransportTelemetryConstants.Tags.Source, guardedSource },
-			};
-			_receivedCounter.Add(messages.Count, tags);
+			_receivedCounter.Add(messages.Count, ReceiveTags(guardedSource));
 		}
+
+		if (activity is not null)
+		{
+			foreach (var received in messages)
+			{
+				if (received.Properties.TryGetValue(TraceParentProperty, out var value)
+					&& value is string traceParent
+					&& ActivityContext.TryParse(traceParent, traceState: null, out var creationContext))
+				{
+					_ = activity.AddLink(new ActivityLink(creationContext));
+				}
+			}
+		}
+
 		return messages;
 	}
+
+	private TagList ReceiveTags(string? source) => new()
+	{
+		{ TransportTelemetryConstants.MessagingConventions.System, _messagingSystem },
+		{ TransportTelemetryConstants.MessagingConventions.OperationName, TransportTelemetryConstants.MessagingConventions.OperationReceive },
+		{ TransportTelemetryConstants.MessagingConventions.DestinationName, source },
+	};
 
 	/// <inheritdoc />
 	public override async Task AcknowledgeAsync(TransportReceivedMessage message, CancellationToken cancellationToken)

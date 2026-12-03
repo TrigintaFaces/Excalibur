@@ -73,6 +73,7 @@ public class CsvStreamingHandler : IStreamingDocumentHandler<CsvDocument, DataRo
 {
     public async IAsyncEnumerable<DataRow> HandleAsync(
         CsvDocument document,
+        IMessageContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var line in document.Content.Split('\n'))
@@ -93,6 +94,7 @@ public class BatchImportHandler : IStreamConsumerHandler<DataRow>
 {
     public async Task HandleAsync(
         IAsyncEnumerable<DataRow> documents,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         var batch = new List<DataRow>();
@@ -119,6 +121,7 @@ public class RecordEnricher : IStreamTransformHandler<DataRow, EnrichedRow>
 {
     public async IAsyncEnumerable<EnrichedRow> HandleAsync(
         IAsyncEnumerable<DataRow> input,
+        IMessageContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await foreach (var row in input.WithCancellation(cancellationToken))
@@ -140,6 +143,7 @@ public class ReportExportHandler : IProgressDocumentHandler<ReportDocument>
     public async Task HandleAsync(
         ReportDocument document,
         IProgress<DocumentProgress> progress,
+        IMessageContext context,
         CancellationToken cancellationToken)
     {
         for (int i = 0; i < document.PageCount; i++)
@@ -188,6 +192,7 @@ All handlers support cancellation via `CancellationToken`:
 ```csharp
 public async IAsyncEnumerable<T> HandleAsync(
     TDocument document,
+    IMessageContext context,
     [EnumeratorCancellation] CancellationToken cancellationToken)
 {
     // Check periodically

@@ -3,7 +3,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 
-using Excalibur.Saga.SqlServer.DependencyInjection;
 using Excalibur.SqlServer;
 
 using Excalibur.Dispatch.Configuration;

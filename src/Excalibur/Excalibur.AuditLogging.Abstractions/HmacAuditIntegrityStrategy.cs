@@ -148,7 +148,7 @@ internal sealed class HmacAuditIntegrityStrategy : IAuditIntegrityStrategy
 		// rather than being treated as a genesis record. Without this, truncating the front of a range is
 		// indistinguishable from verifying a range that legitimately starts at genesis.
 		var priorTag = anchorPriorTag;
-		var index = 0;
+		var index = 0L;
 
 		// Scoped to this verification only — see VerifyWithCachedKeyAsync for why it must not outlive it.
 		var keyCache = new Dictionary<string, byte[]?>(StringComparer.Ordinal);

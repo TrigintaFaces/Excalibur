@@ -10,7 +10,7 @@ namespace Excalibur.EventSourcing.DependencyInjection;
 
 /// <summary>
 /// Startup-time guard that fails loud at <see cref="IHost.StartAsync"/> when event sourcing is wired with
-/// the default reflection <see cref="JsonEventSerializer"/> but <em>no</em> event types have been
+/// a built-in JSON event serializer but <em>no</em> event types have been
 /// registered — a configuration in which every aggregate load/replay throws
 /// <c>UnknownEventTypeException</c> at runtime because the secure default serializer rejects unregistered
 /// types.
@@ -25,9 +25,9 @@ namespace Excalibur.EventSourcing.DependencyInjection;
 /// false-positive.
 /// </para>
 /// <para>
-/// The guard is inert for every non-bricking configuration: a consumer-supplied or AOT serializer (not
-/// <see cref="JsonEventSerializer"/>), or a populated registry, both pass silently. AOT-safe: no
-/// reflection, no assembly scanning.
+/// The guard inspects the actual serializer's registry, including manual composition. Populated
+/// registries, custom resolution contracts and explicit reflection scanning remain accepted.
+/// The guard itself uses no reflection or assembly scanning.
 /// </para>
 /// </remarks>
 internal sealed class EventTypeRegistrationValidator : IHostedService, IStartupPrerequisiteValidator
@@ -47,28 +47,23 @@ internal sealed class EventTypeRegistrationValidator : IHostedService, IStartupP
 
 	public void Validate()
 	{
-		// Only the default reflection serializer rejects unregistered types. A consumer-supplied or AOT
-		// serializer is exempt — it owns its own type-resolution contract.
-		if (_services.GetService<IEventSerializer>() is not JsonEventSerializer)
+		// A separately registered DI registry may differ from the registry a manually constructed
+		// serializer actually uses. Custom serializers and registries own their resolution contract.
+		var requiresRegistration = _services.GetService<IEventSerializer>() switch
 		{
-			return;
-		}
-
-		// An empty allow-list + the type-rejecting default serializer bricks every replay. "Empty" means
-		// either no registry was registered at all (no AddEventTypes*/RegisterEventTypes* call — the
-		// default serializer then resolves against a null registry and rejects everything) OR the internal
-		// EventTypeRegistry (InternalsVisibleTo) exists but holds no types. A consumer-supplied custom
-		// IEventTypeRegistry is exempt — it owns its own resolution contract.
-		var registry = _services.GetService<IEventTypeRegistry>();
-		if (registry is null or EventTypeRegistry { IsEmpty: true })
+			JsonEventSerializer serializer => serializer.RequiresEventTypeRegistration,
+			AotJsonEventSerializer serializer => serializer.RequiresEventTypeRegistration,
+			_ => false,
+		};
+		if (requiresRegistration)
 		{
 			throw new InvalidOperationException(
-				"Excalibur event sourcing is registered with the default JSON event serializer, which "
+				"Excalibur event sourcing is registered with a built-in JSON event serializer, which "
 				+ "rejects unregistered event types for security, but no event types have been registered. "
 				+ "Every aggregate load/replay would fail at runtime. Register your event types at startup — "
-				+ "for example AddEventSourcing(es => es.RegisterEventTypesFromAssembly(typeof(Program).Assembly)), "
-				+ "or services.AddEventTypes<MyEvent>() — before host startup. (An AOT or consumer-supplied "
-				+ "IEventSerializer is exempt from this check.)");
+				+ "for example services.AddEventTypes<MyEvent>() or AddEventSourcing(es => es.RegisterEventTypes<MyEvent>()). "
+				+ "Reflection-enabled applications may also use RegisterEventTypesFromAssembly. "
+				+ "Register types in the registry used by the actual serializer before host startup.");
 		}
 	}
 

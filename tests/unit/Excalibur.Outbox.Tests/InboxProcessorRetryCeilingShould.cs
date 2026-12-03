@@ -104,7 +104,7 @@ public sealed class InboxProcessorRetryCeilingShould : UnitTestBase
 		return new InboxProcessor(
 			options,
 			inboxStore,
-			A.Fake<IServiceProvider>(),
+			MeteredServiceProvider.With(A.Fake<IServiceProvider>()),
 			new DispatchJsonSerializer(),
 			NullLogger<InboxProcessor>.Instance,
 			circuitBreakerRegistry: PassThroughCircuitBreakerRegistry.Instance, deadLetterQueue: Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

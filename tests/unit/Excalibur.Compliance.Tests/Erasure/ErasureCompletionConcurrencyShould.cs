@@ -139,6 +139,7 @@ public sealed class ErasureCompletionConcurrencyShould
 		A.CallTo(() => store.RecordCompletionAsync(
 				A<Guid>._, A<int>._, A<int>._, A<Guid>._, A<string>._, A<CancellationToken>._))
 			.Returns(ErasureWriteOutcome.Applied);
+		store.AcceptsKeyWrites();
 	}
 
 	private static async Task<Guid> IssueWinnersCertificateAsync(ErasureLifecycleHarness harness, Guid requestId)

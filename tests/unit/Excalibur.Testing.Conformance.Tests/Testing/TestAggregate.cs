@@ -39,6 +39,7 @@ internal sealed record AggregateInitialized : DomainEvent
 /// <summary>
 /// Test aggregate for unit testing AggregateTestFixture.
 /// </summary>
+[MessageName("TestAggregate")]
 internal sealed class TestAggregate : AggregateRoot
 {
 	public TestAggregate()

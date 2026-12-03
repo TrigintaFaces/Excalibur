@@ -183,10 +183,10 @@ public sealed class HandlerRegistrationOverrideShould : IDisposable
 	/// <summary>The handler assembly scanning discovers; it must lose to a consumer registration.</summary>
 	internal sealed class ScannedOverriddenHandler(HandlerRecorder recorder) : IActionHandler<OverriddenAction>
 	{
-		public Task HandleAsync(OverriddenAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OverriddenAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(ScannedOverriddenHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -203,37 +203,37 @@ public sealed class HandlerRegistrationOverrideShould : IDisposable
 	/// </remarks>
 	internal sealed class ManualOverrideHandler<TUnusedMarker>(HandlerRecorder recorder) : IActionHandler<OverriddenAction>
 	{
-		public Task HandleAsync(OverriddenAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OverriddenAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(ManualOverrideHandler<TUnusedMarker>));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	internal sealed class FirstFanOutHandler(HandlerRecorder recorder) : IEventHandler<FannedOutEvent>
 	{
-		public Task HandleAsync(FannedOutEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FannedOutEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(FirstFanOutHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	internal sealed class SecondFanOutHandler(HandlerRecorder recorder) : IEventHandler<FannedOutEvent>
 	{
-		public Task HandleAsync(FannedOutEvent eventMessage, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(FannedOutEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(SecondFanOutHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
 	internal sealed class OptOutHandler(HandlerRecorder recorder) : IActionHandler<OptOutAction>
 	{
-		public Task HandleAsync(OptOutAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OptOutAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(OptOutHandler));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 
@@ -244,10 +244,10 @@ public sealed class HandlerRegistrationOverrideShould : IDisposable
 	/// </summary>
 	internal sealed class ManualOptOutHandler<TUnusedMarker>(HandlerRecorder recorder) : IActionHandler<OptOutAction>
 	{
-		public Task HandleAsync(OptOutAction action, CancellationToken cancellationToken)
+		public ValueTask HandleAsync(OptOutAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			recorder.Record(nameof(ManualOptOutHandler<TUnusedMarker>));
-			return Task.CompletedTask;
+			return ValueTask.CompletedTask;
 		}
 	}
 

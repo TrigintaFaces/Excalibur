@@ -29,9 +29,13 @@ public sealed class MultiTransportHealthCheckOptions
 	public bool RequireDefaultTransportHealthy { get; set; } = true;
 
 	/// <summary>
-	/// Gets or sets the timeout for individual transport health checks.
+	/// Gets or sets how long the health check waits for one transport's own health check.
 	/// </summary>
 	/// <value>The timeout duration. Default is 5 seconds.</value>
+	/// <remarks>
+	/// A transport whose check has not completed in this time is reported unhealthy with the status
+	/// <c>Timeout</c>, and the check's cancellation token is cancelled. The other transports are still reported.
+	/// </remarks>
 	public TimeSpan TransportCheckTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
 	/// <summary>
@@ -39,7 +43,8 @@ public sealed class MultiTransportHealthCheckOptions
 	/// </summary>
 	/// <value>True to run checks in parallel; false to run sequentially. Default is true.</value>
 	/// <remarks>
-	/// Parallel execution is faster but may cause resource contention in some scenarios.
+	/// When true the transports' health checks are started together, so the report takes about as long as the
+	/// slowest one. When false each check is awaited before the next starts, so no two run at once.
 	/// </remarks>
 	public bool ParallelChecks { get; set; } = true;
 }

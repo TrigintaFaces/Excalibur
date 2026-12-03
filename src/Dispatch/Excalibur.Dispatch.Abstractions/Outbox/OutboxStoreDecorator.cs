@@ -30,8 +30,11 @@ namespace Excalibur.Dispatch;
 /// </para>
 /// </remarks>
 /// <param name="inner"> The store being decorated. </param>
-public abstract class OutboxStoreDecorator(IOutboxStore inner) : IOutboxStore
+public abstract class OutboxStoreDecorator(IOutboxStore inner) : IOutboxStore, IStoreDecorator
 {
+	/// <inheritdoc />
+	object IStoreDecorator.InnerStore => Inner;
+
 	/// <summary>
 	/// Gets the store being decorated.
 	/// </summary>
@@ -57,9 +60,9 @@ public abstract class OutboxStoreDecorator(IOutboxStore inner) : IOutboxStore
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);
 
-		// Transactional preparation is invariant-bearing: an unknown decorator cannot safely
+		// Preparation is invariant-bearing: an unknown decorator cannot safely
         // inherit it merely by forwarding to its inner store. Known decorators opt in explicitly.
-        if (serviceType == typeof(ITransactionalOutboxPreparer) || serviceType == typeof(ITransactionalOutboxPayloadTransformPreparer))
+        if (serviceType == typeof(IOutboxPreparer) || serviceType == typeof(ITransactionalOutboxPreparer) || serviceType == typeof(ITransactionalOutboxPayloadTransformPreparer))
         {
             return null;
         }

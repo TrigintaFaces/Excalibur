@@ -34,7 +34,7 @@ public sealed class BatchProcessorOptionGuardShould
 		new(
 			batchProcessor: _ => ValueTask.CompletedTask,
 			logger: NullLogger<BatchProcessor<string>>.Instance,
-			meterFactory: null,
+			meterFactory: new global::Tests.Shared.Helpers.TestMeterFactory(),
 			options: options);
 
 	/// <summary>

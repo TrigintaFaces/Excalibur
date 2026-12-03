@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 
 using Excalibur.Dispatch;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -26,11 +27,13 @@ namespace Excalibur.A3.Authorization.Roles;
 /// </para>
 /// </remarks>
 internal sealed class RolePermissionResolver(
-	IRoleStore roleStore,
-	IActivityGroupStore activityGroupStore,
+	IServiceScopeFactory scopeFactory,
 	IOptions<RoleOptions> roleOptions,
-	ILogger<RolePermissionResolver> logger)
+	ILogger<RolePermissionResolver> logger,
+	TimeProvider? timeProvider = null)
 {
+	private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
 	private const int MaxCacheSize = 1024;
 
 	private readonly ConcurrentDictionary<string, CachedPermissions> _cache = new(StringComparer.Ordinal);
@@ -62,16 +65,33 @@ internal sealed class RolePermissionResolver(
 
 		if (cacheDuration > TimeSpan.Zero
 			&& _cache.TryGetValue(cacheKey, out var cached)
-			&& cached.ExpiresAt > DateTimeOffset.UtcNow)
+			&& cached.ExpiresAt > _timeProvider.GetUtcNow())
 		{
 			return cached.Activities;
 		}
 
 		var activities = await ResolveFromStoresAsync(tenantId, roleName, cancellationToken).ConfigureAwait(false);
 
-		if (cacheDuration > TimeSpan.Zero && _cache.Count < MaxCacheSize)
+		if (cacheDuration > TimeSpan.Zero)
 		{
-			_cache[cacheKey] = new CachedPermissions(activities, DateTimeOffset.UtcNow + cacheDuration);
+			var now = _timeProvider.GetUtcNow();
+			if (_cache.Count >= MaxCacheSize)
+			{
+				// Full: give expired entries their slots back, or the cache stops caching for good once
+				// MaxCacheSize distinct keys have ever been seen. Runs only on a miss while full.
+				foreach (var entry in _cache)
+				{
+					if (entry.Value.ExpiresAt <= now)
+					{
+						_ = _cache.TryRemove(entry);
+					}
+				}
+			}
+
+			if (_cache.Count < MaxCacheSize || _cache.ContainsKey(cacheKey))
+			{
+				_cache[cacheKey] = new CachedPermissions(activities, now + cacheDuration);
+			}
 		}
 
 		return activities;
@@ -82,6 +102,13 @@ internal sealed class RolePermissionResolver(
 		string roleName,
 		CancellationToken cancellationToken)
 	{
+		// A singleton over stores a provider registers scoped: they are resolved in a scope of their own, on a cache
+		// miss only, rather than captured, so concurrent callers never share one store and its connection.
+		var scope = scopeFactory.CreateAsyncScope();
+		await using var _ = scope.ConfigureAwait(false);
+		var roleStore = scope.ServiceProvider.GetRequiredService<IRoleStore>();
+		var activityGroupStore = scope.ServiceProvider.GetRequiredService<IActivityGroupStore>();
+
 		var activities = new HashSet<string>(StringComparer.Ordinal);
 		var visited = new HashSet<string>(StringComparer.Ordinal);
 		var maxDepth = roleOptions.Value.MaxHierarchyDepth;

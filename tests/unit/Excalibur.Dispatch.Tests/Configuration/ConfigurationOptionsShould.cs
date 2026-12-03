@@ -25,7 +25,6 @@ public sealed class ConfigurationOptionsShould
 		options.MaxConcurrency.ShouldBe(Environment.ProcessorCount * 2);
 		options.UseLightMode.ShouldBeFalse();
 		options.MessageBufferSize.ShouldBe(1024);
-		options.EnablePipelineSynthesis.ShouldBeTrue();
 		options.Features.ShouldNotBeNull();
 		options.Inbox.ShouldNotBeNull();
 		options.Outbox.ShouldNotBeNull();
@@ -43,7 +42,6 @@ public sealed class ConfigurationOptionsShould
 			MaxConcurrency = 16,
 			UseLightMode = true,
 			MessageBufferSize = 2048,
-			EnablePipelineSynthesis = false,
 		};
 
 		// Assert
@@ -51,7 +49,6 @@ public sealed class ConfigurationOptionsShould
 		options.MaxConcurrency.ShouldBe(16);
 		options.UseLightMode.ShouldBeTrue();
 		options.MessageBufferSize.ShouldBe(2048);
-		options.EnablePipelineSynthesis.ShouldBeFalse();
 	}
 
 	// --- DispatchFeatureOptions ---
@@ -150,10 +147,6 @@ public sealed class ConfigurationOptionsShould
 		options.AckAfterHandle.ShouldBeTrue();
 		options.MaxRetries.ShouldBe(3);
 		options.RetryDelayMinutes.ShouldBe(5);
-		options.MaxRetention.ShouldBe(TimeSpan.FromDays(7));
-		options.CleanupInterval.ShouldBe(TimeSpan.FromHours(1));
-		options.CleanupIntervalSeconds.ShouldBe(3600);
-		options.RetentionDays.ShouldBe(7);
 	}
 
 	[Fact]
@@ -167,10 +160,6 @@ public sealed class ConfigurationOptionsShould
 			AckAfterHandle = false,
 			MaxRetries = 5,
 			RetryDelayMinutes = 10,
-			MaxRetention = TimeSpan.FromDays(14),
-			CleanupInterval = TimeSpan.FromHours(6),
-			CleanupIntervalSeconds = 7200,
-			RetentionDays = 14,
 		};
 
 		// Assert
@@ -179,10 +168,6 @@ public sealed class ConfigurationOptionsShould
 		options.AckAfterHandle.ShouldBeFalse();
 		options.MaxRetries.ShouldBe(5);
 		options.RetryDelayMinutes.ShouldBe(10);
-		options.MaxRetention.ShouldBe(TimeSpan.FromDays(14));
-		options.CleanupInterval.ShouldBe(TimeSpan.FromHours(6));
-		options.CleanupIntervalSeconds.ShouldBe(7200);
-		options.RetentionDays.ShouldBe(14);
 	}
 
 	// --- ObservabilityOptions ---

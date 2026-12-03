@@ -35,6 +35,7 @@ public static class OracleProjectionStoreExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         services.AddDefaultTenantContext();
+        _ = services.AddProjectionSchemaValidation<TProjection>();
         services.AddTenantScopedProjectionStore<IProjectionStore<TProjection>, OracleProjectionStore<TProjection>, IProjectionStore<object>>(provider =>
             new OracleProjectionStore<TProjection>(connectionString, provider.GetRequiredService<ITenantContext>(), tableName, jsonOptions, schemaName,
                 destinationKind

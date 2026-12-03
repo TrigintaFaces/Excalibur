@@ -83,14 +83,16 @@ public sealed class RoutingDecisionDepthShould
 	[Fact]
 	public void IsSuccess_ReturnsFalse_WhenTransportIsEmpty()
 	{
-		var decision = new RoutingDecision { Transport = "", Endpoints = [] };
+		// An empty transport is reachable only through Failure, which is the one state it belongs to.
+		var decision = RoutingDecision.Failure("no route");
+		decision.Transport.ShouldBeEmpty();
 		decision.IsSuccess.ShouldBeFalse();
 	}
 
 	[Fact]
 	public void IsSuccess_ReturnsTrue_WhenTransportHasValue()
 	{
-		var decision = new RoutingDecision { Transport = "local", Endpoints = [] };
+		var decision = RoutingDecision.Success("local", []);
 		decision.IsSuccess.ShouldBeTrue();
 	}
 }

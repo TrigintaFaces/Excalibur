@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Diagnostics;
@@ -34,24 +35,26 @@ namespace Excalibur.Dispatch.Middleware.Resilience;
 /// circuit per dependency rather than three private ones.
 /// </param>
 /// <param name="logger"> The logger. </param>
+/// <param name="meterFactory"> The container's meter factory; when null, no rejection metrics are recorded. </param>
 [AppliesTo(MessageKinds.All)]
-public sealed partial class CircuitBreakerMiddleware(IOptions<CircuitBreakerOptions> options, ITransportCircuitBreakerRegistry registry, ITelemetrySanitizer sanitizer, ILogger<CircuitBreakerMiddleware> logger)
+public sealed partial class CircuitBreakerMiddleware(IOptions<CircuitBreakerOptions> options, ITransportCircuitBreakerRegistry registry, ITelemetrySanitizer sanitizer, ILogger<CircuitBreakerMiddleware> logger, IMeterFactory? meterFactory = null)
 	: IDispatchMiddleware
 {
 	private static readonly ActivitySource ActivitySource = new(DispatchTelemetryConstants.ActivitySources.CircuitBreakerMiddleware, "1.0.0");
 
-	// Static library Meter — process-lifetime, fixed name mirroring ActivitySource.
-	private static readonly Meter Meter = new(DispatchTelemetryConstants.Meters.CircuitBreakerMiddleware, "1.0.0");
+	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
+	// so its instruments are created once per factory (a startup cost), never once per message.
+	// Transitions are emitted by the policy that transitions, not here.
+	private static readonly ConditionalWeakTable<IMeterFactory, Counter<long>> RejectionsByFactory = new();
 
-	private static readonly Counter<long> TransitionsCounter = Meter.CreateCounter<long>(
-		"dispatch.circuit_breaker.transitions",
-		unit: "{transitions}",
-		description: "Number of circuit breaker state transitions, tagged with circuit.key, from_state and to_state.");
-
-	private static readonly Counter<long> RejectionsCounter = Meter.CreateCounter<long>(
-		"dispatch.circuit_breaker.rejections",
-		unit: "{rejections}",
-		description: "Number of requests rejected because the circuit breaker was open, tagged with circuit.key.");
+	private readonly Counter<long>? _rejections = meterFactory is null
+		? null
+		: RejectionsByFactory.GetValue(meterFactory, static factory => factory
+			.Create(DispatchTelemetryConstants.Meters.CircuitBreakerMiddleware, "1.0.0")
+			.CreateCounter<long>(
+				"dispatch.circuit_breaker.rejections",
+				unit: "{rejections}",
+				description: "Number of requests rejected because the circuit breaker was open, tagged with circuit.key."));
 
 	private readonly CircuitBreakerOptions _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 	private readonly ITelemetrySanitizer _sanitizer = sanitizer ?? throw new ArgumentNullException(nameof(sanitizer));
@@ -105,7 +108,7 @@ public sealed partial class CircuitBreakerMiddleware(IOptions<CircuitBreakerOpti
 			_ = (activity?.SetTag("circuit.rejected", value: true));
 			_ = (activity?.SetStatus(ActivityStatusCode.Error, "Circuit breaker open"));
 
-			RejectionsCounter.Add(1, new KeyValuePair<string, object?>("circuit.key", circuitKey));
+			_rejections?.Add(1, new KeyValuePair<string, object?>("circuit.key", circuitKey));
 
 			return MessageResult.Failed(new MessageProblemDetails
 			{
@@ -131,33 +134,6 @@ public sealed partial class CircuitBreakerMiddleware(IOptions<CircuitBreakerOpti
 		}
 	}
 
-
-	/// <summary>
-	/// Emits the circuit-breaker transition counter when the state actually changed, tagged
-	/// with <c>circuit.key</c>, <c>from_state</c> and <c>to_state</c>. Additive to the existing logs/Activity
-	/// tags. A no-op when <paramref name="from"/> equals <paramref name="to"/> (no real transition).
-	/// </summary>
-	private static void EmitTransition(string circuitKey, CircuitState from, CircuitState to)
-	{
-		if (from == to)
-		{
-			return;
-		}
-
-		TransitionsCounter.Add(
-			1,
-			new KeyValuePair<string, object?>("circuit.key", circuitKey),
-			new KeyValuePair<string, object?>("from_state", ToStateTag(from)),
-			new KeyValuePair<string, object?>("to_state", ToStateTag(to)));
-	}
-
-	private static string ToStateTag(CircuitState state) => state switch
-	{
-		CircuitState.Closed => "closed",
-		CircuitState.Open => "open",
-		CircuitState.HalfOpen => "half_open",
-		_ => "unknown",
-	};
 
 	// Source-generated logging methods
 	[LoggerMessage(MiddlewareEventId.CircuitBreakerStateOpen, LogLevel.Warning,

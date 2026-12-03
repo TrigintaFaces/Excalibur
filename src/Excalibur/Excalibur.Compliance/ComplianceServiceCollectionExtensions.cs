@@ -177,7 +177,7 @@ public static class ComplianceServiceCollectionExtensions
 			var secondaryProvider = sp.GetRequiredKeyedService<IKeyManagementProvider>(options.Secondary.RegionId);
 			var logger = sp.GetRequiredService<Logging.ILogger<MultiRegionKeyProvider>>();
 
-			return new MultiRegionKeyProvider(primaryProvider, secondaryProvider, options, logger);
+			return new MultiRegionKeyProvider(primaryProvider, secondaryProvider, options, logger, sp.GetService<TimeProvider>());
 		});
 
 		// Register as IMultiRegionKeyProvider, IMultiRegionHealthMonitor, IKeyManagementProvider, and IKeyManagementAdmin
@@ -248,7 +248,7 @@ public static class ComplianceServiceCollectionExtensions
 			var secondaryProvider = secondaryProviderFactory(sp, options.Secondary);
 			var logger = sp.GetRequiredService<Logging.ILogger<MultiRegionKeyProvider>>();
 
-			return new MultiRegionKeyProvider(primaryProvider, secondaryProvider, options, logger);
+			return new MultiRegionKeyProvider(primaryProvider, secondaryProvider, options, logger, sp.GetService<TimeProvider>());
 		});
 
 		// Register as IMultiRegionKeyProvider, IMultiRegionHealthMonitor, IKeyManagementProvider, and IKeyManagementAdmin

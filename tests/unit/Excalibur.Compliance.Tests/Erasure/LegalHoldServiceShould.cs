@@ -250,7 +250,7 @@ public sealed class LegalHoldServiceShould
 			A<string>._, A<string?>._, A<DateTimeOffset>._, CancellationToken.None))
 			.Returns(new List<LegalHold>());
 
-		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, null, CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		result.HasActiveHolds.ShouldBeFalse();
 		result.ErasureBlocked.ShouldBeFalse();
@@ -275,7 +275,7 @@ public sealed class LegalHoldServiceShould
 			A<string>._, A<string?>._, A<DateTimeOffset>._, CancellationToken.None))
 			.Returns(new List<LegalHold> { hold });
 
-		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, null, CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		result.HasActiveHolds.ShouldBeTrue();
 		result.ActiveHolds.Count.ShouldBe(1);
@@ -317,7 +317,7 @@ public sealed class LegalHoldServiceShould
 		A.CallTo(() => _queryStore.GetActiveHoldsForTenantAsync("tenant-1", A<DateTimeOffset>._, CancellationToken.None))
 			.Returns(new List<LegalHold> { tenantHold });
 
-		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, "tenant-1", CancellationToken.None);
+		var result = await _sut.CheckHoldsAsync("user-1", DataSubjectIdType.UserId, "tenant-1", DateTimeOffset.UtcNow, CancellationToken.None);
 
 		result.HasActiveHolds.ShouldBeTrue();
 		result.ActiveHolds.Count.ShouldBe(2);
@@ -327,7 +327,7 @@ public sealed class LegalHoldServiceShould
 	public async Task Throw_when_check_holds_data_subject_id_empty()
 	{
 		await Should.ThrowAsync<ArgumentException>(
-			() => _sut.CheckHoldsAsync("", DataSubjectIdType.UserId, null, CancellationToken.None));
+			() => _sut.CheckHoldsAsync("", DataSubjectIdType.UserId, null, DateTimeOffset.UtcNow, CancellationToken.None));
 	}
 
 	[Fact]
@@ -493,7 +493,7 @@ public sealed class LegalHoldServiceShould
 			.Returns<IReadOnlyList<LegalHold>>([tenantWide]);
 
 		var result = await _sut.CheckHoldsAsync(
-			"user-123", DataSubjectIdType.UserId, tenantId: null, CancellationToken.None);
+			"user-123", DataSubjectIdType.UserId, tenantId: null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		result.HasActiveHolds.ShouldBeTrue("a tenant-wide hold must block erasure even when the caller omits the tenant");
 		result.ErasureBlocked.ShouldBeTrue();
@@ -525,7 +525,7 @@ public sealed class LegalHoldServiceShould
 			.Returns<IReadOnlyList<LegalHold>>([otherSubject]);
 
 		var result = await _sut.CheckHoldsAsync(
-			"user-123", DataSubjectIdType.UserId, tenantId: null, CancellationToken.None);
+			"user-123", DataSubjectIdType.UserId, tenantId: null, DateTimeOffset.UtcNow, CancellationToken.None);
 
 		result.HasActiveHolds.ShouldBeFalse("another subject's hold is not tenant-wide and must not block this erasure");
 	}
@@ -540,7 +540,7 @@ public sealed class LegalHoldServiceShould
 			.Returns<IReadOnlyList<LegalHold>>([]);
 
 		_ = await _sut.CheckHoldsAsync(
-			"user-123", DataSubjectIdType.UserId, tenantId: "tenant-a", CancellationToken.None);
+			"user-123", DataSubjectIdType.UserId, tenantId: "tenant-a", DateTimeOffset.UtcNow, CancellationToken.None);
 
 		A.CallTo(() => _queryStore.GetActiveHoldsForTenantAsync("tenant-a", A<DateTimeOffset>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();

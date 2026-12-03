@@ -9,8 +9,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using Excalibur.Dispatch;
+using Excalibur.Data.MongoDB;
+using Excalibur.Data;
+using Excalibur.Data.MongoDB.MaterializedViews;
 
-namespace Excalibur.Data.MongoDB.MaterializedViews;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for registering MongoDB materialized view store.

@@ -46,11 +46,10 @@ namespace Excalibur.Integration.Tests.LeaderElection;
 /// <item><b>Redis</b> -- <c>INCR</c> raises a native <c>RedisServerException</c> ("increment or decrement
 /// would overflow") when the counter is at <see cref="long.MaxValue"/>; the provider translates it and
 /// preserves it as <see cref="Exception.InnerException"/>.</item>
-/// <item><b>MongoDB</b> -- measured against a real server (not the assumption in an earlier draft of
-/// this file): <c>$inc</c> does NOT silently wrap past <see cref="long.MaxValue"/>. The server rejects the
-/// operation with a native <c>MongoCommandException</c> ("Failed to apply $inc operations to current
-/// value..."), which the provider translates and preserves as <see cref="Exception.InnerException"/>, same
-/// as Redis and Postgres.</item>
+/// <item><b>MongoDB</b> -- the counter lives on the lock document and is advanced inside the acquisition
+/// pipeline, which refuses a takeover when the counter is already at <see cref="long.MaxValue"/> rather than
+/// wrapping it. A counter carried over from the separate counter collection of earlier versions is raised
+/// into the lock document on start, so the ceiling is reached through either path.</item>
 /// <item><b>Postgres</b> -- a <c>NO CYCLE bigint SEQUENCE</c> raises a native <c>PostgresException</c>
 /// (SQLSTATE <c>2200H</c>, <c>sequence_generator_limit_exceeded</c>) at its ceiling; the provider translates
 /// it and preserves it as <see cref="Exception.InnerException"/>.</item>
@@ -213,43 +212,40 @@ public sealed class FencingTokenServerSideOverflowShould :
 		client.GetDatabase(databaseName).GetCollection<BsonDocument>("leader_elections_fencing");
 
 	[Fact]
-	public async Task MongoDbFencingTokenExhaustion_ThrowsWhenTheCounterWraps()
+	public async Task MongoDbLeaderElection_TakesTheFinalToken_WhenOneValueRemains()
 	{
 		_mongoFixture.DockerAvailable.ShouldBeTrue("f559sr real-infra overflow coverage must never be skipped");
 
 		var databaseName = "fence_overflow_" + Guid.NewGuid().ToString("N");
 		var client = new MongoClient(_mongoFixture.ConnectionString);
-		var resourceId = UniqueResourceId("mongo-overflow");
+		var resourceName = UniqueResourceId("mongo-final-token");
 
-		// Seed the real counter document at the int64 ceiling, so the NEXT real $inc genuinely wraps.
-		await FencingCollection(client, databaseName).InsertOneAsync(
-			new BsonDocument { { "_id", resourceId }, { "Seq", long.MaxValue } },
+		// LIVENESS at the boundary: one value remains below the ceiling, so the acquisition must still take it.
+		await client.GetDatabase(databaseName).GetCollection<BsonDocument>("leader_elections").InsertOneAsync(
+			new BsonDocument { { "_id", resourceName }, { "fencingToken", long.MaxValue - 1 } },
 			cancellationToken: TestContext.Current.CancellationToken);
 
-		var services = new ServiceCollection();
-		_ = services.AddSingleton<IMongoClient>(client);
-		_ = services.Configure<MongoDbLeaderElectionOptions>(o =>
+		var election = new MongoDbLeaderElection(
+			client,
+			resourceName,
+			Options.Create(new MongoDbLeaderElectionOptions
+			{
+				ConnectionString = _mongoFixture.ConnectionString,
+				DatabaseName = databaseName,
+				CollectionName = "leader_elections",
+			}),
+			Options.Create(new LeaderElectionOptions { InstanceId = "final-token-candidate" }),
+			NullLogger<MongoDbLeaderElection>.Instance);
+		try
 		{
-			o.DatabaseName = databaseName;
-			o.CollectionName = "leader_elections";
-		});
-		_ = services.AddMongoDbFencingTokenProvider();
-		await using var provider = services.BuildServiceProvider();
-		var fencingProvider = provider.GetRequiredService<IFencingTokenIssuer>();
-
-		// LIVENESS (below ceiling, different resource): the same provider still mints normally.
-		var livenessResourceId = UniqueResourceId("mongo-liveness");
-		var first = await fencingProvider.IssueTokenAsync(livenessResourceId, TestContext.Current.CancellationToken);
-		var second = await fencingProvider.IssueTokenAsync(livenessResourceId, TestContext.Current.CancellationToken);
-		first.ShouldBe(1L);
-		second.ShouldBeGreaterThan(first);
-
-		// SAFETY -- the real overflow. MongoDB does NOT silently wrap $inc past long.MaxValue: the server
-		// rejects the operation with a native MongoCommandException, which the provider now translates.
-		var ex = await Should.ThrowAsync<FencingTokenExhaustedException>(
-			() => fencingProvider.IssueTokenAsync(resourceId, TestContext.Current.CancellationToken).AsTask());
-		ex.InnerException.ShouldBeOfType<MongoCommandException>(
-			"MongoDB's own $inc-overflow-rejection error must be preserved as the inner exception, not swallowed");
+			await election.StartAsync(TestContext.Current.CancellationToken);
+			election.IsLeader.ShouldBeTrue("a counter one below the ceiling still has a strictly greater token to issue");
+			election.CurrentLeadership.ShouldNotBeNull().FencingToken.ShouldBe(long.MaxValue);
+		}
+		finally
+		{
+			await election.DisposeAsync();
+		}
 	}
 
 	[Fact]
@@ -265,17 +261,8 @@ public sealed class FencingTokenServerSideOverflowShould :
 			new BsonDocument { { "_id", resourceName }, { "Seq", long.MaxValue } },
 			cancellationToken: TestContext.Current.CancellationToken);
 
-		var services = new ServiceCollection();
-		_ = services.AddSingleton<IMongoClient>(client);
-		_ = services.Configure<MongoDbLeaderElectionOptions>(o =>
-		{
-			o.DatabaseName = databaseName;
-			o.CollectionName = "leader_elections";
-		});
-		_ = services.AddMongoDbFencingTokenProvider();
-		await using var provider = services.BuildServiceProvider();
-		var fencingProvider = provider.GetRequiredService<IFencingTokenIssuer>();
-
+		// Seeded in the counter collection earlier versions minted from: the election raises its lock
+		// document's counter to this value on start, so the upgrade path reaches the ceiling too.
 		var election = new MongoDbLeaderElection(
 			client,
 			resourceName,
@@ -286,8 +273,7 @@ public sealed class FencingTokenServerSideOverflowShould :
 				CollectionName = "leader_elections",
 			}),
 			Options.Create(new LeaderElectionOptions { InstanceId = "overflow-candidate" }),
-			NullLogger<MongoDbLeaderElection>.Instance,
-			fencingProvider);
+			NullLogger<MongoDbLeaderElection>.Instance);
 
 		// The attempt's outcome is observable on the PUBLIC surface: every provider raises
 		// AcquisitionFailed when a mint it cannot advance forces it to relinquish. Subscribe before
@@ -322,6 +308,20 @@ public sealed class FencingTokenServerSideOverflowShould :
 			election.IsLeader.ShouldBeFalse(
 				"a leadership attempt whose fencing mint wraps past the int64 ceiling must relinquish rather than lead with an un-advanced fence");
 			election.CurrentLeadership.ShouldBeNull();
+			var reader = new ServiceCollection()
+				.AddSingleton<IMongoClient>(client)
+				.Configure<MongoDbLeaderElectionOptions>(o =>
+				{
+					o.DatabaseName = databaseName;
+					o.CollectionName = "leader_elections";
+				})
+				.AddMongoDbFencingTokenProvider()
+				.BuildServiceProvider();
+			await using (reader)
+			{
+				(await reader.GetRequiredService<IFencingTokenProvider>().GetTokenAsync(resourceName, TestContext.Current.CancellationToken))
+					.ShouldBe(long.MaxValue, "the refused takeover leaves the counter at the ceiling; it never wraps");
+			}
 		}
 		finally
 		{

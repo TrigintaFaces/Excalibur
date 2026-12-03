@@ -9,8 +9,10 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Excalibur.Outbox;
+using Excalibur.Outbox.CosmosDb;
 
-namespace Excalibur.Outbox.CosmosDb;
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods for configuring Cosmos DB outbox stores on <see cref="IOutboxBuilder"/>.
@@ -39,10 +41,6 @@ public static class OutboxBuilderCosmosDbExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	public static IOutboxBuilder UseCosmosDb(
 		this IOutboxBuilder builder,
 		Action<ICosmosDbOutboxBuilder> configure)
@@ -62,10 +60,6 @@ public static class OutboxBuilderCosmosDbExtensions
 		return builder;
 	}
 
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Options validation/binding uses reflection by design.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design.")]
 	private static void RegisterOptionsAndServices(
 		IOutboxBuilder builder,
 		CosmosDbOutboxBuilder cosmosBuilder,
@@ -141,6 +135,16 @@ public static class OutboxBuilderCosmosDbExtensions
 		builder.Services.AddTenantAwareStore<ICloudNativeOutboxStore, CosmosDbOutboxStore>(
 			static sp => ActivatorUtilities.CreateInstance<CosmosDbOutboxStore>(sp));
 		builder.Services.TryAddSingleton<ICloudNativeOutboxStore>(sp => sp.GetRequiredService<CosmosDbOutboxStore>());
+
+		// DECLARED AT THE SAME SEAM THAT REGISTERS THE STORE, and inseparably from it. Cosmos DB implements
+		// the change-feed PEER contract rather than IOutboxStore, so the staging validator -- which lives
+		// in a layer that cannot reference this one -- has no type to resolve. Without this declaration a
+		// correctly configured host calling UseOutbox() was refused startup and told to call
+		// AddSqlServerOutbox(), advice that is wrong for it.
+		//
+		// The declaration cannot be made without a store beside it: its interface member is internal to
+		// the abstractions assembly, so a cloned bare marker does not compile.
+		_ = builder.Services.DeclareOutboxStagingCapability();
 
 		// Change-feed durability default + non-durable startup warning, shared with the Cosmos data provider.
 		// Registering here means an outbox-only consumer (no AddExcaliburCosmosDb) still gets the default

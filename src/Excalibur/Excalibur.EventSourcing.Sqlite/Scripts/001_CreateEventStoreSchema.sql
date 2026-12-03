@@ -95,6 +95,10 @@
 -- ---------------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS [Events] (
     GlobalPosition INTEGER PRIMARY KEY,
+    -- NULL denotes historical rows with no proven append boundary. New appends stamp all three.
+    BatchFirstPosition INTEGER,
+    BatchEventCount INTEGER,
+    AppendKind INTEGER,
     EventId TEXT NOT NULL,
     AggregateId TEXT NOT NULL,
     AggregateType TEXT NOT NULL,
@@ -116,6 +120,9 @@ CREATE TABLE IF NOT EXISTS [Events] (
 -- it would make script-provisioned and auto-provisioned databases structurally different, which is
 -- the drift this file exists to prevent. Removing it is a change to make in the store first, and
 -- then here.
+-- An event identity is owned by one committed append within a tenant.
+CREATE UNIQUE INDEX IF NOT EXISTS IX_Events_EventIdentity ON [Events] (TenantId, EventId);
+
 CREATE INDEX IF NOT EXISTS IX_Events_AggregateId
     ON [Events] (AggregateId, AggregateType, Version);
 

@@ -28,7 +28,7 @@ Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.MaxRetryAttempts.set
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.NodeUrls.get -> System.Collections.Generic.List<string!>?
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.NodeUrls.set -> void
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.OpenSearchExporterOptions() -> void
-Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.OpenSearchUrl.get -> string!
+Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.OpenSearchUrl.get -> string?
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.OpenSearchUrl.set -> void
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.RefreshPolicy.get -> Excalibur.AuditLogging.OpenSearch.OpenSearchAuditRefreshPolicy
 Excalibur.AuditLogging.OpenSearch.OpenSearchExporterOptions.RefreshPolicy.set -> void

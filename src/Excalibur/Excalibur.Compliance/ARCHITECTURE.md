@@ -1,5 +1,20 @@
 # Architecture — Excalibur.Compliance (erasure, legal hold, and SOC 2 attestation)
 
+## Which event-driven pattern this is
+
+NONE OF THE FOUR. This is a compliance subsystem -- erasure, legal hold and attestation -- and it
+publishes NO events. What it emits about a request is audit records -- one per destroyed key and one for
+the outcome, only when an audit store is registered -- together with log entries and metrics. None carries
+state a consumer is expected to replicate. It notifies nobody: not a data subject, not a handler, not
+another service.
+
+THE DURABLE ARTIFACT HERE IS THE CERTIFICATE, NOT AN EVENT, and that is the distinction to carry: a
+consumer's obligation is to retain the certificate as evidence. There is no stream of erasure events to
+reconstruct state from. Nothing in this subsystem is replayable, by design -- an erasure destroys keys, so there is
+no sequence of facts from which the prior state could be rebuilt. That is the opposite of event sourcing
+and it is deliberate.
+
+
 This document states what the erasure and legal-hold subsystem guarantees, how it achieves it, and —
 just as importantly — what it does **not** yet prove. It is a contract, not a description: every claim
 below is meant to be falsifiable, and where we cannot falsify one we say so rather than assert it.
@@ -55,6 +70,98 @@ The second half is the load-bearing part. An estate-wide hold carries no data-su
 subject query matches on that identifier — in SQL a null never equals a value — so the subject path can
 never return one. If the estate-wide lookup is also skipped, the check sees **zero** holds and reports
 nothing blocking. Erasure is irreversible, so that failure is unrecoverable in the direction that matters.
+
+### A legal hold that arrives while an erasure is running
+
+Three guarantees, stated separately because they have different strengths, and one thing none of them is.
+
+**CERTIFICATION: an erasure is never recorded `Completed`, and no clean completion certificate is written,
+by a run that could have read an active hold.** The hold store is read before the run destroys anything,
+before EVERY key, again after the last key, again immediately before any outcome is decided, and again
+before the confirmation pass completes a request that was awaiting its provider's destruction
+(`ErasureService.ExecuteAsync`, `ExecuteKeyDeletionsAsync`, `ObserveHoldAfterDestructionAsync`,
+`ConfirmKeyDestructionAsync`). A hold read after destruction began ends the run `PartiallyCompleted` with
+an error that names the hold and lists the key handles already destroyed, and the erasure contributors are
+not invoked. On the confirmation path the request stays `AwaitingKeyDestruction` with the same statement
+and completes on the first pass after the hold is released. *Until this was added the loop read the hold
+only BEFORE each key, so a hold committed after the last key's read and before that key's destruction was
+read by nothing and the run certified a clean erasure; a single-key subject is always the last key.*
+
+**WHAT THAT IS NOT. It does not prevent the destruction.** The key provider takes no token from this
+framework, so a key whose destruction was already sent cannot be recalled by a hold that commits
+afterwards. The guarantee is about what the framework CERTIFIES, and the destroyed handles are named on the
+request so an auditor reads what happened.
+
+**ORDERING, WHERE THE HOLD STORE AND THE ERASURE STORE ARE ONE DATABASE: a hold whose placement commits
+before a key's destruction decision commits always blocks that key.** The decision is the staged intent
+for the key's generation. Its transaction takes a lock SHARED, the hold store is read while that lock is
+held, and the staged row is written and committed in that same transaction
+(`IHoldOrderedKeyDestructionStore.StageKeyDestructionUnlessHeldAsync`; `PostgresErasureHoldOrdering`,
+`SqlServerErasureHoldOrdering`). Every hold placement takes the same lock EXCLUSIVELY in the transaction
+that inserts the hold (`PostgresLegalHoldStore.SaveHoldAsync`, `SqlServerLegalHoldStore.SaveHoldAsync`).
+So a placement that commits first is visible to the decision's read and the key is never sent to the
+provider, and a placement that starts while a decision is open waits for it. The hold read itself goes
+through the hold service on its own connection; what makes it sound is the lock, under which no placement
+can commit between the read and the decision's commit. One lock for the database, not one per subject: a
+hold need not name a subject, and a tenant-wide or estate-wide hold must be ordered against the same
+decisions. EVERY hold write is ordered, placement and update alike (`SaveHoldAsync`, `UpdateHoldAsync`): an
+update writes the active flag and the expiry, so it can put a released hold back in force or extend one that
+has lapsed, and either is a hold coming into force.
+
+**PRECEDENCE: the hold is read before the claim is tested.** A caller whose claim has been superseded AND
+whose subject is under a hold is answered `Held`, not `ClaimLost`. Nothing is staged either way.
+
+**A hold write that had to wait says so.** The exclusive lock is first asked for without waiting; when it
+is not free, the hold store logs a Warning naming the hold after it commits. The lock is database-wide, so
+the line says that A key destruction decision or another hold write was open in that database. It does not
+say which data subject's: answering that would need the hold store to read the erasure store's staged
+intents, which it does not.
+
+**THE CAPABILITY BELONGS TO THE FRAMEWORK'S OWN STORES, AND IT CANNOT BE PRESENTED WITHOUT THE LOCK.**
+`IErasureHoldOrdering` and `IHoldOrderedKeyDestructionStore` are internal. The lock is private to each
+provider, so a store written outside the framework has no way to take it and therefore no way to keep the
+promise; the type being internal makes that inexpressible rather than documented. Inside a provider, the
+object a legal-hold store answers `GetService` with IS the lock it writes every hold under
+(`PostgresErasureHoldOrdering`, `SqlServerErasureHoldOrdering`), and that object is only ever made from a
+connection string that names its database.
+
+**NO CAPABILITY UNLESS THE DATABASE IS WRITTEN DOWN.** A connection string with no `Database` (PostgreSQL,
+where it defaults to the user name) or no `Initial Catalog` (SQL Server, where it is the login's default)
+lands wherever the login points, so two stores given the same string need not be in one database. Such a
+store presents no ordering at all, and takes no ordering lock.
+
+**The comparison can miss an ordering; it never claims one.** The domain is the server as spelled plus the
+named database, compared ordinally. `.`, `localhost`, `(local)` and `tcp:host,1433` are one server and four
+domains. Nothing canonicalises them: spell the server the same way in both connection strings.
+
+**ABSENCE IS VISIBLE.** The erasure service uses the ordered decision only when both stores name the same
+domain, and reports which it is (`ErasureService.HoldOrdering`: in force or not, and the reason). When it is
+not in force the same reason is logged once at start-up as a Warning
+(`ErasureDiscoverySourceValidator`): the two stores name different databases, one of them names none or is
+not one of the framework's SQL stores, or the registered `ILegalHoldService` is decorated or replaced. A
+deployment registered with `AddNoLegalHolds()` logs nothing; there is nothing to order. Without the ordering
+a hold committed between a key's hold read and its staged decision does not block that key. The
+certification guarantee above still holds in full. A handle with no readable material stages nothing and so
+has no ordered decision; there is nothing at it to destroy.
+
+**Evidence, against real PostgreSQL and SQL Server, in `PostgresErasureConcurrencyShould` and
+`SqlServerErasureConcurrencyShould`:** `NotCertifyOverAHoldCommittedBeforeTheFinalDestruction` places a real
+hold from inside the provider's delete call and requires the run not to complete and to name the destroyed
+handle, with `CompleteAndCertifyAnErasureWithNoHold` as its liveness twin.
+`BlockAKeyWhoseHoldCommittedBeforeItsDecision` places the hold between the per-key read and the decision and
+requires that the provider was never asked to delete. `MakeAHoldPlacementWaitForAKeyDecisionAlreadyInFlight`
+starts a placement inside an open decision and waits until the database's own lock view shows it blocked,
+then requires it to commit and the next decision to be held.
+`NotBlockTheKeyButStillNotCertifyWhenHoldsLiveInAnotherStore` is the absent capability as behaviour.
+`WithholdTheCompletionForAHoldPlacedDuringTheDestructionWindow` covers the confirmation pass and the
+release. `MakeAHoldReactivationWaitForAKeyDecisionAlreadyInFlight` does the same for an update that puts a
+released hold back in force. `PresentNoHoldOrderingUnlessTheConnectionNamesItsDatabase` requires both stores
+to present nothing on a connection that names no database and the same domain when it does.
+`SayWhenAHoldPlacementWaitedForAKeyDecision` requires the Warning for a placement that waited and its
+absence for one that did not, and `SayWhyHoldOrderingIsNotInForce` the service's stated reason. The reasons
+and the single start-up line are bound by `ErasureHoldOrderingStateShould`. At the store,
+`ErasureStoreConformanceTestKit.HoldOrderedStaging_ShouldStageOnlyForAnUnheldHolderAndReadTheHoldOnce`
+runs on both SQL stores; `ErasureStoreKeyJournalArmsShould` shows it failing against five wrong stores.
 
 ### Reading and mutating a hold are asymmetric, deliberately
 
@@ -119,9 +226,12 @@ it does not migrate the table.
 **Encrypting an annotated record twice yields the same stored value as encrypting it once. A caller that
 retries the same instance after a failed write does not produce a value wrapped in two envelopes.**
 
-This matters because the encrypt path mutates the caller's own object in place and is followed by a write
-that can fail. When it does, the caller still holds an instance whose annotated fields have already been
-replaced by envelopes, and the natural response to a transient fault is to retry that same instance. A
+This matters because `SubjectFieldCryptor.EncryptFieldsAsync` encrypts the object it is handed in place,
+and a caller that encrypts its own instance is then followed by a write that can fail. When it does, the
+caller still holds an instance whose annotated fields have already been replaced by envelopes, and the
+natural response to a transient fault is to retry that same instance. (The encrypting event-store
+decorator is not such a caller: it encrypts a copy decoded from the event's bytes, so the event the
+caller passed in keeps its plaintext.) A
 write path that could not tell an envelope from plaintext would encrypt it a second time, and the stored
 value would then decrypt in one pass to an envelope string rather than to the subject's data — a
 corruption that presents as a *successful* decryption, which is the worst shape it could take.
@@ -328,12 +438,58 @@ tombstone is neither.
   with the key is the provider's obligation, and a provider that leaks it hands the next provisioning at the
   same handle the destroyed generation's identifier. The shipped providers do this; a consumer-authored one
   is not checked.
-- **The generation mapping for Azure Key Vault is unverified by us.** There is no conformance suite for that
-  provider, so its use of the opaque key version as the generation is reasoned from the backend's documented
-  versioning rather than measured.
+- **The Azure Key Vault provider is verified against an emulator, not the service.** Its generation is a tag
+  it writes on each key version and carries across rotations; the key-management conformance suite runs
+  against it over the real Azure SDK and a Key Vault emulator. Nothing here has been run against Azure
+  itself.
+- **After concurrent first provisioning on Azure Key Vault, versions of one key can carry different
+  generations, and an erasure records only one of them.** Key Vault has no conditional create, so callers
+  that provision the same absent key at the same moment each create a version, and each version gets its own
+  generation. An erasure records the generation of the key's current version. An envelope sealed under one
+  of the other generations then names a generation the ledger does not hold: after the erasure it **fails to
+  decrypt with an error rather than reading as erased**. The data is unreadable either way, because the key
+  is destroyed with all its versions; what is wrong is the answer, an error where a null is owed.
+  **Provision each key once, at deployment or before the first write, rather than from several callers at
+  start-up.** A key provisioned by a single caller has one generation and is unaffected.
 - **Ciphertext written before the envelope carried a generation cannot be read.** It is refused by format
   version rather than mis-read, and there is no read path for it: the generation it would need was never
   written down.
+
+### Where a `[PersonalData]` member is encrypted at rest, and what happens where it is not
+
+**With crypto-shredding registered, a `[PersonalData]` member written through the event store or the
+snapshot store is encrypted, or the write and the host are refused by name, or the host declared that type
+as stored unencrypted. On the other paths below the attribute encrypts nothing, and on five of them nothing
+says so at run time.** "Registered" means `AddEventSourcingCryptoShredding()`.
+
+| Persistence path | With crypto-shredding registered, is a `[PersonalData]` member encrypted at rest? | If it is not | Evidence |
+|---|---|---|---|
+| Event store, member is a writable `string` or `byte[]` on a type with a `[DataSubjectId]` member | **Yes, per data subject.** Destroying the subject's key makes it unreadable | n/a | `EncryptAPersonalMember_OfAnEventThatNamesItsDataSubject`, `EncryptThroughAStoreOfTheHostsOwn_RegisteredBeforeEventSourcing`; control `StoreThePersonalMemberInTheClear_WhenNoEncryptionWasAskedFor` |
+| Event store, type carries `[PersonalData]` and no `[DataSubjectId]` | No: there is no subject key | **Refused at start-up** for a registered event type and **refused at the write**, naming type and member. Accepted per type by `StorePersonalDataUnencrypted<T>()` | `RefuseTheHostAtStartUp_NamingARegisteredEventTypeAndItsMember`, `RefuseTheWrite_OfAPersonalMemberOnATypeThatNamesNoDataSubject`, `StoreItInTheClear_WhenTheHostDeclaredThatTypeAsStoredUnencrypted`, `KeepRefusingAnotherType_ThanTheOneTheHostDeclared` |
+| Event store, member is not a writable `string` or `byte[]` (a number, a date, a nested object, a collection, no setter) | No: it cannot hold ciphertext | Same refusal and the same per-type acceptance | `RefuseTheWrite_OfAPersonalMemberThatCannotHoldCiphertext`, the start-up arm above |
+| Event store, type with no `[PersonalData]` member | Nothing to encrypt; stored byte for byte as given | n/a | `StoreAnEventWithNoPersonalDataExactlyAsItWasGiven` |
+| Event metadata | **No.** Metadata is not inspected | Not refused. Keep personal data out of event metadata | UNVERIFIED by an arm; read from `EncryptingEventStoreDecorator` |
+| Snapshot store | **Yes, whole payload, one configured key** (not per subject) | A snapshot store registered after encryption was requested is **refused at start-up** | `EncryptASnapshot_AndReadItBack`, `ReadASnapshotStoredBeforeEncryptionWasRequested`, `RefuseTheHostAtStartUp_WhenTheSnapshotStoreWasRegisteredAfterEncryptionWasRequested`; control `StoreASnapshotInTheClear_WhenNoEncryptionWasAskedFor` |
+| Outbox payload, inbox payload | **Yes, whole payload, one configured key** (not per subject) | A registered store left unwrapped is **refused at start-up** | `ShapeBOutboxEncryptionAtRestShould`, `ShapeBInboxEncryptionAtRestShould` |
+| Outbox headers and message type, inbox metadata | **No** | Not refused. Keep personal data out of headers | UNVERIFIED by an arm; read from the two decorators |
+| Projection store | **No**, with or without `AddProjectionEncryption<T>()`: that selects `[EncryptedField]` and `[Sensitive]` members only | **Not refused. Stored in the clear, silently.** Add `[EncryptedField]` to the member | `LeaveAPersonalDataOnlyProjectionMemberInTheClear_BecauseProjectionEncryptionSelectsEncryptedField` |
+| Saga state, dead-letter stores, scheduled messages, cached handler results, claim-check payloads, materialized views, messages sent to a broker | **No** | **Not refused. Stored in the clear, silently** | UNVERIFIED by an arm on these paths; read from the stores, none of which reads the attribute |
+
+The arms are in `PersonalDataIsNeverStoredUnencryptedSilentlyShould` (event-sourcing unit project) unless
+another class is named. Each "not in the clear" arm reads what the store beneath the decorators holds, and is
+paired with a control that finds the marker when nothing asked for encryption. The same properties hold in
+a published Native AOT executable: `tests/harnesses/PersonalDataEncryptionAotProbe`.
+
+How it is achieved: the refusal is one type-level test in `SubjectFieldCryptor.EncryptFieldsAsync`
+(`CryptoShredding/SubjectFieldCryptor.cs`), reached for every event type that carries the attribute at all;
+the start-up form runs it over `IEventTypeRegistry.RegisteredEventTypes` in the event-sourcing package's
+`CryptoShreddingWiringValidator`. A type with no `[PersonalData]` member costs the one cached lookup it
+already cost.
+
+Consumer obligations: nothing re-encrypts what was already stored. Events of a type that carried
+`[PersonalData]` with no `[DataSubjectId]`, and members that could not be encrypted, written before this
+refusal existed, are still in the clear in the event store; so are snapshots written before snapshots were
+encrypted.
 
 ### Encrypting a store does not change what that store can do
 
@@ -352,6 +508,87 @@ capability whose surface *can* carry a payload is resolved to a mediating view i
 it cannot become a way around the encryption — and one that is neither is denied rather than guessed at.
 The forwardable set is enumerated by name at
 `Encryption/Decorators/EncryptingOutboxStoreDecorator.cs:56` and supplied to the base decorator at `:92`.
+
+### Key management: rotation never strands ciphertext and nothing reports work it did not do
+
+- **The re-encryption sweep counts only fields it rewrote.** `ReEncryptionService` decrypts each field and
+  encrypts it under the target; a field whose new envelope names the same key id, version and generation
+  from the same provider is left byte-for-byte unchanged and is not counted. There is no short-circuit on
+  the key id, because a same-provider rotation keeps the key id. **Evidence:**
+  `ReEncryptionReportsOnlyWhatItRewroteShould`.
+- **Automatic rotation is single-flight and bounded for an undated key.** `RotatingEncryptionProvider`
+  re-reads the active key under a gate before rotating, so concurrent encrypts past `MaxKeyAge` rotate once;
+  a key the backend reports no creation instant for is dated from this process's own rotation of it, so it is
+  rotated once per `MaxKeyAge` rather than on every encrypt. Age is measured on the injected `TimeProvider`.
+  **Evidence:** `AutoRotationRotatesOncePerDueKeyShould`.
+- **Multi-region key wrapping follows the region in service.** `MultiRegionKeyProvider` answers
+  `GetService(typeof(IKeyWrappingProvider))` with a router that resolves the active region's wrapping on
+  every call, so a failover reaches wraps and unwraps resolved before it; it answers `null` when the active
+  region cannot wrap. **Evidence:** `MultiRegionWrappingFollowsTheActiveRegionShould`.
+- **An Azure Key Vault version's number never changes while the version exists, and is the same from every
+  process.** It is the low 31 bits of SHA-256 of the version's Key Vault identifier, which the service assigns
+  when the version is created and never changes. Nothing is stored to produce it: no tag, no counter, no
+  clock, so a tag a consumer edits cannot renumber a version, and a rotation is one create request with no
+  window in which the new version reports a different number. Two versions of one key can share a number
+  (about n squared in 4.3 billion for a key with n versions); a version whose number is already shared when
+  it is created is not handed out, and a lookup by a shared number is refused, naming both, rather than
+  answered about the wrong version. Numbers reported by earlier prereleases are not carried.
+  **Evidence:** `AnAzureVersionNumberComesFromItsVersionIdShould`, `AnAmbiguousAzureVersionNumberIsRefusedShould`,
+  and the provider's conformance suite against a Key Vault emulator. UNVERIFIED against the service.
+- **An AWS KMS lookup of version 1 never answers about another version.** Each version has an alias of its
+  own. A key provisioned before those aliases existed has only its unversioned alias, so a lookup of version
+  1 that finds no alias falls back to the current key, and answers with it only when that key itself reports
+  version 1. Once the key has been rotated the current key is a later version and the lookup answers `null`.
+  **Evidence:** `AwsKmsVersionOneFallbackShould`, against the LocalStack KMS API: a rotated key with no
+  version-1 alias answers `null`; a never-rotated one is still found. UNVERIFIED against AWS itself.
+- **Cost of an Azure Key Vault encrypt.** Each encrypted value wraps a data key, and the wrap resolves its
+  version by number. The first wrap under a given version lists the key's versions once; the resolved version
+  is then remembered for `MetadataCacheDuration`, so later wraps cost one read of that version and the wrap
+  call itself, whatever the number of rotations. A number that resolves to no version or to more than one is
+  never remembered. **Evidence:**
+  `AnAmbiguousAzureVersionNumberIsRefusedShould.ListTheKeysVersionsOnceForRepeatedWrapsUnderOneVersion` and
+  `.RefuseAnAmbiguousNumberEveryTimeItIsAsked`. No throughput benchmark has been run.
+- **A wrapped envelope is decrypted under the exact version that wrapped it, never under a version chosen by
+  number.** Every AES-GCM envelope written through `IKeyWrappingProvider` records the wrapping version in
+  `WrappedDataKey.WrappingKeyId` (for Azure Key Vault, the versioned key URI). The decrypt asks
+  `IKeyWrappingProvider.GetWrappingKeyVersionAsync` for that version first and gates on its status; only when
+  the provider does not identify versions that way, or the envelope records none, does it look the key up by
+  the envelope's integer number, which still refuses a number two versions share and names both. So a shared
+  number never makes a wrapped value unreadable, and no path decrypts under a different version than the one
+  that wrapped. **The wrap itself uses the version the encrypt resolved**, so the envelope's number and its
+  recorded wrapping version always name the same version: Azure Key Vault fetches the version the number
+  names (refusing a number two versions share), and Vault Transit encrypts with that `key_version` (which
+  Transit refuses below the key's minimum encryption version rather than substituting the latest). AWS KMS
+  exposes one addressable key per identifier, so its version argument has nothing to select.
+  **Evidence (wrap):** `AnAmbiguousAzureVersionNumberIsRefusedShould.WrapUnderTheVersionTheCallerResolvedRatherThanTheCurrentOne`
+  and `RefuseToWrapUnderANumberTwoVersionsShare` (SDK model factory); `VaultEnvelopeKeyWrappingShould.Wrap_under_the_requested_version_and_never_silently_under_the_latest`
+  (real Vault). **Evidence:** `AWrappedEnvelopeResolvesItsKeyByTheWrappingVersionShould` (including behind
+  `MultiRegionKeyProvider`) and `AnAmbiguousAzureVersionNumberIsRefusedShould.ResolveTheRecordedWrappingVersionEvenWhenItsNumberIsShared`,
+  against the SDK's model factory.
+- **The in-memory key escrow is refused at startup unless accepted.** `AddKeyEscrow` registers a startup
+  validator that fails when `KeyEscrowBackupService` is the resolved `IKeyEscrowService` and
+  `KeyEscrowBackupOptions.AllowVolatileEscrow` is false. **Evidence:** `AVolatileKeyEscrowIsRefusedAtStartupShould`.
+- **Recovery tokens generated without a quorum are split with the configured one, and a key is released
+  to exactly that threshold of shares and to no fewer.** `IKeyEscrowService.GenerateRecoveryTokensAsync`
+  takes a nullable custodian count and threshold; each `null` resolves to the provider's configured default
+  (`KeyEscrowBackupOptions.TotalShares` / `SplitThreshold`, `SqlServerKeyEscrowOptions.DefaultCustodianCount`
+  / `DefaultThreshold`) and the resolved pair is validated in one place for both providers
+  (`KeyManagement/QuorumRecoverySeam.cs`, `ValidateQuorum`) before any state is read: a threshold below 2,
+  a threshold above the share count, or more than 255 shares is refused, including when an explicit value
+  conflicts with a configured default. The configured default is not a floor: an explicit threshold lower
+  than it is honoured. The same bounds are refused at startup for the configured values.
+  **Evidence:** `KeyEscrowConfiguredQuorumShould` (in-memory provider, at 3 of 5, 4 of 7 and 2 of 2: the
+  threshold recovers the key, one share fewer cannot be combined);
+  `KeyEscrowServiceConformanceTestKit.GenerateRecoveryTokensAsync_NullQuorum_ShouldApplyConfiguredDefault`;
+  `SqlServerKeyEscrowDefaultQuorumShould` (resolution and refusal, without a server);
+  `SqlServerKeyEscrowQuorumRecoveryShould.RecoverKey_WithTheConfiguredDefaultQuorum_WhenTheCallerNamesNone`
+  (real SQL Server, a configured 4 of 6).
+- **Automatic rotation attempts a failing key a bounded number of times and never goes quiet about it.**
+  A key whose rotation fails is retried `KeyRotationRetryOptions.MaxRetryAttempts` times after the first
+  attempt, no sooner than `RetryDelay` apart, and not at all when `RetryFailedRotations` is false
+  (`KeyRotation/KeyRotationService.cs`, `CheckAndRotateCoreAsync`). Once retries are used up the key is
+  still overdue, and every later check lists it in the batch result's errors and logs it; it is attempted
+  again only after a restart or a forced rotation. **Evidence:** `KeyRotationRetryAndMetricsShould`.
 
 ### Retention enforcement acts only on the scope the host declares
 
@@ -389,7 +626,28 @@ cleared, its `[PersonalData]` fields written while that declaration was held sti
 subject's key is destroyed, and the erasure record names the type with the lawful basis, the written
 justification, and the period it is kept under. This holds for EVERY data subject named inside a retained
 type, not only the one the obligation was written with in mind. An aggregate type that is NOT named is
-erased exactly as it is with no retention declared at all.**
+erased exactly as it is with no retention declared at all — **unless the executing instance is stale,
+in which case nothing is erased at all; see the next paragraph.**
+
+**AN UNNAMED TYPE IS NOT ERASED "NORMALLY" ON A STALE INSTANCE — THE WHOLE REQUEST IS WITHHELD.** The
+refusal described below is not per type: when the deployment-wide record holds a live declaration the
+executing instance does not hold, that instance destroys NOTHING and the request reaches no terminal
+state, so every type in scope is left as it was — including the ones no declaration names. This is
+deliberate and it is a safety property rather than a simplification. Sparing per type would leave the key
+decision and the row decision free to disagree: the key for a declared type would survive while the
+erasure contributors, which read only this instance's own declarations, tombstoned that type's rows and
+cleared its read models. A spared key over deleted data protects nothing and the record would say the
+type was retained.
+
+*The sentence above previously ended at "erased exactly as it is with no retention declared at all",
+unqualified. That is true of an instance whose view is current — the ordinary case — and false of a stale
+one, where nothing is erased. The unqualified form therefore described the one configuration a reader
+most needs warning about as though it behaved like every other.*
+
+**What a consumer should expect from a withheld erasure:** the request is not discharged, nothing is
+destroyed, and it is re-offered. Treat a withheld request as outstanding work, not as a completed one —
+an erasure obligation that has not been met is its own breach with its own deadline, so a request that
+stays withheld needs an operator, not patience.
 
 **THE QUALIFIER IS LOAD-BEARING AND THIS SENTENCE USED TO OMIT IT.** It read *"written while the
 declaration was in force"*, unqualified, and **"in force" has no deployment-wide referent**: each process
@@ -406,14 +664,80 @@ retained — and certify it `Completed`, because by its own view the erasure was
 confined to types declared in that deploy and to subjects erased inside that window. **A single-instance
 deployment cannot reach it**, because there is no other view to be behind.
 
-**Consumer obligation until the deployment-wide record lands:** quiesce erasure execution across a deploy
-that adds a retention declaration, or ensure every instance holds the new declaration before any instance
-serves. See *Consumer obligations* below.
+**Consumer obligation, and it is CONDITIONAL on one registration.** The refusal described below is
+performed by a gate that reads a durable, deployment-wide record of declared retentions. That record is
+resolved OPTIONALLY, and when it is absent the gate passes everything — which is correct for a
+single-instance deployment, and silently unprotective for a multi-instance one. The gate cannot tell those
+two cases apart, so the deployment has to say which it is.
+
+- **Using a shipped provider store** (`AddPostgresErasureStore`, `AddSqlServerErasureStore`, or the
+  `Add*Compliance` registration that calls one): nothing to do. The record is registered alongside the
+  store, so the refusal below is live.
+- **Running more than one instance with a store you implemented yourself:** register an
+  `IErasureRetentionDeclarationLedger`. Until you do, the gate refuses nothing, and the obligation is the
+  pre-gate one — quiesce erasure execution across a deploy that adds a retention declaration, or ensure
+  every instance holds the new declaration before any instance serves.
+  The framework cannot tell how many instances you run, so it does not refuse this configuration. It
+  reports it: with a retention declared, no record, and any store other than the in-memory one, each
+  erasure that proceeds logs a warning (event 92805). Arms:
+  `AStaleRetentionViewWithholdsDestructionShould.Warn_when_it_proceeds_with_no_record_over_a_store_other_processes_can_share`
+  and its two silence arms, each mutant-proven. A warning is not a refusal; the obligation stays yours.
+- **Running exactly one instance:** no record is needed. There is no other view to be behind.
+
+*(An earlier revision of this paragraph read "Consumer obligation until the deployment-wide record lands",
+while the section below already described the refusal in the present tense. Both sentences were true of
+different deployments and a reader acted on whichever they opened first — and neither said that the record
+had to be registered, which nothing in the tree did. A consumer who read the refusal and stopped quiescing
+had no gate.)*
 
 **A STALE INSTANCE NOW WITHHOLDS THE DESTRUCTION, and the predicate is CONTAINMENT.** A durable,
-deployment-wide record holds the declared `(tenant, aggregate type)` pairs. Each instance records its own
-once per process, and before any destruction the executing instance refuses when **the record holds a live
-declaration it does not hold**.
+deployment-wide record holds the declared `(tenant, aggregate type)` pairs. Before any destruction the
+executing instance refuses when **the record holds a live declaration it does not hold**.
+
+> **AN INSTANCE RECORDS ITS DECLARATIONS ONLY IF THE ERASURE SCHEDULER IS REGISTERED, AND THAT IS A
+> SEPARATE REGISTRATION FROM ERASURE ITSELF.** This passage read *"Each instance records its own once
+> per process"* until 2026-11-21, and that sentence is FALSE for a host which registers erasure and
+> declares a retention without also registering the erasure scheduler. The advance to the
+> deployment-wide record has exactly one trigger and it is the scheduler, so such a host never writes to
+> the record. The record then stays empty, the containment predicate above holds TRIVIALLY, and a key
+> covering newly retained data is destroyed irreversibly while the request is attested complete. There
+> is no race in this: it happens on every erasure that host performs.
+>
+> **THIS IS A PROTOCOL GAP, NOT A REGISTRATION GAP, AND THE DISTINCTION DECIDES WHETHER A FIX WORKS.**
+> This passage read *"CONSUMER OBLIGATION, until the two registrations are made indivisible: a host that
+> declares a retention MUST also register the erasure scheduler"* until 2026-11-21. That sentence names a
+> real obligation and then mis-describes the remedy, in the direction that makes an insufficient fix look
+> complete: no arrangement of registrations inside one process can order that process's write to the
+> record against a sibling instance's destruction.
+>
+> **WHAT IS GUARANTEED.** An instance refuses to destroy a key for a tenant when the deployment-wide
+> record holds a live declaration for that tenant which the instance's own code does not hold.
+>
+> **WHAT IS NOT GUARANTEED — and this is the shape of the mechanism rather than a defect in it.** That
+> the record holds every declaration every live instance holds. Each instance writes its own
+> declarations on its own schedule; no instance can enumerate the live instances, and none can establish
+> that a concurrently-starting sibling has written yet. Every pair an instance writes is a pair it
+> already holds, so writing can only ever tighten the predicate **for other instances** and contributes
+> nothing to the writer's own refusal. The refusal therefore NARROWS the window — from the whole deploy
+> to the interval between a new instance becoming able to serve and its write completing — and does not
+> close it. A deployment whose record has never been written satisfies the predicate TRIVIALLY and
+> refuses nothing.
+>
+> **CONSUMER OBLIGATION, and registering the record does NOT discharge it.** Across a deploy that ADDS a
+> retention declaration, either record the new declarations in the deployment-wide record **before any
+> instance of the new version serves**, or quiesce erasure execution until every live instance holds the
+> new declaration.
+>
+> **LIVENESS, stated because fail-closed is not free on a path whose job is destruction.** After a
+> rollback the record is ahead of every live instance, so every instance is known-stale and every
+> erasure is withheld until an operator withdraws the declaration explicitly. A withheld request is
+> re-pollable and does not consume the request's fault budget, so it is not lost — but it is also not
+> progressing, and a subject not erased is its own breach with its own deadline. Monitor withheld
+> erasures; do not read a quiet scheduler as a completed one.
+>
+> **Treat the guarantee as UNVERIFIED** for any host that does neither of the two things named above,
+> and for any host that registers erasure without the erasure scheduler — the write to the record has
+> exactly one trigger and it is the scheduler's poll.
 
 **Containment, not "the local set is a strict subset of the record" — and that distinction is a reachable
 counter-example rather than a preference.** The subset form conjoins the real hazard with a condition that
@@ -540,36 +864,45 @@ set buys nothing, and no number of material probes separates them: the key store
 created" from "destroyed".
 
 What separates them is the row itself. `RecordMintIntentAsync` writes it as PENDING;
-`MarkMintedAsync` confirms it once the key exists (`SubjectKeyManager.GetOrCreateKeyAsync`). An erasure
-destroys the union of both sets, re-reads the ledger at attestation, and **raises an error for every
-handle still pending**, which makes `Completed` unreachable and yields
-`CompletedExceptConcurrentWrites` naming those handles. The superseded text of this section is quoted
-below, because it described the gap as open and a reader may have acted on it.
+`MarkMintedAsync` confirms it once the key exists (`SubjectKeyManager.GetOrCreateKeyAsync`). A row is in
+one of three states: pending, confirmed, or abandoned. An erasure attempts every handle on the ledger in
+all three. **With a store that presents the subject seal, a pending row no longer withholds a completion:**
+the erasure abandons it under the seal and completes -- see *An erasure seals its data subject while it
+destroys the subject's keys*. **With a store that presents no seal, the earlier behaviour stands:** the
+erasure re-reads the ledger at attestation and raises an error for every handle still pending, which makes
+`Completed` unreachable and yields `CompletedExceptConcurrentWrites` naming those handles. The superseded
+text of this section is quoted below, because it described the gap as open and a reader may have acted on
+it.
 
 > *"A write for an obligation class with no declared retention, recording its handle after that read and
 > minting after the destruction loop, leaves a live key holding this subject's personal data under a
 > certificate that reports `Completed` and does not name it."*
 
-**Confirming a mint FAILS OPEN, deliberately, and the cost is stated rather than hidden.** A lost
-confirmation leaves the row pending, which withholds a clean certificate rather than granting one -- the
-conservative direction. A consumer's personal-data write is never failed because a confirmation could not
-be recorded. The consequence is that erasures for that subject report a concurrent write until some later
-mint at the same handle confirms the row, and the framework logs that at `Error` when it happens.
+**Confirming a mint FAILS CLOSED.** The confirmation is also the writer's validation: the store answers,
+in one step, whether the subject's epoch is still the one the writer read with its intent and the subject
+is unsealed. A refusal, or a failure to ask, returns no key and nothing is encrypted; the writer receives
+`SubjectSealedForErasureException` and may retry.
 
-**KNOWN GAP, AND IT IS PERMANENT RATHER THAN TRANSIENT -- an earlier wording of the sentence above
-implied otherwise and that implication was the defect.** A row is confirmed only by a later mint at the
-same handle. A writer that dies between writing its row and creating its key leaves the row pending with
-no later mint coming: rows are insert-only and permanent by contract, there is no abandon record, and no
-operator remedy exists. So every subsequent erasure of that data subject reports
-`CompletedExceptConcurrentWrites` and advises erasing again once the writes have stopped -- and the
-writes have stopped. **That subject can never reach `Completed`.**
+> **Superseded, quoted because a reader may have relied on it:** *"Confirming a mint FAILS OPEN,
+> deliberately ... A consumer's personal-data write is never failed because a confirmation could not be
+> recorded. The consequence is that erasures for that subject report a concurrent write until some later
+> mint at the same handle confirms the row, and the framework logs that at `Error` when it happens."* A key
+> returned without that answer may already have a destruction record, so the value encrypted under it
+> read back as erased. The log event that reported a lost confirmation is no longer written.
 
-This is the designed indistinguishability and no amount of probing closes it: a row whose mint has not
-run is identical, in both observables an erasure has, to a row whose writer crashed. Closing it needs a
-terminal disposition for a stale pending row -- an age bound the consumer sets, or an explicit abandon
-record written by the write path -- and neither exists. **Consumers running an erasure against a
-deadline must treat a permanently pending row as an operational condition to detect, not as a transient
-one to wait out.**
+**A writer that stopped between its row and its key used to make its data subject uncompletable, and with
+the subject seal it no longer does.** The row stayed pending with no later mint coming, there was no
+abandon record, and every later erasure of that subject reported `CompletedExceptConcurrentWrites`. Two
+things now resolve a pending row: the writer's own refused validation abandons it in the same step, and
+the erasure holding the subject's seal abandons every row still pending when it lists the handles. An
+abandoned row keeps its handle on the ledger and is still attempted, because a key may exist behind it.
+**With a store that presents no subject seal the earlier behaviour is unchanged:** a row whose writer died
+stays pending, and its data subject cannot reach `Completed`.
+
+> **Superseded:** *"rows are insert-only and permanent by contract, there is no abandon record, and no
+> operator remedy exists ... That subject can never reach `Completed`."* Rows are still never deleted. A
+> row's state does change: pending to confirmed, pending to abandoned, and abandoned back to pending when a
+> later writer records the intent again.
 
 **THE ATTESTATION QUANTIFIES OVER WHAT THE LEDGER HOLDS, NOT OVER WHAT THIS PASS DESTROYED.** Before the
 attestation signs anything it re-reads the subject's mint ledger and probes every confirmed handle on it,
@@ -601,16 +934,21 @@ would indict its own first pass the moment it forgot one.
 > completed, so the two-state row never reached it either. The certificate was signed over live key
 > material with nothing raised. It was found by removing two grants from the formal model, not by a test.
 
-**KNOWN GAP -- it DETECTS a concurrent write, it does not EXCLUDE one.** Two parts remain open. First,
-the attestation re-read and the completion write are not one atomic action at the store, so a row
-inserted between them is not seen; closing it needs the completion write to be conditional at the store
-on there being no pending row for the subject. **That window is the probe loop, not a single round
-trip** — the ledger read moved ahead of the destruction-status probes because it supplies their domain,
-which means a row landing during the probes is no longer observed, and there is now one provider call per
-candidate rather than one in total. It is a trade for the whole-ledger probe above, which closes a wider
-and entirely silent hole, and it is recorded as a trade rather than as a free widening. Second, nothing orders a concurrent write against
-an in-flight erasure, so a subject under continuous write load can keep receiving
-`CompletedExceptConcurrentWrites` and never reach `Completed`.
+**For a store that presents the subject seal, a concurrent write is now EXCLUDED during the final phase,
+and the completion write is conditional at the store.** Both gaps this paragraph used to record are closed
+there: the completion is one step that requires the seal and no pending row, and a subject under
+continuous writes completes because key provisioning is refused while the final phase runs. The guarantee,
+its cost and what it does not cover are in *An erasure seals its data subject while it destroys the
+subject's keys*.
+
+**For a store that presents no subject seal the gap is unchanged, and it is a gap: the erasure DETECTS a
+concurrent write and does not EXCLUDE one.** The attestation re-read and the completion write are two
+steps, so a row inserted between them is not seen, and the window is the whole probe loop rather than one
+round trip. Nothing orders a concurrent write against the erasure, so a subject under continuous write
+load can keep receiving `CompletedExceptConcurrentWrites` and never reach `Completed`.
+
+> **Superseded:** *"KNOWN GAP -- it DETECTS a concurrent write, it does not EXCLUDE one. Two parts remain
+> open."* True of every store when it was written; true now only of a store without the seal.
 
 **One case is reported less precisely than it could be, stated rather than left to be discovered.** A
 handle this request's own record says it destroyed, found live again, is excluded from the
@@ -710,17 +1048,243 @@ another tenant protects nobody here.
 - **A contributor constructed with no retention registry honours no retention.** The constructor takes
   it explicitly, so a host that passes `null` tombstones everything the mapping returns. There is no
   overload that omits it silently.
-- **Coverage is judged per store kind, not per aggregate type.** A discovered personal-data location in
-  the event store counts as covered because a contributor declares that store kind, whether or not the
-  particular aggregate behind it was retained.
+- **Coverage is judged per LOCATION. A declared store kind ROUTES the request and never answers it.**
+  A discovered personal-data location counts as covered only when a contributor names its
+  table-and-field pair in `DischargedLocations`. A contributor's declared store kinds decide which
+  registered obligations are put to it (`Erasure/DeclaredObligations.cs:41`) and establish nothing
+  about what it erased.
+  > **Superseded, quoted so a reader who absorbed it recognises it:** *"Coverage is judged per store
+  > kind, not per aggregate type. A discovered personal-data location in the event store counts as
+  > covered because a contributor declares that store kind, whether or not the particular aggregate
+  > behind it was retained."* That was the behaviour and it was a defect, not a limitation: one
+  > contributor declaring a kind discharged every location of that kind in every data category,
+  > including rows it had never heard of, so a contributor that ran and erased nothing satisfied the
+  > gate. The claim a certificate rests on is per table-and-field pair and the gate evaluated a
+  > per-store-kind one. (It is NOT a per-ROW claim: `ErasureSummary` carries counts and table/category
+  > name lists, never rows. An earlier revision of this bullet said per-row, which overstated the
+  > document in the direction that made the defect sound worse than it was.)
+  > The evaluator no longer receives the contributor list at all, so a declaration cannot reach the
+  > coverage decision. Arms: `CoverageIsWhatAContributorErasedShould` — one refusing a contributor
+  > of the right kind that erased nothing, one accepting a contributor that named the location, and
+  > one pinning that two locations of the same kind are judged separately.
+- **A retention that lapses does not reopen the erasure it blocked.** A retention is time-bounded, so
+  once it expires the pass could act on the records it was barred from and discharge the obligation
+  honestly. Nothing drives that. A partial erasure is a state no scheduler picks up again: the
+  re-evaluation that exists reopens a request a LEGAL HOLD blocked and returns it to the scheduled
+  state, and there is no counterpart for a retention. So the controller is left to raise a fresh
+  erasure request after expiry, with nothing in the framework prompting it, while a hold in the same
+  position is prompted automatically. Consumer obligation: if you declare a retention with a finite
+  term, track its expiry yourself and re-request erasure for the subjects it blocked.
+- **Two different gaps block completion, and they need DIFFERENT remedies.** The error names the store
+  kinds and the table-and-field pairs and leaves the cause open, deliberately, because the right
+  action depends on which gap you have and only your own registry can tell you.
+  1. *Discovered, never registered.* Discovery reads a subject-scoped store independently of the
+     registry, so a row can exist in a table nobody declared. No contributor is ever offered the pair,
+     because contributors are offered only registered obligations. **Remedy: register the pair.**
+  2. *Registered, under a store kind no contributor covers.* The pair is in the registry, but no
+     registered contributor declares its store kind, so it is offered to nobody and is outstanding in
+     both the discovered and the declared arm at once. **Remedy: register a contributor for that store
+     kind.** Registering the pair again changes nothing — it is already registered.
+  There is no third shape, and no configuration in which a pair the consumer never declared can be
+  covered: a contributor can only report on obligations it was offered, which is what keeps a declared
+  store kind a routing fact rather than an answer.
 - **Verification class.** This guarantee is established by example-based tests. The seam's blast radius
   is catastrophic; property-based and model-checked rungs are UNVERIFIED for it.
 
+### An erasure seals its data subject while it destroys the subject's keys
+
+Applies when the erasure store presents `IErasureSubjectSealStore` AND the object it hands back is the very
+object registered as `IKeyMintLedger`. The in-memory, SQL Server and PostgreSQL stores are both, so the
+shipped registrations qualify. In any other composition -- a mint ledger registered apart from the erasure
+store, or an erasure store behind a decorator that does not hand the seal through `GetService` -- the
+erasure service does not seal at all: it enumerates through the registered ledger and runs as described
+under the mint ledger above, detecting a write instead of excluding it. Start-up logs a warning naming the
+store when a durable store could seal and the host will not use it
+(`TheSubjectSealIsNeverSilentlyUnusedShould`, and
+`Report_a_write_made_during_the_erasure_when_the_mint_ledger_is_not_the_store_that_seals`).
+
+**Guarantee 1 -- a completion covers every key a writer was told it may use.** At the instant a completion
+is recorded, every key generation whose provisioning was validated before that instant has a destruction
+record. Arms, on SQL Server and PostgreSQL: `NotHandAWriterTheKeyAnErasureDestroyedBeforeItValidated`,
+`DestroyAKeyProvisionedBetweenThePassesBeforeItCompletes`, `ReplaceAStoppedSealHolderWhichThenCanDoNothing`.
+
+**Guarantee 2 -- a writer is never told it may use a key that already has a destruction record.** Without
+this a writer's new value reads back as erased. Arms: `RefuseAWriterThatValidatesDuringTheFirstDestructionPass`,
+`NotHandAWriterAnExistingKeyAnErasureDestroyedBeforeItValidated`,
+`NotLetASupersededEraserDestroyAKeyItEnumerated`, `NotLetASupersededEraserDestroyAKeyCreatedAfterItLooked`.
+
+**Guarantee 3 -- some erasure of the subject completes.** With finitely many writers and an erasure that
+keeps being executed, the subject reaches `Completed`, including when a writer stopped between recording
+its intent and creating its key, and when the erasure holding the seal stopped. Arms:
+`CompleteASubjectWhoseWriterStoppedMidProvision`, `ReplaceAStoppedSealHolderWhichThenCanDoNothing`,
+`LeaveTheSubjectUnsealedWhenAPassEndsEarly`.
+
+**Guarantee 4 -- the cost a consumer sees.** While a subject is sealed, provisioning a key for it is
+refused with `SubjectSealedForErasureException`, and nothing is created. Arms:
+`RefuseAWriterDuringTheFinalPhaseAndAdmitItsRetry`, `LeaveAWriterAloneWhenNoErasureIsRunning`.
+
+Each of those is one arm body in `ErasureSubjectSealControls`, run by `SqlServerErasureConcurrencyShould`
+and `PostgresErasureConcurrencyShould`. The store's own steps are held one by one by the six
+`SubjectSeal_*` arms of `ErasureStoreConformanceTestKit`, which run against all three stores.
+
+**How it is achieved.** Per owner and data subject the store keeps an *epoch* and at most one *seal*.
+
+What is relied on is not that each step is one statement. It is that each step decides on ONE read of the
+seal row taken inside the call, writes in the same statement or transaction as that read, and that every
+write an erasure makes while sealed presents the holder and the epoch again.
+
+| step | what it does | refused when |
+|---|---|---|
+| seal | raises the epoch by one and records the erasure's claim as holder | another claim's seal is recorded whose lease has not lapsed by the store's clock |
+| writer's intent (`RecordMintIntentAsync`) | tests the seal, reads the epoch, records the intent | the subject is sealed: nothing is created |
+| writer's validation (`MarkMintedAsync`) | confirms the row only if the epoch is the one read with the intent and the subject is unsealed | either changed: no key is returned, and the writer's pending row is abandoned |
+
+On SQL Server each of the two writer steps is a batch in which exactly one statement gives the answer: a
+read-only statement when the row needs no change, and the writing statement otherwise. Which of the two
+runs is chosen by a probe that decides nothing else. On PostgreSQL each is a single statement.
+
+| step | what it does | refused when |
+|---|---|---|
+| any status write for the request | clears the seal that request holds, in the transaction that writes the status | — |
+| enumerate under the seal | lists every handle and abandons the intents that never completed | the seal was taken over: nothing is read or changed |
+| stage a destruction | records the generation about to be destroyed | the seal or the claim was lost |
+| read the seal again | immediately before each call that destroys a key | the seal was lost: the erasure stops |
+| complete | records the completion and releases the holder's seal, together | the seal was lost, the claim was lost, or an intent is unresolved |
+| release | clears the holder's seal and no other; the epoch does not move | the caller does not hold it |
+
+An erasure runs two sealed passes. The first seals, enumerates, destroys and releases, with no completion.
+The contributors then erase records from the consumer's stores **unsealed**. The second seals again,
+enumerates again, destroys what is live, asks the key provider about every candidate handle, and records
+the completion. A key provisioned while the contributors ran was validated against an unsealed subject, so
+it is live material, and the second pass destroys it. Every key-destruction pass is sealed because the
+epoch moves only when a seal is taken: a key destroyed with no seal taken would leave the epoch where a
+writer read it, and that writer would then validate a destroyed key.
+
+The seal's lease is the lease of the erasure request's claim (`ErasureOptions.Execution.ClaimDuration`),
+judged by the database's clock inside the sealing statement. A lapse does not release a seal and does not
+admit a writer. It lets another execution take the seal.
+
+**What the consumer pays, and what bounds it.**
+
+- **Two refusal windows per erasure.** Key provisioning for the subject is refused during the first pass
+  and during the second. Each lasts for the subject's key destructions at the key provider plus a handful
+  of statements at the erasure store; neither includes contributor work. A write for any other data
+  subject is unaffected.
+- **A refused write is retried by the caller.** The framework does not retry it. `IFieldEncryptor.EncryptAsync`
+  throws `SubjectSealedForErasureException`; nothing was encrypted.
+- **A write that succeeds after the erasure is new personal data.** It is encrypted under new key material
+  at the same handle. What was erased stays erased, and the new value is not erased until the subject is
+  erased again.
+- **A recorded seal always names a request some executor will claim again.** Every write that takes a
+  request out of its run -- a partial or failed outcome, completed-except-concurrent-writes, a legal hold,
+  the hand-off to the provider's own destruction window, the completion -- clears that request's seal in
+  the same transaction as the write. A process that stops, or a release that cannot reach the store, after
+  such a write therefore leaves no seal. Arm, on all three stores:
+  `SubjectSeal_AStatusWriteThatEndsTheRun_ShouldClearTheRequestsOwnSeal`.
+- **If the erasure's process stops INSIDE a sealed pass**, before any outcome is written, the subject stays
+  sealed and the request is still in progress. With the erasure scheduler running it is offered again once
+  its claim has lapsed, so the refusal lasts at most the claim duration plus one scheduler polling interval
+  (`ErasureSchedulerOptions.PollingInterval`) plus that execution's first pass. **With no scheduler running,
+  the subject stays refused for key provisioning until that request is executed again.** The exception
+  carries `ErasureRequestId`, which names it.
+- **A request that stops its process every time it is executed keeps its subject sealed almost
+  continuously.** The scheduler's retry budget is counted in the process that dies, so nothing caps the
+  attempts, and nothing in the framework bounds this case.
+- **A release that fails while the run continues** leaves this run's own seal recorded. The run seals again
+  under the same claim at the next epoch; it is not refused by itself.
+- **The seal's lease is the claim's and is not renewed.** A final pass that begins after the claim has
+  lapsed takes a seal that is lapsed from the start: the holder keeps working, and another erasure of the
+  same subject may take the seal over, in which case the first ends superseded and is executed again.
+- **The write path makes no more round trips to the store than it did.** There is no key cache above the
+  key manager, so every encrypted field asks it for the subject's key. A first provisioning made two round
+  trips before the seal and makes two now. Every later one made four and makes two, and writes nothing.
+  Measured with an in-memory key backend against local containers on a shared machine, median of five
+  rounds, with the spread of the rounds in brackets: PostgreSQL, existing key 669 before and 734 after per
+  second (466-687, 390-752), first provisioning 1087 before and 646 after (581-1337, 380-762); SQL Server,
+  existing key 563 before and 447 after (379-643, 357-723), first provisioning 100 before and 84 after
+  (78-116, 60-101). The first provisioning of a subject is slower on both engines and the difference on
+  PostgreSQL is outside the spread; the per-field case is within it.
+- **How long a refusal lasts**, measured the same way as an upper bound that includes a few unsealed
+  statements: with one key, the first pass 15 ms and the final pass 8 ms on PostgreSQL, 49 ms and 26 ms on
+  SQL Server; with three keys, 37 ms and 9 ms, and 82 ms and 22 ms. A real key provider adds its own
+  delete latency once per key to the first pass, and to the final pass only for keys written in between.
+
+**Consumer obligations.**
+
+- Catch `SubjectSealedForErasureException` where personal data is written, and retry or surface it.
+- Register the erasure store itself as the mint ledger, the same object. With any other ledger the erasure
+  does not seal, and start-up says so.
+- A decorator around `IErasureStore` does not see the sealed staging and completion writes unless it also
+  answers `GetService(typeof(IErasureSubjectSealStore))` with a decorated seal store.
+- A custom erasure store that presents the seal runs the `SubjectSeal_*` conformance arms and overrides
+  `PresentsSubjectSeal`.
+
+**What this does NOT cover.**
+
+- **Deletion is by handle, and a superseded erasure can make exactly one more delete per loss.** The key
+  provider deletes whatever generation a handle holds when the call arrives. The erasure reads its seal
+  again immediately before the escrow revocation and before each delete, which is a read followed by an act
+  at another system: an erasure that loses its seal between that read and the call still makes that one
+  call, then stops. The call removes the generation then at the handle, which may be one a later writer was
+  told it may use, and no destruction record is written for that generation. One delete per loss of the
+  seal, never more, and not closable from this side.
+- **A handle with more than one resolvable version.** A key provider without an atomic create can leave two
+  versions of one handle. The erasure stages one generation and the delete removes the handle whole, so a
+  validated generation can lose its material with no destruction record.
+- **Unbounded writers.** The completion guarantee is for finitely many writers. What bounds a real
+  deployment is the refusal: no key can be provisioned while a pass is sealed.
+- **The confirmation pass reports live material; it does not destroy it.** A request that waited for its
+  provider's destruction window is completed under a seal, and each ledger handle is asked of the key
+  provider first. A handle found live ends the request as `CompletedExceptConcurrentWrites`. A key provider
+  that cannot report whether a key is destroyed ends it as `PartiallyCompleted`, saying so: "cannot say" is
+  never read as "none live". A multi-region provider answers "not destroyed" for a region that cannot
+  report, so such a handle counts as live. Arm, both engines:
+  `NotCompleteAConfirmationOverAKeyWrittenWhileItWaited`.
+- **A statement is atomic as the database makes it.** On PostgreSQL, and on SQL Server with read-committed
+  snapshot isolation, a writer's statement reads the seal as of the statement's start. A writer validated
+  by such a statement is validated as of that instant, before the seal it did not see, and the erasure that
+  took that seal enumerates and destroys the writer's key like any other. An intent recorded by such a
+  statement after the sealed enumeration is refused at validation, and it withholds the completion as
+  `CompletedExceptConcurrentWrites` until the next erasure abandons it.
+- **A key the key store created for a writer that was then refused** holds no data and may outlive the
+  completion. It is destroyed by the next erasure of the subject, or used by the next writer.
+- Legal holds, snapshots, retention and the confirm-after-purge window are other mechanisms with their own
+  sections.
+
+**Formal model.** `spec/tla/ErasureSubjectSeal.tla` models this mechanism at design time: one subject, two
+handles, two writers, two erasers, and one refuted configuration per shortcut. It abstracts the key
+provider's delete to a generation, the enumeration to one step, and has no clock; it is evidence about the
+design, not about this code. Run `bash spec/tla/check-models.sh` and read what it prints.
+
 ### An erasure completion certificate — what it asserts, and what it does not
 
-**Guarantee: a COMPLETION certificate exists only for a request that reached `Completed`, and `Completed`
-is reachable only when every one of the following held. Any one of them unmet records an error, and the
-branch that issues a completion certificate is the only branch that does not run while an error exists.**
+**Guarantee: AT MOST ONE certificate attesting COMPLETION is ever written per request, and no certificate
+attests an erasure the controller cancelled. A COMPLETION certificate exists only for a request that
+reached `Completed`, and `Completed` is reachable only when every one of the following held. Any one of
+them unmet records an error, and the branch that issues a completion certificate is the only branch that
+does not run while an error exists.**
+
+> **Scoped to COMPLETION certificates, and the scope is load-bearing.** A request may legitimately carry
+> **two** certificates: a partial one attesting the work that succeeded, and later a completion one. So
+> *"at most one certificate per request"* is **false as a requirement** and must not be written here — it
+> would forbid the partial path, which exists so a partial outcome is evidenced rather than merely logged.
+> An earlier revision of this guarantee said exactly that and had to be corrected; the uniqueness claim
+> belongs to the completion document alone.
+>
+> The clause was added at all because its absence let a defect ship: the guarantee previously stated only
+> the CONDITIONS FOR ISSUING a certificate, which every issuance on the duplicate route satisfied
+> individually — so the route violated the guarantee in substance while satisfying it by the letter, and
+> **nothing falsifiable existed for a conformance arm to bind.** It is upheld by the finished-request guard
+> described under *Releasing a hold* above.
+
+> **The uniqueness clause was added after its absence let a defect ship, and the absence is the lesson.**
+> This guarantee previously stated only the CONDITIONS FOR ISSUING a certificate, which every issuance in
+> the duplicate-certificate route satisfied individually — so the route violated the guarantee in
+> substance while satisfying it by the letter, and **nothing falsifiable existed for a conformance arm to
+> bind.** A guarantee that enumerates preconditions and omits the cardinality is not a weaker guarantee;
+> it is a different one, and it is silent about the case that matters. Uniqueness is upheld by terminality
+> at the store's own guard — see *Releasing a hold* above for the route that bypassed it and the arm that
+> now detects it.
 
 > **Amended.** This previously read that *the* certificate-issuing branch is the only branch that does
 > not run while an error exists. That is still true of a **completion** certificate and is no longer true
@@ -734,7 +1298,8 @@ branch that issues a completion certificate is the only branch that does not run
   is not issued over one (`Erasure/ErasureService.cs:790`).
 - Every registered data location was reported erased by a named contributor. A contributor that reports
   success without naming the table-and-field pairs it erased discharges nothing.
-- No discovered store kind was left uncovered by a key destruction, a contributor or a declared exemption.
+- No discovered location was left uncovered by a key destruction, by a contributor that NAMED its
+  table-and-field pair, or by a declared store-kind exemption.
 - The `[PersonalData]` annotation scan completed. A scan that could not run leaves the annotated set a
   lower bound, and an unknown category is indistinguishable from a covered one.
 - Every key destruction the framework attempted was reported irrecoverable *now* by the key-management
@@ -780,10 +1345,29 @@ catch reddens the fourth.
 its duration and must not be run against a live projection processor — a rebuild interrupted part-way
 leaves the subject cleared from some rows and not others with no record of which.
 
-**Known gap, and the rung.** This makes the EVIDENCE honest. It does not make the erasure reach further:
-erasure still does not propagate to projections, and it remains whole-aggregate. This seam's blast radius
-is catastrophic and its rigor floor is R4; **R3 and R4 are UNVERIFIED** — the arms above are
-sampling-class and say nothing about the state space.
+**Known gap, and the rung.** This makes the EVIDENCE honest. It does not make the erasure reach further
+than the table under the projection guarantee above states -- cleared for an aggregate-keyed read model,
+named for the rest -- and it remains whole-aggregate. *(This sentence read "erasure still does not
+propagate to projections", which was true when written and is now false for the cleared cases.)* This
+seam's blast radius
+is catastrophic and its rigor floor is R4. **The rungs are now PARTLY discharged, and the split matters
+more than either half.**
+
+For the ONE property *a request that has once been terminal is never re-offered* — which is what makes
+the uniqueness clause above true — **R3 and R4 are MET.** R3 is an exhaustive enumeration of the one-step
+transition relation driven through each real provider and compared against a single statement of the
+rule, so a divergence between the three dialects cannot ship silently; it covers 80 cells and reports
+the unreachable remainder rather than passing over them. R4 is a model check over SEQUENCES of status
+writes with the durable instants as state, which is the rung that matters here because both defects this
+seam had were sequence-shaped and no single step in either was illegal on its own. Read the model's own
+`SCOPE:` statement before citing it: it models the status field, the two durable instants and the fence
+exemption, and abstracts away tenancy, claim identity, expiry and the certificate payload.
+
+For every OTHER condition in the list above — the discovery scan, the registry coverage, the contributor
+reports, the annotation scan — **R3 and R4 remain UNVERIFIED.** Those arms are example-based and say
+nothing about the state space. A reader who takes the paragraph above as discharging the whole seam has
+over-read it: what is proved is that a finished erasure is never offered again, not that an erasure
+reached everything it should have.
 
 **Guarantee: `Verification.Verified` is `true` only when the framework itself established the destruction
 the certificate attests — every identifier in `Verification.DeletedKeyIds` was reported irrecoverable by
@@ -844,10 +1428,38 @@ the inventory never located blocks completion — and registration remains an ex
 (`IDataInventoryService.RegisterDataLocationAsync`). The obligation set is the whole tenant registry, read
 once per erasure (`Erasure/DataInventoryService.cs:101`), never a subject-scoped slice.
 
-**Guarantee: a host with registered projections cannot reach `Completed`, because the framework cannot
-erase a read model and will not report that it did.** Erasure tombstones event rows in place and notifies
-nothing, so a projection that already folded a subject's events keeps them. That is a real gap and it is
-not closed by this guarantee — what this guarantee closes is the gap being reported as success.
+**Guarantee: an erasure never reaches `Completed` while a registered read model is known to still hold
+the subject.** What erasure DOES reach is narrower than "the event store" and wider than "nothing":
+
+| Projection | Does erasure reach it? |
+|---|---|
+| `Ephemeral` | Not applicable — it persists nothing and is replayed on demand, so a tombstoned stream already yields a clean result. |
+| `Async` or `Inline`, whole-subject scope | **Cleared, per aggregate**, by the event-store contributor as part of the erasure. |
+| `TransactionalInline` | **Never.** The projection builder grants a clear delegate only to `Async` and `Inline`, so this mode always carries none. |
+| Any mode, under a SELECTIVE scope | **Not reachable.** A selective request is refused at submission (see *Only the whole-subject scope is accepted*). One filed by an earlier release and recovered mid-run is finished as the whole-subject erasure it started as, and this row applies to it: it is not cleared. |
+
+Everything in the "never" and "not cleared" rows is NAMED in the erasure result, and a named projection
+is an error, and `Completed` requires zero errors. **So the gap is real and it is never reported as
+success — which is the property this guarantee actually holds.**
+
+> **⚠ CORRECTED. This passage read:** *"a host with registered projections cannot reach `Completed`,
+> because the framework cannot erase a read model and will not report that it did. Erasure tombstones
+> event rows in place and notifies nothing, so a projection that already folded a subject's events keeps
+> them."* **Both halves are now false.** Erasure clears aggregate-keyed projections, and a host whose
+> projections are all of that shape CAN reach `Completed`. The superseded wording was true of every
+> projection when it was written, and the contributor that reports the residue had already corrected the
+> same sentence in its own source file — this document kept the old one. **Its direction mattered: a
+> consumer reading it would hand-roll clearing the framework already performs, and would not learn that
+> `TransactionalInline` is the one mode never reached.**
+
+**AND CRYPTO-SHREDDING DOES NOT REACH READ MODELS AT ALL — do not design against the assumption that it
+does.** Destroying a data subject's crypto-shred key does NOT render that subject's projection rows
+unreadable. The projection encryption decorator resolves key material through the provider registry
+scoped by TENANT; the shred key handle is scoped by SUBJECT; the two never meet, and the decorator takes
+no subject-scoped dependency at all. A tenant key is shared with other subjects and erasure must not
+destroy it, so there is no key whose destruction makes one subject's projection row unreadable while the
+others stay readable. Projection erasure is therefore CLEARING plus NAMING, as tabled above — never
+shredding. Subject-scoped projection field encryption is a capability this framework does not have.
 
 The mechanism reuses the fail-closed path rather than adding one: an erasure contributor covering NO
 store kind reports failure whenever persisted projections are registered, a contributor failure is an
@@ -863,19 +1475,37 @@ had nothing to fail on, and a certificate over untouched read models was not mer
 default. **A gate that is conservative over the inventory it is given is not conservative about an
 omission from that inventory.**
 
-**Consumer obligation.** Clearing a subject from a read model is yours to drive. For a projection keyed
-per aggregate, `IProjectionRecovery.ReapplyAsync` for the subject's aggregate rewrites that row from the
-tombstoned stream; for rows the subject shares with others, rebuild the projection. Neither is reached by
-the erasure path.
+**Consumer obligation — narrowed, because the framework now does part of this.** Clearing the rows in
+the "never" and "not cleared" rows above is yours to drive; the `Async`/`Inline` whole-subject case is
+not. For a projection keyed per aggregate that erasure did not reach — a selective scope, or a
+`TransactionalInline` registration — `IProjectionRecovery.ReapplyAsync` for the subject's aggregate
+rewrites that row from the tombstoned stream; for rows the subject shares with others, rebuild the
+projection. *(The previous wording ended "Neither is reached by the erasure path", which is no longer
+true of the first case.)*
 
-**And a caveat on the first of those, because recommending a call without its known defect is how a
-guarantee document misleads.** For a FULLY erased aggregate the replay yields no position -- every event
-is a tombstone -- so the write falls to the unconditional surface and leaves the row with no established
-position. The compliance outcome is achieved: the subject's data is gone from that row. What follows is
-that the next batch finds a row with no position to advance from and is REFUSED, so the projection stops
-advancing until it is rebuilt. **Use the call for erasure, then rebuild that projection** — the refusal is
-loud and recoverable, but it does not clear itself, and nothing in the framework rebuilds the row for you.
-The event-sourcing guarantee document carries the full mechanism.
+**The remedy has THREE cases and only two of them have a call.** The event-sourcing guarantee document
+carries the mechanism and the arms; this is the summary a compliance reader needs:
+
+| what needs clearing | the remedy |
+|---|---|
+| the subject's OWN row, on a projection keyed per aggregate (the default) | `IProjectionRecovery.ReapplyAsync` for that aggregate |
+| the subject's contributions to rows SHARED with other subjects (a `KeyedBy` projection, a singleton) | a full rebuild |
+| the subject's own row on a `KeyedBy` projection | **no supported call** — recovery REFUSES rather than guessing |
+
+> **⚠ CORRECTED. A caveat stood here claiming the per-aggregate remedy strands the row, and it is FALSE
+> at HEAD.** The superseded wording: *"For a FULLY erased aggregate the replay yields no position … the
+> write falls to the unconditional surface and leaves the row with no established position … the next
+> batch finds a row with no position to advance from and is REFUSED, so the projection stops advancing
+> until it is rebuilt. Use the call for erasure, then rebuild that projection."* Recovery now reads the
+> row's position BEFORE the replay and chooses: it ADVANCES when the replay folded events the row had
+> not seen, and otherwise RE-FOLDS at the position the row already holds — which is exactly the
+> fully-erased branch, because an erased aggregate's empty state IS the true fold for any prefix. The
+> position is preserved, nothing is stranded, and no rebuild follows. Two service-level arms and six
+> store-level conformance arms across eight providers bind it.
+>
+> **The direction this was wrong in is the expensive one:** it told a compliance reader to rebuild a
+> projection after every per-aggregate erasure remedy — work the framework does not need — and its own
+> closing sentence pointed at the document that already contradicted it.
 
 **Guarantee: an EMPTY registry and an UNREADABLE registry are different facts and are answered
 differently, because only one of them is a misconfiguration.** An empty registry does not fail host start —
@@ -1009,7 +1639,7 @@ exactly those two cases and no others. The framework's own base is already confo
 travels on `ControlSection.ValidationResults` and this field is therefore free to report only what the
 *test* did.
 
-### An erasure whose key the provider has only scheduled is never Completed, and is never stuck
+### An erasure whose key the provider has only scheduled is never Completed, and is confirmed per generation
 
 **SAFETY: a request is `Completed`, and has a completion certificate, only once every key it destroys has
 been confirmed irrecoverable by the key-management provider.** A key the provider has scheduled for
@@ -1022,12 +1652,54 @@ so `Completed` is unreachable at execution while one exists.
 key.** `ErasureService.ExecuteAsync` enters that state only when every error is a scheduled key; any other
 error keeps the existing `PartiallyCompleted` / `Failed` outcome. `IErasureCompletionProcessor`
 (`ErasureCompletionProcessor`) lists every waiting request and calls `ErasureService.ConfirmKeyDestructionAsync`,
-which asks `IErasureVerificationService.VerifyKeyDeletionAsync` about the subject key and every key the
-inventory associates with the subject, and completes and certifies the request through the same certificate
-path an immediate erasure uses only if every answer is "destroyed". It never deletes, schedules or
+which settles each key handle execution recorded as awaiting the provider (`ConfirmHandleAsync`) and completes
+and certifies the request, through the same certificate path an immediate erasure uses, only when every
+recorded handle is destroyed or was absent and no legal hold is in force. It never deletes, schedules or
 re-executes. The optional scheduler calls the processor each cycle; a host with no background service calls
 it itself. **Liveness is conditional on something calling it** and on an `IErasureVerificationService`
 being registered; without one, waiting requests are logged and stay waiting.
+
+**THE CONFIRMATION IS SCOPED TO THE GENERATION THAT WAS STAGED, so a re-provisioned handle no longer holds
+a request for ever.** A handle is a name. If an ordinary write creates new material under it after this
+request's material was destroyed, a question about the HANDLE is answered about the new material for ever.
+The confirmation therefore asks about the generations this data subject's erasures staged for the handle:
+
+- **The provider states the handle holds no recoverable copy** (`IKeyDestructionStatusProvider`): every
+  generation that was ever at it is gone, each staged generation is recorded, and the handle is `Destroyed`.
+- **The handle holds something, and the provider answers per generation**
+  (`IKeyGenerationDestructionStatusProvider`): each staged generation it states irrecoverable is recorded,
+  and the handle is `Destroyed` once all are. A staged generation it states still recoverable keeps the
+  request waiting. The new material at the handle is never recorded.
+- **The handle holds live material of a generation nobody staged, and the provider cannot answer per
+  generation:** the handle is recorded `CannotBeConfirmed`, naming why, and the request stops waiting on it.
+  The staged generation is NOT recorded as destroyed: the provider has not said so, and on a provider whose
+  names can be re-pointed while the old material is still recoverable it would not be true.
+
+**SAFETY: a destruction-ledger row is written only on a provider statement that the generation is
+irrecoverable.** **LIVENESS: a request awaiting key destruction whose staged material is gone leaves that
+state on the next confirmation pass**, as `Completed` when every handle is destroyed or was absent, or as
+`PartiallyCompleted` naming each handle that cannot be confirmed. It is not revisited after that.
+
+**Which providers answer per generation.** The in-memory provider does. The HashiCorp Vault, Azure Key
+Vault, AWS KMS and multi-region providers do not implement `IKeyGenerationDestructionStatusProvider`, so on
+those a handle re-provisioned between the scheduled destruction and its confirmation ends
+`CannotBeConfirmed` and the request `PartiallyCompleted`. That is a named, terminal state and not a wait,
+and it is a gap: on a provider that reserves a name for the whole recovery window the earlier generation is
+in fact gone by then.
+
+**Evidence, against real PostgreSQL and SQL Server:**
+`CompleteAReprovisionedHandleWhenTheProviderAnswersPerGeneration` (completes, records the staged generation
+and not the new one), `NotConfirmAReprovisionedHandleWhileItsStagedGenerationIsRecoverable` (the name is
+re-used while the staged generation can still be recovered, and nothing is recorded until it cannot),
+`EndAReprovisionedHandleNamedWhenTheProviderCannotAnswerPerGeneration`, and
+`CompleteAScheduledDestructionOnceTheBackendConfirmsIt` as the liveness twin with no re-provisioning.
+
+*Superseded wording, quoted so a reader who absorbed it recognises it: "THE THIRD CONDITION, and a waiting
+request CAN be stuck when it does not hold: no write may re-provision the handle between destruction and
+confirmation ... Until the confirmation contract is generation-scoped, treat a request that stays in
+`AwaitingKeyDestruction` across several completion passes as a candidate for this case." The confirmation is
+generation-scoped now. A request that stays waiting across passes is waiting on material the provider still
+reports recoverable.*
 
 **The provider is the authority on destruction; the reported instant is not.** The time the provider gave
 when it scheduled the key is written to the request's message for operators and is never read by
@@ -1045,16 +1717,156 @@ every region does.
 
 **One certificate per request, even with several confirmers.** A certificate issued at confirmation has an id
 derived from the request id (`ScheduledKeyDestructions.ConfirmationCertificateId`), so the certificate insert
-gives DEDUP: a second confirmer's insert is refused as a duplicate and it records completion against the
-existing certificate. The scheduler never resets a request to `Scheduled` when it is `InProgress`,
-`AwaitingKeyDestruction`, `Completed` or `Cancelled`, because it cannot tell its own failure from another
-instance's ownership.
+gives DEDUP: a second confirmer's insert is refused as a duplicate and it adopts the existing certificate. The
+scheduler never resets a request to `Scheduled` when it is `InProgress`, `AwaitingKeyDestruction`, `Completed`
+or `Cancelled`, because it cannot tell its own failure from another instance's ownership.
+
+**Guarantee: a certificate exists only for an outcome the run's own claim recorded.** On every path that
+issues one (full completion on execution and on confirmation, partial completion, and completion except for
+concurrent writes) the fenced status write comes FIRST, and the certificate is written only after that write
+reports `Applied`. A run superseded before its outcome is recorded writes no certificate, so
+`IErasureCertificateStore.GetCertificateAsync` cannot hand out a signed certificate for a request another
+instance still holds. If the certificate write fails after the outcome is recorded, the outcome stands and the
+failure is logged (`ErasureCompletionCertificateNotWritten` on the full paths, which `GenerateCertificateAsync`
+can reproduce under the recorded id; the partial-certificate log on the other two, whose returned error names
+it). **Evidence:** `ASupersededRunLeavesNoCompletionCertificateShould` (full and partial paths) and
+`ACertificateAssertsOnlyWhatTheErasureEstablishedShould.Leave_no_certificate_when_superseded_before_recording_a_concurrent_write_outcome`.
 
 *Superseded wording, quoted so a reader who absorbed it recognises it: "the certificate insert **is the
 claim**". It is not, and the distinction became load-bearing when custody acquired columns of its own. The
-derived id DEDUPLICATES; the claim EXCLUDES. Both are kept and they do different jobs — the derived id
-additionally covers a confirmer that crashed after inserting the certificate and before recording
-completion, whose successor is a different claim entirely.*
+derived id DEDUPLICATES; the claim EXCLUDES. Both are kept and they do different jobs.*
+
+### Every key handle an erasure enumerates ends with a recorded outcome
+
+**Guarantee: a request is `Completed` only when every key handle it enumerated is recorded as `Destroyed`
+or `Absent` on the request's own record (`ErasureStatus.HandleOutcomes`). The erasure service enforces
+this; a store records what it is given.** The destruction
+loop writes an outcome for each handle it settles (`IErasureStore.RecordHandleOutcomeAsync`): `Destroyed`,
+`Absent` when the provider holds nothing live or recoverable there and no erasure of the subject staged a
+generation for it, `AwaitingProviderDestruction` when the provider scheduled it, `CannotBeConfirmed`
+with the reason, or `DestructionCancelled` (below). A handle that ends an execution with no outcome and no error of its own adds an error, so
+the request does not complete over it.
+
+**What this closed.** A handle already deleted-but-recoverable when an erasure reached it was invisible to
+the key lookup, so no generation was read and nothing was staged, and one of two things followed.
+
+- *The provider scheduled it.* Once purged there was nothing a destruction record could be written under.
+  Another handle's staged intent satisfied the completion test, which asked only whether the request had
+  recorded anything at all, and the request completed with nothing on file for the first handle: every read
+  of data under it failed from then on, behind a certificate. Such a handle is now recorded
+  `CannotBeConfirmed` at execution, the other handles are still confirmed and recorded, and the request ends
+  `PartiallyCompleted` naming it.
+- *The provider answered not-found to the delete while still reporting a recoverable copy.* Both answers
+  read as absence, no error was raised, and the erasure completed over recoverable material. That is now an
+  error and the request does not complete.
+
+**Staged intents are visible across the requests of one data subject**
+(`IErasureStore.GetStagedKeyGenerationsAsync`). A handle one request scheduled for destruction reads as
+holding nothing when the next request of the same subject reaches it; that request now reads the earlier
+request's intent, records the destruction once the provider confirms it, and completes. Recording clears the
+intent for every request of the subject. A request of a different subject does not see it.
+
+**The confirmation pass reads these outcomes instead of re-deriving a handle list.** It used to examine the
+subject's own handle plus whatever the inventory names, which omitted every handle that came from the mint
+ledger: a request whose scheduled keys were all of that kind was refused completion on every pass, and their
+generations were never recorded.
+
+**Evidence, against real PostgreSQL and SQL Server:**
+`NotReachACleanCompletionOverAnUnstagedRecoverableHandle`, `NotCompleteOverARecoverableHandleReportedNotFound`,
+`LetALaterRequestSeeTheGenerationAnEarlierRequestStaged`, and
+`NotBlockCompletionOnAHandleThatNeverHeldMaterial` as the liveness twin, which also requires the `Absent`
+outcome to be on the record. At the store: `ErasureStoreConformanceTestKit.GetStagedKeyGenerationsAsync_ShouldSeeAnEarlierRequestOfTheSameSubjectAndNoOtherSubject`.
+
+### An erasure is never executed inside its grace period
+
+**Guarantee: no key is destroyed for a request whose `ScheduledExecutionAt` is later than the store's
+clock.** The grace period is the window in which a data subject or controller can still cancel, and a
+cancellation succeeds only while the request is `Scheduled`. So the execution claim is the enforcement
+point: `ClaimForExecutionAsync` from `Scheduled` grants custody only when `ScheduledExecutionAt <= now`,
+and otherwise answers `ErasureClaimOutcome.NotDue`, leaves the request `Scheduled`, and mints no identity.
+`ErasureService.ExecuteAsync` maps that to a refusal that destroys nothing. This holds for every caller of
+`IErasureExecutor` — the background scheduler, a serverless trigger, or an operator endpoint.
+
+**How:** the claim predicate in `SqlServerErasureStore.ClaimForExecutionAsync`,
+`PostgresErasureStore.ClaimForExecutionAsync` and `InMemoryErasureStore.ClaimForExecutionAsync`. The
+instant compared against is the store's injected `TimeProvider` — the same source `ErasureService` used to
+compute `ScheduledExecutionAt` and the scheduler's due query reads. Across machines that source is each
+process's own clock, so **the grace period is honoured to within the clock skew between the instance that
+filed the request and the instance that claims it**; with a grace period measured in hours or days and
+NTP-synchronised hosts the shortening is seconds, and a refusal is never permanent because the claimer's
+clock keeps advancing. A request with no recorded execution time is not due. Claim lapses are still decided
+by the database clock, which answers a different question (who holds custody).
+
+**Evidence:** `ErasureStoreConformanceTestKit.ClaimForExecutionAsync_InsideTheGracePeriod_ShouldBeRefusedAsNotDue`
+(safety: a request scheduled seven days out is refused and stays `Scheduled`; liveness: a due request is
+granted), run against the in-memory store and the real SQL Server and PostgreSQL engines; and
+`AnErasureInsideItsGracePeriodIsNotExecutedShould` (no key deletion is attempted and a later cancellation
+succeeds).
+
+**Consumer obligation:** a host that wants immediate execution sets `ErasureOptions.MinimumGracePeriod` and
+the request's `GracePeriodOverride` (or `DefaultGracePeriod`) to zero; that is the only way to waive the
+window, and it is attributable to the configuration and the request.
+
+### Only the whole-subject scope is accepted, because it is the only one execution performs
+
+**Guarantee: a request whose `Scope` is not `ErasureScope.User` destroys nothing.** Execution destroys the
+subject-wide key and tombstones whole aggregates, so it cannot honour `Selective` (fewer categories) or
+`Tenant` (a different subject). `RequestErasureAsync` refuses both with `ErasureOperationException` and
+files nothing. A request of either scope already on file is ended `Failed`, with the reason, right after
+the claim and before any key is enumerated — unless it is being recovered from a lapsed in-progress claim,
+in which case an earlier run may already have destroyed keys and it is finished rather than recorded as if
+nothing had been erased. **How:** `ErasureService.ValidateRequest` and the scope check after
+`ClaimForExecutionAsync` in `ErasureService.ExecuteAsync`. **Evidence:** `AnErasureScopeThatIsNotExecutedIsRefusedShould`.
+
+### Discovered locations reach destruction and verification
+
+**Guarantee: a location recorded with `IDataInventoryStore.RecordDiscoveredLocationAsync` under the
+subject's raw identifier is in the execution set, and its key is destroyed.** Execution holds only the
+subject's hash, so it discovers with `DataSubjectIdType.Hash`, and `DataInventoryService.DiscoverAsync`
+reads that through `IDataInventoryQueryStore.GetDiscoveredLocationsByHashAsync`, which compares the hash
+as-is (the SQL Server, PostgreSQL and in-memory stores all implement it). **Evidence:**
+`DataInventoryStoreConformanceTestKit.GetDiscoveredLocationsByHashAsync_ShouldFindLocationsRecordedUnderTheRawId`
+on all three stores (the real engines included) and `ADiscoveredLocationIsReachedByTheSubjectHashShould`.
+
+**Guarantee: `VerificationMethod.DecryptionFailure` fails while any discovered location's key is live.** It
+reads the inventory by hash and requires every discovered key to be confirmed destroyed by the provider,
+except a key the certificate names as a declared retention (`ErasureException.RetainedKeyHandle`).
+**Evidence:** `DecryptionFailureVerificationCannotPassOverALiveKeyShould`.
+
+### What an erasure does to an event-sourced aggregate's snapshots
+
+**Guarantee: the event-store contributor deletes each mapped aggregate's snapshot before it tombstones the
+aggregate's events, from the store and under the tenant key the snapshot was written with.** After a
+completed erasure a read of the snapshot store's raw contents finds no payload-bearing snapshot for the
+erased aggregate; another subject's, and another tenant's, is untouched. The mechanism and its two
+preconditions are stated in the event sourcing guarantee document. **Evidence:**
+`{Provider}SnapshotErasureAtRestShould` on a real engine for each of the ten shipped snapshot stores, and
+`ConsumerPlainSnapshotStoreErasureAtRestShould` for a store a host registered itself.
+
+**Guarantee: where a snapshot may exist that the contributor has no store to delete from, the aggregate
+fails and the request does not complete.** A host that writes snapshots through a snapshot manager of its
+own and registers no `ISnapshotStore` gets a named failure for each such aggregate and no tombstone.
+**Evidence:** `ErasureWithSnapshotsItCannotAddressShould`.
+
+**This is a delete, not a key destruction.** Snapshot payloads are not encrypted per data subject in any
+shipped configuration, so destroying the subject's key leaves a snapshot readable. Completion of the
+event-store contributor is what removes it.
+
+### Cascade erasure files what the caller declared
+
+**Guarantee: a related subject is filed only under the legal basis the caller declared for it.**
+`CascadeErasureOptions.RelatedSubjectLegalBasis` has no default; a cascade that reaches a related subject
+without it files nothing and reports failure. Identifier type, tenant and requester come from the options,
+identifiers are compared ordinally (the data-subject hasher is case-sensitive, so `Bob` and `bob` are two
+subjects), and a caller's cancellation propagates. **Evidence:** `CascadeErasureFilesWhatTheCallerDeclaredShould`.
+
+### The durable stores read the same clock the service schedules with
+
+**Guarantee: whether a request is due, and every instant a store stamps, comes from the registered
+`TimeProvider`.** The SQL Server and PostgreSQL erasure and legal-hold stores take it through their
+registration; claim lapses alone are still decided by the database clock. **Evidence:**
+`SqlServerErasureStoreDecidesDueOnTheInjectedClockShould` and `PostgresErasureStoreDecidesDueOnTheInjectedClockShould`
+(a request seven days out is not offered on a clock at "now" and is offered and granted on one ten days ahead).
 
 ## Custody: who holds an erasure, and what a superseded holder may still write
 
@@ -1087,17 +1899,75 @@ lapse a comparison between two machines' clocks, which is the one comparison tha
 anything: a fast clock hands its holder a claim that has already expired, and a slow one holds a claim
 nobody else can take.
 
-**THE FENCE PROTECTS THE ATTESTATION, NOT THE DESTRUCTION, and a reader must not infer the stronger
-thing.** A superseded executor learns it lost the request when its first fenced write is refused — by
-which time it may already have asked the key provider to destroy keys. That is accepted, and it is
-precisely why two members are deliberately OUTSIDE the fence:
+**THE FENCE NOW STOPS A SUPERSEDED EXECUTOR BEFORE ITS NEXT KEY, and what it cannot stop is stated.**
+Three writes an executor makes around each key present its claim identity and answer
+`ErasureJournalWriteOutcome.ClaimLost` once the request no longer carries it: the staged intent
+(`StageKeyDestructionAsync`), the destruction record (`RecordKeyDestroyedAsync`) and the per-handle outcome
+(`RecordHandleOutcomeAsync`). The staged intent and the outcome are written only for the holder. The
+destruction record is the exception, below. A request that does not exist is a `KeyNotFoundException` from
+all three, never a returned value, and the service treats any answer other than `Applied` and `ClaimLost` as
+a fault rather than as a takeover.
 
-- `RecordKeyDestroyedAsync` and `StageKeyDestructionAsync` record a physical act that has ALREADY
-  happened. Refusing a superseded writer there would destroy the only evidence that material is gone: the
-  generation cannot be read back, because the destruction took it, so no successor could record it either
-  and the subject's erasure would become permanently unreportable. The ledger is keyed on the generation,
-  minted once and never reused, so two claims recording one generation produce a single idempotent row.
-  That sharing is not a defect — it is how a retried erasure attests what an earlier pass achieved.
+- **The staged intent comes BEFORE the key provider is called**, so an executor whose claim a successor has
+  taken is refused before it destroys anything. Until this was fenced, an executor paused past its lease
+  resumed, staged and destroyed whatever its next handle held by then, which could be material written
+  after its successor had completed and certified the request.
+- **A refused write ends the run as `ErasureExecutionOutcome.Superseded`.** Nothing further is sent to the
+  key provider and nothing is written to the request: no status, no terminal failure, no certificate. The
+  scheduler spends no fault budget on it.
+- **RESIDUE, and it is one call: a claim lost after a key was staged and before its destruction still lets
+  that destruction through.** The staged intent and the destruction are two steps, the key provider takes no
+  token from this framework, and no check sits between them. The record of that destruction is answered
+  `ClaimLost`, which stops the run, and the outcome names the key.
+- **THE DESTRUCTION RECORD IS WRITTEN FOR A STAGED INTENT WHOEVER HOLDS THE CLAIM.** The statement writes the
+  ledger row when the request carries the caller's claim OR when this request's own staged intent for that
+  (handle, generation) exists, and answers `ClaimLost` whenever the claim does not match. An executor that
+  staged a generation, was told by the key provider that it is destroyed and then lost its claim is the only
+  holder of that answer; with a provider that cannot report destruction status afterwards, a refused record
+  was a destruction no pass could ever put on the ledger and a request that could never complete. An intent
+  is removed only after its ledger row exists.
+- **WHAT THE EXECUTOR OWES FOR THAT: it records only what it read before its call to the key provider.** The
+  staged set for a handle is read once per key, before the delete, and never again in that iteration
+  (`ExecuteKeyDeletionsAsync`). The generation this pass staged is recorded first; any other generation in
+  that set is recorded only on the provider's own statement that the handle holds no recoverable copy. A
+  generation another instance stages afterwards, under the same request, is not in the set. At the
+  not-found door and at the confirmation pass the set is likewise read BEFORE the provider's statement about
+  the handle is asked for, so that statement covers every generation in it.
+- **The rows stay shared across claims on purpose.** A later claim on the request, and any other request of
+  the same data subject in the same tenant, reads a staged intent. The ledger is keyed on (handle,
+  generation), so two claims recording one pair produce a single row. That is how a retried erasure attests
+  what an earlier pass achieved.
+
+*Superseded wording, quoted so a reader who acted on it recognises it: "THE FENCE PROTECTS THE ATTESTATION,
+NOT THE DESTRUCTION ... `RecordKeyDestroyedAsync` and `StageKeyDestructionAsync` record a physical act that
+has ALREADY happened. Refusing a superseded writer there would destroy the only evidence that material is
+gone." And, after that: "the record of that destruction is then refused ... the refusal leaves the staged
+intent in place, and the holder of the request records the destruction from it once the provider confirms
+the material is gone." The second holds only for a key provider that can be asked afterwards.*
+
+**Evidence, against real PostgreSQL and SQL Server:** `DestroyNothingOnceItsClaimWasTakenOver` has a successor
+claim the request during the first key's generation read and requires that no key was sent for destruction,
+nothing was staged and the outcome is `Superseded`. `LetOneBackendCallThroughAfterALostClaimAndNoMore` loses
+the claim inside the first destruction and requires exactly one call, the outcome naming that key, and that
+key recorded as destroyed. `StillRecordADestructionAnsweredBeforeTheClaimWasLost` loses the claim AFTER the
+provider answered, with a provider that cannot report destruction status, and requires the generation on the
+ledger and the successor to settle the handle `Destroyed`;
+`CompleteAfterItsFirstEraserLostTheClaimPastTheDestruction` is the same sequence ending `Completed`.
+`RecordOnlyWhatASupersededEraserStagedBeforeItsDestruction` has another instance stage a newer, live
+generation at the same handle between the superseded eraser's destruction and its record, and requires the
+destroyed generation on the ledger and the live one absent. `StillDestroyAndRecordEveryKeyWhenNobodySupersededIt` is the liveness twin, run with
+a claim that has already lapsed and that nobody took. At the store, on the in-memory, PostgreSQL and SQL
+Server stores: `ErasureStoreConformanceTestKit.StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing`,
+`RecordKeyDestroyedAsync_PresentingASupersededClaim_ShouldRecordOnlyWhatTheRequestStagedAndAnswerClaimLost`,
+`RecordHandleOutcomeAsync_ShouldKeepTheLatestOutcomePerHandleAndRefuseASupersededClaim`,
+`KeyJournalWrites_AfterTheClaimWasCleared_ShouldAllBeRefused` (a claim a legal-hold block cleared, not one a
+successor replaced), `KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException` and
+`GetStagedKeyGenerationsAsync_ShouldNotSeeTheSameSubjectUnderAnotherTenant`. Each of those arms is shown
+failing against a deliberately wrong store in `ErasureStoreKeyJournalArmsShould`, which also binds the
+in-memory store's record to one critical section (`RecordADestructionAndTestItsClaimInOneCriticalSection`).
+
+One member is deliberately OUTSIDE the fence:
+
 - A write of `BlockedByLegalHold` is admitted regardless of custody. A hold is a superior authority, and
   refusing one would drop it silently and let the run complete over data the controller has asserted a
   legal basis to retain. The asymmetry is this subsystem's own: withholding an erasure is recoverable by
@@ -1157,8 +2027,24 @@ EXECUTES it rather than refusing it.** Stated falsifiably, because the vague ver
 wrong twice: within one `ClaimDuration` of the holder's last heartbeat-free moment, the request appears
 in `IErasureQueryStore.GetScheduledRequestsAsync`; a caller passing it to
 `ErasureService.ExecuteAsync` is GRANTED custody and runs the erasure to a terminal, certified status;
-and no sequence of calls hands the same request to two executors at once, because the claim is one
-conditional update that tests custody before status and exactly one of N callers wins.
+and no sequence of calls grants CUSTODY to two callers at once, because the claim is one conditional
+update that tests custody before status and exactly one of N callers wins.
+
+**CUSTODY IS NOT EXECUTION, and the difference is a consumer obligation rather than a nicety.** The
+claim bounds how many callers may hold the request, not how many may still be running it: a holder whose
+claim has lapsed is not notified and learns it lost the request only when its next fenced write is
+refused, by which time it may already have asked the key provider to destroy keys. So a lapsed holder
+and its successor can be executing the same request concurrently. **Every destruction side effect must
+therefore be idempotent per request** — a key provider's destroy call, a read-model clear, a downstream
+notification. The guarantee that makes this safe is the per-request durable destroyed-handle set
+described above, not an absence of overlap.
+
+*(Superseded wording, quoted because it said the opposite and a consumer may have acted on it: "no
+sequence of calls hands the same request to two executors at once". That sentence contradicted
+**THE FENCE PROTECTS THE ATTESTATION, NOT THE DESTRUCTION** seventy lines above it, which states plainly
+that a superseded executor may already be destroying keys and that this is accepted. A reader who
+believed the removed sentence would conclude their key provider needs no idempotence, which is the one
+inference this section must not invite.)*
 
 **How it is achieved.** Three parts, and each failed on its own at some point: the claim records an owner
 and a server-side expiry (`claim_identity`, `claim_expires_at`); the scheduled-request query returns a
@@ -1366,6 +2252,82 @@ key-management provider holds keys it has irreversibly scheduled) and `Completed
 (terminal). `Pending`, `Scheduled`, `BlockedByLegalHold`, `Failed` and `PartiallyCompleted` remain
 resettable, which is how a transient failure is retried at all.
 
+**AND A LEGAL HOLD MAY NOT BE WRITTEN OVER A TERMINAL REQUEST, because the two permissions above compose
+into a forbidden one.** `BlockedByLegalHold` appears in the resettable list, correctly — releasing a hold
+is how a held request is offered again. The hold write is also exempt from the claim fence, correctly — a
+hold recorded while an executor holds the claim must land. Neither is wrong. Together they were: nothing
+refused `Completed` as a *source* for `BlockedByLegalHold`, so a hold raised over a finished erasure
+**laundered a terminal status into a resettable one**, and the legitimate release path then re-offered it.
+The request is claimed again, erased again, and a second completion certificate is signed over one
+erasure.
+
+So the hold's own source rule is `NOT (Completed OR Cancelled)` — **terminal only, and deliberately not
+the owned statuses**, because the claimed mid-run request is the case a hold matters most for and the
+exemption exists to reach it. A hold over a finished erasure can withhold nothing: the keys are destroyed
+and the records are gone, so refusing it costs the controller no capability.
+
+**The property is one of the relation's CLOSURE, not of any pair in it** — which is why a store can hold a
+correct single-step transition table and still admit this, and why reviewing the table pair by pair does
+not find it.
+
+**AND THE STATUS PARTITION IS NOT THE PRIMARY GUARD, because it cannot be.** The paragraph above closes
+one route out of the terminal set. It does not close the general case, and the general case is the one that
+matters.
+
+**Every unconditional target that is not itself terminal is a one-step exit from the terminal set**, and
+`BlockedByLegalHold` is merely one of four — `Failed`, `PartiallyCompleted` and
+`CompletedExceptConcurrentWrites` are the others. So `Completed` → `Failed` → `Scheduled` is two ordinary
+supervisor writes with no hold, no exemption and no defect in either step. **And its second step may not
+be forbidden:** resetting a genuinely failed request is how a transient failure is ever retried, and the
+conformance kit positively requires it. The only thing separating *failed, retry it* from *completed, then
+relabelled failed* is what happened **before** the current status — which is history, and no predicate over
+a status pair can see history.
+
+**So the governing invariant rests on a durable, monotone fact about the request's own history: a request
+that has FINISHED is never offered for execution again, whatever status it currently carries.** Finished
+means it carries a completion instant or a cancellation instant. Both are written only by the paths that
+END a request and neither is ever cleared, so no relabelling can erase them. It closes every laundering
+route at once because it never consults the status, and it is a term of the same `UPDATE`, so it is one
+indivisible act with the write it guards.
+
+**It is deliberately NOT keyed on whether a certificate exists, and that distinction is the whole
+difficulty.** A PARTIAL erasure holds a certificate too, so an evidence-keyed guard refuses to re-offer it
+— and the locations that pass could not reach are then **never erased by anybody**. That is a data
+subject's erasure request going unfulfilled, which is the opposite failure direction from the duplicate
+certificate and not obviously the lesser one. The discriminator has to be *did this erasure finish*, never
+*does evidence exist*.
+
+**Cancellation is included for the opposite harm, and it is the worse of the two.** A cancelled request has
+no certificate at all, so an evidence-keyed guard could not see it — and re-offering one destroys the keys
+of a data subject whose erasure the controller called off. `CancellationReason` and `CancelledBy` survive
+the relabelling, so the end state would be a completed erasure carrying a cancellation reason.
+
+`CompletedExceptConcurrentWrites` records a completion instant, because that outcome FINISHES the request:
+the keys are destroyed, a certificate is signed, and its own detail message tells the consumer to erase the
+subject again once the writes have stopped — which means a **new request**, never a re-offer of this one.
+
+> **Corrected twice, and both corrections went the same way — toward admitting a second certificate.**
+> An earlier revision said `CompletedExceptConcurrentWrites` *"is treated as resettable, which is the
+> behaviour its name implies."* Wrong. A later one keyed the whole guard on certificate existence, which
+> closed that route and **stranded every partial erasure** — trading a duplicate-certificate hazard for an
+> unfulfilled-erasure one. The instants are what separate the three cases, which is why the guard is keyed
+> on them and not on the evidence.
+
+**Evidence.** `ErasureStoreConformanceTestKit.UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused`
+binds the governing invariant for every provider and is the arm that matters: it drives a request to
+`Completed`, relabels it `Failed` — using **no legal hold at all** — and requires the reset to be refused.
+`UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused` binds the narrower hold route, with
+`UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand` as its liveness twin.
+
+**The narrow arm is not sufficient on its own and is kept only because the status it protects is evidence.**
+A provider can refuse the hold route and still admit `Completed` → `Failed` → `Scheduled`; that was
+measured against this repository's own first fix, which passed the hold arm and failed the certificate arm.
+An arm that binds one route out of four reads as coverage and is not. The twin is load-bearing
+rather than decorative: without it a store passes the safety arm by refusing every hold that meets a
+non-resettable status, which would break the exemption the safety arm exists to preserve. Both arms assert
+the returned outcome AND the resulting status, because a store that reports a refusal and writes anyway is
+the worst of the three outcomes.
+
 **LIVENESS: a request that failed on a transient fault is still resettable, so it is retried rather than
 left terminal.** A store that refused every reset would satisfy the safety half completely and make every
 transient failure permanent.
@@ -1417,8 +2379,8 @@ implies the other and neither is a proxy for the other. Both SQL providers previ
 release flag alone in all three in-force statements, so a hold whose stated expiry had passed was reported
 in force forever and refused an erasure that should have proceeded — while the in-memory reference store
 derived expiry correctly, which is the direction that hides, because anything built and unit-tested against
-the reference store was green in every test and inert on both shipped providers. The instant is read once
-per call and passed as a parameter, so one answer cannot straddle an expiry boundary mid-statement. Bound
+the reference store was green in every test and inert on both shipped providers. The instant is supplied
+by the caller and passed as a parameter, so one answer cannot straddle an expiry boundary mid-statement. Bound
 by `ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes` in the shared kit,
 which carries three discriminating rows per member — a past expiry that must be absent, a null expiry that
 must be present because an indefinite hold is the commonest kind and without it a provider returning
@@ -1443,6 +2405,61 @@ differ only in the argument: asked as of an instant before the expiry it must be
 after it must not. A provider reading its own clock returns it in both. Mutants RUN rather than recorded —
 replacing the parameter with the provider's own clock reddens the arm on all three stores, and separately
 for the listing member on each SQL provider, five mutants in all against green baselines.
+
+**THE INSTANT BOUNDS LAPSE AND NOTHING ELSE; ARRIVAL IS ALWAYS READ LIVE.** "In force" hides two facts
+that want opposite treatment. Whether a hold has ARRIVED is a property of the world, and every in-force
+read answers it from the store as it stands when the read runs: no in-force statement in any of the three
+stores carries a creation-time term, so a hold created after the supplied instant is still returned.
+Whether an observed hold has LAPSED is a property of the hold, and it is judged against the supplied
+instant. The instant is therefore not a point-in-time view of the store, and a store or hold service that
+treated it as one — excluding holds created after it — would hide a newly placed hold from a caller that
+re-checks before an irreversible act.
+
+**DURING AN ERASURE PASS: every hold check reads the store afresh, and every hold check judges lapse
+against ONE instant taken before the pass's first hold check.** Falsifiably:
+
+- *Arrival is not pinned.* A hold placed after a pass began is observed by the next per-key check, and no
+  later key is destroyed.
+- *Lapse is pinned.* The set of keys a pass destroys does not depend on whether the clock moved past a
+  hold's expiry between two key destructions. A hold observed during the pass is judged at the pass's
+  instant for every remaining key, so the pass never acts on a hold set that was never simultaneously
+  true.
+- *The pin errs toward withholding.* Judging lapse at an earlier instant can only report more holds, never
+  fewer. A hold that arrives mid-pass and genuinely expires before the next key still stops the pass; the
+  request does not reach `Completed`, and a later execution takes a new instant and proceeds. Withholding
+  is recoverable and destruction is not.
+
+How it is achieved: `ILegalHoldService.CheckHoldsByHashAsync` and `CheckHoldsAsync` take a required
+`lapseEvaluatedAt` and read no clock of their own. `ErasureService.ExecuteAsync` takes one instant from its
+`TimeProvider` immediately before the run-level hold check and passes it to that check and to the per-key
+check inside `ExecuteKeyDeletionsAsync`. `LegalHoldService.CheckHoldsByHashAsync` hands the same instant
+to both store reads it unions. The deferred-request revisit takes one instant per pass on the same terms,
+and a request for erasure takes one for its single check.
+
+Evidence:
+
+- Arrival: `AHoldArrivingBetweenKeyDestructionsStopsTheNextOneShould` — removing the per-key check destroys
+  every key. Any active hold stops the next destruction, including one that retains only some categories:
+  the key is scoped to the subject, so destroying it cannot spare a category. The same arm covers that
+  case; stopping only on a hold with no retained categories reddens it.
+- Lapse: `AHoldLapsingBetweenKeyDestructionsDoesNotFlickerShould`, against the real hold service and the
+  in-memory store on a controllable clock. A hold is placed and the clock moved past its expiry from
+  inside the first key's destruction; the destroyed set must equal the one produced when the clock does
+  not move. Taking a fresh instant per key reddens it. Its liveness twin asserts that a hold already lapsed
+  when the pass began does not block the pass.
+- Both halves at the service, per store:
+  `LegalHoldStoreConformanceTestKit.HoldCheck_ShouldObserveArrivalLiveAndJudgeLapseAtTheSuppliedInstant`,
+  derived for the in-memory, SQL Server and PostgreSQL stores. Its fixture is one hold that straddles:
+  created after one supplied instant and expired before another.
+
+**This is example-based evidence only.** The seam is irreversible destruction; no generated-input suite and
+no model covers the interleaving of hold arrival, hold lapse and key destruction, so anything beyond the
+arms named above is UNVERIFIED.
+
+Consumer obligations: an `ILegalHoldService` or `ILegalHoldQueryStore` implementation must not filter on a
+hold's creation time against the supplied instant. A caller of the hold check passes one instant per
+logical operation — the current time for a single check, and the instant taken before the first check for
+an operation that checks repeatedly.
 
 **The complementary sweep keeps its own clock, deliberately.** `GetExpiredHoldsAsync` asks which holds
 have lapsed while still unreleased — the opposite question — and it is the thing that ACTS on the passage
@@ -1815,6 +2832,15 @@ same provisioning type, so the floor and the startup check report the same condi
 
 ## Evidence
 
+- **Erasure interleavings, constructed against real databases** -- `PostgresErasureConcurrencyShould` and
+  `SqlServerErasureConcurrencyShould` run one shared body per property (`ErasureConcurrencyControls`) against
+  the real erasure store and the real legal-hold store. The key backend is scripted, so each interleaving is
+  built by a hook at the exact provider call the executor makes -- a hold placed inside the delete, a claim
+  taken over inside the generation read -- and none is raced for or waited on. The arms are named in the
+  sections above: a hold arriving while an erasure runs, the claim fence around each key, per-generation
+  confirmation, and a recorded outcome for every enumerated handle. Every safety arm has a liveness twin
+  beside it, because each of those guards is satisfied by an executor that erases nothing. Measured, not
+  predicted: each guard was disabled in turn on the final code and its named arm failed on both engines.
 - **The ledger row names its handle** -- `ALedgerRowNamesItsHandleShould`:
   `NotReportADestructionAtOneHandle_AsADestructionAtAnother` records a destruction at one handle and requires
   a different handle's identically named generation to report NOT destroyed, with the liveness half in the
@@ -1929,6 +2955,14 @@ same provisioning type, so the floor and the startup check report the same condi
   unsupported until an arm exists that fails when the report asserts one. **Do not cite this subsystem's
   reports as evidence of coverage.**
 
+- **Two Azure Key Vault versions of one key can share a number.** The number is 31 bits of a hash of the
+  version identifier, so a collision is possible, though unlikely. A lookup of a shared number is refused
+  rather than answered about the wrong version, and a wrapped envelope is unaffected because it records the
+  versioned key URI. A caller that stores only the number cannot resolve either version by it; rotating the
+  key and re-encrypting under the new version removes the ambiguity.
+- **`MultiRegionKeyProvider.SyncKeysToRegionAsync` copies no key material.** A wrapped data key can be
+  unwrapped in the secondary region only if the two regions share the wrapping key (for example a
+  multi-region KMS key); the provider routes the call, it does not replicate keys.
 - **Erasure completeness is established, not merely uncontradicted.** An erasure is reported `Completed`
   only when the `[PersonalData]` annotation scan that underwrites its coverage **actually ran to
   completion**. The scan reports whether it was established alongside what it found, and an unestablished
@@ -1956,16 +2990,50 @@ same provisioning type, so the floor and the startup check report the same condi
 
 These are stated because a guarantee with no enforcing test is documented, never asserted.
 
-- **A legal hold placed while an erasure is destroying keys cannot un-destroy the keys already gone.**
-  The hold is re-checked before EVERY key destruction, not once per run, so a hold that arrives mid-pass
-  stops the destruction at the next key and no later key is touched. The window is therefore one key wide
-  rather than the whole discovery pass — but it is not zero, and it cannot be: the hold is recorded in this
-  framework's store while the destruction happens at an external key manager that cannot roll back, and a
-  legal hold is externally mandated so it cannot be refused to make room for a lease. When this happens the
-  erasure STOPS, the request cannot reach `Completed`, and the number of keys already destroyed is recorded
-  with the request, so the conflict is visible to an auditor rather than silent. **Consumer obligation:** if
-  a hold may be placed against a subject whose erasure is already running, treat the recorded
-  already-destroyed count as authoritative — that data is gone and no replay restores it.
+- **Scheduled key rotation is not coordinated across instances.** `KeyRotationService` allows one rotation
+  pass at a time within a process and takes no lock another instance can see. Two instances that both run
+  it list the same due key and each ask the key provider to rotate it, so one due key can gain two new
+  versions in one interval; whether the second request is refused is the provider's behaviour, not this
+  package's. **Consumer obligation:** run the rotation service on one instance, for example behind leader
+  election or by enabling it on one instance only.
+
+- **A snapshot outside the registered snapshot store is not erased, and the request can still complete.**
+  That is a snapshot a host's own snapshot manager wrote somewhere other than the store it registered, and
+  a snapshot saved by a writer that was already in flight when the delete ran. The second is refused on
+  read by the repository but stays at rest. Neither is encrypted per subject, so key destruction does not
+  cover either.
+- **A legal hold cannot recall a destruction already sent to the key provider.** The hold is read before
+  every key, after the last key, before any outcome and before the confirmation pass completes, so no clean
+  erasure is certified over a hold that could have been read. Where the hold store and the erasure store are
+  one database a hold that commits before a key's decision also blocks that key. What remains is the key
+  whose decision committed first: it is destroyed, the provider cannot roll it back, and the request ends
+  naming it. **Consumer obligation:** if a hold may be placed against a subject whose erasure is already
+  running, treat the handles named on the request as gone; no replay restores them.
+- **Where legal holds and erasure requests live in different databases, nothing orders a hold placement
+  against a key's destruction decision.** A hold committed between a key's hold read and its decision does
+  not block that key. This is the declared-absent capability described above, not an error.
+- **One call to the key provider can follow a lost claim.** An executor whose claim a successor takes after
+  it staged a key and before it destroyed that key still destroys it. It stops there, the outcome is
+  `Superseded` and names the key, and the destruction is recorded by the run that performed it.
+- **A handle re-provisioned between a scheduled destruction and its confirmation cannot be confirmed on the
+  Vault, Azure Key Vault, AWS KMS and multi-region providers.** They do not answer per generation, so the
+  handle ends `CannotBeConfirmed`, the request `PartiallyCompleted`, and the staged generation is not on the
+  destruction ledger even where it is in fact gone. Reads of data under that generation fail.
+- **A scheduled destruction cancelled at the provider ends the request; it is not destroyed again.** The
+  confirmation pass finds the staged generation at its handle with a status other than pending destruction,
+  records the handle `DestructionCancelled`, and the request ends `PartiallyCompleted` naming it
+  (`EndARequestNamedWhenItsScheduledDestructionWasCancelledAtTheProvider`). The material stays live until a
+  new erasure request for the subject destroys it. This rests on the key provider never reporting material
+  that is still scheduled for destruction as active; a provider that did would have its ordinary wait read as
+  a cancellation.
+- **A staged handle the provider reports nothing at, on a provider that cannot report destruction status,
+  cannot be settled.** It is recorded `CannotBeConfirmed` and the request does not complete
+  (`GiveAStagedHandleAnOutcomeWhenItsDestructionCannotBeConfirmed`). This is what remains of the
+  lost-evidence case when the executor crashed, rather than lost its claim, between the destruction and its
+  record.
+- **A handle whose material was already deleted-but-recoverable, with no generation staged by any erasure of
+  the subject, can never have a destruction record.** It is recorded `CannotBeConfirmed` and the request does
+  not complete; reads of data under it fail once the provider purges it.
 - **Retention enforcement is not hold-aware.** No legal hold blocks a retention deletion unless the
   contributor performing it checks one. The built-in outbox and inbox contributors delete messaging records
   by age and do not check holds.
@@ -1990,9 +3058,10 @@ These are stated because a guarantee with no enforcing test is documented, never
   deleted by hand while its CMK is still pending deletion, or a Key Vault key is in neither collection
   mid-recovery across all three reads, confirmation can succeed early. Recording provider identities (above)
   closes it.
-- **A key that becomes live again leaves the request waiting indefinitely.** If a scheduled key is cancelled
-  or recovered, or the subject key is re-created under its deterministic id by a later encryption, the provider
-  never reports it destroyed. The request stays `AwaitingKeyDestruction`, visible but with no deadline and no
+- **A key re-created under its id leaves the request waiting indefinitely on a provider that answers neither
+  per generation nor for the handle.** A scheduled key that is cancelled or recovered is detected (above). If
+  the subject key is re-created under its deterministic id by a later encryption, the provider never reports
+  the handle destroyed. The request stays `AwaitingKeyDestruction`, visible but with no deadline and no
   transition to a failure state.
 - **Confirmation needs an ambient tenant under multi-tenancy.** Listing waiting requests is tenant-confined,
   so a background pass with no tenant cannot find them; the host must drive the processor per tenant. The

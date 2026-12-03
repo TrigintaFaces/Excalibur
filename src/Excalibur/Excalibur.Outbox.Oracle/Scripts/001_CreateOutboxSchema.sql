@@ -70,6 +70,8 @@ BEGIN
     causation_id        VARCHAR2(255),
     occurred_on         TIMESTAMP(7) WITH TIME ZONE     DEFAULT SYSTIMESTAMP NOT NULL,
     attempts            NUMBER(10)     DEFAULT 0        NOT NULL,
+    -- Claims taken, counted by every claim, so a delivery that never reported back still counts.
+    delivery_count      NUMBER(10)     DEFAULT 0        NOT NULL,
     error_message       CLOB,
     priority            NUMBER(10)     DEFAULT 0        NOT NULL,
     -- The claim token written by a drain that has reserved the row, and the instant that
@@ -135,6 +137,7 @@ DECLARE
         'CAUSATION_ID VARCHAR2(255)',
         'OCCURRED_ON TIMESTAMP(7) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL',
         'ATTEMPTS NUMBER(10) DEFAULT 0 NOT NULL',
+        'DELIVERY_COUNT NUMBER(10) DEFAULT 0 NOT NULL',
         'ERROR_MESSAGE CLOB',
         'PRIORITY NUMBER(10) DEFAULT 0 NOT NULL',
         'DISPATCHER_ID VARCHAR2(100)',

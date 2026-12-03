@@ -29,11 +29,12 @@ Dispatch includes Roslyn source generators that enable ahead-of-time (AOT) compi
 
 ```csharp
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Delivery;
 using Microsoft.Extensions.DependencyInjection;
 
 // Mark services for auto-registration
 [AutoRegister]
-public class OrderHandler : IDispatchHandler<CreateOrderCommand>
+public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
     // Implementation...
 }

@@ -15,6 +15,7 @@
     <PackageReference Include="coverlet.collector" />
     <!-- Analyzer testing infrastructure (from Analyzers.Tests) -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.SourceGenerators.Testing.XUnit" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <!-- Roslyn APIs (from SourceGenerators.Tests) -->
@@ -28,10 +29,13 @@
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" ReferenceOutputAssembly="true" OutputItemType="None" />
     <!-- Analyzers project -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators.Analyzers\Excalibur.Dispatch.SourceGenerators.Analyzers.csproj" />
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators.CodeFixes\Excalibur.Dispatch.SourceGenerators.CodeFixes.csproj" />
     <!-- Excalibur.Dispatch.Abstractions (from SourceGenerators.Tests) -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <!-- Excalibur.Dispatch (for testing TypeResolver, AOT annotations) -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- Excalibur.Dispatch.Caching (a consumer ICacheable<T> compiled through the shipped generators) -->
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.Caching\Excalibur.Dispatch.Caching.csproj" />
     <!-- Shared test infrastructure -->
     <ProjectReference Include="..\\..\\Shared\\Tests.Shared\Tests.Shared.csproj" />
   </ItemGroup>

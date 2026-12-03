@@ -11,8 +11,12 @@ Excalibur.Saga.Firestore.FirestoreSagaOptions.EmulatorHost.set -> void
 Excalibur.Saga.Firestore.FirestoreSagaOptions.FirestoreSagaOptions() -> void
 Excalibur.Saga.Firestore.FirestoreSagaOptions.ProjectId.get -> string?
 Excalibur.Saga.Firestore.FirestoreSagaOptions.ProjectId.set -> void
+Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutCollectionName.get -> string!
+Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutCollectionName.set -> void
 Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutInSeconds.get -> int
 Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutInSeconds.set -> void
+Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutLeaseSeconds.get -> int
+Excalibur.Saga.Firestore.FirestoreSagaOptions.TimeoutLeaseSeconds.set -> void
 Excalibur.Saga.Firestore.FirestoreSagaOptions.Validate() -> void
 Excalibur.Saga.Firestore.FirestoreSagaStore
 Excalibur.Saga.Firestore.FirestoreSagaStore.DisposeAsync() -> System.Threading.Tasks.ValueTask

@@ -59,12 +59,16 @@ internal static class ErasureRecoveryControls
             var generation = envelope.KeyGeneration.ShouldNotBeNull();
             var legalHolds = A.Fake<ILegalHoldService>();
             var noHolds = new LegalHoldCheckResult { HasActiveHolds = false, ActiveHolds = [] };
-            A.CallTo(() => legalHolds.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+            A.CallTo(() => legalHolds.CheckHoldsAsync(A<string>._, A<DataSubjectIdType>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
                 .Returns(Task.FromResult(noHolds));
-            A.CallTo(() => legalHolds.CheckHoldsByHashAsync(A<string>._, A<string?>._, A<CancellationToken>._))
+            A.CallTo(() => legalHolds.CheckHoldsByHashAsync(A<string>._, A<string?>._, A<DateTimeOffset>._, A<CancellationToken>._))
                 .Returns(Task.FromResult(noHolds));
+            // Zero grace: the first execution must fail on the injected destruction fault, not be refused as
+            // not yet due, or the recovery below would recover nothing.
             var options = Microsoft.Extensions.Options.Options.Create(new ErasureOptions
             {
+                MinimumGracePeriod = TimeSpan.Zero,
+                DefaultGracePeriod = TimeSpan.Zero,
                 KeyShredOnlyErasure = true,
                 Retention = new ErasureRetentionOptions { SigningKey = new byte[32] },
             });
@@ -95,8 +99,8 @@ internal static class ErasureRecoveryControls
             else
             {
                 executionStore = A.Fake<IErasureStore>(fake => fake.Wrapping(firstStore));
-                A.CallTo(() => executionStore.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
-                    .Returns(Task.FromException(new IOException("Injected interruption after physical destruction.")));
+                A.CallTo(() => executionStore.RecordKeyDestroyedAsync(A<Guid>._, A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+                    .Returns(Task.FromException<ErasureJournalWriteOutcome>(new IOException("Injected interruption after physical destruction.")));
             }
             var firstService = CreateService(executionStore, firstAdmin);
             _ = await firstService.RequestErasureAsync(request, ct);
@@ -110,7 +114,13 @@ internal static class ErasureRecoveryControls
                 (await realAdmin.DeleteKeyAsync(envelope.KeyId, 0, ct)).State.ShouldBe(KeyDestructionState.Completed);
                 // Simulate the other interruption window: ledger committed and its intent cleared,
                 // but completion status/certificate never written.
-                await recoveredStore.RecordKeyDestroyedAsync(request.RequestId, envelope.KeyId, generation, ct);
+                // The interrupted confirmer held a claim when it wrote, as every ledger write must; a zero-length
+                // one has already lapsed, which is what lets the completion pass below take the request over.
+                var interrupted = await recoveredStore.ClaimForExecutionAsync(
+                    request.RequestId, ErasureRequestStatus.AwaitingKeyDestruction, TimeSpan.Zero, ct);
+                (await recoveredStore.RecordKeyDestroyedAsync(
+                    request.RequestId, envelope.KeyId, generation, interrupted.ClaimIdentity.ShouldNotBeNull(), ct))
+                    .ShouldBe(ErasureJournalWriteOutcome.Applied);
                 (await createStore().GetStagedKeyGenerationsAsync(request.RequestId, envelope.KeyId, ct)).ShouldBeEmpty();
                 var verifier = new ErasureVerificationService(recoveredStore, keys, A.Fake<IDataInventoryService>(),
                     A.Fake<IAuditStore>(), options, NullLogger<ErasureVerificationService>.Instance);

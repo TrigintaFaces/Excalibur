@@ -33,6 +33,16 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 	/// <summary>The maximum number of items DynamoDB allows in a single <c>TransactWriteItems</c> call.</summary>
 	private const int DynamoTransactItemLimit = 100;
 
+	// How many index entries one page of a pending read examines. DynamoDB applies a query's Limit to the
+	// entries it READS, before the filter, so a page can match nothing and still not be the end. The reads
+	// below therefore page; this bounds one round trip, not the result.
+	private const int PendingPageSize = 1000;
+
+	// The pending index is keyed on this attribute, and a published message does not carry it, so published
+	// messages are absent from the index (a sparse index). The creation instant itself is kept in CreatedOn.
+	private const string PendingIndexKey = "createdAt";
+	private const string CreatedOn = "createdOn";
+
 	private readonly DynamoDbOutboxOptions _options;
 	private readonly ILogger<DynamoDbOutboxStore> _logger;
 	private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -251,21 +261,41 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 					[":pk"] = new() { S = partitionKey.Value },
 					[":false"] = new() { BOOL = false }
 				},
-				Limit = batchSize,
+				Limit = Math.Max(batchSize, PendingPageSize),
 				ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL
 			};
 
-			var response = await _client!.QueryAsync(request, cancellationToken).ConfigureAwait(false);
-			var consumedCapacity = response.ConsumedCapacity?.ReadCapacityUnits ?? 0;
+			// PAGED. A page that matched nothing is not the end of the index: rows published by an earlier
+			// version still carry the index key and are read and filtered here until their TTL removes them.
+			var messages = new List<CloudOutboxMessage>(batchSize);
+			double consumedCapacity = 0;
+			Dictionary<string, AttributeValue>? resumeAfter = null;
+			do
+			{
+				request.ExclusiveStartKey = resumeAfter;
+				var response = await _client!.QueryAsync(request, cancellationToken).ConfigureAwait(false);
+				consumedCapacity += response.ConsumedCapacity?.ReadCapacityUnits ?? 0;
+				resumeAfter = response.LastEvaluatedKey is { Count: > 0 } next ? next : null;
 
-			var messages = response.Items.Select(FromAttributeMap).ToList();
+				foreach (var item in response.Items)
+				{
+					messages.Add(FromAttributeMap(item));
+					if (messages.Count == batchSize)
+					{
+						// Stopped inside a page: the position to resume from is this item, not the page's end.
+						resumeAfter = PendingIndexPosition(item);
+						break;
+					}
+				}
+			}
+			while (messages.Count < batchSize && resumeAfter is not null);
 
 			LogOperationCompleted("GetPending", consumedCapacity);
 
 			return new CloudQueryResult<CloudOutboxMessage>(
 				messages,
 				consumedCapacity,
-				DynamoDbContinuationTokenWriter.Serialize(response.LastEvaluatedKey));
+				DynamoDbContinuationTokenWriter.Serialize(resumeAfter));
 		}
 		catch (AmazonDynamoDBException ex)
 		{
@@ -410,19 +440,44 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				[":false"] = new() { BOOL = false },
 				[":cutoff"] = new() { S = leaseCutoff }
 			},
-			Limit = batchSize,
+			Limit = Math.Max(batchSize, PendingPageSize),
 			ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL
 		};
 
-		var response = await _client!.QueryAsync(request, cancellationToken).ConfigureAwait(false);
+		// PAGED, for the reason given in GetPendingAsync, and for a second one: messages leased by another
+		// claimant are read and filtered too, so a full batch of them at the old end must not hide the
+		// unleased ones behind it.
+		var messageIds = new List<string>(batchSize);
+		double consumedCapacity = 0;
+		Dictionary<string, AttributeValue>? resumeAfter = null;
+		do
+		{
+			request.ExclusiveStartKey = resumeAfter;
+			var response = await _client!.QueryAsync(request, cancellationToken).ConfigureAwait(false);
+			consumedCapacity += response.ConsumedCapacity?.ReadCapacityUnits ?? 0;
+			resumeAfter = response.LastEvaluatedKey is { Count: > 0 } next ? next : null;
 
-		var messageIds = response.Items
-			.Select(item => item[_options.SortKeyAttribute].S)
-			.Take(batchSize)
-			.ToList();
+			foreach (var item in response.Items)
+			{
+				messageIds.Add(item[_options.SortKeyAttribute].S);
+				if (messageIds.Count == batchSize)
+				{
+					break;
+				}
+			}
+		}
+		while (messageIds.Count < batchSize && resumeAfter is not null);
 
-		return (messageIds, response.ConsumedCapacity?.ReadCapacityUnits ?? 0);
+		return (messageIds, consumedCapacity);
 	}
+
+	// The key of one entry of the pending index: the table key plus the index's sort attribute.
+	private Dictionary<string, AttributeValue> PendingIndexPosition(Dictionary<string, AttributeValue> item) => new()
+	{
+		[_options.PartitionKeyAttribute] = item[_options.PartitionKeyAttribute],
+		[_options.SortKeyAttribute] = item[_options.SortKeyAttribute],
+		[PendingIndexKey] = item[PendingIndexKey],
+	};
 
 	/// <summary>
 	/// Attempts to win one item, stamping the lease under a condition naming that lease.
@@ -523,8 +578,14 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				// keyword") -- the configured attribute name (default "ttl") must go through an
 				// ExpressionAttributeNames placeholder, exactly as every other reserved-word-shaped
 				// attribute name must.
-				UpdateExpression = "SET isPublished = :true, publishedAt = :publishedAt" +
-								   (ttl > 0 ? ", #ttl = :ttl" : ""),
+				// REMOVE takes the message out of the pending index in the same write that publishes it, so a
+				// published message is never read by a pending query again. The expression never READS the
+				// index key: publishing twice must succeed, and the service rejects an operand that names an
+				// attribute the first publish already removed. The creation instant is in createdOn, written
+				// when the message was added.
+				UpdateExpression = "SET isPublished = :true, publishedAt = :publishedAt"
+								   + (ttl > 0 ? ", #ttl = :ttl" : "")
+								   + " REMOVE " + PendingIndexKey,
 				// UpdateItem with no condition is an upsert: a nonexistent messageId would silently
 				// CREATE a phantom "published" item instead of failing, which is indistinguishable from
 				// success to the caller. The condition makes marking an unknown message fail loud, the
@@ -709,8 +770,10 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 			},
 			// See MarkAsPublishedAsync: "ttl" is a DynamoDB reserved keyword and must go through an
 			// ExpressionAttributeNames placeholder rather than being named literally in the expression.
-			UpdateExpression = "SET isPublished = :true, publishedAt = :publishedAt" +
-							   (ttl > 0 ? ", #ttl = :ttl" : ""),
+			// Leaves the pending index in the same write, as MarkAsPublishedAsync does.
+			UpdateExpression = "SET isPublished = :true, publishedAt = :publishedAt"
+							   + (ttl > 0 ? ", #ttl = :ttl" : "")
+							   + " REMOVE " + PendingIndexKey,
 			ExpressionAttributeValues = values
 		};
 
@@ -753,8 +816,13 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL
 			};
 
+			Dictionary<string, AttributeValue>? resumeAfter = null;
+			do
+			{
+			queryRequest.ExclusiveStartKey = resumeAfter;
 			var queryResponse = await _client!.QueryAsync(queryRequest, cancellationToken).ConfigureAwait(false);
 			totalCapacity += queryResponse.ConsumedCapacity?.ReadCapacityUnits ?? 0;
+			resumeAfter = queryResponse.LastEvaluatedKey is { Count: > 0 } next ? next : null;
 
 			foreach (var item in queryResponse.Items)
 			{
@@ -774,6 +842,8 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				totalCapacity += deleteResponse.ConsumedCapacity?.WriteCapacityUnits ?? 0;
 				deletedCount++;
 			}
+			}
+			while (resumeAfter is not null);
 
 			LogOperationCompleted("CleanupOldMessages", totalCapacity);
 		}
@@ -1089,10 +1159,16 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 			[_options.SortKeyAttribute] = new() { S = message.MessageId },
 			["messageType"] = new() { S = message.MessageType },
 			["payload"] = new() { S = Convert.ToBase64String(message.Payload) },
-			["createdAt"] = new() { S = message.CreatedAt.ToString("o") },
+			[CreatedOn] = new() { S = message.CreatedAt.ToString("o") },
 			["isPublished"] = new() { BOOL = message.IsPublished },
 			["retryCount"] = new() { N = message.RetryCount.ToString() }
 		};
+
+		// Only an unpublished message is in the pending index.
+		if (!message.IsPublished)
+		{
+			item[PendingIndexKey] = new() { S = message.CreatedAt.ToString("o") };
+		}
 
 		if (message.Headers != null)
 		{
@@ -1169,7 +1245,14 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 			TenantId = KeyedTenantPartition.FromStoredValue(
 				item.TryGetValue("tenantId", out var tenId) ? tenId.S : null).TenantId,
 			Destination = item.TryGetValue("destination", out var dest) ? dest.S : null,
-			CreatedAt = DateTimeOffset.Parse(item["createdAt"].S, CultureInfo.InvariantCulture),
+			// A published message has left the pending index and carries only createdOn. A message an earlier
+			// version added has no createdOn, so once published its creation instant is gone and the publish
+			// instant stands in for it.
+			CreatedAt = DateTimeOffset.Parse(
+				(item.TryGetValue(PendingIndexKey, out var pendingSince) ? pendingSince
+					: item.TryGetValue(CreatedOn, out var createdOn) ? createdOn
+					: item["publishedAt"]).S,
+				CultureInfo.InvariantCulture),
 			PublishedAt = item.TryGetValue("publishedAt", out var pubAt) && !string.IsNullOrEmpty(pubAt.S)
 				? DateTimeOffset.Parse(pubAt.S, CultureInfo.InvariantCulture)
 				: null,

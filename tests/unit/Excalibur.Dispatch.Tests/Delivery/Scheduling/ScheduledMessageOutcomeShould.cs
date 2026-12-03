@@ -122,7 +122,7 @@ public sealed class ScheduledMessageOutcomeShould
 
     private sealed class DocumentHandler(DocumentRecorder recorder) : IDocumentHandler<OutcomeDocument>
     {
-        public Task HandleAsync(OutcomeDocument document, CancellationToken cancellationToken)
+        public Task HandleAsync(OutcomeDocument document, IMessageContext context, CancellationToken cancellationToken)
         {
             recorder.HandlerPayload = document.Marker;
             recorder.HandlerCalls++;
@@ -170,11 +170,11 @@ public sealed class ScheduledMessageOutcomeShould
             }).Returns(Task.CompletedTask);
         var dispatcher = A.Fake<IDispatcher>();
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchAction>._, A<IMessageContext>._, A<CancellationToken>._))
-            .ReturnsLazily((IDispatchAction action, IMessageContext _, CancellationToken token) => DispatchAsync(((OutcomeAction)action).Marker, token));
+            .ReturnsLazily((IDispatchAction action, IMessageContext _, CancellationToken token) => new ValueTask<IMessageResult>(DispatchAsync(((OutcomeAction)action).Marker, token)));
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchEvent>._, A<IMessageContext>._, A<CancellationToken>._))
-            .ReturnsLazily((IDispatchEvent evt, IMessageContext _, CancellationToken token) => DispatchAsync(((OutcomeEvent)evt).Marker, token));
+            .ReturnsLazily((IDispatchEvent evt, IMessageContext _, CancellationToken token) => new ValueTask<IMessageResult>(DispatchAsync(((OutcomeEvent)evt).Marker, token)));
         A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
-            .ReturnsLazily((IDispatchMessage document, IMessageContext _, CancellationToken token) => DispatchAsync(((OutcomeDocument)document).Marker, token));
+            .ReturnsLazily((IDispatchMessage document, IMessageContext _, CancellationToken token) => new ValueTask<IMessageResult>(DispatchAsync(((OutcomeDocument)document).Marker, token)));
         var policy = A.Fake<ITimePolicy>(o => o.Implements<ITimePolicyConfiguration>());
         A.CallTo(() => ((ITimePolicyConfiguration)policy).ShouldApplyTimeout(A<TimeoutOperationType>._, A<TimeoutContext?>._))
             .ReturnsLazily((TimeoutOperationType operation, TimeoutContext? _) =>

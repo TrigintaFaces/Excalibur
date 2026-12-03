@@ -4,8 +4,6 @@
 
 using System.ComponentModel.DataAnnotations;
 
-using Excalibur.Dispatch.Messaging;
-
 namespace Excalibur.Dispatch.Options.Delivery;
 
 /// <summary>
@@ -13,46 +11,18 @@ namespace Excalibur.Dispatch.Options.Delivery;
 /// and reliability features. These options enable fine-tuning of inbox processors for different deployment scenarios and performance requirements.
 /// </summary>
 /// <remarks>
-/// Inbox options control various aspects of the inbox pattern implementation including batching behavior, deduplication handling, retry
+/// Inbox options control various aspects of the inbox pattern implementation including batching behavior, retry
 /// policies, and performance optimizations. Proper configuration of these options is essential for achieving optimal performance and
 /// reliability in high-throughput messaging scenarios. The options include validation logic to ensure consistent and valid configuration values.
 /// </remarks>
 public sealed class InboxOptions
 {
 	/// <summary>
-	/// Gets or sets the behavior when duplicate messages are encountered during inbox processing. This setting controls how the system
-	/// responds to messages that have already been processed.
-	/// </summary>
-	/// <value> A <see cref="SkipBehavior" /> value indicating how to handle duplicate messages. The default value is <see cref="SkipBehavior.Silent" />. </value>
-	/// <remarks>
-	/// The duplicate behavior setting affects both performance and observability of the inbox system. Silent skipping provides the best
-	/// performance but may hide potential issues with message producers. Other behaviors may log warnings or take additional actions to
-	/// improve system visibility.
-	/// </remarks>
-	public SkipBehavior DuplicateBehavior { get; set; } = SkipBehavior.Silent;
-
-	/// <summary>
 	/// Gets or sets the maximum number of processing attempts for failed messages.
 	/// </summary>
 	/// <value> An integer representing the maximum number of times a failed message will be retried. Must be greater than zero. </value>
 	[Range(1, int.MaxValue)]
 	public int MaxAttempts { get; set; } = 5;
-
-	/// <summary>
-	/// Gets or sets the default time-to-live for messages in the inbox before they expire.
-	/// </summary>
-	/// <value>
-	/// A nullable <see cref="TimeSpan" /> representing the message expiration time, or <c> null </c> if messages should not expire by default.
-	/// </value>
-	public TimeSpan? DefaultMessageTimeToLive { get; set; }
-
-	/// <summary>
-	/// Gets or sets the deduplication options for inbox message processing.
-	/// </summary>
-	/// <value>
-	/// The deduplication options for inbox message processing.
-	/// </value>
-	public DeduplicationOptions Deduplication { get; set; } = new();
 
 	/// <summary>
 	/// Gets or sets the capacity and throughput options controlling queue sizes, batch sizes, and parallelism.
